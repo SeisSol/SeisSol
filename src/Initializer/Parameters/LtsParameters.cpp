@@ -214,9 +214,10 @@ TimeSteppingParameters::TimeSteppingParameters(VertexWeightParameters vertexWeig
                                                double cfl,
                                                double maxTimestepWidth,
                                                double endTime,
-                                               LtsParameters lts)
+                                               LtsParameters lts,
+                                               std::size_t iccombine)
     : vertexWeight(std::move(vertexWeight)), cfl(cfl), maxTimestepWidth(maxTimestepWidth),
-      endTime(endTime), lts(std::move(lts)) {}
+      endTime(endTime), lts(std::move(lts)), iccombine(iccombine) {}
 
 TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                                   const std::vector<ConfigId>& configs) {
@@ -264,6 +265,8 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
 
   const LtsParameters ltsParameters = readLtsParameters(baseReader);
 
+  const auto iccombine = reader->readWithDefault<std::size_t>("iccombine", 0);
+
   reader->warnDeprecated({"ckmethod",
                           "dgfineout1d",
                           "fluxmethod",
@@ -284,7 +287,8 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                 cfl,
                                 maxTimestepWidth,
                                 endTime,
-                                ltsParameters);
+                                ltsParameters,
+                                iccombine);
 }
 
 } // namespace seissol::initializer::parameters
