@@ -9,6 +9,7 @@
 
 #include "Clustering/ClusterHistogram.t.h"
 #include "Clustering/ClusterLadder.t.h"
+#include "Clustering/GroupPartition.t.h"
 #include "Clustering/LTSWeights.t.h"
 #include "Clustering/LadderOptimizer.t.h"
 #include "DeviceGraph.t.h"

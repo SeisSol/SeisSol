@@ -16,6 +16,8 @@
 #include "Geometry/MeshDefinition.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Initializer/Clustering/Clustering.h"
+#include "Initializer/Clustering/ClusteringCost.h"
+#include "Initializer/Clustering/GroupPartition.h"
 #include "Initializer/Clustering/VertexWeights/VertexWeightModel.h"
 #include "Initializer/FaceMap.h"
 #include "Initializer/Parameters/MeshParameters.h"
@@ -413,6 +415,42 @@ double
   }
   return offset / size;
 }
+
+// Each group of time clusters on ranks of its own: a partition of each group by itself, on the
+// whole graph, with weights only for the cells of the group, which leaves the other cells where
+// they cut the fewest faces.
+std::vector<int> partitionByGroups(PUML::TETPartitionBase& partitioner,
+                                   PUML::TETPartitionGraph& graph,
+                                   const initializer::ClusteringResult& clustering,
+                                   const initializer::PartitionGroups& groups,
+                                   double imbalance) {
+  const auto cellCount = clustering.clusterIds.size();
+  const auto maxCluster = clustering.ratios.size();
+  std::vector<int> partition(cellCount, -1);
+  std::vector<std::uint64_t> weights(cellCount);
+  std::size_t offset = 0;
+  for (std::size_t group = 0; group < groups.groupCount(); ++group) {
+    for (std::size_t cell = 0; cell < cellCount; ++cell) {
+      const auto cluster = clustering.clusterIds[cell];
+      weights[cell] = groups.groupOfCluster[cluster] == group
+                          ? initializer::ratepow(clustering.ratios, cluster, maxCluster) *
+                                clustering.cellCosts[cell]
+                          : 0;
+    }
+    graph.setVertexWeights(weights, 1);
+    auto target = PUML::PartitionTarget{};
+    target.setPartitionCount(groups.ranksOfGroup[group]);
+    target.setImbalance(imbalance);
+    const auto part = partitioner.partition(graph, target);
+    for (std::size_t cell = 0; cell < cellCount; ++cell) {
+      if (groups.groupOfCluster[clustering.clusterIds[cell]] == group) {
+        partition[cell] = static_cast<int>(offset) + part[cell];
+      }
+    }
+    offset += groups.ranksOfGroup[group];
+  }
+  return partition;
+}
 } // namespace
 
 auto PumlCellArrays::rebasedTo(const PumlMesh& clone) const -> PumlCellArrays {
@@ -717,7 +755,6 @@ auto PUMLReader::partition(PumlMesh& meshTopology,
   }
   auto graph = PUML::TETPartitionGraph(meshTopology);
   weightModel->build(*clustering);
-  graph.setVertexWeights(weightModel->vertexWeights(), weightModel->nWeightsPerVertex());
 
   auto nodeWeights = std::vector<double>(Mpi::mpi.size());
   MPI_Allgather(&tpwgt, 1, MPI_DOUBLE, nodeWeights.data(), 1, MPI_DOUBLE, seissol::Mpi::mpi.comm());
@@ -729,11 +766,23 @@ auto PUMLReader::partition(PumlMesh& meshTopology,
     w /= sum;
   }
 
-  auto target = PUML::PartitionTarget{};
-  target.setPartitionWeights(nodeWeights);
-  target.setImbalance(weightModel->imbalances()[0] - 1.0);
-
-  auto newPartition = partitioner->partition(graph, target);
+  std::vector<int> newPartition;
+  if (const auto groups = initializer::partitionGroups(*clustering, Mpi::mpi.comm())) {
+    if (std::any_of(nodeWeights.begin(), nodeWeights.end(), [&](double weight) {
+          return weight != nodeWeights[0];
+        })) {
+      logWarning() << "The groups of time clusters do not take the weights of the nodes into "
+                      "account.";
+    }
+    newPartition = partitionByGroups(
+        *partitioner, graph, *clustering, *groups, weightModel->imbalances()[0] - 1.0);
+  } else {
+    graph.setVertexWeights(weightModel->vertexWeights(), weightModel->nWeightsPerVertex());
+    auto target = PUML::PartitionTarget{};
+    target.setPartitionWeights(nodeWeights);
+    target.setImbalance(weightModel->imbalances()[0] - 1.0);
+    newPartition = partitioner->partition(graph, target);
+  }
 
   // carried along with the cells, for getMesh
   PartitionArrays arrays;

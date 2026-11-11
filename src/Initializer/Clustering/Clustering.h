@@ -48,6 +48,8 @@ struct ClusteringResult {
   /// Per-cell cost the clustering was scored with; also the base of the vertex weights.
   std::vector<std::uint64_t> cellCosts;
   GlobalTimestep timesteps;
+  /// Faces of dynamic rupture per cell, in the same order.
+  std::vector<std::uint8_t> ruptureFaces;
 
   [[nodiscard]] std::size_t clusterCount() const { return ratios.size() + 1; }
 };
@@ -75,7 +77,8 @@ class Clustering {
   private:
   [[nodiscard]] std::vector<std::uint64_t>
       computeCostsPerTimestep(const geometry::PumlMesh& mesh,
-                              const geometry::PumlCellArrays& arrays) const;
+                              const geometry::PumlCellArrays& arrays,
+                              std::vector<std::uint8_t>& ruptureFaces) const;
 
   seissol::SeisSol& seissolInstance_;
   std::vector<std::uint64_t> rate_;

@@ -57,6 +57,7 @@ add_library(seissol-initializer OBJECT
     Clustering/ClusteringCost.cpp
     Clustering/ClusteringEvaluator.cpp
     Clustering/GridLadderSearch.cpp
+    Clustering/GroupPartition.cpp
     Clustering/LadderOptimizer.cpp
     Clustering/LatticeDpSearch.cpp
     Clustering/TimestepHistogram.cpp
