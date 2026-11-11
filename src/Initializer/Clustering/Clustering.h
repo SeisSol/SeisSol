@@ -50,6 +50,8 @@ struct ClusteringResult {
   GlobalTimestep timesteps;
   /// Faces of dynamic rupture per cell, in the same order.
   std::vector<std::uint8_t> ruptureFaces;
+  /// The faces between the clusters k and k + 1, for each k, over all ranks.
+  std::vector<double> borderFaces;
 
   [[nodiscard]] std::size_t clusterCount() const { return ratios.size() + 1; }
 };

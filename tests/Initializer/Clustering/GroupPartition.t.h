@@ -20,7 +20,8 @@ seissol::initializer::FixedCostModel testModel(double layer, double otherShare =
           .layer = layer,
           .ruptureLayer = 0.0,
           .layersPerCluster = 2.0,
-          .otherShare = otherShare};
+          .otherShare = otherShare,
+          .border = 0.0};
 }
 
 // a small cluster at two steps (fixed costs 2, work 2) and a large one at one step (fixed 1,
@@ -55,20 +56,20 @@ TEST_CASE("GroupPartition: parsing the groups" * doctest::test_suite("initialize
 TEST_CASE("GroupPartition: distributing the ranks" * doctest::test_suite("initializer")) {
   using seissol::initializer::distributeRanks;
 
-  const auto groups = distributeRanks(TestClusters, {0, 1}, 10, testModel(0.5), 0.0);
+  const auto groups = distributeRanks(TestClusters, {0, 1}, 10, 1, testModel(0.5), 0.0);
   REQUIRE(groups.has_value());
   // the small cluster gets one rank, as more would not lower the costliest rank
   CHECK(groups->ranksOfGroup == std::vector<std::size_t>{1, 9});
   CHECK(groups->cost() == AbsApprox(1.0 + 100.0 / 9.0));
 
   // all ranks to the one group
-  const auto single = distributeRanks(TestClusters, {0, 0}, 10, testModel(0.5), 0.0);
+  const auto single = distributeRanks(TestClusters, {0, 0}, 10, 1, testModel(0.5), 0.0);
   REQUIRE(single.has_value());
   CHECK(single->ranksOfGroup == std::vector<std::size_t>{10});
   CHECK(single->cost() == AbsApprox(3.0 + 102.0 / 10.0));
 
   // more groups than ranks
-  CHECK_FALSE(distributeRanks(TestClusters, {0, 1}, 1, testModel(0.5), 0.0).has_value());
+  CHECK_FALSE(distributeRanks(TestClusters, {0, 1}, 1, 1, testModel(0.5), 0.0).has_value());
 
   // an empty cluster costs nothing
   auto withEmpty = TestClusters;
@@ -82,13 +83,13 @@ TEST_CASE("GroupPartition: choosing the groups" * doctest::test_suite("initializ
   using seissol::initializer::groupCost;
 
   // with fixed costs, the small cluster goes to a rank of its own
-  const auto split = chooseGroups(TestClusters, 10, testModel(0.5), 1.03);
+  const auto split = chooseGroups(TestClusters, 10, 1, testModel(0.5), 1.03);
   CHECK(split.groupOfCluster == std::vector<std::size_t>{0, 1});
   CHECK(split.ranksOfGroup == std::vector<std::size_t>{1, 9});
   CHECK(split.cost() < groupCost(TestClusters, 0, 1, 10, testModel(0.5)));
 
   // without, a rank of its own only costs the large cluster ranks
-  const auto together = chooseGroups(TestClusters, 10, testModel(0.0), 1.03);
+  const auto together = chooseGroups(TestClusters, 10, 1, testModel(0.0), 1.03);
   CHECK(together.groupOfCluster == std::vector<std::size_t>{0, 0});
   CHECK(together.ranksOfGroup == std::vector<std::size_t>{10});
 
@@ -96,12 +97,45 @@ TEST_CASE("GroupPartition: choosing the groups" * doctest::test_suite("initializ
   // 23; but then each waits for the other, and with time to spare for that, they cost more
   const std::vector<seissol::initializer::ClusterLoad> large{
       {.steps = 2, .cells = 50, .rupture = false}, {.steps = 1, .cells = 100, .rupture = false}};
-  const auto balanced = chooseGroups(large, 10, testModel(0.5, 1.0), 1.03);
+  const auto balanced = chooseGroups(large, 10, 1, testModel(0.5, 1.0), 1.03);
   CHECK(balanced.groupOfCluster == std::vector<std::size_t>{0, 1});
   CHECK(balanced.ranksOfGroup == std::vector<std::size_t>{5, 5});
   CHECK(balanced.cost() == AbsApprox(22.0));
-  const auto spared = chooseGroups(large, 10, testModel(0.5), 1.03);
+  const auto spared = chooseGroups(large, 10, 1, testModel(0.5), 1.03);
   CHECK(spared.groupOfCluster == std::vector<std::size_t>{0, 0});
+
+  // a wide border between the clusters costs both groups more than the fixed costs they save
+  auto bordered = TestClusters;
+  bordered[0].borderFaces = 50;
+  auto withBorder = testModel(0.5);
+  withBorder.border = 1.0;
+  CHECK(chooseGroups(bordered, 10, 1, withBorder, 1.03).groupOfCluster ==
+        std::vector<std::size_t>{0, 0});
+  // without costs for it, the small cluster still goes to a rank of its own
+  CHECK(chooseGroups(bordered, 10, 1, testModel(0.5), 1.03).groupOfCluster ==
+        std::vector<std::size_t>{0, 1});
+}
+
+TEST_CASE("GroupPartition: placing the groups on the ranks" * doctest::test_suite("initializer")) {
+  using seissol::initializer::placeGroups;
+
+  seissol::initializer::PartitionGroups groups;
+  groups.groupOfCluster = {0, 1, 2};
+  groups.ranksOfGroup = {1, 2, 5};
+  groups.main = 2;
+  // two nodes of four ranks each
+  const std::vector<int> nodeOfRank{0, 0, 0, 0, 4, 4, 4, 4};
+
+  const auto blocks = placeGroups(groups, nodeOfRank, false);
+  CHECK(blocks[0] == std::vector<int>{0});
+  CHECK(blocks[1] == std::vector<int>{1, 2});
+  CHECK(blocks[2] == std::vector<int>{3, 4, 5, 6, 7});
+
+  // the small groups round-robin over the nodes, the main group on the ranks left
+  const auto spread = placeGroups(groups, nodeOfRank, true);
+  CHECK(spread[0] == std::vector<int>{0});
+  CHECK(spread[1] == std::vector<int>{4, 1});
+  CHECK(spread[2] == std::vector<int>{2, 3, 5, 6, 7});
 }
 
 } // namespace seissol::unit_test

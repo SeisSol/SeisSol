@@ -67,10 +67,21 @@ class ClusterSmoother {
   /// Number of ranks this rank exchanges cluster ids with.
   [[nodiscard]] std::size_t exchangeCount() const { return rankToSharedFaces_.size(); }
 
+  /// The faces between cells of the clusters k and k + 1, for each k below `clusterCount` - 1,
+  /// summed over all ranks; a face between clusters further apart counts at each border it
+  /// crosses. Collective.
+  std::vector<double> borderFaces(const std::vector<std::size_t>& clusterIds,
+                                  std::size_t clusterCount,
+                                  MPI_Comm comm);
+
   /// Cells owning at least one shared face.
   [[nodiscard]] const std::vector<std::size_t>& boundaryCells() const { return boundaryCells_; }
 
   private:
+  /// Sends the clusters of the cells at shared faces and receives those of the cells across
+  /// them, into ghost_.
+  void exchangeGhosts(const std::vector<std::size_t>& clusterIds);
+
   const geometry::PumlMesh* mesh_{nullptr};
   geometry::PumlCellArrays arrays_;
   const FaceMap* faceMap_;

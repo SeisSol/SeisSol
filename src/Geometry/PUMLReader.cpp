@@ -428,7 +428,6 @@ std::vector<int> partitionByGroups(PUML::TETPartitionBase& partitioner,
   const auto maxCluster = clustering.ratios.size();
   std::vector<int> partition(cellCount, -1);
   std::vector<std::uint64_t> weights(cellCount);
-  std::size_t offset = 0;
   for (std::size_t group = 0; group < groups.groupCount(); ++group) {
     for (std::size_t cell = 0; cell < cellCount; ++cell) {
       const auto cluster = clustering.clusterIds[cell];
@@ -442,12 +441,12 @@ std::vector<int> partitionByGroups(PUML::TETPartitionBase& partitioner,
     target.setPartitionCount(groups.ranksOfGroup[group]);
     target.setImbalance(imbalance);
     const auto part = partitioner.partition(graph, target);
+    // part i of the group goes to its i-th rank
     for (std::size_t cell = 0; cell < cellCount; ++cell) {
       if (groups.groupOfCluster[clustering.clusterIds[cell]] == group) {
-        partition[cell] = static_cast<int>(offset) + part[cell];
+        partition[cell] = groups.placement[group][static_cast<std::size_t>(part[cell])];
       }
     }
-    offset += groups.ranksOfGroup[group];
   }
   return partition;
 }

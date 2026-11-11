@@ -9,6 +9,7 @@
 
 #include "Initializer/Clustering/Clustering.h"
 #include "Initializer/Clustering/ClusteringCost.h"
+#include "Parallel/MPI.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,14 +32,20 @@ double PartitionGroups::cost() const {
 
 namespace {
 
-//! a rank of a group costs fixed + work / ranks
+//! a rank of a group costs fixed + work / ranks, and its borders to other groups, whose traffic
+//! goes over the network interfaces of the nodes that the group spreads over
 struct GroupLoad {
   double fixed{0};
   double work{0};
+  double border{0};
+  std::size_t nodes{1};
 
   [[nodiscard]] double cost(std::size_t ranks) const {
-    return fixed + work / static_cast<double>(ranks);
+    return fixed + work / static_cast<double>(ranks) +
+           border / static_cast<double>(std::min(ranks, nodes));
   }
+  //! what a rank costs at least, however many ranks the group gets
+  [[nodiscard]] double floor() const { return fixed + border / static_cast<double>(nodes); }
 };
 
 GroupLoad clusterLoad(const ClusterLoad& cluster, const FixedCostModel& model) {
@@ -53,13 +60,24 @@ GroupLoad clusterLoad(const ClusterLoad& cluster, const FixedCostModel& model) {
 
 std::vector<GroupLoad> groupLoads(const std::vector<ClusterLoad>& clusters,
                                   const std::vector<std::size_t>& groupOfCluster,
+                                  std::size_t nodes,
                                   const FixedCostModel& model) {
   const auto count = groupOfCluster.empty() ? 0 : groupOfCluster.back() + 1;
   std::vector<GroupLoad> loads(count);
+  for (auto& load : loads) {
+    load.nodes = std::max<std::size_t>(nodes, 1);
+  }
   for (std::size_t cluster = 0; cluster < clusters.size(); ++cluster) {
     const auto load = clusterLoad(clusters[cluster], model);
     loads[groupOfCluster[cluster]].fixed += load.fixed;
     loads[groupOfCluster[cluster]].work += load.work;
+    // the border to the next group, in every step of its cluster, for both groups
+    if (cluster + 1 < clusters.size() && groupOfCluster[cluster + 1] != groupOfCluster[cluster]) {
+      const auto border =
+          model.border * clusters[cluster].borderFaces * clusters[cluster + 1].steps;
+      loads[groupOfCluster[cluster]].border += border;
+      loads[groupOfCluster[cluster + 1]].border += border;
+    }
   }
   return loads;
 }
@@ -92,9 +110,10 @@ double groupCost(const std::vector<ClusterLoad>& clusters,
 std::optional<PartitionGroups> distributeRanks(const std::vector<ClusterLoad>& clusters,
                                                const std::vector<std::size_t>& groupOfCluster,
                                                std::size_t ranks,
+                                               std::size_t nodes,
                                                const FixedCostModel& model,
                                                double slack) {
-  const auto loads = groupLoads(clusters, groupOfCluster, model);
+  const auto loads = groupLoads(clusters, groupOfCluster, nodes, model);
   if (loads.empty() || loads.size() > ranks) {
     return std::nullopt;
   }
@@ -108,15 +127,26 @@ std::optional<PartitionGroups> distributeRanks(const std::vector<ClusterLoad>& c
   // keep time to spare for the waits of their neighbors, as far as their fixed costs allow
   const auto target = [&](std::size_t group, double bound) {
     const double share = model.otherShare * bound;
-    return (group == main || !(loads[group].fixed < share)) ? bound : share;
+    return (group == main || !(loads[group].floor() < share)) ? bound : share;
   };
-  // at a cost t, a group needs work / (t - fixed) ranks, at least one
+  // the fewest ranks for which a group costs at most `cost`: up to one per node, the border shares
+  // the ranks as the work does; beyond, it stays where it is
   const auto ranksAt = [&](const GroupLoad& load, double cost) -> std::size_t {
+    const auto clamped = [&](double needed) {
+      return static_cast<std::size_t>(std::clamp(needed, 1.0, static_cast<double>(ranks + 1)));
+    };
     if (!(cost > load.fixed)) {
       return ranks + 1;
     }
-    const auto needed = std::ceil(load.work / (cost - load.fixed));
-    return static_cast<std::size_t>(std::clamp(needed, 1.0, static_cast<double>(ranks + 1)));
+    const auto spread = std::ceil((load.work + load.border) / (cost - load.fixed));
+    if (spread <= static_cast<double>(load.nodes)) {
+      return clamped(spread);
+    }
+    const auto rest = cost - load.floor();
+    if (!(rest > 0)) {
+      return ranks + 1;
+    }
+    return clamped(std::max(static_cast<double>(load.nodes), std::ceil(load.work / rest)));
   };
   const auto ranksFor = [&](double bound) {
     std::vector<std::size_t> counts(loads.size());
@@ -132,7 +162,7 @@ std::optional<PartitionGroups> distributeRanks(const std::vector<ClusterLoad>& c
   double low = 0;
   double high = 0;
   for (const auto& load : loads) {
-    low = std::max(low, load.fixed);
+    low = std::max(low, load.floor());
     high = std::max(high, load.cost(1) / model.otherShare);
   }
   constexpr int Bisections{100};
@@ -149,6 +179,7 @@ std::optional<PartitionGroups> distributeRanks(const std::vector<ClusterLoad>& c
   PartitionGroups groups;
   groups.groupOfCluster = groupOfCluster;
   groups.bound = high;
+  groups.main = main;
   groups.ranksOfGroup = ranksFor(high * (1 + slack));
   if (sum(groups.ranksOfGroup) > ranks) {
     groups.ranksOfGroup = ranksFor(high);
@@ -176,6 +207,7 @@ std::optional<PartitionGroups> distributeRanks(const std::vector<ClusterLoad>& c
 
 PartitionGroups chooseGroups(const std::vector<ClusterLoad>& clusters,
                              std::size_t ranks,
+                             std::size_t nodes,
                              const FixedCostModel& model,
                              double tolerance) {
   const auto count = clusters.size();
@@ -193,7 +225,8 @@ PartitionGroups chooseGroups(const std::vector<ClusterLoad>& clusters,
         ++group;
       }
     }
-    if (auto groups = distributeRanks(clusters, groupOfCluster, ranks, model, tolerance - 1)) {
+    if (auto groups =
+            distributeRanks(clusters, groupOfCluster, ranks, nodes, model, tolerance - 1)) {
       candidates.push_back(std::move(*groups));
     }
   }
@@ -212,6 +245,57 @@ PartitionGroups chooseGroups(const std::vector<ClusterLoad>& clusters,
     }
   }
   return *chosen;
+}
+
+std::vector<std::vector<int>>
+    placeGroups(const PartitionGroups& groups, const std::vector<int>& nodeOfRank, bool spread) {
+  std::vector<std::vector<int>> placed(groups.groupCount());
+  const auto ranks = static_cast<int>(nodeOfRank.size());
+  if (!spread) {
+    int next = 0;
+    for (std::size_t group = 0; group < groups.groupCount(); ++group) {
+      for (std::size_t i = 0; i < groups.ranksOfGroup[group]; ++i) {
+        placed[group].push_back(next++);
+      }
+    }
+    return placed;
+  }
+  // the ranks of each node, the nodes in the order of their first rank
+  std::vector<std::vector<int>> nodes;
+  std::vector<int> nodeIds;
+  for (int rank = 0; rank < ranks; ++rank) {
+    const auto found = std::find(nodeIds.begin(), nodeIds.end(), nodeOfRank[rank]);
+    if (found == nodeIds.end()) {
+      nodeIds.push_back(nodeOfRank[rank]);
+      nodes.push_back({rank});
+    } else {
+      nodes[static_cast<std::size_t>(found - nodeIds.begin())].push_back(rank);
+    }
+  }
+  std::vector<bool> taken(nodeOfRank.size(), false);
+  std::vector<std::size_t> nextOfNode(nodes.size(), 0);
+  std::size_t node = 0;
+  for (std::size_t group = 0; group < groups.groupCount(); ++group) {
+    if (group == groups.main) {
+      continue;
+    }
+    for (std::size_t i = 0; i < groups.ranksOfGroup[group]; ++i) {
+      // the next node with a rank left
+      while (nextOfNode[node] >= nodes[node].size()) {
+        node = (node + 1) % nodes.size();
+      }
+      const auto rank = nodes[node][nextOfNode[node]++];
+      placed[group].push_back(rank);
+      taken[static_cast<std::size_t>(rank)] = true;
+      node = (node + 1) % nodes.size();
+    }
+  }
+  for (int rank = 0; rank < ranks; ++rank) {
+    if (!taken[static_cast<std::size_t>(rank)]) {
+      placed[groups.main].push_back(rank);
+    }
+  }
+  return placed;
 }
 
 std::optional<PartitionGroups>
@@ -277,6 +361,9 @@ std::optional<PartitionGroups>
   if (given != ranks) {
     return std::nullopt;
   }
+  groups.main = static_cast<std::size_t>(
+      std::max_element(groups.ranksOfGroup.begin(), groups.ranksOfGroup.end()) -
+      groups.ranksOfGroup.begin());
   return groups;
 }
 
@@ -297,6 +384,7 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
   model.ruptureLayer = env.get("GROUP_PARTITION_RUPTURE_LAYER", model.ruptureLayer);
   model.layersPerCluster = env.get("GROUP_PARTITION_LAYERS", model.layersPerCluster);
   model.otherShare = env.get("GROUP_PARTITION_OTHER_SHARE", model.otherShare);
+  model.border = env.get("GROUP_PARTITION_BORDER", model.border);
   constexpr double DefaultTolerance{1.03};
   const auto tolerance = env.get("GROUP_PARTITION_TOLERANCE", DefaultTolerance);
 
@@ -329,11 +417,30 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
         static_cast<double>(ratepow(clustering.ratios, cluster, clusterCount - 1));
     clusters[cluster].cells = sums[cluster];
     clusters[cluster].rupture = sums[allClusters + cluster] > 0;
+    if (cluster < clustering.borderFaces.size()) {
+      clusters[cluster].borderFaces = clustering.borderFaces[cluster];
+    }
   }
+
+  // the node of each rank: the lowest rank on it
+  int rank = 0;
+  MPI_Comm_rank(comm, &rank);
+  int firstOnNode = rank;
+  MPI_Allreduce(&rank, &firstOnNode, 1, MPI_INT, MPI_MIN, seissol::Mpi::mpi.sharedMemComm());
+  std::vector<int> nodeOfRank(ranks);
+  MPI_Allgather(&firstOnNode, 1, MPI_INT, nodeOfRank.data(), 1, MPI_INT, comm);
+  const bool spread = env.get("GROUP_PARTITION_SPREAD", true);
+  // the borders of a group spread over its nodes; in blocks, a group lies on few of them
+  auto sortedNodes = nodeOfRank;
+  std::sort(sortedNodes.begin(), sortedNodes.end());
+  const auto nodes =
+      spread ? static_cast<std::size_t>(std::unique(sortedNodes.begin(), sortedNodes.end()) -
+                                        sortedNodes.begin())
+             : std::size_t{1};
 
   PartitionGroups groups;
   if (setting == "model" || setting == "1") {
-    groups = chooseGroups(clusters, ranks, model, tolerance);
+    groups = chooseGroups(clusters, ranks, nodes, model, tolerance);
   } else {
     const auto parsed = parseGroups(setting, clusterCount, ranks);
     if (!parsed.has_value()) {
@@ -344,7 +451,7 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
     }
     groups = *parsed;
     groups.costOfGroup =
-        groupCosts(groupLoads(clusters, groups.groupOfCluster, model), groups.ranksOfGroup);
+        groupCosts(groupLoads(clusters, groups.groupOfCluster, nodes, model), groups.ranksOfGroup);
   }
 
   // what the model gives per simulated second
@@ -367,7 +474,9 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
     }
     logInfo() << "Group" << group << ": the clusters" << first << "to" << last << "on"
               << groups.ranksOfGroup[group] << "ranks, at" << groups.costOfGroup[group] * perSecond
-              << "s each, of which" << fixed * perSecond << "s fixed.";
+              << "s each, of which" << fixed * perSecond << "s fixed;"
+              << (last + 1 < clusterCount ? clusters[last].borderFaces : 0.0)
+              << "faces to the next group.";
     first = last + 1;
   }
   logInfo() << "All clusters on all ranks would cost"
@@ -375,12 +484,18 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
             << "s per simulated second (model: update" << model.update << "s, layer" << model.layer
             << "s, rupture layer" << model.ruptureLayer << "s," << model.layersPerCluster
             << "layers per cluster, the groups but the largest at most" << model.otherShare
-            << "of the costliest rank).";
+            << "of the costliest rank, border" << model.border << "s per face and step).";
   if (groups.groupCount() < 2) {
     logInfo() << "With one group, the partition is the one without groups.";
     return std::nullopt;
   }
   groups.groupOfCluster.resize(allClusters, groups.groupCount() - 1);
+
+  groups.placement = placeGroups(groups, nodeOfRank, spread);
+  if (spread) {
+    logInfo() << "The groups but group" << groups.main
+              << "take their ranks round-robin over the nodes (SEISSOL_GROUP_PARTITION_SPREAD).";
+  }
   return groups;
 }
 

@@ -163,13 +163,16 @@ const ClusteringResult&
   logInfo() << "Computing LTS weights. Done. " << utils::nospace << '(' << finalNumberOfReductions
             << " reductions)";
   logInfo() << "Cluster rates:" << effectiveRates;
+  auto borderFaces = evaluator.borderFaces(clusterIds, effectiveRates.size() + 1);
+  logInfo() << "Faces between neighboring clusters:" << borderFaces;
 
   result_ = ClusteringResult{.clusterIds = std::move(clusterIds),
                              .ratios = std::move(effectiveRates),
                              .wiggleFactor = wiggleFactor,
                              .cellCosts = std::move(cellCosts),
                              .timesteps = std::move(details),
-                             .ruptureFaces = std::move(ruptureFaces)};
+                             .ruptureFaces = std::move(ruptureFaces),
+                             .borderFaces = std::move(borderFaces)};
   return result_;
 }
 

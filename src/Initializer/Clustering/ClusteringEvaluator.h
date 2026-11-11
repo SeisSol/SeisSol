@@ -52,6 +52,10 @@ class ClusteringEvaluator {
   /// Smooths the current clustering without touching the cache.
   std::size_t smoothCurrent();
 
+  /// The faces between neighboring clusters of `clusterIds`, see ClusterSmoother::borderFaces().
+  std::vector<double> borderFaces(const std::vector<std::size_t>& clusterIds,
+                                  std::size_t clusterCount);
+
   [[nodiscard]] const std::vector<std::size_t>& clusterIds() const { return clusterIds_; }
   std::vector<std::size_t>& mutableClusterIds() { return clusterIds_; }
 
