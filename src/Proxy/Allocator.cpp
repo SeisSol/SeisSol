@@ -30,9 +30,16 @@
 #include "Proxy/Constants.h"
 #include "Solver/Settings.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <memory>
 #include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 #ifdef ACL_DEVICE
 #include "Common/Real.h"
@@ -48,8 +55,12 @@ namespace seissol::proxy {
 
 namespace {
 
+/// The proxy's layer: random neighbors and relations, every face of type `faceTp`; or, with
+/// `mesh`, the neighbors and relations of a real mesh layer. There, a regular face takes `faceTp`
+/// and its neighbor, a ghost neighbor stands in by the cell itself (the proxy has one layer), and a
+/// boundary or fault face is a free surface, which reads the cell's own buffer as well.
 template <typename Cfg>
-void fakeData(LTS::Layer& layer, FaceType faceTp) {
+void fakeData(LTS::Layer& layer, FaceType faceTp, const ProxyLayer* mesh) {
   using real = Real<Cfg>;
 
   real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
@@ -80,12 +91,23 @@ void fakeData(LTS::Layer& layer, FaceType faceTp) {
     derivativesDevice[cell] = nullptr;
 
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      cellInformation[cell].faceTypes[f] = faceTp;
-      cellInformation[cell].faceRelations[f][0] = sideDist(rng);
+      std::size_t neighbor = cell;
+      if (mesh == nullptr) {
+        cellInformation[cell].faceTypes[f] = faceTp;
+        cellInformation[cell].faceRelations[f][0] = sideDist(rng);
+        neighbor = cellDist(rng);
+      } else {
+        const auto meshNeighbor = mesh->neighbors[cell][f];
+        const bool regular = mesh->types[cell][f] == 0;
+        cellInformation[cell].faceTypes[f] = regular ? faceTp : FaceType::FreeSurface;
+        cellInformation[cell].faceRelations[f][0] = regular ? mesh->relations[cell][f] : 0;
+        if (regular && meshNeighbor >= 0 && static_cast<std::size_t>(meshNeighbor) < layer.size()) {
+          neighbor = static_cast<std::size_t>(meshNeighbor);
+        }
+      }
       cellInformation[cell].faceRelations[f][1] = 0;
       cellInformation[cell].neighborConfigIds[f] = configIdOf<Cfg>();
 
-      const auto neighbor = cellDist(rng);
       secondaryInformation[cell].faceNeighbors[f].global = neighbor;
       secondaryInformation[cell].faceNeighbors[f].color = 0;
       secondaryInformation[cell].faceNeighbors[f].cell = neighbor;
@@ -96,7 +118,7 @@ void fakeData(LTS::Layer& layer, FaceType faceTp) {
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      switch (faceTp) {
+      switch (cellInformation[cell].faceTypes[f]) {
       case FaceType::FreeSurface:
         faceNeighbors[cell][f] = buffers[cell];
         faceNeighborsDevice[cell][f] = buffersDevice[cell];
@@ -139,13 +161,17 @@ void fakeData(LTS::Layer& layer, FaceType faceTp) {
 }
 } // namespace
 
-ProxyData::ProxyData(std::size_t cellCount, ConfigId config)
-    : cellCount(cellCount), config(config),
+ProxyData::ProxyData(std::size_t cellCount,
+                     ConfigId config,
+                     std::shared_ptr<const ProxyLayer> meshLayer)
+    : cellCount(cellCount), config(config), meshLayer(std::move(meshLayer)),
       layerId(initializer::LayerIdentifier(HaloType::Interior, config, 0)) {}
 
 template <typename Cfg>
-ProxyDataImpl<Cfg>::ProxyDataImpl(std::size_t cellCount, bool enableDR)
-    : ProxyData(cellCount, configIdOf<Cfg>()) {
+ProxyDataImpl<Cfg>::ProxyDataImpl(std::size_t cellCount,
+                                  bool enableDR,
+                                  std::shared_ptr<const ProxyLayer> meshLayer)
+    : ProxyData(cellCount, configIdOf<Cfg>(), std::move(meshLayer)) {
   initGlobalData();
   initDataStructures(enableDR);
   initDataStructuresOnDevice(enableDR);
@@ -240,7 +266,7 @@ void ProxyDataImpl<Cfg>::initDataStructures(bool enableDR) {
   }
 
   /* cell information and integration data*/
-  fakeData<Cfg>(layer, enableDR ? FaceType::DynamicRupture : FaceType::Regular);
+  fakeData<Cfg>(layer, enableDR ? FaceType::DynamicRupture : FaceType::Regular, meshLayer.get());
 
   if (enableDR) {
     // From lts storage
@@ -342,10 +368,42 @@ void ProxyDataImpl<Cfg>::initDataStructuresOnDevice(bool enableDR) {
 #endif // ACL_DEVICE
 }
 
-std::shared_ptr<ProxyData> makeProxyData(ConfigId config, std::size_t cellCount, bool enableDR) {
+std::shared_ptr<const ProxyLayer> readProxyLayer(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::array<std::int64_t, 2> header{};
+  if (!file.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || header[0] < 0 ||
+      header[1] < 0) {
+    throw std::runtime_error("The proxy layer " + path + " cannot be read.");
+  }
+  auto layer = std::make_shared<ProxyLayer>();
+  const auto cells = static_cast<std::size_t>(header[0]);
+  layer->ghosts = static_cast<std::size_t>(header[1]);
+  layer->neighbors.resize(cells);
+  layer->relations.resize(cells);
+  layer->types.resize(cells);
+  for (std::size_t cell = 0; cell < cells; ++cell) {
+    if (!file.read(reinterpret_cast<char*>(layer->neighbors[cell].data()),
+                   sizeof(layer->neighbors[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->relations[cell].data()),
+                   sizeof(layer->relations[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->types[cell].data()),
+                   sizeof(layer->types[cell]))) {
+      throw std::runtime_error("The proxy layer " + path + " ends early.");
+    }
+  }
+  return layer;
+}
+
+std::shared_ptr<ProxyData> makeProxyData(ConfigId config,
+                                         std::size_t cellCount,
+                                         bool enableDR,
+                                         std::shared_ptr<const ProxyLayer> meshLayer) {
+  if (meshLayer != nullptr) {
+    cellCount = meshLayer->neighbors.size();
+  }
   return dispatchConfig(config, [&](auto cfg) -> std::shared_ptr<ProxyData> {
     using Cfg = decltype(cfg);
-    return std::make_shared<ProxyDataImpl<Cfg>>(cellCount, enableDR);
+    return std::make_shared<ProxyDataImpl<Cfg>>(cellCount, enableDR, meshLayer);
   });
 }
 
