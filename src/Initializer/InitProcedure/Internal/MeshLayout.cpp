@@ -15,7 +15,10 @@
 #include "Parallel/MPI.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -24,10 +27,78 @@
 
 namespace seissol::initializer::internal {
 
+std::uint64_t mortonKey(const std::array<double, 3>& point,
+                        const std::array<double, 3>& lo,
+                        const std::array<double, 3>& hi) {
+  constexpr auto Top = (std::uint64_t{1} << MortonBits) - 1;
+  std::uint64_t key = 0;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const double extent = hi[axis] - lo[axis];
+    const double scaled =
+        extent > 0 ? (point[axis] - lo[axis]) / extent * static_cast<double>(Top) : 0.0;
+    const auto quantized =
+        static_cast<std::uint64_t>(std::clamp(scaled, 0.0, static_cast<double>(Top)));
+    for (unsigned bit = 0; bit < MortonBits; ++bit) {
+      key |= ((quantized >> bit) & 1U) << (3 * bit + axis);
+    }
+  }
+  return key;
+}
+
+namespace {
+
+/// Sorts the cells of every interior layer along a Morton curve of their centroids
+/// (CellOrder::Morton), over the bounding box of the rank's centroids; equal keys keep the
+/// global-id order. Only the order within a layer changes: which cells form a layer (configuration,
+/// cluster, halo) stays as it was.
+void sortInteriorLayers(std::vector<ClusterMap>& clusters,
+                        const LTSColorMap& colormap,
+                        const geometry::MeshReader& meshReader) {
+  const auto& elements = meshReader.getElements();
+  const auto& vertices = meshReader.getVertices();
+
+  std::vector<std::array<double, 3>> centroids(elements.size());
+  std::array<double, 3> lo{};
+  std::array<double, 3> hi{};
+  lo.fill(std::numeric_limits<double>::max());
+  hi.fill(std::numeric_limits<double>::lowest());
+  for (std::size_t i = 0; i < elements.size(); ++i) {
+    std::array<double, 3> centroid{};
+    for (const auto vertex : elements[i].vertices) {
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        centroid[axis] += vertices[vertex].coords[axis];
+      }
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      centroid[axis] /= static_cast<double>(Cell::NumVertices);
+      lo[axis] = std::min(lo[axis], centroid[axis]);
+      hi[axis] = std::max(hi[axis], centroid[axis]);
+    }
+    centroids[i] = centroid;
+  }
+
+  std::vector<std::uint64_t> keys(elements.size());
+  for (std::size_t i = 0; i < elements.size(); ++i) {
+    keys[i] = mortonKey(centroids[i], lo, hi);
+  }
+
+  for (std::size_t i = 0; i < clusters.size(); ++i) {
+    if (colormap.argument(i).halo != HaloType::Interior) {
+      continue;
+    }
+    std::ranges::sort(clusters[i].cellMap, [&](std::size_t a, std::size_t b) {
+      return keys[a] != keys[b] ? keys[a] < keys[b] : elements[a].globalId < elements[b].globalId;
+    });
+  }
+}
+
+} // namespace
+
 std::vector<ClusterMap> layoutCells(const std::vector<std::size_t>& color,
                                     const std::vector<std::size_t>& ghostColor,
                                     const LTSColorMap& colormap,
-                                    const geometry::MeshReader& meshReader) {
+                                    const geometry::MeshReader& meshReader,
+                                    CellOrder order) {
   // add cells to color clusters
   std::vector<ClusterMap> clusters(colormap.size());
 
@@ -131,6 +202,11 @@ std::vector<ClusterMap> layoutCells(const std::vector<std::size_t>& color,
         clusters[i].regions.emplace_back(tag, i, color, cells.size(), rank);
       }
     }
+  }
+
+  // the interior layers in the order asked for; the halo regions above keep theirs
+  if (order == CellOrder::Morton) {
+    sortInteriorLayers(clusters, colormap, meshReader);
   }
 
   return clusters;
