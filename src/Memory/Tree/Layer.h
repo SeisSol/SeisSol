@@ -18,6 +18,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <type_traits>
 #include <typeindex>
@@ -63,6 +64,15 @@ struct DualMemoryContainer {
   std::size_t allocationSize{};
   std::size_t allocationAlignment{};
   bool constant{};
+  /**
+   * Where the device part holds the data in a format of its own (the storage offering: a format
+   * yateto's plan pass decided for the device copy, while the host keeps the memory layout): turns
+   * a copy of the host part, given as bytes, into the device part's image, in place. Applied to a
+   * staged copy on every copy to the device; empty where both parts hold the same bytes. Only for
+   * data the host never reads back (constant), and only with separate parts: unified memory has no
+   * point at which to convert.
+   */
+  std::function<void(std::byte*)> deviceImage;
 
   [[nodiscard]] void* get(AllocationPlace place) const {
     if (place == AllocationPlace::Host) {
@@ -205,12 +215,27 @@ struct DualMemoryContainer {
       if (place == AllocationPlace::Host) {
         // do not copy back constant data (we ignore the other direction for now)
         if (!constant) {
+          if (deviceImage) {
+            logError() << "A variable whose device part has a format of its own is copied back to "
+                          "the host.";
+          }
           device::DeviceInstance::instance().api().copyFromAsync(
               host, device, allocationSize, stream);
         }
+      } else if (deviceImage) {
+        // the image of the host part in the device's format, staged here and copied before it goes
+        std::vector<std::byte> staged(allocationSize);
+        std::memcpy(staged.data(), host, allocationSize);
+        deviceImage(staged.data());
+        device::DeviceInstance::instance().api().copyToAsync(
+            device, staged.data(), allocationSize, stream);
+        device::DeviceInstance::instance().api().syncStreamWithHost(stream);
       } else {
         device::DeviceInstance::instance().api().copyToAsync(device, host, allocationSize, stream);
       }
+    } else if (deviceImage && allocationMode == AllocationMode::HostDeviceUnified) {
+      logError()
+          << "A device format needs separate host and device parts; unified memory has none.";
     }
     if (allocationMode == AllocationMode::HostDeviceUnified) {
       // currently broken (?)

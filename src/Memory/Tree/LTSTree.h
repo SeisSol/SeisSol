@@ -258,6 +258,15 @@ class Storage {
     memoryContainer_[index].synchronizeTo(place, stream);
   }
 
+  /// Sets the device image of the variable `StorageT` (DualMemoryContainer::deviceImage); after
+  /// allocateVariables().
+  template <typename StorageT>
+  void setDeviceImage(std::function<void(std::byte*)> image) {
+    const auto index = varmap_.template index<StorageT>();
+    assert(memoryContainer_.size() > index);
+    memoryContainer_[index].deviceImage = std::move(image);
+  }
+
   /// Adds the memory of the variable (or bucket) `StorageT` (cf. HostData).
   template <typename StorageT>
   void varContainers(std::vector<const DualMemoryContainer*>& containers) const {

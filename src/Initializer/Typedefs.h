@@ -23,6 +23,7 @@
 #include "GeneratedCode/tensor.h"
 #include "IO/Datatype/Datatype.h"
 #include "IO/Datatype/Inference.h"
+#include "Kernels/Common.h"
 #include "Kernels/Data.h"
 #include "Kernels/SolverSelector.h"
 #include "Solver/MultipleSimulations.h"
@@ -69,6 +70,25 @@ struct alignas(Alignment) LocalIntegrationData {
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;
 };
+
+/**
+ * Where a GPU kernel binds the star matrix `i` of LocalIntegrationData, in reals from the start of
+ * the struct: the start of the stars' run where their device copy has a format of its own, which
+ * interleaves the three matrices in that run (kernels::deviceRun, made by
+ * initializer::setStarDeviceImages); the matrix's own array otherwise, as on the host.
+ */
+template <typename Cfg>
+constexpr std::size_t starDeviceOffset(std::size_t i) {
+  constexpr auto Real0 = offsetof(LocalIntegrationData<Cfg>, starMatrices) / sizeof(Real<Cfg>);
+  if constexpr (kernels::deviceRun<seissol::tensor::star<Cfg>>() > 0) {
+    static_assert(kernels::deviceRun<seissol::tensor::star<Cfg>>() <=
+                      sizeof(LocalIntegrationData<Cfg>::starMatrices) / sizeof(Real<Cfg>),
+                  "the stars' device run fits the struct's star arrays");
+    return Real0;
+  } else {
+    return Real0 + i * (sizeof(LocalIntegrationData<Cfg>::starMatrices[0]) / sizeof(Real<Cfg>));
+  }
+}
 
 // data for the neighboring boundary integration
 template <typename Cfg>

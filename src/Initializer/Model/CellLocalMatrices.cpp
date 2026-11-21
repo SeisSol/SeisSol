@@ -42,6 +42,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <tuple>
 #include <utils/logger.h>
 #include <vector>
 
@@ -438,6 +440,57 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
           layer, meshReader, ltsStorage, clusterLayout, modelParameters);
     });
   }
+}
+
+void setStarDeviceImages(LTS::Storage& ltsStorage) {
+  bool any = false;
+  forEachConfig([&](auto cfg) { any |= kernels::deviceRun<tensor::star<decltype(cfg)>>() > 0; });
+  if (!any) {
+    return;
+  }
+  std::vector<const DualMemoryContainer*> containers;
+  ltsStorage.varContainers<LTS::LocalIntegration>(containers);
+  const auto* base = static_cast<const std::byte*>(containers.at(0)->host);
+  // per layer holding the variable: its byte offset in the variable, its cells, its configuration
+  std::vector<std::tuple<std::size_t, std::size_t, ConfigId>> layers;
+  for (auto& layer : ltsStorage.leaves()) {
+    const auto* data = static_cast<const std::byte*>(
+        layer.varUntyped(ltsStorage.info<LTS::LocalIntegration>().index));
+    if (data == nullptr || layer.size() == 0 || layer.getIdentifier().halo == HaloType::Ghost) {
+      continue;
+    }
+    layers.emplace_back(
+        static_cast<std::size_t>(data - base), layer.size(), layer.getIdentifier().config);
+  }
+  ltsStorage.setDeviceImage<LTS::LocalIntegration>([layers](std::byte* staged) {
+    for (const auto& [offset, cells, config] : layers) {
+      dispatchConfig(config, [&](auto cfg) {
+        using Cfg = decltype(cfg);
+        using real = Real<Cfg>;
+        if constexpr (kernels::deviceRun<tensor::star<Cfg>>() > 0) {
+          constexpr std::size_t Run = kernels::deviceRun<tensor::star<Cfg>>();
+          constexpr std::size_t Size = tensor::star<Cfg>::size(0);
+          constexpr std::size_t Stars = offsetof(LocalIntegrationData<Cfg>, starMatrices);
+          static_assert(Run <= 3 * Size, "the stars' device run fits the struct's star arrays");
+          for (std::size_t cell = 0; cell < cells; ++cell) {
+            std::byte* at = staged + offset + cell * sizeof(LocalIntegrationData<Cfg>) + Stars;
+            real stars[3 * Size];
+            real image[Run] = {};
+            std::memcpy(stars, at, sizeof(stars));
+            for (std::size_t d = 0; d < 3; ++d) {
+              for (std::size_t j = 0; j < Size; ++j) {
+                const int to = tensor::star<Cfg>::DeviceIndex[tensor::star<Cfg>::index(d)][j];
+                if (to >= 0) {
+                  image[to] = stars[d * Size + j];
+                }
+              }
+            }
+            std::memcpy(at, image, sizeof(image));
+          }
+        }
+      });
+    }
+  });
 }
 
 } // namespace seissol::initializer

@@ -6,6 +6,7 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+import os
 from abc import ABC, abstractmethod
 
 import numpy as np
@@ -257,6 +258,28 @@ class ADERDGBase(ABC):
         out so that an equation can reshape its matrices in between."""
         memoryLayoutFromFile(memLayout, self.db, clones)
         self.kwargs = kwargs
+        self.markDeviceFormats()
+
+    def markDeviceFormats(self):
+        """Marks the tensors whose device copy takes a format the generation
+        decides (yateto's attribute `format: 'device'`; storage offering, stage
+        S1), where SEISSOL_DEVICE_FORMATS names them (comma-separated; `stars`).
+        Off by default.
+
+        SeisSol's side of the promise for the stars: the device image of
+        LocalIntegration is made from the host's through tensor.h's
+        DeviceIndex (initializer::setStarDeviceImages), and the GPU kernels bind
+        every star at the start of the family's run (kernels::starDeviceOffset).
+        The host keeps the memory layout this file decided.
+        """
+        wanted = set(
+            filter(None, os.environ.get("SEISSOL_DEVICE_FORMATS", "").split(","))
+        )
+        if "stars" in wanted:
+            for tensor in self.db.star.values():
+                tensor.setAttributes(
+                    {**tensor.attributes().as_dict(), "format": "device"}
+                )
 
     def configure(self, matricesDir, memLayout, kwargs, extra=()):
         """Reads this equation's matrix file, plus any the solver needs, and

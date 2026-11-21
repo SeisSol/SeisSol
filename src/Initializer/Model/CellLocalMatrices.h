@@ -24,6 +24,15 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
                                  const ClusterLayout& clusterLayout,
                                  const parameters::ModelParameters& modelParameters);
 
+/**
+ * Where a configuration's star matrices have a device format of their own (yateto's plan pass; the
+ * storage offering, stage S1): makes LocalIntegration's device part from the host's at every copy
+ * to the device, the three matrices of a cell interleaved in one run as tensor.h's DeviceIndex
+ * says; the host keeps them as the memory layout has them. Nothing where no configuration's stars
+ * have one. After allocateVariables().
+ */
+void setStarDeviceImages(LTS::Storage& ltsStorage);
+
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_INITIALIZER_MODEL_CELLLOCALMATRICES_H_

@@ -18,6 +18,7 @@
 #include "Initializer/InitProcedure/Internal/Buckets.h"
 #include "Initializer/InitProcedure/Internal/LtsSetup.h"
 #include "Initializer/InitProcedure/Internal/Scratchpads.h"
+#include "Initializer/Model/CellLocalMatrices.h"
 #include "Initializer/TimeStepping/ClusterLayout.h"
 #include "Initializer/TimeStepping/Halo.h"
 #include "Internal/MeshLayout.h"
@@ -232,6 +233,8 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   }
   ltsStorage.allocateVariables();
   ltsStorage.touchVariables();
+  // the stars' device format, where a configuration has one (storage offering S1)
+  setStarDeviceImages(ltsStorage);
   backmap.setSize(meshReader.getElements().size(), copyCount);
 
   StorageBackmap<Cell::NumFaces> backmapGhost;

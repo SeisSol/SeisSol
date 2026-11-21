@@ -211,8 +211,7 @@ void Local<Cfg>::computeBatchedIntegral(
     SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
     for (size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
       volKrnl.star(i) = localIntegrationPtrs;
-      volKrnl.extraOffset_star(i) =
-          SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+      volKrnl.extraOffset_star(i) = starDeviceOffset<Cfg>(i);
     }
 
     constexpr auto SourceMatrixOffset =

@@ -74,6 +74,21 @@
 
 namespace seissol {
 namespace kernels {
+
+/**
+ * The reals of the run the members of the tensor family `T` share on the device, where yateto's
+ * plan pass gave its device copy a format of its own (tensor.h's `DeviceRun`; the storage
+ * offering's `members` kind), else 0: the device then holds the memory layout. 0 as well for a
+ * family the configuration has not (`void`).
+ */
+template <typename T>
+constexpr std::size_t deviceRun() {
+  if constexpr (requires { T::DeviceRun; }) {
+    return T::DeviceRun;
+  } else {
+    return 0;
+  }
+}
 /**
  * Gets the number of basis functions for the given convergence order.
  *

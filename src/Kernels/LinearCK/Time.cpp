@@ -171,8 +171,7 @@ void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
     for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
       derivativesKrnl.star(i) = localIntegrationPtrs;
-      derivativesKrnl.extraOffset_star(i) =
-          SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+      derivativesKrnl.extraOffset_star(i) = starDeviceOffset<Cfg>(i);
     }
 
     constexpr auto SourceMatrixOffset =
