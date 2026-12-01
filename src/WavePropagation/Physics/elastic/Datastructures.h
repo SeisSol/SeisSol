@@ -131,6 +131,11 @@ inline const std::unordered_map<std::string, double ElasticMaterial::*>
                                   {"lambda", &ElasticMaterial::lambda},
                                   {"mu", &ElasticMaterial::mu}};
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Elastic, Mechanisms> {
+  using Type = ElasticMaterial;
+};
+
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ELASTIC_DATASTRUCTURES_H_

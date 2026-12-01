@@ -44,6 +44,12 @@ struct StiffSourceRow {
   std::size_t target;
 };
 
+/// The material of the kind `Type` with `Mechanisms` relaxation mechanisms (where it has any); each
+/// material declares itself as its kind next to its datastructure
+/// (WavePropagation/Physics/<material>/Datastructures.h).
+template <MaterialType Type, std::size_t Mechanisms>
+struct MaterialTypeSelector;
+
 struct Material {
   static constexpr std::size_t NumQuantities = 0;      // ?
   static constexpr std::size_t NumberPerMechanism = 0; // ?
@@ -52,6 +58,10 @@ struct Material {
 
   static constexpr std::size_t VelocityOffset = 0;
   static constexpr std::size_t TractionComponents = 0;
+  /// the quantities of the tractions and the velocities of the Riemann problem at a free surface
+  /// of a solid (see getTransposedFreeSurfaceGodunovState()), one wave per traction
+  static constexpr std::array<int, 3> FreeSurfaceTractions{0, 3, 5};
+  static constexpr std::array<int, 3> FreeSurfaceVelocities{6, 7, 8};
   static constexpr std::size_t Mechanisms = 0;                // ?
   static constexpr MaterialType Type = MaterialType::Solid;   // ?
   static constexpr LocalSolver Solver = LocalSolver::Unknown; // ?

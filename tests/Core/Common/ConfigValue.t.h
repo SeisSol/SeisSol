@@ -36,13 +36,6 @@ TEST_CASE("Configuration names" * doctest::test_suite("common")) {
   }
 
   SUBCASE("Distinct values have distinct names, which read back") {
-    constexpr std::array Materials{model::MaterialType::Solid,
-                                   model::MaterialType::Acoustic,
-                                   model::MaterialType::Elastic,
-                                   model::MaterialType::Viscoelastic,
-                                   model::MaterialType::Viscoacoustic,
-                                   model::MaterialType::Anisotropic,
-                                   model::MaterialType::Poroelastic};
     constexpr std::array Precisions{RealType::F32, RealType::F64};
     constexpr std::array<std::size_t, 4> Mechanisms{0, 1, 3, 10};
     constexpr std::array<std::size_t, 4> Orders{1, 2, 6, 11};
@@ -50,7 +43,9 @@ TEST_CASE("Configuration names" * doctest::test_suite("common")) {
 
     std::set<std::string> names;
     std::size_t count = 0;
-    for (const auto material : Materials) {
+    // every kind of material of the build (MaterialType.h), by its name
+    for (const auto& [material, materialName] : model::MaterialTypeNames) {
+      CHECK(materialTypeName(material) == materialName);
       for (const auto mechanisms : Mechanisms) {
         for (const auto order : Orders) {
           for (const auto precision : Precisions) {

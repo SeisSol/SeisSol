@@ -235,7 +235,7 @@ struct MaterialSetup<PoroElasticMaterial> : public MaterialSetupDefaults<PoroEla
     if (faceType == FaceType::FreeSurface) {
       Matrix realR = matR.real();
       getTransposedFreeSurfaceGodunovState<PoroElasticMaterial>(
-          MaterialType::Poroelastic, qGodLocal, qGodNeighbor, realR);
+          false, qGodLocal, qGodNeighbor, realR);
     } else {
       // Only the outgoing (negative eigenvalue) projector is computed; qGodLocal is its complement.
       //

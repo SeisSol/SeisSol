@@ -162,10 +162,9 @@ struct MaterialSetup<ElasticMaterial> : public MaterialSetupDefaults<ElasticMate
     }
 
     if (faceType == FaceType::FreeSurface) {
-      const MaterialType materialtype =
-          testIfAcoustic(local.mu) ? MaterialType::Acoustic : MaterialType::Elastic;
+      // a cell without shear modulus is a fluid
       getTransposedFreeSurfaceGodunovState<ElasticMaterial>(
-          materialtype, qGodLocal, qGodNeighbor, matR);
+          testIfAcoustic(local.mu), qGodLocal, qGodNeighbor, matR);
     } else {
       // chi selects the waves travelling away from the local cell; everything else (the incoming
       // waves and the non-propagating null-space modes) belongs to the local subsystem. Since the

@@ -244,7 +244,7 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
 
     if (faceType == FaceType::FreeSurface) {
       getTransposedFreeSurfaceGodunovState<AnisotropicMaterial>(
-          MaterialType::Anisotropic, qGodLocal, qGodNeighbor, matR);
+          false, qGodLocal, qGodNeighbor, matR);
 
     } else {
       // The three outgoing quasi-P/quasi-S waves go to the neighbor subsystem; the incoming waves

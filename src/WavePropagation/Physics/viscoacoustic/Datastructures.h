@@ -190,6 +190,11 @@ inline const std::unordered_map<std::string, double ViscoAcousticMaterial<N>::*>
                                            {"lambda", &ViscoAcousticMaterial<N>::lambda},
                                            {"Qp", &ViscoAcousticMaterial<N>::qp}};
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Viscoacoustic, Mechanisms> {
+  using Type = ViscoAcousticMaterial<Mechanisms>;
+};
+
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_DATASTRUCTURES_H_

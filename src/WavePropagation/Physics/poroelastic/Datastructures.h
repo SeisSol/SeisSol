@@ -28,6 +28,9 @@ struct PoroElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t NumberPerMechanism = 0;
   static constexpr std::size_t Mechanisms = 0;
   static constexpr MaterialType Type = MaterialType::Poroelastic;
+  // the pressure of the fluid and its velocities take part in the Riemann problem at a free surface
+  static constexpr std::array<int, 4> FreeSurfaceTractions{0, 3, 5, 9};
+  static constexpr std::array<int, 6> FreeSurfaceVelocities{6, 7, 8, 10, 11, 12};
   static inline const std::string Text = "poroelastic";
   /// The material the Riemann problem at a face of a cell is posed in; the fluid takes part in
   /// it, unlike in the elastic material this one derives from.
@@ -147,6 +150,11 @@ inline const std::unordered_map<std::string, double PoroElasticMaterial::*>
     PoroElasticMaterial::OptionalParameterMap{
         {"interface_conductance", &PoroElasticMaterial::interfaceConductance},
     };
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Poroelastic, Mechanisms> {
+  using Type = PoroElasticMaterial;
+};
 
 } // namespace seissol::model
 

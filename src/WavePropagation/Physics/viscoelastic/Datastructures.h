@@ -217,6 +217,11 @@ inline const std::unordered_map<std::string, double ViscoElasticMaterial<N>::*>
                                           {"Qp", &ViscoElasticMaterial<N>::qp},
                                           {"Qs", &ViscoElasticMaterial<N>::qs}};
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Viscoelastic, Mechanisms> {
+  using Type = ViscoElasticMaterial<Mechanisms>;
+};
+
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_DATASTRUCTURES_H_

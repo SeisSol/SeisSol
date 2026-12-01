@@ -266,13 +266,12 @@ MaterialT neighborAs(const NeighborT& neighbor) {
   }
 }
 
-// TODO: move to materials (currently not possible due to the acoustic-in-elastic "hack")
-// Tmaterial is the material the state is set up for; materialtype says how to treat it.
+// Tmaterial is the material the state is set up for, whose quantities of the tractions and the
+// velocities at a free surface (FreeSurfaceTractions, FreeSurfaceVelocities) pose the Riemann
+// problem there; `fluid` treats it as a fluid instead (e.g. an elastic material without shear
+// modulus), with a pressure and a normal velocity.
 template <typename Tmaterial, typename T, typename Tmatrix>
-void getTransposedFreeSurfaceGodunovState(MaterialType materialtype,
-                                          T& qGodLocal,
-                                          T& qGodNeighbor,
-                                          Tmatrix& matR);
+void getTransposedFreeSurfaceGodunovState(bool fluid, T& qGodLocal, T& qGodNeighbor, Tmatrix& matR);
 
 /*
  * Calculates the so called Bond matrix. Anisotropic materials are characterized by
@@ -544,7 +543,8 @@ seissol::eigenvalues::Eigenpair<std::complex<double>, Tmaterial::NumQuantities>
       ++evPos;
     }
   }
-  constexpr int ExpectedEv = Tmaterial::Type == MaterialType::Poroelastic ? 4 : 3;
+  // one wave per traction of the Riemann problem
+  constexpr auto ExpectedEv = static_cast<int>(Tmaterial::FreeSurfaceTractions.size());
   assert(evNeg == ExpectedEv);
   assert(evPos == ExpectedEv);
 
@@ -569,7 +569,7 @@ seissol::eigenvalues::Eigenpair<std::complex<double>, Tmaterial::NumQuantities>
 };
 
 template <typename Tmaterial, typename T, typename Tmatrix>
-void seissol::model::getTransposedFreeSurfaceGodunovState(MaterialType materialtype,
+void seissol::model::getTransposedFreeSurfaceGodunovState(bool fluid,
                                                           T& qGodLocal,
                                                           T& qGodNeighbor,
                                                           Tmatrix& matR) {
@@ -582,39 +582,24 @@ void seissol::model::getTransposedFreeSurfaceGodunovState(MaterialType materialt
   // matR == eigenvector matrix
 
   qGodLocal.setZero();
-  switch (materialtype) {
-  case MaterialType::Viscoacoustic:
-    [[fallthrough]];
-  case MaterialType::Acoustic: {
-    // Acoustic material only has one traction (=pressure) and one velocity comp.
-    // relevant to the Riemann problem
+  if (fluid) {
+    // a fluid only has one traction (=pressure) and one velocity component relevant to the Riemann
+    // problem
     qGodLocal(0, 6) = -1 * matR(6, 0) * 1 / matR(0, 0); // mS
     qGodLocal(6, 6) = 1.0;
-    break;
-  }
-  case MaterialType::Poroelastic: {
-    using Matrix44 = Eigen::Matrix<double, 4, 4>;
-    using Matrix64 = Eigen::Matrix<double, 6, 4>;
-
-    const std::array<int, 4> tractionIndices = {0, 3, 5, 9};
-    const std::array<int, 6> velocityIndices = {6, 7, 8, 10, 11, 12};
-    const std::array<int, 4> columnIndices = {0, 1, 2, 3};
-    const Matrix44 matR11 = matR(tractionIndices, columnIndices);
-    const Matrix64 matR21 = matR(velocityIndices, columnIndices);
-    const Matrix64 matS = (-(matR21 * matR11.inverse())).eval();
-    setBlocks(qGodLocal, matS, tractionIndices, velocityIndices);
-    break;
-  }
-  default: {
-    const std::array<int, 3> tractionIndices = {0, 3, 5};
-    const std::array<int, 3> velocityIndices = {6, 7, 8};
-    using Matrix33 = Eigen::Matrix<double, 3, 3>;
-    const Matrix33 matR11 = matR(tractionIndices, {0, 1, 2});
-    const Matrix33 matR21 = matR(velocityIndices, {0, 1, 2});
-    const Matrix33 matS = (-(matR21 * matR11.inverse())).eval();
-    setBlocks(qGodLocal, matS, tractionIndices, velocityIndices);
-    break;
-  }
+  } else {
+    constexpr auto Tractions = Tmaterial::FreeSurfaceTractions.size();
+    constexpr auto Velocities = Tmaterial::FreeSurfaceVelocities.size();
+    std::array<int, Tractions> columnIndices{};
+    for (std::size_t i = 0; i < Tractions; ++i) {
+      columnIndices[i] = static_cast<int>(i);
+    }
+    const Eigen::Matrix<double, Tractions, Tractions> matR11 =
+        matR(Tmaterial::FreeSurfaceTractions, columnIndices);
+    const Eigen::Matrix<double, Velocities, Tractions> matR21 =
+        matR(Tmaterial::FreeSurfaceVelocities, columnIndices);
+    const Eigen::Matrix<double, Velocities, Tractions> matS = (-(matR21 * matR11.inverse())).eval();
+    setBlocks(qGodLocal, matS, Tmaterial::FreeSurfaceTractions, Tmaterial::FreeSurfaceVelocities);
   }
 }
 

@@ -21,12 +21,9 @@
 #include "WavePropagation/Solver/STP/Setup.h"
 #endif
 
-#include "WavePropagation/Physics/acoustic/Setup.h"
-#include "WavePropagation/Physics/anisotropic/Setup.h"
-#include "WavePropagation/Physics/elastic/Setup.h"
-#include "WavePropagation/Physics/poroelastic/Setup.h"
-#include "WavePropagation/Physics/viscoacoustic/Setup.h"
-#include "WavePropagation/Physics/viscoelastic/Setup.h"
+// the setup of every material, as the build gathers it from the materials of SeisSol
+// (src/configprint.cmake)
+#include "MaterialSetup.h"
 
 // IWYU pragma: end_exports
 

@@ -134,6 +134,11 @@ inline const std::unordered_map<std::string, double AnisotropicMaterial::*>
         {"c56", &AnisotropicMaterial::c56}, {"c66", &AnisotropicMaterial::c66},
     };
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Anisotropic, Mechanisms> {
+  using Type = AnisotropicMaterial;
+};
+
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ANISOTROPIC_DATASTRUCTURES_H_

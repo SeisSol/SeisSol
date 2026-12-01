@@ -119,6 +119,11 @@ inline const std::unordered_map<std::string, double AcousticMaterial::*>
         {"lambda", &AcousticMaterial::lambda},
     };
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Acoustic, Mechanisms> {
+  using Type = AcousticMaterial;
+};
+
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_DATASTRUCTURES_H_

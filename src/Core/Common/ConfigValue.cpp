@@ -27,15 +27,8 @@ namespace {
 template <typename T>
 using NameEntry = std::pair<T, std::string_view>;
 
-constexpr std::array<NameEntry<model::MaterialType>, 7> MaterialNames{{
-    {model::MaterialType::Solid, "solid"},
-    {model::MaterialType::Acoustic, "acoustic"},
-    {model::MaterialType::Elastic, "elastic"},
-    {model::MaterialType::Viscoelastic, "viscoelastic"},
-    {model::MaterialType::Viscoacoustic, "viscoacoustic"},
-    {model::MaterialType::Anisotropic, "anisotropic"},
-    {model::MaterialType::Poroelastic, "poroelastic"},
-}};
+// (the names of the kinds of material come with them, see MaterialType.h)
+constexpr const auto& MaterialNames = model::MaterialTypeNames;
 
 constexpr std::array<NameEntry<SolverType>, 3> SolverNames{{
     {SolverType::LinearCK, "linearck"},
