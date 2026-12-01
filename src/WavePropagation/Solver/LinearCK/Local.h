@@ -14,13 +14,9 @@
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Solver/Local.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
 
 #include <memory>
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#include "WavePropagation/Solver/AnalyticalBoundary.h"
-#pragma GCC diagnostic pop
-#include "WavePropagation/Physics/InitialField.h"
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
@@ -56,22 +52,15 @@ class Local : public LocalKernel<Cfg> {
   protected:
   kernel::volume<Cfg> volumeKernelPrototype_;
   kernel::localFlux<Cfg> localFluxKernelPrototype_;
-  kernel::localFluxNodal<Cfg> nodalLfKrnlPrototype_;
 
-  kernels::AnalyticalBoundary<Cfg> analyticalBoundary_;
-
-  kernel::fsgFlux<Cfg> fsgFlux_;
-  kernel::dirichletFlux<Cfg> dirichletFlux_;
+  //! the boundary conditions that the local integral computes
+  LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_volume<Cfg> deviceVolumeKernelPrototype_;
   kernel::gpu_localFlux<Cfg> deviceLocalFluxKernelPrototype_;
   kernel::gpu_localFluxAll<Cfg> deviceLocalFluxAllKernelPrototype_;
-  kernel::gpu_localFluxNodal<Cfg> deviceNodalLfKrnlPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
-
-  kernel::gpu_fsgFlux<Cfg> deviceFsgFlux_;
-  kernel::gpu_dirichletFlux<Cfg> deviceDirichletFlux_;
 #endif
 };
 

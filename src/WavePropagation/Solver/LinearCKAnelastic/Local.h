@@ -13,9 +13,9 @@
 #include "Core/Common/Real.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/InitialField.h"
-#include "WavePropagation/Solver/AnalyticalBoundary.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Local.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
 
 #include <memory>
 
@@ -51,21 +51,14 @@ class Local : public LocalKernel<Cfg> {
   kernel::localFluxExt<Cfg> localFluxKernelPrototype_;
   kernel::local<Cfg> localKernelPrototype_;
 
-  kernel::fsgFlux<Cfg> fsgFlux_;
-  kernel::dirichletFlux<Cfg> dirichletFlux_;
-  kernel::localFluxNodal<Cfg> nodalLfKrnlPrototype_;
-
-  kernels::AnalyticalBoundary<Cfg> analyticalBoundary_;
+  //! the boundary conditions that the local integral computes
+  LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_volumeExt<Cfg> deviceVolumeKernelPrototype_;
   kernel::gpu_localFluxExt<Cfg> deviceLocalFluxKernelPrototype_;
   kernel::gpu_local<Cfg> deviceLocalKernelPrototype_;
   kernel::gpu_fluxLocalAll<Cfg> deviceFluxLocalAllKernelPrototype_;
-
-  kernel::gpu_fsgFlux<Cfg> deviceFsgFlux_;
-  kernel::gpu_dirichletFlux<Cfg> deviceDirichletFlux_;
-  kernel::gpu_localFluxNodal<Cfg> deviceNodalLfKrnlPrototype_;
   // folds the extended DOFs into the DOFs and the memory variables, as the neighbor integral does
   kernel::gpu_neighbor<Cfg> deviceFoldKrnlPrototype_;
 #endif
