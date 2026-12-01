@@ -43,6 +43,19 @@ class Feature {
   /// adds the work of the feature to the clusters of the cells of `cells`, once they exist
   virtual void addStages(TimeManager& /*timeManager*/, LTS::Storage& /*cells*/) {}
 
+  /// sets up what the feature adds to the run once the cells of `cells` have their materials (the
+  /// side conditions of the run), e.g. its sources in the cells; work it adds to the clusters comes
+  /// after that of addStages()
+  virtual void initSideConditions(TimeManager& /*timeManager*/, LTS::Storage& /*cells*/) {}
+
+  /// sets the sizes of the scratchpads that the feature needs on a device in the layers of `cells`,
+  /// once the cells are set up; the storage allocates them afterwards
+  virtual void sizeScratchpads(LTS::Storage& /*cells*/) {}
+
+  /// records the batches of the work of the feature on a device: on the layers of `cells` (once
+  /// their scratchpads exist), and on its own storages
+  virtual void recordBatches(LTS::Storage& /*cells*/) {}
+
   /// registers what the checkpoints hold of the feature in `checkpoint`, after the variables of
   /// the cells of `cells` (the tree "lts"), e.g. its own variables of the cells or a tree of its
   /// own

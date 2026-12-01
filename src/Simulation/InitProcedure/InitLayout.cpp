@@ -26,12 +26,10 @@
 #include "Core/TimeStepping/Layout/MeshLayout.h"
 #include "Features/DynamicRupture/Solver/DynamicRuptureFeature.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Features/Plasticity/Solver/PlasticityFeature.h"
 #include "Simulation/Estimator.h"
-#include "Simulation/InitProcedure/Internal/Scratchpads.h"
+#include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
-#include "WavePropagation/Output/IntegrationFeature.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/Buckets.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -108,10 +106,8 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
              return std::ranges::find(mask, true) != mask.end();
            });
   });
-  const auto settings = SimulationSettings(seissolParams.plasticity.enabled,
-                                           needsIntegration,
-                                           runConfigs.simulationCount,
-                                           configValue(runConfigs.config).numSimulations);
+  const auto settings = SimulationSettings(
+      needsIntegration, runConfigs.simulationCount, configValue(runConfigs.config).numSimulations);
 
   seissolInstance.memoryManager().setSimulationSettings(settings);
 
@@ -128,14 +124,11 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
               << "fused simulations only fill up the last copy; they are not written.";
   }
 
-  // the features of the run, in the order their work runs in: e.g. the plasticity before the time
-  // integral of the DOFs for the outputs, which integrates the DOFs after the plasticity
+  // the features of the run, the dynamic rupture among them with its friction law
   auto& memoryManager = seissolInstance.memoryManager();
+  memoryManager.initializeFrictionLaw();
+  makeFeatures(seissolInstance, settings);
   auto& features = seissolInstance.features();
-  features.clear();
-  features.push_back(std::make_unique<seissol::kernels::PlasticityFeature>(
-      seissolInstance, seissolParams.plasticity, memoryManager.globalDataStore()));
-  features.push_back(std::make_unique<seissol::kernels::IntegrationFeature>(settings.integrate));
 
   auto& ltsStorage = memoryManager.ltsStorage();
   auto& backmap = memoryManager.backmap();
@@ -171,8 +164,6 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       }
     }
   }
-
-  seissolInstance.memoryManager().initializeFrictionLaw();
 
   logInfo() << "Setting up DR...";
 
@@ -228,7 +219,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   }
 
   if constexpr (isDeviceOn()) {
-    seissol::initializer::internal::deriveRequiredScratchpadMemoryForDr(drStorage);
+    seissol::dr::sizeFaceScratchpads(drStorage);
     drStorage.allocateScratchPads(useScratchpadPerLayer(seissolInstance.env()) ||
                                           useConcurrentClusters(seissolInstance.env())
                                       ? initializer::ScratchpadSharing::PerLayer
@@ -240,18 +231,6 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   const auto haloCommunication = bucketsAndCommunication(ltsStorage, meshLayoutCopy);
 
   logInfo() << "Setting up kernel clusters...";
-  // the dynamic rupture, once its friction law and its outputs exist
-  features.push_back(
-      std::make_unique<seissol::dr::DynamicRuptureFeature>(seissolInstance,
-                                                           memoryManager.drStorage(),
-                                                           memoryManager.drDescriptor(),
-                                                           settings.copyCount(),
-                                                           memoryManager.globalDataStore(),
-                                                           memoryManager.frictionLaw(),
-                                                           memoryManager.frictionLawDevice(),
-                                                           memoryManager.faultOutputManager(),
-                                                           seissolParams.timeStepping.endTime));
-
   // the clusters of the faces of the features, e.g. of the dynamic rupture
   std::vector<seissol::solver::FaceClusterFactory*> faceClusters;
   for (auto& feature : features) {

@@ -28,14 +28,16 @@
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/Factory.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
+#include "Features/DynamicRupture/Solver/DynamicRuptureFeature.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
+#include "Features/Plasticity/Solver/PlasticityFeature.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
-#include "Simulation/InitProcedure/Internal/Recording.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -51,7 +53,6 @@
 #include <utility>
 
 #ifdef ACL_DEVICE
-#include "Simulation/InitProcedure/Internal/Scratchpads.h"
 
 #include <Device/device.h>
 #endif
@@ -223,7 +224,7 @@ void SyntheticData<Cfg>::initCells(FaceType faceType) {
                                      initializer::EnumLayer<ConfigId>({configIdOf<Cfg>()}));
 
   const bool plasticity = plasticity_ != CellPlasticity::None;
-  const SimulationSettings settings(plasticity, false, Cfg::NumSimulations, Cfg::NumSimulations);
+  const SimulationSettings settings(false, Cfg::NumSimulations, Cfg::NumSimulations);
   LTS::addTo(ltsStorage_);
   LTS::addWavePropagation(ltsStorage_, settings);
   LTSPlasticity::addTo(ltsStorage_, plasticity);
@@ -552,15 +553,23 @@ void SyntheticData<Cfg>::initDevice() {
   }
   device.api().syncDefaultStreamWithHost();
 
-  initializer::internal::deriveRequiredScratchpadMemoryForWp(plasticity, ltsStorage_);
+  initializer::sizeWavePropagationScratchpads(ltsStorage_);
+  if (plasticity) {
+    kernels::sizePlasticityScratchpads(ltsStorage_);
+  }
   ltsStorage_.allocateScratchPads();
   if (dynamicRupture_) {
-    initializer::internal::deriveRequiredScratchpadMemoryForDr(drStorage_);
+    dr::sizeFaceScratchpads(drStorage_);
     drStorage_.allocateScratchPads();
   }
 #endif
-  initializer::internal::setupRecorders(
-      ltsStorage_, drStorage_, plasticity, GravitationalAcceleration);
+  if constexpr (isDeviceOn()) {
+    initializer::recordWavePropagation(ltsStorage_, GravitationalAcceleration);
+    if (plasticity) {
+      kernels::recordPlasticity(ltsStorage_);
+    }
+    dr::recordFaceBatches(drStorage_);
+  }
 }
 
 #define SEISSOL_CONFIG_INSTANTIATE(Cfg) template class SyntheticData<Cfg>;

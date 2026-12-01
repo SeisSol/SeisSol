@@ -4,7 +4,8 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#include "Scratchpads.h"
+
+#include "DeviceBatches.h"
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
@@ -13,10 +14,10 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
-#include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/LocalIntegrationRecorder.h"
+#include "WavePropagation/Solver/NeighIntegrationRecorder.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -24,13 +25,13 @@
 #include <cstddef>
 #include <unordered_set>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 namespace {
 
 /// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`.
 template <typename Cfg>
-void deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::Layer& layer) {
+void sizeScratchpads(LTS::Layer& layer) {
   using real = Real<Cfg>;
   constexpr size_t TotalDerivativesSize = kernels::SolverOf<Cfg>::DerivativesSize;
   constexpr size_t NodalDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
@@ -46,7 +47,6 @@ void deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::Layer& layer) {
   std::size_t integratedDofsCounterNeighbor{0};
   std::size_t nodalDisplacementsCounter{0};
   std::size_t analyticCounter = 0;
-  std::size_t numPlasticCells = 0;
   // at most, as each face counts here, but a neighbor (and side) only once in the recorder
   std::size_t configBoundaryBytes = 0;
 
@@ -60,9 +60,6 @@ void deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::Layer& layer) {
     }
     if (needsScratchMemForStepIntegral) {
       ++integratedDofsCounterLocal;
-    }
-    if (cellInformation[cell].plasticityEnabled) {
-      ++numPlasticCells;
     }
 
     // include data provided by ghost layers
@@ -118,38 +115,26 @@ void deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::Layer& layer) {
   layer.setEntrySize<LTS::AnalyticScratch>(analyticCounter * tensor::INodal<Cfg>::size() *
                                            sizeof(real));
   layer.setEntrySize<LTS::ConfigBoundaryScratch>(configBoundaryBytes);
-
-  if (plasticity) {
-    layer.setEntrySize<LTSPlasticity::FlagScratch>(numPlasticCells * sizeof(unsigned));
-    layer.setEntrySize<LTSPlasticity::QStressNodalScratch>(
-        numPlasticCells * tensor::QStressNodal<Cfg>::Size * sizeof(real));
-  }
-}
-
-/// Sets the sizes of the scratchpads of a layer of fault faces of the configuration `Cfg`.
-template <typename Cfg>
-void deriveRequiredScratchpadMemoryForDr(DynamicRupture::Layer& layer) {
-  constexpr size_t IdofsSize = tensor::Q<Cfg>::size() * sizeof(Real<Cfg>);
-  const auto layerSize = layer.size();
-  layer.setEntrySize<DynamicRupture::IdofsPlusOnDevice>(IdofsSize * layerSize);
-  layer.setEntrySize<DynamicRupture::IdofsMinusOnDevice>(IdofsSize * layerSize);
 }
 
 } // namespace
 
-void deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::Storage& ltsStorage) {
-  for (auto& layer : ltsStorage.leaves(Ghost)) {
+void sizeWavePropagationScratchpads(LTS::Storage& cells) {
+  for (auto& layer : cells.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config,
+                   [&](auto cfg) { sizeScratchpads<decltype(cfg)>(layer); });
+  }
+}
+
+void recordWavePropagation(LTS::Storage& cells, double gravitationalAcceleration) {
+  // every layer is recorded in its configuration
+  for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      deriveRequiredScratchpadMemoryForWp<decltype(cfg)>(plasticity, layer);
+      using Cfg = decltype(cfg);
+      recording::LocalIntegrationRecorder<Cfg>(gravitationalAcceleration).record(layer);
+      recording::NeighIntegrationRecorder<Cfg>().record(layer);
     });
   }
 }
 
-void deriveRequiredScratchpadMemoryForDr(DynamicRupture::Storage& drStorage) {
-  for (auto& layer : drStorage.leaves()) {
-    dispatchConfig(layer.getIdentifier().config,
-                   [&](auto cfg) { deriveRequiredScratchpadMemoryForDr<decltype(cfg)>(layer); });
-  }
-}
-
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer

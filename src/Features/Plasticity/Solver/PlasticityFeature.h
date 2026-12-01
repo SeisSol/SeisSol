@@ -34,6 +34,10 @@ class PlasticityFeature : public seissol::solver::Feature {
 
   void addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) override;
 
+  void sizeScratchpads(LTS::Storage& cells) override;
+
+  void recordBatches(LTS::Storage& cells) override;
+
   void registerCheckpoint(io::instance::checkpoint::CheckpointManager& checkpoint,
                           LTS::Storage& cells) override;
 
@@ -42,6 +46,13 @@ class PlasticityFeature : public seissol::solver::Feature {
   initializer::parameters::PlasticityParameters parameters_;
   GlobalDataStore& globalData_;
 };
+
+/// Sets the sizes of the scratchpads of the plasticity on a device in the copy and interior layers
+/// of `cells`: for their cells that may yield.
+void sizePlasticityScratchpads(LTS::Storage& cells);
+
+/// Records the batches of the plasticity of the copy and interior layers of `cells` on a device.
+void recordPlasticity(LTS::Storage& cells);
 
 } // namespace seissol::kernels
 

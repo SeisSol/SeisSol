@@ -133,7 +133,6 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
 
   // set up simulator
   auto& sim = seissolInstance.simulator();
-  sim.setUsePlasticity(seissolParams.plasticity.enabled);
   sim.setFinalTime(seissolParams.timeStepping.endTime);
   if (const auto steps = seissolInstance.measuringSteps()) {
     // a run that measures what the cells cost goes for some time steps of the largest cluster

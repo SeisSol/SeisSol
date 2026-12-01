@@ -52,8 +52,6 @@ void Simulator::setFinalTime(double finalTime) {
   this->finalTime_ = finalTime;
 }
 
-void Simulator::setUsePlasticity(bool plasticity) { usePlasticity_ = plasticity; }
-
 void Simulator::setCurrentTime(double currentTime) {
   assert(currentTime >= 0);
   this->currentTime_ = currentTime;

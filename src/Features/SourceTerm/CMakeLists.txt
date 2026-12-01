@@ -9,6 +9,7 @@ add_library(seissol-sourceterm OBJECT
     Physics/PointSource.cpp
     Setup/FSRMReader.cpp
     Setup/Manager.cpp
+    Setup/SourceTermFeature.cpp
     Solver/PointSourceClusterOnHost.cpp
 )
 

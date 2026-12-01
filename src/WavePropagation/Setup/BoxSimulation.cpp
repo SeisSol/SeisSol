@@ -245,9 +245,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   // the cells in their layers, with the halo
   const auto colorMap = cellColorMap(clusterLayout_->globalClusterCount, runConfigs.configs());
   const auto colors = colorCells(*mesh_, colorMap, runConfigs);
-  const auto settings = dispatchConfig(config, [](auto cfg) {
-    return SimulationSettings(false, false, 1, decltype(cfg)::NumSimulations);
-  });
+  const auto settings = dispatchConfig(
+      config, [](auto cfg) { return SimulationSettings(false, 1, decltype(cfg)::NumSimulations); });
   LTS::addTo(storage_);
   LTS::addWavePropagation(storage_, settings);
   storage_.setName("box");

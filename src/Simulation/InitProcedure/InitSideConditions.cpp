@@ -14,7 +14,6 @@
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/InitialConditions/Physics/Scenario/Registry.h"
 #include "Features/InitialConditions/Setup/InitialFieldProjection.h"
-#include "Features/SourceTerm/Setup/Manager.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/ModelParameters.h"
@@ -28,7 +27,6 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -168,25 +166,16 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
   }
 }
 
-void initSource(seissol::SeisSol& seissolInstance) {
-  const auto& srcparams = seissolInstance.parameters().source;
-  auto& memoryManager = seissolInstance.memoryManager();
-  seissol::sourceterm::Manager::loadSources(srcparams.type,
-                                            srcparams.fileName.c_str(),
-                                            seissolInstance.meshReader(),
-                                            memoryManager.ltsStorage(),
-                                            memoryManager.backmap(),
-                                            memoryManager.simulationSettings(),
-                                            seissolInstance.timeManager());
-}
-
 } // namespace
 
 void initSideConditions(seissol::SeisSol& seissolInstance) {
   logInfo() << "Setting initial conditions.";
   initInitialCondition(seissolInstance);
-  logInfo() << "Reading source.";
-  initSource(seissolInstance);
+  // what the features add once the cells have their materials, e.g. the point sources
+  for (auto& feature : seissolInstance.features()) {
+    feature->initSideConditions(seissolInstance.timeManager(),
+                                seissolInstance.memoryManager().ltsStorage());
+  }
 }
 
 } // namespace seissol::initializer::initprocedure

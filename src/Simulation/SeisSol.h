@@ -26,8 +26,6 @@
 #include "Core/TimeStepping/Feature.h"
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
-#include "Features/SourceTerm/Setup/Manager.h"
-#include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
 #include "Simulation/EnergyOutput.h"
 #include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
@@ -37,7 +35,6 @@
 #include "WavePropagation/Output/ReceiverWriter.h"
 
 #include <cstdint>
-#include <list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -179,13 +176,6 @@ class SeisSol : public RunContext {
   writer::MiniSeisSolWriter& miniSeisSolWriter() { return miniSeisSolWriter_; }
 
   const std::optional<std::string>& checkpointLoadFile() { return checkpointLoadFile_; }
-  /**
-   * Reference for timeMirrorManagers to be accessed externally when required
-   */
-  std::list<seissol::physics::InstantaneousTimeMirrorManager>& getTimeMirrorManagers() {
-    return timeMirrorManagers_;
-  }
-
   /// The features of the run (see solver::Feature), in the order their hooks run in.
   std::vector<std::unique_ptr<solver::Feature>>& features() { return features_; }
 
@@ -295,9 +285,6 @@ class SeisSol : public RunContext {
 
   //! Mini SeisSol measurement, written with the rest of the output
   writer::MiniSeisSolWriter miniSeisSolWriter_;
-
-  //! TimeMirror Managers
-  std::list<seissol::physics::InstantaneousTimeMirrorManager> timeMirrorManagers_;
 
   //! the features of the run, made with its layout
   std::vector<std::unique_ptr<solver::Feature>> features_;

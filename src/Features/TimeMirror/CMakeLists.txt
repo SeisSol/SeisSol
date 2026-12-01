@@ -7,6 +7,7 @@
 
 add_library(seissol-timemirror OBJECT
     Solver/InstantaneousTimeMirrorManager.cpp
+    Solver/TimeMirrorFeature.cpp
 )
 
 target_link_libraries(seissol-timemirror PUBLIC seissol-common-properties)

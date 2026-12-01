@@ -44,7 +44,8 @@ std::size_t DynamicRuptureClusterFactory::faceCount(std::size_t layerId) const {
   return storage_.layer(layerId).size();
 }
 
-void DynamicRuptureClusterFactory::prepare(const initializer::ClusterLayout& clusterLayout) {
+void DynamicRuptureClusterFactory::prepare(
+    const seissol::initializer::ClusterLayout& clusterLayout) {
   std::vector<std::size_t> facesPerCluster(clusterLayout.globalClusterCount);
   for (const auto& layer : storage_.leaves()) {
     facesPerCluster[layer.getIdentifier().lts] += layer.size();
@@ -73,11 +74,11 @@ void DynamicRuptureClusterFactory::prepare(const initializer::ClusterLayout& clu
   }
 }
 
-std::unique_ptr<solver::FaceCluster>
-    DynamicRuptureClusterFactory::makeCluster(std::size_t layerId,
-                                              const initializer::ClusterLayout& clusterLayout,
-                                              Executor executor,
-                                              const solver::ClusterMonitoring& monitoring) {
+std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
+    std::size_t layerId,
+    const seissol::initializer::ClusterLayout& clusterLayout,
+    Executor executor,
+    const solver::ClusterMonitoring& monitoring) {
   auto& layer = storage_.layer(layerId);
   const auto clusterId = layer.getIdentifier().lts;
   return dispatchConfig(layer.getIdentifier().config,

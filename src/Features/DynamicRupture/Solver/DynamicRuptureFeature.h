@@ -45,6 +45,9 @@ class DynamicRuptureFeature : public solver::Feature {
 
   [[nodiscard]] solver::FaceClusterFactory* faceClusters() override { return &clusters_; }
 
+  /// the batches of the faces of the fault (see recordFaceBatches())
+  void recordBatches(LTS::Storage& cells) override;
+
   /// the faces of the fault in a tree of their own ("dynrup"), with the state of the friction law
   void registerCheckpoint(io::instance::checkpoint::CheckpointManager& checkpoint,
                           LTS::Storage& cells) override;
@@ -55,6 +58,12 @@ class DynamicRuptureFeature : public solver::Feature {
   std::size_t copyCount_;
   DynamicRuptureClusterFactory clusters_;
 };
+
+/// Sets the sizes of the scratchpads of the faces of `faces` on a device.
+void sizeFaceScratchpads(DynamicRupture::Storage& faces);
+
+/// Records the batches of the faces of `faces` on a device, each layer in its configuration.
+void recordFaceBatches(DynamicRupture::Storage& faces);
 
 } // namespace seissol::dr
 

@@ -46,11 +46,11 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   /// decides when the receivers of each output on the fault take their samples: at the multiples
   /// of its interval, which may follow the time step of the first time cluster with faces on any
   /// rank
-  void prepare(const initializer::ClusterLayout& clusterLayout) override;
+  void prepare(const seissol::initializer::ClusterLayout& clusterLayout) override;
 
   std::unique_ptr<solver::FaceCluster>
       makeCluster(std::size_t layerId,
-                  const initializer::ClusterLayout& clusterLayout,
+                  const seissol::initializer::ClusterLayout& clusterLayout,
                   Executor executor,
                   const solver::ClusterMonitoring& monitoring) override;
 

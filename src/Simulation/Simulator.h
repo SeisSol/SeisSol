@@ -26,9 +26,6 @@ class Simulator {
   //! final time of the simulation
   double finalTime_{0};
 
-  //! usePlasticity = true if plasticity is on
-  bool usePlasticity_{false};
-
   //! If true, the while loop of the simulation will be aborted (see terminator)
   bool aborted_{false};
 
@@ -53,13 +50,6 @@ class Simulator {
    * @param finalTime final time.
    **/
   void setFinalTime(double finalTime);
-
-  /**
-   * Sets the usePlasticity
-   *
-   * @param plasticity = 1 if plasticity is on
-   **/
-  void setUsePlasticity(bool plasticity);
 
   /**
    * Sets the current time of the simulation (useful for checkpoints)

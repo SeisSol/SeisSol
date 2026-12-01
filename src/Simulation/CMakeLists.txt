@@ -15,6 +15,7 @@ add_library(seissol-simulation OBJECT
     BuiltConfigs.cpp
     EnergyOutput.cpp
     Estimator.cpp
+    InitProcedure/Features.cpp
     InitProcedure/Init.cpp
     InitProcedure/InitIO.cpp
     InitProcedure/InitLayout.cpp
@@ -24,8 +25,6 @@ add_library(seissol-simulation OBJECT
     InitProcedure/Internal/Boundary.cpp
     InitProcedure/Internal/ConfigBoundaryCheck.cpp
     InitProcedure/Internal/FaceTypeCheck.cpp
-    InitProcedure/Internal/Recording.cpp
-    InitProcedure/Internal/Scratchpads.cpp
     MemoryManager.cpp
     Parameters/CubeGeneratorParameters.cpp
     Parameters/DRParameters.cpp

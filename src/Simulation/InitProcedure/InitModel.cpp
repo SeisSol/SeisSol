@@ -32,13 +32,10 @@
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Features/Plasticity/Solver/Storage.h"
-#include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
 #include "GeneratedCode/init.h"
 #include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/InitProcedure/Internal/ConfigBoundaryCheck.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
-#include "Simulation/InitProcedure/Internal/Recording.h"
-#include "Simulation/InitProcedure/Internal/Scratchpads.h"
 #include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
@@ -49,6 +46,7 @@
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Setup/BoundaryMappings.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
+#include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -325,7 +323,7 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
 
   // \todo Move this to some common initialization place
-  auto& meshReader = seissolInstance.meshReader();
+  const auto& meshReader = seissolInstance.meshReader();
   auto& memoryManager = seissolInstance.memoryManager();
 
   // the Dirichlet conditions of the simulations of the run, from each of their files once
@@ -361,37 +359,13 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
 
   memoryManager.initFrictionData();
 
-  internal::setupRecorders(memoryManager.ltsStorage(),
-                           memoryManager.drStorage(),
-                           seissolParams.plasticity.enabled,
-                           seissolParams.wavePropagation.gravitationalAcceleration);
-
-  const auto itmParameters = seissolInstance.parameters().timeMirror;
-
-  if (itmParameters.itmEnabled) {
-    auto& timeMirrorManagers = seissolInstance.getTimeMirrorManagers();
-    const double scalingFactor = itmParameters.itmVelocityScalingFactor;
-    const double startingTime = itmParameters.itmStartingTime;
-
-    auto& ltsStorage = memoryManager.ltsStorage();
-    const auto* clusterLayout = &seissolInstance.timeManager().getClusterLayout();
-
-    // fixed to one inversion (if you want more, add a loop here); the clusters exist since the
-    // layout, and the mirrors scale their time steps
-    auto& increaseManager = timeMirrorManagers.emplace_back(
-        seissolInstance, itmParameters, seissolParams.wavePropagation);
-    auto& decreaseManager = timeMirrorManagers.emplace_back(
-        seissolInstance, itmParameters, seissolParams.wavePropagation);
-
-    initializeTimeMirrorManagers(scalingFactor,
-                                 startingTime,
-                                 &meshReader,
-                                 ltsStorage,
-                                 increaseManager,
-                                 decreaseManager,
-                                 itmParameters,
-                                 clusterLayout,
-                                 seissolInstance.timeManager().allClusters());
+  if constexpr (isDeviceOn()) {
+    // the batches of the wave propagation, and those of the features
+    recordWavePropagation(memoryManager.ltsStorage(),
+                          seissolParams.wavePropagation.gravitationalAcceleration);
+    for (auto& feature : seissolInstance.features()) {
+      feature->recordBatches(memoryManager.ltsStorage());
+    }
   }
 }
 
@@ -404,8 +378,10 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
 
     auto& ltsStorage = seissolInstance.memoryManager().ltsStorage();
 
-    seissol::initializer::internal::deriveRequiredScratchpadMemoryForWp(
-        seissolInstance.parameters().plasticity.enabled, ltsStorage);
+    sizeWavePropagationScratchpads(ltsStorage);
+    for (auto& feature : seissolInstance.features()) {
+      feature->sizeScratchpads(ltsStorage);
+    }
     ltsStorage.allocateScratchPads(useScratchpadPerLayer(seissolInstance.env()) ||
                                            useConcurrentClusters(seissolInstance.env())
                                        ? initializer::ScratchpadSharing::PerLayer
