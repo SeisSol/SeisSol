@@ -32,10 +32,11 @@ struct BoxMeshSpec {
   //! the corner of the box with the smallest coordinates, and the extent of the box
   CoordinateT origin{0, 0, 0};
   CoordinateT extent{1, 1, 1};
-  //! whether the box is periodic along an axis, which needs three cubes along it at least;
-  //! otherwise, the faces at the ends of the axis have the boundary tag `boundaryTag`
+  //! whether the box is periodic along an axis, which needs two cubes along it at least
   std::array<bool, Cell::Dim> periodic{true, true, true};
-  std::uint32_t boundaryTag{5};
+  //! the boundary tags of the faces at the lower and the upper end of each axis that is not
+  //! periodic (see FaceMap; the default face map takes 1 for the free surface, 5 for absorbing)
+  std::array<std::array<std::uint32_t, 2>, Cell::Dim> boundaryTags{{{5, 5}, {5, 5}, {5, 5}}};
   //! the mesh group of a cell by its center; group 1 for all cells if empty
   std::function<int(const CoordinateT& center)> group;
 };

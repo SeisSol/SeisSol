@@ -7,6 +7,7 @@
 
 #include "BoxSimulation.h"
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -186,7 +187,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                  static_cast<double>(spec.cubes[1]),
                  static_cast<double>(spec.cubes[2])},
       .periodic = {true, true, true},
-      .boundaryTag = 0,
+      .boundaryTags = {},
       .group = [](const CoordinateT& center) { return 1 + static_cast<int>(center[1]); }};
   auto reader = geometry::readBoxMesh(meshSpec, faceMap_);
 

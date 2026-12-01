@@ -234,6 +234,58 @@ def turned_point(values, rotation):
     return rotation @ point
 
 
+def generate_mesh(parameters, spec):
+    """Has SeisSol mesh the box of the mesh spec `spec` (see minimesh.py) itself, with its cube
+    generator, in place of reading the mesh: the same cubes, of the same extent and around the same
+    center, with the same boundary conditions; a periodic axis has the tag 6 at both ends. Only a
+    plain box can be generated: no faults, no split groups, no skew, no rotation, no planes of
+    their own, and the vertices numbered along the lattice."""
+    plain = {
+        "faults": (),
+        "group_splits": (),
+        "group_base": 1,
+        "skew": 0.0,
+        "relabel": 0,
+        "rotation": (),
+        "planes": (),
+    }
+    for key, value in plain.items():
+        given = spec.get(key, value)
+        # (JSON gives lists for the tuples)
+        if isinstance(value, tuple):
+            given = tuple(given)
+        if given != value:
+            raise SystemExit(
+                f"the cube generator makes no mesh with {key} = {given!r}; "
+                "it meshes plain boxes only"
+            )
+    origin = spec.get("origin") or [-0.5 * length for length in spec["size"]]
+    tags = {}
+    for key, tag in spec.get("boundary", (("all", 1),)):
+        if key == "all":
+            tags.update(
+                {f"{axis}{end}": tag for axis in "xyz" for end in ("min", "max")}
+            )
+        else:
+            tags[key] = tag
+    parameters.set("MeshNml", "meshgenerator", "'cubegenerator'")
+    parameters.set("MeshNml", "MeshFile", "''")
+    for index, axis in enumerate("xyz"):
+        periodic = spec["periodic"][index]
+        parameters.set("CubeGenerator", f"cube{axis}", str(spec["cells"][index]))
+        parameters.set(
+            "CubeGenerator", f"cubes{axis}", repr(float(spec["size"][index]))
+        )
+        parameters.set(
+            "CubeGenerator",
+            f"cubet{axis}",
+            repr(float(origin[index]) + 0.5 * float(spec["size"][index])),
+        )
+        for end in ("min", "max"):
+            tag = 6 if periodic else tags[f"{axis}{end}"]
+            parameters.set("CubeGenerator", f"cube{end}{axis}", str(tag))
+
+
 def turn_case(work, parameters, rotation):
     """Turn a case with the mesh it runs on, which minimesh.py turned by the
     matrix `rotation` (see TURNED there): the receivers, the reference point
@@ -1211,8 +1263,15 @@ def _command_run(args):
         manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
         result["mesh-id"] = manifest["mesh-id"]
 
-    # an absolute mesh path keeps the working directory free of copies
-    parameters.set("MeshNml", "MeshFile", f"'{Path(args.mesh).resolve()}'")
+    if args.generate_mesh:
+        if not args.mesh_manifest:
+            raise SystemExit(
+                "--generate-mesh needs the manifest of the mesh to generate"
+            )
+        generate_mesh(parameters, manifest["spec"])
+    else:
+        # an absolute mesh path keeps the working directory free of copies
+        parameters.set("MeshNml", "MeshFile", f"'{Path(args.mesh).resolve()}'")
     # the contiguous distribution from the file order is the only decomposition
     # that is reproducible across rank counts and partitioner versions
     parameters.set("MeshNml", "PartitioningLib", "'none'")
@@ -3853,6 +3912,11 @@ def main(argv=None):
     run.add_argument("--work-dir", required=True)
     run.add_argument("--mesh", required=True)
     run.add_argument("--mesh-manifest", help="the generator's manifest of the mesh")
+    run.add_argument(
+        "--generate-mesh",
+        action="store_true",
+        help="let SeisSol generate the mesh of the manifest with its cube generator",
+    )
     run.add_argument("--parameters", required=True)
     run.add_argument("--result")
     run.add_argument("--ranks", type=int, default=1)

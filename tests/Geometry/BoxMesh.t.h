@@ -61,7 +61,7 @@ TEST_CASE("A box mesh consists of the tetrahedra of its cubes" * doctest::test_s
         .origin = {-1.0, 0.0, 2.0},
         .extent = {3.0, 2.0, 1.0},
         .periodic = {periodic, periodic, periodic},
-        .boundaryTag = 5,
+        .boundaryTags = {{{5, 5}, {5, 5}, {5, 5}}},
         .group = [](const CoordinateT& center) { return center[1] < 1.0 ? 1 : 2; }};
     const auto reader = boxmeshtest::partitionedBox(spec, faceMap);
     const auto rank = Mpi::mpi.rank();
@@ -110,6 +110,41 @@ TEST_CASE("A box mesh consists of the tetrahedra of its cubes" * doctest::test_s
     CHECK(groupTwoSum == doctest::Approx(cellSum / 2));
     reader->verifyMeshOrientation();
   }
+}
+
+TEST_CASE("A box mesh has the boundary tags of the ends of its axes" *
+          doctest::test_suite("geometry")) {
+  const auto faceMap = defaultFaceMap();
+  // periodic along x with the fewest cubes, a free surface at the lower end of y and the upper
+  // end of z, absorbing at the other two
+  const geometry::BoxMeshSpec spec{.cubes = {2, 3, 2},
+                                   .origin = {0, 0, 0},
+                                   .extent = {2, 3, 2},
+                                   .periodic = {true, false, false},
+                                   .boundaryTags = {{{6, 6}, {1, 5}, {5, 1}}},
+                                   .group = {}};
+  const auto reader = boxmeshtest::partitionedBox(spec, faceMap);
+  const auto rank = Mpi::mpi.rank();
+
+  std::array<double, 3> sums{};
+  auto& [freeSurface, absorbing, other] = sums;
+  for (const auto& element : reader->getElements()) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (element.neighbors[face].hasValue() || element.neighborRanks[face] != rank) {
+        continue;
+      }
+      const auto type = element.boundaries[face];
+      freeSurface += type == FaceType::FreeSurface ? 1 : 0;
+      absorbing += type == FaceType::Outflow ? 1 : 0;
+      other += type != FaceType::FreeSurface && type != FaceType::Outflow ? 1 : 0;
+    }
+  }
+  Mpi::mpi.allreduceContainer(sums, MPI_SUM);
+  // two triangles per square: 2 x 2 squares at the ends of y, 2 x 3 at those of z
+  CHECK(freeSurface == doctest::Approx(2 * (2 * 2 + 2 * 3)));
+  CHECK(absorbing == doctest::Approx(2 * (2 * 2 + 2 * 3)));
+  CHECK(other == doctest::Approx(0));
+  reader->verifyMeshOrientation();
 }
 
 } // namespace seissol::unit_test

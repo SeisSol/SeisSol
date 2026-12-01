@@ -29,6 +29,7 @@
 #include "Features/SourceTerm/Setup/FSRMReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
+#include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/Parameters/ParameterOverrides.h"
 #include "Simulation/Parameters/ParameterReader.h"
@@ -47,6 +48,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <easi/Component.h>
 #include <easi/YAMLParser.h>
@@ -240,11 +242,17 @@ bool isYamlFile(const std::string& path) {
   return extension == ".yaml" || extension == ".yml";
 }
 
-json::Value meshSection(const parameters::MeshParameters& mesh, Report& report) {
+json::Value meshSection(const parameters::MeshParameters& mesh,
+                        const parameters::CubeGeneratorParameters& cube,
+                        Report& report) {
   json::Value section;
   section["file"] = mesh.meshFileName;
   if (mesh.meshFormat == parameters::MeshFormat::CubeGenerator) {
+    // no mesh file to check: the box of cubes, each cut into six cells (see geometry::readBoxMesh)
     section["format"] = "cubeGenerator";
+    section["cells"] = 6 * static_cast<std::uint64_t>(cube.cubeX) * cube.cubeY * cube.cubeZ;
+    section["vertices"] =
+        static_cast<std::uint64_t>(cube.cubeX + 1) * (cube.cubeY + 1) * (cube.cubeZ + 1);
     return section;
   }
   section["format"] = "puml";
@@ -1253,7 +1261,7 @@ int preflight(const std::string& parameterFile,
   }
 
   report.step("mesh");
-  report["mesh"] = meshSection(seissolParameters.mesh, report);
+  report["mesh"] = meshSection(seissolParameters.mesh, seissolParameters.cubeGenerator, report);
 
   if (checkpoint.has_value()) {
     report.step("checkpoint");

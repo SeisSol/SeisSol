@@ -64,8 +64,8 @@ std::size_t boxCellCount(const BoxMeshSpec& spec) {
 
 std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec, const FaceMap& faceMap) {
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
-    if (spec.cubes[d] == 0 || (spec.periodic[d] && spec.cubes[d] < 3)) {
-      logError() << "A box needs one cube along each axis at least, and three along a periodic one;"
+    if (spec.cubes[d] == 0 || (spec.periodic[d] && spec.cubes[d] < 2)) {
+      logError() << "A box needs one cube along each axis at least, and two along a periodic one;"
                  << "got" << spec.cubes[d] << "along axis" << d << ".";
     }
   }
@@ -160,7 +160,8 @@ std::unique_ptr<PUMLReader> readBoxMesh(const BoxMeshSpec& spec, const FaceMap& 
           }
         }
         if (lower || upper) {
-          tags |= static_cast<std::uint64_t>(spec.boundaryTag & 0xff) << (8 * face);
+          const auto tag = spec.boundaryTags[d][upper ? 1 : 0];
+          tags |= static_cast<std::uint64_t>(tag & 0xff) << (8 * face);
         }
       }
     }

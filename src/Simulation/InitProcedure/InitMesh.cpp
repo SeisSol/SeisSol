@@ -17,6 +17,7 @@
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
 #include "Simulation/Estimator.h"
+#include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "WavePropagation/Setup/Timesteps.h"
 
@@ -34,6 +35,7 @@
 #include <utils/logger.h>
 #include <vector>
 #ifdef USE_HDF
+#include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/PUMLReader.h"
 
 #include <hdf5.h>
@@ -134,6 +136,97 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
             << maxPointValue[2] << ">";
 }
 
+#ifdef USE_HDF
+/// The reader of the PUML mesh file of the run, with the face map `faceMap`, which has to outlive
+/// it.
+std::unique_ptr<seissol::geometry::PUMLReader>
+    readPumlFile(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
+                 const seissol::FaceMap& faceMap) {
+  logInfo() << "Reading PUML mesh";
+
+  auto boundaryFormat = seissolParams.mesh.pumlBoundaryFormat;
+  auto topologyFormat = seissolParams.mesh.pumlTopologyFormat;
+
+  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto ||
+      topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
+    logInfo() << "Inferring boundary format.";
+    MPI_Info info = MPI_INFO_NULL;
+    const hid_t plistId = _eh(H5Pcreate(H5P_FILE_ACCESS));
+    _eh(H5Pset_fapl_mpio(plistId, seissol::Mpi::mpi.comm(), info));
+    const hid_t dataFile =
+        _eh(H5Fopen(seissolParams.mesh.meshFileName.c_str(), H5F_ACC_RDONLY, plistId));
+
+    if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
+      boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
+    }
+    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+
+    _eh(H5Fclose(dataFile));
+    _eh(H5Pclose(plistId));
+  }
+
+  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I32) {
+    logInfo() << "Using boundary format: i32 (4xi8)";
+  }
+  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I64) {
+    logInfo() << "Using boundary format: i64 (4xi16)";
+  }
+  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I32x4) {
+    logInfo() << "Using boundary format: i32x4 (4xi32)";
+  }
+
+  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Geometric) {
+    logInfo() << "Using the geometric topology.";
+  }
+  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::IdentifyFace) {
+    logInfo() << "Using a topology mesh.";
+  }
+  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::IdentifyVertex) {
+    logInfo() << "Using vertex identification for topology.";
+  }
+
+  return std::make_unique<seissol::geometry::PUMLReader>(
+      seissolParams.mesh.meshFileName, faceMap, boundaryFormat, topologyFormat);
+}
+
+/// The boundary tag of the cube generator for a periodic axis, on both of its ends.
+constexpr unsigned int PeriodicCubeTag = 6;
+
+/**
+ * The reader of the box of the cube generator of the run (see geometry::readBoxMesh()), with the
+ * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
+ * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
+ * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic.
+ */
+std::unique_ptr<seissol::geometry::PUMLReader>
+    generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
+                 const seissol::FaceMap& faceMap) {
+  const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
+                                                                 {cube.cubeMinY, cube.cubeMaxY},
+                                                                 {cube.cubeMinZ, cube.cubeMaxZ}}};
+  const std::array<double, Cell::Dim> extent{cube.cubeSx, cube.cubeSy, cube.cubeSz};
+  const std::array<double, Cell::Dim> center{cube.cubeTx, cube.cubeTy, cube.cubeTz};
+
+  seissol::geometry::BoxMeshSpec spec;
+  spec.cubes = {cube.cubeX, cube.cubeY, cube.cubeZ};
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    const bool lower = tags[d][0] == PeriodicCubeTag;
+    const bool upper = tags[d][1] == PeriodicCubeTag;
+    if (lower != upper) {
+      logError() << "The cube generator makes an axis periodic with the boundary tag 6 at both of"
+                 << "its ends; axis" << d << "has it at one end only.";
+    }
+    spec.periodic[d] = lower;
+    spec.boundaryTags[d] = {tags[d][0], tags[d][1]};
+    spec.extent[d] = extent[d];
+    spec.origin[d] = center[d] - extent[d] / 2;
+  }
+  logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
+            << spec.cubes[2] << "cubes (the cube generator).";
+  return seissol::geometry::readBoxMesh(spec, faceMap);
+}
+#endif // defined(USE_HDF)
+
 void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
                   seissol::SeisSol& seissolInstance) {
 #ifdef USE_HDF
@@ -176,49 +269,6 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     const bool measure = miniSeisSolEnabled && seissol::Mpi::mpi.size() > 1;
     configCostFactors =
         seissol::solver::configCostFactors(configs, seissolParams.runConfigs.config, measure);
-  }
-
-  logInfo() << "Reading PUML mesh";
-
-  auto boundaryFormat = seissolParams.mesh.pumlBoundaryFormat;
-  auto topologyFormat = seissolParams.mesh.pumlTopologyFormat;
-
-  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto ||
-      topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
-    logInfo() << "Inferring boundary format.";
-    MPI_Info info = MPI_INFO_NULL;
-    const hid_t plistId = _eh(H5Pcreate(H5P_FILE_ACCESS));
-    _eh(H5Pset_fapl_mpio(plistId, seissol::Mpi::mpi.comm(), info));
-    const hid_t dataFile =
-        _eh(H5Fopen(seissolParams.mesh.meshFileName.c_str(), H5F_ACC_RDONLY, plistId));
-
-    if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
-      boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
-    }
-    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
-
-    _eh(H5Fclose(dataFile));
-    _eh(H5Pclose(plistId));
-  }
-
-  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I32) {
-    logInfo() << "Using boundary format: i32 (4xi8)";
-  }
-  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I64) {
-    logInfo() << "Using boundary format: i64 (4xi16)";
-  }
-  if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::I32x4) {
-    logInfo() << "Using boundary format: i32x4 (4xi32)";
-  }
-
-  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Geometric) {
-    logInfo() << "Using the geometric topology.";
-  }
-  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::IdentifyFace) {
-    logInfo() << "Using a topology mesh.";
-  }
-  if (topologyFormat == seissol::initializer::parameters::TopologyFormat::IdentifyVertex) {
-    logInfo() << "Using vertex identification for topology.";
   }
 
   seissol::Stopwatch watch;
@@ -270,10 +320,12 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     weightModel = seissol::initializer::getVertexWeightModel(
         seissolParams.timeStepping.lts.getLtsWeightsType());
   }
-  // the reader reads the mesh; then the clustering and the weights of its cells decide how it gets
-  // partitioned
-  auto meshReader = std::make_unique<seissol::geometry::PUMLReader>(
-      seissolParams.mesh.meshFileName, faceMap, boundaryFormat, topologyFormat);
+  // the reader reads the mesh (or generates the cube); then the clustering and the weights of its
+  // cells decide how it gets partitioned
+  auto meshReader =
+      seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
+          ? generateCube(seissolParams.cubeGenerator, faceMap)
+          : readPumlFile(seissolParams, faceMap);
   seissol::initializer::clusterAndPartition(
       *meshReader, clustering, *weightModel, seissolParams.mesh.partitioningLib, nodeWeight);
   seissolInstance.setMeshReader(std::move(meshReader));
@@ -300,17 +352,6 @@ size_t getNumOutgoingEdges(const seissol::geometry::MeshReader& meshReader) {
   return numEdges;
 }
 
-void readCubeGenerator(const seissol::initializer::parameters::SeisSolParameters& /*seissolParams*/,
-                       seissol::SeisSol& /*seissolInstance*/) {
-  // unpack seissolParams
-  // const auto cubeParameters = seissolParams.cubeGenerator;
-
-  // seissolInstance.setMeshReader();
-  // TODO: re-code and re-enable
-
-  logError() << "The cube generator is (currently) not supported.";
-}
-
 } // namespace
 
 void initMesh(seissol::SeisSol& seissolInstance) {
@@ -332,12 +373,9 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   watch.start();
 
   switch (meshFormat) {
-  case seissol::initializer::parameters::MeshFormat::PUML: {
-    readMeshPUML(seissolParams, seissolInstance);
-    break;
-  }
+  case seissol::initializer::parameters::MeshFormat::PUML:
   case seissol::initializer::parameters::MeshFormat::CubeGenerator: {
-    readCubeGenerator(seissolParams, seissolInstance);
+    readMeshPUML(seissolParams, seissolInstance);
     break;
   }
   default:

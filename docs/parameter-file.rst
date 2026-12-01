@@ -261,6 +261,36 @@ Sections
 Additional, more detailed information on several sections are listed
 here.
 
+.. _cube-generator:
+
+Cube generator
+~~~~~~~~~~~~~~
+
+With ``meshgenerator = 'cubegenerator'`` in ``&MeshNml``, SeisSol meshes a box itself, without a mesh file: it cuts the box into cubes, and every cube into six tetrahedra.
+The ``&CubeGenerator`` section describes the box:
+
+.. code-block:: fortran
+
+  &CubeGenerator
+  cubeX = 10              ! the cubes along x, y and z (two at least along a periodic axis)
+  cubeY = 10
+  cubeZ = 10
+  cubeS = 100             ! the extent of the box along all axes ...
+  cubeSx = 100            ! ... or along each of them
+  cubeTx = 0              ! the center of the box
+  cubeTy = 0
+  cubeTz = 0
+  cubeMinX = 6            ! the boundary tags at the lower and the upper end of each axis:
+  cubeMaxX = 6            ! 1 free surface, 5 absorbing (see the face map), and 6 at both ends
+  cubeMinY = 1            ! of an axis to make it periodic
+  cubeMaxY = 5
+  cubeMinZ = 6
+  cubeMaxZ = 6
+  /
+
+All cells are in mesh group 1.
+The cells are partitioned with the partitioning library of ``&MeshNml``, as those of a mesh file.
+
 Dynamic rupture
 ~~~~~~~~~~~~~~~
 

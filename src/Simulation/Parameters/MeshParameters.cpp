@@ -24,7 +24,10 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
       "meshgenerator",
       defaults.meshFormat,
       {{"puml", MeshFormat::PUML}, {"cubegenerator", MeshFormat::CubeGenerator}});
-  const std::string meshFileName = reader->readPathOrFail("meshfile", "No mesh file given.");
+  // the cube generator makes its mesh itself
+  const std::string meshFileName = meshFormat == MeshFormat::CubeGenerator
+                                       ? reader->readPath("meshfile").value_or("")
+                                       : reader->readPathOrFail("meshfile", "No mesh file given.");
   const std::string partitioningLib =
       reader->readWithDefault("partitioninglib", defaults.partitioningLib);
   const auto pumlBoundaryFormat =

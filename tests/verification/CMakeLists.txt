@@ -280,7 +280,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [MATERIAL file] [RANKS n] [THREADS n] [STEPS n]
 #                      [TIMESTEP dt] [THRESHOLDS file] [EXPECT_ZERO]
 #                      [EXPECT_FAILURE regex] [NO_SNAPSHOT] [SNAPSHOT_KEY key]
-#                      [SNAPSHOT_EVERYWHERE] [LTS]
+#                      [SNAPSHOT_EVERYWHERE] [LTS] [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
 #                      [ACTIVITY column:threshold ...]
@@ -310,11 +310,14 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster.
+#
+# A case with GENERATE_MESH has SeisSol generate its mesh, a plain box, with
+# the cube generator rather than read it: MESH then only gives the box.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART"
       "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
@@ -378,6 +381,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_LTS)
     list(APPEND arguments --lts)
+  endif()
+  if (MT_GENERATE_MESH)
+    list(APPEND arguments --generate-mesh)
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"

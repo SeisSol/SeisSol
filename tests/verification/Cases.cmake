@@ -1727,6 +1727,20 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS convergence)
 
+# The same planar wave on the same box, which SeisSol meshes itself (the cube
+# generator) rather than read periodic162.
+seissol_add_minitest(
+    NAME convergence-cubegenerator
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds.json
+    GENERATE_MESH
+    NO_SNAPSHOT
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
 seissol_add_minitest(
     NAME convergence-periodicx72
     MESH periodicx72
