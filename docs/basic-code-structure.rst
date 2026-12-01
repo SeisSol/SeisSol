@@ -20,6 +20,7 @@ src/
 ----
 
 Keep all folders in ``PascalCase`` here.
+:doc:`architecture` describes how the parts fit together, and :doc:`extending-seissol` what a new material, solver, feature or boundary condition adds.
 The sources are layered: the core at the bottom, the wave propagation on top of it, the features on top of that, and the composition of a run on top of all.
 A layer includes only the layers below it, a feature no other feature, and the physics of the wave propagation or of a feature no solver, setup or library of the runtime; ``scripts/ci/layering.py`` checks that (in the pre-commit hooks and in the CI), and every layer links on its own (``seissol-core-link`` etc. in ``tests/CMakeLists.txt``).
 
