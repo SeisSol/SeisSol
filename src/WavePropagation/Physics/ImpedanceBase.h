@@ -41,8 +41,8 @@ using LateralStressMatrix = Eigen::Matrix<double, 3, Dim>;
  * The specializations only depend on the material parameters -- neither on the MaterialT of the
  * build nor on generated tensors -- so all of them compile in every build. The anisotropic and
  * poroelastic closed forms are checked against the eigendecomposition of the normal Jacobian in
- * tests/Model (the poroelastic one in a poroelastic build); the elastic one, which the viscoelastic
- * material reuses, against the isotropic limit of the anisotropic one.
+ * tests/Features/DynamicRupture/Setup (the poroelastic one in a poroelastic build); the elastic
+ * one, which the viscoelastic material reuses, against the isotropic limit of the anisotropic one.
  *
  * NOTE ON NAMING: what the `Zplus`/`Zminus` tensors and `dr::ImpedanceMatrices::impedance{,Neig}`
  * store is *not* an impedance but an admittance Y, mapping traction to velocity. The quantity

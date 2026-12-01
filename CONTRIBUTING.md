@@ -285,10 +285,17 @@ ctest --output-on-failure
 #### Writing Tests
 
 - **Unit tests** for new functionality should be
-  placed in the same test subfolder as
-  the module they test (e.g., under
-  `tests/DynamicRupture/` for `src/Features/DynamicRupture/`).
-- Test file names should follow the pattern `Test<ModuleName>.cpp` and `Test<TestSuite>.t.h`.
+  placed in the folder of `tests/` that mirrors
+  the folder of `src/` they test (e.g.,
+  `tests/Features/DynamicRupture/` for
+  `src/Features/DynamicRupture/`, or
+  `tests/Core/Geometry/` for `src/Core/Geometry/`).
+- A test is a header `<Name>.t.h`; the file
+  `Test<Folder>.cpp` of its folder includes it, and
+  `tests/CMakeLists.txt` builds these files into one
+  test executable per layer (`core`, `core-mpi` for
+  the tests on several ranks, `wavepropagation`,
+  `features`, `simulation`).
 - If your change fixes a bug, please (if feasible) add a regression test that would
   have caught the issue.
 - For changes that affect generated kernels, remember to compare with `-DTESTING_GENERATED=ON`

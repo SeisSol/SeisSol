@@ -68,11 +68,24 @@ Main          Code for the main SeisSol executable.
 ============= =============
 
 tests/
-------------
+------
 
 Keep all folders in ``PascalCase`` here.
 
-Contains unit tests; roughly mirroring the src/ directory structure.
+The unit tests mirror ``src/``: a test lies in the folder of what it tests, e.g. ``tests/Core/Geometry`` for ``src/Core/Geometry`` or ``tests/Features/DynamicRupture/Physics`` for ``src/Features/DynamicRupture/Physics``.
+A test is a header ``<Name>.t.h``, which the file ``Test<Folder>.cpp`` of its folder includes; ``tests/CMakeLists.txt`` builds these files into one test executable per layer: ``core``, ``core-mpi`` (the tests on several ranks, which the files ``Test<Folder>MPI.cpp`` gather), ``wavepropagation``, ``features`` and ``simulation``.
+
+================ =============
+Folder           Description
+================ =============
+Core             The tests of the core.
+Engine           SeisSol as an engine: a simulation of the core and the wave propagation alone, on two ranks (its own test executable, ``engine``).
+Features         The tests of the features.
+Simulation       The tests of the composition: the parameters, the preflight check, the estimator, the energy output.
+WavePropagation  The tests of the wave propagation: of the equations (``Physics``), the schemes (``Solver``), the setup and the outputs.
+python           The tests of the Python scripts (``pytest``).
+verification     The verification suite (see :doc:`verification-suite`).
+================ =============
 
 docs/
 -----
