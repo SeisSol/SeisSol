@@ -32,6 +32,10 @@ An include breaks a rule if
 A feature may include the wave propagation (its physics only the physics and the root). The
 composition may include anything. Together, the rules leave no cycles between the units.
 
+The external libraries of DEPENDENCIES are interface libraries of CMake of their own
+(seissol-dep-<name>, see CMakeLists.txt): a unit that includes a header of one links it in its
+CMakeLists.txt, and another unit that does is a rule break too (library-not-linked).
+
 Every rule break must be listed in the baseline (scripts/ci/layering-baseline.txt), and the baseline must
 not list rule breaks that are gone: after removing some, run with --update. New rule breaks only
 go into the baseline with --update --accept-new.
@@ -41,6 +45,7 @@ usage: layering.py [--update [--accept-new]] [--report]
 
 import argparse
 import os
+import re
 import sys
 from collections import defaultdict
 
@@ -100,6 +105,25 @@ RUNTIME_CORE = (
     "Core/TimeStepping",
 )
 LIBRARIES = ("mpi.h", "yaml-cpp/", "easi/", "Device/", "asagi.h", "hdf5.h", "netcdf.h")
+# the external libraries that only some units use (seissol-dep-<name> in CMakeLists.txt), by the
+# beginnings of the names of their headers
+DEPENDENCIES = {
+    "easi": ("easi/",),
+    "asagi": ("asagi.h",),
+    "netcdf": ("netcdf.h", "netcdf_par.h"),
+    "hdf5": ("hdf5.h", "H5"),
+    "puml": ("PUML/",),
+    "partitioning": (
+        "parmetis.h",
+        "metis.h",
+        "ptscotch.h",
+        "scotch.h",
+        "parhip_interface.h",
+    ),
+    "numa": ("numa.h", "numaif.h"),
+    "memkind": ("memkind.h", "hbwmalloc.h"),
+    "yaml-cpp": ("yaml-cpp/",),
+}
 
 
 def classify(path):
@@ -170,6 +194,8 @@ class Graph:
             set
         )  # file -> files (both relative to src/, current paths)
         self.libraries = defaultdict(set)  # file -> external includes of LIBRARIES
+        # file -> (dependency, include) of DEPENDENCIES
+        self.dependencies = defaultdict(set)
         for path in self.files:
             for _, bracket, spelled in read_includes(root, "src/" + path):
                 resolved = None
@@ -177,8 +203,28 @@ class Graph:
                     resolved, _ = sources.resolve("src/" + path, spelled)
                 if resolved is not None:
                     self.edges[path].add(resolved)
-                elif spelled.startswith(LIBRARIES):
+                    continue
+                if spelled.startswith(LIBRARIES):
                     self.libraries[path].add(spelled)
+                for dependency, prefixes in DEPENDENCIES.items():
+                    if spelled.startswith(prefixes):
+                        self.dependencies[path].add((dependency, spelled))
+        self.linked = {}  # unit -> the dependencies its CMakeLists.txt links
+
+    def linked_dependencies(self, unit):
+        """The DEPENDENCIES that the CMakeLists.txt of the unit `unit` links."""
+        if unit not in self.linked:
+            directory = "src" if unit == "src" else "src/" + unit
+            names = set()
+            for name in ("CMakeLists.txt", "sources.cmake"):
+                cmake = os.path.join(self.root, directory, name)
+                if os.path.exists(cmake):
+                    with open(cmake, encoding="utf-8") as file:
+                        names |= set(
+                            re.findall(r"seissol-dep-([A-Za-z0-9_-]+)", file.read())
+                        )
+            self.linked[unit] = names
+        return self.linked[unit]
 
     def where(self, path):
         return classify(self.target[path])
@@ -194,6 +240,9 @@ class Graph:
             if source[1] == "physics":
                 for library in self.libraries[path]:
                     breaks.add(("physics-includes-library", self.target[path], library))
+            for dependency, spelled in self.dependencies[path]:
+                if dependency not in self.linked_dependencies(source[0]):
+                    breaks.add(("library-not-linked", self.target[path], spelled))
         return breaks
 
     def closure(self, path):

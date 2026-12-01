@@ -22,4 +22,6 @@ add_library(seissol-parallel OBJECT
 )
 
 target_link_libraries(seissol-parallel PUBLIC seissol-common-properties)
+# the NUMA domains of the pinning
+target_link_libraries(seissol-parallel PUBLIC seissol-dep-numa)
 target_link_libraries(seissol-lib PUBLIC seissol-parallel)

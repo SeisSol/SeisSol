@@ -21,4 +21,6 @@ add_library(seissol-monitoring OBJECT
 )
 
 target_link_libraries(seissol-monitoring PUBLIC seissol-common-properties)
+# the NUMA domains of the pinning
+target_link_libraries(seissol-monitoring PUBLIC seissol-dep-numa)
 target_link_libraries(seissol-lib PUBLIC seissol-monitoring)

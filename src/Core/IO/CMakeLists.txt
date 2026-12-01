@@ -44,4 +44,7 @@ add_library(seissol-io OBJECT
 )
 
 target_link_libraries(seissol-io PUBLIC seissol-common-properties)
+# the models of easi (with ASAGI), the files of HDF5, and the descriptions of the outputs in YAML
+target_link_libraries(seissol-io PUBLIC
+    seissol-dep-easi seissol-dep-asagi seissol-dep-hdf5 seissol-dep-yaml-cpp)
 target_link_libraries(seissol-lib PUBLIC seissol-io)

@@ -14,4 +14,6 @@ add_library(seissol-memory OBJECT
 )
 
 target_link_libraries(seissol-memory PUBLIC seissol-common-properties)
+# the high-bandwidth memory
+target_link_libraries(seissol-memory PUBLIC seissol-dep-memkind)
 target_link_libraries(seissol-lib PUBLIC seissol-memory)

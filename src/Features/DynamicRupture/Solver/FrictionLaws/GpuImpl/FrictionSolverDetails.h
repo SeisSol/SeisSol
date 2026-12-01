@@ -14,8 +14,6 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
 #include "GeneratedCode/init.h"
 
-#include <yaml-cpp/yaml.h>
-
 namespace seissol::dr::friction_law::gpu {
 
 template <typename Cfg>

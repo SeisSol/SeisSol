@@ -49,4 +49,6 @@ add_library(seissol-timestepping OBJECT
 )
 
 target_link_libraries(seissol-timestepping PUBLIC seissol-common-properties)
+# the clustering of the cells of a mesh of PUML, and the costs measured before in HDF5
+target_link_libraries(seissol-timestepping PUBLIC seissol-dep-puml seissol-dep-hdf5)
 target_link_libraries(seissol-lib PUBLIC seissol-timestepping)

@@ -22,6 +22,8 @@ if (NETCDF)
 endif()
 
 target_link_libraries(seissol-sourceterm PUBLIC seissol-common-properties)
+# the sources of NRF files (netCDF)
+target_link_libraries(seissol-sourceterm PUBLIC seissol-dep-netcdf)
 # a feature uses the wave propagation, and the core below it
 target_link_libraries(seissol-sourceterm PUBLIC seissol-wavepropagation)
 target_link_libraries(seissol-lib PUBLIC seissol-sourceterm)

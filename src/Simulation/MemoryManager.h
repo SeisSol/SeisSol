@@ -35,7 +35,6 @@
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
-#include <yaml-cpp/yaml.h>
 
 namespace seissol {
 class SeisSol;

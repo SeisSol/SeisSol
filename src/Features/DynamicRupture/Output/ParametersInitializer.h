@@ -13,7 +13,6 @@
 #include "FaultRefiner/FaultRefiners.h"
 
 #include <utils/logger.h>
-#include <yaml-cpp/yaml.h>
 
 namespace seissol::dr::output {} // namespace seissol::dr::output
 

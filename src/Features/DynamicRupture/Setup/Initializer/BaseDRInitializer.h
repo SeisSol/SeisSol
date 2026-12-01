@@ -22,7 +22,6 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
-#include <yaml-cpp/yaml.h>
 
 namespace seissol::dr::initializer {
 
