@@ -627,6 +627,31 @@ PUMLReader::PUMLReader(const std::string& meshFile,
   vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
 }
 
+PUMLReader::PUMLReader(PumlMesh meshGeometry,
+                       const PumlCellArrays& cellArrays,
+                       const seissol::FaceMap& faceMap,
+                       std::optional<PUML::DataHandle<PUML::GlobalId>> topology)
+    : meshGeometry_(std::move(meshGeometry)), cellArrays_(cellArrays), faceMap_(&faceMap),
+      separateTopology_(topology.has_value()) {
+  meshTopologyExtra_.setComm(seissol::Mpi::mpi.comm());
+
+  logInfo() << "Generate (geometric) mesh.";
+  meshGeometry_.generateMesh();
+
+  if (topology.has_value()) {
+    // the same cells with the same data and vertices, as for a mesh file with a topology of its own
+    logInfo() << "Clone the (geometric) mesh for the topology.";
+    meshTopologyExtra_ = meshGeometry_.clone();
+    topologyArrays_ = cellArrays_.rebasedTo(meshTopologyExtra_);
+    meshTopologyExtra_.setConnectivity(meshTopologyExtra_.rebase(topology.value()));
+
+    logInfo() << "Generate (topologic) mesh.";
+    meshTopologyExtra_.generateMesh();
+  }
+
+  vertexOrders_ = canonicalVertexOrders(topologyMesh(), meshGeometry_);
+}
+
 void PUMLReader::partition(const Partitioning& partitioning,
                            const std::string& partitioningLib,
                            double tpwgt) {

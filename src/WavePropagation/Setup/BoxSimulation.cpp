@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "BoxSimulation.h"
+
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Executor.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Geometry/BoxMesh.h"
+#include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/FaceMap.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/GlobalData.h"
+#include "Core/Memory/MemoryAllocator.h"
+#include "Core/Memory/SimulationSettings.h"
+#include "Core/Memory/Tree/LTSTree.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/Clustering/Clustering.h"
+#include "Core/TimeStepping/Clustering/MeshPartitioning.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/WeightsModels.h"
+#include "Core/TimeStepping/Layout/CellLayout.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "Core/TimeStepping/Layout/GlobalTimestep.h"
+#include "Core/TimeStepping/LtsParameters.h"
+#include "Core/TimeStepping/TimeManager.h"
+#include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Setup/Buckets.h"
+#include "WavePropagation/Setup/CellLocalMatrices.h"
+#include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/Solver/WaveClusterFactory.h"
+#include "WavePropagation/WavePropagationParameters.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <mpi.h>
+#include <type_traits>
+#include <utility>
+#include <utils/logger.h>
+#include <variant>
+#include <vector>
+
+namespace seissol::solver {
+
+namespace {
+
+/// The parameters of the wave propagation of the box: the defaults, with an attenuation for a band
+/// around the frequency of a wavelength of a cube at a unit wave speed.
+initializer::parameters::WavePropagationParameters wavePropagationParameters() {
+  initializer::parameters::WavePropagationParameters wavePropagation;
+  wavePropagation.freqCentral = 1.0;
+  wavePropagation.freqRatio = 100.0;
+  return wavePropagation;
+}
+
+/**
+ * The material of the type `MaterialT` of unit density with the wave speed `waveSpeed`: a Poisson
+ * solid (or a fluid), with quality factors of 100 (P) and 50 (S) where it attenuates.
+ */
+template <typename MaterialT>
+MaterialT materialOf(double waveSpeed,
+                     const initializer::parameters::WavePropagationParameters& wavePropagation) {
+  model::ElasticMaterial elastic;
+  elastic.rho = 1.0;
+  elastic.mu = waveSpeed * waveSpeed / 3.0;
+  elastic.lambda = elastic.mu;
+  model::AcousticMaterial acoustic;
+  acoustic.rho = 1.0;
+  acoustic.lambda = waveSpeed * waveSpeed;
+
+  MaterialT material;
+  if constexpr (std::is_same_v<MaterialT, model::ElasticMaterial>) {
+    material = elastic;
+  } else if constexpr (std::is_same_v<MaterialT, model::AcousticMaterial>) {
+    material = acoustic;
+  } else if constexpr (std::is_constructible_v<MaterialT, const model::ElasticMaterial&>) {
+    material = MaterialT(elastic);
+  } else if constexpr (std::is_constructible_v<MaterialT, const model::AcousticMaterial&>) {
+    material = MaterialT(acoustic);
+  } else {
+    logError() << "A box simulation has no material for" << MaterialT::Text.c_str() << ".";
+  }
+  for (const auto& [name, quality] : {std::pair{"Qp", 100.0}, std::pair{"Qs", 50.0}}) {
+    if (const auto member = MaterialT::ParameterMap.find(name);
+        member != MaterialT::ParameterMap.end()) {
+      material.*member->second = quality;
+    }
+  }
+  material.initialize(wavePropagation);
+  return material;
+}
+
+/// The wave speed of the cells of the mesh group `group`, which is the row of their cube along y
+/// (counted from 1).
+double waveSpeedOf(const BoxSimulationSpec& spec, int group) {
+  return spec.waveSpeeds.at(static_cast<std::size_t>(group - 1) % spec.waveSpeeds.size());
+}
+
+/// Sets the materials of the cells of the configuration `Cfg` in `storage`, those of the ghost
+/// cells included, and points every cell to the materials of the neighbors of its faces.
+template <typename Cfg>
+void setMaterials(LTS::Storage& storage,
+                  const BoxSimulationSpec& spec,
+                  const initializer::parameters::WavePropagationParameters& wavePropagation) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  std::vector<MaterialT> materials;
+  materials.reserve(spec.waveSpeeds.size());
+  for (const auto waveSpeed : spec.waveSpeeds) {
+    materials.push_back(materialOf<MaterialT>(waveSpeed, wavePropagation));
+  }
+
+  for (auto& layer : storage.leaves()) {
+    auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      const auto group = static_cast<std::size_t>(secondaryInformation[cell].group - 1);
+      initializer::initAssign(materialData[cell], materials.at(group % materials.size()));
+    }
+  }
+  for (auto& layer : storage.leaves(Ghost)) {
+    auto* material = layer.var<LTS::Material>();
+    auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      material[cell].local = &materialData[cell];
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        material[cell].neighbor[face] =
+            isInternalFaceType(cellInformation[cell].faceTypes[face])
+                ? &storage.lookup<LTS::MaterialData>(Cfg(),
+                                                     secondaryInformation[cell].faceNeighbors[face])
+                : material[cell].local;
+      }
+    }
+  }
+}
+
+/// The unknowns of a cell of the configuration `Cfg` in the constant state `state`.
+template <typename Cfg>
+std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
+  std::vector<Real<Cfg>> dofs(tensor::Q<Cfg>::size(), 0);
+  auto view = init::Q<Cfg>::view::create(dofs.data());
+  const auto quantities =
+      std::min<std::size_t>(state.size(), model::MaterialOf<Cfg>::NumQuantities);
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    for (std::size_t quantity = 0; quantity < quantities; ++quantity) {
+      multisim::multisimWrap<Cfg>(view, sim, 0, quantity) = static_cast<Real<Cfg>>(state[quantity]);
+    }
+  }
+  return dofs;
+}
+
+} // namespace
+
+BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulationSpec& spec)
+    : run_(run), config_(config), faceMap_(defaultFaceMap()) {
+  using namespace seissol::initializer;
+  if constexpr (isDeviceOn()) {
+    // the halos of a GPU build go through the buffers on the device, which clusters on the host do
+    // not write; the clusters on the device need their recorders and scratchpads
+    logError() << "A box simulation runs in CPU builds only, so far.";
+  }
+  const auto wavePropagation = wavePropagationParameters();
+
+  // the mesh, its rows of cubes along y the mesh groups 1, 2, ...
+  const geometry::BoxMeshSpec meshSpec{
+      .cubes = spec.cubes,
+      .origin = {0, 0, 0},
+      .extent = {static_cast<double>(spec.cubes[0]),
+                 static_cast<double>(spec.cubes[1]),
+                 static_cast<double>(spec.cubes[2])},
+      .periodic = {true, true, true},
+      .boundaryTag = 0,
+      .group = [](const CoordinateT& center) { return 1 + static_cast<int>(center[1]); }};
+  auto reader = geometry::readBoxMesh(meshSpec, faceMap_);
+
+  // the time clusters of the time steps of the cells, by which the mesh is partitioned; without a
+  // partitioning library, the cells stay where the box puts them
+  const parameters::RunConfigs runConfigs{
+      .config = config, .groupConfigs = {}, .simulationCount = 1};
+  const parameters::LtsParameters lts({spec.rate},
+                                      1.0,
+                                      0.01,
+                                      true,
+                                      std::numeric_limits<int>::max() - 1,
+                                      false,
+                                      1.0,
+                                      parameters::AutoMergeCostBaseline::BestWiggleFactor,
+                                      parameters::LtsWeightsTypes::ExponentialWeights);
+  const ClusteringConfig clusteringConfig{.rate = {spec.rate},
+                                          .vertexWeightElement = 100,
+                                          .vertexWeightDynamicRupture = 100,
+                                          .vertexWeightFreeSurfaceWithGravity = 100,
+                                          .faceMap = &faceMap_,
+                                          .configCostFactors = {},
+                                          .ltsUnsupportedMaterial = {}};
+  const auto order = dispatchConfig(
+      config, [](auto cfg) { return static_cast<std::size_t>(decltype(cfg)::ConvergenceOrder); });
+  Clustering clustering(clusteringConfig, runConfigs, lts, [&](const CellToVertexArray& cells) {
+    GlobalTimestep timesteps;
+    timesteps.cellTimeStepWidths.resize(cells.size);
+    double localMin = std::numeric_limits<double>::max();
+    double localMax = 0;
+    for (std::size_t cell = 0; cell < cells.size; ++cell) {
+      const auto timestep = computeCellTimestep(cells.elementCoordinates(cell),
+                                                waveSpeedOf(spec, cells.elementGroups(cell)),
+                                                spec.cfl,
+                                                std::numeric_limits<double>::infinity(),
+                                                order);
+      timesteps.cellTimeStepWidths[cell] = timestep;
+      localMin = std::min(localMin, timestep);
+      localMax = std::max(localMax, timestep);
+    }
+    timesteps.globalMinTimeStep = Mpi::mpi.allreduce(localMin, MPI_MIN);
+    timesteps.globalMaxTimeStep = Mpi::mpi.allreduce(localMax, MPI_MAX);
+    return timesteps;
+  });
+  ExponentialWeights weightModel;
+  clusterAndPartition(*reader, clustering, weightModel, "None", 1.0);
+  reader->exchangeGhostlayerMetadata();
+  reader->linearizeGhostlayer();
+  reader->disableDR();
+  reader->verifyMeshOrientation();
+  clusterLayout_.emplace(ClusterLayout::fromMesh(
+      clustering.result().ratios, *reader, clustering.result().wiggleFactor, false));
+  mesh_ = std::move(reader);
+
+  // the cells in their layers, with the halo
+  const auto colorMap = cellColorMap(clusterLayout_->globalClusterCount, runConfigs.configs());
+  const auto colors = colorCells(*mesh_, colorMap, runConfigs);
+  const auto settings = dispatchConfig(config, [](auto cfg) {
+    return SimulationSettings(false, false, 1, decltype(cfg)::NumSimulations);
+  });
+  LTS::addTo(storage_);
+  LTS::addWavePropagation(storage_, settings);
+  storage_.setName("box");
+  storage_.setLayerCount(colorMap);
+  storage_.fixate();
+  const auto meshLayout = setupCells(*mesh_, colors, settings.copyCount(), storage_, backmap_);
+  halo_ = bucketsAndCommunication(storage_, meshLayout);
+
+  // the materials and the matrices of the cells, and the global data
+  dispatchConfig(config, [&](auto cfg) {
+    using Cfg = decltype(cfg);
+    setMaterials<Cfg>(storage_, spec, wavePropagation);
+    GlobalDataInitializerOnHost::init<Cfg>(
+        globalData_.onHost<Cfg>(), allocator_, memory::Memkind::Standard);
+  });
+  initializeCellLocalMatrices(*mesh_, storage_, *clusterLayout_, wavePropagation);
+
+  // the clusters of the cells, on the host
+  initialConditions_.resize(std::variant_size_v<ConfigVariant>);
+  cellClusters_ =
+      std::make_unique<WaveClusterFactory>(run_,
+                                           globalData_,
+                                           runConfigs.configs(),
+                                           initialConditions_,
+                                           wavePropagation.gravitationalAcceleration,
+                                           [](std::size_t /*cells*/) { return Executor::Host; });
+  timeManager_ = std::make_unique<TimeManager>(run_, [](AllocationPlace /*place*/) {});
+  timeManager_->addClusters(*clusterLayout_, halo_, storage_, *cellClusters_, {});
+}
+
+BoxSimulation::~BoxSimulation() {
+  if (timeManager_ != nullptr) {
+    timeManager_->freeDynamicResources();
+  }
+}
+
+void BoxSimulation::setConstantState(const std::vector<double>& state) {
+  dispatchConfig(config_, [&](auto cfg) {
+    using Cfg = decltype(cfg);
+    const auto dofs = constantState<Cfg>(state);
+    for (auto& layer : storage_.leaves(Ghost)) {
+      auto* cellDofs = layer.var<LTS::Dofs>(Cfg());
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        std::copy(dofs.begin(), dofs.end(), cellDofs[cell]);
+      }
+    }
+  });
+}
+
+void BoxSimulation::advanceTo(double time) {
+  if (!started_) {
+    timeManager_->setInitialTimes(0);
+    started_ = true;
+  }
+  timeManager_->advanceInTime(time);
+}
+
+double BoxSimulation::maxDeviationFrom(const std::vector<double>& state) {
+  double deviation = 0;
+  dispatchConfig(config_, [&](auto cfg) {
+    using Cfg = decltype(cfg);
+    const auto dofs = constantState<Cfg>(state);
+    for (auto& layer : storage_.leaves(Ghost)) {
+      const auto* cellDofs = layer.var<LTS::Dofs>(Cfg());
+      const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        if (secondaryInformation[cell].duplicate != 0) {
+          continue;
+        }
+        for (std::size_t i = 0; i < dofs.size(); ++i) {
+          deviation =
+              std::max(deviation, std::abs(static_cast<double>(cellDofs[cell][i] - dofs[i])));
+        }
+      }
+    }
+  });
+  return deviation;
+}
+
+} // namespace seissol::solver

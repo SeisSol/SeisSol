@@ -4,8 +4,8 @@
 // SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
-#ifndef SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_LTSSETUP_H_
-#define SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_LTSSETUP_H_
+#ifndef SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_
+#define SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_
 
 #include "Core/Common/Constants.h"
 #include "Core/Memory/CellLocalInformation.h"
@@ -16,7 +16,7 @@
 #include <array>
 #include <cstdint>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 /**
  * Derives the storage requirements of a single cell. Exposed for testing; see the definition for
@@ -27,5 +27,5 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
                      const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters);
 
 void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage);
-} // namespace seissol::initializer::internal
-#endif // SEISSOL_SRC_SIMULATION_INITPROCEDURE_INTERNAL_LTSSETUP_H_
+} // namespace seissol::initializer
+#endif // SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_

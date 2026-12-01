@@ -24,7 +24,7 @@
 #include <mpi.h>
 #include <vector>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 /**
  * Derives the storage requirements of a single cell from its face types and the time cluster IDs
@@ -159,4 +159,4 @@ void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
   MPI_Type_free(&ghostElementType);
 }
 
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer

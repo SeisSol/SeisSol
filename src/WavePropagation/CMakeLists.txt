@@ -17,6 +17,8 @@ add_library(seissol-wavepropagation OBJECT
     Physics/anisotropic/Datastructures.cpp
     Physics/poroelastic/Datastructures.cpp
     Setup/BoundaryMappings.cpp
+    Setup/BoxSimulation.cpp
+    Setup/Buckets.cpp
     Setup/CellLocalMatrices.cpp
     Setup/DirichletCondition.cpp
     Setup/MaterialParameterDB.cpp

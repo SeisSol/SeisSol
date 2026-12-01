@@ -22,7 +22,7 @@
 #include <utils/logger.h>
 #include <vector>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 std::vector<ClusterMap> layoutCells(const std::vector<std::size_t>& color,
                                     const std::vector<std::size_t>& ghostColor,
@@ -191,4 +191,4 @@ std::vector<std::vector<std::size_t>> layoutDR(const std::vector<std::size_t>& c
   return clusters;
 }
 
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer

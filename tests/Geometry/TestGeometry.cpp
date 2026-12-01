@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "BoxMesh.t.h" // IWYU pragma: keep
 #include "CellTransform.t.h"
 #include "FaceTransform.t.h"
 #include "GmshNodes.t.h"

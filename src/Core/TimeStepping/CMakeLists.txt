@@ -36,9 +36,12 @@ add_library(seissol-timestepping OBJECT
     Halo/Mpi/StagedMpiHaloTransport.cpp
     Halo/TaskHaloTransport.cpp
     HaloTransportFactory.cpp
+    Layout/CellLayout.cpp
     Layout/ClusterLayout.cpp
     Layout/GlobalTimestep.cpp
     Layout/Halo.cpp
+    Layout/LtsSetup.cpp
+    Layout/MeshLayout.cpp
     LtsParameters.cpp
     Plan/SuperStepRecorder.cpp
     Plan/TimeSteppingPlan.cpp

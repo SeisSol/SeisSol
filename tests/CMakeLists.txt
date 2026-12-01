@@ -148,18 +148,23 @@ endfunction()
 # =============================================================================
 #
 # Usage:
-#   seissol_add_mpi_test_module(<n> <ranks> <source1> [<source2> ...])
+#   seissol_add_mpi_test_module(<n> <ranks> <source1> [<source2> ...] [LIBRARIES <target> ...])
 #
 # Like seissol_add_test_module, but both discovery and execution run under
-# mpirun -n <ranks>.  Only rank 0 lists the tests (see TestMain.cpp), so that
+# mpirun -n <ranks>; LIBRARIES replace seissol-test-base, which links all of SeisSol (the objects
+# of an OBJECT library only go into a target that links it itself).  Only rank 0 lists the tests (see TestMain.cpp), so that
 # each is registered once rather than once per rank, and a test takes a core
 # per rank, so that CTest starts no more of them at a time than there are cores.
 #
 function(seissol_add_mpi_test_module NAME RANKS)
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "" "LIBRARIES")
+    if (NOT ARG_LIBRARIES)
+        set(ARG_LIBRARIES seissol-test-base)
+    endif()
     set(TARGET_NAME "seissol-test-${NAME}")
 
-    add_executable(${TARGET_NAME} ${ARGN} TestMain.cpp)
-    target_link_libraries(${TARGET_NAME} PRIVATE seissol-test-base)
+    add_executable(${TARGET_NAME} ${ARG_UNPARSED_ARGUMENTS} TestMain.cpp)
+    target_link_libraries(${TARGET_NAME} PRIVATE ${ARG_LIBRARIES})
 
     # use the MPI command; append the rank count
     separate_arguments(_CMD_LIST NATIVE_COMMAND ${TESTING_COMMAND_MPI})
@@ -226,6 +231,20 @@ seissol_add_mpi_test_module(geometrympi 4
 
 seissol_add_mpi_test_module(monitoringmpi 2
     Monitoring/TestMonitoringMpi.cpp
+)
+
+# SeisSol as an engine (see Engine/Engine.t.h): a simulation of the core and the wave propagation
+# alone, which links nothing above them (as seissol-wavepropagation-link), on two ranks.
+add_library(seissol-test-engine-base INTERFACE)
+target_link_libraries(seissol-test-engine-base INTERFACE seissol-external)
+target_include_directories(seissol-test-engine-base INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(seissol-test-engine-base INTERFACE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(seissol-test-engine-base INTERFACE YATETO_TESTING_NO_FLOP_COUNTER)
+
+seissol_add_mpi_test_module(engine 2
+    Engine/TestEngine.cpp
+    LIBRARIES ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-kernel-lib
+        seissol-common-properties seissol-test-engine-base
 )
 
 # =============================================================================

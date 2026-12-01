@@ -21,11 +21,8 @@ add_library(seissol-simulation OBJECT
     InitProcedure/InitModel.cpp
     InitProcedure/InitSideConditions.cpp
     InitProcedure/Internal/Boundary.cpp
-    InitProcedure/Internal/Buckets.cpp
     InitProcedure/Internal/ConfigBoundaryCheck.cpp
     InitProcedure/Internal/FaceTypeCheck.cpp
-    InitProcedure/Internal/LtsSetup.cpp
-    InitProcedure/Internal/MeshLayout.cpp
     InitProcedure/Internal/Recording.cpp
     InitProcedure/Internal/Scratchpads.cpp
     MemoryManager.cpp

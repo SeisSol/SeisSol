@@ -210,6 +210,19 @@ class PUMLReader : public seissol::geometry::MeshReader {
              seissol::initializer::parameters::TopologyFormat topologyFormat =
                  seissol::initializer::parameters::TopologyFormat::Geometric);
 
+  /**
+   * Takes the mesh `meshGeometry`, which comes from no file: its cells and vertices are given as
+   * PUML takes them (see PUML::PUML::setTotalSize(), setConnectivity() and setGeometry()), with the
+   * arrays `cellArrays` of its cells, but it is not generated yet. A mesh whose topology is not its
+   * geometry, e.g. a periodic one, names the cell array of `meshGeometry` with the vertices of the
+   * topology of every cell in `topology` (as /topology of a mesh file does, see
+   * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file. Collective.
+   */
+  PUMLReader(PumlMesh meshGeometry,
+             const PumlCellArrays& cellArrays,
+             const seissol::FaceMap& faceMap,
+             std::optional<PUML::DataHandle<PUML::GlobalId>> topology = std::nullopt);
+
   /// the mesh of the topology as read (the geometry, if the file has no topology of its own), and
   /// the arrays of its cells; until partition()
   [[nodiscard]] const PumlMesh& topologyMesh() const {

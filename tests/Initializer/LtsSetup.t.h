@@ -9,7 +9,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
-#include "Simulation/InitProcedure/Internal/LtsSetup.h"
+#include "Core/TimeStepping/Layout/LtsSetup.h"
 
 #include <array>
 #include <cstddef>
@@ -32,7 +32,7 @@ inline auto derive(const CellSetup& setup) -> LtsSetup {
   primary.faceTypes = setup.faceTypes;
   SecondaryCellLocalInformation secondary{};
   secondary.clusterId = setup.clusterId;
-  return initializer::internal::getLtsSetup(primary, secondary, setup.neighborClusters);
+  return initializer::getLtsSetup(primary, secondary, setup.neighborClusters);
 }
 
 TEST_CASE("LtsSetup fields do not overlap" * doctest::test_suite("initializer")) {

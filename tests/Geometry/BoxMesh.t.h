@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#ifndef SEISSOL_TESTS_GEOMETRY_BOXMESH_T_H_
+#define SEISSOL_TESTS_GEOMETRY_BOXMESH_T_H_
+
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Geometry/BoxMesh.h"
+#include "Core/Geometry/FaceMap.h"
+#include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/PUMLReader.h"
+#include "Core/Parallel/MPI.h"
+
+#include <Eigen/Dense>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mpi.h>
+#include <vector>
+
+namespace seissol::unit_test {
+
+namespace boxmeshtest {
+
+/// The box of `spec`, partitioned as it lies (every rank a slab along x), with all cells in one
+/// time cluster.
+inline std::unique_ptr<geometry::PUMLReader> partitionedBox(const geometry::BoxMeshSpec& spec,
+                                                            const FaceMap& faceMap) {
+  auto reader = geometry::readBoxMesh(spec, faceMap);
+  const auto cells = reader->geometryMesh().numOriginalCells();
+  const std::vector<std::uint64_t> weights(cells, 1);
+  const std::vector<std::size_t> clusterIds(cells, 0);
+  const std::vector<double> timesteps(cells, 1.0);
+  reader->partition(geometry::PUMLReader::Partitioning{.vertexWeights = weights.data(),
+                                                       .weightsPerVertex = 1,
+                                                       .imbalance = 0.05,
+                                                       .clusterIds = clusterIds.data(),
+                                                       .timesteps = timesteps.data()},
+                    "None",
+                    1.0);
+  reader->exchangeGhostlayerMetadata();
+  reader->linearizeGhostlayer();
+  return reader;
+}
+
+} // namespace boxmeshtest
+
+TEST_CASE("A box mesh consists of the tetrahedra of its cubes" * doctest::test_suite("geometry")) {
+  const auto faceMap = defaultFaceMap();
+  for (const bool periodic : {false, true}) {
+    CAPTURE(periodic);
+    const geometry::BoxMeshSpec spec{
+        .cubes = {3, 4, 5},
+        .origin = {-1.0, 0.0, 2.0},
+        .extent = {3.0, 2.0, 1.0},
+        .periodic = {periodic, periodic, periodic},
+        .boundaryTag = 5,
+        .group = [](const CoordinateT& center) { return center[1] < 1.0 ? 1 : 2; }};
+    const auto reader = boxmeshtest::partitionedBox(spec, faceMap);
+    const auto rank = Mpi::mpi.rank();
+    const auto& elements = reader->getElements();
+    const auto& vertices = reader->getVertices();
+
+    // the cells fill the box, and each of them has a neighbor, a boundary or another rank behind
+    // each face, the faces of the neighbors oriented alike
+    std::array<double, 4> sums{};
+    auto& [cellSum, volumeSum, boundarySum, groupTwoSum] = sums;
+    for (const auto& element : elements) {
+      Eigen::Matrix3d edges;
+      for (std::size_t k = 1; k < Cell::NumVertices; ++k) {
+        for (std::size_t d = 0; d < Cell::Dim; ++d) {
+          edges(d, k - 1) =
+              vertices[element.vertices[k]].coords[d] - vertices[element.vertices[0]].coords[d];
+        }
+      }
+      cellSum += 1;
+      volumeSum += std::abs(edges.determinant()) / 6;
+      groupTwoSum += element.group == 2 ? 1 : 0;
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        CHECK(element.sideOrientations[face] == 0);
+        if (element.neighbors[face].hasValue()) {
+          const auto& neighbor = elements[element.neighbors[face].value()];
+          const auto side =
+              static_cast<std::size_t>(static_cast<unsigned char>(element.neighborSides[face]));
+          REQUIRE(neighbor.neighbors[side].hasValue());
+          CHECK(neighbor.neighbors[side].value() == element.localId);
+          CHECK(neighbor.neighborSides[side] == static_cast<std::int8_t>(face));
+          CHECK(element.boundaries[face] == FaceType::Regular);
+        } else if (element.neighborRanks[face] != rank) {
+          CHECK(element.boundaries[face] == FaceType::Regular);
+        } else {
+          CHECK(element.boundaries[face] == FaceType::Outflow);
+          boundarySum += 1;
+        }
+      }
+    }
+    Mpi::mpi.allreduceContainer(sums, MPI_SUM);
+
+    CHECK(cellSum == doctest::Approx(6 * 3 * 4 * 5));
+    CHECK(volumeSum == doctest::Approx(3.0 * 2.0 * 1.0));
+    // two triangles per square on the sides of the box
+    CHECK(boundarySum == doctest::Approx(periodic ? 0 : 2 * 2 * (3 * 4 + 4 * 5 + 3 * 5)));
+    CHECK(groupTwoSum == doctest::Approx(cellSum / 2));
+    reader->verifyMeshOrientation();
+  }
+}
+
+} // namespace seissol::unit_test
+
+#endif // SEISSOL_TESTS_GEOMETRY_BOXMESH_T_H_

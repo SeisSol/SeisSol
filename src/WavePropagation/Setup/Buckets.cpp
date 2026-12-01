@@ -31,7 +31,7 @@
 #include <vector>
 #include <yateto/InitTools.h>
 
-namespace seissol::initializer::internal {
+namespace seissol::initializer {
 
 namespace {
 
@@ -497,4 +497,4 @@ solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const M
 
   return communication;
 }
-} // namespace seissol::initializer::internal
+} // namespace seissol::initializer
