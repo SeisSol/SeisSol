@@ -690,7 +690,9 @@ void CellCluster<Cfg>::predict() {
     const auto other = executor_ == Executor::Device
                            ? seissol::initializer::AllocationPlace::Host
                            : seissol::initializer::AllocationPlace::Device;
-    clusterData_->varSynchronizeTo<LTS::Buffers>(other, streamRuntime_.stream());
+    LTS::withBuffersOf(*clusterData_, [&](auto bucket) {
+      clusterData_->varSynchronizeTo<decltype(bucket)>(other, streamRuntime_.stream());
+    });
   }
 
   if (!concurrent()) {
@@ -903,8 +905,6 @@ void CellCluster<Cfg>::computeNeighboringIntegrationImplementation(const StepPar
         if (data.template get<LTS::CellInformation>().plasticityEnabled) {
           yielding +=
               seissol::kernels::Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor,
-                                                                   timestep,
-                                                                   tV,
                                                                    globalData_.onHost,
                                                                    &plasticity[cell],
                                                                    data.template get<LTS::Dofs>(),
