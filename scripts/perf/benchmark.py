@@ -445,10 +445,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     run.add_argument(
         "--proxy-mode",
-        choices=("kernel", "cluster"),
+        choices=("kernel", "cluster", "engine"),
         default="kernel",
-        help="run the loops kernel by kernel, or as the clusters of a simulation (see the "
-        "--mode of the proxy)",
+        help="run the loops kernel by kernel, as the clusters of a simulation, or as whole "
+        "time steps of a simulation in a box (see the --mode of the proxy)",
     )
     run.add_argument("--cells", type=int, default=50000)
     run.add_argument("--timesteps", type=int, default=20)

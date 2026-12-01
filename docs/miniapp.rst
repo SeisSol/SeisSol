@@ -19,7 +19,7 @@ Usage
 ~~~~~
 
 The proxy runs one or more kernels over a number of cells, and repeats this a number of times.
-It runs a single time cluster, i.e. loops over all cells as a simulation with global time stepping does, on synthetic data: cells with random neighbors and arbitrary values.
+In the kernel and the cluster mode (see below), it runs a single time cluster, i.e. loops over all cells as a simulation with global time stepping does, on synthetic data: cells with random neighbors and arbitrary values.
 
 .. code-block:: bash
 
@@ -62,12 +62,17 @@ Kernels can be chained with commas: ``local,neigh,neigh_dr`` runs ``local``, the
 Modes
 ~~~~~
 
-The proxy runs the kernels in one of two modes (``--mode``):
+The proxy runs the kernels in one of three modes (``--mode``):
 
 - ``kernel`` (the default): each kernel runs over all cells or faces on its own, with nothing of what a simulation does around it. ``godunov_dr`` is the space-time interpolation of the fault faces alone.
 - ``cluster``: the loops of the clusters of a simulation run, with all they do around the kernels, step by step and outside of the time stepping. ``local`` is the prediction of a cluster of cells, ``neigh`` its correction, and ``godunov_dr`` the work of a cluster of fault faces, the friction law included (a fault without friction). With ``--plasticity elastic`` or ``--plasticity yield``, the cells have a plasticity, which their correction runs: cells that stay within the yield surface, or cells that yield in every step.
+- ``engine``: whole time steps (the kernels ``all`` only) of a simulation of the wave propagation, which the time manager of SeisSol steps, with local time stepping and, on several ranks, the exchange of the halos.
+  The cells are those of a periodic box of cubes, each cut into six tetrahedra, with about the given number of cells on each rank (a slab of the box along x).
+  The rows of cubes along y alternate between four materials, whose wave speeds give three time clusters with a rate of 2, with a quarter, a half and a quarter of the cells.
+  A step is a time step of the largest cluster, in which the others take two and four steps; the time is that of the slowest rank, and the FLOPs those of all ranks.
+  The engine mode runs in CPU builds only, so far, and not for poroelastic configurations; run it with ``mpirun`` for several ranks, e.g. ``mpirun -n 4 ./proxyseissol 100000 10 all --mode=engine``.
 
-The two modes count the same FLOPs for the same kernels; the friction law counts none.
+The kernel and the cluster mode count the same FLOPs for the same kernels; the friction law counts none.
 Mini SeisSol runs in the cluster mode.
 
 Friction laws

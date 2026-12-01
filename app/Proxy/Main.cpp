@@ -10,8 +10,11 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
+#include "Core/Common/Logging.h"
+#include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -19,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <utils/args.h>
+#include <utils/logger.h>
 #include <vector>
 
 #ifdef ACL_DEVICE
@@ -51,7 +55,7 @@ int runMain(int argc, char* argv[]) {
   }
 
   const std::vector<std::string> formatValues = {"plain", "json"};
-  const std::vector<std::string> modeValues = {"kernel", "cluster"};
+  const std::vector<std::string> modeValues = {"kernel", "cluster", "engine"};
   const std::vector<std::string> plasticityValues = {"none", "elastic", "yield"};
 
   utils::Args args("The SeisSol proxy is used to benchmark the kernels used in the SeisSol "
@@ -66,8 +70,10 @@ int runMain(int argc, char* argv[]) {
                      modeValues,
                      'm',
                      "How the loops run: kernel by kernel, as the proxy ran them before it ran the "
-                     "clusters (kernel, the default), or as the clusters of a simulation run them, "
-                     "with all they do around the kernels (cluster)",
+                     "clusters (kernel, the default), as the clusters of a simulation run them, "
+                     "with all they do around the kernels (cluster), or as whole time steps of a "
+                     "simulation of the wave propagation in a box with local time stepping, on all "
+                     "ranks (engine: the kernels all only, on the host, the cells per rank)",
                      false);
   args.addEnumOption("plasticity",
                      plasticityValues,
@@ -111,7 +117,14 @@ int runMain(int argc, char* argv[]) {
   }
 
   const auto format = formatValue == 1 ? OutputFormat::Json : OutputFormat::Plain;
-  config.mode = args.getArgument<std::int32_t>("mode", 0) == 1 ? Mode::Cluster : Mode::Kernel;
+  // the JSON document is all the proxy writes to the standard output, where SeisSol writes its
+  // messages of the information level (e.g. of the setup of the engine mode)
+  if (format == OutputFormat::Json) {
+    seissol::logging::setLevel(utils::LogLevel::Warning);
+  }
+  // in the order of modeValues
+  constexpr std::array<Mode, 3> Modes{Mode::Kernel, Mode::Cluster, Mode::Engine};
+  config.mode = Modes.at(static_cast<std::size_t>(args.getArgument<std::int32_t>("mode", 0)));
   config.plasticity = static_cast<CellPlasticity>(args.getArgument<std::int32_t>("plasticity", 0));
 
   try {
@@ -166,20 +179,27 @@ int runMain(int argc, char* argv[]) {
 #endif
   LIKWID_MARKER_CLOSE;
 
-  Aux::writeOutput(std::cout, output, kernelStr, format);
-  std::cout.flush();
+  // (in the engine mode, every rank has the output of all of them)
+  if (seissol::Mpi::mpi.rank() == 0) {
+    Aux::writeOutput(std::cout, output, kernelStr, format);
+    std::cout.flush();
+  }
 
   return 0;
 }
 } // namespace
 
 int main(int argc, char* argv[]) {
+  // the engine mode runs on all ranks; the other modes on each rank on its own
+  seissol::Mpi::mpi.init(argc, argv);
   // (an error the proxy does not catch itself, e.g. one reading the environment, ends it with a
   // message instead of std::terminate)
+  int result = 1;
   try {
-    return runMain(argc, argv);
+    result = runMain(argc, argv);
   } catch (const std::exception& error) {
     std::cerr << "The proxy stopped with an error: " << error.what() << '\n';
   }
-  return 1;
+  seissol::Mpi::mpi.finalize();
+  return result;
 }

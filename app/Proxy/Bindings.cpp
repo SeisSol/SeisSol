@@ -36,6 +36,7 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
   py::enum_<Mode>(module, "Mode")
       .value("kernel", Mode::Kernel)
       .value("cluster", Mode::Cluster)
+      .value("engine", Mode::Engine)
       .export_values();
 
   py::enum_<CellPlasticity>(module, "CellPlasticity")

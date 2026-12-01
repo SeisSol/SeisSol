@@ -70,9 +70,12 @@ struct FrictionLaw {
  * the faces alone there. The cluster mode runs the loops of the clusters of a simulation
  * (WaveCluster, DynamicRuptureCluster), with all they do around the kernels: godunov_dr is the
  * work of a cluster of fault faces there, the friction law included, and the correction of the
- * cells runs the plasticity with them if they have one.
+ * cells runs the plasticity with them if they have one. The engine mode runs whole time steps
+ * (the kernels all) of the wave propagation in a box of cells with the time manager of a
+ * simulation, on all ranks: with local time stepping, the halo exchange and all (see
+ * solver::BoxSimulation), in CPU builds; the cells are those of each rank.
  */
-enum class Mode { Kernel, Cluster };
+enum class Mode { Kernel, Cluster, Engine };
 
 /// The plasticity of the cells in the cluster mode; in the kernel mode, the kernels plast and
 /// plast_yield choose it.
@@ -111,7 +114,7 @@ struct ProxyOutput {
   double cycles{};
   /// Which hardware counter `cycles` came from; see Simulation/Bench/Cycles.h.
   std::string_view cycleSource{"none"};
-  //! "kernel" or "cluster", see Mode
+  //! "kernel", "cluster" or "engine", see Mode
   std::string_view mode{"kernel"};
   //! as Aux::frictionLaw2str() writes it
   std::string frictionLaw{"0"};
@@ -163,7 +166,8 @@ auto cellPlasticity(const ProxyConfig& config) -> CellPlasticity;
 /// the kernel mode in the cluster mode.
 void checkConfig(const ProxyConfig& config);
 
-/// Times `config.timesteps` steps of the loops `config.kernels` on `config.cells` cells.
+/// Times `config.timesteps` steps of the loops `config.kernels` on `config.cells` cells; in the
+/// engine mode collectively, the time of the slowest rank and the work of all of them.
 auto runProxy(const ProxyConfig& config) -> ProxyOutput;
 
 /// The work of one time step of the kernels of `config` on its cells, as the proxy counts it,

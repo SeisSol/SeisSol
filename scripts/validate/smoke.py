@@ -282,6 +282,15 @@ def check_proxy_fields(
         raise CheckFailed("\n  ".join(["invalid proxy output:"] + problems))
 
 
+def proxy_mode_of(options: list[str]) -> str:
+    """The mode the proxy runs in with the options `options` (its --mode, the last one given)."""
+    mode = "kernel"
+    for option in options:
+        if option.startswith("--mode="):
+            mode = option[len("--mode=") :]
+    return mode
+
+
 def mode_proxy(args: argparse.Namespace) -> int:
     command = (
         args.command
@@ -294,7 +303,7 @@ def mode_proxy(args: argparse.Namespace) -> int:
         ]
         + args.option
     )
-    expected_mode = "cluster" if "--mode=cluster" in args.option else "kernel"
+    expected_mode = proxy_mode_of(args.option)
     proc = run_command(command, args.timeout)
     if proc.returncode != 0:
         echo_output(proc)

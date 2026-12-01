@@ -8,9 +8,11 @@
 
 #include "Proxy.h"
 
+#include "Core/Common/Executor.h"
 #include "Core/Common/Json.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/Metric.h"
+#include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Cycles.h"
 #include "Simulation/Bench/LoopBench.h"
 
@@ -22,6 +24,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <mpi.h>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -130,7 +133,15 @@ auto Aux::str2kernel(const std::string& kernelStr) -> std::vector<Kernel> {
 }
 
 auto Aux::mode2str(Mode mode) -> std::string_view {
-  return mode == Mode::Cluster ? "cluster" : "kernel";
+  switch (mode) {
+  case Mode::Cluster:
+    return "cluster";
+  case Mode::Engine:
+    return "engine";
+  case Mode::Kernel:
+    break;
+  }
+  return "kernel";
 }
 
 auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
@@ -262,6 +273,25 @@ void checkConfig(const ProxyConfig& config) {
     throw std::invalid_argument("Only the friction laws of rate and state have thermal "
                                 "pressurization (3, 4, 7, 103).");
   }
+  if (config.mode == Mode::Engine) {
+    if (config.kernels != std::vector<Kernel>{Kernel::All}) {
+      throw std::invalid_argument("The engine mode runs whole time steps (the kernels all) only.");
+    }
+    if (config.plasticity != CellPlasticity::None ||
+        config.frictionLaw.type != FrictionLaw{}.type) {
+      throw std::invalid_argument(
+          "The engine mode runs the wave propagation alone: no plasticity, no friction law.");
+    }
+    if (isDeviceOn() || config.executor != Executor::Host) {
+      throw std::invalid_argument("The engine mode runs in CPU builds only, so far.");
+    }
+    int initialized = 0;
+    MPI_Initialized(&initialized);
+    if (initialized == 0) {
+      throw std::invalid_argument("The engine mode needs MPI, which the proxy app initializes.");
+    }
+    return;
+  }
   if (config.mode == Mode::Cluster) {
     for (const auto kernel : config.kernels) {
       if (kernelModeOnly(kernel)) {
@@ -327,8 +357,17 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
 
   const auto cyclesEnd = readCycles();
   const auto endTime = std::chrono::steady_clock::now();
-  const double total = std::chrono::duration<double>(endTime - startTime).count();
-  const auto totalCycles = static_cast<double>(cyclesEnd - cyclesStart);
+  double total = std::chrono::duration<double>(endTime - startTime).count();
+  auto totalCycles = static_cast<double>(cyclesEnd - cyclesStart);
+  auto libxsmmFlops = static_cast<double>(libxsmm_num_total_flops);
+  auto pspammFlops = static_cast<double>(pspamm_num_total_flops);
+  if (config.mode == Mode::Engine) {
+    // the ranks step together: the slowest one takes the time, and all of them do the work
+    total = Mpi::mpi.allreduce(total, MPI_MAX);
+    totalCycles = Mpi::mpi.allreduce(totalCycles, MPI_MAX);
+    libxsmmFlops = Mpi::mpi.allreduce(libxsmmFlops, MPI_SUM);
+    pspammFlops = Mpi::mpi.allreduce(pspammFlops, MPI_SUM);
+  }
 
   const auto performanceEstimate = stepEstimate(*bench, config);
 
@@ -343,10 +382,9 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
   output.cycleSource = cycleSourceName();
   output.mode = Aux::mode2str(config.mode);
   output.frictionLaw = Aux::frictionLaw2str(config.frictionLaw);
-  output.libxsmmNumTotalGFlop = static_cast<double>(libxsmm_num_total_flops) * 1.e-9;
-  output.pspammNumTotalGFlop = static_cast<double>(pspamm_num_total_flops) * 1.e-9;
-  output.libxsmmAndpspammNumTotalGFlop =
-      static_cast<double>(libxsmm_num_total_flops + pspamm_num_total_flops) * 1.e-9;
+  output.libxsmmNumTotalGFlop = libxsmmFlops * 1.e-9;
+  output.pspammNumTotalGFlop = pspammFlops * 1.e-9;
+  output.libxsmmAndpspammNumTotalGFlop = (libxsmmFlops + pspammFlops) * 1.e-9;
   output.actualNonZeroGFlop = static_cast<double>(nonzeroFlops) * 1.e-9;
   output.actualHardwareGFlop = static_cast<double>(hardwareFlops) * 1.e-9;
   output.gib = bytesEstimate / (1024.0 * 1024.0 * 1024.0);

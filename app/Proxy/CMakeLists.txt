@@ -34,7 +34,8 @@ install(TARGETS seissol-proxy-exe RUNTIME)
 if (TESTING)
     # Each kernel is run through the JSON output mode, so the run itself and
     # the numbers it reports are checked in one go: in the kernel mode (the
-    # default), and the loops of the clusters in the cluster mode.
+    # default), the loops of the clusters in the cluster mode, and whole time
+    # steps in the engine mode, on one rank and on two.
     foreach(kernel all all_dr local neigh neigh_dr godunov_dr ader localwoader plast plast_yield)
         seissol_add_proxy_smoke_test(
             NAME "Proxy: ${kernel}"
@@ -52,6 +53,26 @@ if (TESTING)
             LABELS proxy
         )
     endforeach()
+    # (the engine mode runs in CPU builds only, so far)
+    if (NOT WITH_GPU)
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (engine): all"
+            TARGET seissol-proxy-exe
+            KERNEL all
+            CELLS 300
+            OPTIONS --mode=engine
+            LABELS proxy
+        )
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (engine, two ranks): all"
+            TARGET seissol-proxy-exe
+            KERNEL all
+            CELLS 300
+            RANKS 2
+            OPTIONS --mode=engine
+            LABELS proxy
+        )
+    endif()
     foreach(plasticity elastic yield)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters, plasticity ${plasticity}): all"
@@ -110,6 +131,13 @@ if (TESTING)
         NAME "Proxy: a kernel of the kernel mode in the cluster mode"
         TARGET seissol-proxy-exe
         ARGS 10 1 ader --mode=cluster
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: a part of a time step in the engine mode"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 local --mode=engine
         EXPECT_FAILURE
         LABELS proxy
     )

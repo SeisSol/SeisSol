@@ -14,7 +14,15 @@
 namespace seissol::proxy {
 
 auto makeLoopBench(Mode mode, const BenchSetup& setup) -> std::unique_ptr<LoopBench> {
-  return mode == Mode::Cluster ? makeClusterBench(setup) : makeKernelBench(setup);
+  switch (mode) {
+  case Mode::Cluster:
+    return makeClusterBench(setup);
+  case Mode::Engine:
+    return makeEngineBench(setup);
+  case Mode::Kernel:
+    break;
+  }
+  return makeKernelBench(setup);
 }
 
 } // namespace seissol::proxy

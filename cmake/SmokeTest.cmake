@@ -68,18 +68,19 @@ endfunction()
 
 # seissol_add_proxy_smoke_test(NAME <name> TARGET <target> KERNEL <kernel>
 #                              [CELLS <n>] [TIMESTEPS <n>]
-#                              [TIMEOUT <seconds>]
+#                              [TIMEOUT <seconds>] [RANKS <n>]
 #                              [OPTIONS <option>...]
 #                              [LABELS <label>...])
 #
 # Runs the proxy in JSON output mode and checks the document for formal
 # correctness: it has to parse, carry exactly the documented field set, and
 # hold finite numbers in a plausible range. No performance assertions, so this
-# holds on any machine.
+# holds on any machine. With RANKS, the proxy runs on that many ranks under
+# the launcher of the MPI tests (TESTING_COMMAND_MPI).
 function(seissol_add_proxy_smoke_test)
     cmake_parse_arguments(PROXY
         ""
-        "NAME;TARGET;KERNEL;CELLS;TIMESTEPS;TIMEOUT"
+        "NAME;TARGET;KERNEL;CELLS;TIMESTEPS;TIMEOUT;RANKS"
         "OPTIONS;LABELS"
         ${ARGN})
 
@@ -106,7 +107,13 @@ function(seissol_add_proxy_smoke_test)
         list(APPEND _driver_args "--option=${_option}")
     endforeach()
 
-    separate_arguments(_launcher NATIVE_COMMAND "${TESTING_COMMAND}")
+    # on several ranks (the engine mode), under the launcher of the MPI tests
+    if (PROXY_RANKS)
+        separate_arguments(_launcher NATIVE_COMMAND "${TESTING_COMMAND_MPI}")
+        list(APPEND _launcher "-n" "${PROXY_RANKS}")
+    else()
+        separate_arguments(_launcher NATIVE_COMMAND "${TESTING_COMMAND}")
+    endif()
 
     add_test(NAME "${PROXY_NAME}"
         COMMAND ${Python3_EXECUTABLE} "${SEISSOL_SMOKE_DRIVER}" proxy
@@ -114,4 +121,7 @@ function(seissol_add_proxy_smoke_test)
                 -- ${_launcher} "$<TARGET_FILE:${PROXY_TARGET}>")
 
     set_tests_properties("${PROXY_NAME}" PROPERTIES LABELS "smoke;${PROXY_LABELS}")
+    if (PROXY_RANKS)
+        set_tests_properties("${PROXY_NAME}" PROPERTIES PROCESSORS ${PROXY_RANKS})
+    endif()
 endfunction()

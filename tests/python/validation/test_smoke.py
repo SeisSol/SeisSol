@@ -107,6 +107,19 @@ def test_cluster_mode_passes_when_requested():
     smoke.check_proxy_fields(document, "all", "cluster")
 
 
+def test_engine_mode_passes_when_requested():
+    document = dict(VALID_FIELDS)
+    document["mode"] = "engine"
+    smoke.check_proxy_fields(document, "all", "engine")
+
+
+def test_the_mode_of_the_proxy_is_the_one_its_options_give():
+    assert smoke.proxy_mode_of([]) == "kernel"
+    assert smoke.proxy_mode_of(["--plasticity=yield"]) == "kernel"
+    assert smoke.proxy_mode_of(["--mode=cluster", "--plasticity=yield"]) == "cluster"
+    assert smoke.proxy_mode_of(["--mode=engine"]) == "engine"
+
+
 def test_hardware_flops_below_nonzero_flops_is_rejected():
     document = dict(VALID_FIELDS)
     document["gflop-nz"] = 9.9

@@ -7,6 +7,7 @@
 
 add_library(seissol-simulation OBJECT
     Bench/ClusterBench.cpp
+    Bench/EngineBench.cpp
     Bench/KernelBench.cpp
     Bench/LoopBench.cpp
     Bench/Proxy.cpp

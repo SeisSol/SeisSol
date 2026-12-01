@@ -32,8 +32,9 @@ struct BenchSetup {
 };
 
 /**
- * The loops of a time step of a simulation on synthetic data (see SyntheticData), one step at a
- * time: kernel by kernel (KernelBench), or as the clusters of a simulation run them (ClusterBench).
+ * The loops of a time step of a simulation, one step at a time: on synthetic data (see
+ * SyntheticData) kernel by kernel (KernelBench), or as the clusters of a simulation run them
+ * (ClusterBench); or the time steps of a simulation in a box (EngineBench).
  */
 class LoopBench {
   public:
@@ -58,9 +59,11 @@ class LoopBench {
 /// The loops of the mode `mode` on the data `setup`.
 auto makeLoopBench(Mode mode, const BenchSetup& setup) -> std::unique_ptr<LoopBench>;
 
-/// The kernels of the kernel mode, and the clusters of the cluster mode, on the data `setup`.
+/// The kernels of the kernel mode, and the clusters of the cluster mode, on the data `setup`; the
+/// time steps of the engine mode, with `setup.cells` cells on each rank (collective).
 auto makeKernelBench(const BenchSetup& setup) -> std::unique_ptr<LoopBench>;
 auto makeClusterBench(const BenchSetup& setup) -> std::unique_ptr<LoopBench>;
+auto makeEngineBench(const BenchSetup& setup) -> std::unique_ptr<LoopBench>;
 
 } // namespace seissol::proxy
 
