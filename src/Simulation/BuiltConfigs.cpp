@@ -46,23 +46,13 @@ static_assert(idsAreVariants(std::make_index_sequence<std::variant_size_v<Config
 #define SEISSOL_SOLVES_WITH(Cfg, SolverName)                                                       \
   static_assert(Cfg::Solver == SolverType::SolverName,                                             \
                 "A configuration is listed for a solver it does not advance its cells with.");
-#define SEISSOL_SOLVES_WITH_LINEARCK(Cfg) SEISSOL_SOLVES_WITH(Cfg, LinearCK)
-#define SEISSOL_SOLVES_WITH_LINEARCKANELASTIC(Cfg) SEISSOL_SOLVES_WITH(Cfg, LinearCKAnelastic)
-#define SEISSOL_SOLVES_WITH_STP(Cfg) SEISSOL_SOLVES_WITH(Cfg, STP)
-SEISSOL_FOR_EACH_CONFIG_LINEARCK(SEISSOL_SOLVES_WITH_LINEARCK)
-SEISSOL_FOR_EACH_CONFIG_LINEARCKANELASTIC(SEISSOL_SOLVES_WITH_LINEARCKANELASTIC)
-SEISSOL_FOR_EACH_CONFIG_STP(SEISSOL_SOLVES_WITH_STP)
-#undef SEISSOL_SOLVES_WITH_STP
-#undef SEISSOL_SOLVES_WITH_LINEARCKANELASTIC
-#undef SEISSOL_SOLVES_WITH_LINEARCK
+SEISSOL_FOR_EACH_CONFIG_WITH_SOLVER(SEISSOL_SOLVES_WITH)
 #undef SEISSOL_SOLVES_WITH
 
 constexpr std::size_t configsListedForSolvers() {
   std::size_t count = 0;
-#define SEISSOL_COUNT_CONFIG(Cfg) ++count;
-  SEISSOL_FOR_EACH_CONFIG_LINEARCK(SEISSOL_COUNT_CONFIG)
-  SEISSOL_FOR_EACH_CONFIG_LINEARCKANELASTIC(SEISSOL_COUNT_CONFIG)
-  SEISSOL_FOR_EACH_CONFIG_STP(SEISSOL_COUNT_CONFIG)
+#define SEISSOL_COUNT_CONFIG(Cfg, SolverName) ++count;
+  SEISSOL_FOR_EACH_CONFIG_WITH_SOLVER(SEISSOL_COUNT_CONFIG)
 #undef SEISSOL_COUNT_CONFIG
   return count;
 }

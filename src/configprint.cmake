@@ -43,11 +43,14 @@ set(SEISSOL_CONFIG_STRUCTS "")
 set(SEISSOL_CONFIG_LIST "")
 set(SEISSOL_CONFIG_TYPE_NAMES "")
 # the configurations each solver advances, for the instantiation of its kernels
-set(SEISSOL_CONFIGS_LINEARCK "")
-set(SEISSOL_CONFIGS_LINEARCKANELASTIC "")
-set(SEISSOL_CONFIGS_STP "")
+foreach(_solver IN LISTS SEISSOL_SOLVERS)
+  string(TOUPPER ${_solver} _upper)
+  set(SEISSOL_CONFIGS_${_upper} "")
+endforeach()
 # the first configuration of each material, for what is instantiated per material
 set(SEISSOL_CONFIGS_PER_MATERIAL "")
+# every configuration with the kind of its solver
+set(SEISSOL_CONFIGS_WITH_SOLVERS "")
 set(_seen_materials "")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
   foreach(FIELD TYPES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
@@ -55,15 +58,10 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
   endforeach()
 
   capitalize(${CONFIG_MATERIALS} PARAMETER_MATERIAL)
-  if (CONFIG_SOLVERS STREQUAL "linearck")
-    set(PARAMETER_SOLVER "LinearCK")
-  elseif (CONFIG_SOLVERS STREQUAL "linearckanelastic")
-    set(PARAMETER_SOLVER "LinearCKAnelastic")
-  elseif (CONFIG_SOLVERS STREQUAL "stp")
-    set(PARAMETER_SOLVER "STP")
-  else()
+  if (NOT CONFIG_SOLVERS IN_LIST SEISSOL_SOLVERS)
     message(FATAL_ERROR "Invalid solver: ${CONFIG_SOLVERS}")
   endif()
+  set(PARAMETER_SOLVER ${SEISSOL_SOLVER_TYPE_${CONFIG_SOLVERS}})
   if (CONFIG_PRECISIONS STREQUAL "single")
     set(PARAMETER_REALTYPE "F32")
   else()
@@ -80,8 +78,9 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "               SolverType::${PARAMETER_SOLVER}> {};\n")
   string(APPEND SEISSOL_CONFIG_LIST " X(::seissol::${CONFIG_TYPES})")
   list(APPEND SEISSOL_CONFIG_TYPE_NAMES "::seissol::${CONFIG_TYPES}")
-  string(TOUPPER ${PARAMETER_SOLVER} PARAMETER_SOLVER_UPPER)
+  string(TOUPPER ${CONFIG_SOLVERS} PARAMETER_SOLVER_UPPER)
   string(APPEND SEISSOL_CONFIGS_${PARAMETER_SOLVER_UPPER} " X(::seissol::${CONFIG_TYPES})")
+  string(APPEND SEISSOL_CONFIGS_WITH_SOLVERS " X(::seissol::${CONFIG_TYPES}, ${PARAMETER_SOLVER})")
   # the material type of a configuration is given by its material and its relaxation mechanisms
   if (NOT "${CONFIG_MATERIALS}-${CONFIG_MECHANISMS}" IN_LIST _seen_materials)
     list(APPEND _seen_materials "${CONFIG_MATERIALS}-${CONFIG_MECHANISMS}")
@@ -134,6 +133,128 @@ ${_includes_${_aspect}}// IWYU pragma: end_exports
 #endif // SEISSOL_MATERIAL${_guard}_H_
 " @ONLY)
 endforeach()
+
+# the solvers of SeisSol (SEISSOL_SOLVERS, cmake/confignames.cmake): their kinds with their names
+# (SolverType), the lists of the configurations of each (Config.h), and the headers of each
+# (WavePropagation/Solver/<kind of solver>/): its Solver.h, which the selection of the solver of a
+# configuration takes (WavePropagation/Solver/SolverSelector.h), the Setup.h of the solvers of the
+# build (WavePropagation/Solver/Setup.h), and the Storage.h of those that keep variables of their
+# own (WavePropagation/Solver/Storage.h); a new solver only needs its folder and its name in the
+# lists
+set(SEISSOL_SOLVER_ENUMERATORS "")
+set(SEISSOL_SOLVER_NAMES "")
+set(SEISSOL_CONFIG_SOLVER_LISTS "")
+set(_solver_includes "")
+set(_solver_selections "")
+set(_solver_setups "")
+set(_solver_storage_includes "")
+set(_solver_storages "")
+set(_solver_scratchpads "")
+list(LENGTH SEISSOL_SOLVERS SEISSOL_SOLVER_COUNT)
+set(_solver_types "")
+foreach(_solver IN LISTS SEISSOL_SOLVERS)
+  set(_type ${SEISSOL_SOLVER_TYPE_${_solver}})
+  list(APPEND _solver_types ${_type})
+  string(TOUPPER ${_solver} _upper)
+  string(APPEND SEISSOL_SOLVER_ENUMERATORS "  ${_type},\n")
+  string(APPEND SEISSOL_SOLVER_NAMES "        {SolverType::${_type}, \"${_solver}\"},\n")
+  string(APPEND SEISSOL_CONFIG_SOLVER_LISTS
+    "#define SEISSOL_FOR_EACH_CONFIG_${_upper}(X)${SEISSOL_CONFIGS_${_upper}}\n")
+  string(APPEND _solver_selections
+    "template <typename Cfg>\n"
+    "struct SolverSelector<SolverType::${_type}, Cfg> {\n"
+    "  using Type = solver::${_solver}::Solver<Cfg>;\n"
+    "};\n\n")
+  set(_solver_of_${_type} ${_solver})
+  if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/WavePropagation/Solver/${_type}/Storage.h")
+    string(APPEND _solver_storages "  kernels::solver::${_solver}::addStorage(storage);\n")
+    string(APPEND _solver_scratchpads
+      "  if constexpr (Cfg::Solver == SolverType::${_type}) {\n"
+      "    kernels::solver::${_solver}::setScratchpadSizes<Cfg>(layer);\n"
+      "  }\n")
+  endif()
+endforeach()
+# (the includes in order, as the checks of the includes want them)
+list(SORT _solver_types)
+foreach(_type IN LISTS _solver_types)
+  string(APPEND _solver_includes "#include \"WavePropagation/Solver/${_type}/Solver.h\"\n")
+  if (_solver_of_${_type} IN_LIST SEISSOL_SOLVERS_USED)
+    string(APPEND _solver_setups "#include \"WavePropagation/Solver/${_type}/Setup.h\"\n")
+  endif()
+  if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/WavePropagation/Solver/${_type}/Storage.h")
+    string(APPEND _solver_storage_includes
+      "#include \"WavePropagation/Solver/${_type}/Storage.h\"\n")
+  endif()
+endforeach()
+configure_file("SolverTypes.h.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/SolverTypes.h")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SolverSelection.h" CONTENT
+"// This file is automatically generated by the build process (src/configprint.cmake): the solvers
+// of SeisSol (SEISSOL_SOLVERS in cmake/confignames.cmake), as the kinds of solver select them
+// DO NOT EDIT!
+
+#ifndef SEISSOL_SOLVERSELECTION_H_
+#define SEISSOL_SOLVERSELECTION_H_
+
+#include \"Core/Common/Typedefs.h\"
+// IWYU pragma: begin_exports
+${_solver_includes}// IWYU pragma: end_exports
+
+namespace seissol::kernels {
+
+/// Maps the solver of a configuration onto its implementation. Which solvers a material may be
+/// built with is checked when the build is configured; nothing here restricts the choice.
+template <SolverType Solver, typename Cfg>
+struct SolverSelector;
+
+${_solver_selections}} // namespace seissol::kernels
+
+#endif // SEISSOL_SOLVERSELECTION_H_
+" @ONLY)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SolverSetup.h" CONTENT
+"// This file is automatically generated by the build process (src/configprint.cmake): the setup of
+// the solvers of the build (SEISSOL_SOLVERS_USED)
+// DO NOT EDIT!
+
+#ifndef SEISSOL_SOLVERSETUP_H_
+#define SEISSOL_SOLVERSETUP_H_
+
+// IWYU pragma: begin_exports
+${_solver_setups}// IWYU pragma: end_exports
+
+#endif // SEISSOL_SOLVERSETUP_H_
+" @ONLY)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SolverStorage.h" CONTENT
+"// This file is automatically generated by the build process (src/configprint.cmake): the variables
+// that the solvers of SeisSol (SEISSOL_SOLVERS in cmake/confignames.cmake) keep for themselves in
+// the storage of the cells, those with a Storage.h
+// DO NOT EDIT!
+
+#ifndef SEISSOL_SOLVERSTORAGE_H_
+#define SEISSOL_SOLVERSTORAGE_H_
+
+#include \"Core/Common/Typedefs.h\"
+#include \"Core/Memory/Descriptor/LTS.h\"
+#include \"Core/Memory/Tree/Layer.h\"
+// IWYU pragma: begin_exports
+${_solver_storage_includes}// IWYU pragma: end_exports
+
+namespace seissol::LTS {
+
+/// Adds the variables that the solvers keep for themselves to the storage of the cells `storage`.
+inline void addSolverStorage([[maybe_unused]] Storage& storage) {
+${_solver_storages}}
+
+/// Sets the sizes of the scratchpads that the solver of the configuration `Cfg` keeps for itself,
+/// in the layer `layer` of its cells.
+template <typename Cfg>
+void setSolverScratchpadSizes([[maybe_unused]] Layer& layer) {
+${_solver_scratchpads}}
+
+} // namespace seissol::LTS
+
+#endif // SEISSOL_SOLVERSTORAGE_H_
+" @ONLY)
 
 # the quadrature rule of the dynamic rupture faces, the same for all configurations
 capitalize(${DR_QUAD_RULE} SEISSOL_DR_QUAD_RULE)

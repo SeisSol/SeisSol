@@ -30,11 +30,8 @@ using NameEntry = std::pair<T, std::string_view>;
 // (the names of the kinds of material come with them, see MaterialType.h)
 constexpr const auto& MaterialNames = model::MaterialTypeNames;
 
-constexpr std::array<NameEntry<SolverType>, 3> SolverNames{{
-    {SolverType::LinearCK, "linearck"},
-    {SolverType::LinearCKAnelastic, "linearckanelastic"},
-    {SolverType::STP, "stp"},
-}};
+// (the names of the kinds of solver come with them, see Typedefs.h)
+constexpr const auto& SolverNames = SolverTypeNames;
 
 constexpr std::array<NameEntry<DRQuadRuleType>, 3> DRQuadRuleNames{{
     {DRQuadRuleType::Stroud, "stroud"},

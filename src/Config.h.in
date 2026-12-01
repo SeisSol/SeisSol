@@ -67,11 +67,12 @@ struct ConfigOf {
 // their ids.
 #define SEISSOL_CONFIG_TYPES @SEISSOL_CONFIG_TYPE_LIST@
 
-// The same, restricted to the configurations that advance their cells with the given solver; for
-// the kernels of that solver.
-#define SEISSOL_FOR_EACH_CONFIG_LINEARCK(X) @SEISSOL_CONFIGS_LINEARCK@
-#define SEISSOL_FOR_EACH_CONFIG_LINEARCKANELASTIC(X) @SEISSOL_CONFIGS_LINEARCKANELASTIC@
-#define SEISSOL_FOR_EACH_CONFIG_STP(X) @SEISSOL_CONFIGS_STP@
+// The same, restricted to the configurations that advance their cells with the given solver
+// (SEISSOL_FOR_EACH_CONFIG_<solver>, one for every solver of SeisSol); for the kernels of that
+// solver.
+@SEISSOL_CONFIG_SOLVER_LISTS@
+// Expands `X(Cfg, Solver)` for every configuration with the kind of its solver (SolverType).
+#define SEISSOL_FOR_EACH_CONFIG_WITH_SOLVER(X) @SEISSOL_CONFIGS_WITH_SOLVERS@
 
 // The same, restricted to the first configuration of each material (`model::MaterialOf`); for what
 // is instantiated per material.

@@ -21,8 +21,9 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/CellData.h"
-#include "WavePropagation/Solver/LinearCKAnelastic/Storage.h" // IWYU pragma: export
-#include "WavePropagation/Solver/STP/Storage.h"               // IWYU pragma: export
+// the variables of the solvers that keep some for themselves, as the build gathers them
+// (src/configprint.cmake)
+#include "SolverStorage.h" // IWYU pragma: export
 
 #include <array>
 #include <cstdint>
@@ -131,8 +132,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
                         allocationModeWP(AllocationPreset::Dofs));
 
   // what the solvers keep for themselves
-  kernels::solver::linearckanelastic::addStorage(storage);
-  kernels::solver::stp::addStorage(storage);
+  addSolverStorage(storage);
 
   storage.add<StepIntegrals>(
       LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
@@ -186,17 +186,6 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
     storage.add<NodalAvgDisplacements>(LayerMask(), Alignment, mode);
     storage.add<AnalyticScratch>(LayerMask(), Alignment, AllocationMode::HostDevicePinned);
     storage.add<ConfigBoundaryScratch>(LayerMask(), Alignment, mode);
-  }
-}
-
-/// Sets the sizes of the scratchpads that the solver of the configuration `Cfg` keeps for itself,
-/// in the layer `layer` of its cells.
-template <typename Cfg>
-void setSolverScratchpadSizes(Layer& layer) {
-  if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-    kernels::solver::linearckanelastic::setScratchpadSizes<Cfg>(layer);
-  } else if constexpr (Cfg::Solver == SolverType::STP) {
-    kernels::solver::stp::setScratchpadSizes<Cfg>(layer);
   }
 }
 
