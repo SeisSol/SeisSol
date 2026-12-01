@@ -7,6 +7,7 @@
 
 add_library(seissol-memory OBJECT
     DataCollector.cpp
+    Descriptor/Faces.cpp
     GlobalData.cpp
     HostData.cpp
     HostSnapshot.cpp

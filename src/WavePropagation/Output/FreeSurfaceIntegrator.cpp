@@ -10,8 +10,8 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
@@ -59,51 +59,19 @@ FreeSurfaceIntegrator::LocationFlag FreeSurfaceIntegrator::getLocationFlag(
 }
 
 void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage) {
-  const seissol::initializer::LayerMask ghostMask(Ghost);
+  // the faces that keep a displacement
+  initializer::layoutFaces(
+      ltsStorage, *surfaceStorage, [](const LTS::Layer& layer, std::size_t cell, std::size_t side) {
+        return requiresDisplacement(
+            layer.var<LTS::CellInformation>()[cell], layer.var<LTS::Material>()[cell], side);
+      });
 
-  surfaceStorage->setLayerCount(ltsStorage.getColorMap());
-  // the displacements get read for the outputs as the unknowns do
-  surfaceStorage->setSnapshots(ltsStorage.snapshots());
-  surfaceStorage->fixate();
-
+  // the faces of the output: the other copies of a cell, and the duplicates of a copy cell, take
+  // theirs from the first one
   totalNumberOfFreeSurfaces = 0;
-  for (auto [layer, surfaceLayer] :
-       seissol::common::zip(ltsStorage.leaves(ghostMask), surfaceStorage->leaves(ghostMask))) {
-    const auto* cellInformation = layer.var<LTS::CellInformation>();
-    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-    const auto* cellMaterialData = layer.var<LTS::Material>();
-
-    std::size_t numberOfFreeSurfaces = 0;
-    std::size_t numberOfOutputFreeSurfaces = 0;
-    const auto layerSize = layer.size();
-
-#pragma omp parallel for schedule(static)                                                          \
-    reduction(+ : numberOfFreeSurfaces, numberOfOutputFreeSurfaces)
-    for (std::size_t cell = 0; cell < layerSize; ++cell) {
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        if (requiresDisplacement(cellInformation[cell], cellMaterialData[cell], face)) {
-          ++numberOfFreeSurfaces;
-
-          // the output takes the other copies of a cell from the first one
-          if (secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
-            ++numberOfOutputFreeSurfaces;
-          }
-        }
-      }
-    }
-    surfaceLayer.setNumberOfCells(numberOfFreeSurfaces);
-    totalNumberOfFreeSurfaces += numberOfOutputFreeSurfaces;
-  }
-  backmap.resize(totalNumberOfFreeSurfaces);
-
-  surfaceStorage->allocateVariables();
-  surfaceStorage->touchVariables();
-
-  // NOTE: we store also for space storage duplicates here
-  // thus, we need a non-duplicate lookup table (backmap)
-
-  std::size_t surfaceCellOffset = 0; // Counts all surface cells of all layers
-  std::size_t surfaceCellGlobal = 0;
+  backmap.clear();
+  std::size_t faceOffset = 0;
+  const seissol::initializer::LayerMask ghostMask(Ghost);
   for (auto [ltsLayer, surfaceLtsLayer] :
        seissol::common::zip(ltsStorage.leaves(ghostMask), surfaceStorage->leaves(ghostMask))) {
     // (with OpenMP enabled, Clang 18 does not let a lambda capture a structured binding)
@@ -111,7 +79,7 @@ void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage) {
     auto& surfaceLayer = surfaceLtsLayer;
     // the displacements of a layer are held in the configuration of the layer
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      auto* cellInformation = layer.var<LTS::CellInformation>();
+      const auto* cellInformation = layer.var<LTS::CellInformation>();
       auto* faceDisplacements = layer.var<LTS::FaceDisplacements>(cfg);
       auto* faceDisplacementsDevice = layer.var<LTS::FaceDisplacementsDevice>(cfg);
       auto* displacementDofs = surfaceLayer.var<SurfaceLTS::DisplacementDofs>(cfg);
@@ -119,37 +87,30 @@ void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage) {
           surfaceLayer.var<SurfaceLTS::DisplacementDofs>(cfg, initializer::AllocationPlace::Device);
       const auto* cellMaterialData = layer.var<LTS::Material>();
       const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-      auto* locationFlagLayer = surfaceLayer.var<SurfaceLTS::LocationFlag>();
-
-      auto* side = surfaceLayer.var<SurfaceLTS::Side>();
+      const auto* cellPosition = surfaceLayer.var<Faces::CellPosition>();
+      const auto* faceSide = surfaceLayer.var<Faces::Side>();
+      auto* locationFlag = surfaceLayer.var<SurfaceLTS::LocationFlag>();
       auto* meshId = surfaceLayer.var<SurfaceLTS::MeshId>();
       auto* copyId = surfaceLayer.var<SurfaceLTS::CopyId>();
-      std::size_t surfaceCell = 0;
-      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-          if (requiresDisplacement(cellInformation[cell], cellMaterialData[cell], face)) {
-            // NOTE: assign LTS::Storage data here
-            faceDisplacements[cell][face] = displacementDofs[surfaceCell];
-            faceDisplacementsDevice[cell][face] = displacementDofsDevice[surfaceCell];
+      for (std::size_t face = 0; face < surfaceLayer.size(); ++face) {
+        const auto cell = cellPosition[face].cell;
+        const auto side = faceSide[face];
+        faceDisplacements[cell][side] = displacementDofs[face];
+        faceDisplacementsDevice[cell][side] = displacementDofsDevice[face];
 
-            side[surfaceCell] = face;
-            meshId[surfaceCell] = secondaryInformation[cell].meshId;
-            copyId[surfaceCell] = secondaryInformation[cell].copyId;
-            locationFlagLayer[surfaceCell] = static_cast<std::uint8_t>(getLocationFlag(
-                cellMaterialData[cell], cellInformation[cell].faceTypes[face], face));
+        meshId[face] = secondaryInformation[cell].meshId;
+        copyId[face] = secondaryInformation[cell].copyId;
+        locationFlag[face] = static_cast<std::uint8_t>(
+            getLocationFlag(cellMaterialData[cell], cellInformation[cell].faceTypes[side], side));
 
-            if (secondaryInformation[cell].duplicate == 0 &&
-                secondaryInformation[cell].copyId == 0) {
-              backmap[surfaceCellOffset] = surfaceCellGlobal;
-              ++surfaceCellOffset;
-            }
-            ++surfaceCell;
-            ++surfaceCellGlobal;
-          }
+        if (secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
+          backmap.push_back(faceOffset + face);
         }
       }
     });
+    faceOffset += surfaceLayer.size();
   }
+  totalNumberOfFreeSurfaces = backmap.size();
 }
 
 } // namespace seissol::solver

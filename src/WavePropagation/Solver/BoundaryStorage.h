@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_BOUNDARYSTORAGE_H_
 
 #include "Alignment.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/Helper.h"
@@ -29,6 +30,8 @@ inline auto allocationModeBoundary() {
   }
 }
 
+/// The faces of the boundary conditions that keep data of their own (see Faces for the cell and the
+/// side of each).
 struct Boundary {
   struct FaceInformation : public initializer::VariantVariable<BoundaryFaceInformation> {};
 
@@ -40,6 +43,7 @@ struct Boundary {
 
   static void addTo(Storage& storage) {
     const auto mask = initializer::LayerMask(Ghost);
+    Faces::addTo(storage);
     storage.add<FaceInformation>(mask, Alignment, allocationModeBoundary());
   }
 };

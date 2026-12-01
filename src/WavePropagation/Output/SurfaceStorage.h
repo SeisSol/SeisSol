@@ -12,6 +12,7 @@
 #include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
@@ -19,12 +20,15 @@
 #include "WavePropagation/Solver/BoundaryStorage.h"
 namespace seissol {
 
+/**
+ * The faces of the free surface (and the elastic sides of elastic-acoustic interfaces), which keep
+ * their displacements (see Faces for the cell and the side of each).
+ */
 struct SurfaceLTS {
   // held in the reals and the layout of the configuration of the layer
   template <typename Cfg>
   using FaceDisplacementArray = Real<Cfg>[tensor::faceDisplacement<Cfg>::size()];
 
-  struct Side : public seissol::initializer::Variable<std::uint8_t> {};
   struct MeshId : public seissol::initializer::Variable<std::size_t> {};
   // the simulation copy of the cell of the face
   struct CopyId : public seissol::initializer::Variable<std::size_t> {};
@@ -40,7 +44,7 @@ struct SurfaceLTS {
 
   static void addTo(Storage& storage) {
     const seissol::initializer::LayerMask ghostMask(Ghost);
-    storage.add<Side>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
+    Faces::addTo(storage);
     storage.add<MeshId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
     storage.add<CopyId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
     storage.add<LocationFlag>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);

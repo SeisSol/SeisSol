@@ -22,6 +22,7 @@
 #include "Core/IO/Instance/Geometry/Typedefs.h"
 #include "Core/IO/Writer/Writer.h"
 #include "Core/IO/WriterParameters.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -185,23 +186,10 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
   }
 
   {
+    // as for DR, a face is identified by its cell and its side
     auto& storage = seissolInstance.memoryManager().surfaceStorage();
-    std::vector<std::size_t> faceIdentifiers(storage.size(seissol::initializer::LayerMask(Ghost)));
-    const auto* meshIds = storage.var<SurfaceLTS::MeshId>();
-    const auto* copyIds = storage.var<SurfaceLTS::CopyId>();
-    const auto* sides = storage.var<SurfaceLTS::Side>();
-
-    const auto& elements = seissolInstance.meshReader().getElements();
-#pragma omp parallel for schedule(static)
-    for (std::size_t i = 0; i < faceIdentifiers.size(); ++i) {
-      // As for DR, a face is identified by its cell and its side -- by the global id of the cell,
-      // since the mesh id is local to a rank: the same one names different cells on different
-      // ranks, and a restart may distribute the cells differently.
-      faceIdentifiers[i] =
-          (elements[meshIds[i]].globalId * Cell::NumFaces + static_cast<std::size_t>(sides[i])) *
-              copyCount +
-          copyIds[i];
-    }
+    const auto faceIdentifiers = seissol::initializer::faceIdentifiers(
+        seissolInstance.memoryManager().ltsStorage(), storage, copyCount);
     checkpoint.registerTree("surface", storage, faceIdentifiers);
     solver::registerSurfaceCheckpoint(checkpoint, storage);
   }
@@ -742,7 +730,7 @@ NamedOutputs
   const auto* backmap = &memoryManager.backmap();
   auto* freeSurfaceIntegrator = &seissolInstance.freeSurfaceIntegrator();
   const auto* surfaceMeshIds = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::MeshId>();
-  const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::Side>();
+  const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<Faces::Side>();
 
   constexpr auto QDofSizePadded =
       tensor::Q<Cfg>::Size / tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
@@ -888,7 +876,7 @@ void setupSurfaceOutput(
   schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())
       .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
   const auto* surfaceMeshIds = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::MeshId>();
-  const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::Side>();
+  const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<Faces::Side>();
   const auto* surfaceLocationFlag =
       freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::LocationFlag>();
 
