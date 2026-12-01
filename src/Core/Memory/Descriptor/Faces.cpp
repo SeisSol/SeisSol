@@ -7,64 +7,72 @@
 
 #include "Faces.h"
 
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Iterator.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::initializer {
 
-void layoutFaces(const LTS::Storage& cells, Storage& faces, const FaceSelector& selects) {
-  const LayerMask ghostMask(Ghost);
-
+void layoutFaces(const LTS::Storage& cells,
+                 Storage& faces,
+                 const std::vector<std::vector<FaceOfCell>>& facesOfLayer) {
   faces.setLayerCount(cells.getColorMap());
   // the data of the faces get read for the outputs as the data of their cells do
   faces.setSnapshots(cells.snapshots());
   faces.fixate();
 
-  for (auto [layer, faceLayer] : common::zip(cells.leaves(ghostMask), faces.leaves(ghostMask))) {
-    // (with OpenMP enabled, Clang 18 does not let a parallel region capture a structured binding)
-    const auto& cellLayer = layer;
-    const auto cellCount = cellLayer.size();
-    std::size_t faceCount = 0;
-#pragma omp parallel for schedule(static) reduction(+ : faceCount)
-    for (std::size_t cell = 0; cell < cellCount; ++cell) {
-      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-        if (selects(cellLayer, cell, side)) {
-          ++faceCount;
-        }
-      }
+  for (auto& faceLayer : faces.leaves()) {
+    const auto& layerFaces = facesOfLayer.at(faceLayer.id());
+    if (faceLayer.getIdentifier().halo == HaloType::Ghost && !layerFaces.empty()) {
+      logError() << "A storage of faces got faces in a layer of ghost cells, which keeps no data.";
     }
-    faceLayer.setNumberOfCells(faceCount);
+    faceLayer.setNumberOfCells(layerFaces.size());
   }
   faces.allocateVariables();
   faces.touchVariables();
 
   // the position of a cell in the storage of all cells, as StorageBackmap counts it
   const auto* first = cells.var<LTS::SecondaryInformation>();
-  for (auto [layer, faceLayer] : common::zip(cells.leaves(ghostMask), faces.leaves(ghostMask))) {
-    const auto offset = static_cast<std::size_t>(layer.var<LTS::SecondaryInformation>() - first);
+  std::vector<std::size_t> offsets(cells.getColorMap().size());
+  for (const auto& layer : cells.leaves()) {
+    offsets[layer.id()] = static_cast<std::size_t>(layer.var<LTS::SecondaryInformation>() - first);
+  }
+  for (auto& faceLayer : faces.leaves(LayerMask(Ghost))) {
     auto* cellPosition = faceLayer.var<Faces::CellPosition>();
     auto* faceSide = faceLayer.var<Faces::Side>();
-    std::size_t face = 0;
+    const auto& layerFaces = facesOfLayer[faceLayer.id()];
+    for (std::size_t face = 0; face < layerFaces.size(); ++face) {
+      const auto& position = layerFaces[face].cell;
+      cellPosition[face] =
+          StoragePosition(position.color, position.cell, offsets[position.color] + position.cell);
+      faceSide[face] = layerFaces[face].side;
+    }
+  }
+}
+
+void layoutFaces(const LTS::Storage& cells, Storage& faces, const FaceSelector& selects) {
+  const LayerMask ghostMask(Ghost);
+  std::vector<std::vector<FaceOfCell>> facesOfLayer(cells.getColorMap().size());
+  for (const auto& layer : cells.leaves(ghostMask)) {
+    auto& layerFaces = facesOfLayer[layer.id()];
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
       for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
         if (selects(layer, cell, side)) {
-          cellPosition[face] = StoragePosition(layer.id(), cell, offset + cell);
-          faceSide[face] = static_cast<std::uint8_t>(side);
-          ++face;
+          layerFaces.push_back(FaceOfCell{.cell = StoragePosition(layer.id(), cell, 0),
+                                          .side = static_cast<std::uint8_t>(side)});
         }
       }
     }
-    assert(face == faceLayer.size());
   }
+  layoutFaces(cells, faces, facesOfLayer);
 }
 
 std::vector<std::size_t>

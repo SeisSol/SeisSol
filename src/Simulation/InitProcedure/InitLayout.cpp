@@ -12,6 +12,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Json.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -39,6 +40,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utils/logger.h>
@@ -183,19 +185,34 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   /// Dynamic rupture storage
   seissolInstance.memoryManager().drDescriptor().addTo(drStorage);
 
-  drStorage.setLayerCount(ltsStorage.getColorMap());
-  drStorage.setSnapshots(ltsStorage.snapshots());
-  drStorage.fixate();
-
-  for (auto& layer : drStorage.leaves()) {
-    layer.setNumberOfCells(drLayout[layer.id()].size() * copyCount);
+  // a face of the fault is the face of its plus side, which may be a ghost cell: then the minus
+  // side is on this rank, with the ghost cell as its neighbor; in the order of the fault and of the
+  // copies of the cells
+  const auto& fault = meshReader.getFault();
+  std::vector<std::vector<FaceOfCell>> faultFaces(colorMap.size());
+  for (std::size_t color = 0; color < colorMap.size(); ++color) {
+    faultFaces[color].reserve(drLayout[color].size() * copyCount);
+    for (const auto meshFace : drLayout[color]) {
+      const auto& face = fault[meshFace];
+      const auto side = static_cast<std::uint8_t>(face.side);
+      for (std::size_t copy = 0; copy < copyCount; ++copy) {
+        if (face.element.hasValue()) {
+          faultFaces[color].push_back(
+              FaceOfCell{.cell = backmap.get(face.element.value(), copy), .side = side});
+        } else {
+          const auto minus = backmap.get(face.neighborElement.value(), copy);
+          const auto neighborSide = static_cast<std::uint8_t>(face.neighborSide);
+          const auto plus =
+              ltsStorage.lookup<LTS::SecondaryInformation>(minus).faceNeighbors[neighborSide];
+          faultFaces[color].push_back(FaceOfCell{.cell = plus, .side = side});
+        }
+      }
+    }
   }
-
-  drStorage.allocateVariables();
-  drStorage.touchVariables();
+  layoutFaces(ltsStorage, drStorage, faultFaces);
 
   auto& drBackmap = seissolInstance.memoryManager().drBackmap();
-  drBackmap.setSize(meshReader.getFault().size(), copyCount);
+  drBackmap.setSize(fault.size(), copyCount);
 
   const auto* zeroDR = drStorage.var<DynamicRupture::FaceInformation>();
   for (auto& layer : drStorage.leaves()) {
@@ -228,7 +245,6 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       std::make_unique<seissol::dr::DynamicRuptureFeature>(seissolInstance,
                                                            memoryManager.drStorage(),
                                                            memoryManager.drDescriptor(),
-                                                           meshReader,
                                                            settings.copyCount(),
                                                            memoryManager.globalDataStore(),
                                                            memoryManager.frictionLaw(),

@@ -22,12 +22,13 @@
 namespace seissol {
 
 /**
- * The faces of cells that the wave propagation or a feature keeps data on (e.g. those of the
- * boundary conditions, or those of the free surface), in a storage of their own: each a face of a
- * cell of the storage of the cells (see LTS), in the layer of the same color as the one of its
- * cell, the faces of a layer in the order of their cells and sides. The owner of such a storage
- * registers its own variables besides these, and lays the faces out with
- * initializer::layoutFaces().
+ * The faces of cells that the wave propagation or a feature keeps data on, in a storage of their
+ * own with the layers of the storage of the cells (see LTS): each a face of a cell of that storage,
+ * its side. A face of one cell (e.g. of a boundary condition, or of the free surface) lies in the
+ * layer of its cell; a face between two cells (e.g. of a fault) is the face of one of them, e.g. of
+ * its plus side, which may be a ghost cell, and lies in the layer its owner decides (for a fault:
+ * that of the copy cells where one of its sides is a ghost). The owner of such a storage registers
+ * its own variables besides these, and lays the faces out with initializer::layoutFaces().
  */
 struct Faces {
   //! where the cell of a face is in the storage of the cells
@@ -45,16 +46,32 @@ struct Faces {
 
 namespace initializer {
 
+/// A face in a storage of faces: the side `side` of the cell at `cell` in the storage of the cells.
+struct FaceOfCell {
+  StoragePosition cell;
+  std::uint8_t side{};
+};
+
+/**
+ * Lays out the faces `facesOfLayer` in `faces`, whose variables are registered (those of Faces
+ * among them): those of each layer (by its color in `cells`) in their order there; a layer of ghost
+ * cells gets none, as it keeps no data of faces. Gives `faces`
+ * the layers of `cells` and their snapshots (see Storage::setSnapshots()), allocates the faces,
+ * and sets the position of the cell and the side of each of them.
+ */
+void layoutFaces(const LTS::Storage& cells,
+                 Storage& faces,
+                 const std::vector<std::vector<FaceOfCell>>& facesOfLayer);
+
 /// Whether a storage of faces holds the side `side` of the cell `cell` of the layer `layer` of the
 /// storage of the cells.
 using FaceSelector =
     std::function<bool(const LTS::Layer& layer, std::size_t cell, std::size_t side)>;
 
 /**
- * Lays out the faces of the copy and interior cells of `cells` that `selects` selects in `faces`,
- * whose variables are registered (those of Faces among them): gives it the layers of `cells` and
- * their snapshots (see Storage::setSnapshots()), allocates the faces, and sets the position of the
- * cell and the side of each of them.
+ * Lays out the faces of the copy and interior cells of `cells` that `selects` selects in `faces`
+ * (see the other layoutFaces()): the faces of a layer of cells in the layer of the same color, in
+ * the order of their cells and sides.
  */
 void layoutFaces(const LTS::Storage& cells, Storage& faces, const FaceSelector& selects);
 

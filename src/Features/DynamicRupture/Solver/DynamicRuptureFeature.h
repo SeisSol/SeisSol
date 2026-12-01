@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTUREFEATURE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTUREFEATURE_H_
 
-#include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -30,12 +29,11 @@ namespace seissol::dr {
  */
 class DynamicRuptureFeature : public solver::Feature {
   public:
-  /// The faces of `storage`, which `descriptor` describes, of the fault of `mesh` (with `copyCount`
-  /// copies of each face); see DynamicRuptureClusterFactory for the rest.
+  /// The faces of `storage`, which `descriptor` describes (with `copyCount` copies of each face);
+  /// see DynamicRuptureClusterFactory for the rest.
   DynamicRuptureFeature(RunContext& run,
                         DynamicRupture::Storage& storage,
                         const DynamicRupture& descriptor,
-                        const geometry::MeshReader& mesh,
                         std::size_t copyCount,
                         GlobalDataStore& globalData,
                         const friction_law::FrictionSolverFactory& frictionLaw,
@@ -54,7 +52,6 @@ class DynamicRuptureFeature : public solver::Feature {
   private:
   DynamicRupture::Storage& storage_;
   const DynamicRupture& descriptor_;
-  const geometry::MeshReader& mesh_;
   std::size_t copyCount_;
   DynamicRuptureClusterFactory clusters_;
 };

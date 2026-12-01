@@ -12,6 +12,7 @@
 #include "Alignment.h"
 #include "Core/Common/Real.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -129,6 +130,8 @@ struct DynamicRupture {
   virtual void addTo(Storage& storage) {
     using namespace seissol::initializer;
     const auto mask = LayerMask(Ghost);
+    // a face of a fault is the face of its plus side (see Faces)
+    Faces::addTo(storage);
     storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
