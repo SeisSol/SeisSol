@@ -20,29 +20,29 @@ src/
 ----
 
 Keep all folders in ``PascalCase`` here.
+The sources are layered: the core at the bottom, the wave propagation on top of it, the features on top of that, and the composition of a run on top of all.
+A layer includes only the layers below it, a feature no other feature, and the physics of the wave propagation or of a feature no solver, setup or library of the runtime; ``scripts/ci/layering.py`` checks that (in the pre-commit hooks and in the CI), and every layer links on its own (``seissol-core-link`` etc. in ``tests/CMakeLists.txt``).
 
-=============== =============
-Folder          Description
-=============== =============
-Common          Routines which are used in several parts of the code, or are generic enough to not fit anywhere else.
-DynamicRupture  Contains the Dynamic Rupture implementation (i.e. friction laws, input, output).
-Equations       Model-specific code; e.g. flux matrix construction.
-Geometry        Everything related to reading tetrahedral meshes and setting up geometry information.
-Initializer     Code that is called during initialization, e.g. allocating memory, setting up matrices, parsing material information. Also contains the parameter reader.
-IO              Contains the new IO module code. (used for high-order output and checkpointing as of now)
-Kernels         Kernel code (i.e. mostly wrappers around the code-generated kernels).
-Memory          Helper routines for memory allocation, as well as the storage datastructure and their respective setups.
-Model           Common model code.
-Modules         Modules system implementation which allows running code at pre-defined hooks.
-Monitoring      Contains code for HPC statistics collected during a run.
-Numerical       Helper code for numerics, e.g. quadrature rules.
-Parallel        MPI/Threading/GPU-related code.
-Physics         Hard-coded initial conditions and time inversion.
-Reader          Code for reading parameter files.
-ResultWriter    The "old" fault, element, surface, and the energy and receiver output.
-Solver          Time-stepping and code executed during a simulation.
-SourceTerm      Everything related to setting up kinematic rupture models.
-=============== =============
+=========================== =============
+Folder                      Description
+=========================== =============
+Core                        What runs a simulation, whatever its physics: the storage of the cells and faces, the local time stepping, the parallelization and the IO. The core and the wave propagation run a simulation on their own (see ``tests/Engine``).
+Core/Common                 Routines and types that the whole code uses, e.g. the configurations built into the executable.
+Core/Data                   The interface of the readers of data (e.g. of easi) to the setup.
+Core/Geometry               Meshes (the reader of PUML meshes, a box mesh in memory), the geometry of cells and faces, the mapping of points to cells.
+Core/IO                     Asynchronous output, the writers and readers of files (HDF5, binary), checkpoints, and the bridge to easi and ASAGI.
+Core/Kernels                Infrastructure of the kernels: the global data, the batch recorders of the device.
+Core/Memory                 The storage of the cells and the faces (layers, variables, buckets), and the allocation of memory.
+Core/Modules                The modules, which run code at pre-defined hooks of a run.
+Core/Monitoring             Statistics of a run: FLOPs, loop and device times, the watchdog.
+Core/Numerical              Helpers for numerics, e.g. quadrature rules and basis functions.
+Core/Parallel               MPI, threads and pinning, the host and device runtimes.
+Core/Run                    The context of a run: the services that all of its parts share.
+Core/TimeStepping           The clustering of the cells by their time steps, the layout of the cells in the layers, the clusters (actors), the halo exchange, and the time manager.
+WavePropagation             The discontinuous Galerkin scheme that propagates the waves: always part of a simulation, as one of its equations and schemes per configuration. ``Physics`` holds the equations (one folder each), ``Solver`` the schemes (LinearCK, LinearCKAnelastic, STP) and the clusters of the cells, ``Setup`` the setup of the cells (materials, matrices, boundary conditions, buckets), ``Output`` its outputs (receivers, free surface, checkpoints).
+Features                    What a simulation may have besides: ``DynamicRupture``, ``InitialConditions``, ``Plasticity``, ``SourceTerm`` (point and kinematic sources), ``TimeMirror``. Each splits into ``Physics``, ``Solver``, ``Setup`` and ``Output`` like the wave propagation.
+Simulation                  The composition of a run: the parameter file (``Parameters``), the initialization (``InitProcedure``), the simulator, and the proxy and Mini SeisSol (``Bench``).
+=========================== =============
 
 codegen/
 --------

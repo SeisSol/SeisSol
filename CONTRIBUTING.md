@@ -287,7 +287,7 @@ ctest --output-on-failure
 - **Unit tests** for new functionality should be
   placed in the same test subfolder as
   the module they test (e.g., under
-  `tests/DynamicRupture/` for `src/DynamicRupture/`).
+  `tests/DynamicRupture/` for `src/Features/DynamicRupture/`).
 - Test file names should follow the pattern `Test<ModuleName>.cpp` and `Test<TestSuite>.t.h`.
 - If your change fixes a bug, please (if feasible) add a regression test that would
   have caught the issue.
