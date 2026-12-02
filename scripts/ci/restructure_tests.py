@@ -69,6 +69,12 @@ RULES = [
         "Core/TimeStepping/MPI/StagedMpiHaloTransport.t.h",
     ),
     ("Solver/TimeStepping/", "Core/TimeStepping/"),
+    # (where branches from before master put them into Actor/ keep them)
+    (
+        "Solver/TimeStepping/AbstractTimeCluster.t.h",
+        "Core/TimeStepping/Actor/AbstractTimeCluster.t.h",
+    ),
+    ("Solver/TimeStepping/ActorState.t.h", "Core/TimeStepping/Actor/ActorState.t.h"),
     ("Initializer/Clustering/", "Core/TimeStepping/Clustering/"),
     ("Initializer/LtsSetup.t.h", "Core/TimeStepping/Layout/LtsSetup.t.h"),
     # the wave propagation
