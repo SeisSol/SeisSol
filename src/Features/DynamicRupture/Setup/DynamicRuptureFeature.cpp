@@ -8,6 +8,7 @@
 #include "DynamicRuptureFeature.h"
 
 #include "Alignment.h"
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"

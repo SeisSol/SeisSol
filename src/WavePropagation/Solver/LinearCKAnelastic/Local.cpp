@@ -36,12 +36,10 @@
 #include "Core/Common/Offset.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
-#include "Core/Parallel/Runtime/HostRuntime.h"
-#include "Core/Parallel/Trace.h"
+#include "Core/Memory/Batch/Table.h"
 #include "WavePropagation/Solver/CellData.h"
 
 #include <Device/device.h>
-#include <utility>
 #endif
 
 #ifndef ACL_DEVICE

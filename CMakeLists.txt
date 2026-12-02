@@ -103,6 +103,10 @@ foreach(dependency easi asagi netcdf hdf5 puml partitioning numa memkind yaml-cp
 endforeach()
 # PUML reads the meshes with HDF5, and partitions them with the partitioning libraries
 target_link_libraries(seissol-dep-puml INTERFACE seissol-dep-hdf5 seissol-dep-partitioning)
+# ASAGI reads its grids with NetCDF, and NetCDF its files with HDF5: as static libraries (e.g. in the
+# images of the CI), they do not bring the libraries they use along, which have to come after them
+target_link_libraries(seissol-dep-asagi INTERFACE seissol-dep-netcdf)
+target_link_libraries(seissol-dep-netcdf INTERFACE seissol-dep-hdf5)
 
 if (WITH_GPU)
   set(SEISSOL_DEVICE_INCLUDE ${DEVICE_INCLUDE_DIRS})
