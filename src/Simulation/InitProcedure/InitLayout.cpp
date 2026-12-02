@@ -177,6 +177,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });
   seissolInstance.timeManager().addClusters(
       clusterLayout, haloCommunication, ltsStorage, cellClusters, faceClusters);
+  seissolInstance.timeManager().registerCounters(seissolInstance.counters());
 
   // the work of the features on the clusters of the cells
   for (auto& feature : features) {

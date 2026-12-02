@@ -333,11 +333,14 @@ class LocalBoundary {
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:
-      return PerformanceEstimate::fromKernel<seissol::kernel::fsgFlux<Cfg>>(face);
+      return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::fsgFlux<Cfg>,
+                                     seissol::kernel::gpu_fsgFlux<Cfg>)(face);
     case FaceType::Dirichlet:
-      return PerformanceEstimate::fromKernel<seissol::kernel::dirichletFlux<Cfg>>(face);
+      return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::dirichletFlux<Cfg>,
+                                     seissol::kernel::gpu_dirichletFlux<Cfg>)(face);
     case FaceType::Analytical:
-      return PerformanceEstimate::fromKernel<seissol::kernel::localFluxNodal<Cfg>>(face) +
+      return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::localFluxNodal<Cfg>,
+                                     seissol::kernel::gpu_localFluxNodal<Cfg>)(face) +
              PerformanceEstimate::fromKernel<seissol::kernel::updateINodal<Cfg>>() *
                  Cfg::ConvergenceOrder;
     default:

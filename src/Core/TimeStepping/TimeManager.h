@@ -14,6 +14,7 @@
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/HostSnapshot.h"
 #include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Counters.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/DeviceTimer.h"
 #include "Core/Monitoring/Stopwatch.h"
@@ -252,6 +253,12 @@ class TimeManager {
    * dynamic rupture faces once, and the copy cells next to several neighbors once per neighbor.
    **/
   [[nodiscard]] Updates updates() const;
+
+  /**
+   * Registers the updates of the cells, of the further copies of copy cells and of the dynamic
+   * rupture faces, over all clusters, as counters of the run.
+   **/
+  void registerCounters(monitoring::Counters& counters) const;
 
   /**
    * Advance in time until all clusters reach the next synchronization time.

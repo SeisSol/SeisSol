@@ -11,6 +11,8 @@
 #include "Alignment.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Json.h"
+#include "Core/Monitoring/Energy/Discovery.h"
+#include "Core/Monitoring/Energy/Sensor.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/MPI.h"
@@ -26,11 +28,13 @@
 #include <iostream>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <utils/env.h>
 #include <utils/stringutils.h>
 #include <vector>
 
@@ -94,6 +98,130 @@ auto stepEstimate(const LoopBench& bench, const ProxyConfig& config) -> Performa
     estimate += bench.estimate(kernel);
   }
   return estimate;
+}
+
+//! @brief The sensors of the node, and what they read at the start of the run.
+struct EnergyMeasurement {
+  std::vector<std::unique_ptr<monitoring::energy::Sensor>> sensors;
+  std::vector<std::optional<monitoring::energy::EnergyReading>> start;
+};
+
+/**
+ * @brief Starts to measure the energy of the node, if @p measure is set (in the engine mode, the
+ * first rank of each node measures it for all ranks on it).
+ */
+auto startEnergy(bool measure) -> EnergyMeasurement {
+  EnergyMeasurement measurement;
+  if (measure && utils::Env("SEISSOL_").get<bool>("ENERGY", true)) {
+    measurement.sensors = monitoring::energy::nodeSensors("/");
+  }
+  for (auto& sensor : measurement.sensors) {
+    measurement.start.push_back(sensor->read());
+  }
+  return measurement;
+}
+
+/**
+ * @brief Puts the energy since startEnergy() into @p output , over @p time seconds of the run; with
+ * @p acrossNodes (the engine mode; collective), the sum over the nodes, of the parts that all nodes
+ * measure.
+ *
+ * A part whose sensors share a clock that did not advance during the run is not counted: the run
+ * was too short for them to update.
+ */
+void endEnergy(EnergyMeasurement& measurement,
+               double time,
+               double nonzeroFlops,
+               double hardwareFlops,
+               bool acrossNodes,
+               ProxyOutput& output) {
+  using monitoring::energy::Part;
+  constexpr std::array<Part, 5> Parts{
+      Part::Node, Part::Cpu, Part::Memory, Part::Accelerators, Part::Devices};
+  // two spans of the clocks of sensors closer than this, in seconds, are the same
+  constexpr double SameTime = 1e-6;
+  std::array<std::optional<double>, Parts.size()> joules{};
+  // the span of the clock of the sensors of a part, if they all have the same, as the files of the
+  // HPE Cray counters have
+  std::array<std::optional<double>, Parts.size()> seconds{};
+  std::array<bool, Parts.size()> shared{};
+  shared.fill(true);
+  for (std::size_t i = 0; i < measurement.sensors.size(); ++i) {
+    const auto end = measurement.sensors[i]->read();
+    const auto& start = measurement.start[i];
+    if (!start.has_value() || !end.has_value()) {
+      continue;
+    }
+    for (std::size_t part = 0; part < Parts.size(); ++part) {
+      if (measurement.sensors[i]->part() != Parts[part]) {
+        continue;
+      }
+      joules[part] = joules[part].value_or(0.0) + end.value().joules - start.value().joules;
+      if (!start.value().seconds.has_value() || !end.value().seconds.has_value()) {
+        shared[part] = false;
+        continue;
+      }
+      const double span = end.value().seconds.value() - start.value().seconds.value();
+      if (seconds[part].has_value() && std::abs(seconds[part].value() - span) > SameTime) {
+        shared[part] = false;
+      }
+      seconds[part] = span;
+    }
+  }
+  // a part whose sensors share a clock takes its power over it, and is not counted if they did
+  // not update during the run, which was too short then
+  std::array<int, Parts.size()> counted{};
+  std::array<double, Parts.size()> energy{};
+  std::array<double, Parts.size()> power{};
+  for (std::size_t part = 0; part < Parts.size(); ++part) {
+    const bool clocked = shared[part] && seconds[part].has_value();
+    counted[part] = joules[part].has_value() && (!clocked || seconds[part].value() > 0.0) ? 1 : 0;
+    if (counted[part] != 0) {
+      const double span = clocked ? seconds[part].value() : time;
+      energy[part] = joules[part].value();
+      power[part] = span > 0.0 ? energy[part] / span : 0.0;
+    }
+  }
+  if (acrossNodes) {
+    // the first rank of each node measured it: a part counts where all of them counted it
+    if (Mpi::mpi.sharedMemMpiRank() != 0) {
+      counted.fill(1);
+    }
+    Mpi::mpi.allreduceContainer(counted, MPI_MIN);
+    Mpi::mpi.allreduceContainer(energy, MPI_SUM);
+    Mpi::mpi.allreduceContainer(power, MPI_SUM);
+  }
+  for (std::size_t part = 0; part < Parts.size(); ++part) {
+    if (counted[part] != 0) {
+      output.partJoules.emplace_back(monitoring::energy::partName(Parts[part]), energy[part]);
+    }
+  }
+  // the basis, as in the run summary: the whole node, else the sum of its CPUs, memory and GPUs
+  // (energy::basisParts), with the sum of their powers
+  const auto index = [&](Part part) {
+    return static_cast<std::size_t>(std::ranges::find(Parts, part) - Parts.begin());
+  };
+  const auto parts = monitoring::energy::basisParts([&](Part part) {
+    const auto i = index(part);
+    return counted[i] != 0 && energy[i] > 0.0;
+  });
+  if (parts.empty()) {
+    return;
+  }
+  std::string basis;
+  double total = 0.0;
+  double watts = 0.0;
+  for (const auto part : parts) {
+    const auto i = index(part);
+    basis += (basis.empty() ? "" : "+") + std::string(monitoring::energy::partName(part));
+    total += energy[i];
+    watts += power[i];
+  }
+  output.energyBasis = basis;
+  output.joules = total;
+  output.watts = watts;
+  output.nonZeroGFlopPerJoule = nonzeroFlops * 1.e-9 / total;
+  output.hardwareGFlopPerJoule = hardwareFlops * 1.e-9 / total;
 }
 
 } // namespace
@@ -204,6 +332,23 @@ void Aux::writeOutput(std::ostream& stream,
     stream << "GFLOPS (hardware) for seissol proxy : " << output.hardwareGFlops << '\n';
     stream << "GiB/s (estimate) for seissol proxy  : " << output.gibPerSecond << '\n';
     stream << "GiB/s (kernel) for seissol proxy    : " << output.kernelGibPerSecond << '\n';
+    stream << '\n';
+    if (output.partJoules.empty()) {
+      stream << "energy                              : not measured\n";
+    }
+    for (const auto& [part, joules] : output.partJoules) {
+      stream << "energy (" << part << ") [J]" << std::string(23 - part.size(), ' ') << ": "
+             << joules << '\n';
+    }
+    if (output.energyBasis != "none") {
+      // the basis may be a sum of parts, e.g. cpu+devices
+      const auto padding = std::max<std::size_t>(24, output.energyBasis.size() + 1);
+      stream << "power (" << output.energyBasis << ") [W]"
+             << std::string(padding - output.energyBasis.size(), ' ') << ": " << output.watts
+             << '\n';
+      stream << "GFLOP/J (non-zero)                  : " << output.nonZeroGFlopPerJoule << '\n';
+      stream << "GFLOP/J (hardware)                  : " << output.hardwareGFlopPerJoule << '\n';
+    }
     stream << "=================================================\n";
     stream << '\n';
   } else {
@@ -233,6 +378,17 @@ void Aux::writeOutput(std::ostream& stream,
     document["gflops-hw"] = finite(output.hardwareGFlops);
     document["gibs"] = finite(output.gibPerSecond);
     document["gibs-kernel"] = finite(output.kernelGibPerSecond);
+    // zero where the node measures no energy, which energy-basis says
+    document["energy-basis"] = output.energyBasis;
+    document["joules"] = finite(output.joules);
+    document["watts"] = finite(output.watts);
+    document["gflopj-nz"] = finite(output.nonZeroGFlopPerJoule);
+    document["gflopj-hw"] = finite(output.hardwareGFlopPerJoule);
+    // the energy of every part of the node that it measures: the basis is the node or a sum of them
+    auto& parts = document["energy-parts"] = json::Value::object();
+    for (const auto& [part, joules] : output.partJoules) {
+      parts[part] = finite(joules);
+    }
     stream << document.dump(-1) << '\n';
   }
 }
@@ -353,6 +509,8 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
     }
   }
 
+  // in the engine mode, the first rank of each node measures the energy of the node
+  auto energy = startEnergy(config.mode != Mode::Engine || Mpi::mpi.sharedMemMpiRank() == 0);
   const auto startTime = std::chrono::steady_clock::now();
   const auto cyclesStart = readCycles();
 
@@ -410,6 +568,8 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
   output.hardwareGFlops = perSecond(static_cast<double>(hardwareFlops) * 1.e-9);
   output.gibPerSecond = perSecond(bytesEstimate / (1024.0 * 1024.0 * 1024.0));
   output.kernelGibPerSecond = perSecond(bytesKernel / (1024.0 * 1024.0 * 1024.0));
+
+  endEnergy(energy, total, nonzeroFlops, hardwareFlops, config.mode == Mode::Engine, output);
 
   return output;
 }

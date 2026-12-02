@@ -15,6 +15,8 @@
 #include "Core/IO/Manager.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Monitoring/Counters.h"
+#include "Core/Monitoring/EnergyMeter.h"
 #include "Core/Monitoring/EpochSynchronization.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/MiniSeisSolWriter.h"
@@ -158,6 +160,16 @@ class SeisSol : public RunContext {
   writer::EnergyOutput& energyOutput() { return energyOutput_; }
 
   /**
+   * Get the counters of the run: the work it does and what it costs
+   */
+  monitoring::Counters& counters() { return counters_; }
+
+  /**
+   * Get the energy meter, which counts the energy of the nodes of the run
+   */
+  monitoring::EnergyMeter& energyMeter() { return energyMeter_; }
+
+  /**
    * Get the flop counter
    */
 
@@ -288,6 +300,12 @@ class SeisSol : public RunContext {
   //! Energy writer module
   writer::EnergyOutput energyOutput_;
 
+  //! Counters of the work and of the cost of the run
+  monitoring::Counters counters_;
+
+  //! Energy of the nodes of the run
+  monitoring::EnergyMeter energyMeter_;
+
   //! Flop Counter
 
   //! Run summary
@@ -327,7 +345,9 @@ class SeisSol : public RunContext {
         timeManager_(
             *this,
             [this](initializer::AllocationPlace place) { memoryManager_->synchronizeTo(place); }),
-        analysisWriter_(*this), energyOutput_(*this), systemInfo_(systemInfo) {}
+        analysisWriter_(*this), energyOutput_(*this), systemInfo_(systemInfo) {
+    flopCounter_.registerCounters(counters_);
+  }
 
   SeisSol(const SeisSol&) = delete;
   SeisSol(SeisSol&&) = delete;
