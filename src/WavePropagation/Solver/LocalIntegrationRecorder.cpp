@@ -11,8 +11,6 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
-#include "Core/Common/Real.h"
-#include "Core/Common/Typedefs.h"
 #include "Core/Memory/Batch/Condition.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
@@ -22,6 +20,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
+#include "SolverRecording.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -34,18 +33,6 @@
 
 using namespace seissol::initializer;
 using namespace seissol::recording;
-
-namespace seissol::recording {
-namespace {
-/// The extended DOFs of the cell `cell` of the anelastic solver, into which the local integral
-/// adds its fluxes before it folds them into the DOFs and the memory variables.
-template <typename Cfg>
-Real<Cfg>* dofsExtOf(LTS::Layer& layer, std::size_t cell) {
-  auto* dofsExt = layer.var<LTS::DofsExtScratch>(Cfg(), initializer::AllocationPlace::Device);
-  return static_cast<Real<Cfg>*>(dofsExt) + kernels::size<tensor::Qext<Cfg>>() * cell;
-}
-} // namespace
-} // namespace seissol::recording
 
 template <typename Cfg>
 void LocalIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
@@ -75,14 +62,8 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
     std::vector<real*> idofsPtrs;
     std::vector<real*> ltsBuffers;
     std::vector<real*> idofsForLtsBuffers;
-    // only the configurations of the anelastic and of the STP solver fill these; in the others,
-    // misc-const-correctness takes them for const
-    // NOLINTBEGIN(misc-const-correctness)
-    std::vector<real*> dofsAnePtrs(size, nullptr);
-    std::vector<real*> dofsExtPtrs(size, nullptr);
-    std::vector<real*> idofsAnePtrs(size, nullptr);
-    std::vector<real*> zinvExtraPtrs(size, nullptr);
-    // NOLINTEND(misc-const-correctness)
+    // what the solver of the configuration takes beyond that
+    typename SolverBatchesOf<Cfg>::Time solverBatch;
 
     idofsPtrs.reserve(size);
     dQPtrs_.resize(size);
@@ -139,20 +120,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
 
       // stars
       localPtrs[cell] = reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>());
-      if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-        auto* dofsAne = currentLayer_->var<LTS::DofsAne>(Cfg(), AllocationPlace::Device);
-        dofsAnePtrs[cell] = dofsAne[cell];
-
-        auto* idofsAne = currentLayer_->var<LTS::IDofsAneScratch>(Cfg(), AllocationPlace::Device);
-        idofsAnePtrs[cell] =
-            static_cast<real*>(idofsAne) + kernels::size<tensor::Iane<Cfg>>() * cell;
-
-        dofsExtPtrs[cell] = dofsExtOf<Cfg>(*currentLayer_, cell);
-      }
-      if constexpr (Cfg::Solver == SolverType::STP) {
-        auto* zinvExtraPtr = currentLayer_->var<LTS::ZinvExtra>(Cfg(), AllocationPlace::Device);
-        zinvExtraPtrs[cell] = zinvExtraPtr + kernels::familySize<tensor::Zinv<Cfg>>() * cell;
-      }
+      solverBatch.add(*currentLayer_, cell);
     }
     // just to be sure that we took all branches while filling in idofsPtrs vector
     assert(dofsPtrs.size() == idofsPtrs.size());
@@ -173,14 +141,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
       (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsForLtsBuffers);
     }
 
-    if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-      (*currentTable_)[key].set(inner_keys::Wp::Id::DofsAne, dofsAnePtrs);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::IdofsAne, idofsAnePtrs);
-    }
-    if constexpr (Cfg::Solver == SolverType::STP) {
-      (*currentTable_)[key].set(inner_keys::Wp::Id::ZinvExtra, zinvExtraPtrs);
-    }
+    solverBatch.setTo((*currentTable_)[key]);
   }
 }
 
@@ -192,9 +153,7 @@ void LocalIntegrationRecorder<Cfg>::recordLocalFluxIntegral() {
     std::vector<real*> dofsPtrs;
     std::vector<real*> localPtrs;
 
-    // only the configurations of the anelastic solver fill it
-    // NOLINTNEXTLINE(misc-const-correctness)
-    std::vector<real*> dofsExtPtrs;
+    typename SolverBatchesOf<Cfg>::Flux solverBatch;
 
     idofsPtrs.reserve(size);
     dofsPtrs.reserve(size);
@@ -210,9 +169,7 @@ void LocalIntegrationRecorder<Cfg>::recordLocalFluxIntegral() {
         idofsPtrs.push_back(idofsAddressRegistry_[cell]);
         dofsPtrs.push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
         localPtrs.push_back(reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>()));
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          dofsExtPtrs.push_back(dofsExtOf<Cfg>(*currentLayer_, cell));
-        }
+        solverBatch.add(*currentLayer_, cell);
       }
     }
 
@@ -223,9 +180,7 @@ void LocalIntegrationRecorder<Cfg>::recordLocalFluxIntegral() {
       (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs);
       (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs);
       (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
-      if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-        (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs);
-      }
+      solverBatch.setTo((*currentTable_)[key]);
     }
   }
 }
@@ -290,9 +245,7 @@ void LocalIntegrationRecorder<Cfg>::recordFreeSurfaceGravityBc() {
     std::array<std::vector<real*>, 4> t{};
     std::array<std::vector<real*>, 4> tInv{};
     std::array<std::vector<real*>, 4> fsgdata{};
-    // only the configurations of the anelastic solver fill it
-    // NOLINTNEXTLINE(misc-const-correctness)
-    std::array<std::vector<real*>, 4> dofsExtPtrs{};
+    std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
 
     std::array<std::size_t, Cell::NumFaces> counter{};
 
@@ -310,9 +263,7 @@ void LocalIntegrationRecorder<Cfg>::recordFreeSurfaceGravityBc() {
 
           derivatives[face].push_back(dQPtrs_[cell]);
           dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
-          if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-            dofsExtPtrs[face].push_back(dofsExtOf<Cfg>(*currentLayer_, cell));
-          }
+          solverBatches[face].add(*currentLayer_, cell);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
           displacementsPtrs[face].push_back(
@@ -350,9 +301,7 @@ void LocalIntegrationRecorder<Cfg>::recordFreeSurfaceGravityBc() {
 
         (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivatives[face]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs[face]);
-        }
+        solverBatches[face].setTo((*currentTable_)[key]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
 
         (*currentTable_)[key].set(inner_keys::Wp::Id::T, t[face]);
@@ -375,9 +324,7 @@ void LocalIntegrationRecorder<Cfg>::recordDirichletBc() {
   if (size > 0) {
     std::array<std::vector<real*>, Cell::NumFaces> dofsPtrs{};
     std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
-    // only the configurations of the anelastic solver fill it
-    // NOLINTNEXTLINE(misc-const-correctness)
-    std::array<std::vector<real*>, Cell::NumFaces> dofsExtPtrs{};
+    std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
 
     std::array<std::vector<real*>, Cell::NumFaces> dirichletOffsetPtrs{};
 
@@ -391,9 +338,7 @@ void LocalIntegrationRecorder<Cfg>::recordDirichletBc() {
         if (dataHost.template get<LTS::CellInformation>().faceTypes[face] == FaceType::Dirichlet) {
 
           dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
-          if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-            dofsExtPtrs[face].push_back(dofsExtOf<Cfg>(*currentLayer_, cell));
-          }
+          solverBatches[face].add(*currentLayer_, cell);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
 
@@ -411,9 +356,7 @@ void LocalIntegrationRecorder<Cfg>::recordDirichletBc() {
             *KernelNames::BoundaryConditions, *ComputationKind::Dirichlet, face);
         checkKey(key);
         (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs[face]);
-        }
+        solverBatches[face].setTo((*currentTable_)[key]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::DirichletOffset, dirichletOffsetPtrs[face]);
       }
@@ -429,13 +372,7 @@ void LocalIntegrationRecorder<Cfg>::recordAnalyticalBc(LTS::Layer& layer) {
     std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
     std::array<std::vector<unsigned>, Cell::NumFaces> cellIndices{};
     std::array<std::vector<real*>, Cell::NumFaces> analytical{};
-    // only the configurations of the anelastic solver fill them: the nodal flux goes into the
-    // extended DOFs, which are folded into the DOFs and the memory variables
-    // NOLINTBEGIN(misc-const-correctness)
-    std::array<std::vector<real*>, Cell::NumFaces> dofsExtPtrs{};
-    std::array<std::vector<real*>, Cell::NumFaces> dofsAnePtrs{};
-    std::array<std::vector<real*>, Cell::NumFaces> localPtrs{};
-    // NOLINTEND(misc-const-correctness)
+    std::array<typename SolverBatchesOf<Cfg>::Analytical, Cell::NumFaces> solverBatches{};
 
     real* analyticScratch =
         reinterpret_cast<real*>(layer.var<LTS::AnalyticScratch>(Cfg(), AllocationPlace::Device));
@@ -450,13 +387,7 @@ void LocalIntegrationRecorder<Cfg>::recordAnalyticalBc(LTS::Layer& layer) {
           dofsPtrs[face].push_back(data.template get<LTS::Dofs>());
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
-          if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-            dofsExtPtrs[face].push_back(dofsExtOf<Cfg>(*currentLayer_, cell));
-            dofsAnePtrs[face].push_back(
-                currentLayer_->var<LTS::DofsAne>(Cfg(), AllocationPlace::Device)[cell]);
-            localPtrs[face].push_back(
-                reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>()));
-          }
+          solverBatches[face].add(*currentLayer_, cell);
           // the boundary evaluation writes the values of the n-th face of a batch to the n-th entry
           analytical[face].push_back(analyticScratch +
                                      analytical[face].size() * tensor::INodal<Cfg>::size());
@@ -475,11 +406,7 @@ void LocalIntegrationRecorder<Cfg>::recordAnalyticalBc(LTS::Layer& layer) {
         (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
 
         (*currentTable_)[key].set(inner_keys::Wp::Id::Analytical, analytical[face]);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs[face]);
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsAne, dofsAnePtrs[face]);
-          (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
-        }
+        solverBatches[face].setTo((*currentTable_)[key]);
       }
     }
   }

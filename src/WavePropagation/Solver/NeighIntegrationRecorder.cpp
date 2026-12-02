@@ -14,7 +14,6 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
-#include "Core/Common/Typedefs.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -22,6 +21,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/tensor.h"
+#include "SolverRecording.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -275,13 +275,10 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
 
   const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
 
-  // only the configurations of the anelastic solver fill these; in the others,
-  // misc-const-correctness takes them for const
-  // NOLINTBEGIN(misc-const-correctness)
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularDofsExt {};
-  std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drDofsExt {};
-  auto* dofsExt = currentLayer_->var<LTS::DofsExtScratch>(Cfg(), AllocationPlace::Device);
-  // NOLINTEND(misc-const-correctness)
+  // what the solver of the configuration takes beyond that
+  using SolverBatch = SolverBatchesOf<Cfg>::Flux;
+  std::array<std::array<SolverBatch, *FaceRelations::Count>, *FaceId::Count> regularSolverBatches{};
+  std::array<std::array<SolverBatch, *DrFaceRelations::Count>, *FaceId::Count> drSolverBatches{};
 
   const auto size = currentLayer_->size();
   for (std::size_t cell = 0; cell < size; ++cell) {
@@ -315,10 +312,7 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
           }
           regularPeriodicAminusT[face][faceRelation].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
-          if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-            regularDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
-                                                         kernels::size<tensor::Qext<Cfg>>() * cell);
-          }
+          regularSolverBatches[face][faceRelation].add(*currentLayer_, cell);
         }
         break;
       }
@@ -332,10 +326,7 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
         drDofs[face][faceRelation].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
         drGodunov[face][faceRelation].push_back(drMappingDevice[cell][face].godunov);
         drFluxSolver[face][faceRelation].push_back(drMappingDevice[cell][face].fluxSolver);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          drDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
-                                                  kernels::size<tensor::Qext<Cfg>>() * cell);
-        }
+        drSolverBatches[face][faceRelation].add(*currentLayer_, cell);
         break;
       }
       case FaceType::FreeSurface:
@@ -374,10 +365,7 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
                                   regularPeriodicDofs[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData,
                                   regularPeriodicAminusT[face][faceRelation]);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt,
-                                    regularDofsExt[face][faceRelation]);
-        }
+        regularSolverBatches[face][faceRelation].setTo((*currentTable_)[key]);
       }
     }
 
@@ -391,9 +379,7 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
         (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, drDofs[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::Godunov, drGodunov[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FluxSolver, drFluxSolver[face][faceRelation]);
-        if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, drDofsExt[face][faceRelation]);
-        }
+        drSolverBatches[face][faceRelation].setTo((*currentTable_)[key]);
       }
     }
   }
