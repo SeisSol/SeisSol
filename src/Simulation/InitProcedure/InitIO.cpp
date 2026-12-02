@@ -31,6 +31,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/ParallelFS.h"
 #include "Features/DynamicRupture/Output/PickpointOutput.h"
+#include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/init.h"
@@ -1031,7 +1032,7 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
   if (const auto& energy = seissolParams.output.energy; energy.has_value()) {
     auto& energyOutput = seissolInstance.energyOutput();
 
-    energyOutput.init(memoryManager.drStorage(),
+    energyOutput.init(seissolInstance.feature<dr::DynamicRuptureFeature>().storage(),
                       seissolInstance.meshReader(),
                       memoryManager.ltsStorage(),
                       seissolParams.plasticity.enabled,
@@ -1057,12 +1058,13 @@ void initFaultOutputManager(seissol::SeisSol& seissolInstance) {
 
   const auto& backupTimeStamp = seissolInstance.backupTimeStamp();
 
-  auto* faultOutputManager = seissolInstance.memoryManager().faultOutputManager();
+  auto& dynamicRupture = seissolInstance.feature<dr::DynamicRuptureFeature>();
+  auto* faultOutputManager = &dynamicRupture.outputs();
 
   if (seissolParams.drParameters.isDynamicRuptureEnabled) {
     auto& ltsStorage = seissolInstance.memoryManager().ltsStorage();
     auto& backmap = seissolInstance.memoryManager().backmap();
-    auto& drStorage = seissolInstance.memoryManager().drStorage();
+    auto& drStorage = dynamicRupture.storage();
 
     const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
     faultOutputManager->setInputParam(

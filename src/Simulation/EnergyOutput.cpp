@@ -693,7 +693,7 @@ void EnergyOutput::init(
   hostData_.add<LTS::Dofs>(memoryManager.ltsStorage())
       .add<LTS::DofsAne>(memoryManager.ltsStorage())
       .add<LTSPlasticity::PStrain>(memoryManager.ltsStorage())
-      .add<DynamicRupture::DREnergyOutputVar>(memoryManager.drStorage())
+      .add<DynamicRupture::DREnergyOutputVar>(newDynRuptTree)
       .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
 
   isPlasticityEnabled_ = newIsPlasticityEnabled;

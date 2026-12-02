@@ -35,6 +35,7 @@
 #include "WavePropagation/Output/ReceiverWriter.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
@@ -178,6 +179,18 @@ class SeisSol : public RunContext {
   const std::optional<std::string>& checkpointLoadFile() { return checkpointLoadFile_; }
   /// The features of the run (see solver::Feature), in the order their hooks run in.
   std::vector<std::unique_ptr<solver::Feature>>& features() { return features_; }
+
+  /// The feature of the type `FeatureT` of the run, for what the composition sets up of it itself.
+  template <typename FeatureT>
+  FeatureT& feature() {
+    for (const auto& feature : features_) {
+      if (auto* found = dynamic_cast<FeatureT*>(feature.get()); found != nullptr) {
+        return *found;
+      }
+    }
+    logError() << "The run has no feature of the type it looks for.";
+    std::abort();
+  }
 
   /**
    * Set the mesh reader

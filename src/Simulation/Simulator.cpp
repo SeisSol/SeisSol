@@ -30,6 +30,7 @@
 #include "Core/Parallel/Trace.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/MeasuredWeights.h"
 #include "Core/TimeStepping/TimeManager.h"
+#include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
 #include "Simulation/EnergyOutput.h"
 #include "Simulation/SeisSol.h"
@@ -145,13 +146,14 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
   const bool write = seissolInstance.parameters().output.vertexWeightOutput;
   const auto file = seissolInstance.outputPrefix() + "-vertexweights.h5";
   auto& memoryManager = seissolInstance.memoryManager();
-  auto costs = initializer::measureCellCosts(seissolInstance.timeManager().loopStatistics(),
-                                             memoryManager.ltsStorage(),
-                                             memoryManager.backmap(),
-                                             memoryManager.drBackmap(),
-                                             seissolInstance.meshReader(),
-                                             simulatedTime,
-                                             Mpi::mpi.comm());
+  auto costs =
+      initializer::measureCellCosts(seissolInstance.timeManager().loopStatistics(),
+                                    memoryManager.ltsStorage(),
+                                    memoryManager.backmap(),
+                                    seissolInstance.feature<dr::DynamicRuptureFeature>().backmap(),
+                                    seissolInstance.meshReader(),
+                                    simulatedTime,
+                                    Mpi::mpi.comm());
   if (!costs.has_value()) {
     if (seissolInstance.measuringSteps().has_value()) {
       logError() << "The run measured nothing of what the cells cost, as the loops were not timed "
@@ -197,8 +199,8 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
 void Simulator::simulate(SeisSol& seissolInstance) {
   SCOREP_USER_REGION("simulate", SCOREP_USER_REGION_TYPE_FUNCTION)
 
-  auto* faultOutputManager = seissolInstance.memoryManager().faultOutputManager();
-  faultOutputManager->recordInitialPickpointOutput(currentTime_);
+  seissolInstance.feature<dr::DynamicRuptureFeature>().outputs().recordInitialPickpointOutput(
+      currentTime_);
 
   auto& summary = seissolInstance.runSummary();
   summary["simulation"]["startTime"] = currentTime_;

@@ -8,13 +8,35 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_FEATURE_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_FEATURE_H_
 
+#include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Colormap.h"
+#include "Core/Memory/Tree/LTSTree.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
+#include "Core/TimeStepping/Layout/CellLayout.h"
+
+#include <cstddef>
 
 namespace seissol::solver {
 
 class TimeManager;
+
+/**
+ * What a feature lays out the faces of a storage of its own by (see Feature::layoutFaces()): the
+ * cells of the mesh `mesh` in the storage `cells`, where `backmap` finds them, with the layers
+ * `colors` gives them in `colorMap`, in `copyCount` copies each; on a device, the layers of a
+ * storage share their scratchpads as `scratchpads` says.
+ */
+struct FaceLayout {
+  const geometry::MeshReader& mesh;
+  const initializer::CellColors& colors;
+  const initializer::LTSColorMap& colorMap;
+  LTS::Storage& cells;
+  LTS::Backmap& backmap;
+  std::size_t copyCount;
+  initializer::ScratchpadSharing scratchpads;
+};
 
 /**
  * A feature of a simulation, such as the plasticity or the dynamic rupture: what it adds to the
@@ -37,11 +59,22 @@ class Feature {
   /// adds the variables of the feature to the storage of the cells, before it gets allocated
   virtual void addStorage(LTS::Storage& /*cells*/) {}
 
+  /// lays out the faces of the feature in a storage of its own (see Faces), once the cells are laid
+  /// out, with their scratchpads on a device
+  virtual void layoutFaces(const FaceLayout& /*layout*/) {}
+
   /// the clusters of faces the feature makes, if any; asked for when the clusters get added
   [[nodiscard]] virtual FaceClusterFactory* faceClusters() { return nullptr; }
 
   /// adds the work of the feature to the clusters of the cells of `cells`, once they exist
   virtual void addStages(TimeManager& /*timeManager*/, LTS::Storage& /*cells*/) {}
+
+  /// sets up what the feature takes from the model of the run, once the cells of the mesh `mesh` in
+  /// `cells` (where `backmap` finds them) have their materials and their matrices, e.g. the
+  /// matrices and the initial state of its faces
+  virtual void initModel(const geometry::MeshReader& /*mesh*/,
+                         LTS::Storage& /*cells*/,
+                         const LTS::Backmap& /*backmap*/) {}
 
   /// sets up what the feature adds to the run once the cells of `cells` have their materials (the
   /// side conditions of the run), e.g. its sources in the cells; work it adds to the clusters comes
@@ -55,6 +88,10 @@ class Feature {
   /// records the batches of the work of the feature on a device: on the layers of `cells` (once
   /// their scratchpads exist), and on its own storages
   virtual void recordBatches(LTS::Storage& /*cells*/) {}
+
+  /// copies the data of its own storages to `place` (the device, or the host), on the stream
+  /// `stream` of the device, as the storage of the cells gets copied
+  virtual void synchronizeTo(initializer::AllocationPlace /*place*/, void* /*stream*/) {}
 
   /// registers what the checkpoints hold of the feature in `checkpoint`, after the variables of
   /// the cells of `cells` (the tree "lts"), e.g. its own variables of the cells or a tree of its

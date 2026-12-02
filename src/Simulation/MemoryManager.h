@@ -22,8 +22,6 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Features/DynamicRupture/Setup/Factory.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
@@ -62,15 +60,6 @@ class MemoryManager {
 
   // the initial conditions of the cells of each configuration, by its id
   std::vector<std::vector<std::unique_ptr<physics::InitialField>>> iniConds_;
-
-  DynamicRupture::Backmap drBackmap_;
-
-  DynamicRupture::Storage drStorage_;
-  std::unique_ptr<DynamicRupture> dynRup_ = nullptr;
-  std::unique_ptr<dr::initializer::BaseDRInitializer> drInitializer_ = nullptr;
-  dr::friction_law::FrictionSolverFactory frictionLaw_;
-  dr::friction_law::FrictionSolverFactory frictionLawDevice_;
-  std::unique_ptr<dr::output::OutputManager> faultOutputManager_ = nullptr;
 
   Boundary::Storage boundaryStorage_;
 
@@ -119,12 +108,6 @@ class MemoryManager {
 
   LTS::Backmap& backmap() { return backmap_; }
 
-  DynamicRupture::Storage& drStorage() { return drStorage_; }
-
-  DynamicRupture::Backmap& drBackmap() { return drBackmap_; }
-
-  DynamicRupture& drDescriptor() { return *dynRup_; }
-
   SurfaceLTS::Storage& surfaceStorage() { return surfaceStorage_; }
 
   Boundary::Storage& boundaryStorage() { return boundaryStorage_; }
@@ -145,12 +128,8 @@ class MemoryManager {
     return iniConds_;
   }
 
-  const dr::friction_law::FrictionSolverFactory& frictionLaw() { return frictionLaw_; }
-  const dr::friction_law::FrictionSolverFactory& frictionLawDevice() { return frictionLawDevice_; }
-  seissol::dr::output::OutputManager* faultOutputManager() { return faultOutputManager_.get(); }
-
-  void initializeFrictionLaw();
-  void initFrictionData();
+  /// Copies the data of the storages of the cells and their faces, and those of the features, to
+  /// `place` (the device, or the host).
   void synchronizeTo(seissol::initializer::AllocationPlace place);
 
   /**

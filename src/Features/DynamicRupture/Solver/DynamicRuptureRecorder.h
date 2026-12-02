@@ -36,4 +36,14 @@ class DynamicRuptureRecorder : public AbstractRecorder {
 
 } // namespace seissol::recording
 
+namespace seissol::dr {
+
+/// Sets the sizes of the scratchpads of the faces of `faces` on a device.
+void sizeFaceScratchpads(DynamicRupture::Storage& faces);
+
+/// Records the batches of the faces of `faces` on a device, each layer in its configuration.
+void recordFaceBatches(DynamicRupture::Storage& faces);
+
+} // namespace seissol::dr
+
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTURERECORDER_H_

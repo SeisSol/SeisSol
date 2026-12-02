@@ -8,16 +8,41 @@
 #include "Features.h"
 
 #include "Core/Memory/SimulationSettings.h"
-#include "Features/DynamicRupture/Solver/DynamicRuptureFeature.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
+#include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
 #include "Features/Plasticity/Solver/PlasticityFeature.h"
 #include "Features/SourceTerm/Setup/SourceTermFeature.h"
 #include "Features/TimeMirror/Solver/TimeMirrorFeature.h"
+#include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/IntegrationFeature.h"
 
 #include <memory>
+#include <variant>
 
 namespace seissol::initializer::initprocedure {
+
+namespace {
+
+/// The outputs of the faults that the output parameters `output` of a run name.
+dr::FaultOutputs faultOutputs(const parameters::OutputParameters& output) {
+  dr::FaultOutputs outputs;
+  // the whole surface of the faults, which a run has at most once, and their receivers
+  if (const auto* elementwise =
+          output.singleOutputOf<parameters::ElementwiseFaultParameters>("fault");
+      elementwise != nullptr) {
+    outputs.elementwise = *elementwise;
+  }
+  for (const auto& entry : output.outputs) {
+    if (const auto* settings = std::get_if<parameters::PickpointParameters>(&entry.settings)) {
+      outputs.pickpoints.emplace_back(entry.name, *settings);
+    }
+  }
+  outputs.writer = {.backend = output.xdmfWriterBackend, .compress = output.hdfcompress};
+  return outputs;
+}
+
+} // namespace
 
 void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& settings) {
   const auto& parameters = seissolInstance.parameters();
@@ -31,13 +56,12 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
       seissolInstance, parameters.plasticity, memoryManager.globalDataStore()));
   features.push_back(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
   features.push_back(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
-                                                                 memoryManager.drStorage(),
-                                                                 memoryManager.drDescriptor(),
+                                                                 parameters.drParameters,
+                                                                 seissolInstance.meshReader(),
+                                                                 faultOutputs(parameters.output),
+                                                                 seissolInstance.dofSync(),
                                                                  settings.copyCount(),
                                                                  memoryManager.globalDataStore(),
-                                                                 memoryManager.frictionLaw(),
-                                                                 memoryManager.frictionLawDevice(),
-                                                                 memoryManager.faultOutputManager(),
                                                                  parameters.timeStepping.endTime));
   features.push_back(std::make_unique<sourceterm::SourceTermFeature>(
       parameters.source, seissolInstance.meshReader(), memoryManager.backmap(), settings));

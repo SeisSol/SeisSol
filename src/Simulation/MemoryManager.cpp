@@ -17,23 +17,12 @@
 #include "Core/Memory/GlobalData.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Features/DynamicRupture/DRParameters.h"
-#include "Features/DynamicRupture/Misc.h"
-#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
-#include "Features/DynamicRupture/Output/OutputManager.h"
-#include "Features/DynamicRupture/Setup/Factory.h"
-#include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
-#include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 
 #include <memory>
-#include <string>
-#include <utility>
 #include <utils/logger.h>
-#include <variant>
 #include <vector>
 #include <yateto.h>
 
@@ -59,52 +48,6 @@ void MemoryManager::initialize() {
   });
 }
 
-void MemoryManager::initializeFrictionLaw() {
-  const auto& params = seissolInstance_.parameters().drParameters;
-  const auto drParameters = std::make_shared<parameters::DRParameters>(params);
-  logInfo() << "Initialize Friction Model";
-
-  logInfo() << "Friction law:" << dr::misc::frictionLawName(drParameters->frictionLawType) << "("
-            << static_cast<int>(drParameters->frictionLawType) << ")";
-  logInfo() << "Thermal pressurization:" << (drParameters->isThermalPressureOn ? "on" : "off");
-
-  const auto factory = seissol::dr::factory::getFactory(
-      drParameters,
-      dr::initializer::FaultMesh{.mesh = seissolInstance_.meshReader(), .backmap = drBackmap_},
-      seissolInstance_.modelLoader());
-  auto product = factory->produce();
-  dynRup_ = std::move(product.storage);
-  drInitializer_ = std::move(product.initializer);
-  frictionLaw_ = std::move(product.frictionLaw);
-  frictionLawDevice_ = std::move(product.frictionLawDevice);
-  const auto& outputParameters = seissolInstance_.parameters().output;
-  faultOutputManager_ = std::make_unique<dr::output::OutputManager>(
-      std::move(product.output),
-      seissolInstance_,
-      seissolInstance_.parameters().drParameters,
-      dr::output::FaultWriterSettings{.backend = outputParameters.xdmfWriterBackend,
-                                      .compress = outputParameters.hdfcompress},
-      seissolInstance_.dofSync());
-  // the outputs of the fault: its whole surface, which a run has at most once, and its receivers
-  const auto& output = seissolInstance_.parameters().output;
-  std::vector<std::pair<std::string, parameters::PickpointParameters>> pickpoints;
-  for (const auto& entry : output.outputs) {
-    if (const auto* settings = std::get_if<parameters::PickpointParameters>(&entry.settings)) {
-      pickpoints.emplace_back(entry.name, *settings);
-    }
-  }
-  faultOutputManager_->setOutputs(
-      output.singleOutputOf<parameters::ElementwiseFaultParameters>("fault"), pickpoints);
-}
-
-void MemoryManager::initFrictionData() {
-  const auto& params = seissolInstance_.parameters().drParameters;
-  if (params.isDynamicRuptureEnabled) {
-
-    drInitializer_->initializeFault(drStorage_);
-  }
-}
-
 void MemoryManager::synchronizeTo(AllocationPlace place) {
   if (place == AllocationPlace::Device) {
     logInfo() << "Synchronizing data... (host->device)";
@@ -118,9 +61,11 @@ void MemoryManager::synchronizeTo(AllocationPlace place) {
   defaultStream = device::DeviceInstance::instance().api().getDefaultStream();
 #endif
   ltsStorage_.synchronizeTo(place, defaultStream);
-  drStorage_.synchronizeTo(place, defaultStream);
   boundaryStorage_.synchronizeTo(place, defaultStream);
   surfaceStorage_.synchronizeTo(place, defaultStream);
+  for (auto& feature : seissolInstance_.features()) {
+    feature->synchronizeTo(place, defaultStream);
+  }
 
 #ifdef ACL_DEVICE
   device::DeviceInstance::instance().api().syncDefaultStreamWithHost();

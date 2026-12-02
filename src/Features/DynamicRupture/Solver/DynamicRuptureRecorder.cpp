@@ -8,7 +8,9 @@
 #include "DynamicRuptureRecorder.h"
 
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -98,3 +100,26 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
 #define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::DynamicRuptureRecorder<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
+
+namespace seissol::dr {
+
+void sizeFaceScratchpads(DynamicRupture::Storage& faces) {
+  for (auto& layer : faces.leaves()) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      constexpr std::size_t IdofsSize = tensor::Q<Cfg>::size() * sizeof(Real<Cfg>);
+      layer.setEntrySize<DynamicRupture::IdofsPlusOnDevice>(IdofsSize * layer.size());
+      layer.setEntrySize<DynamicRupture::IdofsMinusOnDevice>(IdofsSize * layer.size());
+    });
+  }
+}
+
+void recordFaceBatches(DynamicRupture::Storage& faces) {
+  for (auto& layer : faces.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      recording::DynamicRuptureRecorder<decltype(cfg)>().record(layer);
+    });
+  }
+}
+
+} // namespace seissol::dr

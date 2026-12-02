@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "DynamicRuptureFeature.h"
+
+#include "Alignment.h"
+#include "Core/Geometry/MeshReader.h"
+#include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/Descriptor/Faces.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/Feature.h"
+#include "Core/TimeStepping/Layout/MeshLayout.h"
+#include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Output/OutputManager.h"
+#include "Features/DynamicRupture/Setup/DynamicRuptureMatrices.h"
+#include "Features/DynamicRupture/Setup/Factory.h"
+#include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
+#include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
+#include "WavePropagation/Output/DofSync.h"
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <utils/logger.h>
+#include <vector>
+
+namespace seissol::dr {
+
+DynamicRuptureFeature::DynamicRuptureFeature(
+    RunContext& run,
+    const seissol::initializer::parameters::DRParameters& parameters,
+    const geometry::MeshReader& mesh,
+    const FaultOutputs& outputs,
+    writer::DofSync& dofSync,
+    std::size_t copyCount,
+    GlobalDataStore& globalData,
+    double endTime)
+    : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
+      copyCount_(copyCount) {
+  logInfo() << "Initialize Friction Model";
+  logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
+            << static_cast<int>(parameters_->frictionLawType) << ")";
+  logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+
+  // the variables of the faces, their initial state and the friction law, as the friction law of
+  // the parameters has them; the faults come from the mesh, their parameters from their files
+  const auto factory =
+      factory::getFactory(parameters_,
+                          dr::initializer::FaultMesh{.mesh = mesh, .backmap = backmap_},
+                          run.modelLoader());
+  auto product = factory->produce();
+  descriptor_ = std::move(product.storage);
+  initializer_ = std::move(product.initializer);
+  frictionLaw_ = std::move(product.frictionLaw);
+  frictionLawDevice_ = std::move(product.frictionLawDevice);
+  output_ = std::make_unique<output::OutputManager>(
+      std::move(product.output), run, *parameters_, outputs.writer, dofSync);
+  // the outputs of the fault: its whole surface, which a run has at most once, and its receivers
+  output_->setOutputs(outputs.elementwise.has_value() ? &outputs.elementwise.value() : nullptr,
+                      outputs.pickpoints);
+
+  clusters_.emplace(
+      run, storage_, globalData, frictionLaw_, frictionLawDevice_, output_.get(), endTime);
+}
+
+void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
+  logInfo() << "Setting up DR...";
+
+  const auto drLayout = seissol::initializer::layoutDR(
+      layout.colors.cells, layout.colors.ghostCells, layout.colorMap, layout.mesh);
+
+  storage_.setName("dr");
+  descriptor_->addTo(storage_);
+
+  // a face of the fault is the face of its plus side, which may be a ghost cell: then the minus
+  // side is on this rank, with the ghost cell as its neighbor; in the order of the fault and of the
+  // copies of the cells
+  const auto& fault = layout.mesh.getFault();
+  std::vector<std::vector<seissol::initializer::FaceOfCell>> faultFaces(layout.colorMap.size());
+  for (std::size_t color = 0; color < layout.colorMap.size(); ++color) {
+    faultFaces[color].reserve(drLayout[color].size() * copyCount_);
+    for (const auto meshFace : drLayout[color]) {
+      const auto& face = fault[meshFace];
+      const auto side = static_cast<std::uint8_t>(face.side);
+      for (std::size_t copy = 0; copy < copyCount_; ++copy) {
+        if (face.element.hasValue()) {
+          faultFaces[color].push_back(seissol::initializer::FaceOfCell{
+              .cell = layout.backmap.get(face.element.value(), copy), .side = side});
+        } else {
+          const auto minus = layout.backmap.get(face.neighborElement.value(), copy);
+          const auto neighborSide = static_cast<std::uint8_t>(face.neighborSide);
+          const auto plus =
+              layout.cells.lookup<LTS::SecondaryInformation>(minus).faceNeighbors[neighborSide];
+          faultFaces[color].push_back(seissol::initializer::FaceOfCell{.cell = plus, .side = side});
+        }
+      }
+    }
+  }
+  seissol::initializer::layoutFaces(layout.cells, storage_, faultFaces);
+
+  // where the faces of the faults of the mesh are, by their copies
+  backmap_.setSize(fault.size(), copyCount_);
+  const auto* zeroDR = storage_.var<DynamicRupture::FaceInformation>();
+  for (auto& layer : storage_.leaves()) {
+    auto* zeroDRLayer = layer.var<DynamicRupture::FaceInformation>();
+    assert(layer.getIdentifier().halo != HaloType::Ghost || layer.size() == 0);
+    for (std::size_t i = 0; i < layer.size(); ++i) {
+      const auto cell = i / copyCount_;
+      const auto copy = i % copyCount_;
+      zeroDRLayer[i].meshFace = drLayout[layer.id()][cell];
+      zeroDRLayer[i].copy = copy;
+      backmap_.addElement(layer.id(), zeroDR, zeroDRLayer, drLayout[layer.id()][cell], copy, i);
+    }
+  }
+
+  if constexpr (isDeviceOn()) {
+    sizeFaceScratchpads(storage_);
+    storage_.allocateScratchPads(layout.scratchpads);
+  }
+}
+
+void DynamicRuptureFeature::initModel(const geometry::MeshReader& mesh,
+                                      LTS::Storage& cells,
+                                      const LTS::Backmap& backmap) {
+  if (parameters_->etaDamp != 1.0) {
+    logWarning() << "The \"eta damp\" (=" << parameters_->etaDamp
+                 << ") has been enabled in the timeframe [0," << parameters_->etaDampEnd
+                 << ") to mitigate quasi-divergent solutions in the "
+                    "friction law. The results may not conform to the existing benchmarks (which "
+                    "are (mostly) computed with \"eta damp\" = 1).";
+  }
+
+  seissol::initializer::initializeDynamicRuptureMatrices(mesh, cells, backmap, storage_);
+
+  if (parameters_->isDynamicRuptureEnabled) {
+    initializer_->initializeFault(storage_);
+  }
+}
+
+void DynamicRuptureFeature::recordBatches(LTS::Storage& /*cells*/) { recordFaceBatches(storage_); }
+
+void DynamicRuptureFeature::synchronizeTo(seissol::initializer::AllocationPlace place,
+                                          void* stream) {
+  storage_.synchronizeTo(place, stream);
+}
+
+void DynamicRuptureFeature::registerCheckpoint(
+    io::instance::checkpoint::CheckpointManager& checkpoint, LTS::Storage& cells) {
+  // a face of the fault is identified by its plus side (see Faces), on every rank it is on
+  checkpoint.registerTree(
+      "dynrup", storage_, seissol::initializer::faceIdentifiers(cells, storage_, copyCount_));
+  descriptor_->registerCheckpointVariables(checkpoint, storage_);
+}
+
+} // namespace seissol::dr

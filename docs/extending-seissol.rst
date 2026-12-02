@@ -85,8 +85,10 @@ A feature (e.g. the plasticity) has a folder of its own, ``src/Features/<Feature
 its ``CMakeLists.txt`` that links ``seissol-wavepropagation`` and the external libraries it uses,
 added to ``src/Features/CMakeLists.txt`` and linked by ``seissol-simulation``. Its hooks into a run
 are a ``solver::Feature`` (``Core/TimeStepping/Feature.h``, see :doc:`architecture`): its variables in the
-storage of the cells, its clusters of faces, its stages on the clusters of the cells, its side
-conditions, its scratchpads and batches on a device, and its checkpoint. The composition makes it in
+storage of the cells, the faces of a storage of its own, its clusters of faces, its stages on the
+clusters of the cells, what it takes from the model, its side conditions, its scratchpads, batches
+and copies on a device, and its checkpoint; it keeps its own state (e.g. the dynamic rupture its
+faces, its friction law and its outputs). The composition makes it in
 ``Simulation/InitProcedure/Features.cpp``, at the place in the order of the features its work needs.
 
 Its parameters are a struct in the feature (e.g. ``Features/Plasticity/PlasticityParameters.h``),

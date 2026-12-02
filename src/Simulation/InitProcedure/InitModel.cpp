@@ -28,7 +28,6 @@
 #include "Core/Monitoring/Stopwatch.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Features/DynamicRupture/Setup/DynamicRuptureMatrices.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Features/Plasticity/Solver/Storage.h"
@@ -345,19 +344,10 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
                                                     memoryManager.clusterLayout(),
                                                     seissolParams.wavePropagation);
 
-  if (seissolParams.drParameters.etaDamp != 1.0) {
-    logWarning() << "The \"eta damp\" (=" << seissolParams.drParameters.etaDamp
-                 << ") has been enabled in the timeframe [0,"
-                 << seissolParams.drParameters.etaDampEnd
-                 << ") to mitigate quasi-divergent solutions in the "
-                    "friction law. The results may not conform to the existing benchmarks (which "
-                    "are (mostly) computed with \"eta damp\" = 1).";
+  // what the features take from the model, e.g. the matrices of the faces of the faults
+  for (auto& feature : seissolInstance.features()) {
+    feature->initModel(meshReader, memoryManager.ltsStorage(), memoryManager.backmap());
   }
-
-  seissol::initializer::initializeDynamicRuptureMatrices(
-      meshReader, memoryManager.ltsStorage(), memoryManager.backmap(), memoryManager.drStorage());
-
-  memoryManager.initFrictionData();
 
   if constexpr (isDeviceOn()) {
     // the batches of the wave propagation, and those of the features

@@ -11,21 +11,16 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Json.h"
-#include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/SimulationSettings.h"
-#include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Colormap.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
+#include "Core/TimeStepping/Feature.h"
 #include "Core/TimeStepping/Layout/CellLayout.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Core/TimeStepping/Layout/MeshLayout.h"
-#include "Features/DynamicRupture/Solver/DynamicRuptureFeature.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -38,7 +33,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <utils/logger.h>
@@ -124,9 +118,8 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
               << "fused simulations only fill up the last copy; they are not written.";
   }
 
-  // the features of the run, the dynamic rupture among them with its friction law
+  // the features of the run
   auto& memoryManager = seissolInstance.memoryManager();
-  memoryManager.initializeFrictionLaw();
   makeFeatures(seissolInstance, settings);
   auto& features = seissolInstance.features();
 
@@ -165,65 +158,19 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
     }
   }
 
-  logInfo() << "Setting up DR...";
-
-  const auto drLayout = layoutDR(colors.cells, colors.ghostCells, colorMap, meshReader);
-
-  auto& drStorage = seissolInstance.memoryManager().drStorage();
-
-  drStorage.setName("dr");
-
-  /// Dynamic rupture storage
-  seissolInstance.memoryManager().drDescriptor().addTo(drStorage);
-
-  // a face of the fault is the face of its plus side, which may be a ghost cell: then the minus
-  // side is on this rank, with the ghost cell as its neighbor; in the order of the fault and of the
-  // copies of the cells
-  const auto& fault = meshReader.getFault();
-  std::vector<std::vector<FaceOfCell>> faultFaces(colorMap.size());
-  for (std::size_t color = 0; color < colorMap.size(); ++color) {
-    faultFaces[color].reserve(drLayout[color].size() * copyCount);
-    for (const auto meshFace : drLayout[color]) {
-      const auto& face = fault[meshFace];
-      const auto side = static_cast<std::uint8_t>(face.side);
-      for (std::size_t copy = 0; copy < copyCount; ++copy) {
-        if (face.element.hasValue()) {
-          faultFaces[color].push_back(
-              FaceOfCell{.cell = backmap.get(face.element.value(), copy), .side = side});
-        } else {
-          const auto minus = backmap.get(face.neighborElement.value(), copy);
-          const auto neighborSide = static_cast<std::uint8_t>(face.neighborSide);
-          const auto plus =
-              ltsStorage.lookup<LTS::SecondaryInformation>(minus).faceNeighbors[neighborSide];
-          faultFaces[color].push_back(FaceOfCell{.cell = plus, .side = side});
-        }
-      }
-    }
-  }
-  layoutFaces(ltsStorage, drStorage, faultFaces);
-
-  auto& drBackmap = seissolInstance.memoryManager().drBackmap();
-  drBackmap.setSize(fault.size(), copyCount);
-
-  const auto* zeroDR = drStorage.var<DynamicRupture::FaceInformation>();
-  for (auto& layer : drStorage.leaves()) {
-    auto* zeroDRLayer = layer.var<DynamicRupture::FaceInformation>();
-    assert(layer.getIdentifier().halo != HaloType::Ghost || layer.size() == 0);
-    for (std::size_t i = 0; i < layer.size(); ++i) {
-      const auto cell = i / copyCount;
-      const auto copy = i % copyCount;
-      zeroDRLayer[i].meshFace = drLayout[layer.id()][cell];
-      zeroDRLayer[i].copy = copy;
-      drBackmap.addElement(layer.id(), zeroDR, zeroDRLayer, drLayout[layer.id()][cell], copy, i);
-    }
-  }
-
-  if constexpr (isDeviceOn()) {
-    seissol::dr::sizeFaceScratchpads(drStorage);
-    drStorage.allocateScratchPads(useScratchpadPerLayer(seissolInstance.env()) ||
-                                          useConcurrentClusters(seissolInstance.env())
-                                      ? initializer::ScratchpadSharing::PerLayer
-                                      : initializer::ScratchpadSharing::Shared);
+  // the faces of the features in storages of their own, e.g. those of the faults
+  const auto scratchpads =
+      useScratchpadPerLayer(seissolInstance.env()) || useConcurrentClusters(seissolInstance.env())
+          ? initializer::ScratchpadSharing::PerLayer
+          : initializer::ScratchpadSharing::Shared;
+  for (auto& feature : features) {
+    feature->layoutFaces(solver::FaceLayout{.mesh = meshReader,
+                                            .colors = colors,
+                                            .colorMap = colorMap,
+                                            .cells = ltsStorage,
+                                            .backmap = backmap,
+                                            .copyCount = copyCount,
+                                            .scratchpads = scratchpads});
   }
 
   // pass 4: correct LTS setup, again. Do bucket setup, determine communication datastructures

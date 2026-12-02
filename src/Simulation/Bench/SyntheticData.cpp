@@ -28,7 +28,7 @@
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/Factory.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
-#include "Features/DynamicRupture/Solver/DynamicRuptureFeature.h"
+#include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "Features/Plasticity/Solver/PlasticityFeature.h"
