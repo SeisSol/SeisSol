@@ -103,10 +103,6 @@ foreach(dependency easi asagi netcdf hdf5 puml partitioning numa memkind yaml-cp
 endforeach()
 # PUML reads the meshes with HDF5, and partitions them with the partitioning libraries
 target_link_libraries(seissol-dep-puml INTERFACE seissol-dep-hdf5 seissol-dep-partitioning)
-# ASAGI reads its grids with NetCDF, and NetCDF its files with HDF5: as static libraries (e.g. in the
-# images of the CI), they do not bring the libraries they use along, which have to come after them
-target_link_libraries(seissol-dep-asagi INTERFACE seissol-dep-netcdf)
-target_link_libraries(seissol-dep-netcdf INTERFACE seissol-dep-hdf5)
 
 if (WITH_GPU)
   set(SEISSOL_DEVICE_INCLUDE ${DEVICE_INCLUDE_DIRS})
@@ -276,11 +272,42 @@ if (ASAGI)
   target_compile_definitions(seissol-common-properties INTERFACE USE_ASAGI)
 endif()
 
+# A static library does not bring the libraries it needs along: CMake puts them after it on a link
+# line where it knows that it needs them. ASAGI reads its grids with NetCDF; its CMake package says
+# so, but pkg-config (which easi and the images of the CI use for ASAGI) only with --static, which
+# CMake does not use. And the target of pkg-config lists the library of ASAGI as a file, of which
+# CMake does not know what it needs: a static library of ASAGI becomes an imported library of its own
+# there, which needs the other files of the target and NetCDF (easi links the same target).
+if (TARGET PkgConfig::ASAGI)
+  get_target_property(asagiFiles PkgConfig::ASAGI INTERFACE_LINK_LIBRARIES)
+  set(asagiLibrary ${asagiFiles})
+  list(FILTER asagiLibrary INCLUDE REGEX
+    "/${CMAKE_STATIC_LIBRARY_PREFIX}asagi\\${CMAKE_STATIC_LIBRARY_SUFFIX}$")
+  if (asagiLibrary)
+    list(GET asagiLibrary 0 asagiLibrary)
+    list(REMOVE_ITEM asagiFiles ${asagiLibrary})
+    list(APPEND asagiFiles seissol-dep-netcdf)
+    add_library(seissol-asagi-library STATIC IMPORTED)
+    set_target_properties(seissol-asagi-library PROPERTIES
+      IMPORTED_LOCATION "${asagiLibrary}"
+      INTERFACE_LINK_LIBRARIES "${asagiFiles}")
+    set_property(TARGET PkgConfig::ASAGI PROPERTY INTERFACE_LINK_LIBRARIES seissol-asagi-library)
+  endif()
+endif()
+
 #set(HDF5_PREFER_PARALLEL True)
 if (NETCDF)
   find_package(NetCDF REQUIRED)
+  # NetCDF reads its files with HDF5, which a static library of it needs after it (see above): the
+  # library of NetCDF becomes an imported library that needs HDF5 (NetCDF::NetCDF of FindNetCDF
+  # lists it as a file of pkg-config). easi brings NetCDF along as such a file, too; this one comes
+  # after ASAGI and the libraries of SeisSol that need NetCDF, with HDF5 after it, which covers both.
+  add_library(seissol-netcdf-library UNKNOWN IMPORTED)
+  set_target_properties(seissol-netcdf-library PROPERTIES
+    IMPORTED_LOCATION "${NetCDF_LIBRARY}"
+    INTERFACE_LINK_LIBRARIES seissol-dep-hdf5)
   target_include_directories(seissol-dep-netcdf INTERFACE ${NetCDF_INCLUDE_DIRS})
-  target_link_libraries(seissol-dep-netcdf INTERFACE ${NetCDF_LIBRARY})
+  target_link_libraries(seissol-dep-netcdf INTERFACE seissol-netcdf-library)
   target_compile_definitions(seissol-common-properties INTERFACE USE_NETCDF)
 endif()
 
