@@ -275,10 +275,12 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborFluxIntegrals() {
 
   const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
 
-  // what the solver of the configuration takes beyond that
+  // what the solver of the configuration takes beyond that, per face in a vector: a
+  // value-initialized std::array of the batches (`{}`) makes NVHPC 24.9 fail with an internal error
+  // in lower_dynamic_init, and one without an initializer is uninitialized for clang-tidy
   using SolverBatch = SolverBatchesOf<Cfg>::Flux;
-  std::array<std::array<SolverBatch, *FaceRelations::Count>, *FaceId::Count> regularSolverBatches{};
-  std::array<std::array<SolverBatch, *DrFaceRelations::Count>, *FaceId::Count> drSolverBatches{};
+  std::vector<std::array<SolverBatch, *FaceRelations::Count>> regularSolverBatches(*FaceId::Count);
+  std::vector<std::array<SolverBatch, *DrFaceRelations::Count>> drSolverBatches(*FaceId::Count);
 
   const auto size = currentLayer_->size();
   for (std::size_t cell = 0; cell < size; ++cell) {
