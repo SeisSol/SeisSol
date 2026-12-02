@@ -280,12 +280,16 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [MATERIAL file] [RANKS n] [THREADS n] [STEPS n]
 #                      [TIMESTEP dt] [THRESHOLDS file] [EXPECT_ZERO]
 #                      [EXPECT_FAILURE regex] [NO_SNAPSHOT] [SNAPSHOT_KEY key]
-#                      [SNAPSHOT_EVERYWHERE] [LTS]
+#                      [SNAPSHOT_EVERYWHERE] [LTS] [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
 #                      [ACTIVITY column:threshold ...]
+#                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [LABELS label ...])
+#
+# EXPECT_SUMMARY requires values of the run summary, the path through its keys
+# separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
 #
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and
@@ -306,13 +310,16 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster.
+#
+# A case with GENERATE_MESH has SeisSol generate its mesh, a plain box, with
+# the cube generator rather than read it: MESH then only gives the box.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;RESTART_SET;LABELS"
+      "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -375,6 +382,9 @@ function(seissol_add_minitest)
   if (MT_LTS)
     list(APPEND arguments --lts)
   endif()
+  if (MT_GENERATE_MESH)
+    list(APPEND arguments --generate-mesh)
+  endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
                         --set-anelastic "equations.FreqRatio=${SEISSOL_ANELASTIC_RATIO}")
@@ -392,6 +402,9 @@ function(seissol_add_minitest)
   endforeach()
   foreach (entry ${MT_ACTIVITY})
     list(APPEND arguments --activity ${entry})
+  endforeach()
+  foreach (entry ${MT_EXPECT_SUMMARY})
+    list(APPEND arguments --expect-summary ${entry})
   endforeach()
   foreach (entry ${MT_REQUIRE})
     list(APPEND arguments --require ${entry})

@@ -33,12 +33,69 @@ install(TARGETS seissol-proxy-exe RUNTIME)
 
 if (TESTING)
     # Each kernel is run through the JSON output mode, so the run itself and
-    # the numbers it reports are checked in one go.
-    foreach(kernel all all_dr ader localwoader local neigh neigh_dr godunov_dr)
+    # the numbers it reports are checked in one go: in the kernel mode (the
+    # default), the loops of the clusters in the cluster mode, and whole time
+    # steps in the engine mode, on one rank and on two.
+    foreach(kernel all all_dr local neigh neigh_dr godunov_dr ader localwoader plast plast_yield)
         seissol_add_proxy_smoke_test(
             NAME "Proxy: ${kernel}"
             TARGET seissol-proxy-exe
             KERNEL ${kernel}
+            LABELS proxy
+        )
+    endforeach()
+    foreach(kernel all all_dr local neigh neigh_dr godunov_dr)
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (clusters): ${kernel}"
+            TARGET seissol-proxy-exe
+            KERNEL ${kernel}
+            OPTIONS --mode=cluster
+            LABELS proxy
+        )
+    endforeach()
+    # (on the device of a GPU build, where two ranks need an MPI that reads the buffers there)
+    seissol_add_proxy_smoke_test(
+        NAME "Proxy (engine): all"
+        TARGET seissol-proxy-exe
+        KERNEL all
+        CELLS 300
+        OPTIONS --mode=engine
+        LABELS proxy
+    )
+    seissol_add_proxy_smoke_test(
+        NAME "Proxy (engine, two ranks): all"
+        TARGET seissol-proxy-exe
+        KERNEL all
+        CELLS 300
+        RANKS 2
+        OPTIONS --mode=engine
+        LABELS proxy
+    )
+    foreach(plasticity elastic yield)
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (clusters, plasticity ${plasticity}): all"
+            TARGET seissol-proxy-exe
+            KERNEL all
+            OPTIONS --mode=cluster --plasticity=${plasticity}
+            LABELS proxy
+        )
+    endforeach()
+    # the friction laws: alone in the kernel mode, with the faces in the cluster mode
+    foreach(law 0 16 6 1058 3 4 7 103 103tp 33 34 35)
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (friction law ${law}): fl"
+            TARGET seissol-proxy-exe
+            KERNEL fl
+            OPTIONS --friction-law=${law}
+            LABELS proxy
+        )
+    endforeach()
+    foreach(law 16 3tp 7)
+        seissol_add_proxy_smoke_test(
+            NAME "Proxy (clusters, friction law ${law}): all_dr"
+            TARGET seissol-proxy-exe
+            KERNEL all_dr
+            OPTIONS --mode=cluster --friction-law=${law}
             LABELS proxy
         )
     endforeach()
@@ -64,6 +121,49 @@ if (TESTING)
         NAME "Proxy: unknown kernel"
         TARGET seissol-proxy-exe
         ARGS 10 1 not-a-kernel
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    # loops that do not go together, see seissol::proxy::checkConfig
+    seissol_add_smoke_test(
+        NAME "Proxy: a kernel of the kernel mode in the cluster mode"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 ader --mode=cluster
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: a part of a time step in the engine mode"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 local --mode=engine
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: both kinds of plastic cells"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 plast,plast_yield
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: the plasticity of the cluster mode in the kernel mode"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 all --plasticity=yield
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: a friction law without parameters in the proxy"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 fl --friction-law=2
+        EXPECT_FAILURE
+        LABELS proxy
+    )
+    seissol_add_smoke_test(
+        NAME "Proxy: thermal pressurization without rate and state"
+        TARGET seissol-proxy-exe
+        ARGS 10 1 fl --friction-law=16tp
         EXPECT_FAILURE
         LABELS proxy
     )

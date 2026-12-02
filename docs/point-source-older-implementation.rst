@@ -73,7 +73,7 @@ waves on unstructured meshes – I. The two-dimensional isotropic case with exte
 <https://academic.oup.com/gji/article-lookup/doi/10.1111/j.1365-246X.2006.03051.x>`__
 
 Mij and di are defined in a fault local coordinate system defined by strike, dip and rake, see for instance here:
-`https://github.com/SeisSol/SeisSol/blob/master/src/SourceTerm/PointSource.cpp#L48 <https://github.com/SeisSol/SeisSol/blob/master/src/SourceTerm/PointSource.cpp#L48>`__
+`https://github.com/SeisSol/SeisSol/blob/master/src/Features/SourceTerm/Physics/PointSource.cpp#L41 <https://github.com/SeisSol/SeisSol/blob/master/src/Features/SourceTerm/Physics/PointSource.cpp#L41>`__
 
 The above equations also hold for viscoelastic or anisotropic materials.
 In the viscoelastic case, the equations are extended by the memory variables.

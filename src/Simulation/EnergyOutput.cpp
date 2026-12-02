@@ -1,0 +1,514 @@
+// SPDX-FileCopyrightText: 2022 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "EnergyOutput.h"
+
+#include "Alignment.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/PreProcessorMacros.h"
+#include "Core/Common/RunId.h"
+#include "Core/Common/Unit.h"
+#include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshTools.h"
+#include "Core/IO/Writer/File/RunFiles.h"
+#include "Core/Memory/CellLocalInformation.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Modules/Modules.h"
+#include "Core/Parallel/MPI.h"
+#include "GeneratedCode/init.h"
+#include "GeneratedCode/runtime.h"
+#include "GeneratedCode/tensor.h"
+#include "Simulation/MemoryManager.h"
+#include "Simulation/Parameters/OutputParameters.h"
+#include "Simulation/SeisSol.h"
+#include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
+#include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Solver/Storage.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <iomanip>
+#include <mpi.h>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <utils/logger.h>
+#include <vector>
+
+#ifdef ACL_DEVICE
+#include "Core/Common/Real.h"
+#endif
+
+namespace seissol::writer {
+
+namespace {
+
+// The energy of the free surfaces with gravity, which does not come from the EnergyCompute
+// specialization of a material; the features add theirs (EnergyContribution). The momentum triple
+// is printed by a bespoke block in printEnergies, so its descriptors carry no label.
+constexpr std::string_view GravitationalPotentialEnergy = "gravitational_potential_energy";
+
+constexpr std::array GlobalEnergies{
+    model::EnergyDescriptor{.name = GravitationalPotentialEnergy,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = "gravitational",
+                            .groupLabel = "Gravitational potential energy:",
+                            .shortLabel = {}},
+};
+static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
+              "energy descriptors must be named, unique, and grouped consistently");
+
+constexpr std::array MomentumComponents{
+    std::string_view{"momentumX"}, std::string_view{"momentumY"}, std::string_view{"momentumZ"}};
+
+/// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`; for the
+/// `simulationCount` simulations of the run, which the copies of the cells hold.
+template <typename Cfg>
+void addVolumeEnergies(const LTS::Layer& layer,
+                       const std::vector<Element>& elements,
+                       const std::vector<Vertex>& vertices,
+                       double g,
+                       std::size_t simulationCount,
+                       EnergiesStorage& energies) {
+  using real = Real<Cfg>;
+  using MaterialT = model::MaterialOf<Cfg>;
+  using EnergyComputeT = model::EnergyCompute<MaterialT>;
+  constexpr auto Variant = configIdOf<Cfg>();
+  constexpr auto SimCount = Cfg::NumSimulations;
+
+  // Note: Default(none) is not possible, clang requires data sharing attribute for g, gcc forbids
+  // it
+  const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+  const auto* cellInformationData = layer.var<LTS::CellInformation>();
+  const auto* faceDisplacementsData = layer.var<LTS::FaceDisplacements>(Cfg());
+  const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+  const auto* boundaryMappingData = layer.var<LTS::BoundaryMapping>(Cfg());
+  const auto* dofsData = layer.var<LTS::Dofs>(Cfg());
+  const auto* energyData = layer.var<LTS::EnergyData>(Cfg());
+  // only allocated for materials with anelastic variables
+  const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
+
+  constexpr auto EnergyCountSingle = EnergyComputeT::EnergyCount;
+
+  // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
+  const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
+  const auto allCount = copyCount * SimCount;
+  const auto energyCount = EnergyCountSingle * allCount;
+
+  std::vector<double> energyValuesData(energyCount);
+  std::vector<double> localGravitationalPotentialEnergyData(allCount);
+  auto* energyValues = energyValuesData.data();
+  auto* localGravitationalPotentialEnergy = localGravitationalPotentialEnergyData.data();
+
+#if !NVHPC_AVOID_OMP
+#pragma omp parallel for schedule(static)                                                          \
+    reduction(+ : localGravitationalPotentialEnergy[ : allCount], energyValues[ : energyCount])    \
+    shared(elements, vertices)
+#endif
+  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+    if (secondaryInformation[cell].duplicate > 0) {
+      // skip duplicate cells
+      continue;
+    }
+    const auto elementId = secondaryInformation[cell].meshId;
+    const double volume = MeshTools::volume(elements[elementId], vertices);
+    const auto offset = secondaryInformation[cell].copyId * SimCount;
+
+    // the layer holds materials of exactly this type
+    // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
+    const auto& material = materialData[cell];
+    const auto& cellInformation = cellInformationData[cell];
+    const auto& faceDisplacements = faceDisplacementsData[cell];
+
+    // Needed to weight the integral.
+    const auto jacobiDet = 6 * volume;
+
+    alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
+    auto lin = init::momentQ<Cfg>::view::create(linData);
+    // cell integral of Q: momentQ(0, J) == \int_{T_ref} Q_J
+    runtime::kernel::momentQCompute krnl;
+    krnl.momentQ = runtime::init::momentQ::view(Variant, linData);
+    krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+    krnl.execute(Variant);
+
+    alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
+    auto quad = init::momentQQ<Cfg>::view::create(quadData);
+    // second moments of Q: momentQQ(I, J) == \int_{T_ref} Q_I Q_J
+    runtime::kernel::momentQQCompute krnl2;
+    krnl2.momentQQ = runtime::init::momentQQ::view(Variant, quadData);
+    krnl2.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+    krnl2.execute(Variant);
+
+    const auto moments = EnergyComputeT::template computeMoments<Cfg>(
+        dofsData[cell], dofsAneData != nullptr ? dofsAneData[cell] : nullptr);
+
+    for (size_t sim = 0; sim < SimCount; sim++) {
+
+      const auto linSub = multisim::simtensor<Cfg>(lin, sim);
+      const auto quadSub = multisim::simtensor<Cfg>(quad, sim);
+
+      // assume _constant_ material over a cell (will need adjustments for e.g. #1297)
+
+      const auto localValues = EnergyComputeT::template computeEnergies<Cfg>(
+          material, energyData[cell], linSub, quadSub, moments, sim);
+
+      for (std::size_t i = 0; i < localValues.size(); ++i) {
+        energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];
+      }
+    }
+
+    constexpr auto UIdx = MaterialT::VelocityOffset;
+
+    const auto& boundaryMappings = boundaryMappingData[cell];
+    // Compute the gravitational potential energy
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (cellInformation.faceTypes[face] != FaceType::FreeSurfaceGravity) {
+        continue;
+      }
+
+      // Displacements are stored in face-aligned coordinate system.
+      // We need to rotate it to the global coordinate system.
+      const auto& boundaryMapping = boundaryMappings[face];
+      auto tinv = init::Tinv<Cfg>::view::create(boundaryMapping.dataTinv);
+      alignas(Alignment)
+          real rotateDisplacementToFaceNormalData[init::displacementRotationMatrix<Cfg>::Size];
+
+      auto rotateDisplacementToFaceNormal =
+          init::displacementRotationMatrix<Cfg>::view::create(rotateDisplacementToFaceNormalData);
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          rotateDisplacementToFaceNormal(i, j) = tinv(i + UIdx, j + UIdx);
+        }
+      }
+
+      const auto* curFaceDisplacementsData = faceDisplacements[face];
+
+      // See for example (Saito, Tsunami generation and propagation, 2019) section 3.2.3 for
+      // derivation.
+      //
+      // The rotation into the global frame has to happen *before* squaring, hence the
+      // two-step approach: the kernel produces the modal coefficients of the rotated
+      // displacement, and the quadratic form against M2 is evaluated here.
+
+      alignas(Alignment) std::array<real, tensor::faceDisplacementSquared<Cfg>::Size>
+          faceDisplacementSquared{};
+      {
+        runtime::kernel::faceDisplacementSquaredCompute evalKrnl;
+        evalKrnl.rotatedFaceDisplacement =
+            runtime::init::rotatedFaceDisplacement::view(Variant, curFaceDisplacementsData);
+        evalKrnl.faceDisplacementSquared =
+            runtime::init::faceDisplacementSquared::view(Variant, faceDisplacementSquared.data());
+        evalKrnl.displacementRotationMatrix = runtime::init::displacementRotationMatrix::view(
+            Variant, rotateDisplacementToFaceNormalData);
+        evalKrnl.execute(Variant);
+      }
+
+      const auto squaredViewFused =
+          init::faceDisplacementSquared<Cfg>::view::create(faceDisplacementSquared.data());
+
+      const auto surface = MeshTools::surface(elements[elementId], face, vertices);
+      const auto rho = material.getDensity();
+
+      for (size_t sim = 0; sim < SimCount; sim++) {
+        const auto squaredView = multisim::simtensor<Cfg>(squaredViewFused, sim);
+
+        // contains an elided 0.5 * 2.0 (1/2 due to energy; 2 due to surface)
+        localGravitationalPotentialEnergy[offset + sim] += rho * g * surface * squaredView(0);
+      }
+    }
+  }
+
+  // the fused simulations past the last simulation of the run only fill up the last copy
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
+    for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
+      const auto& descriptor = EnergyComputeT::Energies[i];
+      energies.energy(descriptor.name, sim) += energyValues[sim * EnergyComputeT::EnergyCount + i];
+    }
+
+    energies.energy(GravitationalPotentialEnergy, sim) += localGravitationalPotentialEnergy[sim];
+  }
+}
+
+} // namespace
+
+void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
+                        const LTS::Storage& newStorage,
+                        const std::string& outputFileNamePrefix,
+                        const seissol::initializer::parameters::EnergyOutputParameters& parameters,
+                        const std::vector<EnergyContribution*>& contributions) {
+  if (parameters.interval > 0) {
+    isEnabled_ = true;
+  } else {
+    return;
+  }
+  const auto rank = Mpi::mpi.rank();
+  logInfo() << "Initializing energy output.";
+
+  isFileOutputEnabled_ = rank == 0;
+  isTerminalOutputEnabled_ = parameters.terminalOutput && (rank == 0);
+  terminalPrecision_ = parameters.terminalPrecision;
+  computeVolumeEnergiesEveryOutput_ = parameters.computeVolumeEnergiesEveryOutput;
+  outputFileName_ = outputFileNamePrefix + "-energy.csv";
+
+  meshReader_ = &newMeshReader;
+  ltsStorage_ = &newStorage;
+  contributions_ = contributions;
+
+  // the unknowns of the cells and the displacements of the free surfaces with gravity, and what
+  // the features read, e.g. the friction energies
+  auto& memoryManager = seissolInstance_.memoryManager();
+  hostData_.add<LTS::Dofs>(memoryManager.ltsStorage())
+      .add<LTS::DofsAne>(memoryManager.ltsStorage())
+      .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
+  for (auto* contribution : contributions_) {
+    contribution->addHostData(hostData_);
+  }
+
+  seissolInstance_.modules().registerHook(*this, ModuleHook::SimulationStart);
+  seissolInstance_.modules().registerHook(*this, ModuleHook::SynchronizationPoint);
+  setSyncInterval(parameters.interval);
+
+  // Every rank registers the same energies, in the same order: those of the free surfaces, those
+  // of the features, and those of the materials of the configurations the run has, each once, also
+  // when several of these configurations share a material.
+  const auto configs = ltsStorage_->configs();
+  // the energies of every simulation of the run
+  simulationCount_ = seissolInstance_.memoryManager().simulationSettings().simulationCount;
+
+  energiesStorage_.setSimcount(simulationCount_);
+
+  for (const auto& descriptor : GlobalEnergies) {
+    energiesStorage_.addEnergy(descriptor);
+  }
+  for (auto* contribution : contributions_) {
+    contribution->addEnergies(energiesStorage_, simulationCount_);
+  }
+
+  for (const auto config : configs) {
+    dispatchConfig(config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      for (const auto& descriptor : model::EnergyCompute<model::MaterialOf<Cfg>>::Energies) {
+        if (!energiesStorage_.has(descriptor.name)) {
+          energiesStorage_.addEnergy(descriptor);
+        }
+      }
+    });
+  }
+}
+
+void EnergyOutput::processSyncPoint(double time) {
+  assert(isEnabled_);
+  logInfo() << "Writing energy output at time" << time;
+
+  seissolInstance_.dofSync().syncDofs(time);
+
+  computeEnergies();
+  reduceEnergies();
+  for (auto* contribution : contributions_) {
+    contribution->energiesSummed(energiesStorage_, time);
+  }
+  if (isTerminalOutputEnabled_) {
+    printEnergies();
+  }
+  // a feature may stop the run, e.g. once its faults are at rest (each decides on all ranks)
+  bool stop = false;
+  for (auto* contribution : contributions_) {
+    stop = contribution->mayStop() || stop;
+  }
+  if (stop) {
+    seissolInstance_.simulator().abort();
+  }
+
+  if (isFileOutputEnabled_) {
+    writeEnergies(time);
+  }
+  ++outputId_;
+  logInfo() << "Writing energy output at time" << time << "Done.";
+}
+
+void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
+  if (isFileOutputEnabled_) {
+    // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
+    if (checkpointTime.has_value()) {
+      io::writer::file::backUpFile(outputFileName_);
+    }
+    std::size_t nameWidth = 0;
+    for (const auto& descriptor : energiesStorage_.descriptors()) {
+      nameWidth = std::max(nameWidth, descriptor.name.size());
+    }
+    table_.emplace("energy");
+    table_->addColumn<double>("time");
+    table_->addTextColumn("variable", nameWidth);
+    table_->addColumn<std::uint64_t>("simulation_index");
+    table_->addColumn<double>("measurement");
+    table_->addTextColumn("runId", RunIdLength);
+  }
+  syncPoint(checkpointTime.value_or(0));
+}
+
+EnergyOutput::~EnergyOutput() = default;
+
+void EnergyOutput::computeVolumeEnergies() {
+  const std::vector<Element>& elements = meshReader_->getElements();
+  const std::vector<Vertex>& vertices = meshReader_->getVertices();
+
+  const auto g = seissolInstance_.parameters().wavePropagation.gravitationalAcceleration;
+
+  for (const auto& layer : ltsStorage_->leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      addVolumeEnergies<Cfg>(layer, elements, vertices, g, simulationCount_, energiesStorage_);
+    });
+  }
+}
+
+void EnergyOutput::computeEnergies() {
+  energiesStorage_.reset();
+  const bool volume = shouldComputeVolumeEnergies();
+  if (volume) {
+    computeVolumeEnergies();
+  }
+  for (auto* contribution : contributions_) {
+    contribution->computeEnergies(energiesStorage_, volume);
+  }
+}
+
+void EnergyOutput::reduceEnergies() {
+  Mpi::mpi.allreduceContainer(energiesStorage_.values(), MPI_SUM);
+}
+
+void EnergyOutput::printEnergies() {
+  const auto outputPrecision = terminalPrecision_;
+
+  std::vector<std::pair<std::size_t, std::string>> infnan;
+
+  const auto shouldPrint = [](double thresholdValue) { return std::abs(thresholdValue) > 1.e-20; };
+  for (size_t sim = 0; sim < simulationCount_; sim++) {
+    const std::string fusedPrefix = simulationCount_ > 1 ? "[" + std::to_string(sim) + "]" : "";
+
+    const auto printValue = [&](double value, const SIUnit& unit) {
+      return unit.formatScientific(value, {}, outputPrecision);
+    };
+
+    // Energies sharing a group are summed and reported on one line, driven by the
+    // member that carries the heading. A single-member group prints just the
+    // total; a larger one appends each member's share. This is what lets the
+    // viscoelastic branch energy join the elastic group -- reporting the
+    // kinetic/potential split without it would understate the potential share.
+    const auto printGroup = [&](const model::EnergyDescriptor& labelled) {
+      const auto& descriptors = energiesStorage_.descriptors();
+      double total = 0.0;
+      for (const auto& member : descriptors) {
+        if (member.group == labelled.group) {
+          total += energiesStorage_.energy(member.name, sim);
+        }
+      }
+      // guard before dividing, so an empty field does not produce 0/0
+      if (!shouldPrint(total)) {
+        return;
+      }
+
+      std::ostringstream shares;
+      shares << std::setprecision(outputPrecision);
+      for (const auto& member : descriptors) {
+        if (member.group != labelled.group || member.shortLabel.empty()) {
+          continue;
+        }
+        shares << " , " << member.shortLabel << " "
+               << (energiesStorage_.energy(member.name, sim) / total * 100.0) << " %";
+      }
+
+      logInfo() << std::setprecision(outputPrecision) << fusedPrefix.c_str()
+                << std::string(labelled.groupLabel).c_str()
+                << printValue(total, siUnit(labelled.unit)).c_str() << shares.str().c_str();
+    };
+
+    const bool volume = shouldComputeVolumeEnergies();
+    if (volume) {
+      // Every group is printed generically, in descriptor registration order.
+      // The momentum triple, which needs more than a total and per-member
+      // shares, gets a bespoke block below; the features print theirs (e.g. the
+      // plastic moment with its equivalent magnitude, or the frictional work).
+      for (const auto& descriptor : energiesStorage_.descriptors()) {
+        if (!descriptor.groupLabel.empty()) {
+          printGroup(descriptor);
+        }
+      }
+
+      if (std::ranges::all_of(MomentumComponents,
+                              [&](std::string_view name) { return energiesStorage_.has(name); })) {
+        logInfo()
+            << std::setprecision(outputPrecision) << fusedPrefix.c_str() << " Total momentum: X"
+            << printValue(energiesStorage_.energy(MomentumComponents[0], sim), UnitMomentum).c_str()
+            << ", Y"
+            << printValue(energiesStorage_.energy(MomentumComponents[1], sim), UnitMomentum).c_str()
+            << ", Z"
+            << printValue(energiesStorage_.energy(MomentumComponents[2], sim), UnitMomentum)
+                   .c_str();
+      }
+    } else {
+      logInfo() << "Volume energies skipped at this step";
+    }
+
+    // what the features print of their energies, e.g. the plastic moment or the frictional work
+    for (const auto* contribution : contributions_) {
+      contribution->printEnergies(
+          energiesStorage_,
+          sim,
+          EnergyPrinting{.prefix = fusedPrefix, .precision = outputPrecision},
+          volume);
+    }
+
+    for (const auto& descriptor : energiesStorage_.descriptors()) {
+      if (!std::isfinite(energiesStorage_.energy(descriptor.name, sim))) {
+        infnan.emplace_back(sim, std::string(descriptor.name));
+      }
+    }
+  }
+
+  if (!infnan.empty()) {
+    logError() << "Detected Inf/NaN in energies. Aborting. Inf/NaN values:" << infnan;
+  }
+}
+
+void EnergyOutput::writeEnergies(double time) {
+  auto& table = table_.value();
+  // iterate the descriptors, not the name->handle map: the map is ordered
+  // alphabetically, the descriptors in registration order
+  const auto& descriptors = energiesStorage_.descriptors();
+  for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
+    for (size_t sim = 0; sim < simulationCount_; sim++) {
+      table.addCell<double>(time);
+      table.addText(std::string(descriptors[handle].name));
+      table.addCell<std::uint64_t>(sim);
+      table.addCell<double>(energiesStorage_.energy(handle, sim));
+      table.addText(seissolInstance_.runId());
+    }
+  }
+  table.appendFile(outputFileName_);
+}
+
+bool EnergyOutput::shouldComputeVolumeEnergies() const {
+  return outputId_ % computeVolumeEnergiesEveryOutput_ == 0;
+}
+
+} // namespace seissol::writer

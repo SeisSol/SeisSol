@@ -82,8 +82,7 @@ For acoustic and viscoacoustic materials, we impose a P wave.
 This scenario needs periodic boundary conditions to make sense.
 After the simulation is finished the errors between the analytic solution and the numerical one are plotted in the :math:`L^1`-,  :math:`L^2`- and :math:`L^\infty`-norm.
 
-SeisSol does not generate such meshes itself (the ``cubegenerator`` mesh format is currently disabled).
-Generate a periodic mesh in the PUML format instead; :doc:`puml-mesh-format` describes how to give the periodic connectivity.
+The cube generator of SeisSol generates such a mesh (``meshgenerator = 'cubegenerator'``, see :ref:`cube-generator`); or generate a periodic mesh in the PUML format, as :doc:`puml-mesh-format` describes.
 
 Superimposed planar wave (``SuperimposedPlanarwave``)
 -----------------------------------------------------
@@ -179,6 +178,6 @@ The quantities are those of the configuration the cells compute in; e.g. the vel
 ``velocityOffset`` of its ``configLayout``.
 
 Furthermore, you will also need to add the new initial condition to the parameter file parser
-in ``src/Initializer/Parameters/InitializationParameters.cpp``, and register it in
-``src/Physics/Scenario/Registry.cpp``, with the materials it is meaningful for; SeisSol rejects it
+in ``src/Simulation/Parameters/InitializationParameters.cpp``, and register it in
+``src/Features/InitialConditions/Physics/Scenario/Registry.cpp``, with the materials it is meaningful for; SeisSol rejects it
 for all others.

@@ -108,7 +108,7 @@ mechanisms about those of the waves (``SEISSOL_ANELASTIC_CENTRAL`` and
 ``SEISSOL_ANELASTIC_RATIO``); a poroelastic build takes
 ``material-poroelastic.yaml``. The exact solution is made of the eigenmodes of
 the plane-wave operator of the material, which the planar wave takes as well;
-so the unit tests of ``tests/Model/PlaneWaveDispersion.t.h`` hold the
+so the unit tests of ``tests/WavePropagation/Physics/PlaneWaveDispersion.t.h`` hold the
 frequencies of that operator against the theory of the material: the phase
 velocity and the quality factor of the P and the S waves of a viscoelastic
 material, and the roots of Biot's dispersion relation for the fast and the slow
