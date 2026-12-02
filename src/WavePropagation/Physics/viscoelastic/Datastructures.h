@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <utils/logger.h>
@@ -121,6 +122,31 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   explicit ViscoElasticMaterial(const AcousticMaterial& acoustic) : ElasticMaterial(acoustic) {}
 
   ~ViscoElasticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The elastic material averaged as an
+  /// elastic one, with the mean quality factors.
+  static ViscoElasticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const ViscoElasticMaterial&(std::size_t)>& sample) {
+    double qpMean = 0.0;
+    double qsMean = 0.0;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      qpMean += material.qp * weight;
+      qsMean += material.qs * weight;
+    }
+
+    const auto base = ElasticMaterial::averaged(
+        weights, [&sample](std::size_t point) -> const ElasticMaterial& { return sample(point); });
+
+    auto result = ViscoElasticMaterial(base);
+    result.qp = qpMean;
+    result.qs = qsMean;
+    return result;
+  }
 
   /**
    * Modulus defect of relaxation mechanism `mech`, i.e. the stiffness of the

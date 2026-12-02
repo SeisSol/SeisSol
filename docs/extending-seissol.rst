@@ -42,9 +42,10 @@ in ``codegen/kernels/configboundary.py``, and its name in the list of the materi
 it can be advanced with (``SEISSOL_MATERIALS`` and ``SOLVERS_<material>`` in
 ``cmake/confignames.cmake``). The build generates its kind of material and its name, and gathers its
 three headers (``src/configprint.cmake``). Where it applies, it may add the averaging of its
-parameters over a cell (``MaterialAverager`` in ``WavePropagation/Setup/MaterialParameterDB.cpp``),
-its impedances for the dynamic rupture (``WavePropagation/Physics/Impedance.h``), and the scenarios
-of the initial conditions it supports (``Features/InitialConditions``).
+parameters over a cell (a static ``averaged`` in its ``Datastructures.h``, from the samples at the
+quadrature points of the cell; without it, a cell takes the material at its barycenter), its
+impedances for the dynamic rupture (``WavePropagation/Physics/Impedance.h``), and the scenarios of
+the initial conditions it supports (``Features/InitialConditions``).
 
 A solver
 --------

@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -82,6 +83,29 @@ struct AcousticMaterial : public Material {
       : Material(materialValues), lambda(materialValues.at(1)) {}
 
   ~AcousticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The mean density, and the harmonic
+  /// mean of the bulk modulus.
+  static AcousticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const AcousticMaterial&(std::size_t)>& sample) {
+    double rhoMean = 0.0;
+    double kMeanInv = 0.0;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      // divided by the volume of the reference tetrahedron
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      rhoMean += material.rho * weight;
+      kMeanInv += 1.0 / material.lambda * weight;
+    }
+
+    AcousticMaterial result{};
+    result.rho = rhoMean;
+    result.lambda = 1.0 / kMeanInv;
+    return result;
+  }
 
   void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const override {
     // We reuse the stiffness tensor of the elastic model.

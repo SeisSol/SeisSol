@@ -186,9 +186,9 @@ class Ocean : public InitialFieldOf<Ocean> {
   private:
   int mode_;
   double gravitationalAcceleration_;
-  // whether the material of the configuration is elastic (and not acoustic), and the index of its
-  // first velocity
-  bool elastic_;
+  // whether the material of the configuration has a stress tensor (and not a single isotropic
+  // stress, the pressure), and the index of its first velocity
+  bool stressTensor_;
   std::size_t velocityOffset_;
 
   public:

@@ -45,6 +45,15 @@ std::size_t velocityOffsetOf(seissol::ConfigId config) {
   });
 }
 
+/// Whether the material of the configuration `config` has a stress tensor, as a solid has (also
+/// where it is a fluid, e.g. the elastic material with mu = 0), rather than a single isotropic
+/// stress, the pressure (as the acoustic materials have): by the quantities of its tractions.
+bool hasStressTensor(seissol::ConfigId config) {
+  return seissol::dispatchConfig(config, [](auto cfg) {
+    return seissol::model::MaterialOf<decltype(cfg)>::TractionComponents > 1;
+  });
+}
+
 /// Writes the stress of a fluid at `point`: `value` on the normal stresses, no shear stress. A
 /// material with a single isotropic stress (the acoustic ones) carries it as that one.
 template <typename RealT>
@@ -174,15 +183,13 @@ seissol::physics::Planarwave::Planarwave(const CellMaterialData& materialData,
                                          Eigen::Vector3d kVec)
     : phase_(phase), kVec_(std::move(kVec)) {
 
-  const auto materialType = configValue(config).materialType;
-  if (materialType == model::MaterialType::Acoustic ||
-      materialType == model::MaterialType::Viscoacoustic) {
+  if (!hasStressTensor(config)) {
     // Acoustic materials has the following wave modes:
     // P, N, N, -P
     // Here we impose the P mode
     varField_ = {0};
     ampField_ = {1.0};
-  } else if (materialType == model::MaterialType::Poroelastic) {
+  } else if (configValue(config).materialType == model::MaterialType::Poroelastic) {
     // Poroelastic materials have the following wave modes:
     //-P, -S2, -S1, -Ps, N, N, N, N, N, Ps, S1, S2, P
     // Here we impose -S1, -Ps and P
@@ -344,9 +351,7 @@ seissol::physics::AcousticTravellingWaveITM::AcousticTravellingWaveITM(
       tITMMinus_(acousticTravellingWaveParametersItm.itmStartingTime),
       tau_(acousticTravellingWaveParametersItm.itmDuration), tITMPlus_(tITMMinus_ + tau_),
       n_(acousticTravellingWaveParametersItm.itmVelocityScalingFactor),
-      stressTensor_(configValue(config).materialType != model::MaterialType::Acoustic &&
-                    configValue(config).materialType != model::MaterialType::Viscoacoustic),
-      velocityOffset_(velocityOffsetOf(config)) {
+      stressTensor_(hasStressTensor(config)), velocityOffset_(velocityOffsetOf(config)) {
   logInfo() << "Starting Test for Acoustic Travelling Wave with ITM";
 
   logInfo() << "rho0 = " << rho0_;
@@ -670,8 +675,7 @@ void seissol::physics::SnellsLaw::evaluateIn(
 
 seissol::physics::Ocean::Ocean(int mode, double gravitationalAcceleration, ConfigId config)
     : mode_(mode), gravitationalAcceleration_(gravitationalAcceleration),
-      elastic_(configValue(config).materialType == model::MaterialType::Elastic),
-      velocityOffset_(velocityOffsetOf(config)) {
+      stressTensor_(hasStressTensor(config)), velocityOffset_(velocityOffsetOf(config)) {
   if (mode < 0 || mode > 3) {
     throw std::runtime_error("Wave mode " + std::to_string(mode) + " is not supported.");
   }
@@ -726,7 +730,7 @@ void seissol::physics::Ocean::evaluateIn(
       const auto pressure = -std::sin(kX * x) * std::sin(kY * y) * std::sin(omega * t) *
                             (std::sinh(kStar * z) + b * std::cosh(kStar * z));
 
-      setFluidStress(dofsQp, i, ScalingFactor * pressure, elastic_);
+      setFluidStress(dofsQp, i, ScalingFactor * pressure, stressTensor_);
 
       dofsQp(i, uIdx) = ScalingFactor * (kX / (omega * rho)) * std::cos(kX * x) * std::sin(kY * y) *
                         std::cos(omega * t) * (std::sinh(kStar * z) + b * std::cosh(kStar * z));
@@ -740,7 +744,7 @@ void seissol::physics::Ocean::evaluateIn(
       const auto pressure = -std::sin(kX * x) * std::sin(kY * y) * std::sin(omega * t) *
                             (std::sin(kStar * z) + b * std::cos(kStar * z));
 
-      setFluidStress(dofsQp, i, ScalingFactor * pressure, elastic_);
+      setFluidStress(dofsQp, i, ScalingFactor * pressure, stressTensor_);
 
       dofsQp(i, uIdx) = ScalingFactor * (kX / (omega * rho)) * std::cos(kX * x) * std::sin(kY * y) *
                         std::cos(omega * t) * (std::sin(kStar * z) + b * std::cos(kStar * z));

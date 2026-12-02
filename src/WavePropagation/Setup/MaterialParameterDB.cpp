@@ -20,14 +20,12 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
-#include "WavePropagation/Physics/viscoacoustic/Datastructures.h"
-#include "WavePropagation/Physics/viscoelastic/Datastructures.h"
 
 #include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -143,182 +141,14 @@ data::DataTable ElementAverageGenerator::generate() const {
 
 namespace {
 
+/// A material that averages its parameters over a cell from samples at the quadrature points of
+/// the cell (see e.g. ElasticMaterial::averaged).
 template <typename T>
-struct MaterialAverager {
-  [[maybe_unused]] static constexpr bool Implemented = false;
-  static T computeAveragedMaterial(std::size_t elementIdx,
-                                   const std::vector<double>& quadratureWeights,
-                                   const std::function<const T&(std::size_t)>& materialsFromQuery) {
-    const auto numQuadPoints = quadratureWeights.size();
-    return materialsFromQuery(elementIdx * numQuadPoints);
-  }
+concept AveragedMaterial = requires(const std::vector<double>& weights,
+                                    const std::function<const T&(std::size_t)>& sample) {
+  { T::averaged(weights, sample) } -> std::same_as<T>;
 };
 
-// Computes the averaged material, assuming that materialsFromQuery, stores
-// NUM_QUADPOINTS material samples per mesh element.
-// We assume that materialsFromQuery[i * NUM_QUADPOINTS, ..., (i+1)*NUM_QUADPOINTS-1]
-// stores samples from element i.
-
-template <>
-struct MaterialAverager<AcousticMaterial> {
-  [[maybe_unused]] static constexpr bool Implemented = true;
-  static AcousticMaterial computeAveragedMaterial(
-      std::size_t elementIdx,
-      const std::vector<double>& quadratureWeights,
-      const std::function<const AcousticMaterial&(std::size_t)>& materialsFromQuery) {
-
-    // (code originally extracted from the ElasticMaterial specialization below)
-
-    double rhoMean = 0.0;
-
-    // Average of the bulk modulus, used for acoustic material
-    double kMeanInv = 0.0;
-
-    for (std::size_t quadPointIdx = 0; quadPointIdx < quadratureWeights.size(); ++quadPointIdx) {
-      // Divide by volume of reference tetrahedron (1/6)
-      const double quadWeight = 6.0 * quadratureWeights[quadPointIdx];
-      const std::size_t globalPointIdx = quadratureWeights.size() * elementIdx + quadPointIdx;
-      const auto& elementMaterial = materialsFromQuery(globalPointIdx);
-      rhoMean += elementMaterial.rho * quadWeight;
-      kMeanInv += 1.0 / elementMaterial.lambda * quadWeight;
-    }
-
-    AcousticMaterial result{};
-    result.rho = rhoMean;
-
-    // Harmonic average is used for mu/K, so take the reciprocal
-    result.lambda = 1.0 / kMeanInv;
-
-    return result;
-  }
-};
-
-template <>
-struct MaterialAverager<ElasticMaterial> {
-  [[maybe_unused]] static constexpr bool Implemented = true;
-  static ElasticMaterial computeAveragedMaterial(
-      std::size_t elementIdx,
-      const std::vector<double>& quadratureWeights,
-      const std::function<const ElasticMaterial&(std::size_t)>& materialsFromQuery) {
-    double muMeanInv = 0.0;
-    double rhoMean = 0.0;
-    // Average of v / E with v: Poisson's ratio, E: Young's modulus
-    double vERatioMean = 0.0;
-
-    // Average of the bulk modulus, used for acoustic material
-    double kMeanInv = 0.0;
-
-    // Acoustic material has zero mu. This is a special case because the harmonic mean of a set
-    // of numbers that includes zero is defined as zero.
-    // Hence: If part of the element is acoustic, the entire element is considered to be acoustic.
-    bool isAcoustic = false;
-
-    // important: scan for acousticity _first_.
-    for (std::size_t quadPointIdx = 0; quadPointIdx < quadratureWeights.size(); ++quadPointIdx) {
-      const std::size_t globalPointIdx = quadratureWeights.size() * elementIdx + quadPointIdx;
-      const auto& elementMaterial = materialsFromQuery(globalPointIdx);
-      isAcoustic |= elementMaterial.mu == 0.0;
-    }
-
-    for (std::size_t quadPointIdx = 0; quadPointIdx < quadratureWeights.size(); ++quadPointIdx) {
-      // Divide by volume of reference tetrahedron (1/6)
-      const double quadWeight = 6.0 * quadratureWeights[quadPointIdx];
-      const std::size_t globalPointIdx = quadratureWeights.size() * elementIdx + quadPointIdx;
-      const auto& elementMaterial = materialsFromQuery(globalPointIdx);
-      if (!isAcoustic) {
-        muMeanInv += 1.0 / elementMaterial.mu * quadWeight;
-      }
-      rhoMean += elementMaterial.rho * quadWeight;
-      vERatioMean +=
-          elementMaterial.lambda /
-          (2.0 * elementMaterial.mu * (3.0 * elementMaterial.lambda + 2.0 * elementMaterial.mu)) *
-          quadWeight;
-      kMeanInv += 1.0 / (elementMaterial.lambda + (2.0 / 3.0) * elementMaterial.mu) * quadWeight;
-    }
-
-    ElasticMaterial result{};
-    result.rho = rhoMean;
-
-    // Harmonic average is used for mu/K, so take the reciprocal
-    if (isAcoustic) {
-      result.lambda = 1.0 / kMeanInv;
-      result.mu = 0.0;
-    } else {
-      const auto muMean = 1.0 / muMeanInv;
-      // Derive lambda from averaged mu and (Poisson ratio / elastic modulus)
-      result.lambda =
-          (4.0 * std::pow(muMean, 2) * vERatioMean) / (1.0 - 6.0 * muMean * vERatioMean);
-      result.mu = muMean;
-    }
-
-    return result;
-  }
-};
-
-template <std::size_t Mechanisms>
-struct MaterialAverager<ViscoElasticMaterial<Mechanisms>> {
-  [[maybe_unused]] static constexpr bool Implemented = true;
-  static ViscoElasticMaterial<Mechanisms> computeAveragedMaterial(
-      std::size_t elementIdx,
-      const std::vector<double>& quadratureWeights,
-      const std::function<const ViscoElasticMaterial<Mechanisms>&(std::size_t)>&
-          materialsFromQuery) {
-    double qpMean = 0.0;
-    double qsMean = 0.0;
-
-    for (std::size_t quadPointIdx = 0; quadPointIdx < quadratureWeights.size(); ++quadPointIdx) {
-      const double quadWeight = 6.0 * quadratureWeights[quadPointIdx];
-      const std::size_t globalPointIdx = quadratureWeights.size() * elementIdx + quadPointIdx;
-      const auto& elementMaterial = materialsFromQuery(globalPointIdx);
-      qpMean += elementMaterial.qp * quadWeight;
-      qsMean += elementMaterial.qs * quadWeight;
-    }
-
-    const auto base = MaterialAverager<ElasticMaterial>::computeAveragedMaterial(
-        elementIdx,
-        quadratureWeights,
-        [materialsFromQuery](std::size_t index) -> const ElasticMaterial& {
-          return materialsFromQuery(index);
-        });
-
-    auto result = ViscoElasticMaterial<Mechanisms>(base);
-    result.qp = qpMean;
-    result.qs = qsMean;
-
-    return result;
-  }
-};
-
-template <std::size_t Mechanisms>
-struct MaterialAverager<ViscoAcousticMaterial<Mechanisms>> {
-  [[maybe_unused]] static constexpr bool Implemented = true;
-  static ViscoAcousticMaterial<Mechanisms> computeAveragedMaterial(
-      std::size_t elementIdx,
-      const std::vector<double>& quadratureWeights,
-      const std::function<const ViscoAcousticMaterial<Mechanisms>&(std::size_t)>&
-          materialsFromQuery) {
-    double qpMean = 0.0;
-
-    for (std::size_t quadPointIdx = 0; quadPointIdx < quadratureWeights.size(); ++quadPointIdx) {
-      const double quadWeight = 6.0 * quadratureWeights[quadPointIdx];
-      const std::size_t globalPointIdx = quadratureWeights.size() * elementIdx + quadPointIdx;
-      const auto& elementMaterial = materialsFromQuery(globalPointIdx);
-      qpMean += elementMaterial.qp * quadWeight;
-    }
-
-    const auto base = MaterialAverager<AcousticMaterial>::computeAveragedMaterial(
-        elementIdx,
-        quadratureWeights,
-        [materialsFromQuery](std::size_t index) -> const AcousticMaterial& {
-          return materialsFromQuery(index);
-        });
-
-    auto result = ViscoAcousticMaterial<Mechanisms>(base);
-    result.qp = qpMean;
-
-    return result;
-  }
-};
 } // namespace
 
 template <typename T>
@@ -396,10 +226,16 @@ void MaterialParameterDB<T>::evaluate(data::DataReader& model, const QueryGenera
 
 #pragma omp parallel for schedule(static)
       for (std::size_t elementIdx = 0; elementIdx < numElems; ++elementIdx) {
-        materials_->at(elementIdx) = MaterialAverager<T>::computeAveragedMaterial(
-            elementIdx, quadratureWeights, [&materialsFromQuery](std::size_t index) -> const T& {
-              return materialsFromQuery[index];
-            });
+        const auto first = elementIdx * quadratureWeights.size();
+        if constexpr (AveragedMaterial<T>) {
+          materials_->at(elementIdx) = T::averaged(
+              quadratureWeights, [&materialsFromQuery, first](std::size_t point) -> const T& {
+                return materialsFromQuery[first + point];
+              });
+        } else {
+          // (see getBestQueryGenerator)
+          materials_->at(elementIdx) = materialsFromQuery[first];
+        }
       }
     } else {
       // allocate output array
@@ -431,7 +267,7 @@ std::shared_ptr<QueryGenerator> getBestQueryGenerator(bool useCellHomogenizedMat
   if (!useCellHomogenizedMaterial) {
     queryGen = std::make_shared<ElementBarycenterGenerator>(cellToVertex);
   } else {
-    if (!MaterialAverager<MaterialT>::Implemented) {
+    if (!AveragedMaterial<MaterialT>) {
       logWarning() << "Material Averaging is not implemented for " << MaterialT::Text
                    << " materials. Falling back to "
                       "material properties sampled from the element barycenters instead.";
