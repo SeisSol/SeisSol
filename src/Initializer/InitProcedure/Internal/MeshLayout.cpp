@@ -38,7 +38,7 @@ std::uint64_t mortonKey(const std::array<double, 3>& point,
         extent > 0 ? (point[axis] - lo[axis]) / extent * static_cast<double>(Top) : 0.0;
     const auto quantized =
         static_cast<std::uint64_t>(std::clamp(scaled, 0.0, static_cast<double>(Top)));
-    for (unsigned bit = 0; bit < MortonBits; ++bit) {
+    for (std::size_t bit = 0; bit < MortonBits; ++bit) {
       key |= ((quantized >> bit) & 1U) << (3 * bit + axis);
     }
   }

@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <ios>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -48,7 +49,6 @@
 #include "Initializer/InitProcedure/Internal/Scratchpads.h"
 
 #include <Device/device.h>
-#include <memory>
 #endif
 
 namespace seissol::proxy {
