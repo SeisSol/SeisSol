@@ -39,9 +39,6 @@ class LocalIntegrationRecorder : public AbstractRecorder {
 
   private:
   void recordTimeAndVolumeIntegrals();
-  void recordFreeSurfaceGravityBc();
-  void recordDirichletBc();
-  void recordAnalyticalBc(LTS::Layer& layer);
   void recordLocalFluxIntegral();
   void recordDisplacements();
 

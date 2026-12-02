@@ -14,19 +14,24 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
+#include "SolverRecording.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <memory>
+#include <utils/logger.h>
 #include <vector>
 #include <yateto.h>
 
@@ -37,8 +42,6 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
-#include "Core/Memory/Batch/ConditionalKey.h"
-#include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Trace.h"
 #include "WavePropagation/Solver/CellData.h"
@@ -321,6 +324,12 @@ class LocalBoundary {
    * The FLOPs of the boundary condition of a face of the type `faceType` of the side `face`: those
    * of its kernels, not of the evaluation of its state (assumed to be negligible).
    */
+  /// Records the batches of the boundary conditions that the local integral computes for the
+  /// cells of the copy or interior layer `layer`, into its table, on a device (see applyBatched()
+  /// and analyticalEntry()): `derivatives` holds the derivatives of each cell of the layer (as the
+  /// recorder of the local integral lays them out), `g` the gravitational acceleration.
+  static void recordBatches(LTS::Layer& layer, const std::vector<real*>& derivatives, double g);
+
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:
@@ -337,6 +346,15 @@ class LocalBoundary {
   }
 
   private:
+  static void checkKey(const recording::ConditionalTable& table,
+                       const recording::ConditionalKey& key);
+  static void recordFreeSurfaceGravity(LTS::Layer& layer,
+                                       recording::ConditionalTable& table,
+                                       const std::vector<real*>& cellDerivatives,
+                                       double g);
+  static void recordDirichlet(LTS::Layer& layer, recording::ConditionalTable& table);
+  static void recordAnalytical(LTS::Layer& layer, recording::ConditionalTable& table);
+
   /// Sets the target of `kernel`, the update of the unknowns or the extended one.
   template <typename KernelT, typename T>
   static void setUpdate(KernelT& kernel, T update) {
@@ -369,6 +387,218 @@ class LocalBoundary {
   kernel::gpu_localFluxNodal<Cfg> deviceNodalFlux_;
 #endif
 };
+
+template <typename Cfg>
+void LocalBoundary<Cfg>::checkKey(const recording::ConditionalTable& table,
+                                  const recording::ConditionalKey& key) {
+  if (table.contains(key)) {
+    logError() << "Table key conflict detected. Problems with hashing in batch recording subsystem";
+  }
+}
+
+template <typename Cfg>
+void LocalBoundary<Cfg>::recordBatches(LTS::Layer& layer,
+                                       const std::vector<real*>& derivatives,
+                                       double g) {
+  auto& table = layer.getConditionalTable();
+  recordFreeSurfaceGravity(layer, table, derivatives, g);
+  recordDirichlet(layer, table);
+  recordAnalytical(layer, table);
+}
+
+template <typename Cfg>
+void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
+                                                  recording::ConditionalTable& table,
+                                                  const std::vector<real*>& cellDerivatives,
+                                                  double g) {
+  using namespace seissol::recording;
+  using initializer::AllocationPlace;
+  const auto size = layer.size();
+  constexpr size_t NodalAvgDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
+
+  real* nodalAvgDisplacements =
+      static_cast<real*>(layer.var<LTS::NodalAvgDisplacements>(Cfg(), AllocationPlace::Device));
+
+  if (size > 0) {
+    std::array<std::vector<unsigned>, Cell::NumFaces> cellIndices{};
+    std::array<std::vector<real*>, Cell::NumFaces> nodalAvgDisplacementsPtrs{};
+    std::array<std::vector<real*>, Cell::NumFaces> displacementsPtrs{};
+
+    std::array<std::vector<real*>, 4> derivatives{};
+    std::array<std::vector<real*>, 4> dofsPtrs{};
+    std::array<std::vector<real*>, 4> neighPtrs{};
+    std::array<std::vector<real*>, 4> t{};
+    std::array<std::vector<real*>, 4> tInv{};
+    std::array<std::vector<real*>, 4> fsgdata{};
+    std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
+
+    std::array<std::size_t, Cell::NumFaces> counter{};
+
+    size_t nodalAvgDisplacementsCounter{0};
+
+    for (std::size_t cell = 0; cell < size; ++cell) {
+      auto data = layer.cellRef<Cfg>(cell, AllocationPlace::Device);
+      auto dataHost = layer.cellRef<Cfg>(cell, AllocationPlace::Host);
+
+      for (std::size_t face = 0; face < 4; ++face) {
+        if (dataHost.template get<LTS::CellInformation>().faceTypes[face] ==
+            FaceType::FreeSurfaceGravity) {
+          assert(dataHost.template get<LTS::FaceDisplacementsDevice>()[face] != nullptr);
+          cellIndices[face].push_back(cell);
+
+          derivatives[face].push_back(cellDerivatives[cell]);
+          dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+          solverBatches[face].add(layer, cell);
+          neighPtrs[face].push_back(
+              reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
+          displacementsPtrs[face].push_back(
+              dataHost.template get<LTS::FaceDisplacementsDevice>()[face]);
+          t[face].push_back(dataHost.template get<LTS::BoundaryMappingDevice>()[face].dataT);
+          tInv[face].push_back(dataHost.template get<LTS::BoundaryMappingDevice>()[face].dataTinv);
+
+          real* displ{&nodalAvgDisplacements[nodalAvgDisplacementsCounter]};
+          nodalAvgDisplacementsPtrs[face].push_back(displ);
+          nodalAvgDisplacementsCounter += NodalAvgDisplacementsSize;
+
+          fsgdata[face].push_back(
+              dataHost.template get<LTS::BoundaryMappingDevice>()[face].fsgData);
+
+          const auto rho = dataHost.template get<LTS::Material>().local->getDensity();
+          const auto lambda = dataHost.template get<LTS::Material>().local->getLambdaBar();
+
+          auto* fsgdataPtrHost = dataHost.template get<LTS::BoundaryMapping>()[face].fsgData;
+
+          fsgdataPtrHost[0] = 1.0 / std::sqrt(rho * lambda);
+          fsgdataPtrHost[1] = rho * g;
+          fsgdataPtrHost[2] = rho;
+
+          ++counter[face];
+        }
+      }
+    }
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (!cellIndices[face].empty()) {
+        const ConditionalKey key(
+            *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, face);
+        checkKey(table, key);
+        table[key].set(inner_keys::Indices::Id::Cells, cellIndices[face]);
+
+        table[key].set(inner_keys::Wp::Id::Derivatives, derivatives[face]);
+        table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        solverBatches[face].setTo(table[key]);
+        table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
+
+        table[key].set(inner_keys::Wp::Id::T, t[face]);
+        table[key].set(inner_keys::Wp::Id::Tinv, tInv[face]);
+
+        table[key].set(inner_keys::Wp::Id::FaceDisplacement, displacementsPtrs[face]);
+
+        table[key].set(inner_keys::Wp::Id::NodalAvgDisplacements, nodalAvgDisplacementsPtrs[face]);
+
+        table[key].set(inner_keys::Wp::Id::FSGData, fsgdata[face]);
+      }
+    }
+  }
+}
+
+template <typename Cfg>
+void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer, recording::ConditionalTable& table) {
+  using namespace seissol::recording;
+  using initializer::AllocationPlace;
+  const auto size = layer.size();
+  if (size > 0) {
+    std::array<std::vector<real*>, Cell::NumFaces> dofsPtrs{};
+    std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
+    std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
+
+    std::array<std::vector<real*>, Cell::NumFaces> dirichletOffsetPtrs{};
+
+    std::array<std::size_t, 4> counter{};
+
+    for (std::size_t cell = 0; cell < size; ++cell) {
+      auto data = layer.cellRef<Cfg>(cell, AllocationPlace::Device);
+      auto dataHost = layer.cellRef<Cfg>(cell, AllocationPlace::Host);
+
+      for (std::size_t face = 0; face < 4; ++face) {
+        if (dataHost.template get<LTS::CellInformation>().faceTypes[face] == FaceType::Dirichlet) {
+
+          dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+          solverBatches[face].add(layer, cell);
+          neighPtrs[face].push_back(
+              reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
+
+          dirichletOffsetPtrs[face].push_back(
+              dataHost.template get<LTS::BoundaryMappingDevice>()[face].dirichletOffset);
+
+          ++counter[face];
+        }
+      }
+    }
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (!dofsPtrs[face].empty()) {
+        const ConditionalKey key(
+            *KernelNames::BoundaryConditions, *ComputationKind::Dirichlet, face);
+        checkKey(table, key);
+        table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        solverBatches[face].setTo(table[key]);
+        table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
+        table[key].set(inner_keys::Wp::Id::DirichletOffset, dirichletOffsetPtrs[face]);
+      }
+    }
+  }
+}
+
+template <typename Cfg>
+void LocalBoundary<Cfg>::recordAnalytical(LTS::Layer& layer, recording::ConditionalTable& table) {
+  using namespace seissol::recording;
+  using initializer::AllocationPlace;
+  const auto size = layer.size();
+  if (size > 0) {
+    std::array<std::vector<real*>, Cell::NumFaces> dofsPtrs{};
+    std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
+    std::array<std::vector<unsigned>, Cell::NumFaces> cellIndices{};
+    std::array<std::vector<real*>, Cell::NumFaces> analytical{};
+    std::array<typename SolverBatchesOf<Cfg>::Analytical, Cell::NumFaces> solverBatches{};
+
+    real* analyticScratch =
+        reinterpret_cast<real*>(layer.var<LTS::AnalyticScratch>(Cfg(), AllocationPlace::Device));
+
+    for (std::size_t cell = 0; cell < size; ++cell) {
+      auto data = layer.cellRef<Cfg>(cell, AllocationPlace::Device);
+      auto dataHost = layer.cellRef<Cfg>(cell, AllocationPlace::Host);
+
+      for (std::size_t face = 0; face < 4; ++face) {
+        if (dataHost.template get<LTS::CellInformation>().faceTypes[face] == FaceType::Analytical) {
+          cellIndices[face].push_back(cell);
+          dofsPtrs[face].push_back(data.template get<LTS::Dofs>());
+          neighPtrs[face].push_back(
+              reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
+          solverBatches[face].add(layer, cell);
+          // the boundary evaluation writes the values of the n-th face of a batch to the n-th entry
+          analytical[face].push_back(analyticScratch +
+                                     analytical[face].size() * tensor::INodal<Cfg>::size());
+        }
+      }
+    }
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (!cellIndices[face].empty()) {
+        const ConditionalKey key(
+            *KernelNames::BoundaryConditions, *ComputationKind::Analytical, face);
+        checkKey(table, key);
+        table[key].set(inner_keys::Indices::Id::Cells, cellIndices[face]);
+
+        table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
+
+        table[key].set(inner_keys::Wp::Id::Analytical, analytical[face]);
+        solverBatches[face].setTo(table[key]);
+      }
+    }
+  }
+}
 
 } // namespace seissol::kernels
 

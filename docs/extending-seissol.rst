@@ -110,8 +110,7 @@ which the boundary tags of the mesh map onto, see :doc:`boundary-conditions`), a
   (``WavePropagation/Setup/BoundarySetup.h``): whether it enforces the Godunov flux, needs data at
   its faces, builds a state at the nodes of a face during a step, and holds or passes energy;
 - if the local integral computes it, its kernels in ``LocalBoundary``
-  (``WavePropagation/Solver/LocalBoundary.h``): on the host, its batches on a device, and its FLOPs;
-  a condition that only changes the Godunov state or the flux solver needs no kernels of its own;
-- which solvers support it (``implementsFaceType`` of their ``Solver.h``);
-- on a device, its batches in the recorder of the local integral
-  (``WavePropagation/Solver/LocalIntegrationRecorder.cpp``).
+  (``WavePropagation/Solver/LocalBoundary.h``): on the host, on a device (applying its batches), the
+  recording of its batches (``recordBatches``), and its FLOPs; a condition that only changes the
+  Godunov state or the flux solver needs no kernels of its own;
+- which solvers support it (``implementsFaceType`` of their ``Solver.h``).
