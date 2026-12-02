@@ -237,7 +237,7 @@ def emit_header(aderdg, output_dir):
         "",
         "#pragma once",
         "",
-        '#include "Model/Quantities.h"',
+        '#include "WavePropagation/Physics/Quantities.h"',
         "",
         "#include <array>",
         "#include <cstddef>",

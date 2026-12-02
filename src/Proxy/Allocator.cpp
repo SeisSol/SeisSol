@@ -9,31 +9,31 @@
 #include "Allocator.h"
 
 #include "Alignment.h"
-#include "Common/Constants.h"
 #include "Config.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Kernels/Common.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/GlobalData.h"
+#include "Core/Memory/MemoryAllocator.h"
+#include "Core/Memory/SimulationSettings.h"
+#include "Core/Memory/Tree/Colormap.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Parallel/OpenMP.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Common.h"
 #include "Kernels/Precision.h"
-#include "Kernels/Solver.h"
-#include "Kernels/Touch.h"
-#include "Memory/Descriptor/DynamicRupture.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Memory/GlobalData.h"
-#include "Memory/MemoryAllocator.h"
-#include "Memory/Tree/Colormap.h"
-#include "Memory/Tree/Layer.h"
-#include "Parallel/OpenMP.h"
-#include "Solver/Settings.h"
+#include "Proxy/Touch.h"
+#include "WavePropagation/Solver/Solver.h"
 
 #include <cstddef>
 #include <random>
 #include <stdlib.h>
 
 #ifdef ACL_DEVICE
-#include "Initializer/BatchRecorders/Recorders.h"
-#include "Initializer/InitProcedure/Internal/Scratchpads.h"
+#include "Core/Kernels/BatchRecorders/Recorders.h"
+#include "Simulation/InitProcedure/Internal/Scratchpads.h"
 
 #include <Device/device.h>
 #endif

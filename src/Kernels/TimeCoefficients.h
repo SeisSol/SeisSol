@@ -7,7 +7,7 @@
 #ifndef SEISSOL_SRC_KERNELS_TIMECOEFFICIENTS_H_
 #define SEISSOL_SRC_KERNELS_TIMECOEFFICIENTS_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
 #include "Kernels/Precision.h"
 
 #include <array>

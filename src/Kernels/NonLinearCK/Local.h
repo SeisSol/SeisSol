@@ -8,11 +8,11 @@
 #ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_LOCAL_H_
 #define SEISSOL_SRC_KERNELS_NONLINEARCK_LOCAL_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Local.h"
-#include "Monitoring/Metric.h"
+#include "WavePropagation/Solver/Local.h"
 
 #include <array>
 

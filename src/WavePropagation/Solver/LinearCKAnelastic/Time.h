@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2013 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+// SPDX-FileContributor: Alexander Breuer
+// SPDX-FileContributor: Carsten Uphoff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_TIME_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_TIME_H_
+
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Typedefs.h"
+#include "GeneratedCode/kernel.h"
+#include "Kernels/TimeCoefficients.h"
+#include "WavePropagation/Solver/Spacetime.h"
+#include "WavePropagation/Solver/Time.h"
+
+namespace seissol::kernels::solver::linearckanelastic {
+class Spacetime : public SpacetimeKernel {
+  public:
+  void setGlobalData(const CompoundGlobalData& global) override;
+  void computeAder(const TimeStepCoefficients& coeffs,
+                   double timeStepWidth,
+                   LTS::Ref& data,
+                   LocalTmp& tmp,
+                   real* timeIntegrated,
+                   real* timeDerivativesOrSTP = nullptr,
+                   bool updateDisplacement = false) override;
+  void computeBatchedAder(const TimeStepCoefficients& coeffs,
+                          double timeStepWidth,
+                          LTS::Layer& layer,
+                          LocalTmp& tmp,
+                          recording::ConditionalPointersToRealsTable& dataTable,
+                          bool updateDisplacement,
+                          seissol::parallel::runtime::StreamRuntime& runtime) override;
+
+  [[nodiscard]] PerformanceEstimate metrics() const override;
+
+  protected:
+  kernel::derivative krnlPrototype_;
+  kernel::fsgKernel fsgKernelPrototype_;
+
+#ifdef ACL_DEVICE
+  kernel::gpu_derivative deviceKrnlPrototype_;
+#endif
+};
+
+class Time : public TimeKernel {
+  public:
+  void setGlobalData(const CompoundGlobalData& global) override;
+  void evaluate(const TimeCoefficients& coeffs,
+                const real* timeDerivatives,
+                real timeEvaluated[tensor::I::size()]) override;
+  void evaluateBatched(const TimeCoefficients& coeffs,
+                       const real** timeDerivatives,
+                       real** timeIntegratedDofs,
+                       std::size_t numElements,
+                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+  void stateToTransport(const real* dofs,
+                        const typename seissol::model::MaterialT::Solver::LocalData& local,
+                        real* transported) override;
+  [[nodiscard]] PerformanceEstimate metrics() const override;
+};
+} // namespace seissol::kernels::solver::linearckanelastic
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_TIME_H_

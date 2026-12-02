@@ -8,12 +8,12 @@
 #ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_SOLVER_H_
 #define SEISSOL_SRC_KERNELS_NONLINEARCK_SOLVER_H_
 
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Kernels/Common.h"
+#include "Core/Numerical/TimeBasis.h"
 #include "GeneratedCode/quantities.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Kernels/Common.h"
 #include "Kernels/TimeCoefficients.h"
-#include "Numerical/TimeBasis.h"
 
 #include <cstddef>
 #include <variant>

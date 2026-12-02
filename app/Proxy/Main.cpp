@@ -6,9 +6,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "Common/ConfigHelper.h"
-#include "Common/Executor.h"
-#include "Kernels/Common.h"
+#include "Core/Common/ConfigHelper.h"
+#include "Core/Common/Executor.h"
+#include "Core/Kernels/Common.h"
 #include "Proxy/Common.h"
 #include "Proxy/LikwidWrapper.h"
 #include "Proxy/Runner.h"

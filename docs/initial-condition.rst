@@ -152,5 +152,5 @@ and implement the method
 Here :code:`dofsQP(i,j)` is the value of the :math:`j^\text{th}` quantity at the :code:`points[i]`.
 
 Furthermore, you will also need to add the new initial condition to the paraemter file parser
-in ``src/Initializer/Parameters/InitializationParameters.cpp`` and the initial condition initialization
-under ``src/Initializer/InitProcedure/InitSideConditions.cpp`` as well.
+in ``src/Features/InitialConditions/Setup/ReadParameters.cpp`` and the initial condition initialization
+under ``src/Simulation/InitProcedure/InitSideConditions.cpp`` as well.

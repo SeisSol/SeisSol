@@ -8,11 +8,11 @@
 #ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_NEIGHBOR_H_
 #define SEISSOL_SRC_KERNELS_NONLINEARCK_NEIGHBOR_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Neighbor.h"
-#include "Monitoring/Metric.h"
+#include "WavePropagation/Solver/Neighbor.h"
 
 #include <array>
 #include <cstdint>

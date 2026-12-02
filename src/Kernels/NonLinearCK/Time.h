@@ -8,13 +8,13 @@
 #ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_TIME_H_
 #define SEISSOL_SRC_KERNELS_NONLINEARCK_TIME_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Spacetime.h"
-#include "Kernels/Time.h"
 #include "Kernels/TimeCoefficients.h"
-#include "Monitoring/Metric.h"
+#include "WavePropagation/Solver/Spacetime.h"
+#include "WavePropagation/Solver/Time.h"
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>

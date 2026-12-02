@@ -8,9 +8,9 @@
 #ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_DATA_H_
 #define SEISSOL_SRC_KERNELS_NONLINEARCK_DATA_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
+#include "Core/Kernels/Common.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Common.h"
 #include "Kernels/Precision.h"
 
 #include <array>

@@ -16,12 +16,12 @@
 
 // IWYU pragma: end_exports
 
+#include "Core/Common/BasicTypedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/quantities.h"
-#include "Initializer/BasicTypedefs.h"
 #include "Kernels/NonLinearCK/Solver.h"
-#include "Model/Common.h"
+#include "WavePropagation/Physics/Common.h"
 
 #include <cstddef>
 #include <string>

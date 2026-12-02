@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: 2013 SeisSol Group
+// SPDX-FileCopyrightText: 2015 Intel Corporation
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+// SPDX-FileContributor: Alexander Breuer
+// SPDX-FileContributor: Alexander Heinecke (Intel Corp.)
+
+#ifndef SEISSOL_SRC_SIMULATION_MEMORYMANAGER_H_
+#define SEISSOL_SRC_SIMULATION_MEMORYMANAGER_H_
+
+#include "Core/Common/InputAux.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/MemoryAllocator.h"
+#include "Core/Memory/Tree/Backmap.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "Features/DynamicRupture/Setup/Factory.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
+#include "Simulation/ParameterDB.h"
+#include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
+#include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+
+#include <memory>
+#include <mpi.h>
+#include <utility>
+#include <utils/logger.h>
+#include <vector>
+#include <yaml-cpp/yaml.h>
+
+namespace seissol {
+class SeisSol;
+namespace initializer {
+
+/**
+ * Memory manager of SeisSol.
+ **/
+class MemoryManager {
+  private: // explicit private for unit tests
+  seissol::SeisSol& seissolInstance_;
+
+  //! memory allocator
+  seissol::memory::ManagedAllocator memoryAllocator_;
+
+  /*
+   * Cross-cluster
+   */
+  //! global data
+  GlobalData globalDataOnHost_;
+  GlobalData globalDataOnDevice_;
+
+  //! Memory organization storage
+  LTS::Storage ltsStorage_;
+  LTS::Backmap backmap_;
+
+  std::vector<std::unique_ptr<physics::InitialField>> iniConds_;
+
+  DynamicRupture::Backmap drBackmap_;
+
+  DynamicRupture::Storage drStorage_;
+  std::unique_ptr<DynamicRupture> dynRup_ = nullptr;
+  std::unique_ptr<dr::initializer::BaseDRInitializer> drInitializer_ = nullptr;
+  std::unique_ptr<dr::friction_law::FrictionSolver> frictionLaw_ = nullptr;
+  std::unique_ptr<dr::friction_law::FrictionSolver> frictionLawDevice_ = nullptr;
+  std::unique_ptr<dr::output::OutputManager> faultOutputManager_ = nullptr;
+
+  Boundary::Storage boundaryStorage_;
+
+  SurfaceLTS::Storage surfaceStorage_;
+
+  std::optional<ClusterLayout> layout_;
+
+  public:
+  /**
+   * Default constructor
+   **/
+  explicit MemoryManager(seissol::SeisSol& instance);
+
+  /**
+   * Initialization function, which allocates memory for the global matrices and initializes them.
+   **/
+  void initialize();
+
+  /**
+   * Gets the global data on both host and device.
+   **/
+  CompoundGlobalData globalData() {
+    CompoundGlobalData global{};
+    global.onHost = &globalDataOnHost_;
+    global.onDevice = nullptr;
+    if constexpr (seissol::isDeviceOn()) {
+      global.onDevice = &globalDataOnDevice_;
+    }
+    return global;
+  }
+
+  void setClusterLayout(const ClusterLayout& extLayout) { layout_.emplace(extLayout); }
+
+  ClusterLayout& clusterLayout() { return layout_.value(); }
+
+  LTS::Storage& ltsStorage() { return ltsStorage_; }
+
+  LTS::Backmap& backmap() { return backmap_; }
+
+  DynamicRupture::Storage& drStorage() { return drStorage_; }
+
+  DynamicRupture::Backmap& drBackmap() { return drBackmap_; }
+
+  DynamicRupture& drDescriptor() { return *dynRup_; }
+
+  SurfaceLTS::Storage& surfaceStorage() { return surfaceStorage_; }
+
+  Boundary::Storage& boundaryStorage() { return boundaryStorage_; }
+
+  void setInitialConditions(std::vector<std::unique_ptr<physics::InitialField>>&& iniConds) {
+    iniConds_ = std::move(iniConds);
+  }
+
+  const std::vector<std::unique_ptr<physics::InitialField>>& initialConditions() {
+    return iniConds_;
+  }
+
+  dr::friction_law::FrictionSolver* frictionLaw() { return frictionLaw_.get(); }
+  dr::friction_law::FrictionSolver* frictionLawDevice() { return frictionLawDevice_.get(); }
+  seissol::dr::output::OutputManager* faultOutputManager() { return faultOutputManager_.get(); }
+
+  void initializeFrictionLaw();
+  void initFrictionData();
+  void synchronizeTo(seissol::initializer::AllocationPlace place);
+};
+} // namespace initializer
+} // namespace seissol
+
+#endif // SEISSOL_SRC_SIMULATION_MEMORYMANAGER_H_
