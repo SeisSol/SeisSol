@@ -10,7 +10,7 @@
 #include "Core/Memory/SimulationSettings.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
-#include "Features/Plasticity/Solver/PlasticityFeature.h"
+#include "Features/Plasticity/Setup/PlasticityFeature.h"
 #include "Features/SourceTerm/Setup/SourceTermFeature.h"
 #include "Features/TimeMirror/Solver/TimeMirrorFeature.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -59,11 +59,13 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
 
   // the plasticity before the time integral of the DOFs for the outputs, which integrates the DOFs
   // after the plasticity
-  features.push_back(std::make_unique<kernels::PlasticityFeature>(seissolInstance,
-                                                                  parameters.plasticity,
-                                                                  memoryManager.globalDataStore(),
-                                                                  memoryManager.ltsStorage(),
-                                                                  seissolInstance.meshReader()));
+  features.push_back(
+      std::make_unique<kernels::PlasticityFeature>(seissolInstance,
+                                                   parameters.plasticity,
+                                                   parameters.model.plasticityFileNames,
+                                                   memoryManager.globalDataStore(),
+                                                   memoryManager.ltsStorage(),
+                                                   seissolInstance.meshReader()));
   features.push_back(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
   features.push_back(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
                                                                  parameters.drParameters,

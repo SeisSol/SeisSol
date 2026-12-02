@@ -8,3 +8,4 @@
 #include <doctest.h>
 
 #include "DataTable.t.h"
+#include "ParameterReader.t.h"

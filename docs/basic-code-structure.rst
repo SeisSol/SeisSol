@@ -29,7 +29,7 @@ Folder                      Description
 =========================== =============
 Core                        What runs a simulation, whatever its physics: the storage of the cells and faces, the local time stepping, the parallelization and the IO. The core and the wave propagation run a simulation on their own (see ``tests/Engine``).
 Core/Common                 Routines and types that the whole code uses, e.g. the configurations built into the executable.
-Core/Data                   The interface of the readers of data (e.g. of easi) to the setup.
+Core/Data                   The interface of the readers of data (e.g. of easi) to the setup, and the reader of the parameter file, with which the composition and the features read their sections.
 Core/Geometry               Meshes (the reader of PUML meshes, a box mesh in memory), the geometry of cells and faces, the mapping of points to cells.
 Core/IO                     Asynchronous output, the writers and readers of files (HDF5, binary), checkpoints, and the bridge to easi and ASAGI.
 Core/Kernels                Infrastructure of the kernels: the global data, the batch recorders of the device.
@@ -42,7 +42,7 @@ Core/Run                    The context of a run: the services that all of its p
 Core/TimeStepping           The clustering of the cells by their time steps, the layout of the cells in the layers, the clusters (actors), the halo exchange, and the time manager.
 WavePropagation             The discontinuous Galerkin scheme that propagates the waves: always part of a simulation, as one of its equations and schemes per configuration. ``Physics`` holds the equations (one folder each), ``Solver`` the schemes (LinearCK, LinearCKAnelastic, STP) and the clusters of the cells, ``Setup`` the setup of the cells (materials, matrices, boundary conditions, buckets), ``Output`` its outputs (receivers, free surface, checkpoints).
 Features                    What a simulation may have besides: ``DynamicRupture``, ``InitialConditions``, ``Plasticity``, ``SourceTerm`` (point and kinematic sources), ``TimeMirror``. Each splits into ``Physics``, ``Solver``, ``Setup`` and ``Output`` like the wave propagation.
-Simulation                  The composition of a run: the parameter file (``Parameters``), the initialization (``InitProcedure``), the simulator, and the proxy and Mini SeisSol (``Bench``).
+Simulation                  The composition of a run: the parameter file (``Parameters``: the parameters of the run, which it reads there, and those of the features with their readers, ``Setup/ReadParameters``), the initialization (``InitProcedure``), the simulator, and the proxy and Mini SeisSol (``Bench``).
 =========================== =============
 
 codegen/

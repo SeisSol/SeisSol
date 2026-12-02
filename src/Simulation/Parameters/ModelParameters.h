@@ -10,9 +10,7 @@
 
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/RunConfigs.h"
-#include "Features/Plasticity/PlasticityParameters.h"
-#include "Features/TimeMirror/ITMParameters.h"
-#include "ParameterReader.h"
+#include "Core/Data/ParameterReader.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <cstddef>
@@ -49,8 +47,6 @@ RunConfigs readRunConfigs(ParameterReader* baseReader);
 ModelParameters readModelParameters(ParameterReader* baseReader, const RunConfigs& runConfigs);
 WavePropagationParameters readWavePropagationParameters(ParameterReader* baseReader,
                                                         const RunConfigs& runConfigs);
-PlasticityParameters readPlasticityParameters(ParameterReader* baseReader);
-ITMParameters readITMParameters(ParameterReader* baseReader);
 } // namespace seissol::initializer::parameters
 
 #endif // SEISSOL_SRC_SIMULATION_PARAMETERS_MODELPARAMETERS_H_

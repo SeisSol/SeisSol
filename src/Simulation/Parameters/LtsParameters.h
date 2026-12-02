@@ -9,8 +9,8 @@
 #define SEISSOL_SRC_SIMULATION_PARAMETERS_LTSPARAMETERS_H_
 
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/TimeStepping/LtsParameters.h"
-#include "ParameterReader.h"
 
 #include <string>
 #include <vector>

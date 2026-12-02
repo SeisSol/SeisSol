@@ -8,8 +8,8 @@
 #ifndef SEISSOL_SRC_SIMULATION_PARAMETERS_MESHPARAMETERS_H_
 #define SEISSOL_SRC_SIMULATION_PARAMETERS_MESHPARAMETERS_H_
 
+#include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/MeshParameters.h"
-#include "ParameterReader.h"
 
 namespace seissol::initializer::parameters {
 

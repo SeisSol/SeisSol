@@ -7,6 +7,8 @@
 
 add_subdirectory(Common)
 
+add_subdirectory(Data)
+
 add_subdirectory(Geometry)
 
 add_subdirectory(IO)
@@ -24,7 +26,8 @@ add_subdirectory(Parallel)
 add_subdirectory(TimeStepping)
 
 # The layers of the core (see scripts/ci/layering.py): a target uses only the ones below it; the headers
-# of Core/Data, Core/Kernels and Core/Run come with the targets that include them.
+# of Core/Kernels and Core/Run come with the targets that include them.
+target_link_libraries(seissol-data PUBLIC seissol-common)
 target_link_libraries(seissol-parallel PUBLIC seissol-common)
 target_link_libraries(seissol-geometry PUBLIC seissol-common seissol-parallel)
 target_link_libraries(seissol-numerical PUBLIC seissol-common seissol-geometry seissol-parallel)
@@ -44,6 +47,7 @@ target_link_libraries(seissol-timestepping PUBLIC
 set_property(GLOBAL PROPERTY SEISSOL_CORE_TARGETS
     seissol-common
     seissol-config
+    seissol-data
     seissol-geometry
     seissol-io
     seissol-memory

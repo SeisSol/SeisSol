@@ -8,7 +8,7 @@
 #ifndef SEISSOL_SRC_SIMULATION_PARAMETERS_CUBEGENERATORPARAMETERS_H_
 #define SEISSOL_SRC_SIMULATION_PARAMETERS_CUBEGENERATORPARAMETERS_H_
 
-#include "ParameterReader.h"
+#include "Core/Data/ParameterReader.h"
 
 namespace seissol::initializer::parameters {
 

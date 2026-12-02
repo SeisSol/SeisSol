@@ -5,14 +5,13 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "DRParameters.h"
+#include "ReadParameters.h"
 
-#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
-#include "Simulation/Parameters/ModelParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
 
 #include <Eigen/Core>
 #include <array>
@@ -26,7 +25,7 @@
 
 namespace seissol::initializer::parameters {
 
-DRParameters readDRParameters(ParameterReader* baseReader, ConfigId config) {
+DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& runConfigs) {
   using seissol::dr::misc::FrictionLawType;
   constexpr auto MaxNucleations = seissol::dr::MaxNucleations;
 
@@ -130,7 +129,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, ConfigId config) {
 
   const auto faultFileName = reader->readPath("modelfilename");
 
-  std::vector<std::optional<std::string>> faultFileNames(readSimulationCount(baseReader, config));
+  std::vector<std::optional<std::string>> faultFileNames(runConfigs.simulationCount);
 
   bool isDynamicRuptureEnabled = false;
 

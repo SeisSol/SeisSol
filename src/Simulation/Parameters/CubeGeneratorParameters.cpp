@@ -7,7 +7,7 @@
 
 #include "CubeGeneratorParameters.h"
 
-#include "Simulation/Parameters/ParameterReader.h"
+#include "Core/Data/ParameterReader.h"
 
 namespace seissol::initializer::parameters {
 

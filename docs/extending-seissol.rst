@@ -85,15 +85,18 @@ A feature (e.g. the plasticity) has a folder of its own, ``src/Features/<Feature
 its ``CMakeLists.txt`` that links ``seissol-wavepropagation`` and the external libraries it uses,
 added to ``src/Features/CMakeLists.txt`` and linked by ``seissol-simulation``. Its hooks into a run
 are a ``solver::Feature`` (``Core/TimeStepping/Feature.h``, see :doc:`architecture`): its variables in the
-storage of the cells, the faces of a storage of its own, its clusters of faces, its stages on the
-clusters of the cells, what it takes from the model, its side conditions, its scratchpads, batches
-and copies on a device, and its checkpoint; it keeps its own state (e.g. the dynamic rupture its
-faces, its friction law and its outputs). The composition makes it in
+storage of the cells, what it notes on the cells once they are laid out, the faces of a storage of
+its own, its clusters of faces, its stages on the clusters of the cells, what it takes from the model
+(e.g. the parameters of its cells from its easi files), its side conditions, its scratchpads,
+batches and copies on a device, and its checkpoint; it keeps its own state (e.g. the dynamic rupture
+its faces, its friction law and its outputs). The composition makes it in
 ``Simulation/InitProcedure/Features.cpp``, at the place in the order of the features its work needs.
 
 Its parameters are a struct in the feature (e.g. ``Features/Plasticity/PlasticityParameters.h``),
-which the composition reads from the parameter file (``Simulation/Parameters``) into
-``SeisSolParameters``, and the preflight check may check its files (``Simulation/Preflight.cpp``).
+which the feature reads from its sections of the parameter file itself
+(``Features/<Feature>/Setup/ReadParameters``, with the ``ParameterReader`` of ``Core/Data``); the
+composition calls the reader and keeps the struct in ``SeisSolParameters``
+(``Simulation/Parameters``). The preflight check may check its files (``Simulation/Preflight.cpp``).
 Its outputs are hooks of the feature as well (``initOutputs``, ``startOutputs``), and its energies
 for the energy output come from it as a ``writer::EnergyContribution``
 (``WavePropagation/Output/Energies.h``). What a feature adds to the outputs of the wave field (e.g.

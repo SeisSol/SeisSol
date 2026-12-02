@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_SIMULATION_PARAMETERS_SEISSOLPARAMETERS_H_
 
 #include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/TimeStepping/LtsParameters.h"
 #include "CubeGeneratorParameters.h"
@@ -19,7 +20,6 @@
 #include "Features/TimeMirror/ITMParameters.h"
 #include "ModelParameters.h"
 #include "OutputParameters.h"
-#include "ParameterReader.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 namespace seissol::initializer::parameters {

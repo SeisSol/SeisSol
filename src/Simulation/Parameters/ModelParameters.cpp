@@ -10,9 +10,7 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
-#include "Features/Plasticity/PlasticityParameters.h"
-#include "Features/TimeMirror/ITMParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
+#include "Core/Data/ParameterReader.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
@@ -21,49 +19,12 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <utils/logger.h>
 #include <utils/stringutils.h>
 #include <vector>
 
 namespace seissol::initializer::parameters {
-
-ITMParameters readITMParameters(ParameterReader* baseReader) {
-  const ITMParameters defaults{};
-  auto* reader = baseReader->readSubNode("equations");
-  const auto itmEnabled = reader->readWithDefault("itmenable", defaults.itmEnabled);
-  const auto itmStartingTime = reader->readWithDefault("itmstartingtime", defaults.itmStartingTime);
-  const auto itmDuration = reader->readWithDefault("itmtime", defaults.itmDuration);
-  const auto itmVelocityScalingFactor =
-      reader->readWithDefault("itmvelocityscalingfactor", defaults.itmVelocityScalingFactor);
-  const auto reflectionType =
-      reader->readWithDefaultEnum<ReflectionType>("itmreflectiontype",
-                                                  defaults.itmReflectionType,
-                                                  {ReflectionType::BothWaves,
-                                                   ReflectionType::BothWavesVelocity,
-                                                   ReflectionType::Pwave,
-                                                   ReflectionType::Swave});
-  if (itmEnabled) {
-    if (itmDuration <= 0.0) {
-      logError() << "ITM Time is not positive. It should be positive!";
-    }
-    if (itmVelocityScalingFactor < 0.0) {
-      logError() << "ITM Velocity Scaling Factor is less than zero. It should be positive!";
-    }
-    if (itmStartingTime < 0.0) {
-      logError() << "ITM Starting Time can not be less than zero";
-    }
-  } else {
-    reader->markUnused(
-        {"itmstartingtime", "itmtime", "itmvelocityscalingfactor", "itmreflectiontype"});
-  }
-  return ITMParameters{.itmEnabled = itmEnabled,
-                       .itmStartingTime = itmStartingTime,
-                       .itmDuration = itmDuration,
-                       .itmVelocityScalingFactor = itmVelocityScalingFactor,
-                       .itmReflectionType = reflectionType};
-}
 
 namespace {
 
@@ -260,32 +221,6 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                                    .freqRatio = freqRatio,
                                    .useCellHomogenizedMaterial = useCellHomogenizedMaterial,
                                    .gravitationalAcceleration = gravitationalAcceleration};
-}
-
-PlasticityParameters readPlasticityParameters(ParameterReader* baseReader) {
-  const PlasticityParameters defaults{};
-  auto* reader = baseReader->readSubNode("equations");
-
-  const bool plasticity = reader->readWithDefault("plasticity", defaults.enabled);
-
-  const bool plasticityPointwise =
-      reader->readWithDefault("plasticitypointwise", defaults.pointwise);
-
-  const auto plasticityDisabledGroups = reader->readWithDefaultConverted(
-      "plasticitydisabledgroups", defaults.disabledGroups, [](const std::string& text) {
-        std::unordered_set<int> groups;
-        for (const auto& group : utils::StringUtils::split(text, ',')) {
-          groups.emplace(std::stoi(group));
-        }
-        return groups;
-      });
-
-  const double tv = reader->readWithDefault("tv", defaults.tv);
-
-  return PlasticityParameters{.enabled = plasticity,
-                              .pointwise = plasticityPointwise,
-                              .disabledGroups = plasticityDisabledGroups,
-                              .tv = tv};
 }
 
 } // namespace seissol::initializer::parameters

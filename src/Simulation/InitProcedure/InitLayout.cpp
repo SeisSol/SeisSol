@@ -7,15 +7,12 @@
 #include "InitLayout.h"
 
 #include "Alignment.h"
-#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Json.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/SimulationSettings.h"
-#include "Core/Memory/Tree/Colormap.h"
 #include "Core/Memory/Tree/LTSTree.h"
-#include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Feature.h"
@@ -25,7 +22,6 @@
 #include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/Buckets.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
@@ -139,23 +135,9 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   // the cells in their layers, with their neighbors and what they keep for them
   const auto meshLayoutCopy = setupCells(meshReader, colors, copyCount, ltsStorage, backmap);
 
-  if (seissolParams.plasticity.enabled) {
-    // remove disabled plasticity groups from the list, and the cells of a material without the
-    // stresses of a solid, where nothing yields
-    const auto& pdis = seissolParams.plasticity.disabledGroups;
-    for (auto& layer : ltsStorage.leaves(Ghost)) {
-      const std::size_t size = layer.size();
-      auto* cellInfo = layer.var<LTS::CellInformation>();
-      const auto* cellInfo2 = layer.var<LTS::SecondaryInformation>();
-      const bool supported = dispatchConfig(layer.getIdentifier().config, [](auto config) {
-        return model::MaterialOf<decltype(config)>::SupportsPlasticity;
-      });
-
-#pragma omp parallel for schedule(static)
-      for (std::size_t i = 0; i < size; ++i) {
-        cellInfo[i].plasticityEnabled = supported && !pdis.contains(cellInfo2[i].group);
-      }
-    }
+  // what the features note on the cells, e.g. which of them may yield
+  for (auto& feature : features) {
+    feature->layoutCells(ltsStorage);
   }
 
   // the faces of the features in storages of their own, e.g. those of the faults

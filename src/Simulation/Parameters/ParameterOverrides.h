@@ -8,7 +8,7 @@
 #ifndef SEISSOL_SRC_SIMULATION_PARAMETERS_PARAMETEROVERRIDES_H_
 #define SEISSOL_SRC_SIMULATION_PARAMETERS_PARAMETEROVERRIDES_H_
 
-#include "Simulation/Parameters/ParameterReader.h"
+#include "Core/Data/ParameterReader.h"
 
 #include <optional>
 #include <string>

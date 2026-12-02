@@ -8,6 +8,8 @@
 #include "PlasticityRecorder.h"
 
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -77,3 +79,32 @@ void PlasticityRecorder<Cfg>::record(LTS::Layer& layer) {
 #define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::PlasticityRecorder<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
+
+namespace seissol::kernels {
+
+void sizePlasticityScratchpads(LTS::Storage& cells) {
+  for (auto& layer : cells.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      const auto* cellInformation = layer.var<LTS::CellInformation>();
+      std::size_t plasticCells = 0;
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        if (cellInformation[cell].plasticityEnabled) {
+          ++plasticCells;
+        }
+      }
+      layer.setEntrySize<LTSPlasticity::FlagScratch>(plasticCells * sizeof(unsigned));
+      layer.setEntrySize<LTSPlasticity::QStressNodalScratch>(
+          plasticCells * tensor::QStressNodal<Cfg>::Size * sizeof(Real<Cfg>));
+    });
+  }
+}
+
+void recordPlasticity(LTS::Storage& cells) {
+  for (auto& layer : cells.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config,
+                   [&](auto cfg) { recording::PlasticityRecorder<decltype(cfg)>().record(layer); });
+  }
+}
+
+} // namespace seissol::kernels

@@ -28,10 +28,6 @@
 #include "Core/Monitoring/Stopwatch.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Features/Plasticity/Physics/Plasticity.h"
-#include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
-#include "Features/Plasticity/Solver/Storage.h"
-#include "GeneratedCode/init.h"
 #include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/InitProcedure/Internal/ConfigBoundaryCheck.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
@@ -65,8 +61,6 @@ namespace seissol::initializer::initprocedure {
 
 namespace {
 
-using seissol::model::Plasticity;
-
 // The material of the cell at `position`, which holds it in its own configuration. A function of
 // its own rather than part of the body of the loop over the cells: with the lambda in an OpenMP
 // loop, NVHPC 24.9 runs it wrongly with several threads.
@@ -76,21 +70,6 @@ model::Material* materialAt(LTS::Storage& storage, const StoragePosition& positi
   dispatchConfig(config,
                  [&](auto cfg) { material = &storage.lookup<LTS::MaterialData>(cfg, position); });
   return material;
-}
-
-/// The nodes of the plasticity of the configuration `Cfg`, in reference coordinates.
-template <typename Cfg>
-std::vector<std::array<double, Cell::Dim>> plasticityNodes() {
-  const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-  std::vector<std::array<double, Cell::Dim>> points(model::PlasticityData<Cfg>::PointCount);
-  for (std::size_t i = 0; i < points.size(); ++i) {
-    for (std::size_t j = 0; j < Cell::Dim; ++j) {
-      if (nodes.isInRange(i, j)) {
-        points[i][j] = nodes(i, j);
-      }
-    }
-  }
-  return points;
 }
 
 template <typename T>
@@ -148,27 +127,6 @@ void initializeCellMaterialOfConfig(
     materialsDB.push_back(queryDB<MaterialT>(queryGen, materialFile, seissolInstance.easi()));
   }
 
-  // plasticity (if needed); a material without the stresses of a solid has none, so its file need
-  // not define the plasticity parameters
-  const bool withPlasticity = seissolParams.plasticity.enabled && MaterialT::SupportsPlasticity;
-  const auto plasticityPointwise = seissolParams.plasticity.pointwise;
-
-  // the plasticity parameters of every simulation of the run, from each of their files once; the
-  // fused simulations which only fill up the last copy of the cells repeat the first simulations
-  const parameters::SimulationFiles plasticityFiles(seissolParams.model.plasticityFileNames);
-  std::vector<std::vector<Plasticity>> plasticityDB(plasticityFiles.files.size());
-
-  if (withPlasticity) {
-
-    // plasticity information is only needed on all interior+copy cells.
-    const auto plasticityGen = std::make_shared<PlasticityPointGenerator>(
-        ctvOfConfig, plasticityNodes<Cfg>(), plasticityPointwise);
-    for (size_t i = 0; i < plasticityDB.size(); i++) {
-      plasticityDB[i] =
-          queryDB<Plasticity>(plasticityGen, plasticityFiles.files[i], seissolInstance.easi());
-    }
-  }
-
   for (auto& materials : materialsDB) {
 #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < materials.size(); ++i) {
@@ -208,8 +166,6 @@ void initializeCellMaterialOfConfig(
       }
     } else {
       auto* materialArray = layer.var<LTS::Material>();
-      auto* plasticityArray =
-          withPlasticity ? layer.var<LTSPlasticity::Plasticity>(Cfg()) : nullptr;
       auto* energyDataArray = layer.var<LTS::EnergyData>(Cfg());
 
 #pragma omp parallel for schedule(static)
@@ -240,24 +196,6 @@ void initializeCellMaterialOfConfig(
             // otherwise, use the material from the own cell
             material.neighbor[side] = material.local;
           }
-        }
-
-        // if enabled, set up the plasticity as well
-        if (withPlasticity) {
-          auto& plasticity = plasticityArray[cell];
-          // the copy of the cell holds the simulations from copyId * NumSimulations on
-          const auto firstSimulation = localSecondaryInformation.copyId * Cfg::NumSimulations;
-          std::array<const Plasticity*, Cfg::NumSimulations> localPlasticity{};
-          for (size_t i = 0; i < Cfg::NumSimulations; ++i) {
-            const auto pointsPerCell =
-                plasticityPointwise ? model::PlasticityData<Cfg>::PointCount : 1;
-            const auto simulation = (firstSimulation + i) % plasticityFiles.fileOfSimulation.size();
-            localPlasticity[i] = &plasticityDB[plasticityFiles.fileOfSimulation[simulation]]
-                                              [position(meshId) * pointsPerCell];
-          }
-          initAssign(plasticity,
-                     seissol::model::PlasticityData<Cfg>(
-                         localPlasticity, material.local, plasticityPointwise));
         }
       }
     }

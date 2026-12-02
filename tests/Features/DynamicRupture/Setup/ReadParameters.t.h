@@ -8,11 +8,12 @@
 #include <doctest.h>
 
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
-#include "Simulation/Parameters/DRParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
+#include "Features/DynamicRupture/Setup/ReadParameters.h"
 
 #include <set>
 #include <yaml-cpp/yaml.h>
@@ -79,7 +80,8 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
     dynamicrupture: {}
   )");
   ParameterReader reader(node, "", false);
-  auto params = readDRParameters(&reader, defaultConfig());
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK(params.frictionLawType == FrictionLawType::NoFault);
   CHECK(params.refPointMethod == RefPointMethod::Point);
@@ -105,7 +107,8 @@ TEST_CASE("readDRParameters with linear slip weakening" * doctest::test_suite("i
       zref: 3.0
   )");
   ParameterReader reader(node, "", false);
-  auto params = readDRParameters(&reader, defaultConfig());
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK(params.frictionLawType == FrictionLawType::LinearSlipWeakening);
   CHECK(params.referencePoint[0] == doctest::Approx(1.0));
@@ -126,7 +129,8 @@ TEST_CASE("readDRParameters imposed slip rates forces output type" *
       fl: 33
   )");
   ParameterReader reader(node, "", false);
-  auto params = readDRParameters(&reader, defaultConfig());
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK(params.frictionLawType == FrictionLawType::ImposedSlipRatesYoffe);
   CHECK(params.slipRateOutputType == SlipRateOutputType::VelocityDifference);
@@ -138,7 +142,8 @@ TEST_CASE("readDRParameters Gaussian imposed also corrects" * doctest::test_suit
       fl: 34
   )");
   ParameterReader reader(node, "", false);
-  auto params = readDRParameters(&reader, defaultConfig());
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK(params.frictionLawType == FrictionLawType::ImposedSlipRatesGaussian);
   CHECK(params.slipRateOutputType == SlipRateOutputType::VelocityDifference);
@@ -159,7 +164,8 @@ TEST_CASE("readDRParameters rate and state" * doctest::test_suite("initializer")
       rs_inisliprate2: 0.0
   )");
   ParameterReader reader(node, "", false);
-  auto params = readDRParameters(&reader, defaultConfig());
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
 
   CHECK(params.frictionLawType == FrictionLawType::RateAndStateAgingLaw);
   CHECK(params.rsF0 == doctest::Approx(0.6));

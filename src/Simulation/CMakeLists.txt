@@ -27,16 +27,12 @@ add_library(seissol-simulation OBJECT
     InitProcedure/Internal/FaceTypeCheck.cpp
     MemoryManager.cpp
     Parameters/CubeGeneratorParameters.cpp
-    Parameters/DRParameters.cpp
-    Parameters/InitializationParameters.cpp
     Parameters/LtsParameters.cpp
     Parameters/MeshParameters.cpp
     Parameters/ModelParameters.cpp
     Parameters/OutputParameters.cpp
     Parameters/ParameterOverrides.cpp
-    Parameters/ParameterReader.cpp
     Parameters/SeisSolParameters.cpp
-    Parameters/SourceParameters.cpp
     Preflight.cpp
     PreflightMesh.cpp
     Simulator.cpp

@@ -77,6 +77,10 @@ class Feature {
   /// adds the variables of the feature to the storage of the cells, before it gets allocated
   virtual void addStorage(LTS::Storage& /*cells*/) {}
 
+  /// notes what the feature needs on the cells of `cells` (e.g. which of them may yield), once
+  /// they are laid out in their layers; before their scratchpads get sized on a device
+  virtual void layoutCells(LTS::Storage& /*cells*/) {}
+
   /// lays out the faces of the feature in a storage of its own (see Faces), once the cells are laid
   /// out, with their scratchpads on a device
   virtual void layoutFaces(const FaceLayout& /*layout*/) {}

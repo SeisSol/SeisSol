@@ -5,13 +5,14 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYFEATURE_H_
-#define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYFEATURE_H_
+#ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SETUP_PLASTICITYFEATURE_H_
+#define SEISSOL_SRC_FEATURES_PLASTICITY_SETUP_PLASTICITYFEATURE_H_
 
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Features/Plasticity/Output/PlasticMoment.h"
@@ -19,19 +20,24 @@
 #include "WavePropagation/Output/Energies.h"
 
 #include <cstddef>
+#include <string>
+#include <vector>
 
 namespace seissol::kernels {
 
 /**
  * The plasticity as a feature of a run: its variables in the storage of the cells (without memory
- * if the run has no plasticity), a cell stage per cluster that lets the cells yield after each
- * correction, and the plastic moment for the energy output (PlasticMoment).
+ * if the run has no plasticity), which cells may yield and their parameters (from its easi
+ * files), a cell stage per cluster that lets the cells yield after each correction, and the
+ * plastic moment for the energy output (PlasticMoment).
  */
 class PlasticityFeature : public seissol::solver::Feature, public writer::EnergyContribution {
   public:
-  /// The plasticity of the cells `cells` of the mesh `mesh`.
+  /// The plasticity of the cells `cells` of the mesh `mesh`, with the parameters of the cells from
+  /// the easi files `files`, one for each simulation of the run.
   PlasticityFeature(RunContext& run,
                     initializer::parameters::PlasticityParameters parameters,
+                    std::vector<std::string> files,
                     GlobalDataStore& globalData,
                     LTS::Storage& cells,
                     const geometry::MeshReader& mesh);
@@ -40,7 +46,17 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
 
   void addStorage(LTS::Storage& cells) override;
 
+  /// marks the cells that may yield: not those of its disabled mesh groups, nor those of a
+  /// material without the stresses of a solid
+  void layoutCells(LTS::Storage& cells) override;
+
   void addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) override;
+
+  /// the parameters of the cells (of the materials with the stresses of a solid), from the easi
+  /// files of the simulations they hold
+  void initModel(const geometry::MeshReader& mesh,
+                 LTS::Storage& cells,
+                 const LTS::Backmap& backmap) override;
 
   void sizeScratchpads(LTS::Storage& cells) override;
 
@@ -69,17 +85,11 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
   private:
   RunContext& run_;
   initializer::parameters::PlasticityParameters parameters_;
+  std::vector<std::string> files_;
   GlobalDataStore& globalData_;
   PlasticMoment moment_;
 };
 
-/// Sets the sizes of the scratchpads of the plasticity on a device in the copy and interior layers
-/// of `cells`: for their cells that may yield.
-void sizePlasticityScratchpads(LTS::Storage& cells);
-
-/// Records the batches of the plasticity of the copy and interior layers of `cells` on a device.
-void recordPlasticity(LTS::Storage& cells);
-
 } // namespace seissol::kernels
 
-#endif // SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYFEATURE_H_
+#endif // SEISSOL_SRC_FEATURES_PLASTICITY_SETUP_PLASTICITYFEATURE_H_

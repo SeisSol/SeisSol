@@ -5,13 +5,13 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "SourceParameters.h"
+#include "ReadParameters.h"
 
+#include "Core/Data/ParameterReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
 
 #include <string>
-#include <utils/logger.h>
+#include <utils/logger.h> // IWYU pragma: keep (without an active NetCDF)
 
 namespace seissol::initializer::parameters {
 

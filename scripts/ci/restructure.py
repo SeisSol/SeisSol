@@ -127,6 +127,11 @@ LAYOUT = [
     # the composition
     ("Initializer/InitProcedure/", f"{SIM}/InitProcedure/"),
     ("Initializer/Parameters/", f"{SIM}/Parameters/"),
+    # the reader of the parameter file, and the readers of the sections of the features
+    ("Initializer/Parameters/ParameterReader.", "Core/Data/ParameterReader."),
+    ("Initializer/Parameters/DRParameters.", f"{DR}/Setup/ReadParameters."),
+    ("Initializer/Parameters/InitializationParameters.", f"{IC}/Setup/ReadParameters."),
+    ("Initializer/Parameters/SourceParameters.", f"{ST}/Setup/ReadParameters."),
     # the files of the simulations of a run, from which the parts read their models
     ("Initializer/Parameters/SimulationFiles.h", "Core/Data/SimulationFiles.h"),
     ("Initializer/MemoryManager.", f"{SIM}/MemoryManager."),

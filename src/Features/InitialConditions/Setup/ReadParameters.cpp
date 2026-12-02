@@ -5,14 +5,14 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "InitializationParameters.h"
+#include "ReadParameters.h"
 
-#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/InputAux.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Features/InitialConditions/InitializationParameters.h"
-#include "Simulation/ConfigLayout.h"
-#include "Simulation/Parameters/ModelParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <Eigen/Core>
 #include <cstddef>
@@ -22,7 +22,7 @@
 namespace seissol::initializer::parameters {
 
 InitializationParameters readInitializationParameters(ParameterReader* baseReader,
-                                                      ConfigId config) {
+                                                      const RunConfigs& runConfigs) {
   const InitializationParameters defaults{};
   auto* reader = baseReader->readSubNode("inicondition");
 
@@ -50,7 +50,9 @@ InitializationParameters readInitializationParameters(ParameterReader* baseReade
   const Eigen::Vector3d origin =
       reader->readWithDefaultConverted("origin", defaults.origin, toVector);
   const Eigen::Vector3d kVec = reader->readWithDefaultConverted("kvec", defaults.kVec, toVector);
-  const auto numQuantities = configLayout(config).numQuantities;
+  // the quantities of the material of the configuration of the run
+  const auto numQuantities = dispatchConfig(
+      runConfigs.config, [](auto cfg) { return model::MaterialOf<decltype(cfg)>::NumQuantities; });
   std::string defaultAmpFieldString;
   for (std::size_t i = 0; i < numQuantities; ++i) {
     defaultAmpFieldString += " 0.0";
@@ -63,7 +65,7 @@ InitializationParameters readInitializationParameters(ParameterReader* baseReade
   const auto width = reader->readWithDefault("width", defaults.width);
   const auto k = reader->readWithDefault("k", defaults.k);
 
-  std::vector<std::string> filenames(readSimulationCount(baseReader, config));
+  std::vector<std::string> filenames(runConfigs.simulationCount);
   filenames[0] = reader->readPath("filename").value_or("");
   for (std::size_t i = 1; i < filenames.size(); ++i) {
     filenames[i] = reader->readPath("filename" + std::to_string(i)).value_or(filenames[0]);

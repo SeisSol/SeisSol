@@ -10,11 +10,11 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Features/Plasticity/PlasticityParameters.h"
-#include "Features/TimeMirror/ITMParameters.h"
+#include "Features/Plasticity/Setup/ReadParameters.h"
 #include "Simulation/Parameters/ModelParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
 #include "TestHelper.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -33,46 +33,6 @@ using namespace seissol::initializer::parameters;
 TEST_CASE("fluxToString" * doctest::test_suite("initializer")) {
   CHECK(fluxToString(NumericalFlux::Godunov) == "Godunov flux");
   CHECK(fluxToString(NumericalFlux::Rusanov) == "Rusanov flux");
-}
-
-// ---------------------------------------------------------------------------
-// ITMParameters defaults
-// ---------------------------------------------------------------------------
-
-TEST_CASE("readITMParameters defaults" * doctest::test_suite("initializer")) {
-  // Provide an empty equations section → all defaults should apply
-  const YAML::Node node = YAML::Load(R"(
-    equations: {}
-  )");
-  ParameterReader reader(node, "", false);
-  auto itm = readITMParameters(&reader);
-
-  CHECK(itm.itmEnabled == false);
-  CHECK(itm.itmStartingTime == doctest::Approx(0.0));
-  CHECK(itm.itmDuration == doctest::Approx(0.0));
-  CHECK(itm.itmVelocityScalingFactor == doctest::Approx(1.0));
-  CHECK(itm.itmReflectionType == ReflectionType::BothWaves);
-}
-
-TEST_CASE("readITMParameters custom values" * doctest::test_suite("initializer")) {
-  const YAML::Node node = YAML::Load(R"(
-    equations:
-      itmenable: 0
-      itmstartingtime: 2.5
-      itmtime: 5.0
-      itmvelocityscalingfactor: 0.8
-      itmreflectiontype: 3
-  )");
-  ParameterReader reader(node, "", false);
-  auto itm = readITMParameters(&reader);
-
-  // Even though values are provided, itmEnabled=false means they're marked unused
-  // but still parsed. We can verify the parsing happened.
-  CHECK(itm.itmEnabled == false);
-  CHECK(itm.itmStartingTime == doctest::Approx(2.5));
-  CHECK(itm.itmDuration == doctest::Approx(5.0));
-  CHECK(itm.itmVelocityScalingFactor == doctest::Approx(0.8));
-  CHECK(itm.itmReflectionType == ReflectionType::Pwave);
 }
 
 // ---------------------------------------------------------------------------

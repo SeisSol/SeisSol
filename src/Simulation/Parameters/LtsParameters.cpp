@@ -9,8 +9,8 @@
 
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/TimeStepping/LtsParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
 
 #include <algorithm>
 #include <cmath>

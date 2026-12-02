@@ -104,7 +104,13 @@ RULES = [
     ),
     # the composition
     ("Initializer/Parameters/", "Simulation/Parameters/"),
-    ("Initializer/ParameterReader.t.h", "Simulation/Parameters/ParameterReader.t.h"),
+    # the readers of the parameter file: in the core, and those of the features in them
+    ("Initializer/ParameterReader.t.h", "Core/Data/ParameterReader.t.h"),
+    ("Initializer/Parameters/DRParameters.t.h", f"{DR}/Setup/ReadParameters.t.h"),
+    (
+        "Initializer/Parameters/InitializationParameters.t.h",
+        "Features/InitialConditions/Setup/ReadParameters.t.h",
+    ),
     ("Initializer/Preflight.t.h", "Simulation/Preflight.t.h"),
     ("Solver/Estimator.t.h", "Simulation/Estimator.t.h"),
     ("ResultWriter/EnergyOutput.t.h", f"{WP}/Output/Energies.t.h"),
@@ -131,7 +137,7 @@ AGGREGATORS = {
         "SegmentMap.t.h",
         "Unit.t.h",
     ],
-    "Core/Data/TestData.cpp": ["DataTable.t.h"],
+    "Core/Data/TestData.cpp": ["DataTable.t.h", "ParameterReader.t.h"],
     "Core/Geometry/TestGeometry.cpp": [
         "BoxMesh.t.h",
         "CellTransform.t.h",
@@ -295,12 +301,16 @@ AGGREGATORS = {
         "Physics/TPCommon.t.h",
         "Setup/AnisotropicImpedance.t.h",
         "Setup/PoroelasticImpedance.t.h",
+        "Setup/ReadParameters.t.h",
         "Solver/AnisotropicSlipRate.t.h",
         "Solver/FrictionSolverCommon.t.h",
         "StressSources.t.h",
         "Typedefs.t.h",
     ],
-    "Features/InitialConditions/TestInitialConditions.cpp": ["Scenarios.t.h"],
+    "Features/InitialConditions/TestInitialConditions.cpp": [
+        "Scenarios.t.h",
+        "Setup/ReadParameters.t.h",
+    ],
     "Features/Plasticity/TestPlasticity.cpp": ["Plasticity.t.h"],
     "Features/SourceTerm/TestSourceTerm.cpp": [
         "FSRMReader.t.h",
@@ -308,15 +318,15 @@ AGGREGATORS = {
         "PointSourceCluster.t.h",
         ("NRFReader.t.h", "USE_NETCDF"),
     ],
-    "Features/TimeMirror/TestTimeMirror.cpp": ["InstantaneousTimeMirror.t.h"],
+    "Features/TimeMirror/TestTimeMirror.cpp": [
+        "InstantaneousTimeMirror.t.h",
+        "Setup/ReadParameters.t.h",
+    ],
     "Simulation/TestSimulation.cpp": [
         "Estimator.t.h",
-        "Parameters/DRParameters.t.h",
-        "Parameters/InitializationParameters.t.h",
         "Parameters/ModelParameters.t.h",
         "Parameters/OutputParameters.t.h",
         "Parameters/ParameterOverrides.t.h",
-        "Parameters/ParameterReader.t.h",
         "Preflight.t.h",
     ],
 }

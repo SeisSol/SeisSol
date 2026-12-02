@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_SIMULATION_PARAMETERS_PARAMETERREADER_H_
-#define SEISSOL_SRC_SIMULATION_PARAMETERS_PARAMETERREADER_H_
+#ifndef SEISSOL_SRC_CORE_DATA_PARAMETERREADER_H_
+#define SEISSOL_SRC_CORE_DATA_PARAMETERREADER_H_
 
 #include <optional>
 #include <string>
@@ -223,4 +223,4 @@ class ParameterReader {
 };
 } // namespace seissol::initializer::parameters
 
-#endif // SEISSOL_SRC_SIMULATION_PARAMETERS_PARAMETERREADER_H_
+#endif // SEISSOL_SRC_CORE_DATA_PARAMETERREADER_H_

@@ -6,6 +6,7 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 add_library(seissol-timemirror OBJECT
+    Setup/ReadParameters.cpp
     Solver/InstantaneousTimeMirrorManager.cpp
     Solver/TimeMirrorFeature.cpp
 )

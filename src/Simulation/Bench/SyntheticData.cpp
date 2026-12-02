@@ -31,7 +31,7 @@
 #include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
-#include "Features/Plasticity/Solver/PlasticityFeature.h"
+#include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Bench/LoopBench.h"

@@ -7,24 +7,25 @@
 
 #include "SeisSolParameters.h"
 
-#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/TimeStepping/LtsParameters.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Setup/ReadParameters.h"
 #include "Features/InitialConditions/InitializationParameters.h"
+#include "Features/InitialConditions/Setup/ReadParameters.h"
 #include "Features/Plasticity/PlasticityParameters.h"
+#include "Features/Plasticity/Setup/ReadParameters.h"
+#include "Features/SourceTerm/Setup/ReadParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Features/TimeMirror/ITMParameters.h"
+#include "Features/TimeMirror/Setup/ReadParameters.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
-#include "Simulation/Parameters/DRParameters.h"
-#include "Simulation/Parameters/InitializationParameters.h"
 #include "Simulation/Parameters/LtsParameters.h"
 #include "Simulation/Parameters/MeshParameters.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
-#include "Simulation/Parameters/SourceParameters.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <cmath>
@@ -35,17 +36,16 @@ namespace seissol::initializer::parameters {
 SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
   logInfo() << "Reading SeisSol parameter file...";
 
-  // the configuration the cells of the run compute in, and the ones of the mesh groups with their
-  // own; the parameters that depend on it, e.g. on its material or on its number of fused
-  // simulations, are read for it
+  // the configuration the cells of the run compute in, the ones of the mesh groups with their own,
+  // and the number of simulations; the parameters that depend on them, e.g. on the material or on
+  // the number of simulations, are read for them
   const RunConfigs runConfigs = readRunConfigs(parameterReader);
-  const ConfigId config = runConfigs.config;
 
   const CubeGeneratorParameters cubeGeneratorParameters =
       readCubeGeneratorParameters(parameterReader);
-  const DRParameters drParameters = readDRParameters(parameterReader, config);
+  const DRParameters drParameters = readDRParameters(parameterReader, runConfigs);
   const InitializationParameters initializationParameters =
-      readInitializationParameters(parameterReader, config);
+      readInitializationParameters(parameterReader, runConfigs);
   const MeshParameters meshParameters = readMeshParameters(parameterReader);
   const ModelParameters modelParameters = readModelParameters(parameterReader, runConfigs);
   const WavePropagationParameters wavePropagationParameters =

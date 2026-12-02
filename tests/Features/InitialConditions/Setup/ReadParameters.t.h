@@ -7,9 +7,10 @@
 
 #include <doctest.h>
 
+#include "Core/Common/RunConfigs.h"
+#include "Core/Data/ParameterReader.h"
 #include "Features/InitialConditions/InitializationParameters.h"
-#include "Simulation/Parameters/InitializationParameters.h"
-#include "Simulation/Parameters/ParameterReader.h"
+#include "Features/InitialConditions/Setup/ReadParameters.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -26,7 +27,7 @@ TEST_CASE("readInitializationParameters accepts the acoustic travelling wave wit
   )");
   ParameterReader reader(node, "", false);
   // the configuration only gives the default of the amplitudes, which this test does not read
-  const auto params = readInitializationParameters(&reader, 0);
+  const auto params = readInitializationParameters(&reader, RunConfigs{});
 
   CHECK(params.type == InitializationType::AcousticTravellingWithITM);
   CHECK(params.k == doctest::Approx(6.283));

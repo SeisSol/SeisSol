@@ -115,11 +115,13 @@ features of a run in one place (``Simulation/InitProcedure/Features.cpp``) and c
 of them in their order:
 
 - ``addStorage``: its variables in the storage of the cells, before the storage is allocated;
+- ``layoutCells``: what it notes on the cells once they are laid out (e.g. which cells may yield);
 - ``layoutFaces``: the faces of a storage of its own, once the cells are laid out (e.g. the faults);
 - ``faceClusters``: the factory of its clusters of faces, if it has faces;
 - ``addStages``: its stages on the clusters of the cells, once they exist;
 - ``initModel``: what it takes from the model once the cells have their materials and matrices,
-  e.g. the matrices and the initial state of the faults;
+  e.g. the matrices and the initial state of the faults, or the parameters of the plasticity of the
+  cells;
 - ``initSideConditions``: what it sets up once the cells have their materials, e.g. the point sources;
 - ``sizeScratchpads``, ``recordBatches`` and ``synchronizeTo``: its scratchpads, the batches of its
   work and the copies of its storages on a device;
@@ -133,7 +135,10 @@ rank, prints them, and may stop the run (the dynamic rupture once its faults are
 
 A feature decides by its parameters whether it does anything in a run, and keeps what it needs
 itself: the dynamic rupture (``Features/DynamicRupture/Setup/DynamicRuptureFeature``) keeps the
-storage of the faces of the faults, the friction law and the outputs on the faults.
+storage of the faces of the faults, the friction law and the outputs on the faults. It reads its
+parameters from its sections of the parameter file itself (``Setup/ReadParameters``, with the
+``ParameterReader`` of ``Core/Data``); the composition reads the parameter file with the readers of
+all parts into ``SeisSolParameters`` (``Simulation/Parameters``), before the features exist.
 
 Composition of a run
 --------------------

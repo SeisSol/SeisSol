@@ -11,6 +11,7 @@ add_library(seissol-initialconditions OBJECT
     Physics/Scenario/Registry.cpp
     Physics/Scenario/Scenarios.cpp
     Setup/InitialFieldProjection.cpp
+    Setup/ReadParameters.cpp
 )
 
 target_link_libraries(seissol-initialconditions PUBLIC seissol-common-properties)
