@@ -8,6 +8,7 @@
 add_library(seissol-dynamicrupture OBJECT
     Misc.cpp
     Output/Builders/ReceiverBasedOutputBuilder.cpp
+    Output/FaultEnergies.cpp
     Output/FaultRefiner/FaultRefiners.cpp
     Output/OutputAux.cpp
     Output/OutputManager.cpp

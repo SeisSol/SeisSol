@@ -122,7 +122,13 @@ of them in their order:
 - ``initSideConditions``: what it sets up once the cells have their materials, e.g. the point sources;
 - ``sizeScratchpads``, ``recordBatches`` and ``synchronizeTo``: its scratchpads, the batches of its
   work and the copies of its storages on a device;
+- ``initOutputs`` and ``startOutputs``: its outputs (e.g. those on the faults), and their first
+  samples when the simulation starts;
 - ``registerCheckpoint``: what the checkpoints hold of it.
+
+A feature that adds energies to the energy output is a ``writer::EnergyContribution``
+(``WavePropagation/Output/Energies.h``) as well: it registers its energies, computes them on each
+rank, prints them, and may stop the run (the dynamic rupture once its faults are at rest).
 
 A feature decides by its parameters whether it does anything in a run, and keeps what it needs
 itself: the dynamic rupture (``Features/DynamicRupture/Setup/DynamicRuptureFeature``) keeps the

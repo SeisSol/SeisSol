@@ -199,8 +199,10 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
 void Simulator::simulate(SeisSol& seissolInstance) {
   SCOREP_USER_REGION("simulate", SCOREP_USER_REGION_TYPE_FUNCTION)
 
-  seissolInstance.feature<dr::DynamicRuptureFeature>().outputs().recordInitialPickpointOutput(
-      currentTime_);
+  // the first samples of the outputs of the features, e.g. of the receivers on the faults
+  for (auto& feature : seissolInstance.features()) {
+    feature->startOutputs(currentTime_);
+  }
 
   auto& summary = seissolInstance.runSummary();
   summary["simulation"]["startTime"] = currentTime_;

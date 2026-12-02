@@ -7,5 +7,6 @@
 
 #include <doctest.h>
 
+#include "Energies.t.h"
 #include "Receiver.t.h"
 #include "ReceiverWriter.t.h"

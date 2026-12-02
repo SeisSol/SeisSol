@@ -9,6 +9,7 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -29,8 +30,11 @@ namespace seissol::kernels {
 
 PlasticityFeature::PlasticityFeature(RunContext& run,
                                      initializer::parameters::PlasticityParameters parameters,
-                                     GlobalDataStore& globalData)
-    : run_(run), parameters_(std::move(parameters)), globalData_(globalData) {}
+                                     GlobalDataStore& globalData,
+                                     LTS::Storage& cells,
+                                     const geometry::MeshReader& mesh)
+    : run_(run), parameters_(std::move(parameters)), globalData_(globalData),
+      moment_(cells, mesh, parameters_.enabled) {}
 
 void PlasticityFeature::addStorage(LTS::Storage& cells) {
   LTSPlasticity::addTo(cells, parameters_.enabled);

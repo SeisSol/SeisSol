@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "EnergyOutput.t.h"
 #include "Estimator.t.h"
 #include "Parameters/DRParameters.t.h"
 #include "Parameters/InitializationParameters.t.h"

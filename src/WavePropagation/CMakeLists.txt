@@ -8,6 +8,7 @@
 add_library(seissol-wavepropagation OBJECT
     Output/Checkpoint.cpp
     Output/DofSync.cpp
+    Output/Energies.cpp
     Output/FreeSurfaceIntegrator.cpp
     Output/IntegrationFeature.cpp
     Output/IntegrationStage.cpp

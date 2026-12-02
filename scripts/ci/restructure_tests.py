@@ -107,7 +107,7 @@ RULES = [
     ("Initializer/ParameterReader.t.h", "Simulation/Parameters/ParameterReader.t.h"),
     ("Initializer/Preflight.t.h", "Simulation/Preflight.t.h"),
     ("Solver/Estimator.t.h", "Simulation/Estimator.t.h"),
-    ("ResultWriter/EnergyOutput.t.h", "Simulation/EnergyOutput.t.h"),
+    ("ResultWriter/EnergyOutput.t.h", f"{WP}/Output/Energies.t.h"),
 ]
 
 # the meshes of the readers of Gambit and netCDF meshes, which SeisSol has no more
@@ -277,7 +277,11 @@ AGGREGATORS = {
         ("STP.t.h", "SEISSOL_KERNELS_STP"),
     ],
     f"{WP}/Setup/TestSetup.cpp": ["BoundaryMappings.t.h"],
-    f"{WP}/Output/TestOutput.cpp": ["Receiver.t.h", "ReceiverWriter.t.h"],
+    f"{WP}/Output/TestOutput.cpp": [
+        "Energies.t.h",
+        "Receiver.t.h",
+        "ReceiverWriter.t.h",
+    ],
     f"{DR}/TestDynamicRupture.cpp": [
         "Misc.t.h",
         "Output/DataTypes.t.h",
@@ -306,7 +310,6 @@ AGGREGATORS = {
     ],
     "Features/TimeMirror/TestTimeMirror.cpp": ["InstantaneousTimeMirror.t.h"],
     "Simulation/TestSimulation.cpp": [
-        "EnergyOutput.t.h",
         "Estimator.t.h",
         "Parameters/DRParameters.t.h",
         "Parameters/InitializationParameters.t.h",

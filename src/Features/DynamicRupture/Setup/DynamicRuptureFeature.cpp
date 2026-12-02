@@ -20,6 +20,7 @@
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/OutputManager.h"
+#include "Features/DynamicRupture/Output/PickpointOutput.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureMatrices.h"
 #include "Features/DynamicRupture/Setup/Factory.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
@@ -47,7 +48,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     GlobalDataStore& globalData,
     double endTime)
     : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
-      copyCount_(copyCount) {
+      energies_(storage_, globalData, outputs.stop), copyCount_(copyCount) {
   logInfo() << "Initialize Friction Model";
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
@@ -153,6 +154,23 @@ void DynamicRuptureFeature::recordBatches(LTS::Storage& /*cells*/) { recordFaceB
 void DynamicRuptureFeature::synchronizeTo(seissol::initializer::AllocationPlace place,
                                           void* stream) {
   storage_.synchronizeTo(place, stream);
+}
+
+void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
+  if (parameters_->isDynamicRuptureEnabled) {
+    output_->setInputParam(setup.mesh,
+                           output::FaultOutputSetup{.simulationCount = setup.simulationCount,
+                                                    .fusedCount = setup.fusedCount,
+                                                    .minimumTimestep = setup.minimumTimestep,
+                                                    .endTime = setup.endTime});
+    output_->setLtsData(setup.cells, setup.backmap, storage_);
+    output_->setBackupTimeStamp(setup.backupTimeStamp);
+    output_->init();
+  }
+}
+
+void DynamicRuptureFeature::startOutputs(double time) {
+  output_->recordInitialPickpointOutput(time);
 }
 
 void DynamicRuptureFeature::registerCheckpoint(

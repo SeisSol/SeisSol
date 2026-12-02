@@ -16,6 +16,7 @@
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Output/FaultEnergies.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/OutputManager.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
@@ -23,6 +24,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
+#include "WavePropagation/Output/Energies.h"
 
 #include <cstddef>
 #include <memory>
@@ -34,20 +36,23 @@
 namespace seissol::dr {
 
 /// The outputs of a fault that a run writes: its whole surface (elementwise), if it does, and its
-/// receivers (pickpoints), by the names of their outputs; written as `writer` says.
+/// receivers (pickpoints), by the names of their outputs; written as `writer` says. The energy
+/// output stops the run once the faults are at rest as `stop` says.
 struct FaultOutputs {
   std::optional<seissol::initializer::parameters::ElementwiseFaultParameters> elementwise;
   std::vector<std::pair<std::string, seissol::initializer::parameters::PickpointParameters>>
       pickpoints;
   output::FaultWriterSettings writer;
+  output::FaultStop stop;
 };
 
 /**
  * The dynamic rupture as a feature of a run: the faces of the faults of the mesh in a storage of
- * their own, with the friction law and the outputs on the faults, and the clusters of these faces.
- * A run without a fault has no faces, so no clusters.
+ * their own, with the friction law and the outputs on the faults, and the clusters of these faces;
+ * and the energies of the faults for the energy output (output::FaultEnergies). A run without a
+ * fault has no faces, so no clusters.
  */
-class DynamicRuptureFeature : public solver::Feature {
+class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContribution {
   public:
   /// The faults of `mesh` with the friction law that `parameters` describe, in `copyCount` copies
   /// of the faces for the simulations of the run `run`, until `endTime`; with the outputs
@@ -79,9 +84,40 @@ class DynamicRuptureFeature : public solver::Feature {
 
   void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) override;
 
+  /// the outputs on the faults: their whole surface and their receivers
+  void initOutputs(const solver::OutputSetup& setup) override;
+
+  /// the first samples of the receivers on the faults
+  void startOutputs(double time) override;
+
   /// the faces of the faults in a tree of their own ("dynrup"), with the state of the friction law
   void registerCheckpoint(io::instance::checkpoint::CheckpointManager& checkpoint,
                           LTS::Storage& cells) override;
+
+  void addEnergies(writer::EnergiesStorage& energies, std::size_t simulationCount) override {
+    energies_.addEnergies(energies, simulationCount);
+  }
+
+  void addHostData(seissol::initializer::HostData& hostData) override {
+    energies_.addHostData(hostData);
+  }
+
+  void computeEnergies(writer::EnergiesStorage& energies, bool volume) override {
+    energies_.computeEnergies(energies, volume);
+  }
+
+  void energiesSummed(const writer::EnergiesStorage& energies, double time) override {
+    energies_.energiesSummed(energies, time);
+  }
+
+  void printEnergies(const writer::EnergiesStorage& energies,
+                     std::size_t sim,
+                     const writer::EnergyPrinting& printing,
+                     bool volume) const override {
+    energies_.printEnergies(energies, sim, printing, volume);
+  }
+
+  [[nodiscard]] bool mayStop() override { return energies_.mayStop(); }
 
   /// the faces of the faults
   [[nodiscard]] DynamicRupture::Storage& storage() { return storage_; }
@@ -95,6 +131,7 @@ class DynamicRuptureFeature : public solver::Feature {
   private:
   std::shared_ptr<seissol::initializer::parameters::DRParameters> parameters_;
   DynamicRupture::Storage storage_;
+  output::FaultEnergies energies_;
   DynamicRupture::Backmap backmap_;
   std::unique_ptr<DynamicRupture> descriptor_;
   std::unique_ptr<dr::initializer::BaseDRInitializer> initializer_;

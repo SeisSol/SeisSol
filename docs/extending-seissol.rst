@@ -94,9 +94,11 @@ faces, its friction law and its outputs). The composition makes it in
 Its parameters are a struct in the feature (e.g. ``Features/Plasticity/PlasticityParameters.h``),
 which the composition reads from the parameter file (``Simulation/Parameters``) into
 ``SeisSolParameters``, and the preflight check may check its files (``Simulation/Preflight.cpp``).
-Its outputs other than its checkpoint, and its energies, are set up by the composition as well
-(``Simulation/InitProcedure/InitIO.cpp``, ``Simulation/EnergyOutput.cpp``); the features have no
-hooks for them yet.
+Its outputs are hooks of the feature as well (``initOutputs``, ``startOutputs``), and its energies
+for the energy output come from it as a ``writer::EnergyContribution``
+(``WavePropagation/Output/Energies.h``). What a feature adds to the outputs of the wave field (e.g.
+the plastic strain of the plasticity) the composition still sets up itself
+(``Simulation/InitProcedure/InitIO.cpp``).
 
 A boundary condition
 --------------------

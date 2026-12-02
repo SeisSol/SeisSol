@@ -19,8 +19,8 @@
 #include "Core/Modules/Module.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Output/Energies.h"
 #include "WavePropagation/Physics/Energy.h"
 
 #include <array>
@@ -35,50 +35,16 @@ namespace seissol {
 class SeisSol;
 namespace writer {
 
-/// Resolves an EnergyUnit to the SIUnit used for formatting.
-const SIUnit& siUnit(model::EnergyUnit unit);
-
-class EnergiesStorage {
-  public:
-  void setSimcount(size_t count);
-
-  /// Registers an energy. Registering the same name twice is a programming
-  /// error and aborts; so is an empty name.
-  size_t addEnergy(const model::EnergyDescriptor& descriptor);
-
-  double& energy(size_t handle, size_t sim);
-
-  [[nodiscard]] double energy(size_t handle, size_t sim) const;
-
-  double& energy(std::string_view name, size_t sim);
-
-  [[nodiscard]] double energy(std::string_view name, size_t sim) const;
-
-  [[nodiscard]] bool has(std::string_view name) const;
-
-  [[nodiscard]] const std::vector<model::EnergyDescriptor>& descriptors() const;
-
-  std::vector<double>& values();
-
-  void reset();
-
-  private:
-  [[nodiscard]] size_t handleOf(std::string_view name) const;
-
-  std::size_t simcount_{1};
-  std::vector<double> values_;
-  std::vector<model::EnergyDescriptor> descriptors_;
-  std::map<std::string, size_t, std::less<>> handles_;
-};
-
 class EnergyOutput : public Module {
   public:
-  void init(const DynamicRupture::Storage& newDynRuptTree,
-            const seissol::geometry::MeshReader& newMeshReader,
+  /// The energies of the cells `newStorage` of the mesh `newMeshReader`, and those that the
+  /// features `contributions` add, written to `outputFileNamePrefix`-energy.csv as `parameters`
+  /// say.
+  void init(const seissol::geometry::MeshReader& newMeshReader,
             const LTS::Storage& newStorage,
-            bool newIsPlasticityEnabled,
             const std::string& outputFileNamePrefix,
-            const seissol::initializer::parameters::EnergyOutputParameters& parameters);
+            const seissol::initializer::parameters::EnergyOutputParameters& parameters,
+            const std::vector<EnergyContribution*>& contributions);
 
   void processSyncPoint(double time) override;
 
@@ -100,20 +66,13 @@ class EnergyOutput : public Module {
   EnergyOutput(EnergyOutput&&) = delete;
 
   private:
-  void computeDynamicRuptureEnergies();
-
   void computeVolumeEnergies();
 
   void computeEnergies();
 
   void reduceEnergies();
 
-  void reduceMinTimeSinceSlipRateBelowThreshold();
-
   void printEnergies();
-
-  void checkAbortCriterion(const std::vector<double>& timeSinceThreshold,
-                           const std::string& prefixMessage);
 
   void writeEnergies(double time);
 
@@ -125,9 +84,6 @@ class EnergyOutput : public Module {
   bool isTerminalOutputEnabled_ = false;
   int terminalPrecision_ = 0;
   bool isFileOutputEnabled_ = false;
-  bool isPlasticityEnabled_ = false;
-  bool isCheckAbortCriteraSlipRateEnabled_ = false;
-  bool isCheckAbortCriteraMomentRateEnabled_ = false;
   int computeVolumeEnergiesEveryOutput_ = 1;
   int outputId_ = 0;
 
@@ -135,7 +91,6 @@ class EnergyOutput : public Module {
   //! The energies of every output, held by the rank that writes them.
   std::optional<io::instance::point::Csv> table_;
 
-  const DynamicRupture::Storage* drStorage_ = nullptr;
   const seissol::geometry::MeshReader* meshReader_ = nullptr;
   const LTS::Storage* ltsStorage_ = nullptr;
   //! what the energies get computed from
@@ -144,12 +99,8 @@ class EnergyOutput : public Module {
   //! The fused simulations of the run: the most that one of its configurations has.
   std::size_t simulationCount_{1};
   EnergiesStorage energiesStorage_{};
-  std::vector<double> minTimeSinceSlipRateBelowThreshold_;
-  std::vector<double> minTimeSinceMomentRateBelowThreshold_;
-  double terminatorMaxTimePostRupture_{};
-  double energyOutputInterval_{};
-  double terminatorMomentRateThreshold_{};
-  std::vector<double> seismicMomentPrevious_;
+  //! what the features add, in their order
+  std::vector<EnergyContribution*> contributions_;
 };
 
 } // namespace writer

@@ -82,7 +82,7 @@ Folder           Description
 Core             The tests of the core.
 Engine           SeisSol as an engine: a simulation of the core and the wave propagation alone, on two ranks (its own test executable, ``engine``).
 Features         The tests of the features.
-Simulation       The tests of the composition: the parameters, the preflight check, the estimator, the energy output.
+Simulation       The tests of the composition: the parameters, the preflight check, the estimator.
 WavePropagation  The tests of the wave propagation: of the equations (``Physics``), the schemes (``Solver``), the setup and the outputs.
 python           The tests of the Python scripts (``pytest``).
 verification     The verification suite (see :doc:`verification-suite`).

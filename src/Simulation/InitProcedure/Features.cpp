@@ -39,6 +39,13 @@ dr::FaultOutputs faultOutputs(const parameters::OutputParameters& output) {
     }
   }
   outputs.writer = {.backend = output.xdmfWriterBackend, .compress = output.hdfcompress};
+  // the energy output stops the run once the faults are at rest, if it says so
+  if (output.energy.has_value()) {
+    const auto& energy = output.energy.value();
+    outputs.stop = {.maxTimePostRupture = energy.terminatorMaxTimePostRupture,
+                    .momentRateThreshold = energy.terminatorMomentRateThreshold,
+                    .interval = energy.interval};
+  }
   return outputs;
 }
 
@@ -52,8 +59,11 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
 
   // the plasticity before the time integral of the DOFs for the outputs, which integrates the DOFs
   // after the plasticity
-  features.push_back(std::make_unique<kernels::PlasticityFeature>(
-      seissolInstance, parameters.plasticity, memoryManager.globalDataStore()));
+  features.push_back(std::make_unique<kernels::PlasticityFeature>(seissolInstance,
+                                                                  parameters.plasticity,
+                                                                  memoryManager.globalDataStore(),
+                                                                  memoryManager.ltsStorage(),
+                                                                  seissolInstance.meshReader()));
   features.push_back(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
   features.push_back(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
                                                                  parameters.drParameters,

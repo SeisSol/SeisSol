@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "Simulation/EnergyOutput.h"
 #include "TestConfigs.h"
+#include "WavePropagation/Output/Energies.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h"
 #include "WavePropagation/Physics/EnergyBase.h"

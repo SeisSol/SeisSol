@@ -1,0 +1,105 @@
+// SPDX-FileCopyrightText: 2015 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_ENERGIES_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_ENERGIES_H_
+
+#include "Core/Common/Unit.h"
+#include "Core/Memory/HostData.h"
+#include "WavePropagation/Physics/EnergyBase.h"
+
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace seissol::writer {
+
+/// Resolves an EnergyUnit to the SIUnit used for formatting.
+const SIUnit& siUnit(model::EnergyUnit unit);
+
+/**
+ * The energies of the energy output, by their names, each for every simulation of the run: those
+ * of the materials of the wave propagation (model::EnergyCompute), and those that the features add
+ * (EnergyContribution).
+ */
+class EnergiesStorage {
+  public:
+  void setSimcount(size_t count);
+  /// Registers an energy. Registering the same name twice is a programming
+  /// error and aborts; so is an empty name.
+  size_t addEnergy(const model::EnergyDescriptor& descriptor);
+  double& energy(size_t handle, size_t sim);
+  [[nodiscard]] double energy(size_t handle, size_t sim) const;
+  double& energy(std::string_view name, size_t sim);
+  [[nodiscard]] double energy(std::string_view name, size_t sim) const;
+  [[nodiscard]] bool has(std::string_view name) const;
+  [[nodiscard]] const std::vector<model::EnergyDescriptor>& descriptors() const;
+  std::vector<double>& values();
+  void reset();
+
+  private:
+  [[nodiscard]] size_t handleOf(std::string_view name) const;
+
+  std::size_t simcount_{1};
+  std::vector<double> values_;
+  std::vector<model::EnergyDescriptor> descriptors_;
+  std::map<std::string, size_t, std::less<>> handles_;
+};
+
+/// How the energy output prints an energy for a simulation: as its prefix, and with its precision.
+struct EnergyPrinting {
+  std::string prefix;
+  int precision{6};
+};
+
+/**
+ * The energies that a feature adds to the energy output (see EnergyOutput), e.g. the frictional
+ * work on the faults or the plastic moment. The energy output asks every feature of a run that is
+ * one; it sums the energies of all ranks, prints them and writes them.
+ */
+class EnergyContribution {
+  public:
+  EnergyContribution() = default;
+  virtual ~EnergyContribution() = default;
+
+  EnergyContribution(const EnergyContribution&) = delete;
+  EnergyContribution(EnergyContribution&&) = delete;
+  auto operator=(const EnergyContribution&) = delete;
+  auto operator=(EnergyContribution&&) = delete;
+
+  /// registers its energies in `energies`, once, for the `simulationCount` simulations of the run
+  virtual void addEnergies(EnergiesStorage& energies, std::size_t simulationCount) = 0;
+
+  /// adds the data it reads to the host copies `hostData` of the energy output
+  virtual void addHostData(initializer::HostData& hostData) = 0;
+
+  /// adds its energies on this rank to `energies`; `volume` says whether the output computes the
+  /// energies of the volume this time
+  virtual void computeEnergies(EnergiesStorage& energies, bool volume) = 0;
+
+  /// once the energies of all ranks are summed in `energies`, at the output at the time `time`
+  /// (collective), e.g. to follow how they change
+  virtual void energiesSummed(const EnergiesStorage& /*energies*/, double /*time*/) {}
+
+  /// prints its energies of the simulation `sim`, besides those that the output prints by their
+  /// groups; `volume` says whether the output computed the energies of the volume this time
+  virtual void printEnergies(const EnergiesStorage& /*energies*/,
+                             std::size_t /*sim*/,
+                             const EnergyPrinting& /*printing*/,
+                             bool /*volume*/) const {}
+
+  /// whether the run may stop now, e.g. since nothing moves anymore; the same on all ranks
+  /// (collective). The output stops the run when one of the contributions says so.
+  [[nodiscard]] virtual bool mayStop() { return false; }
+};
+
+} // namespace seissol::writer
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_ENERGIES_H_

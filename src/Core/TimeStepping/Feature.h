@@ -17,6 +17,7 @@
 #include "Core/TimeStepping/Layout/CellLayout.h"
 
 #include <cstddef>
+#include <string>
 
 namespace seissol::solver {
 
@@ -36,6 +37,23 @@ struct FaceLayout {
   LTS::Backmap& backmap;
   std::size_t copyCount;
   initializer::ScratchpadSharing scratchpads;
+};
+
+/**
+ * What a feature sets up its outputs with (see Feature::initOutputs()): the cells of the mesh
+ * `mesh` in the storage `cells`, where `backmap` finds them, for `simulationCount` simulations, of
+ * which a cell fuses `fusedCount`, from time steps of at least `minimumTimestep` until `endTime`;
+ * the files of earlier runs get backed up with `backupTimeStamp`.
+ */
+struct OutputSetup {
+  geometry::MeshReader& mesh;
+  LTS::Storage& cells;
+  LTS::Backmap& backmap;
+  std::size_t simulationCount;
+  std::size_t fusedCount;
+  double minimumTimestep;
+  double endTime;
+  std::string backupTimeStamp;
 };
 
 /**
@@ -92,6 +110,13 @@ class Feature {
   /// copies the data of its own storages to `place` (the device, or the host), on the stream
   /// `stream` of the device, as the storage of the cells gets copied
   virtual void synchronizeTo(initializer::AllocationPlace /*place*/, void* /*stream*/) {}
+
+  /// sets up the outputs of the feature, besides those of the wave propagation
+  virtual void initOutputs(const OutputSetup& /*setup*/) {}
+
+  /// starts the outputs of the feature with the simulation, at the time `time` (the end of the
+  /// checkpoint the run starts from, if any), e.g. with their first samples
+  virtual void startOutputs(double /*time*/) {}
 
   /// registers what the checkpoints hold of the feature in `checkpoint`, after the variables of
   /// the cells of `cells` (the tree "lts"), e.g. its own variables of the cells or a tree of its

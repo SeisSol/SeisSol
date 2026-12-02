@@ -30,8 +30,7 @@
 #include "Core/Numerical/Projection.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/ParallelFS.h"
-#include "Features/DynamicRupture/Output/PickpointOutput.h"
-#include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
+#include "Core/TimeStepping/Feature.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/init.h"
@@ -40,6 +39,7 @@
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/Checkpoint.h"
+#include "WavePropagation/Output/Energies.h"
 #include "WavePropagation/Output/FreeSurfaceIntegrator.h"
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Output/ReceiverParameters.h"
@@ -1032,12 +1032,19 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
   if (const auto& energy = seissolParams.output.energy; energy.has_value()) {
     auto& energyOutput = seissolInstance.energyOutput();
 
-    energyOutput.init(seissolInstance.feature<dr::DynamicRuptureFeature>().storage(),
-                      seissolInstance.meshReader(),
+    // the energies that the features add, e.g. the frictional work on the faults
+    std::vector<writer::EnergyContribution*> contributions;
+    for (const auto& feature : seissolInstance.features()) {
+      if (auto* contribution = dynamic_cast<writer::EnergyContribution*>(feature.get());
+          contribution != nullptr) {
+        contributions.push_back(contribution);
+      }
+    }
+    energyOutput.init(seissolInstance.meshReader(),
                       memoryManager.ltsStorage(),
-                      seissolParams.plasticity.enabled,
                       seissolInstance.outputPrefix(),
-                      energy.value());
+                      energy.value(),
+                      contributions);
   }
 
   seissolInstance.flopCounter().init(seissolInstance.outputPrefix(), seissolInstance.runId());
@@ -1053,30 +1060,21 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
                                         memoryManager.simulationSettings().simulationCount);
 }
 
-void initFaultOutputManager(seissol::SeisSol& seissolInstance) {
+/// Sets up the outputs of the features, e.g. those on the faults.
+void initFeatureOutputs(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
-
-  const auto& backupTimeStamp = seissolInstance.backupTimeStamp();
-
-  auto& dynamicRupture = seissolInstance.feature<dr::DynamicRuptureFeature>();
-  auto* faultOutputManager = &dynamicRupture.outputs();
-
-  if (seissolParams.drParameters.isDynamicRuptureEnabled) {
-    auto& ltsStorage = seissolInstance.memoryManager().ltsStorage();
-    auto& backmap = seissolInstance.memoryManager().backmap();
-    auto& drStorage = dynamicRupture.storage();
-
-    const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
-    faultOutputManager->setInputParam(
-        seissolInstance.meshReader(),
-        seissol::dr::output::FaultOutputSetup{
-            .simulationCount = simulationSettings.simulationCount,
-            .fusedCount = simulationSettings.fusedCount,
-            .minimumTimestep = seissolInstance.memoryManager().clusterLayout().minimumTimestep,
-            .endTime = seissolParams.timeStepping.endTime});
-    faultOutputManager->setLtsData(ltsStorage, backmap, drStorage);
-    faultOutputManager->setBackupTimeStamp(backupTimeStamp);
-    faultOutputManager->init();
+  auto& memoryManager = seissolInstance.memoryManager();
+  const auto& simulationSettings = memoryManager.simulationSettings();
+  const solver::OutputSetup setup{.mesh = seissolInstance.meshReader(),
+                                  .cells = memoryManager.ltsStorage(),
+                                  .backmap = memoryManager.backmap(),
+                                  .simulationCount = simulationSettings.simulationCount,
+                                  .fusedCount = simulationSettings.fusedCount,
+                                  .minimumTimestep = memoryManager.clusterLayout().minimumTimestep,
+                                  .endTime = seissolParams.timeStepping.endTime,
+                                  .backupTimeStamp = seissolInstance.backupTimeStamp()};
+  for (auto& feature : seissolInstance.features()) {
+    feature->initOutputs(setup);
   }
 }
 
@@ -1115,7 +1113,7 @@ void seissol::initializer::initprocedure::initIO(seissol::SeisSol& seissolInstan
   seissolInstance.timeManager().writeClustering();
 
   enableFreeSurfaceOutput(seissolInstance);
-  initFaultOutputManager(seissolInstance);
+  initFeatureOutputs(seissolInstance);
   setupCheckpointing(seissolInstance);
   setupOutput(seissolInstance);
   logInfo() << "End init output.";
