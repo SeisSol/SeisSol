@@ -52,9 +52,11 @@ struct BoxSimulationSpec {
  * set up as a run sets up its cells: the time clusters from the time steps of the cells, the
  * partition (a slab of the box along x on every rank), the layers of the cells with their halo, and
  * their materials and matrices. The time manager of the simulation steps the clusters in the run
- * `run`, on the host. The engine test and the proxy run it.
+ * `run`: on the device of a GPU build (with the batches and scratchpads of the cells there; the
+ * halo goes through the buffers on the device, which needs an MPI that reads them), on the host
+ * otherwise. The engine test and the proxy run it.
  *
- * It runs in CPU builds only, so far, and not in the configurations with a poroelastic material.
+ * It does not run in the configurations with a poroelastic material.
  */
 class BoxSimulation {
   public:
@@ -95,6 +97,9 @@ class BoxSimulation {
   [[nodiscard]] double maxDeviationFrom(const std::vector<double>& state);
 
   private:
+  /// copies the data of the cells to `place` (on a device; nothing otherwise)
+  void synchronizeTo(initializer::AllocationPlace place);
+
   RunContext& run_;
   ConfigId config_;
   FaceMap faceMap_;

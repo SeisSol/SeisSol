@@ -51,7 +51,8 @@ rules in the pre-commit hooks and in the CI, and every layer links on its own (t
 
 The core and the wave propagation run a simulation on their own: ``tests/Engine`` runs one on a box
 mesh in memory (``Core/Geometry/BoxMesh``, ``WavePropagation/Setup/BoxSimulation``) on two ranks,
-with the local time stepping and the halo exchange, and the proxy runs it as ``--mode engine``.
+with the local time stepping and the halo exchange, on the host or, in a GPU build, on the device;
+the proxy runs it as ``--mode engine``.
 
 Configurations
 --------------

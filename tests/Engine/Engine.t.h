@@ -33,6 +33,10 @@
 #include <utils/env.h>
 #include <vector>
 
+#ifdef ACL_DEVICE
+#include <Device/device.h>
+#endif
+
 namespace seissol::unit_test {
 
 namespace enginetest {
@@ -115,10 +119,16 @@ inline Outcome simulate(ConfigId config) {
 
 TEST_CASE("The core and the wave propagation run a simulation on their own" *
           doctest::test_suite("engine")) {
-  if constexpr (isDeviceOn()) {
-    MESSAGE("A box simulation runs in CPU builds only, so far.");
-    return;
-  }
+#ifdef ACL_DEVICE
+  // the device of the ranks, once in the process
+  static const bool DeviceReady = [] {
+    const auto& device = ::device::DeviceInstance::instance();
+    device.api().setDevice(0);
+    device.api().initialize();
+    return true;
+  }();
+  CHECK(DeviceReady);
+#endif
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     // (a box has no material for them, see solver::BoxSimulation)

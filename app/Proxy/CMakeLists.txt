@@ -53,26 +53,24 @@ if (TESTING)
             LABELS proxy
         )
     endforeach()
-    # (the engine mode runs in CPU builds only, so far)
-    if (NOT WITH_GPU)
-        seissol_add_proxy_smoke_test(
-            NAME "Proxy (engine): all"
-            TARGET seissol-proxy-exe
-            KERNEL all
-            CELLS 300
-            OPTIONS --mode=engine
-            LABELS proxy
-        )
-        seissol_add_proxy_smoke_test(
-            NAME "Proxy (engine, two ranks): all"
-            TARGET seissol-proxy-exe
-            KERNEL all
-            CELLS 300
-            RANKS 2
-            OPTIONS --mode=engine
-            LABELS proxy
-        )
-    endif()
+    # (on the device of a GPU build, where two ranks need an MPI that reads the buffers there)
+    seissol_add_proxy_smoke_test(
+        NAME "Proxy (engine): all"
+        TARGET seissol-proxy-exe
+        KERNEL all
+        CELLS 300
+        OPTIONS --mode=engine
+        LABELS proxy
+    )
+    seissol_add_proxy_smoke_test(
+        NAME "Proxy (engine, two ranks): all"
+        TARGET seissol-proxy-exe
+        KERNEL all
+        CELLS 300
+        RANKS 2
+        OPTIONS --mode=engine
+        LABELS proxy
+    )
     foreach(plasticity elastic yield)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters, plasticity ${plasticity}): all"

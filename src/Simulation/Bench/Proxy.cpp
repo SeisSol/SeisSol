@@ -8,6 +8,7 @@
 
 #include "Proxy.h"
 
+#include "Alignment.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Json.h"
 #include "Core/Monitoring/FlopCounter.h"
@@ -282,8 +283,10 @@ void checkConfig(const ProxyConfig& config) {
       throw std::invalid_argument(
           "The engine mode runs the wave propagation alone: no plasticity, no friction law.");
     }
-    if (isDeviceOn() || config.executor != Executor::Host) {
-      throw std::invalid_argument("The engine mode runs in CPU builds only, so far.");
+    // (on the device of a GPU build, whose halo goes through the buffers there)
+    if (config.executor != (isDeviceOn() ? Executor::Device : Executor::Host)) {
+      throw std::invalid_argument(
+          "The engine mode runs on the device in a GPU build, and on the host otherwise.");
     }
     int initialized = 0;
     MPI_Initialized(&initialized);
