@@ -32,6 +32,14 @@ namespace seissol::unit_test {
 namespace energytest {
 using monitoring::energy::Part;
 
+//! @brief Whether the name of a file may hold a colon, as those of RAPL (intel-rapl:0) and of the
+//! PCI devices (0000:c1:00.0) in /sys do: not on Windows, which skips the tests that write them
+#ifdef _WIN32
+constexpr bool ColonsInFileNames = false;
+#else
+constexpr bool ColonsInFileNames = true;
+#endif
+
 //! @brief A directory that stands in for the root of a machine, with a /sys of its own: one per
 //! process, as the test cases may run at the same time (ctest -j)
 class FakeRoot {
@@ -182,7 +190,8 @@ TEST_CASE("Energy from the files of HPE Cray power management" *
   CHECK(monitoring::energy::crayPmPowerCap(root.str()).value() == 2500.0);
 }
 
-TEST_CASE("Energy from RAPL" * doctest::test_suite("monitoring")) {
+TEST_CASE("Energy from RAPL" * doctest::test_suite("monitoring") *
+          doctest::skip(!ColonsInFileNames)) {
   const FakeRoot root;
   const std::string powercap = "sys/class/powercap/";
   root.write(powercap + "intel-rapl:0/name", "package-0");
@@ -206,7 +215,8 @@ TEST_CASE("Energy from RAPL" * doctest::test_suite("monitoring")) {
   CHECK(package->read().value().joules == doctest::Approx(150.0));
 }
 
-TEST_CASE("The sensors of a node" * doctest::test_suite("monitoring")) {
+TEST_CASE("The sensors of a node" * doctest::test_suite("monitoring") *
+          doctest::skip(!ColonsInFileNames)) {
   const FakeRoot root;
   root.write("sys/class/powercap/intel-rapl:0/name", "package-0");
   root.write("sys/class/powercap/intel-rapl:0/energy_uj", "1000");
@@ -318,7 +328,8 @@ TEST_CASE("The energy meter counts the nodes" * doctest::test_suite("monitoring"
   }
 }
 
-TEST_CASE("Energy from the power meters of NVIDIA Grace" * doctest::test_suite("monitoring")) {
+TEST_CASE("Energy from the power meters of NVIDIA Grace" * doctest::test_suite("monitoring") *
+          doctest::skip(!ColonsInFileNames)) {
   using Clock = std::chrono::steady_clock;
   const auto seconds = [](Clock::duration duration) {
     return std::chrono::duration<double>(duration).count();
@@ -414,7 +425,8 @@ TEST_CASE("Energy from the power meters of NVIDIA Grace" * doctest::test_suite("
   }
 }
 
-TEST_CASE("The CPUs of AMD Instinct APUs" * doctest::test_suite("monitoring")) {
+TEST_CASE("The CPUs of AMD Instinct APUs" * doctest::test_suite("monitoring") *
+          doctest::skip(!ColonsInFileNames)) {
   const FakeRoot root;
   root.write("sys/class/powercap/intel-rapl:0/name", "package-0");
   root.write("sys/class/powercap/intel-rapl:0/energy_uj", "1000");
