@@ -35,7 +35,10 @@ environment. Each script describes its steps and its environment at its top:
 - `jobs/windows.sh hdf5|easi|build|test`: windows (`DEPS`, `PYTHON`,
   `MPI_HINTS`, `MSMPI_BIN`, `HDF5_VERSION`)
 
-`common.sh` holds what they share (the environment of MPI on the runners),
+`common.sh` holds what they share (the environment of MPI on the runners, and
+an empty directory `keep` in the session directory of Open MPI 4,
+`<tmpdir>/ompi.<host>.<uid>`, which keeps the jobs of MPI that the tests start
+at the same time from removing it under each other's feet),
 `build-easi.sh` builds easi as the jobs need it. The checks of the code itself
 (clang-format, the headers, flake8, ...) run with
 [pre-commit](https://pre-commit.com/): `pre-commit run --all-files`.
