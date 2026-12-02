@@ -24,7 +24,7 @@ rewrite files, so never build at the same time.
 
 usage:
   restructure_tests.py plan
-  restructure_tests.py apply
+  restructure_tests.py apply [--keep-ungathered]
 """
 
 import argparse
@@ -676,7 +676,7 @@ def report_mentions(tests):
         print(result.stdout, end="")
 
 
-def apply(root):
+def apply(root, keep_ungathered=False):
     tests = Tests(root)
     if tests.clashes:
         for new, olds in sorted(tests.clashes.items()):
@@ -686,7 +686,12 @@ def apply(root):
     if unincluded:
         for path in unincluded:
             print(f"not gathered: {path}", file=sys.stderr)
-        raise SystemExit(1)
+        if not keep_ungathered:
+            raise SystemExit(1)
+        print(
+            "(they move by the rules of their directories, but no file gathers them)",
+            file=sys.stderr,
+        )
     comments, years = tests.old_aggregation()
     # the includes as they are before the moves
     tests.old_includes = {
@@ -713,12 +718,18 @@ def apply(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=("plan", "apply"))
+    parser.add_argument(
+        "--keep-ungathered",
+        action="store_true",
+        help="apply although no gathering file includes some tests (e.g. tests that only a branch "
+        "has, to gather by hand afterwards)",
+    )
     args = parser.parse_args()
     root = repo_root()
     if args.command == "plan":
         plan(root)
     else:
-        apply(root)
+        apply(root, keep_ungathered=args.keep_ungathered)
 
 
 if __name__ == "__main__":
