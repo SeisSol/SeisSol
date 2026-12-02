@@ -26,6 +26,7 @@
 #include "Memory/HostData.h"
 #include "Memory/HostSnapshot.h"
 #include "Memory/Tree/Layer.h"
+#include "Monitoring/Counters.h"
 #include "Monitoring/DeviceTimeline.h"
 #include "Monitoring/DeviceTimer.h"
 #include "Monitoring/Instrumentation.h"
@@ -69,6 +70,7 @@
 #include <limits>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -638,6 +640,36 @@ TimeManager::Updates TimeManager::updates() const {
         static_cast<double>(size.dynamicRuptureFaces) * steps;
   }
   return updates;
+}
+
+void TimeManager::registerCounters(monitoring::Counters& counters) const {
+  // the sum over the clusters of the updates that `select` takes from Updates (a function, not a
+  // pointer to the member: on that, the static analyzer of clang-tidy 23 crashes)
+  const auto total = [this](auto select) {
+    return [this, select]() -> std::optional<monitoring::CounterValue> {
+      const auto current = updates();
+      double sum = 0;
+      for (const auto value : select(current)) {
+        sum += value;
+      }
+      return monitoring::CounterValue{.amount = sum, .time = {}};
+    };
+  };
+  counters.add(monitoring::CounterInfo{.name = "cellUpdates",
+                                       .rateName = "cellUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.cells; }));
+  counters.add(monitoring::CounterInfo{.name = "duplicateCellUpdates",
+                                       .rateName = "duplicateCellUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.duplicateCells; }));
+  counters.add(monitoring::CounterInfo{.name = "dynamicRuptureFaceUpdates",
+                                       .rateName = "dynamicRuptureFaceUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.dynamicRuptureFaces; }));
 }
 
 void TimeManager::setFaultOutputManager(seissol::dr::output::OutputManager* faultOutputManager) {
