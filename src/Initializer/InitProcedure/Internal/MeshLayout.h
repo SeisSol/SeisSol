@@ -27,7 +27,7 @@ enum class CellOrder {
   /// the mesh reader's element order: the file's order within a partition
   File,
   /// along a Morton curve of the cells' centroids, ties by global id, so that a cell's neighbors
-  /// lie close to it in storage
+  /// lie close to it in storage (the default)
   Morton
 };
 
@@ -45,7 +45,7 @@ std::vector<ClusterMap> layoutCells(const std::vector<std::size_t>& color,
                                     const std::vector<std::size_t>& ghostColor,
                                     const LTSColorMap& colormap,
                                     const geometry::MeshReader& meshReader,
-                                    CellOrder order = CellOrder::File);
+                                    CellOrder order = CellOrder::Morton);
 
 std::vector<std::vector<std::size_t>> layoutDR(const std::vector<std::size_t>& color,
                                                const std::vector<std::size_t>& ghostColor,
