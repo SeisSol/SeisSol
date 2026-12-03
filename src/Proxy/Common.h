@@ -33,6 +33,9 @@ struct ProxyConfig {
   //! For how many seconds the kernels run before the timed steps (besides one step in any case): a
   //! device raises its clocks only under load, within some hundred milliseconds.
   double warmup{0};
+  //! A file with the cells, neighbors and face relations of a real mesh layer (ProxyLayer), in
+  //! place of random ones; it also gives the number of cells. Empty: random neighbors.
+  std::string layer;
 };
 
 struct ProxyOutput {

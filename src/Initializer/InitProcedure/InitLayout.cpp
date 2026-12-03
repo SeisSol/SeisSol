@@ -211,7 +211,20 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
 
   logInfo() << "Creating mesh layout...";
 
-  const auto meshLayout = internal::layoutCells(colors, colorsGhost, colorMap, meshReader);
+  // the order of the cells within the interior layers (internal::CellOrder)
+  const auto cellOrderName = seissolInstance.env().get<std::string>("CELL_ORDER", "morton");
+  auto cellOrder = internal::CellOrder::Morton;
+  if (cellOrderName == "file") {
+    cellOrder = internal::CellOrder::File;
+  } else if (cellOrderName != "morton") {
+    logError() << "SEISSOL_CELL_ORDER is" << cellOrderName << "; it takes morton or file.";
+  }
+  logInfo() << "Cells within the interior layers:"
+            << (cellOrder == internal::CellOrder::Morton ? "along a Morton curve of their centroids"
+                                                         : "in the mesh's order");
+
+  const auto meshLayout =
+      internal::layoutCells(colors, colorsGhost, colorMap, meshReader, cellOrder);
   auto meshLayoutCopy = meshLayout;
   for (auto& cluster : meshLayoutCopy) {
     for (auto& region : cluster.regions) {

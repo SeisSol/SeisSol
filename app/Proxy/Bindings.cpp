@@ -29,7 +29,8 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
       .def_readwrite("cells", &ProxyConfig::cells)
       .def_readwrite("timesteps", &ProxyConfig::timesteps)
       .def_readwrite("kernel", &ProxyConfig::kernel)
-      .def_readwrite("verbose", &ProxyConfig::verbose);
+      .def_readwrite("verbose", &ProxyConfig::verbose)
+      .def_readwrite("layer", &ProxyConfig::layer);
 
   py::class_<ProxyOutput>(module, "ProxyOutput")
       .def(py::init<>())
