@@ -13,7 +13,7 @@
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Json.h"
 #include "Core/Common/Unit.h"
-#include "Core/Memory/Tree/Layer.h"
+#include "Core/Memory/HostData.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Modules/OutputWorker.h"
 #include "Core/Monitoring/Counters.h"
@@ -390,11 +390,15 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   // the outputs whose interval does not end at the final time write here
   ioStopwatch.start();
 
-  // all data, for the outputs at the end and the analysis
   seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
                                                  "the outputs at the end");
   modules.waitForOutputs();
-  seissolInstance.timeManager().synchronizeTo(initializer::AllocationPlace::Host);
+  // the data the outputs due at the end and the analysis read on the host, as they say (see
+  // Module::hostData(); everything for a module that does not); nothing without them, where a copy
+  // of all data into unified-memory snapshots took up to a minute per run
+  auto hostData = modules.hostDataAt(currentTime_, timeTolerance, true);
+  hostData.merge(seissolInstance.analysisWriter().hostData());
+  seissolInstance.timeManager().synchronizeToHost(hostData, false);
 
   modules.callSyncHook(currentTime_, timeTolerance, true);
   // the outputs end on the main thread, and so does the work on the host for the device

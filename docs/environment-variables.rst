@@ -131,6 +131,11 @@ Thus, we use persistent MPI communication which may reduce communication latency
 
 To disable persistent communication, set ``SEISSOL_MPI_PERSISTENT=0``. Then, SeisSol will use ``MPI_Isend`` and ``MPI_Irecv`` instead. To explicitly enable the persistent communication, set ``SEISSOL_MPI_PERSISTENT=1``. Right now, it is enabled by default.
 
+Cell order
+----------
+
+By default, the cells of every interior layer of a rank are stored along a Morton curve of their centroids, so that the neighbors of a cell lie close to it in memory; the kernels that read the neighbors' data then reuse more of their caches. The copy and ghost layers of the halo exchange keep their order. With ``SEISSOL_CELL_ORDER=file``, the interior layers keep the mesh's order as well, which is the order of the mesh file within a partition. Every cell computes the same in either order; only sums over cells, such as the energy output, may differ in their last digits.
+
 GPU-Specific Environment Variables
 ----------------------------------
 

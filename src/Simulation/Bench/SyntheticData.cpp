@@ -42,8 +42,11 @@
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -197,7 +200,7 @@ SyntheticData<Cfg>::SyntheticData(const BenchSetup& setup)
     : cellCount_(setup.cells), dynamicRupture_(setup.dynamicRupture), plasticity_(setup.plasticity),
       layerId_(initializer::LayerIdentifier(HaloType::Interior, configIdOf<Cfg>(), 0)) {
   initGlobalData();
-  initCells(dynamicRupture_ ? FaceType::DynamicRupture : FaceType::Regular);
+  initCells(dynamicRupture_ ? FaceType::DynamicRupture : FaceType::Regular, setup.meshLayer.get());
   if (plasticity_ != CellPlasticity::None) {
     initPlasticity();
   }
@@ -217,8 +220,12 @@ void SyntheticData<Cfg>::initGlobalData() {
   }
 }
 
+/// The cells take random neighbors and relations, every face of type `faceType`; or, with `mesh`,
+/// the neighbors and relations of a real mesh layer. There, a regular face takes `faceType` and its
+/// neighbor, a ghost neighbor stands in by the cell itself (the proxy has one layer), and a
+/// boundary or fault face is a free surface, which reads the cell's own buffer.
 template <typename Cfg>
-void SyntheticData<Cfg>::initCells(FaceType faceType) {
+void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   const initializer::LTSColorMap map(initializer::EnumLayer<HaloType>({HaloType::Interior}),
                                      initializer::EnumLayer<std::size_t>({0}),
                                      initializer::EnumLayer<ConfigId>({configIdOf<Cfg>()}));
@@ -265,12 +272,23 @@ void SyntheticData<Cfg>::initCells(FaceType faceType) {
     derivatives[cell] = nullptr;
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      cellInformation[cell].faceTypes[face] = faceType;
-      cellInformation[cell].faceRelations[face][0] = sideDist(rng);
+      std::size_t neighbor = cell;
+      if (mesh == nullptr) {
+        cellInformation[cell].faceTypes[face] = faceType;
+        cellInformation[cell].faceRelations[face][0] = sideDist(rng);
+        neighbor = cellDist(rng);
+      } else {
+        const auto meshNeighbor = mesh->neighbors[cell][face];
+        const bool regular = mesh->types[cell][face] == 0;
+        cellInformation[cell].faceTypes[face] = regular ? faceType : FaceType::FreeSurface;
+        cellInformation[cell].faceRelations[face][0] = regular ? mesh->relations[cell][face] : 0;
+        if (regular && meshNeighbor >= 0 && static_cast<std::size_t>(meshNeighbor) < layer.size()) {
+          neighbor = static_cast<std::size_t>(meshNeighbor);
+        }
+      }
       cellInformation[cell].faceRelations[face][1] = 0;
       cellInformation[cell].neighborConfigIds[face] = configIdOf<Cfg>();
 
-      const auto neighbor = cellDist(rng);
       secondaryInformation[cell].faceNeighbors[face].global = neighbor;
       secondaryInformation[cell].faceNeighbors[face].color = 0;
       secondaryInformation[cell].faceNeighbors[face].cell = neighbor;
@@ -281,11 +299,18 @@ void SyntheticData<Cfg>::initCells(FaceType faceType) {
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      if (faceType == FaceType::Regular) {
+      switch (cellInformation[cell].faceTypes[face]) {
+      case FaceType::Regular: {
         const auto neighbor = secondaryInformation[cell].faceNeighbors[face].cell;
         faceNeighbors[cell][face] = buffers[neighbor];
-      } else {
+        break;
+      }
+      case FaceType::FreeSurface:
+        faceNeighbors[cell][face] = buffers[cell];
+        break;
+      default:
         faceNeighbors[cell][face] = nullptr;
+        break;
       }
     }
   }
@@ -302,7 +327,8 @@ void SyntheticData<Cfg>::initCells(FaceType faceType) {
       buffersDevice[cell] = bucketDevice + cell * kernels::SolverOf<Cfg>::IntegralsSize;
       derivativesDevice[cell] = nullptr;
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        if (faceType == FaceType::Regular) {
+        const auto faceTypeOfFace = cellInformation[cell].faceTypes[face];
+        if (faceTypeOfFace == FaceType::Regular || faceTypeOfFace == FaceType::FreeSurface) {
           const auto neighbor = secondaryInformation[cell].faceNeighbors[face].cell;
           faceNeighborsDevice[cell][face] =
               bucketDevice + neighbor * kernels::SolverOf<Cfg>::IntegralsSize;
@@ -570,6 +596,32 @@ void SyntheticData<Cfg>::initDevice() {
     }
     dr::recordFaceBatches(drStorage_);
   }
+}
+
+std::shared_ptr<const ProxyLayer> readProxyLayer(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::array<std::int64_t, 2> header{};
+  if (!file.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || header[0] < 0 ||
+      header[1] < 0) {
+    throw std::runtime_error("The proxy layer " + path + " cannot be read.");
+  }
+  auto layer = std::make_shared<ProxyLayer>();
+  const auto cells = static_cast<std::size_t>(header[0]);
+  layer->ghosts = static_cast<std::size_t>(header[1]);
+  layer->neighbors.resize(cells);
+  layer->relations.resize(cells);
+  layer->types.resize(cells);
+  for (std::size_t cell = 0; cell < cells; ++cell) {
+    if (!file.read(reinterpret_cast<char*>(layer->neighbors[cell].data()),
+                   sizeof(layer->neighbors[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->relations[cell].data()),
+                   sizeof(layer->relations[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->types[cell].data()),
+                   sizeof(layer->types[cell]))) {
+      throw std::runtime_error("The proxy layer " + path + " ends early.");
+    }
+  }
+  return layer;
 }
 
 #define SEISSOL_CONFIG_INSTANTIATE(Cfg) template class SyntheticData<Cfg>;

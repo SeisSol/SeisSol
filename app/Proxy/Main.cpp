@@ -96,6 +96,13 @@ int runMain(int argc, char* argv[]) {
                  "above)",
                  utils::Args::Required,
                  false);
+  args.addOption("layer",
+                 'y',
+                 "A file with the cells, neighbors and face relations of a real mesh layer (as the "
+                 "storage offering's prep_mesh.py writes them), in place of random neighbors; it "
+                 "also gives the number of cells. For the kernels without dynamic rupture.",
+                 utils::Args::Required,
+                 false);
 
   if (args.parse(argc, argv) != utils::Args::Success) {
     return -1;
@@ -136,6 +143,16 @@ int runMain(int argc, char* argv[]) {
   } catch (std::exception& error) {
     std::cerr << error.what() << '\n';
     return -1;
+  }
+
+  if (args.isSet("layer")) {
+    config.layer = args.getArgument<std::string>("layer");
+    for (const auto kernel : config.kernels) {
+      if (kernel == Kernel::NeighborDR || kernel == Kernel::GodunovDR || kernel == Kernel::AllDR) {
+        std::cerr << "A mesh layer (--layer) runs the kernels without dynamic rupture." << '\n';
+        return -1;
+      }
+    }
   }
 
   config.executor = seissol::isDeviceOn() ? seissol::Executor::Device : seissol::Executor::Host;

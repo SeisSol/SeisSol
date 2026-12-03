@@ -47,7 +47,8 @@ constexpr solver::StepParams Step{.time = 0,
 
 /**
  * The data the loops of the proxy run on, in the configuration `Cfg`: an interior layer of cells
- * with random neighbors and arbitrary values. Either all faces of the cells are regular, or all of
+ * with random neighbors, or the neighbors of a real mesh layer (BenchSetup::meshLayer), and
+ * arbitrary values. Either all faces of the cells are regular, or all of
  * them lie on the fault, with four times as many fault faces as cells, whose adjacent cells are
  * random as well. The cells keep the time integrals of their steps in their buffers, which their
  * neighbors read (GTS).
@@ -93,7 +94,7 @@ class SyntheticData {
 
   private:
   void initGlobalData();
-  void initCells(FaceType faceType);
+  void initCells(FaceType faceType, const ProxyLayer* mesh);
   void initPlasticity();
   void initFaults(FrictionLaw frictionLaw);
   void initFaultState(dr::factory::AbstractFactory& factory, FrictionLaw frictionLaw);

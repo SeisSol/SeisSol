@@ -23,6 +23,7 @@
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Instance/Point/Csv.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
@@ -50,15 +51,29 @@
 
 namespace seissol::writer {
 
-void AnalysisWriter::printAnalysis(double simulationTime) {
+bool AnalysisWriter::analyses() const {
   const auto initialConditionType = initialization_.type;
-  if (initialConditionType == seissol::initializer::parameters::InitializationType::Zero ||
-      initialConditionType == seissol::initializer::parameters::InitializationType::Travelling ||
-      initialConditionType ==
-          seissol::initializer::parameters::InitializationType::PressureInjection) {
+  return isEnabled_ &&
+         initialConditionType != seissol::initializer::parameters::InitializationType::Zero &&
+         initialConditionType != seissol::initializer::parameters::InitializationType::Travelling &&
+         initialConditionType !=
+             seissol::initializer::parameters::InitializationType::PressureInjection;
+}
+
+initializer::HostData AnalysisWriter::hostData() const {
+  initializer::HostData data;
+  if (analyses()) {
+    data.add<LTS::Dofs>(*storage_);
+  }
+  return data;
+}
+
+void AnalysisWriter::printAnalysis(double simulationTime) {
+  if (!analyses()) {
     return;
   }
 
+  const auto initialConditionType = initialization_.type;
   logInfo() << "Print analysis for initial conditions" << static_cast<int>(initialConditionType)
             << " at time " << simulationTime;
 
