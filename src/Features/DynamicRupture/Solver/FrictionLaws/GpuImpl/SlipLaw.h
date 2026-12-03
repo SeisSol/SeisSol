@@ -8,27 +8,28 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_SLIPLAW_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_SLIPLAW_H_
 
-#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/SlowVelocityWeakeningLaw.h"
+#include "Core/Common/Real.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/SlipLaw.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::friction_law::gpu {
-template <typename TPMethod>
-class SlipLaw : public SlowVelocityWeakeningLaw<SlipLaw<TPMethod>, TPMethod> {
+
+/// The slip law (see friction_law::SlipLaw) on the device.
+template <typename Cfg, typename TPMethod>
+class SlipLaw final : public BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod>>,
+                      public friction_law::SlipLaw<Cfg, TPMethod> {
   public:
-  using SlowVelocityWeakeningLaw<SlipLaw<TPMethod>, TPMethod>::SlowVelocityWeakeningLaw;
-  using SlowVelocityWeakeningLaw<SlipLaw<TPMethod>, TPMethod>::copyStorageToLocal;
+  explicit SlipLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
+      : BaseFrictionSolver<Cfg, SlipLaw<Cfg, TPMethod>>(drParameters) {}
 
-  static void copySpecificStorageDataToLocal(FrictionLawData* data,
-                                             DynamicRupture::Layer& layerData) {}
-
-  SEISSOL_DEVICE static void updateStateVariable(FrictionLawContext& __restrict ctx,
-                                                 double timeIncrement) {
-    const double localSl0 = ctx.data->sl0[ctx.ltsFace][ctx.pointIndex];
-    const double localSlipRate = ctx.initialVariables.localSlipRate;
-    const double exp1v = std::exp(-localSlipRate * (timeIncrement / localSl0));
-
-    const double stateVarReference = ctx.initialVariables.stateVarReference;
-    ctx.stateVariableBuffer =
-        localSl0 / localSlipRate * std::pow(localSlipRate * stateVarReference / localSl0, exp1v);
+  static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
+                                             DynamicRupture::Layer& layerData) {
+    friction_law::SlipLaw<Cfg, TPMethod>::copySpecificStorageDataToLocal(
+        data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };
 

@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_GRAVITATIONALFREESURFACEBC_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_GRAVITATIONALFREESURFACEBC_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/ODEInt.h"
@@ -17,11 +18,13 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Solver/CellData.h"
 
 #include <utility>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalTable.h"
+#include "WavePropagation/Solver/LinearCK/DeviceAux/KernelsAux.h"
 
 #include <Device/device.h>
 #include <tuple>
@@ -30,7 +33,12 @@
 
 namespace seissol {
 
+/// The gravitational free-surface boundary condition of the configuration `Cfg`.
+template <typename Cfg>
 class GravitationalFreeSurfaceBc {
+  public:
+  using real = Real<Cfg>;
+
   private:
   double gravitationalAcceleration_;
 
@@ -39,13 +47,13 @@ class GravitationalFreeSurfaceBc {
       : gravitationalAcceleration_(gravitationalAcceleration) {};
 
   constexpr static PerformanceEstimate metrics(int8_t face) {
-    return PerformanceEstimate::fromKernel<kernel::fsgKernel>(face);
+    return SEISSOL_KERNEL_ESTIMATE(kernel::fsgKernel<Cfg>, kernel::gpu_fsgKernel<Cfg>)(face);
   }
 
   template <typename MappingKrnl>
   void evaluate(int8_t faceIdx,
                 MappingKrnl&& fsgKernelBase,
-                const CellBoundaryMapping& boundaryMapping,
+                const CellBoundaryMapping<Cfg>& boundaryMapping,
                 real* displacementNodalData,
                 real* integratedDisplacementNodalData,
                 const real* derivatives,
@@ -54,13 +62,11 @@ class GravitationalFreeSurfaceBc {
                 CellMaterialData& materialData) {
     // The material constants are shared by every fused simulation, since those
     // share the cell they run in.
-    kernel::fsgKernel kernel = std::forward<MappingKrnl>(fsgKernelBase);
+    kernel::fsgKernel<Cfg> kernel = std::forward<MappingKrnl>(fsgKernelBase);
 
     assert(boundaryMapping.dataTinv != nullptr);
     assert(boundaryMapping.dataT != nullptr);
 
-    // the kernel reads the rotation in the layout it was generated for, so it
-    // takes the stored values rather than anything a view hands out
     kernel.T = boundaryMapping.dataT;
     kernel.Tinv = boundaryMapping.dataTinv;
     kernel.faceDisplacement = displacementNodalData;
@@ -71,8 +77,8 @@ class GravitationalFreeSurfaceBc {
 
     kernel.fsgpower(0) = timeStepWidth;
 
-    for (std::size_t i = 0; i < ConvergenceOrder; ++i) {
-      kernel.dQ(i) = derivatives + yateto::computeFamilySize<tensor::dQ>(1, i);
+    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+      kernel.dQ(i) = derivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
 
       coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
       powerTmp *= timeStepWidth / static_cast<double>(i + 2);
@@ -97,43 +103,45 @@ class GravitationalFreeSurfaceBc {
   template <typename MappingKrnl>
   void evaluateOnDevice(unsigned faceIdx,
                         MappingKrnl&& fsgKernelBase,
-                        recording::ConditionalPointersToRealsTable& dataTable,
+                        recording::ConditionalTable& dataTable,
                         double timeStepWidth,
-                        device::DeviceInstance& device,
+                        device::DeviceInstance& /*device*/,
                         seissol::parallel::runtime::StreamRuntime& runtime) {
 
     using namespace seissol::recording;
     auto* deviceStream = runtime.stream();
     const ConditionalKey key(
         *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, faceIdx);
-    if (dataTable.find(key) != dataTable.end()) {
-      const size_t numElements{dataTable[key].get(inner_keys::Wp::Id::Derivatives)->getSize()};
+    if (dataTable.contains(key)) {
+      const size_t numElements{
+          dataTable[key].get<real*>(inner_keys::Wp::Id::Derivatives)->getSize()};
 
-      auto** constantData = dataTable[key].get(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
+      auto** constantData =
+          dataTable[key].get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
 
-      auto** TinvDataPtrs = dataTable[key].get(inner_keys::Wp::Id::Tinv)->getDeviceDataPtr();
-      auto** TDataPtrs = dataTable[key].get(inner_keys::Wp::Id::T)->getDeviceDataPtr();
+      auto** tinvDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::Tinv)->getDeviceDataPtr();
+      auto** tDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::T)->getDeviceDataPtr();
       auto** derivativesPtrs =
-          dataTable[key].get(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
+          dataTable[key].get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
 
       auto** displacementsPtrs =
-          dataTable[key].get(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
+          dataTable[key].get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
       auto** integratedDisplacementNodalPtrs =
-          dataTable[key].get(inner_keys::Wp::Id::NodalAvgDisplacements)->getDeviceDataPtr();
+          dataTable[key].get<real*>(inner_keys::Wp::Id::NodalAvgDisplacements)->getDeviceDataPtr();
 
-      kernel::gpu_fsgKernel kernel = std::forward<MappingKrnl>(fsgKernelBase);
+      kernel::gpu_fsgKernel<Cfg> kernel = std::forward<MappingKrnl>(fsgKernelBase);
 
       kernel.invImp = const_cast<const real**>(constantData);
       kernel.rhoG = const_cast<const real**>(constantData);
       kernel.extraOffset_invImp = 0;
       kernel.extraOffset_rhoG = 1;
 
-      for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ>(); ++i) {
+      for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
         kernel.dQ(i) = const_cast<const real**>(derivativesPtrs);
-        kernel.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ>(1, i);
+        kernel.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
       }
-      kernel.Tinv = const_cast<const real**>(TinvDataPtrs);
-      kernel.T = const_cast<const real**>(TDataPtrs);
+      kernel.Tinv = const_cast<const real**>(tinvDataPtrs);
+      kernel.T = const_cast<const real**>(tDataPtrs);
       kernel.faceDisplacement = displacementsPtrs;
       kernel.Iint = integratedDisplacementNodalPtrs;
 
@@ -142,7 +150,7 @@ class GravitationalFreeSurfaceBc {
 
       kernel.fsgpower(0) = timeStepWidth;
 
-      for (std::size_t i = 0; i < ConvergenceOrder; ++i) {
+      for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
         coeffTmp *= timeStepWidth / static_cast<double>(i + 1);
         powerTmp *= timeStepWidth / static_cast<double>(i + 2);
 

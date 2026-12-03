@@ -16,11 +16,7 @@ include(sources.cmake)
 
 add_subdirectory(Core)
 
-add_subdirectory(DynamicRupture)
-
 add_subdirectory(Features)
-
-add_subdirectory(Proxy)
 
 add_subdirectory(Simulation)
 

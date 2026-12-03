@@ -7,44 +7,55 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_
 
-#include "Config.h"
+#include "Core/Common/Real.h"
 #include "Core/Numerical/TimeBasis.h"
-#include "Kernels/Precision.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
 #include "WavePropagation/Solver/STP/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 // IWYU pragma: begin_exports
 
+// the kernels of the solvers the configurations of the build advance their cells with
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
 #include "WavePropagation/Solver/LinearCKAnelastic/Local.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Neighbor.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Time.h"
-#elif defined(SEISSOL_KERNELS_STP)
+#endif
+#if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
 #include "WavePropagation/Solver/LinearCK/Local.h"
 #include "WavePropagation/Solver/LinearCK/Neighbor.h"
-#include "WavePropagation/Solver/STP/Time.h"
-#else
+#endif
+#ifdef SEISSOL_KERNELS_LINEARCK
 #include "WavePropagation/Solver/LinearCK/Time.h"
+#endif
+#ifdef SEISSOL_KERNELS_STP
+#include "WavePropagation/Solver/STP/Time.h"
 #endif
 
 // IWYU pragma: end_exports
 
 namespace seissol::kernels {
 
-// some typename shortcuts
+// the kernels of the solver of a configuration `Cfg`
 
-using Solver = model::MaterialT::Solver;
+template <typename Cfg>
+using Time = SolverOf<Cfg>::TimeKernelT;
+template <typename Cfg>
+using Spacetime = SolverOf<Cfg>::SpacetimeKernelT;
+template <typename Cfg>
+using Local = SolverOf<Cfg>::LocalKernelT;
+template <typename Cfg>
+using Neighbor = SolverOf<Cfg>::NeighborKernelT;
 
-using Time = Solver::TimeKernelT;
-using Spacetime = Solver::SpacetimeKernelT;
-using Local = Solver::LocalKernelT;
-using Neighbor = Solver::NeighborKernelT;
+/// The time basis the solver of the configuration `Cfg` expands in.
+template <typename Cfg>
+using TimeBasis = SolverOf<Cfg>::template TimeBasis<Real<Cfg>>;
 
-inline Solver::TimeBasis<real> timeBasis() {
-  return Solver::TimeBasis<real>(Config::ConvergenceOrder);
+template <typename Cfg>
+TimeBasis<Cfg> timeBasis() {
+  return TimeBasis<Cfg>(Cfg::ConvergenceOrder);
 }
 
 } // namespace seissol::kernels

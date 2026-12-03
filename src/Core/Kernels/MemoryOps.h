@@ -10,7 +10,6 @@
 #define SEISSOL_SRC_CORE_KERNELS_MEMORYOPS_H_
 
 #include "Alignment.h"
-#include "Kernels/Precision.h"
 
 #ifdef __AVX512F__
 

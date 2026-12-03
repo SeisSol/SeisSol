@@ -7,52 +7,67 @@
 
 #include "AgingLaw.h"
 #include "BaseFrictionSolver.h"
+#include "Config.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "FastVelocityWeakeningLaw.h"
-#include "FrictionSolverInterface.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "ImposedSlipRates.h"
 #include "LinearSlipWeakening.h"
 #include "NoFault.h"
-#include "RateAndState.h"
 #include "SevereVelocityWeakeningLaw.h"
 #include "SlipLaw.h"
-#include "SlowVelocityWeakeningLaw.h"
 #include "SourceTimeFunction.h"
 #include "ThermalPressurization/NoTP.h"
 #include "ThermalPressurization/ThermalPressurization.h"
 
+#include <cstddef>
 #include <sycl/sycl.hpp>
 
 namespace seissol::dr::friction_law::gpu {
 
-template <typename T>
-void BaseFrictionSolver<T>::evaluateKernel(seissol::parallel::runtime::StreamRuntime& runtime,
-                                           double fullUpdateTime,
-                                           const double* timeWeights,
-                                           const FrictionTime& frictionTime) {
-  auto* queue = reinterpret_cast<sycl::queue*>(runtime.stream());
+template <typename Cfg, typename T>
+void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::StreamRuntime& runtime,
+                                                double fullUpdateTime,
+                                                const double* timeWeights,
+                                                const FrictionSolver::FrictionTime& frictionTime) {
+  auto& queue = *reinterpret_cast<sycl::queue*>(runtime.stream());
 
-  FrictionLawArgs args{};
+  // A work-group holds a whole face, all points of all fused simulations, as the points of a face
+  // meet in its local memory (resample). GPUs allow at most 1024 work-items in a group (some
+  // fewer, which the launch then reports).
+  constexpr std::size_t MaxWorkGroupSize = 1024;
+  static_assert(misc::NumPaddedPoints<Cfg> <= MaxWorkGroupSize,
+                "The points of a fault face, of all fused simulations, need more work-items than a "
+                "work-group can have; use fewer fused simulations or a lower order.");
+
+  FrictionLawArgs<Cfg> args{};
   args.data = this->data_;
   args.spaceWeights = this->devSpaceWeights_;
   args.resampleMatrix = this->resampleMatrix_;
   args.tpInverseFourierCoefficients = this->devTpInverseFourierCoefficients_;
   args.tpGridPoints = this->devTpGridPoints_;
   args.heatSource = this->devHeatSource_;
-  std::copy_n(timeWeights, misc::TimeSteps, args.timeWeights);
-  std::copy_n(frictionTime.deltaT.data(), misc::TimeSteps, args.deltaT);
+  std::copy_n(timeWeights, misc::TimeSteps<Cfg>, args.timeWeights);
+  std::copy_n(frictionTime.deltaT.data(), misc::TimeSteps<Cfg>, args.deltaT);
   args.fullUpdateTime = fullUpdateTime;
+  args.clock = this->clock_;
 
-  sycl::nd_range rng{{this->currLayerSize_ * misc::NumPaddedPoints}, {misc::NumPaddedPoints}};
-  queue->submit([&](sycl::handler& cgh) {
-    // NOLINTNEXTLINE
-    sycl::local_accessor<real> sharedMemory(misc::NumPaddedPoints, cgh);
+  sycl::nd_range rng{{this->currLayerSize_ * misc::NumPaddedPoints<Cfg>},
+                     {misc::NumPaddedPoints<Cfg>}};
+  queue.submit([&](sycl::handler& cgh) {
+    // the kernel writes to the local memory through it
+    // NOLINTNEXTLINE(misc-const-correctness)
+    sycl::local_accessor<real> sharedMemory(misc::NumPaddedPoints<Cfg>, cgh);
 
     cgh.parallel_for(rng, [=](sycl::nd_item<1> item) {
-      FrictionLawContext ctx{};
+      FrictionLawContext<Cfg> ctx{};
       ctx.sharedMemory = &sharedMemory[0];
       ctx.item = reinterpret_cast<void*>(&item);
       ctx.data = args.data;
       ctx.args = &args;
+      ctx.fullUpdateTime =
+          args.clock != nullptr ? static_cast<real>(*args.clock) : args.fullUpdateTime;
 
       const auto ltsFace = item.get_group().get_group_id(0);
       const auto pointIndex = item.get_local_id(0);
@@ -65,29 +80,28 @@ void BaseFrictionSolver<T>::evaluateKernel(seissol::parallel::runtime::StreamRun
   });
 }
 
-template class BaseFrictionSolver<NoFault>;
-template class BaseFrictionSolver<
-    LinearSlipWeakeningBase<LinearSlipWeakeningLaw<NoSpecialization>>>;
-template class BaseFrictionSolver<LinearSlipWeakeningBase<LinearSlipWeakeningLaw<BiMaterialFault>>>;
-template class BaseFrictionSolver<LinearSlipWeakeningBase<LinearSlipWeakeningLaw<TPApprox>>>;
-template class BaseFrictionSolver<
-    RateAndStateBase<SlowVelocityWeakeningLaw<AgingLaw<NoTP>, NoTP>, NoTP>>;
-template class BaseFrictionSolver<
-    RateAndStateBase<SlowVelocityWeakeningLaw<SlipLaw<NoTP>, NoTP>, NoTP>>;
-template class BaseFrictionSolver<RateAndStateBase<FastVelocityWeakeningLaw<NoTP>, NoTP>>;
-template class BaseFrictionSolver<RateAndStateBase<SevereVelocityWeakeningLaw<NoTP>, NoTP>>;
-template class BaseFrictionSolver<RateAndStateBase<
-    SlowVelocityWeakeningLaw<AgingLaw<ThermalPressurization>, ThermalPressurization>,
-    ThermalPressurization>>;
-template class BaseFrictionSolver<RateAndStateBase<
-    SlowVelocityWeakeningLaw<SlipLaw<ThermalPressurization>, ThermalPressurization>,
-    ThermalPressurization>>;
-template class BaseFrictionSolver<
-    RateAndStateBase<FastVelocityWeakeningLaw<ThermalPressurization>, ThermalPressurization>>;
-template class BaseFrictionSolver<
-    RateAndStateBase<SevereVelocityWeakeningLaw<ThermalPressurization>, ThermalPressurization>>;
-template class BaseFrictionSolver<ImposedSlipRates<YoffeSTF>>;
-template class BaseFrictionSolver<ImposedSlipRates<GaussianSTF>>;
-template class BaseFrictionSolver<ImposedSlipRates<DeltaSTF>>;
+// the argument is a type, which the check takes for an expression in template arguments
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
+  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>>>;      \
+  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>>>;       \
+  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>>>;              \
+  template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, NoTP<Cfg>>>;                                \
+  template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, NoTP<Cfg>>>;                                 \
+  template class BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;                \
+  template class BaseFrictionSolver<Cfg, SevereVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;              \
+  template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, ThermalPressurization<Cfg>>>;               \
+  template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, ThermalPressurization<Cfg>>>;                \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    FastVelocityWeakeningLaw<Cfg, ThermalPressurization<Cfg>>>;    \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    SevereVelocityWeakeningLaw<Cfg, ThermalPressurization<Cfg>>>;  \
+  template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, YoffeSTF<Cfg>>>;                    \
+  template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, GaussianSTF<Cfg>>>;                 \
+  template class BaseFrictionSolver<Cfg, ImposedSlipRates<Cfg, DeltaSTF<Cfg>>>;
+// NOLINTEND(bugprone-macro-parentheses)
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
 
 } // namespace seissol::dr::friction_law::gpu

@@ -10,34 +10,36 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_LOCAL_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_LOCAL_H_
 
+#include "Core/Common/Real.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/InitialField.h"
-#include "WavePropagation/Solver/AnalyticalBoundary.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Local.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
 
 #include <memory>
 
 namespace seissol::kernels::solver::linearckanelastic {
-class Local : public LocalKernel {
+template <typename Cfg>
+class Local : public LocalKernel<Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& global) override;
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
 
   void computeIntegral(real* timeIntegratedDoFs,
-                       LTS::Ref& data,
-                       LocalTmp& tmp,
+                       LTS::Ref<Cfg>& data,
+                       LocalTmp<Cfg>& tmp,
                        double time,
                        double timeStepWidth) override;
 
-  void computeBatchedIntegral(recording::ConditionalPointersToRealsTable& dataTable,
-                              recording::ConditionalIndicesTable& indicesTable,
+  void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                               double timeStepWidth,
                               seissol::parallel::runtime::StreamRuntime& runtime) override;
 
-  void evaluateBatchedTimeDependentBc(recording::ConditionalPointersToRealsTable& dataTable,
-                                      recording::ConditionalIndicesTable& indicesTable,
+  void evaluateBatchedTimeDependentBc(recording::ConditionalTable& dataTable,
                                       LTS::Layer& layer,
-                                      double time,
+                                      const double* time,
                                       double timeStepWidth,
                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
 
@@ -45,26 +47,20 @@ class Local : public LocalKernel {
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override;
 
   protected:
-  kernel::volumeExt volumeKernelPrototype_;
-  kernel::faceTrace faceTraceKernelPrototype_;
-  kernel::local localKernelPrototype_;
+  kernel::volumeExt<Cfg> volumeKernelPrototype_;
+  kernel::localFluxExt<Cfg> localFluxKernelPrototype_;
+  kernel::local<Cfg> localKernelPrototype_;
 
-  kernel::fsgFlux fsgFlux_;
-  kernel::dirichletFlux dirichletFlux_;
-  // what a boundary folds into the local flux solver, where the corrector does not apply it
-  // (appliesFoldApart)
-  kernel::foldedBoundaryFlux foldedBoundaryFlux_;
-  kernel::localFluxNodal nodalLfKrnlPrototype_;
-
-  kernels::AnalyticalBoundary analyticalBoundary_;
+  //! the boundary conditions that the local integral computes
+  LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
-  // the traces of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceTraces deviceFaceTracesKernelPrototype_;
-  kernel::gpu_local deviceLocalKernelPrototype_;
-
-  kernel::gpu_dirichletFlux deviceDirichletFlux_;
-  kernel::gpu_foldedBoundaryFlux deviceFoldedBoundaryFlux_;
+  kernel::gpu_volumeExt<Cfg> deviceVolumeKernelPrototype_;
+  kernel::gpu_localFluxExt<Cfg> deviceLocalFluxKernelPrototype_;
+  kernel::gpu_local<Cfg> deviceLocalKernelPrototype_;
+  kernel::gpu_fluxLocalAll<Cfg> deviceFluxLocalAllKernelPrototype_;
+  // folds the extended DOFs into the DOFs and the memory variables, as the neighbor integral does
+  kernel::gpu_neighbor<Cfg> deviceFoldKrnlPrototype_;
 #endif
 };
 } // namespace seissol::kernels::solver::linearckanelastic

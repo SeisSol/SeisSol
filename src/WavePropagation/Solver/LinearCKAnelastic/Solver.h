@@ -9,7 +9,6 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstddef>
 #include <yateto/InitTools.h>
@@ -21,39 +20,44 @@ class MonomialBasis;
 
 namespace seissol::kernels::solver::linearckanelastic {
 
+template <typename Cfg>
 class Spacetime;
+template <typename Cfg>
 class Time;
+template <typename Cfg>
 class Local;
+template <typename Cfg>
 class Neighbor;
 
+template <typename Cfg>
 struct AnelasticLocalData;
+template <typename Cfg>
 struct AnelasticNeighborData;
 
+/// The solver as a configuration `Cfg` runs it, with the kernels of `Cfg`.
+template <typename Cfg>
 struct Solver {
-  using SpacetimeKernelT = Spacetime;
-  using TimeKernelT = Time;
-  using LocalKernelT = Local;
-  using NeighborKernelT = Neighbor;
+  using SpacetimeKernelT = Spacetime<Cfg>;
+  using TimeKernelT = Time<Cfg>;
+  using LocalKernelT = Local<Cfg>;
+  using NeighborKernelT = Neighbor<Cfg>;
 
   template <typename RealT>
   using TimeBasis = seissol::numerical::MonomialBasis<RealT>;
 
-  /// Every face type. Where the flux reads the material at the points of a face, the map a
-  /// condition folds into the flux matrix of the face is applied apart (appliesFoldApart).
   static constexpr FaceTypeSupport implementsFaceType(FaceType /*faceType*/) {
     return faceTypeSupported();
   }
 
-  static constexpr std::size_t IntegralsSize = tensor::I::size();
-  static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ>();
-  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
-  /// derivatives.
-  static constexpr std::size_t FaceTraceSize = tensor::faceTrace::size();
-  static constexpr std::size_t FaceDerivativesSize =
-      yateto::computeFamilySize<tensor::faceDerivatives>();
+  /// The memory variables keep the mechanism in a tensor dimension of their own, apart from the
+  /// quantity axis.
+  static constexpr bool FusedMechanisms = false;
 
-  using LocalData = AnelasticLocalData;
-  using NeighborData = AnelasticNeighborData;
+  static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
+  static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ<Cfg>>();
+
+  using LocalData = AnelasticLocalData<Cfg>;
+  using NeighborData = AnelasticNeighborData<Cfg>;
 };
 
 } // namespace seissol::kernels::solver::linearckanelastic

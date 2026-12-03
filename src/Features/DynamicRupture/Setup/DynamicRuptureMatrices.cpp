@@ -10,142 +10,45 @@
 #include "DynamicRuptureMatrices.h"
 
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/MultipleSimulations.h"
-#include "Core/Geometry/CellGeometry.h"
-#include "Core/Geometry/FaceTransform.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
-#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "DynamicRupture/FaultGeometry.h"
-#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/FaceSamples.h"
-#include "Initializer/Model/FaultFlux.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/Impedance.h"      // IWYU pragma: keep
 #include "WavePropagation/Physics/ImpedanceBase.h"
-#include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
+#include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
 namespace seissol::initializer {
 
 namespace {
-
-/**
- * What a fault face carries at each of its points where it may be curved: the rotation into the
- * coordinates of the fault (transposed, as DRGodunovData::dataTinvT), the one back out of them (as
- * dr::FaultFluxLayout), the scale each side lifts with -- the surface Jacobian, over the Jacobian
- * determinant of the cell of that side at the point unless that cell is weight-adjusted (its weight
- * carries it, see CurvedCell::setWeightScale), with the sign of the side -- and the doubled area of
- * the face.
- */
-struct FaultFaceAtPoints {
-  std::vector<real> rotationIntoFault;
-  std::vector<real> rotationOutOfFault;
-  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints> scalePlus{};
-  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints> scaleMinus{};
-  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints> surfaceJacobians{};
-  double doubledSurfaceArea{};
-};
-
-FaultFaceAtPoints faultFaceAtPoints(const seissol::geometry::MeshReader& meshReader,
-                                    std::size_t meshFace,
-                                    bool plusWeightAdjusted,
-                                    bool minusWeightAdjusted) {
-  using seissol::dr::misc::NumBoundaryGaussPoints;
-  const auto& fault = meshReader.getFault()[meshFace];
-  const auto frames = seissol::dr::faultFramesAtPoints(meshFace, meshReader);
-
-  FaultFaceAtPoints face;
-  std::vector<std::array<real, tensor::T::size()>> rotations(frames.size());
-  std::vector<std::array<real, tensor::Tinv::size()>> inverses(frames.size());
-  for (std::size_t point = 0; point < frames.size(); ++point) {
-    auto matT = init::T::view::create(rotations[point].data());
-    auto matTinv = init::Tinv::view::create(inverses[point].data());
-    seissol::model::getFaceRotationMatrix(
-        frames[point].normal, frames[point].tangent1, frames[point].tangent2, matT, matTinv);
-  }
-  face.rotationIntoFault.resize(tensor::TinvTPoints::size());
-  init::TinvTPoints::view::create(face.rotationIntoFault.data())
-      .forall([&](const auto* entry, auto& value) {
-        value = init::Tinv::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
-      });
-  face.rotationOutOfFault.resize(tensor::TPoints::size());
-  init::TPoints::view::create(face.rotationOutOfFault.data())
-      .forall([&](const auto* entry, auto& value) {
-        value = init::T::view::create(rotations[entry[0]].data())(entry[1], entry[2]);
-      });
-
-  const auto weights = init::quadweights::view::create(init::quadweights::Values);
-  for (std::size_t point = 0; point < NumBoundaryGaussPoints; ++point) {
-    face.surfaceJacobians[point] = frames[point].surfaceJacobian;
-    face.doubledSurfaceArea += 2.0 * weights(point) * frames[point].surfaceJacobian;
-  }
-
-  // a side that is not on this rank blows up the solution if its scale is used by mistake
-  const auto scales = [&](const decltype(fault.element)& element,
-                          std::int8_t side,
-                          seissol::geometry::FaceOrientation orientation,
-                          double sign,
-                          bool weightAdjusted,
-                          std::array<double, NumBoundaryGaussPoints>& target) {
-    if (!element.hasValue()) {
-      target.fill(sign * 1.e99);
-      return;
-    }
-    const auto cell = seissol::geometry::cellTransformOf(element.value(), meshReader);
-    const auto ofSide =
-        seissol::geometry::faceTransformOf(element.value(), side, meshReader, orientation);
-    for (std::size_t point = 0; point < NumBoundaryGaussPoints; ++point) {
-      const auto chiTau = seissol::dr::quadraturePoint(point);
-      const auto jacobian = cell->refToSpaceJacobian(ofSide->refToCell(chiTau));
-      target[point] = sign * ofSide->surfaceJacobian(chiTau) /
-                      (weightAdjusted ? 1.0 : std::abs(jacobian.determinant()));
-    }
-  };
-  scales(fault.element,
-         fault.side,
-         seissol::geometry::FaceOrientation::Local,
-         -1.0,
-         plusWeightAdjusted,
-         face.scalePlus);
-  const auto minusOrientation = fault.neighborElement.hasValue()
-                                    ? static_cast<seissol::geometry::FaceOrientation>(
-                                          meshReader.getElements()[fault.neighborElement.value()]
-                                              .sideOrientations[fault.neighborSide])
-                                    : seissol::geometry::FaceOrientation::Rotate0;
-  scales(fault.neighborElement,
-         fault.neighborSide,
-         minusOrientation,
-         1.0,
-         minusWeightAdjusted,
-         face.scaleMinus);
-  return face;
-}
 
 void surfaceAreaAndVolume(const seissol::geometry::MeshReader& meshReader,
                           std::size_t meshId,
@@ -175,8 +78,8 @@ void copyEigenToYateto(const Eigen::Matrix<T, Dim1, Dim2>& matrix,
   // (the dim praameters need to be int due to Eigen)
 
   tensorView.setZero();
-  for (size_t row = 0; row < Dim1; ++row) {
-    for (size_t col = 0; col < Dim2; ++col) {
+  for (size_t row = 0; std::cmp_less(row, Dim1); ++row) {
+    for (size_t col = 0; std::cmp_less(col, Dim2); ++col) {
       tensorView(row, col) = static_cast<S>(matrix(row, col));
     }
   }
@@ -210,99 +113,31 @@ void copyEigenToYateto(const Eigen::Matrix<T, Dim1, Dim2>& matrix,
   }
 }
 
-/// The scalar impedances of one point of a fault face, from the density and the wave speeds on
-/// either side of it there. They are read from what setWaveSpeeds kept rather than from the
-/// material again, since the P wave speed of a poroelastic material is an eigenvalue problem.
-void setIsotropicImpedance(seissol::dr::ImpedancesAndEta& impAndEta,
-                           std::size_t point,
-                           const seissol::dr::WaveSpeeds& plus,
-                           const seissol::dr::WaveSpeeds& minus) {
-  const double zp = plus.density(point) * plus.pWaveVelocity(point);
-  const double zpNeig = minus.density(point) * minus.pWaveVelocity(point);
-  const double zs = plus.density(point) * plus.sWaveVelocity(point);
-  const double zsNeig = minus.density(point) * minus.sWaveVelocity(point);
-
-  impAndEta.zp.set(point, zp);
-  impAndEta.zpNeig.set(point, zpNeig);
-  impAndEta.zs.set(point, zs);
-  impAndEta.zsNeig.set(point, zsNeig);
-
-  impAndEta.invZp.set(point, 1.0 / zp);
-  impAndEta.invZpNeig.set(point, 1.0 / zpNeig);
-  impAndEta.invZs.set(point, 1.0 / zs);
-  impAndEta.invZsNeig.set(point, 1.0 / zsNeig);
-
-  impAndEta.etaP.set(point, 1.0 / (1.0 / zp + 1.0 / zpNeig));
-  impAndEta.invEtaS.set(point, 1.0 / zs + 1.0 / zsNeig);
-  impAndEta.etaS.set(point, 1.0 / (1.0 / zs + 1.0 / zsNeig));
-}
-
-/// The density and the wave speeds of one side of a fault face, at one point of it. The scalar
-/// impedances are formed from them rather than from the material again, which for a poroelastic
-/// one would solve its eigenproblem once more; the traction averaging of an isotropic material,
-/// where that costs nothing, still reads the material itself.
-template <typename MaterialT>
-void setWaveSpeeds(seissol::dr::WaveSpeeds& waveSpeeds,
-                   std::size_t point,
-                   const MaterialT& material) {
-  waveSpeeds.density.set(point, material.getDensity());
-  waveSpeeds.pWaveVelocity.set(point, material.getPWaveSpeed());
-  waveSpeeds.sWaveVelocity.set(point, material.getSWaveSpeed());
-}
-
-/// The traction averaging matrices of one point of a fault face whose impedances are scalars:
-/// each side enters the traction of the interface with eta / Z of its own impedance.
-template <typename MaterialT>
-void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices& impedanceMatrices,
-                                   std::size_t point,
-                                   const MaterialT& plusMaterial,
-                                   const MaterialT& minusMaterial) {
-  auto tractionPlusMatrix =
-      init::tractionPlusMatrix::view::create(impedanceMatrices.tractionPlus.at(point));
-  auto tractionMinusMatrix =
-      init::tractionMinusMatrix::view::create(impedanceMatrices.tractionMinus.at(point));
-  const double cZpP = plusMaterial.getDensity() * plusMaterial.getPWaveSpeed();
-  const double cZsP = plusMaterial.getDensity() * plusMaterial.getSWaveSpeed();
-  const double cZpM = minusMaterial.getDensity() * minusMaterial.getPWaveSpeed();
-  const double cZsM = minusMaterial.getDensity() * minusMaterial.getSWaveSpeed();
-  const double etaP = cZpP * cZpM / (cZpP + cZpM);
-  const double etaS = cZsP * cZsM / (cZsP + cZsM);
-
-  tractionPlusMatrix.setZero();
-  tractionPlusMatrix(0, 0) = etaP / cZpP;
-  tractionPlusMatrix(3, 1) = etaS / cZsP;
-  tractionPlusMatrix(5, 2) = etaS / cZsP;
-
-  tractionMinusMatrix.setZero();
-  tractionMinusMatrix(0, 0) = etaP / cZpM;
-  tractionMinusMatrix(3, 1) = etaS / cZsM;
-  tractionMinusMatrix(5, 2) = etaS / cZsM;
-}
-
 /**
  * The "general" material case: impedance, eta and traction averaging matrices of a face whose
- * admittance is a full matrix, from the admittances of both sides, at one point of the face.
+ * admittance is a full matrix, from the admittances of both sides.
  *
- * A template, so that the `if constexpr` below depends on MaterialT: every build instantiates it
- * with its own material, but the body is only compiled for the materials that take this path.
+ * A template, so that the `if constexpr` below depends on MaterialT: every configuration
+ * instantiates it with its own material, but the body is only compiled for the materials that take
+ * this path.
  * Their code generator gives the traction averaging matrices the full pattern, and their Riemann
  * problem couples the traction components. Everything else, isotropic elastic and viscoelastic
  * included, uses the scalar impedances.
  */
-template <typename MaterialT>
+template <typename Cfg, typename MaterialT>
 void initializeFaultImpedance(const Fault& fault,
                               std::size_t meshFace,
-                              std::size_t point,
                               const MaterialT& plusMaterial,
                               const MaterialT& minusMaterial,
-                              seissol::dr::ImpedanceMatrices& impedanceMatrices,
-                              seissol::dr::ImpedancesAndEta& impAndEta) {
+                              seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
+                              DRGodunovData<Cfg>& godunovData,
+                              seissol::dr::ImpedancesAndEta<Cfg>& impAndEta) {
   if constexpr (MaterialT::Type == seissol::model::MaterialType::Anisotropic ||
                 MaterialT::Type == seissol::model::MaterialType::Poroelastic) {
     using ImpedanceCompute = seissol::model::ImpedanceCompute<MaterialT>;
     constexpr std::size_t N = ImpedanceCompute::Dim;
     // Zplus, Zminus and eta all share this dimension in the code generator
-    static_assert(N == tensor::Zminus::Shape[0],
+    static_assert(N == tensor::Zminus<Cfg>::Shape[0],
                   "The impedance tensors of the code generator do not match the material.");
 
     // the normal/tangent vectors are already normalized
@@ -334,7 +169,7 @@ void initializeFaultImpedance(const Fault& fault,
             seissol::initializer::model::checkFaultImpedance(faultImpedance, CheckSelfAdjoint);
         violation.has_value()) {
       logError() << "Invalid dynamic rupture impedance at fault face" << meshFace << ":"
-                 << violation.value();
+                 << *violation;
     }
 
     const auto& impedanceMatrix = faultImpedance.admittancePlus;
@@ -346,13 +181,13 @@ void initializeFaultImpedance(const Fault& fault,
     const Eigen::Matrix<double, N, N> bMatrix = faultImpedance.bPlus.transpose();
     const Eigen::Matrix<double, N, N> bNeigMatrix = faultImpedance.bMinus.transpose();
 
-    auto impedanceView = init::Zplus::view::create(impedanceMatrices.impedance.at(point));
-    auto impedanceNeigView = init::Zminus::view::create(impedanceMatrices.impedanceNeig.at(point));
-    auto etaView = init::eta::view::create(impedanceMatrices.eta.at(point));
+    auto impedanceView = init::Zplus<Cfg>::view::create(impedanceMatrices.impedance);
+    auto impedanceNeigView = init::Zminus<Cfg>::view::create(impedanceMatrices.impedanceNeig);
+    auto etaView = init::eta<Cfg>::view::create(impedanceMatrices.eta);
     auto tractionPlusMatrix =
-        init::tractionPlusMatrix::view::create(impedanceMatrices.tractionPlus.at(point));
+        init::tractionPlusMatrix<Cfg>::view::create(godunovData.tractionPlusMatrix);
     auto tractionMinusMatrix =
-        init::tractionMinusMatrix::view::create(impedanceMatrices.tractionMinus.at(point));
+        init::tractionMinusMatrix<Cfg>::view::create(godunovData.tractionMinusMatrix);
 
     copyEigenToYateto(impedanceMatrix, impedanceView);
     copyEigenToYateto(impedanceNeigMatrix, impedanceNeigView);
@@ -367,8 +202,8 @@ void initializeFaultImpedance(const Fault& fault,
     // the fault receiver output, which evaluates them on the plus side
     for (std::size_t col = 0; col < N; ++col) {
       for (std::size_t row = 0; row < 3; ++row) {
-        impedanceMatrices.lateralStress.at(point)[col * 3 + row] =
-            static_cast<real>(faultImpedance.lateralStressPlus(row, col));
+        impedanceMatrices.lateralStress[col * 3 + row] =
+            static_cast<Real<Cfg>>(faultImpedance.lateralStressPlus(row, col));
       }
     }
 
@@ -383,13 +218,377 @@ void initializeFaultImpedance(const Fault& fault,
       const double invZsNeig = faultImpedance.admittanceMinus(1, 1);
       const double etaS = faultImpedance.eta(1, 1);
 
-      impAndEta.zs.set(point, 1.0 / invZs);
-      impAndEta.zsNeig.set(point, 1.0 / invZsNeig);
-      impAndEta.invZs.set(point, invZs);
-      impAndEta.invZsNeig.set(point, invZsNeig);
-      impAndEta.etaS.set(point, etaS);
-      impAndEta.invEtaS.set(point, 1.0 / etaS);
+      impAndEta.zs = 1.0 / invZs;
+      impAndEta.zsNeig = 1.0 / invZsNeig;
+      impAndEta.invZs = invZs;
+      impAndEta.invZsNeig = invZsNeig;
+      impAndEta.etaS = etaS;
+      impAndEta.invEtaS = 1.0 / etaS;
     }
+  }
+}
+
+/// Writes TinvT, the transpose of matTinv. Through the view rather than through a kernel, because
+/// TinvT is stored in whichever layout the projections read it from -- packed to its sparsity
+/// pattern where the build can take a packed operand -- and a packed destination is not something
+/// the generated copy can write. forall visits the entries the view actually stores, so the same
+/// line fills a dense and a packed TinvT, and the entries a packed one leaves out are the ones the
+/// rotation has no value for anyway.
+///
+/// A function of its own rather than part of the body of the loop over the faces: with the lambda
+/// in an OpenMP loop, NVHPC 24.9 runs it wrongly with several threads.
+template <typename Cfg>
+void transposeInverseRotation(const typename init::Tinv<Cfg>::view::type& matTinv,
+                              Real<Cfg>* dataTinvT) {
+  auto tinvT = init::TinvT<Cfg>::view::create(dataTinvT);
+  tinvT.forall([&matTinv](const auto* entry, auto& value) { value = matTinv(entry[1], entry[0]); });
+}
+
+/// The matrices of the faults faces of a layer of the configuration `Cfg`.
+template <typename Cfg>
+void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
+                                             const seissol::geometry::MeshReader& meshReader,
+                                             LTS::Storage& ltsStorage,
+                                             const LTS::Backmap& backmap) {
+  using real = Real<Cfg>;
+  constexpr auto Variant = configIdOf<Cfg>();
+  real matTData[tensor::T<Cfg>::size()]{};
+  real matTinvData[tensor::Tinv<Cfg>::size()]{};
+  real matAPlusData[tensor::star<Cfg>::size(0)]{};
+  real matAMinusData[tensor::star<Cfg>::size(0)]{};
+
+  const auto& fault = meshReader.getFault();
+
+  const auto getDupOpt = [&](const auto& elem, std::size_t copy, std::size_t duplicate) {
+    if (elem.hasValue()) {
+      return backmap.getDup(elem.value(), copy, duplicate);
+    }
+    return std::optional<StoragePosition>();
+  };
+
+  const auto getDofs = [&](const StoragePosition& position) -> real* {
+    const auto halo = ltsStorage.getColorMap().argument(position.color).halo;
+    if (halo == HaloType::Ghost) {
+      return ltsStorage.lookup<LTS::DofsHalo>(Cfg(), position);
+    } else {
+      return ltsStorage.lookup<LTS::Dofs>(Cfg(), position);
+    }
+  };
+
+  auto* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>(Cfg());
+  auto* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>(Cfg());
+  auto* timeDerivativePlus = layer.var<DynamicRupture::TimeDerivativePlus>(Cfg());
+  auto* timeDerivativeMinus = layer.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  auto* timeDerivativePlusDevice = layer.var<DynamicRupture::TimeDerivativePlusDevice>(Cfg());
+  auto* timeDerivativeMinusDevice = layer.var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
+  auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
+  auto* imposedStatePlus =
+      layer.var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Host);
+  auto* imposedStateMinus =
+      layer.var<DynamicRupture::ImposedStateMinus>(Cfg(), AllocationPlace::Host);
+  auto* fluxSolverPlus = layer.var<DynamicRupture::FluxSolverPlus>(Cfg(), AllocationPlace::Host);
+  auto* fluxSolverMinus = layer.var<DynamicRupture::FluxSolverMinus>(Cfg(), AllocationPlace::Host);
+  auto* imposedStatePlusDevice =
+      layer.var<DynamicRupture::ImposedStatePlus>(Cfg(), AllocationPlace::Device);
+  auto* imposedStateMinusDevice =
+      layer.var<DynamicRupture::ImposedStateMinus>(Cfg(), AllocationPlace::Device);
+  auto* fluxSolverPlusDevice =
+      layer.var<DynamicRupture::FluxSolverPlus>(Cfg(), AllocationPlace::Device);
+  auto* fluxSolverMinusDevice =
+      layer.var<DynamicRupture::FluxSolverMinus>(Cfg(), AllocationPlace::Device);
+  // the data of a face on the device, which a build for the host alone holds no copy of
+  const auto onDevice = [](auto* data, std::size_t face) -> decltype(&data[face][0]) {
+    return data == nullptr ? nullptr : &data[face][0];
+  };
+  auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
+  auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>();
+  auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>();
+  auto* impAndEta = layer.var<DynamicRupture::ImpAndEta>(Cfg());
+  auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+
+  // The body of the loop holds no lambda: with one in it, NVHPC 24.9 runs the loop wrongly with
+  // several threads (see transposeInverseRotation).
+#pragma omp parallel for private(matTData, matTinvData, matAPlusData, matAMinusData)               \
+    schedule(static)
+  for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+    const std::size_t meshFace = faceInformation[ltsFace].meshFace;
+    assert(fault[meshFace].element.hasValue() || fault[meshFace].neighborElement.hasValue());
+
+    const auto copy = faceInformation[ltsFace].copy;
+
+    /// Face information
+    // already set: faceInformation[ltsFace].meshFace = meshFace;
+    faceInformation[ltsFace].plusSide = fault[meshFace].side;
+    faceInformation[ltsFace].minusSide = fault[meshFace].neighborSide;
+    // Face relation 1 addresses the minus side at a zero face orientation index, which the
+    // canonical vertex numbering guarantees on every interior face. Both sides of an MPI
+    // split fault face therefore agree on it without exchanging anything.
+    faceInformation[ltsFace].faceRelation = 1;
+    faceInformation[ltsFace].plusSideOnThisRank = fault[meshFace].element.hasValue();
+
+    /// Look for time derivative mapping in all duplicates
+    std::size_t derivativesMeshId = 0;
+    std::int8_t derivativesSide = 0;
+    if (fault[meshFace].element.hasValue()) {
+      derivativesMeshId = fault[meshFace].element.value();
+      derivativesSide = faceInformation[ltsFace].plusSide;
+    } else {
+      assert(fault[meshFace].neighborElement.hasValue());
+      derivativesMeshId = fault[meshFace].neighborElement.value();
+      derivativesSide = faceInformation[ltsFace].minusSide;
+    }
+    real* timeDofs1 = nullptr;
+    real* timeDofs2 = nullptr;
+    real* timeDerivative1 = nullptr;
+    real* timeDerivative2 = nullptr;
+    real* timeDerivative1Device = nullptr;
+    real* timeDerivative2Device = nullptr;
+
+    for (std::size_t duplicate = 0; duplicate < LTS::Backmap::MaxDuplicates; ++duplicate) {
+      const auto positionOpt = backmap.getDup(derivativesMeshId, copy, duplicate);
+      if (positionOpt.has_value()) {
+        const auto position = *positionOpt;
+        const auto& cellInformation = ltsStorage.lookup<LTS::CellInformation>(position);
+        if (timeDerivative1 == nullptr &&
+            cellInformation.ltsSetup.hasBuffer(BufferType::Derivatives)) {
+          timeDerivative1 = ltsStorage.lookup<LTS::Derivatives>(Cfg(), position);
+          timeDerivative1Device = ltsStorage.lookup<LTS::DerivativesDevice>(Cfg(), position);
+
+          timeDofs1 = getDofs(position);
+        }
+        if (timeDerivative2 == nullptr &&
+            cellInformation.ltsSetup.neighborBuffer(derivativesSide) == BufferType::Derivatives) {
+          timeDerivative2 =
+              static_cast<real*>(ltsStorage.lookup<LTS::FaceNeighbors>(position)[derivativesSide]);
+          timeDerivative2Device = static_cast<real*>(
+              ltsStorage.lookup<LTS::FaceNeighborsDevice>(position)[derivativesSide]);
+
+          const auto& secondaryInformation = ltsStorage.lookup<LTS::SecondaryInformation>(position);
+          timeDofs2 = getDofs(secondaryInformation.faceNeighbors[derivativesSide]);
+        }
+      }
+    }
+
+    assert(timeDerivative1 != nullptr && timeDerivative2 != nullptr);
+
+    if (fault[meshFace].element.hasValue()) {
+      timeDofsPlus[ltsFace] = timeDofs1;
+      timeDofsMinus[ltsFace] = timeDofs2;
+      timeDerivativePlus[ltsFace] = timeDerivative1;
+      timeDerivativeMinus[ltsFace] = timeDerivative2;
+      timeDerivativePlusDevice[ltsFace] = timeDerivative1Device;
+      timeDerivativeMinusDevice[ltsFace] = timeDerivative2Device;
+    } else {
+      timeDofsPlus[ltsFace] = timeDofs2;
+      timeDofsMinus[ltsFace] = timeDofs1;
+      timeDerivativePlus[ltsFace] = timeDerivative2;
+      timeDerivativeMinus[ltsFace] = timeDerivative1;
+      timeDerivativePlusDevice[ltsFace] = timeDerivative2Device;
+      timeDerivativeMinusDevice[ltsFace] = timeDerivative1Device;
+    }
+
+    assert(timeDerivativePlus[ltsFace] != nullptr && timeDerivativeMinus[ltsFace] != nullptr);
+
+    /// DR mapping for elements
+    for (std::size_t duplicate = 0; duplicate < LTS::Backmap::MaxDuplicates; ++duplicate) {
+      const auto plusLtsId = getDupOpt(fault[meshFace].element, copy, duplicate);
+      const auto minusLtsId = getDupOpt(fault[meshFace].neighborElement, copy, duplicate);
+
+      assert(duplicate != 0 || plusLtsId.has_value() || minusLtsId.has_value());
+
+      if (plusLtsId.has_value()) {
+
+#pragma omp critical
+        {
+          auto& mapping = ltsStorage.lookup<LTS::DRMapping>(
+              Cfg(), *plusLtsId)[faceInformation[ltsFace].plusSide];
+          mapping.side = faceInformation[ltsFace].plusSide;
+          mapping.faceRelation = 0;
+          mapping.godunov = &imposedStatePlus[ltsFace][0];
+          mapping.fluxSolver = &fluxSolverPlus[ltsFace][0];
+          auto& mappingDevice = ltsStorage.lookup<LTS::DRMappingDevice>(
+              Cfg(), *plusLtsId)[faceInformation[ltsFace].plusSide];
+          mappingDevice.side = faceInformation[ltsFace].plusSide;
+          mappingDevice.faceRelation = 0;
+          mappingDevice.godunov = onDevice(imposedStatePlusDevice, ltsFace);
+          mappingDevice.fluxSolver = onDevice(fluxSolverPlusDevice, ltsFace);
+        }
+      }
+      if (minusLtsId.has_value()) {
+
+#pragma omp critical
+        {
+          auto& mapping = ltsStorage.lookup<LTS::DRMapping>(
+              Cfg(), *minusLtsId)[faceInformation[ltsFace].minusSide];
+          mapping.side = faceInformation[ltsFace].minusSide;
+          mapping.faceRelation = faceInformation[ltsFace].faceRelation;
+          mapping.godunov = &imposedStateMinus[ltsFace][0];
+          mapping.fluxSolver = &fluxSolverMinus[ltsFace][0];
+          auto& mappingDevice = ltsStorage.lookup<LTS::DRMappingDevice>(
+              Cfg(), *minusLtsId)[faceInformation[ltsFace].minusSide];
+          mappingDevice.side = faceInformation[ltsFace].minusSide;
+          mappingDevice.faceRelation = faceInformation[ltsFace].faceRelation;
+          mappingDevice.godunov = onDevice(imposedStateMinusDevice, ltsFace);
+          mappingDevice.fluxSolver = onDevice(fluxSolverMinusDevice, ltsFace);
+        }
+      }
+    }
+
+    /// Transformation matrix
+    auto matT = init::T<Cfg>::view::create(matTData);
+    auto matTinv = init::Tinv<Cfg>::view::create(matTinvData);
+    seissol::model::getFaceRotationMatrix<Cfg>(
+        fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, matT, matTinv);
+
+    /// Materials
+    const seissol::model::MaterialOf<Cfg>* plusMaterial = nullptr;
+    const seissol::model::MaterialOf<Cfg>* minusMaterial = nullptr;
+    const auto plusLtsId = getDupOpt(fault[meshFace].element, copy, 0);
+    const auto minusLtsId = getDupOpt(fault[meshFace].neighborElement, copy, 0);
+
+    assert(plusLtsId.has_value() || minusLtsId.has_value());
+
+    if (plusLtsId.has_value()) {
+      const auto& cellMaterialData = ltsStorage.lookup<LTS::Material>(*plusLtsId);
+      plusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(cellMaterialData.local);
+      minusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(
+          cellMaterialData.neighbor[faceInformation[ltsFace].plusSide]);
+    } else {
+      if (!minusLtsId.has_value()) {
+        logError() << "The fault face" << meshFace << "has no adjacent cell on this rank.";
+      }
+      const auto& cellMaterialData = ltsStorage.lookup<LTS::Material>(*minusLtsId);
+      plusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(
+          cellMaterialData.neighbor[faceInformation[ltsFace].minusSide]);
+      minusMaterial = dynamic_cast<seissol::model::MaterialOf<Cfg>*>(cellMaterialData.local);
+    }
+
+    if (plusMaterial == nullptr || minusMaterial == nullptr) {
+      logError() << "Materials on both sides of a fault face do not match.";
+    }
+
+    /// Wave speeds and Coefficient Matrices
+    auto matAPlus = init::star<Cfg>::template view<0>::create(matAPlusData);
+    auto matAMinus = init::star<Cfg>::template view<0>::create(matAMinusData);
+
+    waveSpeedsPlus[ltsFace].density = plusMaterial->getDensity();
+    waveSpeedsMinus[ltsFace].density = minusMaterial->getDensity();
+    waveSpeedsPlus[ltsFace].pWaveVelocity = plusMaterial->getPWaveSpeed();
+    waveSpeedsPlus[ltsFace].sWaveVelocity = plusMaterial->getSWaveSpeed();
+    waveSpeedsMinus[ltsFace].pWaveVelocity = minusMaterial->getPWaveSpeed();
+    waveSpeedsMinus[ltsFace].sWaveVelocity = minusMaterial->getSWaveSpeed();
+
+    // calculate Impedances Z and eta
+    impAndEta[ltsFace] =
+        dr::impedancesAndEta<Cfg>(waveSpeedsPlus[ltsFace], waveSpeedsMinus[ltsFace]);
+
+    // The flux through the face is the Jacobian along its normal. The imposed state is given in the
+    // coordinates of the face, which T rotates back, so it is the x Jacobian of the material in
+    // those coordinates, as for every other face (cf. CellLocalMatrices.cpp); that of the material
+    // as given only coincides with it for a material that is the same in every direction.
+    std::array<double, 36> faceBond{};
+    seissol::model::getBondMatrix(
+        fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, faceBond);
+    seissol::model::getTransposedCoefficientMatrix<Cfg>(
+        seissol::model::getRotatedMaterialCoefficients(faceBond, *plusMaterial), 0, matAPlus);
+    seissol::model::getTransposedCoefficientMatrix<Cfg>(
+        seissol::model::getRotatedMaterialCoefficients(faceBond, *minusMaterial), 0, matAMinus);
+
+    switch (plusMaterial->getMaterialType()) {
+    case seissol::model::MaterialType::Anisotropic:
+      [[fallthrough]];
+    case seissol::model::MaterialType::Poroelastic: {
+      initializeFaultImpedance<Cfg>(fault[meshFace],
+                                    meshFace,
+                                    *plusMaterial,
+                                    *minusMaterial,
+                                    impedanceMatrices[ltsFace],
+                                    godunovData[ltsFace],
+                                    impAndEta[ltsFace]);
+      break;
+    }
+    default: {
+      if constexpr (!seissol::model::MaterialOf<Cfg>::SupportsDR) {
+        logError() << "The Dynamic Rupture mechanism does not work with the given material yet. "
+                      "(built with:"
+                   << seissol::model::MaterialOf<Cfg>::Text << ")";
+      }
+
+      // the "fast" case, for isotropic elastic/viscoelastic. Does not need the extra impedance
+      // matrices.
+
+      /// Traction matrices for "average" traction
+
+      auto tractionPlusMatrix =
+          init::tractionPlusMatrix<Cfg>::view::create(godunovData[ltsFace].tractionPlusMatrix);
+      auto tractionMinusMatrix =
+          init::tractionMinusMatrix<Cfg>::view::create(godunovData[ltsFace].tractionMinusMatrix);
+      const double cZpP = plusMaterial->getDensity() * waveSpeedsPlus[ltsFace].pWaveVelocity;
+      const double cZsP = plusMaterial->getDensity() * waveSpeedsPlus[ltsFace].sWaveVelocity;
+      const double cZpM = minusMaterial->getDensity() * waveSpeedsMinus[ltsFace].pWaveVelocity;
+      const double cZsM = minusMaterial->getDensity() * waveSpeedsMinus[ltsFace].sWaveVelocity;
+      const double etaP = cZpP * cZpM / (cZpP + cZpM);
+      const double etaS = cZsP * cZsM / (cZsP + cZsM);
+
+      tractionPlusMatrix.setZero();
+      tractionPlusMatrix(0, 0) = etaP / cZpP;
+      tractionPlusMatrix(3, 1) = etaS / cZsP;
+      tractionPlusMatrix(5, 2) = etaS / cZsP;
+
+      tractionMinusMatrix.setZero();
+      tractionMinusMatrix(0, 0) = etaP / cZpM;
+      tractionMinusMatrix(3, 1) = etaS / cZsM;
+      tractionMinusMatrix(5, 2) = etaS / cZsM;
+      break;
+    }
+    }
+
+    /// Transpose matTinv.
+    transposeInverseRotation<Cfg>(matTinv, godunovData[ltsFace].dataTinvT);
+
+    double plusSurfaceArea = 0;
+    double plusVolume = 0;
+    double minusSurfaceArea = 0;
+    double minusVolume = 0;
+    double surfaceArea = 0;
+    if (fault[meshFace].element.hasValue()) {
+      surfaceAreaAndVolume(meshReader,
+                           fault[meshFace].element.value(),
+                           fault[meshFace].side,
+                           &plusSurfaceArea,
+                           &plusVolume);
+      surfaceArea = plusSurfaceArea;
+    } else {
+      /// Blow up solution on purpose if used by mistake
+      plusSurfaceArea = 1.e99;
+      plusVolume = 1.0;
+    }
+    if (fault[meshFace].neighborElement.hasValue()) {
+      surfaceAreaAndVolume(meshReader,
+                           fault[meshFace].neighborElement.value(),
+                           fault[meshFace].neighborSide,
+                           &minusSurfaceArea,
+                           &minusVolume);
+      surfaceArea = minusSurfaceArea;
+    } else {
+      /// Blow up solution on purpose if used by mistake
+      minusSurfaceArea = 1.e99;
+      minusVolume = 1.0;
+    }
+    godunovData[ltsFace].doubledSurfaceArea = 2.0 * surfaceArea;
+
+    runtime::dynamicRupture::kernel::rotateFluxMatrix krnl;
+    krnl.T = runtime::init::T::view(Variant, matTData);
+
+    krnl.fluxSolver = runtime::init::fluxSolver::view(Variant, fluxSolverPlus[ltsFace]);
+    krnl.fluxScaleDR = -2.0 * plusSurfaceArea / (6.0 * plusVolume);
+    krnl.star(0) = runtime::init::star::view(Variant, 0, matAPlusData);
+    krnl.execute(Variant);
+
+    krnl.fluxSolver = runtime::init::fluxSolver::view(Variant, fluxSolverMinus[ltsFace]);
+    krnl.fluxScaleDR = 2.0 * minusSurfaceArea / (6.0 * minusVolume);
+    krnl.star(0) = runtime::init::star::view(Variant, 0, matAMinusData);
+    krnl.execute(Variant);
   }
 }
 
@@ -398,422 +597,12 @@ void initializeFaultImpedance(const Fault& fault,
 void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshReader,
                                       LTS::Storage& ltsStorage,
                                       const LTS::Backmap& backmap,
-                                      DynamicRupture::Storage& drStorage,
-                                      const FaceSamples& faceSamples) {
-  alignas(Alignment) real matTData[tensor::T::size()]{};
-  alignas(Alignment) real matTinvData[tensor::Tinv::size()]{};
-
-  const auto& fault = meshReader.getFault();
-
-  const auto getDupOpt = [&](const auto& elem, std::size_t duplicate) {
-    if (elem.hasValue()) {
-      return backmap.getDup(elem.value(), duplicate);
-    }
-    return std::optional<StoragePosition>();
-  };
-
+                                      DynamicRupture::Storage& drStorage) {
   for (auto& layer : drStorage.leaves(Ghost)) {
-    auto* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>();
-    auto* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>();
-    auto* timeDerivativePlus = layer.var<DynamicRupture::TimeDerivativePlus>();
-    auto* timeDerivativeMinus = layer.var<DynamicRupture::TimeDerivativeMinus>();
-    auto* timeDerivativePlusDevice = layer.var<DynamicRupture::TimeDerivativePlusDevice>();
-    auto* timeDerivativeMinusDevice = layer.var<DynamicRupture::TimeDerivativeMinusDevice>();
-    auto* godunovData = layer.var<DynamicRupture::GodunovData>();
-    auto* imposedStatePlus = layer.var<DynamicRupture::ImposedStatePlus>(AllocationPlace::Host);
-    auto* imposedStateMinus = layer.var<DynamicRupture::ImposedStateMinus>(AllocationPlace::Host);
-    auto* fluxSolverPlus = layer.var<DynamicRupture::FluxSolverPlus>(AllocationPlace::Host);
-    auto* fluxSolverMinus = layer.var<DynamicRupture::FluxSolverMinus>(AllocationPlace::Host);
-    auto* imposedStatePlusDevice =
-        layer.var<DynamicRupture::ImposedStatePlus>(AllocationPlace::Device);
-    auto* imposedStateMinusDevice =
-        layer.var<DynamicRupture::ImposedStateMinus>(AllocationPlace::Device);
-    auto* fluxSolverPlusDevice = layer.var<DynamicRupture::FluxSolverPlus>(AllocationPlace::Device);
-    auto* fluxSolverMinusDevice =
-        layer.var<DynamicRupture::FluxSolverMinus>(AllocationPlace::Device);
-    auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
-    auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>();
-    auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>();
-    auto* impAndEta = layer.var<DynamicRupture::ImpAndEta>();
-    auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>();
-
-#pragma omp parallel for private(matTData, matTinvData) schedule(static)
-    for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-      const std::size_t meshFace = faceInformation[ltsFace].meshFace;
-      assert(fault[meshFace].element.hasValue() || fault[meshFace].neighborElement.hasValue());
-
-      /// Face information
-      // already set: faceInformation[ltsFace].meshFace = meshFace;
-      faceInformation[ltsFace].plusSide = fault[meshFace].side;
-      faceInformation[ltsFace].minusSide = fault[meshFace].neighborSide;
-      // Face relation 1 addresses the minus side at a zero face orientation index, which the
-      // canonical vertex numbering guarantees on every interior face. Both sides of an MPI
-      // split fault face therefore agree on it without exchanging anything.
-      faceInformation[ltsFace].faceRelation = 1;
-      faceInformation[ltsFace].plusSideOnThisRank = fault[meshFace].element.hasValue();
-
-      /// Look for time derivative mapping in all duplicates
-      std::size_t derivativesMeshId = 0;
-      std::int8_t derivativesSide = 0;
-      if (fault[meshFace].element.hasValue()) {
-        derivativesMeshId = fault[meshFace].element.value();
-        derivativesSide = faceInformation[ltsFace].plusSide;
-      } else {
-        assert(fault[meshFace].neighborElement.hasValue());
-        derivativesMeshId = fault[meshFace].neighborElement.value();
-        derivativesSide = faceInformation[ltsFace].minusSide;
-      }
-      real* timeDofs1 = nullptr;
-      real* timeDofs2 = nullptr;
-      real* timeDerivative1 = nullptr;
-      real* timeDerivative2 = nullptr;
-      real* timeDerivative1Device = nullptr;
-      real* timeDerivative2Device = nullptr;
-
-      const auto getDofs = [&](const StoragePosition& position) -> real* {
-        const auto halo = ltsStorage.getColorMap().argument(position.color).halo;
-        if (halo == HaloType::Ghost) {
-          return ltsStorage.lookup<LTS::DofsHalo>(position);
-        } else {
-          return ltsStorage.lookup<LTS::Dofs>(position);
-        }
-      };
-
-      for (std::size_t duplicate = 0; duplicate < LTS::Backmap::MaxDuplicates; ++duplicate) {
-        const auto positionOpt = backmap.getDup(derivativesMeshId, duplicate);
-        if (positionOpt.has_value()) {
-          const auto position = positionOpt.value();
-          const auto& cellInformation = ltsStorage.lookup<LTS::CellInformation>(position);
-          // the traces of the time derivatives the cell writes on the fault face, and those the
-          // cell across it writes there
-          if (timeDerivative1 == nullptr &&
-              cellInformation.ltsSetup.faceBuffer(derivativesSide) == BufferType::Derivatives) {
-            timeDerivative1 = ltsStorage.lookup<LTS::FaceBuffers>(position)[derivativesSide];
-            timeDerivative1Device =
-                ltsStorage.lookup<LTS::FaceBuffersDevice>(position)[derivativesSide];
-
-            timeDofs1 = getDofs(position);
-          }
-          if (timeDerivative2 == nullptr &&
-              cellInformation.ltsSetup.neighborBuffer(derivativesSide) == BufferType::Derivatives) {
-            timeDerivative2 = ltsStorage.lookup<LTS::FaceNeighbors>(position)[derivativesSide];
-            timeDerivative2Device =
-                ltsStorage.lookup<LTS::FaceNeighborsDevice>(position)[derivativesSide];
-
-            const auto& secondaryInformation =
-                ltsStorage.lookup<LTS::SecondaryInformation>(position);
-            timeDofs2 = getDofs(secondaryInformation.faceNeighbors[derivativesSide]);
-          }
-        }
-      }
-
-      assert(timeDerivative1 != nullptr && timeDerivative2 != nullptr);
-
-      if (fault[meshFace].element.hasValue()) {
-        timeDofsPlus[ltsFace] = timeDofs1;
-        timeDofsMinus[ltsFace] = timeDofs2;
-        timeDerivativePlus[ltsFace] = timeDerivative1;
-        timeDerivativeMinus[ltsFace] = timeDerivative2;
-        timeDerivativePlusDevice[ltsFace] = timeDerivative1Device;
-        timeDerivativeMinusDevice[ltsFace] = timeDerivative2Device;
-      } else {
-        timeDofsPlus[ltsFace] = timeDofs2;
-        timeDofsMinus[ltsFace] = timeDofs1;
-        timeDerivativePlus[ltsFace] = timeDerivative2;
-        timeDerivativeMinus[ltsFace] = timeDerivative1;
-        timeDerivativePlusDevice[ltsFace] = timeDerivative2Device;
-        timeDerivativeMinusDevice[ltsFace] = timeDerivative1Device;
-      }
-
-      assert(timeDerivativePlus[ltsFace] != nullptr && timeDerivativeMinus[ltsFace] != nullptr);
-
-      /// DR mapping for elements
-      for (std::size_t duplicate = 0; duplicate < LTS::Backmap::MaxDuplicates; ++duplicate) {
-        const auto plusLtsId = getDupOpt(fault[meshFace].element, duplicate);
-        const auto minusLtsId = getDupOpt(fault[meshFace].neighborElement, duplicate);
-
-        assert(duplicate != 0 || plusLtsId.has_value() || minusLtsId.has_value());
-
-        if (plusLtsId.has_value()) {
-
-#pragma omp critical
-          {
-            CellDRMapping& mapping = ltsStorage.lookup<LTS::DRMapping>(
-                plusLtsId.value())[faceInformation[ltsFace].plusSide];
-            mapping.side = faceInformation[ltsFace].plusSide;
-            mapping.faceRelation = 0;
-            mapping.godunov = &imposedStatePlus[ltsFace][0];
-            mapping.fluxSolver = &fluxSolverPlus[ltsFace][0];
-            CellDRMapping& mappingDevice = ltsStorage.lookup<LTS::DRMappingDevice>(
-                plusLtsId.value())[faceInformation[ltsFace].plusSide];
-            mappingDevice.side = faceInformation[ltsFace].plusSide;
-            mappingDevice.faceRelation = 0;
-            mappingDevice.godunov = &imposedStatePlusDevice[ltsFace][0];
-            mappingDevice.fluxSolver = &fluxSolverPlusDevice[ltsFace][0];
-          }
-        }
-        if (minusLtsId.has_value()) {
-
-#pragma omp critical
-          {
-            CellDRMapping& mapping = ltsStorage.lookup<LTS::DRMapping>(
-                minusLtsId.value())[faceInformation[ltsFace].minusSide];
-            mapping.side = faceInformation[ltsFace].minusSide;
-            mapping.faceRelation = faceInformation[ltsFace].faceRelation;
-            mapping.godunov = &imposedStateMinus[ltsFace][0];
-            mapping.fluxSolver = &fluxSolverMinus[ltsFace][0];
-            CellDRMapping& mappingDevice = ltsStorage.lookup<LTS::DRMappingDevice>(
-                minusLtsId.value())[faceInformation[ltsFace].minusSide];
-            mappingDevice.side = faceInformation[ltsFace].minusSide;
-            mappingDevice.faceRelation = faceInformation[ltsFace].faceRelation;
-            mappingDevice.godunov = &imposedStateMinusDevice[ltsFace][0];
-            mappingDevice.fluxSolver = &fluxSolverMinusDevice[ltsFace][0];
-          }
-        }
-      }
-
-      /// Transformation matrix
-      auto matT = init::T::view::create(matTData);
-      auto matTinv = init::Tinv::view::create(matTinvData);
-      seissol::model::getFaceRotationMatrix(fault[meshFace].normal,
-                                            fault[meshFace].tangent1,
-                                            fault[meshFace].tangent2,
-                                            matT,
-                                            matTinv);
-
-      /// Materials
-      const seissol::model::MaterialT* plusMaterial = nullptr;
-      const seissol::model::MaterialT* minusMaterial = nullptr;
-      const auto plusLtsId = getDupOpt(fault[meshFace].element, 0);
-      const auto minusLtsId = getDupOpt(fault[meshFace].neighborElement, 0);
-
-      assert(plusLtsId.has_value() || minusLtsId.has_value());
-
-      // The cell of a side, where it is on this rank; a side on another rank is set up there. A
-      // side whose cell is weight-adjusted lifts without material, as its other faces do, and one
-      // whose cell is curved takes the momentum rows in the weak form (see FaultSubtractsOwnTrace).
-      const auto cellOfSide = [&](const auto& ltsId) -> const CellLocalInformation* {
-        return ltsId.has_value() ? &ltsStorage.lookup<LTS::CellInformation>(ltsId.value())
-                                 : nullptr;
-      };
-      const auto* plusCell = cellOfSide(plusLtsId);
-      const auto* minusCell = cellOfSide(minusLtsId);
-      const bool plusWeightAdjusted = plusCell != nullptr && plusCell->weightAdjusted;
-      const bool minusWeightAdjusted = minusCell != nullptr && minusCell->weightAdjusted;
-      faceInformation[ltsFace].plusSideCurved = plusCell != nullptr && plusCell->curved;
-      faceInformation[ltsFace].minusSideCurved = minusCell != nullptr && minusCell->curved;
-
-      if (plusLtsId.has_value()) {
-        const auto& cellMaterialData = ltsStorage.lookup<LTS::Material>(plusLtsId.value());
-        plusMaterial = dynamic_cast<seissol::model::MaterialT*>(cellMaterialData.local);
-        minusMaterial = dynamic_cast<seissol::model::MaterialT*>(
-            cellMaterialData.neighbor[faceInformation[ltsFace].plusSide]);
-      } else {
-        assert(minusLtsId.has_value());
-        const auto& cellMaterialData = ltsStorage.lookup<LTS::Material>(minusLtsId.value());
-        plusMaterial = dynamic_cast<seissol::model::MaterialT*>(
-            cellMaterialData.neighbor[faceInformation[ltsFace].minusSide]);
-        minusMaterial = dynamic_cast<seissol::model::MaterialT*>(cellMaterialData.local);
-      }
-
-      if (plusMaterial == nullptr || minusMaterial == nullptr) {
-        logError() << "Materials on both sides of a fault face do not match.";
-      }
-
-      // The material at the points of the fault. Where it does not vary inside a
-      // cell every point sees the cell's own material, so the two arrays hold
-      // one entry and the loops below collapse.
-      std::array<seissol::model::MaterialT, seissol::dr::ImpedancePoints> plusAtPoints{};
-      std::array<seissol::model::MaterialT, seissol::dr::ImpedancePoints> minusAtPoints{};
-      if constexpr (NodalMaterial) {
-        // Both sides were asked for the material at the points of the fault, each inside its
-        // own cell; the points carry one Riemann problem per fused simulation, all of them
-        // with the same material.
-        const auto* plusSamples = faceSamples.atFault(meshFace, 0);
-        const auto* minusSamples = faceSamples.atFault(meshFace, 1);
-        for (std::size_t point = 0; point < seissol::dr::misc::NumBoundaryGaussPoints; ++point) {
-          for (std::size_t sim = 0; sim < multisim::NumSimulations; ++sim) {
-            plusAtPoints[sim + multisim::NumSimulations * point] = plusSamples[point];
-            minusAtPoints[sim + multisim::NumSimulations * point] = minusSamples[point];
-          }
-        }
-
-        // The points are padded to the vector width. Nothing reads the padding,
-        // but the impedances of every point are formed, so the padding takes the
-        // material of the cell.
-        constexpr std::size_t FaultPoints =
-            seissol::dr::misc::NumBoundaryGaussPoints * multisim::NumSimulations;
-        for (std::size_t point = FaultPoints; point < seissol::dr::ImpedancePoints; ++point) {
-          plusAtPoints[point] = *plusMaterial;
-          minusAtPoints[point] = *minusMaterial;
-        }
-      } else {
-        plusAtPoints[0] = *plusMaterial;
-        minusAtPoints[0] = *minusMaterial;
-      }
-
-      // keep the wave speeds, and calculate the impedances Z and eta from them
-      for (std::size_t point = 0; point < seissol::dr::ImpedancePoints; ++point) {
-        setWaveSpeeds(waveSpeedsPlus[ltsFace], point, plusAtPoints[point]);
-        setWaveSpeeds(waveSpeedsMinus[ltsFace], point, minusAtPoints[point]);
-        setIsotropicImpedance(
-            impAndEta[ltsFace], point, waveSpeedsPlus[ltsFace], waveSpeedsMinus[ltsFace]);
-      }
-
-      switch (plusMaterial->getMaterialType()) {
-      case seissol::model::MaterialType::Anisotropic:
-        [[fallthrough]];
-      case seissol::model::MaterialType::Poroelastic: {
-        for (std::size_t point = 0; point < seissol::dr::ImpedancePoints; ++point) {
-          initializeFaultImpedance(fault[meshFace],
-                                   meshFace,
-                                   point,
-                                   plusAtPoints[point],
-                                   minusAtPoints[point],
-                                   impedanceMatrices[ltsFace],
-                                   impAndEta[ltsFace]);
-        }
-        break;
-      }
-      default: {
-
-        // NOTE: could be made `if constexpr`. However, that breaks ICC with a segfault.
-        // So we don't do that, yet (until we drop ICC support at least).
-
-        if (!::seissol::model::MaterialT::SupportsDR) {
-          logError() << "The Dynamic Rupture mechanism does not work with the given material yet. "
-                        "(built with:"
-                     << ::seissol::model::MaterialT::Text << ")";
-        }
-
-        // the "fast" case, for isotropic elastic/viscoelastic: the scalar impedances above are the
-        // whole Riemann problem, so of the impedance matrices it needs only the traction averaging
-        // weights; the admittances, eta and the lateral stress map stay unset.
-
-        /// Traction matrices for "average" traction, from the impedances of each point
-        for (std::size_t point = 0; point < seissol::dr::ImpedancePoints; ++point) {
-          setIsotropicTractionAveraging(
-              impedanceMatrices[ltsFace], point, plusAtPoints[point], minusAtPoints[point]);
-        }
-        break;
-      }
-      }
-
-      // a face that may be curved has its rotation, and with it its scales, at each of its points
-      [[maybe_unused]] const auto atPoints =
-          Curvilinear
-              ? faultFaceAtPoints(meshReader, meshFace, plusWeightAdjusted, minusWeightAdjusted)
-              : FaultFaceAtPoints{};
-      if constexpr (Curvilinear) {
-        std::copy(atPoints.rotationIntoFault.begin(),
-                  atPoints.rotationIntoFault.end(),
-                  godunovData[ltsFace].dataTinvT);
-      } else {
-        /// Transpose matTinv.
-        // Through the view rather than through a kernel, because TinvT is stored
-        // in whichever layout the projections read it from -- packed to its
-        // sparsity pattern where the build can take a packed operand -- and a
-        // packed destination is not something the generated copy can write.
-        // forall visits the entries the view actually stores, so the same line
-        // fills a dense and a packed TinvT, and the entries a packed one leaves
-        // out are the ones the rotation has no value for anyway.
-        auto tinvT = init::TinvT::view::create(godunovData[ltsFace].dataTinvT);
-        tinvT.forall(
-            [&matTinv](const auto* entry, auto& value) { value = matTinv(entry[1], entry[0]); });
-      }
-
-      double plusSurfaceArea = 0;
-      double plusVolume = 0;
-      double minusSurfaceArea = 0;
-      double minusVolume = 0;
-      double surfaceArea = 0;
-      if (fault[meshFace].element.hasValue()) {
-        surfaceAreaAndVolume(meshReader,
-                             fault[meshFace].element.value(),
-                             fault[meshFace].side,
-                             &plusSurfaceArea,
-                             &plusVolume);
-        surfaceArea = plusSurfaceArea;
-      } else {
-        /// Blow up solution on purpose if used by mistake
-        plusSurfaceArea = 1.e99;
-        plusVolume = 1.0;
-      }
-      if (fault[meshFace].neighborElement.hasValue()) {
-        surfaceAreaAndVolume(meshReader,
-                             fault[meshFace].neighborElement.value(),
-                             fault[meshFace].neighborSide,
-                             &minusSurfaceArea,
-                             &minusVolume);
-        surfaceArea = minusSurfaceArea;
-      } else {
-        /// Blow up solution on purpose if used by mistake
-        minusSurfaceArea = 1.e99;
-        minusVolume = 1.0;
-      }
-      // a face that may be curved has the mean of its surface Jacobian, and the one of every point
-      godunovData[ltsFace].doubledSurfaceArea =
-          Curvilinear ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
-      if constexpr (Curvilinear) {
-        std::copy(atPoints.surfaceJacobians.begin(),
-                  atPoints.surfaceJacobians.end(),
-                  godunovData[ltsFace].surfaceJacobians);
-      }
-
-      const double fluxScalePlus = -2.0 * plusSurfaceArea / (6.0 * plusVolume);
-      const double fluxScaleMinus = 2.0 * minusSurfaceArea / (6.0 * minusVolume);
-
-      // Either form of the lift takes the material in the coordinates of the face, rotated with
-      // the bond matrix as for the impedance matrices of initializeFaultImpedance above; the
-      // scalar impedances above take it unrotated, which an isotropic material does not notice.
-      // A face that may be curved turns its coordinates along it, but takes only media that a
-      // rotation leaves as they are (see CURVILINEAR), so the frame of the face does for all
-      // of its points.
-      std::array<double, 36> bond{};
-      seissol::model::getBondMatrix(
-          fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, bond);
-      if constexpr (NodalFaultFlux) {
-        // the lift of every point from the material there, as the impedances are, with the
-        // rotation and the scale of the point where the face may be curved
-        std::array<double, seissol::dr::misc::NumBoundaryGaussPoints> scalesPlus{};
-        std::array<double, seissol::dr::misc::NumBoundaryGaussPoints> scalesMinus{};
-        scalesPlus.fill(fluxScalePlus);
-        scalesMinus.fill(fluxScaleMinus);
-        const real* rotation = matTData;
-        if constexpr (Curvilinear) {
-          scalesPlus = atPoints.scalePlus;
-          scalesMinus = atPoints.scaleMinus;
-          rotation = atPoints.rotationOutOfFault.data();
-        }
-        setPointwiseFaultFlux(fluxSolverPlus[ltsFace],
-                              rotation,
-                              scalesPlus,
-                              plusAtPoints,
-                              *plusMaterial,
-                              bond,
-                              plusWeightAdjusted);
-        setPointwiseFaultFlux(fluxSolverMinus[ltsFace],
-                              rotation,
-                              scalesMinus,
-                              minusAtPoints,
-                              *minusMaterial,
-                              bond,
-                              minusWeightAdjusted);
-      } else {
-        setMatrixFaultFlux(fluxSolverPlus[ltsFace],
-                           matTData,
-                           fluxScalePlus,
-                           *plusMaterial,
-                           bond,
-                           plusWeightAdjusted);
-        setMatrixFaultFlux(fluxSolverMinus[ltsFace],
-                           matTData,
-                           fluxScaleMinus,
-                           *minusMaterial,
-                           bond,
-                           minusWeightAdjusted);
-      }
-    }
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      initializeDynamicRuptureMatricesOfLayer<decltype(cfg)>(
+          layer, meshReader, ltsStorage, backmap);
+    });
   }
 }
 

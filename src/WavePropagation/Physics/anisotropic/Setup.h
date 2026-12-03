@@ -10,55 +10,19 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ANISOTROPIC_SETUP_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ANISOTROPIC_SETUP_H_
 
-#include "Core/Kernels/Common.h"
 #include "Core/Numerical/Transformation.h"
 #include "Datastructures.h"
-#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
-#include <algorithm>
-#include <array>
-#include <cstddef>
 
 namespace seissol::model {
 using Matrix99 = Eigen::Matrix<double, 9, 9>;
 
 template <>
 struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<AnisotropicMaterial> {
-  /// The 21 independent elastic constants, then 1/rho. Unlike the isotropic
-  /// case, the three directional matrices share their stress block, so folding
-  /// the Jacobian costs three products per entry there rather than one.
-  static constexpr std::size_t NumCoefficients = generated::AnisotropicNumCoefficients;
-
-  static std::array<double, NumCoefficients> getCoefficients(const AnisotropicMaterial& material) {
-    return {material.c11, material.c12, material.c13, material.c14,      material.c15, material.c16,
-            material.c22, material.c23, material.c24, material.c25,      material.c26, material.c33,
-            material.c34, material.c35, material.c36, material.c44,      material.c45, material.c46,
-            material.c55, material.c56, material.c66, 1.0 / material.rho};
-  }
-
-  static constexpr auto CoefficientEntries = generated::AnisotropicCoefficientEntries;
-
-  /// W^-1 = diag(C, 1/rho), C on the strain with its tensor components in the order of the
-  /// stress: the Voigt constants take a shear strain twice. Not symmetric, but self-adjoint
-  /// against the inner product of the strain energy, which counts every shear component twice.
-  static constexpr auto WeightEntries = generated::AnisotropicWeightEntries;
-
-  /// The coefficients of the operator without material, A_d = W^-1 B_d, as for an isotropic solid:
-  /// the rate of the strain is the symmetric part of the velocity gradient and the rate of the
-  /// momentum the divergence of the stress.
-  static std::array<double, NumCoefficients>
-      getUnweightedCoefficients(const AnisotropicMaterial& /*material*/) {
-    std::array<double, NumCoefficients> coefficients{};
-    std::copy(generated::AnisotropicUnweightedCoefficients.begin(),
-              generated::AnisotropicUnweightedCoefficients.end(),
-              coefficients.begin());
-    return coefficients;
-  }
-
   template <typename T>
   static void
       getTransposedCoefficientMatrix(const AnisotropicMaterial& material, unsigned dim, T& matM) {
@@ -175,7 +139,7 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
     const Matrix33 localRA(localRAData.data());
     saes.compute(localRA);
     auto eigenvaluesLocal = saes.eigenvalues();
-    auto eigenvectorsLocal = saes.eigenvectors();
+    const auto eigenvectorsLocal = saes.eigenvectors();
 
     std::array<double, 9> neighborRAData{};
     neighborRAData[0] = neighbor.c11 / neighbor.rho;
@@ -239,11 +203,12 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
     for (unsigned i = 0; i < 3; i++) {
       eigenvaluesLocal(i) = sqrt(eigenvaluesLocal(i));
     }
-    auto lambdaLocal = Eigen::Matrix<double, 3, 3, Eigen::ColMajor>(eigenvaluesLocal.asDiagonal());
+    const auto lambdaLocal =
+        Eigen::Matrix<double, 3, 3, Eigen::ColMajor>(eigenvaluesLocal.asDiagonal());
     for (unsigned i = 0; i < 3; i++) {
       eigenvaluesNeighbor(i) = sqrt(eigenvaluesNeighbor(i));
     }
-    auto lambdaNeighbor = Matrix33(eigenvaluesNeighbor.asDiagonal());
+    const auto lambdaNeighbor = Matrix33(eigenvaluesNeighbor.asDiagonal());
 
     // The null-space columns are only determined up to a scaling. Left at unit length they are
     // ~10 orders of magnitude below the wave columns, which carry the stiffnesses. For
@@ -267,18 +232,19 @@ struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<Anisotr
         -eigenvectorsLocal * lambdaLocal, Matrix33::Zero(), eigenvectorsNeighbor * lambdaNeighbor;
   }
 
+  template <typename Tloc, typename Tneigh>
   static void getTransposedGodunovState(const AnisotropicMaterial& local,
                                         const AnisotropicMaterial& neighbor,
                                         FaceType faceType,
-                                        init::QgodLocal::view::type& qGodLocal,
-                                        init::QgodNeighbor::view::type& qGodNeighbor) {
+                                        Tloc& qGodLocal,
+                                        Tneigh& qGodNeighbor) {
 
     Matrix99 matR = Matrix99::Zero();
     getEigenBasisForAnisotropicMaterial(local, neighbor, matR);
 
     if (faceType == FaceType::FreeSurface) {
-      getTransposedFreeSurfaceGodunovState(
-          MaterialType::Anisotropic, qGodLocal, qGodNeighbor, matR);
+      getTransposedFreeSurfaceGodunovState<AnisotropicMaterial>(
+          false, qGodLocal, qGodNeighbor, matR);
 
     } else {
       // The three outgoing quasi-P/quasi-S waves go to the neighbor subsystem; the incoming waves

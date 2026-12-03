@@ -9,29 +9,39 @@
 #ifndef SEISSOL_SRC_SIMULATION_SEISSOL_H_
 #define SEISSOL_SRC_SIMULATION_SEISSOL_H_
 
+#include "Alignment.h"
 #include "Core/Common/Executor.h"
 #include "Core/IO/AsyncIO.h"
 #include "Core/IO/Manager.h"
-#include "Core/IO/PickpointWriter.h"
 #include "Core/Memory/Typedefs.h"
+#include "Core/Modules/Modules.h"
+#include "Core/Monitoring/Counters.h"
+#include "Core/Monitoring/EnergyMeter.h"
+#include "Core/Monitoring/EpochSynchronization.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/MiniSeisSolWriter.h"
+#include "Core/Monitoring/RunSummary.h"
 #include "Core/Parallel/Pin.h"
+#include "Core/Parallel/SystemInfo.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/MeasuredCellCosts.h"
+#include "Core/TimeStepping/Feature.h"
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/InitialConditions/Output/AnalysisWriter.h"
-#include "Features/SourceTerm/Setup/Manager.h"
-#include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
 #include "Simulation/EnergyOutput.h"
+#include "Simulation/MemoryManager.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/Simulator.h"
 #include "WavePropagation/Output/DofSync.h"
 #include "WavePropagation/Output/FreeSurfaceIntegrator.h"
+#include "WavePropagation/Output/ReceiverWriter.h"
 
 #include <cstdint>
-#include <list>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
 #include <vector>
@@ -43,16 +53,32 @@ class MeshReader;
 } // namespace geometry
 
 /**
+ * Subobjects which every member of SeisSol relies on.
+ *
+ * Base class subobjects are initialized before any non-static data member and destroyed after
+ * all of them. Every member of SeisSol therefore finds these set up, while it is constructed as
+ * well as while it is destroyed, whatever order the members are declared in.
+ *
+ * Pinning has to be set up before the first OpenMP call: MPI sets the affinity mask for the
+ * process, and the OpenMP runtime replaces it with the pinning given by e.g. OMP_PLACES as soon
+ * as it starts up. That is why it comes first.
+ *
+ * The members read their settings from the environment, some of them already in their
+ * constructor.
+ *
+ * Modules holds non-owning pointers to the modules registered with it. All of those are members
+ * of SeisSol.
+ */
+
+/**
  * @todo Initialize rank
  */
-class SeisSol {
+class SeisSol : public RunContext {
   public:
   /**
    * Cleanup data structures
    */
-  virtual ~SeisSol() { delete meshReader_; }
-
-  const parallel::Pinning& pinning() { return pinning_; }
+  ~SeisSol() override;
 
   /**
    * Initialize C++ part of the program
@@ -60,16 +86,38 @@ class SeisSol {
   bool init();
 
   /**
-   * Finalize SeisSol
+   * Finalize SeisSol; and MPI with it, unless another instance runs after this one (see
+   * discretization.vertexweightcycles).
    */
-  void finalize();
+  void finalize(bool finalizeMpi = true);
+
+  /**
+   * The costs of the cells measured in the run before (in this process), which partition the mesh
+   * of this run; none by default. They have to outlive the initialization.
+   */
+  void setMeasuredCosts(const initializer::MeasuredCellCosts* costs) { measuredCosts_ = costs; }
+  [[nodiscard]] const initializer::MeasuredCellCosts* measuredCosts() const {
+    return measuredCosts_;
+  }
+
+  /**
+   * Makes this run a short one that measures what the cells cost, for the partition of the next
+   * one: it runs `steps` time steps of the largest time cluster, and keeps the costs (cellCosts()).
+   */
+  void setMeasuringSteps(unsigned steps) { measuringSteps_ = steps; }
+  [[nodiscard]] std::optional<unsigned> measuringSteps() const { return measuringSteps_; }
+
+  //! what the cells cost in this run, where it measured that
+  std::optional<initializer::MeasuredCellCosts>& cellCosts() { return cellCosts_; }
 
   void loadCheckpoint(const std::string& file);
 
   Executor executionPlace(std::size_t clusterSize) {
     constexpr auto DefaultDevice = isDeviceOn() ? Executor::Device : Executor::Host;
     if (executionPlaceCutoff_.has_value()) {
-      if (executionPlaceCutoff_.value() <= clusterSize) {
+      // An empty cluster computes nothing anywhere. On the host, it would only make its neighbors
+      // exchange data with the host, and keep super-timesteps from getting recorded.
+      if (executionPlaceCutoff_.value() <= clusterSize || clusterSize == 0) {
         return DefaultDevice;
       } else {
         return Executor::Host;
@@ -83,7 +131,7 @@ class SeisSol {
 
   initializer::MemoryManager& memoryManager() { return *memoryManager_; }
 
-  time_stepping::TimeManager& timeManager() { return timeManager_; }
+  solver::TimeManager& timeManager() { return timeManager_; }
 
   Simulator& simulator() { return simulator_; }
 
@@ -91,17 +139,15 @@ class SeisSol {
 
   writer::AnalysisWriter& analysisWriter() { return analysisWriter_; }
 
-  io::AsyncIO& asyncIO() { return asyncIO_; }
+  /**
+   * Get the receiver writer module
+   */
+  /// A new writer of an output of receivers, which the run keeps until its end.
+  writer::ReceiverWriter& addReceiverWriter() { return receiverWriters_.emplace_back(*this); }
 
   /**
    * Get the receiver writer module
    */
-  writer::ReceiverWriter& receiverWriter() { return receiverWriter_; }
-
-  /**
-   * Get the receiver writer module
-   */
-  writer::PickpointWriter& pickpointWriter() { return pickpointWriter_; }
 
   /**
    * Get the receiver writer module
@@ -114,33 +160,54 @@ class SeisSol {
   writer::EnergyOutput& energyOutput() { return energyOutput_; }
 
   /**
-   * Get the flop counter
+   * Get the counters of the run: the work it does and what it costs
    */
-  monitoring::FlopCounter& flopCounter() { return flopCounter_; }
+  monitoring::Counters& counters() { return counters_; }
 
   /**
-   * Get the mini SeisSol writer; it holds the measurement until the output directory exists
+   * Get the energy meter, which counts the energy of the nodes of the run
+   */
+  monitoring::EnergyMeter& energyMeter() { return energyMeter_; }
+
+  /**
+   * Get the flop counter
+   */
+
+  /**
+   * Get the summary of the run, which it writes for programs to read
+   */
+  monitoring::RunSummary& runSummary() { return runSummary_; }
+
+  /**
+   * Get the synchronization points that end the simulation epochs of their own
+   */
+  monitoring::EpochSynchronization& epochSynchronization() { return epochSynchronization_; }
+
+  /**
+   * Get the mini SeisSol writer; it holds the measurement until the output is set up
    */
   writer::MiniSeisSolWriter& miniSeisSolWriter() { return miniSeisSolWriter_; }
 
   const std::optional<std::string>& checkpointLoadFile() { return checkpointLoadFile_; }
-  /**
-   * Reference for timeMirrorManagers to be accessed externally when required
-   */
-  std::list<seissol::physics::InstantaneousTimeMirrorManager>& getTimeMirrorManagers() {
-    return timeMirrorManagers_;
+  /// The features of the run (see solver::Feature), in the order their hooks run in.
+  std::vector<std::unique_ptr<solver::Feature>>& features() { return features_; }
+
+  /// The feature of the type `FeatureT` of the run, for what the composition sets up of it itself.
+  template <typename FeatureT>
+  FeatureT& feature() {
+    for (const auto& feature : features_) {
+      if (auto* found = dynamic_cast<FeatureT*>(feature.get()); found != nullptr) {
+        return *found;
+      }
+    }
+    logError() << "The run has no feature of the type it looks for.";
+    std::abort();
   }
 
   /**
    * Set the mesh reader
    */
-  void setMeshReader(seissol::geometry::MeshReader* meshReader) {
-    if (meshReader_ != nullptr) {
-      logError() << "Mesh reader already initialized";
-    }
-
-    meshReader_ = meshReader;
-  }
+  void setMeshReader(std::unique_ptr<seissol::geometry::MeshReader> meshReader);
 
   /**
    * Get the mesh reader
@@ -162,8 +229,6 @@ class SeisSol {
    * at the very end of a program execution
    */
   void deleteMemoryManager() { memoryManager_.reset(nullptr); }
-
-  GravitationSetup& gravitationSetup() { return gravitationSetup_; }
 
   /*
    * sets a time stamp for backuping
@@ -195,38 +260,25 @@ class SeisSol {
    * */
   const std::string& backupTimeStamp() const { return backupTimeStamp_; }
 
-  seissol::io::OutputManager& outputManager() { return outputManager_; }
-
-  utils::Env& env() { return env_; }
+  /**
+   * What the run knows about the nodes and devices it runs on.
+   */
+  const SystemInfo& systemInfo() const { return systemInfo_; }
 
   private:
-  // Note: This HAS to be the first member so that it is initialized before all others!
-  // Otherwise it will NOT work.
-  // The reason for this is simple yet weird:
-  // MPI sets the affinity mask for the process
-  // After the first OpenMP call, the OMP runtime sets the pining specified in e.g. OMP_PLACES
-  // => Initialize it first, to avoid this.
-  parallel::Pinning pinning_;
-
-  seissol::io::OutputManager outputManager_;
-
   //! Collection of Parameters
-  const seissol::initializer::parameters::SeisSolParameters& seissolParameters_;
-
-  //! Gravitation setup for tsunami boundary condition
-  GravitationSetup gravitationSetup_;
+  seissol::initializer::parameters::SeisSolParameters seissolParameters_;
 
   //! Async I/O handler (needs to be initialize before other I/O modules)
-  io::AsyncIO asyncIO_;
 
   //! Mesh Reader
-  seissol::geometry::MeshReader* meshReader_{nullptr};
+  std::unique_ptr<seissol::geometry::MeshReader> meshReader_;
 
   //! Memory Manager
   std::unique_ptr<initializer::MemoryManager> memoryManager_{nullptr};
 
   //! Time Manager
-  time_stepping::TimeManager timeManager_;
+  solver::TimeManager timeManager_;
 
   //! Simulator
   Simulator simulator_;
@@ -238,10 +290,9 @@ class SeisSol {
   writer::AnalysisWriter analysisWriter_;
 
   //! Receiver (off-fault) writer module
-  writer::ReceiverWriter receiverWriter_;
+  std::list<writer::ReceiverWriter> receiverWriters_;
 
   //! Receiver (on-fault) writer module
-  writer::PickpointWriter pickpointWriter_;
 
   //! Dof sync (for output) module
   writer::DofSync dofSync_;
@@ -249,32 +300,54 @@ class SeisSol {
   //! Energy writer module
   writer::EnergyOutput energyOutput_;
 
+  //! Counters of the work and of the cost of the run
+  monitoring::Counters counters_;
+
+  //! Energy of the nodes of the run
+  monitoring::EnergyMeter energyMeter_;
+
   //! Flop Counter
-  monitoring::FlopCounter flopCounter_;
+
+  //! Run summary
+  monitoring::RunSummary runSummary_;
+
+  //! Synchronization points that end the simulation epochs of their own
+  monitoring::EpochSynchronization epochSynchronization_;
 
   //! Mini SeisSol measurement, written with the rest of the output
   writer::MiniSeisSolWriter miniSeisSolWriter_;
 
-  //! TimeMirror Managers
-  std::list<seissol::physics::InstantaneousTimeMirrorManager> timeMirrorManagers_;
+  //! the features of the run, made with its layout
+  std::vector<std::unique_ptr<solver::Feature>> features_;
 
   //! time stamp which can be used for backuping files of previous runs
   std::string backupTimeStamp_;
 
   std::optional<std::string> checkpointLoadFile_;
 
-  std::optional<std::size_t> executionPlaceCutoff_;
+  const initializer::MeasuredCellCosts* measuredCosts_{nullptr};
+  std::optional<unsigned> measuringSteps_;
+  std::optional<initializer::MeasuredCellCosts> cellCosts_;
 
-  utils::Env env_;
+  std::optional<std::size_t> executionPlaceCutoff_;
 
   double timestepScale_{1.0};
   std::vector<std::uint64_t> effectiveClusterRates_;
 
+  const SystemInfo& systemInfo_;
+
   public:
-  SeisSol(const initializer::parameters::SeisSolParameters& parameters, const utils::Env& env)
-      : outputManager_(*this), seissolParameters_(parameters),
-        memoryManager_(std::make_unique<initializer::MemoryManager>(*this)), timeManager_(*this),
-        analysisWriter_(*this), receiverWriter_(*this), energyOutput_(*this), env_(env) {}
+  SeisSol(initializer::parameters::SeisSolParameters parameters,
+          const utils::Env& env,
+          const SystemInfo& systemInfo)
+      : RunContext(env), seissolParameters_(std::move(parameters)),
+        memoryManager_(std::make_unique<initializer::MemoryManager>(*this)),
+        timeManager_(
+            *this,
+            [this](initializer::AllocationPlace place) { memoryManager_->synchronizeTo(place); }),
+        analysisWriter_(*this), energyOutput_(*this), systemInfo_(systemInfo) {
+    flopCounter_.registerCounters(counters_);
+  }
 
   SeisSol(const SeisSol&) = delete;
   SeisSol(SeisSol&&) = delete;

@@ -10,17 +10,13 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_LOCAL_H_
 
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
-#include "Kernels/CurvedSplit.h"
 #include "WavePropagation/Solver/Local.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
 
 #include <memory>
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#include "WavePropagation/Solver/AnalyticalBoundary.h"
-#pragma GCC diagnostic pop
-#include "WavePropagation/Physics/InitialField.h"
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
@@ -28,59 +24,43 @@
 
 namespace seissol::kernels::solver::linearck {
 
-class Local : public LocalKernel {
+template <typename Cfg>
+class Local : public LocalKernel<Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& global) override;
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
   void computeIntegral(real* timeIntegratedDoFs,
-                       LTS::Ref& data,
-                       LocalTmp& tmp,
+                       LTS::Ref<Cfg>& data,
+                       LocalTmp<Cfg>& tmp,
                        double time,
                        double timeStepWidth) override;
 
-  void computeBatchedIntegral(recording::ConditionalPointersToRealsTable& dataTable,
-                              recording::ConditionalIndicesTable& indicesTable,
+  void computeBatchedIntegral(recording::ConditionalTable& dataTable,
                               double timeStepWidth,
                               seissol::parallel::runtime::StreamRuntime& runtime) override;
 
-  void evaluateBatchedTimeDependentBc(recording::ConditionalPointersToRealsTable& dataTable,
-                                      recording::ConditionalIndicesTable& indicesTable,
+  void evaluateBatchedTimeDependentBc(recording::ConditionalTable& dataTable,
                                       LTS::Layer& layer,
-                                      double time,
+                                      const double* time,
                                       double timeStepWidth,
                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] PerformanceEstimate
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override;
 
-  [[nodiscard]] PerformanceEstimate
-      curvedMetrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override {
-    return decltype(curvedSplit_)::metrics(faceTypes);
-  }
-
   protected:
-  kernel::volume volumeKernelPrototype_;
-  kernel::faceTrace faceTraceKernelPrototype_;
-  kernel::localFluxNodal nodalLfKrnlPrototype_;
-  // the volume term of a curved cell and what its momentum rows take back on its faces
-  kernels::CurvedSplitT curvedSplit_;
+  kernel::volume<Cfg> volumeKernelPrototype_;
+  kernel::localFlux<Cfg> localFluxKernelPrototype_;
 
-  kernels::AnalyticalBoundary analyticalBoundary_;
-
-  kernel::fsgFlux fsgFlux_;
-  kernel::dirichletFlux dirichletFlux_;
-  // what a boundary folds into the local flux solver, where the corrector does not apply it
-  // (appliesFoldApart)
-  kernel::foldedBoundaryFlux foldedBoundaryFlux_;
+  //! the boundary conditions that the local integral computes
+  LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
-  // the traces of the four faces of a cell at once, with the side of each face as data
-  kernel::gpu_faceTraces deviceFaceTracesKernelPrototype_;
-  kernel::gpu_localFluxNodal deviceNodalLfKrnlPrototype_;
-  device::DeviceInstance& device_ = device::DeviceInstance::getInstance();
-
-  kernel::gpu_fsgFlux deviceFsgFlux_;
-  kernel::gpu_dirichletFlux deviceDirichletFlux_;
-  kernel::gpu_foldedBoundaryFlux deviceFoldedBoundaryFlux_;
+  kernel::gpu_volume<Cfg> deviceVolumeKernelPrototype_;
+  kernel::gpu_localFlux<Cfg> deviceLocalFluxKernelPrototype_;
+  kernel::gpu_localFluxAll<Cfg> deviceLocalFluxAllKernelPrototype_;
+  device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };
 

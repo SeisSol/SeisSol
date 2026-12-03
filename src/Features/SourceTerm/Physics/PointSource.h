@@ -11,9 +11,8 @@
 #ifndef SEISSOL_SRC_FEATURES_SOURCETERM_PHYSICS_POINTSOURCE_H_
 #define SEISSOL_SRC_FEATURES_SOURCETERM_PHYSICS_POINTSOURCE_H_
 
-#include "Core/Memory/MemoryAllocator.h"
+#include "Core/Common/Real.h"
 #include "Features/SourceTerm/Typedefs.h"
-#include "Kernels/Precision.h"
 
 namespace seissol::sourceterm {
 /** The local moment tensor shall be transformed into the global coordinate system.
@@ -34,6 +33,7 @@ namespace seissol::sourceterm {
  *                   |                1 | |    sin d  cos d |  |                1 |
  *
  **/
+template <typename Cfg>
 void transformMomentTensor(const double localMomentTensor[3][3],
                            const double localSolidVelocityComponent[3],
                            double localPressureComponent,
@@ -41,7 +41,7 @@ void transformMomentTensor(const double localMomentTensor[3][3],
                            double strike,
                            double dip,
                            double rake,
-                           real* forceComponents);
+                           Real<Cfg>* forceComponents);
 } // namespace seissol::sourceterm
 
 #endif // SEISSOL_SRC_FEATURES_SOURCETERM_PHYSICS_POINTSOURCE_H_

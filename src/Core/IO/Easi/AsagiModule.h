@@ -12,9 +12,9 @@
 #ifdef USE_ASAGI
 
 #include "Core/Modules/Module.h"
+#include "Core/Modules/Modules.h"
 #include "Core/Parallel/Pin.h"
 
-#include <memory>
 #include <string>
 #include <utils/env.h>
 
@@ -22,6 +22,11 @@ namespace seissol::asagi {
 
 enum class AsagiMPIMode { Off, Windows, CommThread, Unknown };
 
+/**
+ * The settings of ASAGI of the process, from the environment before MPI is set up (see Main), with
+ * which the runs read the files of ASAGI of their easi models (see data::EasiContext); in the MPI
+ * mode CommThread, it runs the communication thread of ASAGI while a run reads its models.
+ */
 class AsagiModule : public Module {
   private:
   utils::Env env_;
@@ -35,9 +40,11 @@ class AsagiModule : public Module {
   /** The total number of threads (including the communication thread */
   int totalThreads_;
 
-  parallel::Pinning* pinning_{};
+  /** Whether the MPI mode had to be downgraded, so that postMPIInit can say so */
+  bool warnDowngrade_{false};
 
-  static std::shared_ptr<AsagiModule> instance;
+  /** The pinning of the SeisSol instance, for the CPU of the communication thread */
+  const parallel::Pinning* pinning_{nullptr};
 
   public:
   explicit AsagiModule(utils::Env& env);
@@ -49,7 +56,20 @@ class AsagiModule : public Module {
 
   utils::Env& getEnv();
 
-  void preMPI() override;
+  /**
+   * Set the pinning of the SeisSol instance; the communication thread runs on the first CPU it
+   * leaves free.
+   *
+   * Has to be called before the mesh is read.
+   */
+  void setPinning(const parallel::Pinning& pinning);
+
+  /**
+   * Register for the hooks this module needs, given the MPI mode determined at construction.
+   *
+   * Has to be called before the initialization phase reaches the earliest of those hooks.
+   */
+  void registerHooks(Modules& modules);
 
   /**
    * At the moment this function will only be registered when this warning/error
@@ -66,10 +86,6 @@ class AsagiModule : public Module {
    * This hook is only registered if the comm thread is required
    */
   void postModel() override;
-
-  static void initInstance(utils::Env& env);
-
-  static AsagiModule& getInstance();
 
   private:
   /**
@@ -90,15 +106,15 @@ class AsagiModule : public Module {
   /**
    * @return The MPI mode for ASAGI
    */
-  static AsagiMPIMode mpiMode();
+  [[nodiscard]] AsagiMPIMode mpiMode() const { return mpiMode_; }
 
   /**
    * @return The total number of threads available for ASAGI
    */
-  static int totalThreads();
+  [[nodiscard]] int totalThreads() const { return totalThreads_; }
 
   private:
-  static inline const std::string EnvMpiMode = "ASAGI_MPI_MODE";
+  static const inline std::string EnvMpiMode = "ASAGI_MPI_MODE";
 };
 
 } // namespace seissol::asagi

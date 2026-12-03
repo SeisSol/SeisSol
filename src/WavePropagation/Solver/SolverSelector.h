@@ -8,33 +8,15 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVERSELECTOR_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVERSELECTOR_H_
 
-#include "Core/Common/Typedefs.h"
-#include "WavePropagation/Solver/LinearCK/Solver.h"
-#include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
-#include "WavePropagation/Solver/STP/Solver.h"
+// the solvers of SeisSol with the kind of solver each is (SolverSelector), as the build gathers
+// them (src/configprint.cmake)
+#include "SolverSelection.h" // IWYU pragma: export
 
 namespace seissol::kernels {
 
-/// Maps the configured solver onto its implementation. Which solvers a
-/// material may be built with is checked when the build is configured; nothing
-/// here restricts the choice.
-template <SolverType Solver>
-struct SolverSelector;
-
-template <>
-struct SolverSelector<SolverType::LinearCK> {
-  using Type = solver::linearck::Solver;
-};
-
-template <>
-struct SolverSelector<SolverType::LinearCKAnelastic> {
-  using Type = solver::linearckanelastic::Solver;
-};
-
-template <>
-struct SolverSelector<SolverType::STP> {
-  using Type = solver::stp::Solver;
-};
+/// The solver a configuration advances its cells with.
+template <typename Cfg>
+using SolverOf = SolverSelector<Cfg::Solver, Cfg>::Type;
 
 } // namespace seissol::kernels
 

@@ -8,39 +8,29 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_NOFAULT_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_NOFAULT_H_
 
+#include "Core/Common/Real.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NoFault.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::friction_law::gpu {
 
-class NoFault : public BaseFrictionSolver<NoFault> {
+/// No friction (see friction_law::NoFault) on the device.
+template <typename Cfg>
+class NoFault final : public BaseFrictionSolver<Cfg, NoFault<Cfg>>,
+                      public friction_law::NoFault<Cfg> {
   public:
-  explicit NoFault(const FrictionLawParameters& drParameters)
-      : BaseFrictionSolver<NoFault>(drParameters) {}
+  explicit NoFault(const FrictionLawParameters<Real<Cfg>>& drParameters)
+      : BaseFrictionSolver<Cfg, NoFault<Cfg>>(drParameters) {}
 
-  static void copySpecificStorageDataToLocal(FrictionLawData* data,
-                                             DynamicRupture::Layer& layerData) {}
-
-  SEISSOL_DEVICE static void updateFrictionAndSlip(FrictionLawContext& __restrict ctx,
-                                                   uint32_t /*timeIndex*/) {
-    // calculate traction
-    ctx.tractionResults.traction1 = ctx.faultStresses.traction1;
-    ctx.tractionResults.traction2 = ctx.faultStresses.traction2;
-    ctx.data->traction1[ctx.ltsFace][ctx.pointIndex] = ctx.tractionResults.traction1;
-    ctx.data->traction2[ctx.ltsFace][ctx.pointIndex] = ctx.tractionResults.traction2;
+  static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
+                                             DynamicRupture::Layer& layerData) {
+    friction_law::NoFault<Cfg>::copySpecificStorageDataToLocal(
+        data, layerData, seissol::initializer::AllocationPlace::Device);
   }
-
-  /*
-   * output time when shear stress is equal to the dynamic stress after rupture arrived
-   * currently only for linear slip weakening
-   */
-  SEISSOL_DEVICE static void saveDynamicStressOutput(FrictionLawContext& __restrict ctx,
-                                                     real time) {}
-
-  SEISSOL_DEVICE static void preHook(FrictionLawContext& __restrict ctx) {}
-  SEISSOL_DEVICE static void postHook(FrictionLawContext& __restrict ctx) {}
-
-  protected:
 };
 
 } // namespace seissol::dr::friction_law::gpu

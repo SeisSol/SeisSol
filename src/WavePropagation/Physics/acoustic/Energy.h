@@ -7,9 +7,9 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_ENERGY_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_ENERGY_H_
 
+#include "Config.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/pool.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
@@ -43,35 +43,26 @@ struct EnergyCompute<AcousticMaterial> {
   /// No anelastic variables. See the viscoelastic specialization for the
   /// non-trivial case; the arguments are accepted uniformly so that
   /// EnergyOutput does not need to branch on the material.
+  template <typename Cfg>
   struct Moments {};
-  static Moments
-      computeMoments(const real* /*dofs*/, const real* /*dofsAne*/, const seissol::Pool& /*pool*/) {
+
+  template <typename Cfg>
+  static Moments<Cfg> computeMoments(const Real<Cfg>* /*dofs*/, const Real<Cfg>* /*dofsAne*/) {
     return {};
   }
 
-  /// The same, point by point, for a material that varies inside the cell.
-  struct AnelasticAtPoints {};
-  static AnelasticAtPoints evaluateAnelastic(const real* /*dofsAne*/,
-                                             const seissol::Pool& /*pool*/) {
-    return {};
-  }
-  static Moments pointMoments(const real* /*dofsAtPoints*/,
-                              const AnelasticAtPoints& /*anelastic*/,
-                              std::size_t /*point*/) {
+  template <typename Cfg>
+  static AcousticMaterial::EnergyData<Cfg> initEnergyData(const AcousticMaterial& /*material*/) {
     return {};
   }
 
-  static AcousticMaterial::EnergyData initEnergyData(const AcousticMaterial& /*material*/) {
-    return {};
-  }
-
-  template <typename LinearViewT, typename QuadraticViewT>
+  template <typename Cfg, typename LinearViewT, typename QuadraticViewT>
   static std::array<double, EnergyCount>
       computeEnergies(const AcousticMaterial& material,
-                      const AcousticMaterial::EnergyData& /*data*/,
+                      const AcousticMaterial::EnergyData<Cfg>& /*data*/,
                       const LinearViewT& linSub,
                       const QuadraticViewT& quadSub,
-                      const Moments& /*moments*/,
+                      const Moments<Cfg>& /*moments*/,
                       std::size_t /*sim*/) {
     std::array<double, EnergyCount> output{};
 

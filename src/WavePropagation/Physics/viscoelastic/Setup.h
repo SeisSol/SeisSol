@@ -10,15 +10,11 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_SETUP_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_SETUP_H_
 
-#include "Core/Kernels/Common.h"
 #include "Core/Numerical/Transformation.h"
-#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/viscoelastic/Datastructures.h"
 
-#include <array>
-#include <cstddef>
 #include <yateto.h>
 
 namespace seissol::model {
@@ -34,39 +30,6 @@ template <std::size_t N>
 struct MaterialSetup<ViscoElasticMaterial<N>>
     : public MaterialSetupDefaults<ViscoElasticMaterial<N>> {
   using MaterialT = ViscoElasticMaterial<N>;
-
-  /// The flux is the base material's, and so is its decomposition.
-  static constexpr std::size_t NumCoefficients = MaterialSetup<ElasticMaterial>::NumCoefficients;
-  static constexpr auto CoefficientEntries = MaterialSetup<ElasticMaterial>::CoefficientEntries;
-
-  static std::array<double, NumCoefficients> getCoefficients(const MaterialT& material) {
-    return MaterialSetup<ElasticMaterial>::getCoefficients(
-        dynamic_cast<const ElasticMaterial&>(material));
-  }
-
-  /// The inverse weight is the base material's as well (see WeightEntry). It reaches the elastic
-  /// quantities alone: the memory variables take the strain rate times the relaxation frequency,
-  /// which carries no material.
-  static constexpr auto WeightEntries = MaterialSetup<ElasticMaterial>::WeightEntries;
-
-  static std::array<double, NumCoefficients> getUnweightedCoefficients(const MaterialT& material) {
-    return MaterialSetup<ElasticMaterial>::getUnweightedCoefficients(
-        dynamic_cast<const ElasticMaterial&>(material));
-  }
-
-  /// The coupling block one mechanism contributes, with its columns relative
-  /// to that mechanism's block. The weight is the solver's to supply.
-  static constexpr auto AnelasticEntries = generated::ViscoElasticAnelasticEntries;
-
-  /// The three theta values of one relaxation mechanism.
-  static constexpr std::size_t NumSourceCoefficients = generated::ViscoElasticNumSourceCoefficients;
-
-  static std::array<double, NumSourceCoefficients> getSourceCoefficients(const MaterialT& material,
-                                                                         std::size_t mech) {
-    return {material.theta[mech][0], material.theta[mech][1], material.theta[mech][2]};
-  }
-
-  static constexpr auto SourceEntries = generated::ViscoElasticSourceEntries;
 
   /// The flux of the base material alone. How the anelastic blocks are added
   /// on top -- once per mechanism weighted by its relaxation frequency, or
@@ -100,11 +63,12 @@ struct MaterialSetup<ViscoElasticMaterial<N>>
     write(5, 5, theta[2]);
   }
 
+  template <typename Tloc, typename Tneigh>
   static void getTransposedGodunovState(const MaterialT& local,
                                         const MaterialT& neighbor,
                                         FaceType faceType,
-                                        init::QgodLocal::view::type& qGodLocal,
-                                        init::QgodNeighbor::view::type& qGodNeighbor) {
+                                        Tloc& qGodLocal,
+                                        Tneigh& qGodNeighbor) {
     seissol::model::getTransposedGodunovState(dynamic_cast<const ElasticMaterial&>(local),
                                               dynamic_cast<const ElasticMaterial&>(neighbor),
                                               faceType,

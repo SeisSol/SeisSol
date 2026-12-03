@@ -10,13 +10,17 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Typedefs.h"
-#include "WavePropagation/Physics/OperatorLayout.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -39,10 +43,10 @@ struct ForLoopRange {
 
 enum class RangeType { CPU, GPU };
 
-template <RangeType Type>
+template <typename Cfg, RangeType Type>
 struct NumPoints {
   private:
-  using CpuRange = ForLoopRange<0, dr::misc::NumPaddedPoints, 1>;
+  using CpuRange = ForLoopRange<0, dr::misc::NumPaddedPoints<Cfg>, 1>;
   using GpuRange = ForLoopRange<0, 1, 1>;
 
   public:
@@ -50,11 +54,11 @@ struct NumPoints {
   using Range = std::conditional_t<Type == RangeType::CPU, CpuRange, GpuRange>;
 };
 
-template <RangeType Type>
+template <typename Cfg, RangeType Type>
 struct QInterpolated {
   private:
-  using CpuRange = ForLoopRange<0, tensor::QInterpolated::size(), 1>;
-  using GpuRange = ForLoopRange<0, tensor::QInterpolated::size(), misc::NumPaddedPoints>;
+  using CpuRange = ForLoopRange<0, tensor::QInterpolated<Cfg>::size(), 1>;
+  using GpuRange = ForLoopRange<0, tensor::QInterpolated<Cfg>::size(), misc::NumPaddedPoints<Cfg>>;
 
   public:
   using Range = std::conditional_t<Type == RangeType::CPU, CpuRange, GpuRange>;
@@ -71,23 +75,6 @@ struct RangeExecutor<RangeType::CPU> {
 template <>
 struct RangeExecutor<RangeType::GPU> {
   static constexpr Executor Exec = Executor::Device;
-};
-
-template <Executor Executor>
-struct VariableIndexing;
-
-template <>
-struct VariableIndexing<Executor::Host> {
-  static constexpr real& index(real (&data)[misc::NumPaddedPoints], int i) { return data[i]; }
-
-  static constexpr real index(const real (&data)[misc::NumPaddedPoints], int i) { return data[i]; }
-};
-
-template <>
-struct VariableIndexing<Executor::Device> {
-  static constexpr real& index(real& data, int /*i*/) { return data; }
-
-  static constexpr real index(const real& data, int /*i*/) { return data; }
 };
 
 /**
@@ -107,54 +94,54 @@ struct VariableIndexing<Executor::Device> {
  * @param[in] qInterpolatedMinus a minus side dofs interpolated at time sub-intervals
  * @param[in] step the timestep to handle
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
-    FaultStresses<RangeExecutor<Type>::Exec>& __restrict faultStresses,
-    const ImpedancesAndEta& __restrict impAndEta,
-    [[maybe_unused]] const ImpedanceMatrices& __restrict impedanceMatrices,
-    const real qInterpolatedPlus[misc::TimeSteps][tensor::QInterpolated::size()],
-    const real qInterpolatedMinus[misc::TimeSteps][tensor::QInterpolated::size()],
-    real etaPDamp,
+    FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta,
+    [[maybe_unused]] const ImpedanceMatrices<Cfg>& __restrict impedanceMatrices,
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    Real<Cfg> etaPDamp,
     uint32_t step,
     uint32_t startLoopIndex = 0) {
-  static_assert(tensor::QInterpolated::Shape[seissol::multisim::BasisFunctionDimension] ==
-                    tensor::resample::Shape[0],
+  static_assert(tensor::QInterpolated<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
+                    tensor::resample<Cfg>::Shape[0],
                 "Different number of quadrature points?");
 
   const auto o = step;
 
-  using QInterpolatedShapeT = const real(*__restrict)[misc::NumQuantities][misc::NumPaddedPoints];
+  using QInterpolatedShapeT =
+      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
   const auto* __restrict qIPlus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus));
   const auto* __restrict qIMinus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus));
 
-  if constexpr (model::MaterialT::Type == model::MaterialType::Elastic ||
-                model::MaterialT::Type == model::MaterialType::Viscoelastic) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
+                model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
+    const auto etaP = impAndEta.etaP * etaPDamp;
+    const auto etaS = impAndEta.etaS;
+    const auto invZp = impAndEta.invZp;
+    const auto invZs = impAndEta.invZs;
+    const auto invZpNeig = impAndEta.invZpNeig;
+    const auto invZsNeig = impAndEta.invZsNeig;
+
     using namespace dr::misc::quantity_indices;
 
-    using Range = typename NumPoints<Type>::Range;
+    using Range = NumPoints<Cfg, Type>::Range;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
 #endif
     for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-      auto i{startLoopIndex + index};
-      // read inside the loop, since a material varying along the face gives a
-      // different Riemann problem at every point of it
-      const auto etaP = impAndEta.etaP(i) * etaPDamp;
-      const auto etaS = impAndEta.etaS(i);
-      const auto invZp = impAndEta.invZp(i);
-      const auto invZs = impAndEta.invZs(i);
-      const auto invZpNeig = impAndEta.invZpNeig(i);
-      const auto invZsNeig = impAndEta.invZsNeig(i);
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.normalStress, i) =
+      const auto i{startLoopIndex + index};
+      faultStresses.normalStress[i] =
           etaP * (qIMinus[o][U][i] - qIPlus[o][U][i] + qIPlus[o][N][i] * invZp +
                   qIMinus[o][N][i] * invZpNeig);
 
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.traction1, i) =
+      faultStresses.traction1[i] =
           etaS * (qIMinus[o][V][i] - qIPlus[o][V][i] + qIPlus[o][T1][i] * invZs +
                   qIMinus[o][T1][i] * invZsNeig);
 
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.traction2, i) =
+      faultStresses.traction2[i] =
           etaS * (qIMinus[o][W][i] - qIPlus[o][W][i] + qIPlus[o][T2][i] * invZs +
                   qIMinus[o][T2][i] * invZsNeig);
     }
@@ -172,7 +159,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
     using namespace dr::misc::quantity_indices;
 
-    using Range = typename NumPoints<Type>::Range;
+    using Range = NumPoints<Cfg, Type>::Range;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
@@ -180,51 +167,48 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
     for (auto index = Range::Start; index < Range::End; index += Range::Step) {
       auto i{startLoopIndex + index};
 
-      constexpr uint32_t Count = model::MaterialT::Type == model::MaterialType::Poroelastic ? 4 : 3;
+      constexpr uint32_t Count =
+          model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
 
       // Compute Theta from eq (4.53) in Carsten's thesis
 
-      real velDiff[Count]{};
+      Real<Cfg> velDiff[Count]{};
       velDiff[0] = qIMinus[o][U][i] - qIPlus[o][U][i];
       velDiff[1] = qIMinus[o][V][i] - qIPlus[o][V][i];
       velDiff[2] = qIMinus[o][W][i] - qIPlus[o][W][i];
 
-      real strP[Count]{};
-      real strM[Count]{};
-      const auto* __restrict impedance = impedanceMatrices.impedance.at(i);
-      const auto* __restrict impedanceNeig = impedanceMatrices.impedanceNeig.at(i);
-      const auto* __restrict eta = impedanceMatrices.eta.at(i);
+      Real<Cfg> strP[Count]{};
+      Real<Cfg> strM[Count]{};
       const auto rowCompute = [&](auto linear, auto qindex) {
 #pragma unroll
         for (std::uint32_t j = 0; j < Count; ++j) {
-          strP[j] += impedance[linear * Count + j] * qIPlus[o][qindex][i];
-          strM[j] += impedanceNeig[linear * Count + j] * qIMinus[o][qindex][i];
+          strP[j] += impedanceMatrices.impedance[linear * Count + j] * qIPlus[o][qindex][i];
+          strM[j] += impedanceMatrices.impedanceNeig[linear * Count + j] * qIMinus[o][qindex][i];
         }
       };
       rowCompute(0, N);
       rowCompute(1, T1);
       rowCompute(2, T2);
 
-      if constexpr (model::MaterialT::Type == model::MaterialType::Poroelastic) {
+      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
         velDiff[3] = qIMinus[o][FU][i] - qIPlus[o][FU][i];
         rowCompute(3, FP);
       }
 
-      real res[Count]{};
+      Real<Cfg> res[Count]{};
 #pragma unroll
       for (std::uint32_t k = 0; k < Count; ++k) {
 #pragma unroll
         for (std::uint32_t j = 0; j < Count; ++j) {
-          res[j] += eta[k * Count + j] * (velDiff[k] + strP[k] + strM[k]);
+          res[j] += impedanceMatrices.eta[k * Count + j] * (velDiff[k] + strP[k] + strM[k]);
         }
       }
 
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.normalStress, i) =
-          res[0] * etaPDamp;
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.traction1, i) = res[1];
-      VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.traction2, i) = res[2];
-      if constexpr (model::MaterialT::Type == model::MaterialType::Poroelastic) {
-        VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.fluidPressure, i) = res[3];
+      faultStresses.normalStress[i] = res[0] * etaPDamp;
+      faultStresses.traction1[i] = res[1];
+      faultStresses.traction2[i] = res[2];
+      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+        faultStresses.fluidPressure[i] = res[3];
       }
     }
   }
@@ -242,20 +226,19 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
  * @param[in] faultStresses trial stresses from precomputeStressFromQInterpolated
  * @param[out] tractionResults
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void initializeTractionResults(
-    const FaultStresses<RangeExecutor<Type>::Exec>& __restrict faultStresses,
-    TractionResults<RangeExecutor<Type>::Exec>& __restrict tractionResults,
+    const FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    TractionResults<Cfg, RangeExecutor<Type>::Exec>& __restrict tractionResults,
     uint32_t startIndex = 0) {
-  using Range = typename NumPoints<Type>::Range;
+  using Range = NumPoints<Cfg, Type>::Range;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
 #endif
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
     const auto i{startIndex + index};
-    VariableIndexing<RangeExecutor<Type>::Exec>::index(tractionResults.normalStress, i) =
-        VariableIndexing<RangeExecutor<Type>::Exec>::index(faultStresses.normalStress, i);
+    tractionResults.normalStress[i] = faultStresses.normalStress[i];
   }
 }
 
@@ -273,31 +256,35 @@ SEISSOL_HOSTDEVICE inline void initializeTractionResults(
  * @param[in] step
  * @param[in] weight
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
-    ImposedState<RangeExecutor<Type>::Exec>& __restrict state,
-    [[maybe_unused]] const FaultStresses<RangeExecutor<Type>::Exec>& __restrict faultStresses,
-    const TractionResults<RangeExecutor<Type>::Exec>& __restrict tractionResults,
-    const ImpedancesAndEta& __restrict impAndEta,
-    [[maybe_unused]] const ImpedanceMatrices& __restrict impedanceMatrices,
-    const real qInterpolatedPlus[misc::TimeSteps][tensor::QInterpolated::size()],
-    const real qInterpolatedMinus[misc::TimeSteps][tensor::QInterpolated::size()],
+    ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+    [[maybe_unused]] const FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    const TractionResults<Cfg, RangeExecutor<Type>::Exec>& __restrict tractionResults,
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta,
+    [[maybe_unused]] const ImpedanceMatrices<Cfg>& __restrict impedanceMatrices,
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     uint32_t step,
-    real weight,
+    Real<Cfg> weight,
     uint32_t startIndex = 0) {
 
-  using NumPointsRange = typename NumPoints<Type>::Range;
+  using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
   const auto o = step;
 
-  using Acc = VariableIndexing<RangeExecutor<Type>::Exec>;
-
-  using QInterpolatedShapeT = const real(*__restrict)[misc::NumQuantities][misc::NumPaddedPoints];
+  using QInterpolatedShapeT =
+      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
   const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
   const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
 
-  if constexpr (model::MaterialT::Type == model::MaterialType::Elastic ||
-                model::MaterialT::Type == model::MaterialType::Viscoelastic) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
+                model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
+    const auto invZs = impAndEta.invZs;
+    const auto invZp = impAndEta.invZp;
+    const auto invZsNeig = impAndEta.invZsNeig;
+    const auto invZpNeig = impAndEta.invZpNeig;
+
     using namespace dr::misc::quantity_indices;
 
 #ifndef ACL_DEVICE
@@ -305,35 +292,28 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 #endif
     for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
          index += NumPointsRange::Step) {
-      auto i{startIndex + index};
-      const auto invZs = impAndEta.invZs(i);
-      const auto invZp = impAndEta.invZp(i);
-      const auto invZsNeig = impAndEta.invZsNeig(i);
-      const auto invZpNeig = impAndEta.invZpNeig(i);
+      const auto i{startIndex + index};
 
-      const auto normalStress = Acc::index(tractionResults.normalStress, i);
-      const auto traction1 = Acc::index(tractionResults.traction1, i);
-      const auto traction2 = Acc::index(tractionResults.traction2, i);
+      const auto normalStress = tractionResults.normalStress[i];
+      const auto traction1 = tractionResults.traction1[i];
+      const auto traction2 = tractionResults.traction2[i];
 
-      Acc::index(state.minus[N], i) += weight * normalStress;
-      Acc::index(state.minus[T1], i) += weight * traction1;
-      Acc::index(state.minus[T2], i) += weight * traction2;
-      Acc::index(state.minus[U], i) +=
+      state.minus[N][i] += weight * normalStress;
+      state.minus[T1][i] += weight * traction1;
+      state.minus[T2][i] += weight * traction2;
+      state.minus[U][i] +=
           weight * (qIMinus[o][U][i] - invZpNeig * (normalStress - qIMinus[o][N][i]));
-      Acc::index(state.minus[V], i) +=
+      state.minus[V][i] +=
           weight * (qIMinus[o][V][i] - invZsNeig * (traction1 - qIMinus[o][T1][i]));
-      Acc::index(state.minus[W], i) +=
+      state.minus[W][i] +=
           weight * (qIMinus[o][W][i] - invZsNeig * (traction2 - qIMinus[o][T2][i]));
 
-      Acc::index(state.plus[N], i) += weight * normalStress;
-      Acc::index(state.plus[T1], i) += weight * traction1;
-      Acc::index(state.plus[T2], i) += weight * traction2;
-      Acc::index(state.plus[U], i) +=
-          weight * (qIPlus[o][U][i] + invZp * (normalStress - qIPlus[o][N][i]));
-      Acc::index(state.plus[V], i) +=
-          weight * (qIPlus[o][V][i] + invZs * (traction1 - qIPlus[o][T1][i]));
-      Acc::index(state.plus[W], i) +=
-          weight * (qIPlus[o][W][i] + invZs * (traction2 - qIPlus[o][T2][i]));
+      state.plus[N][i] += weight * normalStress;
+      state.plus[T1][i] += weight * traction1;
+      state.plus[T2][i] += weight * traction2;
+      state.plus[U][i] += weight * (qIPlus[o][U][i] + invZp * (normalStress - qIPlus[o][N][i]));
+      state.plus[V][i] += weight * (qIPlus[o][V][i] + invZs * (traction1 - qIPlus[o][T1][i]));
+      state.plus[W][i] += weight * (qIPlus[o][W][i] + invZs * (traction2 - qIPlus[o][T2][i]));
     }
   } else {
     // poroelastic kernel (for CPU+GPU)
@@ -350,101 +330,49 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
          index += NumPointsRange::Step) {
       auto i{startIndex + index};
 
-      const auto normalStress = Acc::index(tractionResults.normalStress, i);
-      const auto traction1 = Acc::index(tractionResults.traction1, i);
-      const auto traction2 = Acc::index(tractionResults.traction2, i);
-      const auto fluidPressure = Acc::index(faultStresses.fluidPressure, i);
+      const auto normalStress = tractionResults.normalStress[i];
+      const auto traction1 = tractionResults.traction1[i];
+      const auto traction2 = tractionResults.traction2[i];
+      const auto fluidPressure = faultStresses.fluidPressure[i];
 
-      const auto handleSide = [&](auto& imposedState, const auto& qI, const auto& mZ, real sign) {
-        constexpr std::uint32_t Count =
-            model::MaterialT::Type == model::MaterialType::Poroelastic ? 4 : 3;
+      const auto handleSide =
+          [&](auto& imposedState, const auto& qI, const auto& mZ, Real<Cfg> sign) {
+            constexpr std::uint32_t Count =
+                model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
 
-        Acc::index(imposedState[N], i) += weight * normalStress;
-        Acc::index(imposedState[T1], i) += weight * traction1;
-        Acc::index(imposedState[T2], i) += weight * traction2;
+            imposedState[N][i] += weight * normalStress;
+            imposedState[T1][i] += weight * traction1;
+            imposedState[T2][i] += weight * traction2;
 
-        real diff[Count]{};
-        diff[0] = (normalStress - qI[o][N][i]) * sign;
-        diff[1] = (traction1 - qI[o][T1][i]) * sign;
-        diff[2] = (traction2 - qI[o][T2][i]) * sign;
+            Real<Cfg> diff[Count]{};
+            diff[0] = (normalStress - qI[o][N][i]) * sign;
+            diff[1] = (traction1 - qI[o][T1][i]) * sign;
+            diff[2] = (traction2 - qI[o][T2][i]) * sign;
 
-        if constexpr (model::MaterialT::Type == model::MaterialType::Poroelastic) {
-          Acc::index(imposedState[FP], i) += weight * fluidPressure;
-          diff[3] = (fluidPressure - qI[o][FP][i]) * sign;
-        }
+            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+              imposedState[FP][i] += weight * fluidPressure;
+              diff[3] = (fluidPressure - qI[o][FP][i]) * sign;
+            }
 
-        const auto handleEntry = [&](auto linear, auto qindex) {
-          real acc = 0;
+            const auto handleEntry = [&](auto linear, auto qindex) {
+              Real<Cfg> acc = 0;
 #pragma unroll
-          for (std::uint32_t k = 0; k < Count; ++k) {
-            acc += mZ[Count * k + linear] * diff[k];
-          }
-          Acc::index(imposedState[qindex], i) += weight * (qI[o][qindex][i] + acc);
-        };
+              for (std::uint32_t k = 0; k < Count; ++k) {
+                acc += mZ[Count * k + linear] * diff[k];
+              }
+              imposedState[qindex][i] += weight * (qI[o][qindex][i] + acc);
+            };
 
-        handleEntry(0, U);
-        handleEntry(1, V);
-        handleEntry(2, W);
-        if constexpr (model::MaterialT::Type == model::MaterialType::Poroelastic) {
-          handleEntry(3, FU);
-        }
-      };
+            handleEntry(0, U);
+            handleEntry(1, V);
+            handleEntry(2, W);
+            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+              handleEntry(3, FU);
+            }
+          };
 
-      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig.at(i), -1);
-      handleSide(state.plus, qIPlus, impedanceMatrices.impedance.at(i), 1);
-    }
-  }
-}
-
-/**
- * Turns the imposed state of both sides into its jump against the own trace of the side, the two
- * integrated in time with the same weights. The lift of a side then applies the flux of the fault
- * normal to the jump, which is the strong form with the subtraction of the side's own normal flux
- * taken at the points of the fault (see FaultSubtractsOwnTrace). A quantity the lift does not read
- * is left as it is.
- *
- * A side whose cell is curved takes the momentum rows in the weak form, which want the flux of the
- * imposed state alone: of its own trace, the velocity is subtracted, which the stress rows read,
- * and the stress is not, which the momentum rows read.
- *
- * @param[inout] state
- * @param[in] qInterpolatedPlus
- * @param[in] qInterpolatedMinus
- * @param[in] timeWeights
- * @param[in] plusCurved whether the cell of the plus side is curved
- * @param[in] minusCurved the same for the minus side
- */
-template <RangeType Type = RangeType::CPU>
-SEISSOL_HOSTDEVICE inline void
-    subtractOwnTraces(ImposedState<RangeExecutor<Type>::Exec>& __restrict state,
-                      const real qInterpolatedPlus[misc::TimeSteps][tensor::QInterpolated::size()],
-                      const real qInterpolatedMinus[misc::TimeSteps][tensor::QInterpolated::size()],
-                      const real timeWeights[misc::TimeSteps],
-                      bool plusCurved,
-                      bool minusCurved,
-                      uint32_t startIndex = 0) {
-  using NumPointsRange = typename NumPoints<Type>::Range;
-  using Acc = VariableIndexing<RangeExecutor<Type>::Exec>;
-
-  using QInterpolatedShapeT = const real(*__restrict)[misc::NumQuantities][misc::NumPaddedPoints];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
-
-  for (std::uint32_t q = 0; q < misc::NumQuantities; ++q) {
-    const bool velocity = misc::isVelocity(q);
-    const real plus = !plusCurved || velocity ? 1 : 0;
-    const real minus = !minusCurved || velocity ? 1 : 0;
-    for (std::uint32_t o = 0; o < misc::TimeSteps; ++o) {
-      const auto weight = timeWeights[o];
-#ifndef ACL_DEVICE
-#pragma omp simd
-#endif
-      for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
-           index += NumPointsRange::Step) {
-        const auto i{startIndex + index};
-        Acc::index(state.plus[q], i) -= plus * weight * qIPlus[o][q][i];
-        Acc::index(state.minus[q], i) -= minus * weight * qIMinus[o][q][i];
-      }
+      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig, -1);
+      handleSide(state.plus, qIPlus, impedanceMatrices.impedance, 1);
     }
   }
 }
@@ -456,26 +384,26 @@ SEISSOL_HOSTDEVICE inline void
  * @param[out] imposedStatePlus
  * @param[out] imposedStateMinus
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
-    finalizeImposedState(const ImposedState<RangeExecutor<Type>::Exec>& __restrict state,
-                         real imposedStatePlus[tensor::QInterpolated::size()],
-                         real imposedStateMinus[tensor::QInterpolated::size()],
+    finalizeImposedState(const ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+                         Real<Cfg> imposedStatePlus[tensor::QInterpolated<Cfg>::size()],
+                         Real<Cfg> imposedStateMinus[tensor::QInterpolated<Cfg>::size()],
                          uint32_t startIndex = 0) {
 
-  using NumPointsRange = typename NumPoints<Type>::Range;
+  using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
-  using ImposedStateShapeT = real(*__restrict)[misc::NumPaddedPoints];
+  using ImposedStateShapeT = Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
   auto* __restrict imposedStateP = reinterpret_cast<ImposedStateShapeT>(imposedStatePlus);
   auto* __restrict imposedStateM = reinterpret_cast<ImposedStateShapeT>(imposedStateMinus);
 
   for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
        index += NumPointsRange::Step) {
-    auto i{startIndex + index};
+    const auto i{startIndex + index};
 #pragma unroll
-    for (std::uint32_t q = 0; q < dr::misc::NumQuantities; ++q) {
-      imposedStateM[q][i] = VariableIndexing<RangeExecutor<Type>::Exec>::index(state.minus[q], i);
-      imposedStateP[q][i] = VariableIndexing<RangeExecutor<Type>::Exec>::index(state.plus[q], i);
+    for (std::uint32_t q = 0; q < dr::misc::NumQuantities<Cfg>; ++q) {
+      imposedStateM[q][i] = state.minus[q][i];
+      imposedStateP[q][i] = state.plus[q][i];
     }
   }
 }
@@ -495,18 +423,17 @@ SEISSOL_HOSTDEVICE inline void
  * @param[in] sourceCount
  * @param[in] fullUpdateTime
  */
-template <RangeType Type = RangeType::CPU>
-SEISSOL_HOSTDEVICE inline void
-    computeInitialStress(FaultStresses<RangeExecutor<Type>::Exec>& __restrict initialStress,
-                         const real (*__restrict stressSourceInFaultCS)[6][misc::NumPaddedPoints],
-                         const real (*__restrict stressSourcePressure)[misc::NumPaddedPoints],
-                         const real (*__restrict stressSourceOnset)[misc::NumPaddedPoints],
-                         const real (*__restrict stressSourceRiseTime)[misc::NumPaddedPoints],
-                         std::uint32_t sourceCount,
-                         real fullUpdateTime,
-                         uint32_t startIndex = 0) {
-  constexpr auto Exec = RangeExecutor<Type>::Exec;
-  using Range = typename NumPoints<Type>::Range;
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void computeInitialStress(
+    FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict initialStress,
+    const Real<Cfg> (*__restrict stressSourceInFaultCS)[6][misc::NumPaddedPoints<Cfg>],
+    const Real<Cfg> (*__restrict stressSourcePressure)[misc::NumPaddedPoints<Cfg>],
+    const Real<Cfg> (*__restrict stressSourceOnset)[misc::NumPaddedPoints<Cfg>],
+    const Real<Cfg> (*__restrict stressSourceRiseTime)[misc::NumPaddedPoints<Cfg>],
+    std::uint32_t sourceCount,
+    Real<Cfg> fullUpdateTime,
+    uint32_t startIndex = 0) {
+  using Range = NumPoints<Cfg, Type>::Range;
 
   // the components of the stress tensor which take part in the fault-normal Riemann problem
   constexpr std::size_t NormalIndex = 0;
@@ -518,10 +445,10 @@ SEISSOL_HOSTDEVICE inline void
 #endif
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
     const auto i{startIndex + index};
-    VariableIndexing<Exec>::index(initialStress.normalStress, i) = static_cast<real>(0.0);
-    VariableIndexing<Exec>::index(initialStress.traction1, i) = static_cast<real>(0.0);
-    VariableIndexing<Exec>::index(initialStress.traction2, i) = static_cast<real>(0.0);
-    VariableIndexing<Exec>::index(initialStress.fluidPressure, i) = static_cast<real>(0.0);
+    initialStress.normalStress[i] = static_cast<Real<Cfg>>(0.0);
+    initialStress.traction1[i] = static_cast<Real<Cfg>>(0.0);
+    initialStress.traction2[i] = static_cast<Real<Cfg>>(0.0);
+    initialStress.fluidPressure[i] = static_cast<Real<Cfg>>(0.0);
   }
 
   for (std::uint32_t source = 0; source < sourceCount; ++source) {
@@ -530,51 +457,147 @@ SEISSOL_HOSTDEVICE inline void
 #endif
     for (auto index = Range::Start; index < Range::End; index += Range::Step) {
       const auto i{startIndex + index};
-      const real fraction = stressSourceFraction(
+      const auto fraction = stressSourceFraction<Real<Cfg>>(
           fullUpdateTime, stressSourceRiseTime[source][i], stressSourceOnset[source][i]);
-      VariableIndexing<Exec>::index(initialStress.normalStress, i) +=
-          stressSourceInFaultCS[source][NormalIndex][i] * fraction;
-      VariableIndexing<Exec>::index(initialStress.traction1, i) +=
-          stressSourceInFaultCS[source][Traction1Index][i] * fraction;
-      VariableIndexing<Exec>::index(initialStress.traction2, i) +=
-          stressSourceInFaultCS[source][Traction2Index][i] * fraction;
-      VariableIndexing<Exec>::index(initialStress.fluidPressure, i) +=
-          stressSourcePressure[source][i] * fraction;
+      initialStress.normalStress[i] += stressSourceInFaultCS[source][NormalIndex][i] * fraction;
+      initialStress.traction1[i] += stressSourceInFaultCS[source][Traction1Index][i] * fraction;
+      initialStress.traction2[i] += stressSourceInFaultCS[source][Traction2Index][i] * fraction;
+      initialStress.fluidPressure[i] += stressSourcePressure[source][i] * fraction;
     }
   }
+}
+
+/**
+ * The times of a sub-step of the friction solve: the interval its time weight integrates over,
+ * and the time points of the previous and of the current evaluation of the friction law.
+ */
+template <typename Cfg>
+struct SubStepTimes {
+  Real<Cfg> start{};
+  Real<Cfg> end{};
+  Real<Cfg> previousPoint{};
+  Real<Cfg> point{};
+};
+
+/**
+ * The times of the sub-step timeIndex of the step from fullUpdateTime on.
+ *
+ * The time points of a step lie symmetric in it, so the last one of the previous step lies as far
+ * before fullUpdateTime as the first one after it. That is exact between two steps of equal
+ * length, and off by the difference of their first time points after a step that a
+ * synchronization point has shortened. The time is taken from the step alone: which of the two
+ * actors of a cluster computes the friction of its interior faces changes from step to step, so a
+ * friction solver does not see every step of the faces it computes, and a restart has nothing to
+ * start from either. The first evaluation of a simulation has no previous one; it gets the start
+ * of the simulation as both time points.
+ */
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline SubStepTimes<Cfg> subStepTimes(
+    Real<Cfg> fullUpdateTime, const Real<Cfg> deltaT[misc::TimeSteps<Cfg>], uint32_t timeIndex) {
+  SubStepTimes<Cfg> times{};
+  times.start = fullUpdateTime;
+  for (uint32_t i = 0; i < timeIndex; ++i) {
+    times.start += deltaT[i];
+  }
+  times.end = times.start + deltaT[timeIndex];
+  // the last interval reaches to the end of the step, past its time point by the first deltaT
+  times.point = timeIndex + 1 < misc::TimeSteps<Cfg> ? times.end : times.end - deltaT[0];
+  times.previousPoint = timeIndex > 0 ? times.start : fullUpdateTime - deltaT[0];
+  if (fullUpdateTime == static_cast<Real<Cfg>>(0.0) && timeIndex == 0) {
+    times.previousPoint = fullUpdateTime;
+    times.point = fullUpdateTime;
+  }
+  return times;
+}
+
+/**
+ * The time points the slip rates of the previous and the current evaluation belong to: those of
+ * the friction solve, or the ends of the sub-step interval for a law that evaluates a prescribed
+ * slip rate there. The first evaluation of a simulation keeps its time points, both its start.
+ */
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline SubStepTimes<Cfg> slipRateTimes(const SubStepTimes<Cfg>& times,
+                                                          bool atIntervalEnds) {
+  SubStepTimes<Cfg> rateTimes = times;
+  if (atIntervalEnds && times.previousPoint != times.point) {
+    rateTimes.previousPoint = times.start;
+    rateTimes.point = times.end;
+  }
+  return rateTimes;
+}
+
+/**
+ * The time at which a quantity crosses a threshold between two consecutive evaluations, taken
+ * linearly between the times of the two.
+ *
+ * Taking the time of an evaluation instead puts the event on the grid of the time points of the
+ * friction solve, and a rounding error that moves the crossing past one of them moves the event by
+ * a whole sub-step; the rupture velocity, which differentiates the rupture time across a face,
+ * turns such a jump at a single point into an offset of the whole face. Interpolated, the time
+ * moves with the crossing.
+ *
+ * The fraction (threshold - previous) / (current - previous) lies in (0, 1] exactly when the
+ * threshold lies between the two values, past the previous one; a previous value on the threshold
+ * or on the side of the current one already, whichever way the value moves, gives the previous
+ * time, as does an unchanged one.
+ */
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg> crossingTime(Real<Cfg> previousValue,
+                                                 Real<Cfg> currentValue,
+                                                 Real<Cfg> threshold,
+                                                 Real<Cfg> previousTime,
+                                                 Real<Cfg> currentTime) {
+  using RealT = Real<Cfg>;
+  const RealT difference = currentValue - previousValue;
+  const RealT fraction = difference != static_cast<RealT>(0.0)
+                             ? (threshold - previousValue) / difference
+                             : static_cast<RealT>(0.0);
+  const bool between = fraction > static_cast<RealT>(0.0) && fraction <= static_cast<RealT>(1.0);
+  return between ? previousTime + fraction * (currentTime - previousTime) : previousTime;
 }
 
 /**
  * output rupture front, saves update time of the rupture front
  * rupture front is the first registered change in slip rates that exceeds 0.001
  *
+ * The time is the one at which the slip rate crosses the threshold, interpolated between the time
+ * points of the previous and the current evaluation (see crossingTime). The caller passes the
+ * start of the simulation as both for the first evaluation of a simulation: a point that slips
+ * from the start on then ruptures at 0, which the rupture velocity takes as not ruptured yet, as
+ * it does for a nucleation patch.
+ *
  * param[in,out] ruptureTimePending
  * param[out] ruptureTime
+ * param[in] previousSlipRateMagnitude the slip rate of the previous evaluation, indexed by the
+ * points of the range
  * param[in] slipRateMagnitude
- * param[in] fullUpdateTime
+ * param[in] previousTime the time point of the previous evaluation
+ * param[in] currentTime the time point of the current evaluation
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
-    // See https://github.com/llvm/llvm-project/issues/60163
-    // NOLINTNEXTLINE
-    saveRuptureFrontOutput(bool ruptureTimePending[misc::NumPaddedPoints],
-                           // See https://github.com/llvm/llvm-project/issues/60163
-                           // NOLINTNEXTLINE
-                           real ruptureTime[misc::NumPaddedPoints],
-                           const real slipRateMagnitude[misc::NumPaddedPoints],
-                           real fullUpdateTime,
+    saveRuptureFrontOutput(bool ruptureTimePending[misc::NumPaddedPoints<Cfg>],
+                           Real<Cfg> ruptureTime[misc::NumPaddedPoints<Cfg>],
+                           const Real<Cfg>* previousSlipRateMagnitude,
+                           const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
+                           Real<Cfg> previousTime,
+                           Real<Cfg> currentTime,
                            uint32_t startIndex = 0) {
 
-  using Range = typename NumPoints<Type>::Range;
+  using Range = NumPoints<Cfg, Type>::Range;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
 #endif
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-    auto pointIndex{startIndex + index};
-    constexpr real RuptureFrontThreshold = 0.001;
+    const auto pointIndex{startIndex + index};
+    constexpr Real<Cfg> RuptureFrontThreshold = 0.001;
     if (ruptureTimePending[pointIndex] && slipRateMagnitude[pointIndex] > RuptureFrontThreshold) {
-      ruptureTime[pointIndex] = fullUpdateTime;
+      ruptureTime[pointIndex] = crossingTime<Cfg>(previousSlipRateMagnitude[index],
+                                                  slipRateMagnitude[pointIndex],
+                                                  RuptureFrontThreshold,
+                                                  previousTime,
+                                                  currentTime);
       ruptureTimePending[pointIndex] = false;
     }
   }
@@ -586,24 +609,50 @@ SEISSOL_HOSTDEVICE inline void
  * param[in] slipRateMagnitude
  * param[in, out] peakSlipRate
  */
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void
-    savePeakSlipRateOutput(const real slipRateMagnitude[misc::NumPaddedPoints],
-                           // See https://github.com/llvm/llvm-project/issues/60163
-                           // NOLINTNEXTLINE
-                           real peakSlipRate[misc::NumPaddedPoints],
+    savePeakSlipRateOutput(const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
+                           Real<Cfg> peakSlipRate[misc::NumPaddedPoints<Cfg>],
                            uint32_t startIndex = 0) {
 
-  using Range = typename NumPoints<Type>::Range;
+  using Range = NumPoints<Cfg, Type>::Range;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
 #endif
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-    auto pointIndex{startIndex + index};
+    const auto pointIndex{startIndex + index};
     peakSlipRate[pointIndex] = std::max(peakSlipRate[pointIndex], slipRateMagnitude[pointIndex]);
   }
 }
+/**
+ * Adds the slip of a point in time of the time step to the accumulated slip of the energy output:
+ * the slip rate magnitude that the friction law computed for it, times its time weight. Where the
+ * energy output takes the slip from the jump of the velocities across the fault instead, see
+ * computeFrictionEnergy.
+ *
+ * @param[in, out] energyData
+ * @param[in] slipRateMagnitude
+ * @param[in] timeWeight
+ */
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void
+    accumulateSlipForEnergy(DREnergyOutput<Cfg>& __restrict energyData,
+                            const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
+                            Real<Cfg> timeWeight,
+                            uint32_t startIndex = 0) {
+
+  using Range = NumPoints<Cfg, Type>::Range;
+
+#ifndef ACL_DEVICE
+#pragma omp simd
+#endif
+  for (auto index = Range::Start; index < Range::End; index += Range::Step) {
+    const auto pointIndex{startIndex + index};
+    energyData.accumulatedSlip[pointIndex] += timeWeight * slipRateMagnitude[pointIndex];
+  }
+}
+
 /**
  * update timeSinceSlipRateBelowThreshold (used in Abort Criteria)
  *
@@ -612,25 +661,23 @@ SEISSOL_HOSTDEVICE inline void
  * param[in, out] timeSinceSlipRateBelowThreshold
  * param[in] dt
  */
-template <RangeType Type = RangeType::CPU>
-SEISSOL_HOSTDEVICE inline void
-    updateTimeSinceSlipRateBelowThreshold(const real slipRateMagnitude[misc::NumPaddedPoints],
-                                          const bool ruptureTimePending[misc::NumPaddedPoints],
-                                          // See https://github.com/llvm/llvm-project/issues/60163
-                                          // NOLINTNEXTLINE
-                                          DREnergyOutput& __restrict energyData,
-                                          const real dt,
-                                          const real slipRateThreshold,
-                                          uint32_t startIndex = 0) {
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void updateTimeSinceSlipRateBelowThreshold(
+    const Real<Cfg> slipRateMagnitude[misc::NumPaddedPoints<Cfg>],
+    const bool ruptureTimePending[misc::NumPaddedPoints<Cfg>],
+    DREnergyOutput<Cfg>& __restrict energyData,
+    const Real<Cfg> dt,
+    const Real<Cfg> slipRateThreshold,
+    uint32_t startIndex = 0) {
 
-  using Range = typename NumPoints<Type>::Range;
+  using Range = NumPoints<Cfg, Type>::Range;
   auto* timeSinceSlipRateBelowThreshold = energyData.timeSinceSlipRateBelowThreshold;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
 #endif
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-    auto pointIndex{startIndex + index};
+    const auto pointIndex{startIndex + index};
     if (not ruptureTimePending[pointIndex]) {
       if (slipRateMagnitude[pointIndex] < slipRateThreshold) {
         timeSinceSlipRateBelowThreshold[pointIndex] += dt;
@@ -638,42 +685,85 @@ SEISSOL_HOSTDEVICE inline void
         timeSinceSlipRateBelowThreshold[pointIndex] = 0;
       }
     } else {
-      timeSinceSlipRateBelowThreshold[pointIndex] = std::numeric_limits<real>::infinity();
+      timeSinceSlipRateBelowThreshold[pointIndex] = std::numeric_limits<Real<Cfg>>::infinity();
     }
   }
 }
-template <RangeType Type = RangeType::CPU>
+template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
-    DREnergyOutput& __restrict energyData,
-    const real qInterpolatedPlus[misc::TimeSteps][tensor::QInterpolated::size()],
-    const real qInterpolatedMinus[misc::TimeSteps][tensor::QInterpolated::size()],
-    const ImpedancesAndEta& __restrict impAndEta,
-    [[maybe_unused]] const ImpedanceMatrices& __restrict impedanceMatrices,
-    const real timeWeights[misc::TimeSteps],
-    const real spaceWeights[seissol::kernels::NumSpaceQuadraturePoints],
-    const DRGodunovData& __restrict godunovData,
-    const real slipRateMagnitude[misc::NumPaddedPoints],
+    DREnergyOutput<Cfg>& __restrict energyData,
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta,
+    const Real<Cfg> timeWeights[misc::TimeSteps<Cfg>],
+    const Real<Cfg> spaceWeights[seissol::kernels::NumSpaceQuadraturePoints<Cfg>],
+    const DRGodunovData<Cfg>& __restrict godunovData,
     const bool energiesFromAcrossFaultVelocities,
     size_t startIndex = 0) {
 
-  auto* slip = reinterpret_cast<real(*)[misc::NumPaddedPoints]>(energyData.slip);
+  auto* slip = reinterpret_cast<Real<Cfg>(*)[misc::NumPaddedPoints<Cfg>]>(energyData.slip);
   auto* accumulatedSlip = energyData.accumulatedSlip;
   auto* frictionalEnergy = energyData.frictionalEnergy;
-  const real doubledSurfaceAreaN = -static_cast<real>(godunovData.doubledSurfaceArea);
+  const Real<Cfg> doubledSurfaceAreaN = -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
 
-  using QInterpolatedShapeT = const real(*)[misc::NumQuantities][misc::NumPaddedPoints];
+  using QInterpolatedShapeT =
+      const Real<Cfg>(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
   const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
   const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
 
   using namespace dr::misc::quantity_indices;
 
-  using Range = typename NumPoints<Type>::Range;
-  real localAccumulatedSlip[Range::Size]{};
-  real localFrictionalEnergy[Range::Size]{};
-  real localSlip[3][Range::Size]{};
+  Real<Cfg> bPlus11{};
+  Real<Cfg> bPlus12{};
+  Real<Cfg> bPlus21{};
+  Real<Cfg> bPlus22{};
+  Real<Cfg> bMinus11{};
+  Real<Cfg> bMinus12{};
+  Real<Cfg> bMinus21{};
+  Real<Cfg> bMinus22{};
+  // the fault-normal column: with an anisotropic impedance the normal traction contributes to the
+  // interpolated *shear* traction as well
+  Real<Cfg> bPlus10{};
+  Real<Cfg> bPlus20{};
+  Real<Cfg> bMinus10{};
+  Real<Cfg> bMinus20{};
+
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    constexpr auto Rows = 3;
+    bPlus10 = godunovData.tractionPlusMatrix[Rows * 1 + 0];
+    bPlus11 = godunovData.tractionPlusMatrix[Rows * 1 + 1];
+    bPlus12 = godunovData.tractionPlusMatrix[Rows * 1 + 2];
+    bPlus20 = godunovData.tractionPlusMatrix[Rows * 2 + 0];
+    bPlus21 = godunovData.tractionPlusMatrix[Rows * 2 + 1];
+    bPlus22 = godunovData.tractionPlusMatrix[Rows * 2 + 2];
+    bMinus10 = godunovData.tractionMinusMatrix[Rows * 1 + 0];
+    bMinus11 = godunovData.tractionMinusMatrix[Rows * 1 + 1];
+    bMinus12 = godunovData.tractionMinusMatrix[Rows * 1 + 2];
+    bMinus20 = godunovData.tractionMinusMatrix[Rows * 2 + 0];
+    bMinus21 = godunovData.tractionMinusMatrix[Rows * 2 + 1];
+    bMinus22 = godunovData.tractionMinusMatrix[Rows * 2 + 2];
+  } else {
+    bPlus10 = 0;
+    bPlus11 = impAndEta.etaS * impAndEta.invZs;
+    bPlus12 = 0;
+    bPlus20 = 0;
+    bPlus21 = 0;
+    bPlus22 = impAndEta.etaS * impAndEta.invZs;
+    bMinus10 = 0;
+    bMinus11 = impAndEta.etaS * impAndEta.invZsNeig;
+    bMinus12 = 0;
+    bMinus20 = 0;
+    bMinus21 = 0;
+    bMinus22 = impAndEta.etaS * impAndEta.invZsNeig;
+  }
+
+  using Range = NumPoints<Cfg, Type>::Range;
+  double localAccumulatedSlip[Range::Size]{};
+  double localFrictionalEnergy[Range::Size]{};
+  Real<Cfg> localSlip[3][Range::Size]{};
 
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-    auto i{startIndex + index};
+    const auto i{startIndex + index};
     localAccumulatedSlip[index] = accumulatedSlip[i];
     localFrictionalEnergy[index] = frictionalEnergy[i];
 #pragma unroll
@@ -682,7 +772,7 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     }
   }
 
-  for (size_t o = 0; o < misc::TimeSteps; ++o) {
+  for (size_t o = 0; o < misc::TimeSteps<Cfg>; ++o) {
     const auto timeWeight = timeWeights[o];
 
 #ifndef ACL_DEVICE
@@ -692,71 +782,22 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 
       const size_t i{startIndex + index}; // startIndex is always 0 for CPU
 
-      real bPlus11{};
-      real bPlus12{};
-      real bPlus21{};
-      real bPlus22{};
-      real bMinus11{};
-      real bMinus12{};
-      real bMinus21{};
-      real bMinus22{};
-      // the fault-normal column: with an anisotropic impedance the normal traction contributes to
-      // the interpolated *shear* traction as well
-      real bPlus10{};
-      real bPlus20{};
-      real bMinus10{};
-      real bMinus20{};
+      const Real<Cfg> interpolatedSlipRate1 = qIMinus[o][U][i] - qIPlus[o][U][i];
+      const Real<Cfg> interpolatedSlipRate2 = qIMinus[o][V][i] - qIPlus[o][V][i];
+      const Real<Cfg> interpolatedSlipRate3 = qIMinus[o][W][i] - qIPlus[o][W][i];
 
-      if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
-        // the weights of this point: they follow its impedances, which vary along the face
-        // wherever the material does
-        constexpr auto Rows = 3;
-        const auto* __restrict tractionPlus = impedanceMatrices.tractionPlus.at(i);
-        const auto* __restrict tractionMinus = impedanceMatrices.tractionMinus.at(i);
-        bPlus10 = tractionPlus[Rows * 1 + 0];
-        bPlus11 = tractionPlus[Rows * 1 + 1];
-        bPlus12 = tractionPlus[Rows * 1 + 2];
-        bPlus20 = tractionPlus[Rows * 2 + 0];
-        bPlus21 = tractionPlus[Rows * 2 + 1];
-        bPlus22 = tractionPlus[Rows * 2 + 2];
-        bMinus10 = tractionMinus[Rows * 1 + 0];
-        bMinus11 = tractionMinus[Rows * 1 + 1];
-        bMinus12 = tractionMinus[Rows * 1 + 2];
-        bMinus20 = tractionMinus[Rows * 2 + 0];
-        bMinus21 = tractionMinus[Rows * 2 + 1];
-        bMinus22 = tractionMinus[Rows * 2 + 2];
-      } else {
-        bPlus10 = 0;
-        bPlus11 = impAndEta.etaS(i) * impAndEta.invZs(i);
-        bPlus12 = 0;
-        bPlus20 = 0;
-        bPlus21 = 0;
-        bPlus22 = impAndEta.etaS(i) * impAndEta.invZs(i);
-        bMinus10 = 0;
-        bMinus11 = impAndEta.etaS(i) * impAndEta.invZsNeig(i);
-        bMinus12 = 0;
-        bMinus20 = 0;
-        bMinus21 = 0;
-        bMinus22 = impAndEta.etaS(i) * impAndEta.invZsNeig(i);
-      }
-
-      const real interpolatedSlipRate1 = qIMinus[o][U][i] - qIPlus[o][U][i];
-      const real interpolatedSlipRate2 = qIMinus[o][V][i] - qIPlus[o][V][i];
-      const real interpolatedSlipRate3 = qIMinus[o][W][i] - qIPlus[o][W][i];
-
+      // otherwise, the slip rate magnitude of the friction law (computed from slipRate1 and
+      // slipRate2) at each point in time, which accumulateSlipForEnergy adds while the friction
+      // law steps through them, instead of the magnitude of the differences in velocities
+      // calculated above. The moment magnitude based on the latter is typically non zero at the
+      // end of the earthquake (probably because it incorporates the velocity discontinuities
+      // inherent of DG methods, including the contributions of fault normal velocity
+      // discontinuity)
       if (energiesFromAcrossFaultVelocities) {
-        const real interpolatedSlipRateMagnitude =
+        const Real<Cfg> interpolatedSlipRateMagnitude =
             misc::magnitude(interpolatedSlipRate1, interpolatedSlipRate2, interpolatedSlipRate3);
 
         localAccumulatedSlip[index] += timeWeight * interpolatedSlipRateMagnitude;
-      } else {
-        // we use slipRateMagnitude (computed from slipRate1 and slipRate2 in the friction law)
-        // instead of computing the slip rate magnitude from the differences in velocities
-        // calculated above (magnitude of the vector (slipRateMagnitudei)). The moment magnitude
-        // based on (slipRateMagnitudei) is typically non zero at the end of the earthquake
-        // (probably because it incorporates the velocity discontinuities inherent of DG methods,
-        // including the contributions of fault normal velocity discontinuity)
-        localAccumulatedSlip[index] += timeWeight * slipRateMagnitude[i];
       }
 
       localSlip[0][index] += timeWeight * interpolatedSlipRate1;
@@ -770,31 +811,25 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       const auto qIMinusT1 = qIMinus[o][T1][i];
       const auto qIMinusT2 = qIMinus[o][T2][i];
 
-      // tau* = b+ tau+ + b- tau-, i.e. b+ pairs with the *plus* side -- matching computeStaticWork
-      // in EnergyOutput, which contracts tractionPlusMatrix with QInterpolatedPlus, per point
-      // where the weights vary along the face and with the computeTractionInterpolated kernel
-      // where they do not. Only relevant for a bimaterial interface, where b+ != b-.
-      const real interpolatedTraction12 = bPlus10 * qIPlusN + bPlus11 * qIPlusT1 +
-                                          bPlus12 * qIPlusT2 + bMinus10 * qIMinusN +
-                                          bMinus11 * qIMinusT1 + bMinus12 * qIMinusT2;
-      const real interpolatedTraction13 = bPlus20 * qIPlusN + bPlus21 * qIPlusT1 +
-                                          bPlus22 * qIPlusT2 + bMinus20 * qIMinusN +
-                                          bMinus21 * qIMinusT1 + bMinus22 * qIMinusT2;
+      // tau* = b+ tau+ + b- tau-, i.e. b+ pairs with the *plus* side -- matching the
+      // computeTractionInterpolated kernel in EnergyOutput, which contracts tractionPlusMatrix
+      // with QInterpolatedPlus. Only relevant for a bimaterial interface, where b+ != b-.
+      const Real<Cfg> interpolatedTraction12 = bPlus10 * qIPlusN + bPlus11 * qIPlusT1 +
+                                               bPlus12 * qIPlusT2 + bMinus10 * qIMinusN +
+                                               bMinus11 * qIMinusT1 + bMinus12 * qIMinusT2;
+      const Real<Cfg> interpolatedTraction13 = bPlus20 * qIPlusN + bPlus21 * qIPlusT1 +
+                                               bPlus22 * qIPlusT2 + bMinus20 * qIMinusN +
+                                               bMinus21 * qIMinusT1 + bMinus22 * qIMinusT2;
 
-      const auto spaceWeight = spaceWeights[i / multisim::NumSimulations];
-      // a face that may be curved weighs every point with its own surface Jacobian
-      auto surfaceJacobianN = doubledSurfaceAreaN;
-      if constexpr (Curvilinear) {
-        surfaceJacobianN = -godunovData.surfaceJacobians[i / multisim::NumSimulations];
-      }
-      const auto weight = timeWeight * spaceWeight * surfaceJacobianN;
+      const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
+      const auto weight = timeWeight * spaceWeight * doubledSurfaceAreaN;
       localFrictionalEnergy[index] += weight * (interpolatedTraction12 * interpolatedSlipRate2 +
                                                 interpolatedTraction13 * interpolatedSlipRate3);
     }
   }
 
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
-    auto i{startIndex + index};
+    const auto i{startIndex + index};
     accumulatedSlip[i] = localAccumulatedSlip[index];
     frictionalEnergy[i] = localFrictionalEnergy[index];
 #pragma unroll
@@ -810,27 +845,28 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 
   Returns {etaProj, invEtaProj}
  */
-SEISSOL_HOSTDEVICE inline std::pair<real, real>
-    projectEta(const ImpedancesAndEta& impAndEta,
-               [[maybe_unused]] const ImpedanceMatrices& impedanceMatrices,
-               std::size_t point,
-               [[maybe_unused]] real t1,
-               [[maybe_unused]] real t2,
-               [[maybe_unused]] real tmag) {
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
+    projectEta(const ImpedancesAndEta<Cfg>& impAndEta,
+               [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+               [[maybe_unused]] Real<Cfg> t1,
+               [[maybe_unused]] Real<Cfg> t2,
+               [[maybe_unused]] Real<Cfg> tmag) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // the anisotropic block is always 3x3 (no fluid pressure component)
     constexpr std::uint32_t Count = 3;
 
-    const real n1 = (tmag > 0) ? (t1 / tmag) : static_cast<real>(1.0);
-    const real n2 = (tmag > 0) ? (t2 / tmag) : static_cast<real>(0.0);
+    const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
+    const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
-    const auto* __restrict eta = impedanceMatrices.eta.at(point);
-    const real etaProj = eta[Count * 1 + 1] * n1 * n1 + eta[Count * 1 + 2] * n1 * n2 +
-                         eta[Count * 2 + 1] * n2 * n1 + eta[Count * 2 + 2] * n2 * n2;
+    const Real<Cfg> etaProj = impedanceMatrices.eta[Count * 1 + 1] * n1 * n1 +
+                              impedanceMatrices.eta[Count * 1 + 2] * n1 * n2 +
+                              impedanceMatrices.eta[Count * 2 + 1] * n2 * n1 +
+                              impedanceMatrices.eta[Count * 2 + 2] * n2 * n2;
 
-    return {etaProj, static_cast<real>(1.0) / etaProj};
+    return {etaProj, static_cast<Real<Cfg>>(1.0) / etaProj};
   } else {
-    return {impAndEta.etaS(point), impAndEta.invEtaS(point)};
+    return {impAndEta.etaS, impAndEta.invEtaS};
   }
 }
 
@@ -851,25 +887,24 @@ SEISSOL_HOSTDEVICE inline std::pair<real, real>
   direction. c is identically zero for every isotropic material, so the whole correction disappears
   there.
  */
-SEISSOL_HOSTDEVICE inline real
-    projectEtaNormal([[maybe_unused]] const ImpedancesAndEta& impAndEta,
-                     [[maybe_unused]] const ImpedanceMatrices& impedanceMatrices,
-                     [[maybe_unused]] std::size_t point,
-                     [[maybe_unused]] real t1,
-                     [[maybe_unused]] real t2,
-                     [[maybe_unused]] real tmag) {
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
+    projectEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
+                     [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                     [[maybe_unused]] Real<Cfg> t1,
+                     [[maybe_unused]] Real<Cfg> t2,
+                     [[maybe_unused]] Real<Cfg> tmag) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // the anisotropic block is always 3x3 (no fluid pressure component)
     constexpr std::uint32_t Count = 3;
 
-    const real n1 = (tmag > 0) ? (t1 / tmag) : static_cast<real>(1.0);
-    const real n2 = (tmag > 0) ? (t2 / tmag) : static_cast<real>(0.0);
+    const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
+    const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const auto* __restrict eta = impedanceMatrices.eta.at(point);
-    return eta[Count * 1 + 0] * n1 + eta[Count * 2 + 0] * n2;
+    return impedanceMatrices.eta[Count * 1 + 0] * n1 + impedanceMatrices.eta[Count * 2 + 0] * n2;
   } else {
-    return static_cast<real>(0.0);
+    return static_cast<Real<Cfg>>(0.0);
   }
 }
 
@@ -879,25 +914,26 @@ SEISSOL_HOSTDEVICE inline real
 
   Returns a 2-element vector
  */
-SEISSOL_HOSTDEVICE inline std::pair<real, real>
-    matmulEta(const ImpedancesAndEta& impAndEta,
-              [[maybe_unused]] const ImpedanceMatrices& impedanceMatrices,
-              std::size_t point,
-              real v1,
-              real v2) {
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
+    matmulEta(const ImpedancesAndEta<Cfg>& impAndEta,
+              [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+              Real<Cfg> v1,
+              Real<Cfg> v2) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // the anisotropic block is always 3x3 (no fluid pressure component)
     constexpr std::uint32_t Count = 3;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const auto* __restrict eta = impedanceMatrices.eta.at(point);
-    const real w1 = eta[Count * 1 + 1] * v1 + eta[Count * 2 + 1] * v2;
+    const Real<Cfg> w1 =
+        impedanceMatrices.eta[Count * 1 + 1] * v1 + impedanceMatrices.eta[Count * 2 + 1] * v2;
 
-    const real w2 = eta[Count * 1 + 2] * v1 + eta[Count * 2 + 2] * v2;
+    const Real<Cfg> w2 =
+        impedanceMatrices.eta[Count * 1 + 2] * v1 + impedanceMatrices.eta[Count * 2 + 2] * v2;
 
     return {w1, w2};
   } else {
-    return {impAndEta.etaS(point) * v1, impAndEta.etaS(point) * v2};
+    return {impAndEta.etaS * v1, impAndEta.etaS * v2};
   }
 }
 
@@ -913,21 +949,20 @@ SEISSOL_HOSTDEVICE inline std::pair<real, real>
   the counterpart of projectEtaNormal for the case where the slip rate vector -- and not just its
   direction -- is known.
  */
-SEISSOL_HOSTDEVICE inline real
-    matmulEtaNormal([[maybe_unused]] const ImpedancesAndEta& impAndEta,
-                    [[maybe_unused]] const ImpedanceMatrices& impedanceMatrices,
-                    [[maybe_unused]] std::size_t point,
-                    [[maybe_unused]] real v1,
-                    [[maybe_unused]] real v2) {
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
+    matmulEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
+                    [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                    [[maybe_unused]] Real<Cfg> v1,
+                    [[maybe_unused]] Real<Cfg> v2) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // the anisotropic block is always 3x3 (no fluid pressure component)
     constexpr std::uint32_t Count = 3;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const auto* __restrict eta = impedanceMatrices.eta.at(point);
-    return eta[Count * 1 + 0] * v1 + eta[Count * 2 + 0] * v2;
+    return impedanceMatrices.eta[Count * 1 + 0] * v1 + impedanceMatrices.eta[Count * 2 + 0] * v2;
   } else {
-    return static_cast<real>(0.0);
+    return static_cast<Real<Cfg>>(0.0);
   }
 }
 
@@ -954,53 +989,53 @@ SEISSOL_HOSTDEVICE inline real
   @param[in] slipRate the current slip rate magnitude V
   @param[in] t1, t2, tmag the trial (stick) shear traction and its magnitude
  */
-SEISSOL_HOSTDEVICE inline std::pair<real, real>
-    updateSlipDirection([[maybe_unused]] const ImpedancesAndEta& impAndEta,
-                        [[maybe_unused]] const ImpedanceMatrices& impedanceMatrices,
-                        [[maybe_unused]] std::size_t point,
-                        [[maybe_unused]] real strength,
-                        [[maybe_unused]] real slipRate,
-                        real t1,
-                        real t2,
-                        real tmag) {
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic) {
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
+    updateSlipDirection([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
+                        [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                        [[maybe_unused]] Real<Cfg> strength,
+                        [[maybe_unused]] Real<Cfg> slipRate,
+                        Real<Cfg> t1,
+                        Real<Cfg> t2,
+                        Real<Cfg> tmag) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // the anisotropic block is always 3x3 (no fluid pressure component)
     constexpr std::uint32_t Count = 3;
 
     // the very same 2x2 block, in the same convention, that matmulEta and projectEta use
-    const auto* __restrict eta = impedanceMatrices.eta.at(point);
-    const real e11 = eta[Count * 1 + 1];
-    const real e12 = eta[Count * 1 + 2];
-    const real e21 = eta[Count * 2 + 1];
-    const real e22 = eta[Count * 2 + 2];
+    const Real<Cfg> e11 = impedanceMatrices.eta[Count * 1 + 1];
+    const Real<Cfg> e12 = impedanceMatrices.eta[Count * 1 + 2];
+    const Real<Cfg> e21 = impedanceMatrices.eta[Count * 2 + 1];
+    const Real<Cfg> e22 = impedanceMatrices.eta[Count * 2 + 2];
 
     // adjugate of (S * I + V * eta_ss), applied to tau0
-    const real u1 = (strength + slipRate * e22) * t1 - slipRate * e12 * t2;
-    const real u2 = -slipRate * e21 * t1 + (strength + slipRate * e11) * t2;
+    const Real<Cfg> u1 = (strength + slipRate * e22) * t1 - slipRate * e12 * t2;
+    const Real<Cfg> u2 = -slipRate * e21 * t1 + (strength + slipRate * e11) * t2;
 
-    const real umag = misc::magnitude(u1, u2);
+    const Real<Cfg> umag = misc::magnitude(u1, u2);
     if (umag > 0) {
-      const real inv = static_cast<real>(1.0) / umag;
+      const Real<Cfg> inv = static_cast<Real<Cfg>>(1.0) / umag;
       return {u1 * inv, u2 * inv};
     }
   }
 
-  const real n1 = (tmag > 0) ? (t1 / tmag) : static_cast<real>(1.0);
-  const real n2 = (tmag > 0) ? (t2 / tmag) : static_cast<real>(0.0);
+  const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
+  const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
   return {n1, n2};
 }
 
 /**
  * Slip rate magnitude and slip direction of a strength that is affine in the fault-normal traction.
  */
+template <typename Cfg>
 struct SlipRateSolution {
-  real slipRate{};
-  real direction1{};
-  real direction2{};
+  Real<Cfg> slipRate{};
+  Real<Cfg> direction1{};
+  Real<Cfg> direction2{};
   /// the trial traction along the converged slip direction; equals strength + etaEff * slipRate
-  real projectedTraction{};
+  Real<Cfg> projectedTraction{};
   /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
-  real etaEff{};
+  Real<Cfg> etaEff{};
 };
 
 /**
@@ -1016,47 +1051,53 @@ struct SlipRateSolution {
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
  * result reduces to V = (|tau0| - strength) / eta.
+ *
+ * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
+ * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a
+ * loop, it compiles a call that returns a struct with default member initializers in memory as if
+ * the call never wrote the struct -- it drops the call, and what the loop computes from the struct
+ * comes out as zero or NaN.
  */
-SEISSOL_HOSTDEVICE inline SlipRateSolution solveSlipRate(const ImpedancesAndEta& impAndEta,
-                                                         const ImpedanceMatrices& impedanceMatrices,
-                                                         std::size_t point,
-                                                         real traction1,
-                                                         real traction2,
-                                                         real tractionMagnitude,
-                                                         real strength,
-                                                         real strengthSlope) {
-  const real invAbsolute =
-      (tractionMagnitude > 0) ? static_cast<real>(1.0) / tractionMagnitude : static_cast<real>(0.0);
-  real n1 = traction1 * invAbsolute;
-  real n2 = traction2 * invAbsolute;
-  real projectedTraction = tractionMagnitude;
-  real eta =
-      projectEta(impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude)
-          .first;
-  real etaNormal = projectEtaNormal(
-      impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude);
-  real slipRate{};
-  real etaEff{};
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
+                                             const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                                             Real<Cfg> traction1,
+                                             Real<Cfg> traction2,
+                                             Real<Cfg> tractionMagnitude,
+                                             Real<Cfg> strength,
+                                             Real<Cfg> strengthSlope,
+                                             SlipRateSolution<Cfg>& solution) {
+  const Real<Cfg> invAbsolute = (tractionMagnitude > 0)
+                                    ? static_cast<Real<Cfg>>(1.0) / tractionMagnitude
+                                    : static_cast<Real<Cfg>>(0.0);
+  Real<Cfg> n1 = traction1 * invAbsolute;
+  Real<Cfg> n2 = traction2 * invAbsolute;
+  Real<Cfg> projectedTraction = tractionMagnitude;
+  Real<Cfg> eta =
+      projectEta(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude).first;
+  Real<Cfg> etaNormal =
+      projectEtaNormal(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude);
+  Real<Cfg> slipRate{};
+  Real<Cfg> etaEff{};
 
   // the sweep can only move the direction where the shear block of eta is not a multiple of the
   // identity, so one pass is the exact closed form for every other material
   constexpr std::uint32_t DirectionSweeps =
-      model::MaterialT::Type == model::MaterialType::Anisotropic ? 2 : 1;
+      model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic ? 2 : 1;
   for (std::uint32_t sweep = 0; sweep < DirectionSweeps; ++sweep) {
     // S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form survives
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
     etaEff = (etaEff > 0) ? etaEff : eta;
-    slipRate = std::max(static_cast<real>(0.0), (projectedTraction - strength) / etaEff);
+    slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
 
     if (sweep + 1 == DirectionSweeps) {
       break;
     }
 
-    const real localStrength = projectedTraction - slipRate * eta;
+    const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,
-                                              point,
                                               localStrength,
                                               slipRate,
                                               traction1,
@@ -1065,12 +1106,11 @@ SEISSOL_HOSTDEVICE inline SlipRateSolution solveSlipRate(const ImpedancesAndEta&
     n1 = d1;
     n2 = d2;
     projectedTraction = n1 * traction1 + n2 * traction2;
-    eta = projectEta(impAndEta, impedanceMatrices, point, n1, n2, static_cast<real>(1.0)).first;
-    etaNormal =
-        projectEtaNormal(impAndEta, impedanceMatrices, point, n1, n2, static_cast<real>(1.0));
+    eta = projectEta(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0)).first;
+    etaNormal = projectEtaNormal(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0));
   }
 
-  return {slipRate, n1, n2, projectedTraction, etaEff};
+  solution = {slipRate, n1, n2, projectedTraction, etaEff};
 }
 
 } // namespace seissol::dr::friction_law::common

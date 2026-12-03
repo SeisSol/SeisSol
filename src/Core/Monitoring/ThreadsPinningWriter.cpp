@@ -7,28 +7,31 @@
 
 #include "Core/Monitoring/ThreadsPinningWriter.h"
 
-#include "Core/Common/Filesystem.h"
+#include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Pin.h"
+#include "Core/Parallel/SystemInfo.h"
 
 #include <algorithm>
 #include <cstddef>
-#include <sched.h>
+#include <filesystem>
 #include <sstream>
 #include <string>
 #include <utils/env.h>
 #include <vector>
 
-#ifndef __APPLE__
+// the CPU masks (cf. async::as::CpuMask) are only available on Linux
+#ifdef __linux__
+#include <sched.h>
 #include <sys/sysinfo.h>
 #ifdef USE_NUMA_AWARE_PINNING
 #include <numa.h>
 #endif // USE_NUMA_AWARE_PINNING
-#endif // __APPLE__
+#endif // __linux__
 
-#ifndef __APPLE__
+#ifdef __linux__
 namespace {
 
 using namespace seissol::parallel;
@@ -50,7 +53,7 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
     }
   }
 
-  auto trim = [](std::string& str) {
+  const auto trim = [](std::string& str) {
     if (str.empty()) {
 #ifdef USE_NUMA_AWARE_PINNING
       str = std::string("no-info");
@@ -72,16 +75,17 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
   return pinningInfo;
 }
 } // namespace
-#endif // __APPLE__
+#endif // __linux__
 
 void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinning& pinning,
-                                                  utils::Env& env) {
-#ifndef __APPLE__
-  auto workerInfo = getPinningInfo(seissol::parallel::Pinning::getWorkerUnionMask().set);
+                                                  utils::Env& env,
+                                                  const SystemInfo& systemInfo) {
+#ifdef __linux__
+  const auto workerInfo = getPinningInfo(seissol::parallel::Pinning::getWorkerUnionMask().set);
 
   PinningInfo commThreadInfo;
   if (seissol::useCommThread(seissol::Mpi::mpi, env)) {
-    auto freeCpus = pinning.getFreeCPUsMask();
+    const auto freeCpus = pinning.getFreeCPUsMask();
     commThreadInfo = getPinningInfo(freeCpus.set);
   } else {
     cpu_set_t emptyUnion;
@@ -99,8 +103,8 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
   auto numNProcs = seissol::Mpi::mpi.collect(get_nprocs());
 
   if (seissol::Mpi::mpi.rank() == 0) {
-    const auto& hostNames = seissol::Mpi::mpi.getHostNames();
-    const auto& pcis = seissol::Mpi::mpi.getPCIAddresses();
+    const auto& hostNames = systemInfo.getHostNames();
+    const auto& pcis = systemInfo.getPCIAddresses();
     const std::string nullstring;
 
     // the masks are a list of the cores a rank runs on, so how wide they get is a property of the
@@ -123,6 +127,7 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
     table.addTextColumn("commthread_mask", widest(commThreads));
     table.addTextColumn("commthread_numa", widest(commNumas));
     table.addColumn<int>("nproc");
+    table.addTextColumn("runId", seissol::RunIdLength);
 
     for (int rank = 0; rank < seissol::Mpi::mpi.size(); ++rank) {
       table.addText(hostNames[rank]);
@@ -134,13 +139,14 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
       table.addText(commThreads[rank]);
       table.addText(commNumas[rank]);
       table.addCell<int>(numNProcs[rank]);
+      table.addText(runId_);
     }
 
-    seissol::filesystem::path path(outputDirectory_);
-    path += seissol::filesystem::path("-threadPinning.csv");
+    std::filesystem::path path(outputDirectory_);
+    path += std::filesystem::path("-threadPinning.csv");
     table.writeFile(path.string());
   }
 #else
-  logWarning() << "ThreadsPinningWriter is not supported on MacOS.";
-#endif // __APPLE__
+  logWarning() << "ThreadsPinningWriter is not supported on this platform.";
+#endif // __linux__
 }

@@ -7,124 +7,201 @@
 
 #include "ModelParameters.h"
 
-#include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
+#include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
-#include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
+#include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <string>
-#include <unordered_set>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
 #include <utils/logger.h>
 #include <utils/stringutils.h>
 #include <vector>
 
 namespace seissol::initializer::parameters {
 
-ITMParameters readITMParameters(ParameterReader* baseReader) {
-  auto* reader = baseReader->readSubNode("equations");
-  const auto itmEnabled = reader->readWithDefault<bool>("itmenable", false);
-  const auto itmStartingTime = reader->readWithDefault<double>("itmstartingtime", 0.0);
-  const auto itmDuration = reader->readWithDefault<double>("itmtime", 0.0);
-  const auto itmVelocityScalingFactor =
-      reader->readWithDefault<double>("itmvelocityscalingfactor", 1.0);
-  const auto reflectionType =
-      reader->readWithDefaultEnum<ReflectionType>("itmreflectiontype",
-                                                  ReflectionType::BothWaves,
-                                                  {ReflectionType::BothWaves,
-                                                   ReflectionType::BothWavesVelocity,
-                                                   ReflectionType::Pwave,
-                                                   ReflectionType::Swave});
-  if (itmEnabled) {
-    if (itmDuration <= 0.0) {
-      logError() << "ITM Time is not positive. It should be positive!";
-    }
-    if (itmVelocityScalingFactor < 0.0) {
-      logError() << "ITM Velocity Scaling Factor is less than zero. It should be positive!";
-    }
-    if (itmStartingTime < 0.0) {
-      logError() << "ITM Starting Time can not be less than zero";
-    }
-  } else {
-    reader->markUnused(
-        {"itmstartingtime", "itmtime", "itmvelocityscalingfactor", "itmreflectiontype"});
+namespace {
+
+ConfigId configByName(std::string name) {
+  sanitize(name);
+  const auto config = findConfig(name);
+  if (!config.has_value()) {
+    logError() << "The configuration" << name
+               << "is not built into this executable. It has:" << builtConfigNames();
   }
-  return ITMParameters{
-      itmEnabled, itmStartingTime, itmDuration, itmVelocityScalingFactor, reflectionType};
+  return config.value();
 }
 
-ModelParameters readModelParameters(ParameterReader* baseReader) {
+} // namespace
+
+ConfigId readConfig(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("equations");
+  const auto name = reader->read<std::string>("configuration");
+  if (!name.has_value()) {
+    return defaultConfig();
+  }
+  const auto config = configByName(name.value());
+  // the parameter file is the more specific of the two
+  const auto fromEnvironment = environmentConfig();
+  if (fromEnvironment.has_value() && fromEnvironment.value() != config) {
+    logWarning() << "SEISSOL_CONFIGURATION names"
+                 << configName(configValue(fromEnvironment.value()))
+                 << "but the parameter file names" << configName(configValue(config))
+                 << "which takes precedence.";
+  }
+  return config;
+}
+
+std::unordered_map<int, ConfigId> readGroupConfigs(ParameterReader* baseReader, ConfigId config) {
+  auto* reader = baseReader->readSubNode("equations");
+  const auto configMap = reader->readWithDefault<std::string>("configmap", "");
+
+  std::unordered_map<int, ConfigId> groupConfigs;
+  for (const auto& entry : utils::StringUtils::split(configMap, ';')) {
+    auto trimmed = entry;
+    if (utils::StringUtils::trim(trimmed).empty()) {
+      continue;
+    }
+    const auto groupsAndName = utils::StringUtils::split(entry, ':');
+    if (groupsAndName.size() != 2) {
+      logError() << "The configmap entry" << entry
+                 << "does not have the form \"group,group,...:configuration\".";
+    }
+    const auto groupConfig = configByName(groupsAndName[1]);
+    if (configValue(groupConfig).numSimulations != configValue(config).numSimulations) {
+      logError() << "The configuration" << configName(configValue(groupConfig))
+                 << "fuses another number of simulations than" << configName(configValue(config))
+                 << "; all configurations of a run fuse the same number.";
+    }
+    for (auto group : utils::StringUtils::split(groupsAndName[0], ',')) {
+      utils::StringUtils::trim(group);
+      int groupId = 0;
+      const auto* groupEnd = group.data() + group.size();
+      const auto parsed = std::from_chars(group.data(), groupEnd, groupId);
+      if (group.empty() || parsed.ec != std::errc{} || parsed.ptr != groupEnd) {
+        logError() << "The configmap entry" << entry << "names" << group
+                   << "as a mesh group, which is not an integer.";
+      }
+      const auto [found, inserted] = groupConfigs.emplace(groupId, groupConfig);
+      if (!inserted && found->second != groupConfig) {
+        logError() << "The configmap gives the mesh group" << groupId
+                   << "more than one configuration.";
+      }
+    }
+  }
+  return groupConfigs;
+}
+
+std::size_t readSimulationCount(ParameterReader* baseReader, ConfigId config) {
+  auto* reader = baseReader->readSubNode("equations");
+  const auto simulationCount =
+      reader->readWithDefault<std::size_t>("simcount", configValue(config).numSimulations);
+  if (simulationCount == 0) {
+    logError() << "The number of simulations (simcount) has to be positive.";
+  }
+  return simulationCount;
+}
+
+RunConfigs readRunConfigs(ParameterReader* baseReader) {
+  const ConfigId config = readConfig(baseReader);
+  auto groupConfigs = readGroupConfigs(baseReader, config);
+  const auto simulationCount = readSimulationCount(baseReader, config);
+  return RunConfigs{.config = config,
+                    .groupConfigs = std::move(groupConfigs),
+                    .simulationCount = simulationCount};
+}
+
+ModelParameters readModelParameters(ParameterReader* baseReader, const RunConfigs& runConfigs) {
   auto* reader = baseReader->readSubNode("equations");
 
-  const auto boundaryFileName = reader->readPath("boundaryfilename");
-  const std::string materialFileName =
-      reader->readPathOrFail("materialfilename", "No material file given.");
-  std::vector<std::string> plasticityFileNames(seissol::multisim::NumSimulations);
+  const auto simulationCount = runConfigs.simulationCount;
 
-  for (std::size_t i = 0; i < plasticityFileNames.size(); ++i) {
-    const auto fieldname = "plasticityfilename" + (i == 0 ? std::string{} : std::to_string(i));
-    plasticityFileNames[i] = reader->readPath(fieldname).value_or(materialFileName);
+  // the easi boundary condition of every simulation, the one of the first if not given
+  std::vector<std::string> boundaryFileNames(simulationCount);
+  boundaryFileNames[0] = reader->readPath("boundaryfilename").value_or("");
+  for (std::size_t i = 1; i < simulationCount; ++i) {
+    boundaryFileNames[i] =
+        reader->readPath("boundaryfilename" + std::to_string(i)).value_or(boundaryFileNames[0]);
   }
 
-  const bool hasBoundaryFile = !boundaryFileName.value_or("").empty();
-
-  const bool plasticity = reader->readWithDefault("plasticity", false);
-
-  const bool plasticityPointwise = reader->readWithDefault("plasticitypointwise", true);
-
-  const auto plasticityDisabledGroupsRaw =
-      reader->readWithDefault<std::string>("plasticitydisabledgroups", "");
-  std::unordered_set<int> plasticityDisabledGroups;
-  {
-    const auto groups = utils::StringUtils::split(plasticityDisabledGroupsRaw, ',');
-    for (const auto& group : groups) {
-      plasticityDisabledGroups.emplace(std::stoi(group));
+  // The material of every simulation, the one of the first if not given. The plasticity of every
+  // simulation likewise, the one of the first if not given, and else its own material file. An
+  // empty file name counts as none.
+  std::vector<std::string> materialFileNames(simulationCount);
+  std::vector<std::string> plasticityFileNames(simulationCount);
+  const auto plasticityFileName = reader->readPath("plasticityfilename").value_or("");
+  for (std::size_t i = 0; i < simulationCount; ++i) {
+    if (i == 0) {
+      materialFileNames[i] = reader->readPathOrFail("materialfilename", "No material file given.");
+    } else {
+      materialFileNames[i] =
+          reader->readPath("materialfilename" + std::to_string(i)).value_or(materialFileNames[0]);
+    }
+    plasticityFileNames[i] =
+        i == 0 ? plasticityFileName
+               : reader->readPath("plasticityfilename" + std::to_string(i)).value_or("");
+    if (plasticityFileNames[i].empty()) {
+      plasticityFileNames[i] = plasticityFileName;
+    }
+    if (plasticityFileNames[i].empty()) {
+      plasticityFileNames[i] = materialFileNames[i];
     }
   }
 
-  const bool useCellHomogenizedMaterial =
-      reader->readWithDefault("usecellhomogenizedmaterial", true);
-
-  // A build that forms the operator where the material is sampled needs the
-  // samples of every cell, so it takes them unless told otherwise, and it
-  // cannot run without them.
-  const bool materialNodal = reader->readWithDefault("materialnodal", NodalMaterial);
-  if (NodalMaterial && !materialNodal) {
-    logError() << "This build forms the operator where the material is sampled inside each cell "
-                  "(MATERIAL_NODAL=ON), so it needs materialnodal = 1.";
-  }
-  if (!NodalMaterial && materialNodal) {
-    logWarning() << "materialnodal = 1 samples the material inside each cell for the timestep, "
-                    "the plasticity and the material output only; this build keeps one operator "
-                    "per cell (MATERIAL_NODAL=OFF).";
-  }
-
-  const double gravitationalAcceleration =
-      reader->readWithDefault("gravitationalacceleration", 9.81);
-  const double tv = reader->readWithDefault("tv", 0.1);
-
-  constexpr auto IsAnelastic = model::MaterialT::Mechanisms > 0;
-
-  const auto freqCentral = reader->readIfRequired<double>("freqcentral", IsAnelastic);
-  const auto freqRatio = reader->readIfRequired<double>("freqratio", IsAnelastic);
-  if constexpr (IsAnelastic) {
-    if (freqRatio <= 0) {
-      logError() << "The freqratio parameter must be positive; but that is currently not the case.";
+  // The simulations fused into a cell share its material, and so have to name the same file.
+  const auto fusedCount = configValue(runConfigs.config).numSimulations;
+  for (std::size_t i = 0; i < simulationCount; ++i) {
+    const auto first = i - i % fusedCount;
+    if (materialFileNames[i] != materialFileNames[first]) {
+      logError() << "The simulations" << first << "and" << i
+                 << "are fused into the same cell, which has one material, but they name "
+                    "different material files:"
+                 << materialFileNames[first] << "for the first and" << materialFileNames[i]
+                 << "for the second.";
     }
   }
 
-  const ITMParameters itmParameters = readITMParameters(baseReader);
-  if (NodalMaterial && itmParameters.itmEnabled) {
-    logError() << "The instantaneous time mirror rescales the material of a cell, not its samples, "
-                  "so it cannot be combined with a material that varies inside a cell "
-                  "(MATERIAL_NODAL=ON).";
-  }
+  const bool hasBoundaryFile =
+      std::ranges::any_of(boundaryFileNames, [](const auto& name) { return !name.empty(); });
 
   reader->warnDeprecated({"adjoint", "adjfilename", "anisotropy"});
 
+  return ModelParameters{.hasBoundaryFile = hasBoundaryFile,
+                         .boundaryFileNames = boundaryFileNames,
+                         .materialFileNames = materialFileNames,
+                         .plasticityFileNames = plasticityFileNames};
+}
+
+WavePropagationParameters readWavePropagationParameters(ParameterReader* baseReader,
+                                                        const RunConfigs& runConfigs) {
+  const WavePropagationParameters defaults{};
+  auto* reader = baseReader->readSubNode("equations");
+
+  const bool useCellHomogenizedMaterial =
+      reader->readWithDefault("usecellhomogenizedmaterial", defaults.useCellHomogenizedMaterial);
+
+  const double gravitationalAcceleration =
+      reader->readWithDefault("gravitationalacceleration", defaults.gravitationalAcceleration);
+
+  const bool isAnelastic = std::ranges::any_of(runConfigs.configs(), [](ConfigId config) {
+    return configValue(config).relaxationMechanisms > 0;
+  });
+
+  const auto freqCentral = reader->readIfRequired("freqcentral", isAnelastic, defaults.freqCentral);
+  const auto freqRatio = reader->readIfRequired("freqratio", isAnelastic, defaults.freqRatio);
+  if (isAnelastic && (freqRatio <= 0)) {
+    logError() << "The freqratio parameter must be positive; but that is currently not the case.";
+  }
+
   const auto flux =
       reader->readWithDefaultStringEnum<NumericalFlux>("numflux",
-                                                       "godunov",
+                                                       defaults.flux,
                                                        {
                                                            {"godunov", NumericalFlux::Godunov},
                                                            {"rusanov", NumericalFlux::Rusanov},
@@ -132,69 +209,18 @@ ModelParameters readModelParameters(ParameterReader* baseReader) {
 
   const auto fluxNearFault =
       reader->readWithDefaultStringEnum<NumericalFlux>("numfluxnearfault",
-                                                       "godunov",
+                                                       defaults.fluxNearFault,
                                                        {
                                                            {"godunov", NumericalFlux::Godunov},
                                                            {"rusanov", NumericalFlux::Rusanov},
                                                        });
 
-  // Where the material jumps inside a cell, lifting the fluxes with the material at the face is
-  // unstable; such a cell lifts them without material and applies it afterwards (WeightAdjustable).
-  // A build that can do that does it by default where the impedances of a cell spread by more than
-  // a factor of two.
-  double weightAdjustedRatio =
-      reader->readWithDefault("weightadjustedratio", WeightAdjustable ? 2.0 : 0.0);
-  if (weightAdjustedRatio < 0.0) {
-    logError() << "weightadjustedratio has to be zero, which weight-adjusts no cell, or positive; "
-                  "but it is"
-               << weightAdjustedRatio << ".";
-  }
-  if (weightAdjustedRatio > 0.0 && !WeightAdjustable) {
-    logWarning() << "weightadjustedratio is ignored: a cell is weight-adjusted where the material "
-                    "varies inside it (MATERIAL_NODAL=ON).";
-    weightAdjustedRatio = 0.0;
-  }
-  // A material that varies smoothly inside a cell keeps the plain lift stable where a jump of the
-  // same spread does not; a cell whose impedances spread by more than the ratio is weight-adjusted
-  // where they, less their projection onto the polynomials of one degree below the cell's, still
-  // spread by more than this (ImpedanceJump).
-  const double weightAdjustedJumpRatio = reader->readWithDefault("weightadjustedjumpratio", 2.0);
-  if (weightAdjustedRatio > 0.0 &&
-      (flux == NumericalFlux::Rusanov || fluxNearFault == NumericalFlux::Rusanov)) {
-    // the Rusanov penalty acts on the state, which a cell without material at its faces would
-    // have to weigh with the material there first
-    logWarning() << "A weight-adjusted cell takes the Godunov flux on all of its faces; the "
-                    "Rusanov flux applies to the other cells only.";
-  }
-
-  return ModelParameters{hasBoundaryFile,
-                         plasticity,
-                         plasticityPointwise,
-                         plasticityDisabledGroups,
-                         useCellHomogenizedMaterial,
-                         materialNodal,
-                         freqCentral,
-                         freqRatio,
-                         gravitationalAcceleration,
-                         tv,
-                         boundaryFileName.value_or(""),
-                         materialFileName,
-                         plasticityFileNames,
-                         itmParameters,
-                         flux,
-                         fluxNearFault,
-                         weightAdjustedRatio,
-                         weightAdjustedJumpRatio};
-}
-
-std::string fluxToString(NumericalFlux flux) {
-  if (flux == NumericalFlux::Godunov) {
-    return "Godunov flux";
-  }
-  if (flux == NumericalFlux::Rusanov) {
-    return "Rusanov flux";
-  }
-  return "(unknown flux)";
+  return WavePropagationParameters{.flux = flux,
+                                   .fluxNearFault = fluxNearFault,
+                                   .freqCentral = freqCentral,
+                                   .freqRatio = freqRatio,
+                                   .useCellHomogenizedMaterial = useCellHomogenizedMaterial,
+                                   .gravitationalAcceleration = gravitationalAcceleration};
 }
 
 } // namespace seissol::initializer::parameters

@@ -8,27 +8,28 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_AGINGLAW_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_AGINGLAW_H_
 
-#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/SlowVelocityWeakeningLaw.h"
+#include "Core/Common/Real.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/AgingLaw.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::friction_law::gpu {
 
-template <class TPMethod>
-class AgingLaw : public SlowVelocityWeakeningLaw<AgingLaw<TPMethod>, TPMethod> {
+/// The aging law (see friction_law::AgingLaw) on the device.
+template <typename Cfg, typename TPMethod>
+class AgingLaw final : public BaseFrictionSolver<Cfg, AgingLaw<Cfg, TPMethod>>,
+                       public friction_law::AgingLaw<Cfg, TPMethod> {
   public:
-  using SlowVelocityWeakeningLaw<AgingLaw<TPMethod>, TPMethod>::SlowVelocityWeakeningLaw;
-  using SlowVelocityWeakeningLaw<AgingLaw<TPMethod>, TPMethod>::copyStorageToLocal;
+  explicit AgingLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
+      : BaseFrictionSolver<Cfg, AgingLaw<Cfg, TPMethod>>(drParameters) {}
 
-  SEISSOL_DEVICE static void updateStateVariable(FrictionLawContext& __restrict ctx,
-                                                 double timeIncrement) {
-    const real localSl0 = ctx.data->sl0[ctx.ltsFace][ctx.pointIndex];
-    const real localSlipRate = ctx.initialVariables.localSlipRate;
-    const double preexp1 = -localSlipRate * (timeIncrement / localSl0);
-    const double exp1v = std::exp(preexp1);
-    const double exp1m = -std::expm1(preexp1);
-
-    const double stateVarReference = ctx.initialVariables.stateVarReference;
-    ctx.stateVariableBuffer =
-        static_cast<real>(stateVarReference * exp1v + localSl0 / localSlipRate * exp1m);
+  static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
+                                             DynamicRupture::Layer& layerData) {
+    friction_law::AgingLaw<Cfg, TPMethod>::copySpecificStorageDataToLocal(
+        data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };
 

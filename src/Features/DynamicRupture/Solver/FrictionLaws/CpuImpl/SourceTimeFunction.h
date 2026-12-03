@@ -8,48 +8,17 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_CPUIMPL_SOURCETIMEFUNCTION_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_CPUIMPL_SOURCETIMEFUNCTION_H_
 
-#include "Core/Numerical/DeltaPulse.h"
-#include "Core/Numerical/GaussianNucleationFunction.h"
-#include "Core/Numerical/RegularizedYoffe.h"
-#include "Features/DynamicRupture/Misc.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/SourceTimeFunction.h"
 
 namespace seissol::dr::friction_law::cpu {
-class YoffeSTF {
-  private:
-  real (*__restrict onsetTime_)[misc::NumPaddedPoints];
-  real (*__restrict tauS_)[misc::NumPaddedPoints];
-  real (*__restrict tauR_)[misc::NumPaddedPoints];
 
-  public:
-  void copyStorageToLocal(DynamicRupture::Layer& layerData);
-
-  real evaluate(real currentTime,
-                [[maybe_unused]] real timeIncrement,
-                size_t ltsFace,
-                uint32_t pointIndex);
-};
-
-class GaussianSTF {
-  private:
-  real (*__restrict onsetTime_)[misc::NumPaddedPoints];
-  real (*__restrict riseTime_)[misc::NumPaddedPoints];
-
-  public:
-  void copyStorageToLocal(DynamicRupture::Layer& layerData);
-
-  real evaluate(real currentTime, real timeIncrement, size_t ltsFace, uint32_t pointIndex);
-};
-
-class DeltaSTF {
-  private:
-  real (*__restrict onsetTime_)[misc::NumPaddedPoints];
-
-  public:
-  void copyStorageToLocal(DynamicRupture::Layer& layerData);
-
-  real evaluate(real currentTime, real timeIncrement, size_t ltsFace, uint32_t pointIndex);
-};
+// the source time functions are the same for the host and the device
+template <typename Cfg>
+using YoffeSTF = friction_law::YoffeSTF<Cfg>;
+template <typename Cfg>
+using GaussianSTF = friction_law::GaussianSTF<Cfg>;
+template <typename Cfg>
+using DeltaSTF = friction_law::DeltaSTF<Cfg>;
 
 } // namespace seissol::dr::friction_law::cpu
 

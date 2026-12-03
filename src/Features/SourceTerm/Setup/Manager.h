@@ -10,7 +10,9 @@
 #define SEISSOL_SRC_FEATURES_SOURCETERM_SETUP_MANAGER_H_
 
 #include "Core/Geometry/MeshReader.h"
+#include "Core/Memory/SimulationSettings.h"
 #include "Core/TimeStepping/TimeManager.h"
+#include "Features/SourceTerm/SourceParameters.h"
 
 #include <cstdarg>
 
@@ -26,7 +28,8 @@ class Manager {
                           const seissol::geometry::MeshReader& mesh,
                           LTS::Storage& ltsStorage,
                           LTS::Backmap& backmap,
-                          time_stepping::TimeManager& timeManager);
+                          const SimulationSettings& settings,
+                          solver::TimeManager& timeManager);
 };
 
 } // namespace seissol::sourceterm

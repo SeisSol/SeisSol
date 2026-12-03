@@ -7,15 +7,21 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_ENERGY_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_ENERGY_H_
 
+#include "Config.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/MultipleSimulations.h"
-#include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
-#include "GeneratedCode/pool.h"
-#include "Kernels/Precision.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/Typedefs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/viscoacoustic/Datastructures.h"
+
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "GeneratedCode/init.h"
+#include "GeneratedCode/runtime.h"
+#include "GeneratedCode/tensor.h"
+#endif
 
 #include <array>
 #include <cmath>
@@ -58,89 +64,46 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
 
   /**
    * Cell moments involving the anelastic variables, see codegen kernels
-   * `momentQaneQaneCompute` and `momentQQaneCompute`.
+   * `momentQaneQaneCompute` and `momentQQaneCompute`, for a configuration with the anelastic
+   * solver. With the solver linearck, the anelastic variables are among the unknowns, so that their
+   * moments are second moments of the unknowns, which computeEnergies gets anyway.
    */
-  struct Moments {
-    alignas(Alignment) real ane[tensor::momentQaneQane::size()]{};
-    alignas(Alignment) real cross[tensor::momentQQane::size()]{};
+  template <typename Cfg, bool Anelastic = Cfg::Solver == SolverType::LinearCKAnelastic>
+  struct Moments {};
+
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+  template <typename Cfg>
+  struct Moments<Cfg, true> {
+    alignas(Alignment) Real<Cfg> ane[tensor::momentQaneQane<Cfg>::size()]{};
+    alignas(Alignment) Real<Cfg> cross[tensor::momentQQane<Cfg>::size()]{};
   };
+#endif
 
-  static Moments computeMoments(const real* dofs, const real* dofsAne, const seissol::Pool& pool) {
-    Moments moments{};
+  template <typename Cfg>
+  static Moments<Cfg> computeMoments([[maybe_unused]] const Real<Cfg>* dofs,
+                                     [[maybe_unused]] const Real<Cfg>* dofsAne) {
+    Moments<Cfg> moments{};
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+    if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
+      constexpr auto Variant = configIdOf<Cfg>();
 
-    kernel::momentQaneQaneCompute aneKrnl;
-    aneKrnl.bindGlobals(pool);
-    aneKrnl.Qane = dofsAne;
-    aneKrnl.momentQaneQane = moments.ane;
-    aneKrnl.execute();
+      runtime::kernel::momentQaneQaneCompute aneKrnl;
+      aneKrnl.Qane = runtime::init::Qane::view(Variant, dofsAne);
+      aneKrnl.momentQaneQane = runtime::init::momentQaneQane::view(Variant, moments.ane);
+      aneKrnl.execute(Variant);
 
-    kernel::momentQQaneCompute crossKrnl;
-    crossKrnl.bindGlobals(pool);
-    crossKrnl.Q = dofs;
-    crossKrnl.Qane = dofsAne;
-    crossKrnl.momentQQane = moments.cross;
-    crossKrnl.execute();
-
-    return moments;
-  }
-
-  /// The same, point by point, for a material that varies inside the cell: the
-  /// anelastic variables at the points of the volume quadrature (next to the
-  /// quantities there, see `evalAtQP`), and the products at one of them, which
-  /// are what the cell moments integrate.
-  struct AnelasticAtPoints {
-    alignas(Alignment) real values[tensor::dofsAneQP::size()]{};
-  };
-
-  static AnelasticAtPoints evaluateAnelastic(const real* dofsAne, const seissol::Pool& pool) {
-    AnelasticAtPoints anelastic{};
-
-    kernel::evalAneAtQP krnl;
-    krnl.bindGlobals(pool);
-    krnl.Qane = dofsAne;
-    krnl.dofsAneQP = anelastic.values;
-    krnl.execute();
-
-    return anelastic;
-  }
-
-  static Moments pointMoments(const real* dofsAtPoints,
-                              const AnelasticAtPoints& anelastic,
-                              std::size_t point) {
-    Moments moments{};
-
-    const auto dofsFused = init::dofsQP::view::create(dofsAtPoints);
-    const auto dofsAneFused = init::dofsAneQP::view::create(anelastic.values);
-    auto aneFused = init::momentQaneQane::view::create(moments.ane);
-    auto crossFused = init::momentQQane::view::create(moments.cross);
-    for (std::size_t sim = 0; sim < multisim::NumSimulations; ++sim) {
-      const auto dofs = multisim::simtensor(dofsFused, sim);
-      const auto dofsAne = multisim::simtensor(dofsAneFused, sim);
-      auto ane = multisim::simtensor(aneFused, sim);
-      auto cross = multisim::simtensor(crossFused, sim);
-
-      for (std::size_t m = 0; m < ane.shape(2); ++m) {
-        for (std::size_t n = 0; n < ane.shape(3); ++n) {
-          for (std::size_t i = 0; i < ane.shape(0); ++i) {
-            for (std::size_t j = 0; j < ane.shape(1); ++j) {
-              ane(i, j, m, n) = dofsAne(point, i, m) * dofsAne(point, j, n);
-            }
-          }
-        }
-      }
-      for (std::size_t m = 0; m < cross.shape(2); ++m) {
-        for (std::size_t i = 0; i < cross.shape(0); ++i) {
-          for (std::size_t j = 0; j < cross.shape(1); ++j) {
-            cross(i, j, m) = dofs(point, i) * dofsAne(point, j, m);
-          }
-        }
-      }
+      runtime::kernel::momentQQaneCompute crossKrnl;
+      crossKrnl.Q = runtime::init::Q::view(Variant, dofs);
+      crossKrnl.Qane = runtime::init::Qane::view(Variant, dofsAne);
+      crossKrnl.momentQQane = runtime::init::momentQQane::view(Variant, moments.cross);
+      crossKrnl.execute(Variant);
     }
-
+#endif
     return moments;
   }
 
-  static typename ViscoMaterial::EnergyData initEnergyData(const ViscoMaterial& /*material*/) {
+  template <typename Cfg>
+  static ViscoMaterial::template EnergyData<Cfg> initEnergyData(const ViscoMaterial& /*material*/) {
     return {};
   }
 
@@ -178,14 +141,51 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
    * Everything below evaluates these in a volumetric/deviatoric split, which
    * avoids inverting any 6x6 matrix.
    */
-  template <typename LinearViewT, typename QuadraticViewT>
+  template <typename Cfg, typename LinearViewT, typename QuadraticViewT>
   static std::array<double, EnergyCount>
       computeEnergies(const ViscoMaterial& material,
-                      const typename ViscoMaterial::EnergyData& /*data*/,
+                      const ViscoMaterial::template EnergyData<Cfg>& /*data*/,
                       const LinearViewT& linSub,
                       const QuadraticViewT& quadSub,
-                      const Moments& moments,
-                      std::size_t sim) {
+                      [[maybe_unused]] const Moments<Cfg>& moments,
+                      [[maybe_unused]] std::size_t sim) {
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+    if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
+      const auto aneFused = init::momentQaneQane<Cfg>::view::create(moments.ane);
+      const auto crossFused = init::momentQQane<Cfg>::view::create(moments.cross);
+      const auto ane = multisim::simtensor<Cfg>(aneFused, sim);
+      const auto cross = multisim::simtensor<Cfg>(crossFused, sim);
+      return computeEnergiesFrom(material, linSub, quadSub, cross, ane);
+    } else
+#endif
+    {
+      // the anelastic variables follow the elastic quantities among the unknowns, a block per
+      // mechanism
+      const auto anelasticIndex = [](std::size_t component, std::size_t mechanism) {
+        return ViscoMaterial::NumElasticQuantities + mechanism * ViscoMaterial::NumberPerMechanism +
+               component;
+      };
+      const auto cross = [&](std::size_t i, std::size_t j, std::size_t m) {
+        return quadSub(i, anelasticIndex(j, m));
+      };
+      const auto ane = [&](std::size_t i, std::size_t j, std::size_t m, std::size_t n) {
+        return quadSub(anelasticIndex(i, m), anelasticIndex(j, n));
+      };
+      return computeEnergiesFrom(material, linSub, quadSub, cross, ane);
+    }
+  }
+
+  /**
+   * The energies of a cell, given the moments of its anelastic variables: cross(i, j, m) the one of
+   * quantity i and component j of mechanism m, ane(i, j, m, n) the one of component i of mechanism
+   * m and component j of mechanism n.
+   */
+  template <typename LinearViewT, typename QuadraticViewT, typename CrossT, typename AneT>
+  static std::array<double, EnergyCount> computeEnergiesFrom(const ViscoMaterial& material,
+                                                             const LinearViewT& linSub,
+                                                             const QuadraticViewT& quadSub,
+                                                             const CrossT& cross,
+                                                             const AneT& ane) {
     std::array<double, EnergyCount> output{};
 
     constexpr auto UIdx = ViscoMaterial::VelocityOffset;
@@ -204,11 +204,6 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
     output[MomentumXIdx] = rho * u;
     output[MomentumYIdx] = rho * v;
     output[MomentumZIdx] = rho * w;
-
-    const auto aneFused = init::momentQaneQane::view::create(moments.ane);
-    const auto crossFused = init::momentQQane::view::create(moments.cross);
-    const auto ane = multisim::simtensor(aneFused, sim);
-    const auto cross = multisim::simtensor(crossFused, sim);
 
     // Moments of the traces. The quantity is a single isotropic stress
     // component, so the trace of the tensor it stands for is three times over

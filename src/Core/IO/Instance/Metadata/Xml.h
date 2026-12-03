@@ -12,10 +12,14 @@
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Instruction.h"
 
+#include <cstddef>
+#include <functional>
 #include <iomanip>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace seissol::io::instance::metadata {
 
@@ -38,7 +42,7 @@ inline std::string formatExact(double value) {
 
 class XmlInstructor {
   public:
-  explicit XmlInstructor(const std::string& file);
+  explicit XmlInstructor(std::string file);
 
   void addText(const std::string& text);
 
@@ -53,6 +57,12 @@ class XmlInstructor {
 
   std::vector<std::shared_ptr<writer::instructions::WriteInstruction>> instructions();
 
+  /**
+   * @brief What was written, as text; only for an XML file holding no distributed data (which
+   * gets written by an instruction of its own).
+   */
+  [[nodiscard]] std::string text() const;
+
   private:
   bool written_{false};
   int indent_{0};
@@ -63,7 +73,7 @@ class XmlInstructor {
 
 class XmlAttribute {
   public:
-  explicit XmlAttribute(const std::string& name);
+  explicit XmlAttribute(std::string name);
 
   template <typename T>
   void setImmediate(const T& data) {
@@ -109,7 +119,7 @@ inline XmlAttribute XmlAttribute::create(const std::string& name, const std::str
 class XmlEntry {
   public:
   virtual ~XmlEntry() = default;
-  explicit XmlEntry(const std::string& name);
+  explicit XmlEntry(std::string name);
 
   XmlEntry& addAttribute(const XmlAttribute& attribute);
 
@@ -186,6 +196,8 @@ class XmlFile {
   private:
   std::shared_ptr<XmlEntry> root_;
 
+  void write(XmlInstructor& instructor) const;
+
   public:
   std::shared_ptr<XmlEntry> getRoot();
 
@@ -193,6 +205,41 @@ class XmlFile {
 
   [[nodiscard]] std::vector<std::shared_ptr<writer::instructions::WriteInstruction>>
       instructions(const std::string& file) const;
+
+  //! The file as text; cf. XmlInstructor::text.
+  [[nodiscard]] std::string text() const;
+};
+
+/**
+ * @brief An XML file that grows by entries at one place, such as by a step per output.
+ *
+ * Writing the whole file anew every time it grows makes every write longer than the one before,
+ * and all of them together take time growing with the square of their number. Here, only the
+ * first write writes the file in full. A later one puts its entries where the closing tags behind
+ * the earlier ones are, and writes these after them again; so it is as long as what it adds. The
+ * file is the same as if written in full.
+ *
+ * The entries cannot hold distributed data (cf. XmlInstructor::text).
+ */
+class GrowingXmlFile {
+  public:
+  //! The file holding the given entries at the place where it grows.
+  using Document = std::function<XmlFile(const std::vector<std::shared_ptr<XmlEntry>>&)>;
+
+  explicit GrowingXmlFile(const Document& document);
+
+  //! The instructions adding @p entries to @p file, behind those of the calls before.
+  [[nodiscard]] std::vector<std::shared_ptr<writer::instructions::WriteInstruction>>
+      add(const std::string& file, const std::vector<std::shared_ptr<XmlEntry>>& entries);
+
+  private:
+  //! The file before and behind the entries.
+  std::string head_;
+  std::string tail_;
+  //! The indentation of the line an entry starts on.
+  int indent_{0};
+  //! Where the tail starts in the file; nothing before the first write.
+  std::optional<std::size_t> tailOffset_;
 };
 
 } // namespace seissol::io::instance::metadata

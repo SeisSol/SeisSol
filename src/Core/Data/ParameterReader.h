@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <utils/logger.h>
 #include <utils/stringutils.h>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::initializer::parameters {
@@ -29,7 +30,7 @@ inline void sanitize(std::string& input) {
 // been visited), and output all non-understood values at the end and not between sections
 class ParameterReader {
   public:
-  ParameterReader(const YAML::Node& node, const std::string& rootPath, bool empty);
+  ParameterReader(const YAML::Node& node, std::string rootPath, bool empty);
 
   template <typename T>
   std::optional<T> read(const std::string& field) {
@@ -65,26 +66,46 @@ class ParameterReader {
     return static_cast<T>(value);
   }
 
+  /// The value of the enum `T` that the text of `field` names in `validValues` (case-insensitive);
+  /// `defaultValue` if it is not given.
   template <typename T>
   T readWithDefaultStringEnum(const std::string& field,
-                              const std::string& defaultValue,
+                              const T& defaultValue,
                               const std::unordered_map<std::string, T>& validValues) {
-    std::string value = readWithDefault(field, defaultValue); // TODO(David): sanitize string
+    const auto text = read<std::string>(field);
+    if (!text.has_value()) {
+      logDebug() << "The field" << field << "was not specified, using fallback.";
+      return defaultValue;
+    }
+    std::string value = text.value();
     sanitize(value);
-    if (validValues.find(value) == validValues.end()) {
+    if (!validValues.contains(value)) {
       logError() << "The field" << field << "had an invalid enum value:" << value;
     }
     return validValues.at(value);
   }
 
+  /// The value of `field`, converted from its text by `convert`; `defaultValue` if it is not
+  /// given.
+  template <typename T, typename F>
+  T readWithDefaultConverted(const std::string& field, const T& defaultValue, F&& convert) {
+    const auto text = read<std::string>(field);
+    if (text.has_value()) {
+      return std::forward<F>(convert)(text.value());
+    }
+    logDebug() << "The field" << field << "was not specified, using fallback.";
+    return defaultValue;
+  }
+
+  // the value of the field if it is required, else `otherwise`
   template <typename T>
-  T readIfRequired(const std::string& field, bool required) {
+  T readIfRequired(const std::string& field, bool required, const T& otherwise = T{}) {
     if (required) {
       const std::string failMessage = "The field " + field + " is required.";
       return readOrFail<T>(field, failMessage);
     } else {
       markUnused({field});
-      return T{};
+      return otherwise;
     }
   }
 
@@ -143,6 +164,35 @@ class ParameterReader {
   ParameterReader* readSubNode(const std::string& subnodeName);
   bool hasField(const std::string& field);
 
+  /// The names of the fields and sections that the parameter file gives here, in its order.
+  [[nodiscard]] std::vector<std::string> fieldNames() const;
+
+  /**
+   * @brief Whether reading the parameters looked at the field @p path, given as the names of its
+   * sections followed by its own, e.g. {"output", "outputfile"}.
+   *
+   * A field that was read, marked unused or found deprecated was looked at; one SeisSol does not
+   * know of was not.
+   */
+  [[nodiscard]] bool visited(const std::vector<std::string>& path) const;
+
+  //! @brief A file that a parameter names, as readPath() resolved it.
+  struct NamedPath {
+    //! the names of the sections of the parameter and its own, e.g. {"equations",
+    //! "materialfilename"}
+    std::vector<std::string> field;
+    std::string path;
+  };
+
+  //! @brief The files that the parameters read so far name, here and in the sections below.
+  [[nodiscard]] std::vector<NamedPath> paths() const;
+
+  /**
+   * @brief The fields of the parameter file that reading the parameters did not look at, as
+   * section.field; the ones that warnUnknown() warns of.
+   */
+  [[nodiscard]] std::vector<std::string> unknownFields() const;
+
   private:
   template <typename T>
   T readUnsafe(const std::string& field) {
@@ -168,6 +218,8 @@ class ParameterReader {
   bool empty_;
   std::unordered_set<std::string> visited_;
   std::unordered_map<std::string, std::shared_ptr<ParameterReader>> subreaders_;
+  //! the fields readPath() read here, with what it resolved them to
+  std::vector<std::pair<std::string, std::string>> paths_;
 };
 } // namespace seissol::initializer::parameters
 

@@ -10,25 +10,25 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_DATASTRUCTURES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOELASTIC_DATASTRUCTURES_H_
 
-#include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/PreProcessorMacros.h"
-#include "Core/Common/Typedefs.h"
 #include "GeneratedCode/tensor.h"
-#include "Simulation/Parameters/ModelParameters.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
 #include "WavePropagation/Physics/viscoelastic/Attenuation.h"
-#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <unordered_map>
 #include <utils/logger.h>
 #include <variant>
+#include <vector>
 
 namespace seissol::model {
 
@@ -41,13 +41,11 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t Mechanisms = MechanismsP;
   static constexpr MaterialType Type = MaterialType::Viscoelastic;
   static inline const std::string Text = "viscoelastic-" + std::to_string(MechanismsP);
+  /// The Riemann problem leaves the memory variables out: it is posed in the elastic part, with
+  /// the unrelaxed moduli.
+  using RiemannMaterial = ElasticMaterial;
   static inline const std::array<std::string, NumElasticQuantities> Quantities{
       "s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz", "v1", "v2", "v3"};
-  /// The scheme this build advances cells with. The material does not pick
-  /// it; which combinations are allowed is checked when the build is
-  /// configured. It cannot live on the base material, because Config.h
-  /// includes CommonDatastructures.h.
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
 
   static constexpr auto PrimaryGroups = ElasticQuantities;
   static constexpr auto MechanismGroups = ElasticMechanismQuantities;
@@ -62,6 +60,7 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t Parameters = ElasticMaterial::Parameters + 4 * Mechanisms;
 
   static constexpr bool SupportsDR = true;
+  static constexpr bool SupportsPlasticity = true;
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
@@ -71,18 +70,23 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   /// block, because the flux solver contracts over it, but the inverse is
   /// never applied there and spans the elastic quantities alone.
   /// Whether the memory variables share the quantity axis with the elastic
-  /// quantities, which is a property of the solver rather than the material.
-  static constexpr bool Fused = Config::Solver == SolverType::LinearCK;
-  static constexpr std::size_t RotationRepetitions = Fused ? Mechanisms : 1;
-  static constexpr std::size_t InverseRotationRepetitions = Fused ? Mechanisms : 0;
+  /// quantities is a property of the solver `SolverT` rather than the material.
+  template <typename SolverT>
+  static constexpr std::size_t RotationRepetitions = SolverT::FusedMechanisms ? Mechanisms : 1;
+  template <typename SolverT>
+  static constexpr std::size_t InverseRotationRepetitions =
+      SolverT::FusedMechanisms ? Mechanisms : 0;
+  template <typename SolverT>
   static constexpr auto RotationGroups =
-      withMechanisms<RotationRepetitions>(PrimaryGroups, MechanismGroups);
+      withMechanisms<RotationRepetitions<SolverT>>(PrimaryGroups, MechanismGroups);
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups =
-      withMechanisms<InverseRotationRepetitions>(PrimaryGroups, MechanismGroups);
+      withMechanisms<InverseRotationRepetitions<SolverT>>(PrimaryGroups, MechanismGroups);
 
   using LocalSpecificData = std::monostate;
   using NeighborSpecificData = std::monostate;
 
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   //! Relaxation frequencies
@@ -118,6 +122,31 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   explicit ViscoElasticMaterial(const AcousticMaterial& acoustic) : ElasticMaterial(acoustic) {}
 
   ~ViscoElasticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The elastic material averaged as an
+  /// elastic one, with the mean quality factors.
+  static ViscoElasticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const ViscoElasticMaterial&(std::size_t)>& sample) {
+    double qpMean = 0.0;
+    double qsMean = 0.0;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      qpMean += material.qp * weight;
+      qsMean += material.qs * weight;
+    }
+
+    const auto base = ElasticMaterial::averaged(
+        weights, [&sample](std::size_t point) -> const ElasticMaterial& { return sample(point); });
+
+    auto result = ViscoElasticMaterial(base);
+    result.qp = qpMean;
+    result.qs = qsMean;
+    return result;
+  }
 
   /**
    * Modulus defect of relaxation mechanism `mech`, i.e. the stiffness of the
@@ -186,7 +215,7 @@ struct ViscoElasticMaterial : public ElasticMaterial {
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
-  void initialize(const initializer::parameters::ModelParameters& parameters) override {
+  void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
     if constexpr (Mechanisms > 0) {
@@ -213,6 +242,11 @@ inline const std::unordered_map<std::string, double ViscoElasticMaterial<N>::*>
                                           {"mu", &ViscoElasticMaterial<N>::mu},
                                           {"Qp", &ViscoElasticMaterial<N>::qp},
                                           {"Qs", &ViscoElasticMaterial<N>::qs}};
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Viscoelastic, Mechanisms> {
+  using Type = ViscoElasticMaterial<Mechanisms>;
+};
 
 } // namespace seissol::model
 

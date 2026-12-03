@@ -9,6 +9,7 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Kernels/Common.h"
+#include "GeneratedCode/tensor.h"
 
 #include <cstddef>
 #include <variant>
@@ -19,28 +20,29 @@ class LegendreBasis;
 } // namespace seissol::numerical
 
 namespace seissol::kernels::solver::linearck {
+template <typename Cfg>
 class Local;
+template <typename Cfg>
 class Neighbor;
 } // namespace seissol::kernels::solver::linearck
 
-namespace seissol::tensor {
-struct spaceTimePredictor;
-struct faceTrace;
-struct faceDerivatives;
-} // namespace seissol::tensor
-
 namespace seissol::kernels::solver::stp {
 
+template <typename Cfg>
 class Spacetime;
+template <typename Cfg>
 class Time;
 
+template <typename Cfg>
 struct STPLocalData;
 
+/// The solver as a configuration `Cfg` runs it, with the kernels of `Cfg`.
+template <typename Cfg>
 struct Solver {
-  using SpacetimeKernelT = Spacetime;
-  using TimeKernelT = Time;
-  using LocalKernelT = linearck::Local;
-  using NeighborKernelT = linearck::Neighbor;
+  using SpacetimeKernelT = Spacetime<Cfg>;
+  using TimeKernelT = Time<Cfg>;
+  using LocalKernelT = linearck::Local<Cfg>;
+  using NeighborKernelT = linearck::Neighbor<Cfg>;
 
   template <typename RealT>
   using TimeBasis = seissol::numerical::LegendreBasis<RealT>;
@@ -54,14 +56,13 @@ struct Solver {
     return faceTypeSupported();
   }
 
-  static constexpr std::size_t IntegralsSize = tensor::I::size();
-  static constexpr std::size_t DerivativesSize = kernels::size<tensor::spaceTimePredictor>();
-  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
-  /// derivatives.
-  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace>();
-  static constexpr std::size_t FaceDerivativesSize = kernels::familySize<tensor::faceDerivatives>();
+  /// Only the linear Cauchy-Kovalevskaya solver puts memory variables on the quantity axis.
+  static constexpr bool FusedMechanisms = false;
 
-  using LocalData = STPLocalData;
+  static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
+  static constexpr std::size_t DerivativesSize = kernels::size<tensor::spaceTimePredictor<Cfg>>();
+
+  using LocalData = STPLocalData<Cfg>;
   using NeighborData = std::monostate;
 };
 

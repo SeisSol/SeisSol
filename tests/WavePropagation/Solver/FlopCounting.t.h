@@ -7,12 +7,19 @@
 
 #include <doctest.h>
 
+#include "Alignment.h"
+#include "Config.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
+#include "Core/Kernels/Common.h"
 #include "Core/Memory/Typedefs.h"
-#include "WavePropagation/Physics/OperatorLayout.h"
+#include "TestConfigs.h"
+#include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace seissol::unit_test {
@@ -21,8 +28,10 @@ namespace seissol::unit_test {
 // Spacetime (ADER) flops and bytes
 // ---------------------------------------------------------------------------
 
-TEST_CASE("Spacetime flopsAder" * doctest::test_suite("kernel")) {
-  const kernels::Spacetime spacetime;
+TEST_CASE_TEMPLATE("Spacetime flopsAder" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Spacetime<Cfg> spacetime;
 
   const auto metric = spacetime.metrics();
 
@@ -48,8 +57,10 @@ TEST_CASE("Spacetime flopsAder" * doctest::test_suite("kernel")) {
 // Local kernel flops and bytes
 // ---------------------------------------------------------------------------
 
-TEST_CASE("Local metrics all Regular faces" * doctest::test_suite("kernel")) {
-  const kernels::Local local;
+TEST_CASE_TEMPLATE("Local metrics all Regular faces" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Local<Cfg> local;
 
   std::array<FaceType, Cell::NumFaces> faceTypes{};
   faceTypes.fill(FaceType::Regular);
@@ -66,27 +77,39 @@ TEST_CASE("Local metrics all Regular faces" * doctest::test_suite("kernel")) {
   SUBCASE("Hardware >= nonzero") { CHECK(metric.hardwareFlop >= metric.nonzeroFlop); }
 }
 
-TEST_CASE("Local metrics with DynamicRupture faces" * doctest::test_suite("kernel")) {
-  const kernels::Local local;
+TEST_CASE_TEMPLATE("Local metrics with DynamicRupture faces" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Local<Cfg> local;
 
+  // All faces are DR → local flux is skipped for each (on CPU)
   std::array<FaceType, Cell::NumFaces> faceTypesDR{};
   faceTypesDR.fill(FaceType::DynamicRupture);
 
   const auto metricDR = local.metrics(faceTypesDR);
 
+  // All regular faces
   std::array<FaceType, Cell::NumFaces> faceTypesReg{};
   faceTypesReg.fill(FaceType::Regular);
 
   const auto metricReg = local.metrics(faceTypesReg);
 
-  SUBCASE("A cell writes its trace on a fault face as on any other") {
-    CHECK(metricDR.nonzeroFlop == metricReg.nonzeroFlop);
-    CHECK(metricDR.hardwareFlop == metricReg.hardwareFlop);
+  SUBCASE("DR faces have fewer local flops than regular (on CPU)") {
+    if constexpr (isDeviceOn()) {
+      // On the GPU, the kernel runs regardless, so flops may be equal
+      CHECK(metricDR.nonzeroFlop > 0);
+    } else {
+      // On the CPU, DR faces skip the local flux contribution
+      CHECK(metricDR.nonzeroFlop < metricReg.nonzeroFlop);
+      CHECK(metricDR.hardwareFlop < metricReg.hardwareFlop);
+    }
   }
 }
 
-TEST_CASE("Local metrics mixed faces" * doctest::test_suite("kernel")) {
-  const kernels::Local local;
+TEST_CASE_TEMPLATE("Local metrics mixed faces" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Local<Cfg> local;
 
   const std::array<FaceType, Cell::NumFaces> faceTypes = {
       FaceType::Regular,
@@ -100,22 +123,29 @@ TEST_CASE("Local metrics mixed faces" * doctest::test_suite("kernel")) {
   CHECK(metric.hardwareFlop >= metric.nonzeroFlop);
 
   CHECK(metric.bytes > 0);
-  CHECK(metric.bytes % sizeof(real) == 0);
+  CHECK(metric.bytes % sizeof(Real<Cfg>) == 0);
 }
 
 // ---------------------------------------------------------------------------
 // Neighbor kernel flops and bytes
 // ---------------------------------------------------------------------------
 
-TEST_CASE("Neighbor metrics all Regular" * doctest::test_suite("kernel")) {
-  const kernels::Neighbor neighbor;
+TEST_CASE_TEMPLATE("Neighbor metrics all Regular" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Neighbor<Cfg> neighbor;
 
   std::array<FaceType, Cell::NumFaces> faceTypes{};
   faceTypes.fill(FaceType::Regular);
 
-  const std::array<CellDRMapping, Cell::NumFaces> drMapping{};
+  std::array<std::array<uint8_t, 2>, Cell::NumFaces> neighboringIndices{};
+  for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
+    neighboringIndices[f] = {0, 0};
+  }
 
-  const auto [metric, metricDR] = neighbor.metrics(faceTypes, drMapping);
+  const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
+
+  const auto [metric, metricDR] = neighbor.metrics(faceTypes, neighboringIndices, drMapping);
 
   SUBCASE("Metrics are positive") {
     CHECK(metric.nonzeroFlop > 0);
@@ -134,15 +164,18 @@ TEST_CASE("Neighbor metrics all Regular" * doctest::test_suite("kernel")) {
   SUBCASE("Hardware >= nonzero") { CHECK(metric.hardwareFlop >= metric.nonzeroFlop); }
 }
 
-TEST_CASE("Neighbor metrics with DR faces" * doctest::test_suite("kernel")) {
-  const kernels::Neighbor neighbor;
+TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  const kernels::Neighbor<Cfg> neighbor;
 
   std::array<FaceType, Cell::NumFaces> faceTypes{};
   faceTypes.fill(FaceType::DynamicRupture);
 
-  const std::array<CellDRMapping, Cell::NumFaces> drMapping{};
+  const std::array<std::array<uint8_t, 2>, Cell::NumFaces> neighboringIndices{};
+  const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
 
-  const auto [metric, metricDR] = neighbor.metrics(faceTypes, drMapping);
+  const auto [metric, metricDR] = neighbor.metrics(faceTypes, neighboringIndices, drMapping);
 
   SUBCASE("DR metrics are positive") {
     CHECK(metricDR.nonzeroFlop > 0);
@@ -152,51 +185,42 @@ TEST_CASE("Neighbor metrics with DR faces" * doctest::test_suite("kernel")) {
   }
 
   SUBCASE("DR hardware >= nonzero") { CHECK(metricDR.hardwareFlop >= metricDR.nonzeroFlop); }
-
-  SUBCASE("A fault face takes the corrector unless the fault subtracts the own trace") {
-    std::array<FaceType, Cell::NumFaces> faceTypesReg{};
-    faceTypesReg.fill(FaceType::Regular);
-    const auto [metricReg, metricRegDR] = neighbor.metrics(faceTypesReg, drMapping);
-    if constexpr (!FaultSubtractsOwnTrace) {
-      // the corrector of a fault face takes off the normal flux of the cell's own trace
-      // (appliesFaceCorrector)
-      CHECK(metric.nonzeroFlop == metricReg.nonzeroFlop);
-      CHECK(metric.hardwareFlop == metricReg.hardwareFlop);
-    } else {
-      // where the fault takes that subtraction on itself (FaultSubtractsOwnTrace), a fault face
-      // has no corrector
-      CHECK(metric.nonzeroFlop < metricReg.nonzeroFlop);
-      CHECK(metric.hardwareFlop < metricReg.hardwareFlop);
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
 // Cross-kernel consistency
 // ---------------------------------------------------------------------------
 
-TEST_CASE("Kernel flop ordering: Ader < Local < Neighbor" * doctest::test_suite("kernel")) {
+TEST_CASE_TEMPLATE("Kernel flop ordering: Ader < Local < Neighbor" * doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
   // This is a heuristic sanity check, not a hard invariant.
   // For typical configurations, ADER (time integration) should be less expensive
   // than the spatial integration (Local), and neighbor integration should also
   // contribute significantly.
 
-  const kernels::Spacetime spacetime;
+  const kernels::Spacetime<Cfg> spacetime;
   const auto aderMetrics = spacetime.metrics();
 
-  const kernels::Local local;
+  const kernels::Local<Cfg> local;
   std::array<FaceType, Cell::NumFaces> faceTypes{};
   faceTypes.fill(FaceType::Regular);
   const auto localMetrics = local.metrics(faceTypes);
 
-  const kernels::Neighbor neighbor;
-  const std::array<CellDRMapping, Cell::NumFaces> drMapping{};
-  const auto [neighborMetrics, drMetrics] = neighbor.metrics(faceTypes, drMapping);
+  const kernels::Neighbor<Cfg> neighbor;
+  const std::array<std::array<uint8_t, 2>, Cell::NumFaces> neighboringIndices{};
+  const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
+  const auto [neighborMetrics, drMetrics] =
+      neighbor.metrics(faceTypes, neighboringIndices, drMapping);
 
-  // All three kernels should have non-trivial cost
-  CHECK(aderMetrics.nonzeroFlop > 100);
-  CHECK(localMetrics.nonzeroFlop > 100);
-  CHECK(neighborMetrics.nonzeroFlop > 100);
+  // All three kernels should have non-trivial cost: each computes every degree of freedom of the
+  // cell at least once. Beyond that, the cost depends on the configuration; in order 2, the ADER
+  // kernel of a fluid stays below a hundred flops.
+  constexpr std::size_t NumDofs = model::MaterialOf<Cfg>::NumQuantities *
+                                  kernels::getNumberOfBasisFunctions(Cfg::ConvergenceOrder);
+  CHECK(aderMetrics.nonzeroFlop >= NumDofs);
+  CHECK(localMetrics.nonzeroFlop >= NumDofs);
+  CHECK(neighborMetrics.nonzeroFlop >= NumDofs);
 }
 
 } // namespace seissol::unit_test

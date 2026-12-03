@@ -6,7 +6,7 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 import numpy as np
-from kernels.common import generate_kernel_name_prefix
+from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import layout, total_extent
 from yateto import Scalar, Tensor, simpleParameterSpace
@@ -69,6 +69,7 @@ def addKernels(
             <= aderdg.Tinv["am"].subslice("a", 0, nq).subslice("m", 0, nq)
             * dirichlet_offset_global["m"],
         ],
+        attrs=cold_kernel_attrs(),
     )
 
     rho = Tensor("rho", ())
@@ -129,7 +130,7 @@ def addKernels(
         * dirichlet_map["ab"].subslice("a", 0, nr).subslice("b", 0, nr)
         * aderdg.AminusT["ap"].subslice("a", 0, nr)
     )
-    generator.add("foldDirichlet", fold_dirichlet)
+    generator.add("foldDirichlet", fold_dirichlet, attrs=cold_kernel_attrs())
 
     fold_free_surface_gravity = (
         aderdg.AplusT["mp"]
@@ -138,7 +139,11 @@ def addKernels(
         * fsg_map["oq"]
         * aderdg.AminusT["qp"]
     )
-    generator.add("foldFreeSurfaceGravity", fold_free_surface_gravity)
+    generator.add(
+        "foldFreeSurfaceGravity",
+        fold_free_surface_gravity,
+        attrs=cold_kernel_attrs(),
+    )
 
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
@@ -173,27 +178,6 @@ def addKernels(
             f"{name_prefix}fsgFlux",
             simpleParameterSpace(4),
             fsg_flux,
-            target=target,
-        )
-
-        # Where the flux of a face is scalars at its points, the corrector reads
-        # those for the cell's own side, and what the folds above add to its
-        # operator is applied apart (appliesFoldApart): the setup keeps only
-        # that part in AplusT there, and this lifts it from the time integral
-        # of the cell. Every build has it, so that the host code compiles the
-        # same in all of them.
-        folded_boundary_flux = (
-            lambda i: aderdg.extendedQTensor()["kp"]
-            <= aderdg.extendedQTensor()["kp"]
-            + aderdg.db.rDivM[i][aderdg.t("km")]
-            * aderdg.db.fMrT[i][aderdg.t("ml")]
-            * aderdg.I["lq"]
-            * aderdg.AplusT["qp"]
-        )
-        generator.addFamily(
-            f"{name_prefix}foldedBoundaryFlux",
-            simpleParameterSpace(4),
-            folded_boundary_flux,
             target=target,
         )
 

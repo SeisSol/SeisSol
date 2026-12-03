@@ -9,19 +9,13 @@
 #define SEISSOL_SRC_FEATURES_SOURCETERM_SETUP_READPARAMETERS_H_
 
 #include "Core/Data/ParameterReader.h"
-
-#include <string>
+#include "Features/SourceTerm/SourceParameters.h"
 
 namespace seissol::initializer::parameters {
 
-enum class PointSourceType : int { None = 0, NrfSource = 42, FsrmSource = 50 };
-
-struct SourceParameters {
-  PointSourceType type{PointSourceType::None};
-  std::string fileName;
-};
-
+/// The point sources of a run (section `sourcetype`).
 SourceParameters readSourceParameters(ParameterReader* baseReader);
+
 } // namespace seissol::initializer::parameters
 
 #endif // SEISSOL_SRC_FEATURES_SOURCETERM_SETUP_READPARAMETERS_H_

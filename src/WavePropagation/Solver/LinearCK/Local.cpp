@@ -10,360 +10,245 @@
 #include "WavePropagation/Solver/LinearCK/Local.h"
 
 #include "Alignment.h"
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/CurvedSplit.h"
-#include "Kernels/FaceTraces.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
-#include "Kernels/WeightAdjustment.h"
-#include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Setup/BoundarySetup.h"
-#include "WavePropagation/Solver/AnalyticalBoundary.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/LocalBoundary.h"
+#include "WavePropagation/Solver/Storage.h"
 
-#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <stdint.h>
-#include <utils/logger.h>
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "Core/Memory/Batch/Table.h"
+#include "WavePropagation/Solver/CellData.h"
+
+#endif
+
+#ifndef ACL_DEVICE
+#include <utils/logger.h>
 #endif
 
 GENERATE_HAS_MEMBER(ET)
+GENERATE_HAS_MEMBER(extraOffset_ET)
 GENERATE_HAS_MEMBER(sourceMatrix)
-GENERATE_HAS_MEMBER(volumeFused)
 
 namespace seissol::kernels::solver::linearck {
 
-static_assert(!WeightAdjustable || kernels::size<tensor::fluxBuffer>() == tensor::Q::size(),
-              "the faces of a weight-adjusted cell lift into its flux buffer as into its field");
-
-namespace {
-/// Hands the volume kernel what it reads: the volume term the predictor of the cell formed
-/// already, where the build forms it there (LocalTmp::volumeFused), or else the time integral
-/// and the operator of the cell.
-template <typename KernelT>
-void bindVolumeOperands(KernelT& krnl, real* timeIntegratedDoFs, LTS::Ref& data, LocalTmp& tmp) {
-  if constexpr (has_volumeFused<KernelT>::value) {
-    krnl.volumeFused = tmp.volumeFused;
-  } else {
-    krnl.I = timeIntegratedDoFs;
-    kernels::bindStarOperands(krnl, data.get<LTS::LocalIntegration>());
-
-    // Optional source term
-    set_ET(krnl, get_ptr_sourceMatrix(data.get<LTS::LocalIntegration>().specific));
-    kernels::bindSourceOperands(krnl, data.get<LTS::LocalIntegration>());
-  }
-}
-} // namespace
-
-void Local::setGlobalData(const CompoundGlobalData& global) {
+template <typename Cfg>
+void Local<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   volumeKernelPrototype_.bindGlobals(*global.onHost);
-  faceTraceKernelPrototype_.bindGlobals(*global.onHost);
-  nodalLfKrnlPrototype_.bindGlobals(*global.onHost);
-  fsgFlux_.bindGlobals(*global.onHost);
-  dirichletFlux_.bindGlobals(*global.onHost);
-  foldedBoundaryFlux_.bindGlobals(*global.onHost);
-  curvedSplit_.setGlobalData(global);
+  localFluxKernelPrototype_.bindGlobals(*global.onHost);
+  boundary_.setGlobalData(global);
 
 #ifdef ACL_DEVICE
-  deviceFaceTracesKernelPrototype_.bindGlobals(*global.onDevice);
-  deviceNodalLfKrnlPrototype_.bindGlobals(*global.onDevice);
-  deviceFsgFlux_.bindGlobals(*global.onDevice);
-  deviceDirichletFlux_.bindGlobals(*global.onDevice);
-  deviceFoldedBoundaryFlux_.bindGlobals(*global.onDevice);
+  deviceVolumeKernelPrototype_.bindGlobals(*global.onDevice);
+  deviceLocalFluxKernelPrototype_.bindGlobals(*global.onDevice);
+  deviceLocalFluxAllKernelPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
 
-void Local::computeIntegral(
-    real* timeIntegratedDoFs, LTS::Ref& data, LocalTmp& tmp, double time, double timeStepWidth) {
+template <typename Cfg>
+void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
+                                 LTS::Ref<Cfg>& data,
+                                 LocalTmp<Cfg>& tmp,
+                                 double time,
+                                 double timeStepWidth) {
   assert(reinterpret_cast<uintptr_t>(timeIntegratedDoFs) % Vectorsize == 0);
-  assert(reinterpret_cast<uintptr_t>(data.get<LTS::Dofs>()) % Vectorsize == 0);
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
 
-  const auto& materialData = data.get<LTS::Material>();
-  const auto& cellBoundaryMapping = data.get<LTS::BoundaryMapping>();
+  // the kernels add their products into Q term by term; into the DOFs, every one of these
+  // additions would round at the size of the DOFs rather than of the update, so that the rounding
+  // error of a step grows with the number of terms. So they go into a buffer, which is added once.
+  alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
 
-  // A weight-adjusted cell lifts its face terms without material into its flux buffer, which
-  // starts empty here and which the neighbour integral finishes (WeightAdjustable); the volume
-  // term goes to the field, except for a curved cell, which forms its own through its weight
-  // (CurvedSplit).
-  real* fluxTarget = data.get<LTS::Dofs>();
-  if (WeightAdjustable && data.get<LTS::CellInformation>().weightAdjusted) {
-    fluxTarget = data.get<LTS::FluxBuffer>();
-    std::fill_n(fluxTarget, kernels::size<tensor::fluxBuffer>(), static_cast<real>(0));
-  }
-  const bool curved = Curvilinear && data.get<LTS::CellInformation>().curved;
-  assert(!curved || data.get<LTS::CellInformation>().weightAdjusted);
-
-  if (!curved) {
-    kernel::volume volKrnl = volumeKernelPrototype_;
-    volKrnl.Q = data.get<LTS::Dofs>();
-    bindVolumeOperands(volKrnl, timeIntegratedDoFs, data, tmp);
-
-    volKrnl.execute();
+  kernel::volume<Cfg> volKrnl = volumeKernelPrototype_;
+  volKrnl.Q = update;
+  volKrnl.I = timeIntegratedDoFs;
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+    volKrnl.star(i) = data.template get<LTS::LocalIntegration>().starMatrices[i];
   }
 
-  // the trace of the time integral on every face, which the corrector of the cell reads together
-  // with the one its neighbor writes there
-  kernels::writeFaceTraces(faceTraceKernelPrototype_, timeIntegratedDoFs, data);
+  // Optional source term
+  set_ET(volKrnl, get_ptr_sourceMatrix(data.template get<LTS::LocalIntegration>().specific));
 
-  if (curved) {
-    curvedSplit_.apply(timeIntegratedDoFs, data);
-  }
+  kernel::localFlux<Cfg> lfKrnl = localFluxKernelPrototype_;
+  lfKrnl.Q = update;
+  lfKrnl.I = timeIntegratedDoFs;
+  lfKrnl._prefetch.I = timeIntegratedDoFs + tensor::I<Cfg>::size();
+  lfKrnl._prefetch.Q = data.template get<LTS::Dofs>() + tensor::Q<Cfg>::size();
+
+  volKrnl.execute();
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    alignas(Alignment) real dofsFaceBoundaryNodal[tensor::INodal::size()];
-    auto nodalLfKrnl = nodalLfKrnlPrototype_;
-    nodalLfKrnl.Q = fluxTarget;
-    nodalLfKrnl.INodal = dofsFaceBoundaryNodal;
-    nodalLfKrnl._prefetch.I = timeIntegratedDoFs + tensor::I::size();
-    nodalLfKrnl._prefetch.Q = data.get<LTS::Dofs>() + tensor::Q::size();
-    nodalLfKrnl.AminusT = data.get<LTS::NeighboringIntegration>().nAmNm1[face];
-
-    // what the condition of the face folds into the local flux solver, where the corrector does
-    // not apply it
-    if (appliesFoldApart(data.get<LTS::CellInformation>().faceTypes[face])) {
-      auto kernel = foldedBoundaryFlux_;
-      kernel.Q = fluxTarget;
-      kernel.I = timeIntegratedDoFs;
-      kernel.AplusT = data.get<LTS::LocalIntegration>().nApNm1[face];
-      kernel.execute(face);
+    // no element local contribution in the case of dynamic rupture boundary conditions
+    if (data.template get<LTS::CellInformation>().faceTypes[face] != FaceType::DynamicRupture) {
+      lfKrnl.AplusT = data.template get<LTS::LocalIntegration>().nApNm1[face];
+      lfKrnl.execute(face);
     }
 
-    // Include some boundary conditions here.
-    switch (data.get<LTS::CellInformation>().faceTypes[face]) {
-    case FaceType::FreeSurfaceGravity: {
-      auto kernel = fsgFlux_;
-      kernel.g2m = -2 * this->gravitationalAcceleration_;
+    // the boundary condition of the face, if the local integral computes it
+    boundary_.apply(face,
+                    update,
+                    timeIntegratedDoFs,
+                    data,
+                    tmp,
+                    time,
+                    timeStepWidth,
+                    this->gravitationalAcceleration_,
+                    this->initConds_);
+  }
 
-      const real localRho = materialData.local->getDensity();
-      kernel.rho = &localRho;
-      kernel.averageNormalDisplacement = tmp.nodalAvgDisplacements[face].data();
-
-      kernel.Q = fluxTarget;
-      kernel.AminusT = data.get<LTS::NeighboringIntegration>().nAmNm1[face];
-
-      kernel.execute(face);
-      break;
-    }
-    case FaceType::Dirichlet: {
-      auto* dirichletOffset = cellBoundaryMapping[face].dirichletOffset;
-      assert(dirichletOffset != nullptr);
-
-      auto kernel = dirichletFlux_;
-      kernel.dirichletOffset = dirichletOffset;
-      kernel.dt = timeStepWidth;
-
-      kernel.Q = fluxTarget;
-      kernel.AminusT = data.get<LTS::NeighboringIntegration>().nAmNm1[face];
-
-      kernel.execute(face);
-      break;
-    }
-    case FaceType::Analytical: {
-      assert(initConds_ != nullptr);
-      const auto applyAnalyticalSolution = ApplyAnalyticalSolution(initConds_, data);
-
-      analyticalBoundary_.evaluate(cellBoundaryMapping[face],
-                                   applyAnalyticalSolution,
-                                   dofsFaceBoundaryNodal,
-                                   time,
-                                   timeStepWidth);
-      nodalLfKrnl.execute(face);
-      break;
-    }
-    default:
-      // No boundary condition.
-      break;
-    }
+  real* dofs = data.template get<LTS::Dofs>();
+#pragma omp simd
+  for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
+    dofs[i] += update[i];
   }
 }
 
-void Local::computeBatchedIntegral(
-    SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& dataTable,
-    SEISSOL_GPU_PARAM recording::ConditionalIndicesTable& /*indicesTable*/,
+template <typename Cfg>
+void Local<Cfg>::computeBatchedIntegral(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
     SEISSOL_GPU_PARAM double timeStepWidth,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
 
   using namespace seissol::recording;
-  // The predictor has added the volume term to the field already (Spacetime::computeBatchedAder).
+  // Volume integral
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
+  kernel::gpu_volume<Cfg> volKrnl = deviceVolumeKernelPrototype_;
 
   // the boundary kernels below run on the same temporary memory
   const auto maxTmpMem =
-      yateto::getMaxTmpMemRequired(deviceFsgFlux_, deviceDirichletFlux_, deviceFoldedBoundaryFlux_);
+      std::max(yateto::getMaxTmpMemRequired(volKrnl, deviceLocalFluxKernelPrototype_),
+               boundary_.batchedTmpMemRequired());
 
-  // the batch of the predictor has every cell, so at least as many as any batch of faces
-  const auto maxNumElements = dataTable.find(key) != dataTable.end()
-                                  ? (dataTable[key].get(inner_keys::Wp::Id::Dofs))->getSize()
-                                  : 0;
+  // volume kernel always contains more elements than any local one
+  const auto maxNumElements =
+      dataTable.contains(key) ? dataTable[key].get<real*>(inner_keys::Wp::Id::Dofs)->getSize() : 0;
   auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * maxNumElements) / sizeof(real));
+  if (dataTable.contains(key)) {
+    auto& entry = dataTable[key];
 
-  // a weight-adjusted cell lifts its face terms into its flux buffer, which starts empty here and
-  // which the neighbour integral finishes (WeightAdjustable); the flux kernels below write where
-  // the batch says the faces of a cell lift into (inner_keys::Wp::Id::FluxTarget)
-  WeightAdjustmentT::clearBatched(dataTable, runtime);
+    volKrnl.numElements = maxNumElements;
 
-  // the trace of the time integral on every face, which the corrector of the cell reads together
-  // with the one its neighbor writes there
-  kernels::writeFaceTracesBatched(deviceFaceTracesKernelPrototype_, dataTable, runtime);
+    volKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
+    volKrnl.I =
+        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
 
-  // what the condition of the faces of a batch folds into the local flux solver, where the
-  // corrector does not apply it (appliesFoldApart)
-  const auto applyFoldApart = [&](auto& entry, std::size_t face) {
-    auto foldKernel = deviceFoldedBoundaryFlux_;
-    foldKernel.numElements = entry.get(inner_keys::Wp::Id::Dofs)->getSize();
-    foldKernel.Q = entry.get(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-    foldKernel.I =
-        const_cast<const real**>(entry.get(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
-    foldKernel.AplusT = const_cast<const real**>(
-        entry.get(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    foldKernel.extraOffset_AplusT = SEISSOL_ARRAY_OFFSET(LocalIntegrationData, nApNm1, face);
-    foldKernel.linearAllocator.initialize(tmpMem.get());
-    foldKernel.streamPtr = runtime.stream();
-    foldKernel.execute(face);
-  };
+    const auto** localIntegrationPtrs = const_cast<const real**>(
+        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
 
+    SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
+    for (size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+      volKrnl.star(i) = localIntegrationPtrs;
+      volKrnl.extraOffset_star(i) =
+          SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+    }
+
+    constexpr auto SourceMatrixOffset =
+        offsetof(LocalIntegrationData<Cfg>, specific) +
+        get_offset_sourceMatrix<decltype(LocalIntegrationData<Cfg>::specific)>();
+    static_assert(SourceMatrixOffset % sizeof(real) == 0,
+                  "SourceMatrixOffset is not dividable by the real size.");
+
+    set_ET(volKrnl, localIntegrationPtrs);
+    set_extraOffset_ET(volKrnl, SourceMatrixOffset / sizeof(real));
+
+    volKrnl.linearAllocator.initialize(tmpMem.get());
+    volKrnl.streamPtr = runtime.stream();
+    volKrnl.execute();
+
+#ifdef SEISSOL_DEVICE_COMBINE_LOCAL_FLUX
+    kernel::gpu_localFluxAll<Cfg> localFluxKrnl = deviceLocalFluxAllKernelPrototype_;
+    localFluxKrnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+    localFluxKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
+    localFluxKrnl.I =
+        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
+
+    SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, nApNm1);
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      localFluxKrnl.AplusTAll(face) = const_cast<const real**>(
+          entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
+      localFluxKrnl.extraOffset_AplusTAll(face) =
+          SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, nApNm1, face);
+    }
+    localFluxKrnl.linearAllocator.initialize(tmpMem.get());
+    localFluxKrnl.streamPtr = runtime.stream();
+    localFluxKrnl.execute();
+#endif
+  }
+
+  // Local Flux Integral
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    ConditionalKey fsgKey(
-        *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, face);
-    if (dataTable.find(fsgKey) != dataTable.end()) {
-      auto** nodalAvgDisplacements =
-          dataTable[fsgKey].get(inner_keys::Wp::Id::NodalAvgDisplacements)->getDeviceDataPtr();
-      auto** rhos = dataTable[fsgKey].get(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
+    // deprecated code; kept for comparison reasons
+#ifndef SEISSOL_DEVICE_COMBINE_LOCAL_FLUX
+    const auto key = ConditionalKey(*KernelNames::LocalFlux, !FaceKinds::DynamicRupture, face);
 
-      auto bcKernel = deviceFsgFlux_;
-      bcKernel.g2m = -2 * gravitationalAcceleration_;
-      bcKernel.rho = const_cast<const real**>(rhos);
-      bcKernel.extraOffset_rho = 2;
-      bcKernel.averageNormalDisplacement = const_cast<const real**>(nodalAvgDisplacements);
-      bcKernel.Q = (dataTable[fsgKey].get(inner_keys::Wp::Id::FluxTarget))->getDeviceDataPtr();
-      bcKernel.AminusT = const_cast<const real**>(
-          dataTable[fsgKey].get(inner_keys::Wp::Id::NeighborIntegrationData)->getDeviceDataPtr());
-      bcKernel.extraOffset_AminusT = SEISSOL_ARRAY_OFFSET(NeighboringIntegrationData, nAmNm1, face);
+    if (dataTable.find(key) != dataTable.end()) {
+      auto& entry = dataTable[key];
+      kernel::gpu_localFlux<Cfg> localFluxKrnl = deviceLocalFluxKernelPrototype_;
+      localFluxKrnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+      localFluxKrnl.Q = (entry.get<real*>(inner_keys::Wp::Id::Dofs))->getDeviceDataPtr();
+      localFluxKrnl.I = const_cast<const real**>(
+          (entry.get<real*>(inner_keys::Wp::Id::Idofs))->getDeviceDataPtr());
+      localFluxKrnl.AplusT = const_cast<const real**>(
+          entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
 
-      bcKernel.numElements = dataTable[fsgKey].get(inner_keys::Wp::Id::Dofs)->getSize();
-
-      bcKernel.linearAllocator.initialize(tmpMem.get());
-      bcKernel.streamPtr = runtime.stream();
-
-      bcKernel.execute(face);
-
-      if constexpr (appliesFoldApart(FaceType::FreeSurfaceGravity)) {
-        applyFoldApart(dataTable[fsgKey], face);
-      }
+      SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, nApNm1);
+      localFluxKrnl.extraOffset_AplusT =
+          SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, nApNm1, face);
+      localFluxKrnl.linearAllocator.initialize(tmpMem.get());
+      localFluxKrnl.streamPtr = runtime.stream();
+      localFluxKrnl.execute(face);
     }
+#endif
 
-    ConditionalKey dirichletKey(
-        *KernelNames::BoundaryConditions, *ComputationKind::Dirichlet, face);
-    if (dataTable.find(dirichletKey) != dataTable.end()) {
-      auto* dirichletOffsetPtrs =
-          dataTable[dirichletKey].get(inner_keys::Wp::Id::DirichletOffset)->getDeviceDataPtr();
-
-      auto bcKernel = deviceDirichletFlux_;
-      bcKernel.dirichletOffset = const_cast<const real**>(dirichletOffsetPtrs);
-      bcKernel.dt = timeStepWidth;
-      bcKernel.Q =
-          (dataTable[dirichletKey].get(inner_keys::Wp::Id::FluxTarget))->getDeviceDataPtr();
-      bcKernel.AminusT =
-          const_cast<const real**>(dataTable[dirichletKey]
-                                       .get(inner_keys::Wp::Id::NeighborIntegrationData)
-                                       ->getDeviceDataPtr());
-      bcKernel.extraOffset_AminusT = SEISSOL_ARRAY_OFFSET(NeighboringIntegrationData, nAmNm1, face);
-
-      bcKernel.numElements = dataTable[dirichletKey].get(inner_keys::Wp::Id::Dofs)->getSize();
-
-      bcKernel.linearAllocator.initialize(tmpMem.get());
-      bcKernel.streamPtr = runtime.stream();
-
-      bcKernel.execute(face);
-
-      if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
-        applyFoldApart(dataTable[dirichletKey], face);
-      }
-    }
+    // the boundary conditions of the face that the local integral computes
+    boundary_.applyBatched(
+        face, dataTable, timeStepWidth, this->gravitationalAcceleration_, tmpMem.get(), runtime);
   }
 #else
   logError() << "No GPU implementation provided";
 #endif
 }
 
-void Local::evaluateBatchedTimeDependentBc(
-    SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& dataTable,
-    SEISSOL_GPU_PARAM recording::ConditionalIndicesTable& indicesTable,
+template <typename Cfg>
+void Local<Cfg>::evaluateBatchedTimeDependentBc(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
     SEISSOL_GPU_PARAM LTS::Layer& layer,
-    SEISSOL_GPU_PARAM double time,
+    SEISSOL_GPU_PARAM const double* time,
     SEISSOL_GPU_PARAM double timeStepWidth,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 
 #ifdef ACL_DEVICE
-  using namespace seissol::recording;
-
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    const ConditionalKey analyticalKey(
-        *KernelNames::BoundaryConditions, *ComputationKind::Analytical, face);
-    if (indicesTable.find(analyticalKey) != indicesTable.end()) {
-      const auto& cellIds =
-          indicesTable[analyticalKey].get(inner_keys::Indices::Id::Cells)->getHostData();
-      const size_t numElements = cellIds.size();
-      auto* analytical =
-          reinterpret_cast<real(*)[tensor::INodal::size()]>(layer.var<LTS::AnalyticScratch>());
+    recording::BatchTable* entry = LocalBoundary<Cfg>::analyticalEntry(dataTable, face);
+    if (entry != nullptr) {
+      const auto numElements = boundary_.evaluateAnalyticalStates(
+          face, *entry, layer, time, timeStepWidth, this->initConds_, runtime);
 
-      runtime.enqueueLoop(
-          numElements,
-          [this, face, time, timeStepWidth, analytical, &cellIds, &layer](std::size_t index) {
-            auto cellId = cellIds.at(index);
-            auto data = layer.cellRef(cellId);
-
-            alignas(Alignment) real dofsFaceBoundaryNodal[tensor::INodal::size()];
-
-            assert(initConds_ != nullptr);
-            const ApplyAnalyticalSolution applyAnalyticalSolution(initConds_, data);
-
-            analyticalBoundary_.evaluate(data.get<LTS::BoundaryMapping>()[face],
-                                         applyAnalyticalSolution,
-                                         dofsFaceBoundaryNodal,
-                                         time,
-                                         timeStepWidth);
-
-            std::memcpy(analytical[index], dofsFaceBoundaryNodal, sizeof(dofsFaceBoundaryNodal));
-          });
-
-      auto nodalLfKrnl = deviceNodalLfKrnlPrototype_;
-      nodalLfKrnl.INodal = const_cast<const real**>(
-          dataTable[analyticalKey].get(inner_keys::Wp::Id::Analytical)->getDeviceDataPtr());
-      nodalLfKrnl.AminusT =
-          const_cast<const real**>(dataTable[analyticalKey]
-                                       .get(inner_keys::Wp::Id::NeighborIntegrationData)
-                                       ->getDeviceDataPtr());
-      nodalLfKrnl.extraOffset_AminusT =
-          SEISSOL_ARRAY_OFFSET(NeighboringIntegrationData, nAmNm1, face);
-      nodalLfKrnl.Q =
-          dataTable[analyticalKey].get(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-      nodalLfKrnl.streamPtr = runtime.stream();
-      nodalLfKrnl.numElements = numElements;
-      nodalLfKrnl.execute(face);
+      // as for the other device kernels of the local integral
+      auto auxTmpMem = runtime.memoryHandle<real>(
+          (boundary_.analyticalTmpMemRequired() * numElements) / sizeof(real));
+      boundary_.applyAnalyticalFlux(face, *entry, numElements, auxTmpMem.get(), runtime);
     }
   }
 #else
@@ -371,51 +256,55 @@ void Local::evaluateBatchedTimeDependentBc(
 #endif // ACL_DEVICE
 }
 
-PerformanceEstimate Local::metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const {
+template <typename Cfg>
+PerformanceEstimate
+    Local<Cfg>::metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const {
   PerformanceEstimate estimate;
-  estimate += PerformanceEstimate::fromKernel<seissol::kernel::volume>();
+  estimate +=
+      SEISSOL_KERNEL_ESTIMATE(seissol::kernel::volume<Cfg>, seissol::kernel::gpu_volume<Cfg>)();
+
+#if defined(ACL_DEVICE) && defined(SEISSOL_DEVICE_COMBINE_LOCAL_FLUX)
+  constexpr bool CombineLocalFlux = true;
+#else
+  constexpr bool CombineLocalFlux = false;
+#endif
+
+  if constexpr (CombineLocalFlux) {
+    estimate += SEISSOL_KERNEL_ESTIMATE(seissol::kernel::localFluxAll<Cfg>,
+                                        seissol::kernel::gpu_localFluxAll<Cfg>)();
+  }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the trace on every face; both sides of a face cost the same
-    estimate += PerformanceEstimate::fromKernel<seissol::kernel::faceTrace>(face, 0);
-
-    if (appliesFoldApart(faceTypes[face])) {
-      estimate += PerformanceEstimate::fromKernel<seissol::kernel::foldedBoundaryFlux>(face);
+    // Local flux is executed for all faces that are not dynamic rupture.
+    // For those cells, the flux is taken into account during the neighbor kernel.
+    if (faceTypes[face] != FaceType::DynamicRupture && !CombineLocalFlux) {
+      estimate += SEISSOL_KERNEL_ESTIMATE(seissol::kernel::localFlux<Cfg>,
+                                          seissol::kernel::gpu_localFlux<Cfg>)(face);
     }
 
-    // Take boundary condition flops into account.
-    // Note that this only includes the flops of the kernels but not of the
-    // boundary condition implementation.
-    // The (probably incorrect) assumption is that they are negligible.
-    switch (faceTypes[face]) {
-    case FaceType::FreeSurfaceGravity:
-      estimate += PerformanceEstimate::fromKernel<seissol::kernel::fsgFlux>(face);
-      break;
-    case FaceType::Dirichlet:
-      estimate += PerformanceEstimate::fromKernel<seissol::kernel::dirichletFlux>(face);
-      break;
-    case FaceType::Analytical:
-      estimate += PerformanceEstimate::fromKernel<seissol::kernel::localFluxNodal>(face);
-      estimate +=
-          PerformanceEstimate::fromKernel<seissol::kernel::updateINodal>() * ConvergenceOrder;
-      break;
-    default:
-      break;
-    }
+    // the FLOPs of the kernels of the boundary condition of the face
+    estimate += LocalBoundary<Cfg>::estimate(faceTypes[face], face);
   }
 
   // legacy memory estimate
   std::uint64_t reals = 0;
 
   // star matrices load
-  reals += yateto::computeFamilySize<tensor::star>();
+  reals += yateto::computeFamilySize<tensor::star<Cfg>>();
+  // flux solvers
+  reals += static_cast<std::uint64_t>(4 * tensor::AplusT<Cfg>::size());
 
-  // DOFs write, traces write
-  reals += tensor::Q::size() + Cell::NumFaces * tensor::faceTrace::size();
+  // DOFs write
+  reals += tensor::Q<Cfg>::size();
 
   estimate.bytes = reals * sizeof(real);
 
   return estimate;
 }
+
+#define SEISSOL_INSTANTIATE(Cfg) template class Local<Cfg>;
+SEISSOL_FOR_EACH_CONFIG_LINEARCK(SEISSOL_INSTANTIATE)
+SEISSOL_FOR_EACH_CONFIG_STP(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
 
 } // namespace seissol::kernels::solver::linearck

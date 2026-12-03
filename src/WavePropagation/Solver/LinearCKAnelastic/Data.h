@@ -7,34 +7,30 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_DATA_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_DATA_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 
 #include <cstddef>
 #include <yateto/InitTools.h>
-
-namespace seissol::tensor {
-struct ET;
-struct E;
-struct w;
-struct W;
-} // namespace seissol::tensor
 
 namespace seissol::kernels::solver::linearckanelastic {
 
 // TODO: maybe at some point remove the zeroGuards
 
+template <typename Cfg>
 struct AnelasticLocalData {
-  // NOLINTNEXTLINE
-  real E[zeroGuard(kernels::size<tensor::E>())]{};
-  real w[zeroGuard(kernels::size<tensor::w>())]{};
-  // NOLINTNEXTLINE
-  real W[zeroGuard(kernels::size<tensor::W>())]{};
+  // named like the tensors they hold, among which W and w are two
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  Real<Cfg> E[zeroGuard(kernels::size<tensor::E<Cfg>>())]{};
+  Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  Real<Cfg> W[zeroGuard(kernels::size<tensor::W<Cfg>>())]{};
 };
 
+template <typename Cfg>
 struct AnelasticNeighborData {
-  real w[zeroGuard(kernels::size<tensor::w>())]{};
+  Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
 };
 
 } // namespace seissol::kernels::solver::linearckanelastic

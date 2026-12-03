@@ -8,19 +8,22 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_OUTPUTAUX_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_OUTPUTAUX_H_
 
+#include "Config.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
+#include "GeneratedCode/tensor.h"
 
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace seissol {
 template <int N, typename T>
-auto unsafe_reshape(T* ptr) -> T (*)[N] {
+auto unsafeReshape(T* ptr) -> T (*)[N] {
   return reinterpret_cast<T(*)[N]>(ptr);
 }
 } // namespace seissol
@@ -41,15 +44,21 @@ CoordinateT getTrianglePointByCoords(const ExtTriangle& triangle,
 
 CoordinateT getMidPoint(const CoordinateT& p1, const CoordinateT& p2);
 
+/// The quadrature of a fault face of the configuration `Cfg`.
+template <typename Cfg>
 struct TriangleQuadratureData {
-  static constexpr size_t Size{tensor::quadweights::Shape[0]};
+  static constexpr size_t Size{tensor::quadweights<Cfg>::Shape[0]};
   std::array<double, 2 * Size> points{};
   std::array<double, Size> weights{};
 };
 
-TriangleQuadratureData generateTriangleQuadrature();
+template <typename Cfg>
+TriangleQuadratureData<Cfg> generateTriangleQuadrature();
 
-void assignNearestGaussianPoints(Receivers& geoPoints);
+/// Assigns to the receiver the quadrature point of its face, of the configuration `Cfg`, that is
+/// nearest to it in space, where `transform` maps the reference cell of the receiver to its cell.
+template <typename Cfg>
+void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransform& transform);
 
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly);
 
@@ -57,6 +66,20 @@ std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
                                            const double (*facePoints)[2],
                                            std::size_t numFacePoints);
 
+/**
+ * @brief The points of the on-fault receiver file @p fileName : the three coordinates on each line
+ * that is not empty.
+ */
+std::vector<CoordinateT> readPickpoints(const std::string& fileName);
+
+/**
+ * @brief Whether the projection of @p point along @p faceNormal onto the plane of @p face lies in
+ * the face: positive inside, negative outside.
+ *
+ * The value is the smallest one over the sides of the face; it scales with the length of the side
+ * and of the normal, so that only its sign tells much. It does not depend on the orientation of the
+ * points of the face, as long as the normal is the one they give, (p1 - p0) x (p2 - p0) scaled.
+ */
 double
     isInsideFace(const CoordinateT& point, const ExtTriangle& face, const CoordinateT& faceNormal);
 
@@ -66,33 +89,16 @@ double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal);
 
-PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                                                   const geometry::CellTransform& plusTransform,
-                                                   const geometry::CellTransform& minusTransform);
+template <typename Cfg>
+PlusMinusBasisFunctions<Cfg>
+    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                               const geometry::CellTransform& plusTransform,
+                               const geometry::CellTransform& minusTransform);
 
-/// the basis functions of the two sides at a point, given in the reference cell of either side
-PlusMinusBasisFunctions
-    getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
-                               const geometry::CellTransform::VectorEigenT& minusReference);
-
-/// the face basis functions at a point of a fault face, given in the reference face of the plus
-/// side: what reads the traces both sides write on the face there (LTS::FaceBuffers)
-std::vector<real> getFaceBasisFunctions(const geometry::ReferenceFaceMap::FaceVectorT& onFace);
+double computeTriangleArea(ExtTriangle& triangle);
 
 /**
- * The point of a face closest to a point in space, as a face coordinate: Gauss-Newton on the
- * distance between the two, from the face coordinate `start`. On a plane face it is the orthogonal
- * projection; on a curved face it is the foot of the perpendicular nearest to `start`.
- */
-geometry::FaceTransform::FaceVectorT
-    closestPointOnFace(const geometry::FaceTransform& face,
-                       const geometry::FaceTransform::VectorT& point,
-                       const geometry::FaceTransform::FaceVectorT& start);
-
-real computeTriangleArea(ExtTriangle& triangle);
-
-/**
- * @brief The index of the first receiver an output cell owns.
+ * @brief The index of the first receiver an output cell owns, in the order of the output.
  *
  * The refiner emits the receivers of a cell point-major and simulation-minor, so a cell owns
  * @p pointsPerCell * @p simulationCount consecutive entries. Properties that every receiver of
@@ -105,9 +111,11 @@ std::size_t
  * @brief The fault tag of an output cell, as the mesh assigned it to the face.
  *
  * This is the group the face was tagged with in the mesh file, not an identifier: several faces
- * carry the same tag, and a mesh that tags nothing leaves it at its default.
+ * carry the same tag, and a mesh that tags nothing leaves it at its default. The receivers are
+ * found through @p order, which gives them in the order of the output.
  */
 int faultTagOfCell(const Receivers& receivers,
+                   const std::vector<std::size_t>& order,
                    std::size_t cell,
                    std::size_t pointsPerCell,
                    std::size_t simulationCount);
@@ -115,9 +123,11 @@ int faultTagOfCell(const Receivers& receivers,
 /**
  * @brief The global identifier of the face an output cell sits on.
  *
- * Unique across the mesh, since it is built from the global element index and the side.
+ * Unique across the mesh, since it is built from the global element index and the side. The
+ * receivers are found through @p order, which gives them in the order of the output.
  */
 std::size_t globalFaceIdOfCell(const Receivers& receivers,
+                               const std::vector<std::size_t>& order,
                                std::size_t cell,
                                std::size_t pointsPerCell,
                                std::size_t simulationCount);

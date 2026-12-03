@@ -7,17 +7,17 @@
 
 #include "Projection.h"
 
-#include "Config.h"
-#include "Core/Common/Typedefs.h"
 #include "Core/Numerical/Functions.h"
 #include "Core/Numerical/Quadrature.h"
-#include "Kernels/Precision.h"
+#include "Core/Numerical/SymmetricTetrahedronRule.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
+#include <optional>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -27,24 +27,7 @@ namespace {
 using namespace seissol;
 using namespace seissol::numerical;
 
-constexpr double Pi = 3.14159265358979323846;
-
-//! The function with multi-index @p index of the basis of the build, of convergence order @p order
-//! .
-template <std::size_t Dim>
-double basisValue(std::size_t order,
-                  const std::array<unsigned, Dim>& index,
-                  const std::array<double, Dim>& point) {
-  return functions::BasisP<Config::Basis, Dim>(static_cast<unsigned>(order - 1), index, point);
-}
-
-//! Its gradient.
-template <std::size_t Dim>
-std::array<double, Dim> basisGradient(std::size_t order,
-                                      const std::array<unsigned, Dim>& index,
-                                      const std::array<double, Dim>& point) {
-  return functions::gradBasisP<Config::Basis, Dim>(static_cast<unsigned>(order - 1), index, point);
-}
+constexpr double Pi = std::numbers::pi;
 
 // Hesthaven/Warburton warp&blend blending parameters, indexed by polynomial degree - 1.
 constexpr std::array<double, 15> WarpBlendAlpha2D = {0.0000,
@@ -88,8 +71,8 @@ std::vector<double> gaussLobatto(std::size_t degree) {
   if (degree >= 2) {
     std::vector<double> inner(degree - 1);
     std::vector<double> innerWeights(degree - 1);
-    quadrature::GaussJacobi(inner.data(), innerWeights.data(), degree - 1, 1, 1);
-    std::sort(inner.begin(), inner.end());
+    quadrature::gaussJacobi(inner.data(), innerWeights.data(), degree - 1, 1, 1);
+    std::ranges::sort(inner);
     points.insert(points.end(), inner.begin(), inner.end());
   }
   points.push_back(1.0);
@@ -279,7 +262,7 @@ std::vector<std::array<double, 2>> nodalPoints2D(std::size_t order) {
   std::vector<double> y(count);
   for (std::size_t p = 0; p < count; ++p) {
     x[p] = lambda3[p] - lambda2[p];
-    y[p] = (2.0 * lambda1[p] - lambda2[p] - lambda3[p]) / std::sqrt(3.0);
+    y[p] = (2.0 * lambda1[p] - lambda2[p] - lambda3[p]) / std::numbers::sqrt3;
   }
 
   const auto difference = [&](const std::vector<double>& a, const std::vector<double>& b) {
@@ -311,8 +294,8 @@ std::vector<std::array<double, 2>> nodalPoints2D(std::size_t order) {
 
   std::vector<std::array<double, 2>> points(count);
   for (std::size_t p = 0; p < count; ++p) {
-    points[p][0] = (std::sqrt(3.0) * y[p] + 1.0) / 3.0;
-    points[p][1] = (2.0 - 3.0 * x[p] - std::sqrt(3.0) * y[p]) / 6.0;
+    points[p][0] = (std::numbers::sqrt3 * y[p] + 1.0) / 3.0;
+    points[p][1] = (2.0 - 3.0 * x[p] - std::numbers::sqrt3 * y[p]) / 6.0;
   }
   return points;
 }
@@ -320,6 +303,12 @@ std::vector<std::array<double, 2>> nodalPoints2D(std::size_t order) {
 std::vector<std::array<double, 3>> nodalPoints3D(std::size_t order, NodalSet set) {
   if (set == NodalSet::Stroud) {
     auto quadrature = seissol::quadrature::simplexRule<3>(order + 1);
+    assert(quadrature.first.size() == nodalSize(3, order, set));
+    return std::move(quadrature.first);
+  }
+  if (set == NodalSet::Symmetric) {
+    assert(order >= 1);
+    auto quadrature = seissol::quadrature::symmetricTetrahedronRule(2 * (order - 1));
     assert(quadrature.first.size() == nodalSize(3, order, set));
     return std::move(quadrature.first);
   }
@@ -352,10 +341,10 @@ std::vector<std::array<double, 3>> nodalPoints3D(std::size_t order, NodalSet set
 
   // the equilateral reference tetrahedron the warp is applied in; vertex v[i] carries lambda[i]
   const std::array<std::array<double, 3>, 4> vertices = {
-      std::array<double, 3>{1.0, -1.0 / std::sqrt(3.0), -1.0 / std::sqrt(6.0)},
-      std::array<double, 3>{0.0, 2.0 / std::sqrt(3.0), -1.0 / std::sqrt(6.0)},
+      std::array<double, 3>{1.0, -1.0 / std::numbers::sqrt3, -1.0 / std::sqrt(6.0)},
+      std::array<double, 3>{0.0, 2.0 / std::numbers::sqrt3, -1.0 / std::sqrt(6.0)},
       std::array<double, 3>{0.0, 0.0, 3.0 / std::sqrt(6.0)},
-      std::array<double, 3>{-1.0, -1.0 / std::sqrt(3.0), -1.0 / std::sqrt(6.0)}};
+      std::array<double, 3>{-1.0, -1.0 / std::numbers::sqrt3, -1.0 / std::sqrt(6.0)}};
 
   // the two orthogonal in-plane directions of each face, indexed as the faces below
   const auto subtract = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
@@ -491,56 +480,64 @@ std::vector<std::array<double, 3>> nodalPoints3D(std::size_t order, NodalSet set
   return points;
 }
 
-std::vector<double> stroudWeights3D(std::size_t order) {
+std::vector<double> nodalWeights3D(std::size_t order, NodalSet set) {
+  if (set == NodalSet::Symmetric) {
+    assert(order >= 1);
+    return std::move(seissol::quadrature::symmetricTetrahedronRule(2 * (order - 1)).second);
+  }
+  assert(set == NodalSet::Stroud);
   return std::move(seissol::quadrature::simplexRule<3>(order + 1).second);
+}
+
+std::optional<NodalSet> identifyNodalSet3D(std::size_t order,
+                                           const std::vector<std::array<double, 3>>& points,
+                                           double tolerance) {
+  for (const auto set : {NodalSet::WarpBlend, NodalSet::Stroud, NodalSet::Symmetric}) {
+    if (nodalSize(3, order, set) != points.size()) {
+      continue;
+    }
+    const auto candidate = nodalPoints3D(order, set);
+    bool agrees = true;
+    for (std::size_t p = 0; p < points.size() && agrees; ++p) {
+      for (std::size_t d = 0; d < 3; ++d) {
+        agrees = agrees && std::abs(candidate[p][d] - points[p][d]) <= tolerance;
+      }
+    }
+    if (agrees) {
+      return set;
+    }
+  }
+  return {};
 }
 
 template <std::size_t Dim>
 DenseMatrix nodalToModal(std::size_t order, NodalSet set) {
   const auto indices = modalIndices<Dim>(order);
   if constexpr (Dim == 3) {
-    if (set == NodalSet::Stroud) {
-      // over-determined nodal set: the transform is the (exact) L2 projection using the
-      // conical-product quadrature the nodes stem from
+    if (set == NodalSet::Stroud || set == NodalSet::Symmetric) {
+      // quadrature points: the transform is the (exact) L2 projection using the quadrature the
+      // nodes stem from
       const auto points = nodalPoints3D(order, set);
-      const auto weights = stroudWeights3D(order);
+      const auto weights = nodalWeights3D(order, set);
       DenseMatrix vandermonde(points.size(), indices.size());
       for (std::size_t n = 0; n < points.size(); ++n) {
         for (std::size_t b = 0; b < indices.size(); ++b) {
-          vandermonde(n, b) = basisValue<3>(order, indices[b], points[n]);
+          vandermonde(n, b) = functions::dubinerP<3>(indices[b], points[n]);
         }
       }
-      if constexpr (Config::Basis == BasisType::Bernstein) {
-        // the mass matrix of a basis that is not orthogonal is not diagonal: the projection is
-        // its inverse times the integrals against the basis
-        DenseMatrix mass(indices.size(), indices.size());
-        DenseMatrix integrals(indices.size(), points.size());
-        for (std::size_t b = 0; b < indices.size(); ++b) {
-          for (std::size_t n = 0; n < points.size(); ++n) {
-            integrals(b, n) = weights[n] * vandermonde(n, b);
-          }
-          for (std::size_t c = 0; c < indices.size(); ++c) {
-            for (std::size_t n = 0; n < points.size(); ++n) {
-              mass(b, c) += integrals(b, n) * vandermonde(n, c);
-            }
-          }
+      std::vector<double> mass(indices.size(), 0.0);
+      for (std::size_t b = 0; b < indices.size(); ++b) {
+        for (std::size_t n = 0; n < points.size(); ++n) {
+          mass[b] += weights[n] * vandermonde(n, b) * vandermonde(n, b);
         }
-        return mass.inverse().multiply(integrals);
-      } else {
-        std::vector<double> mass(indices.size(), 0.0);
-        for (std::size_t b = 0; b < indices.size(); ++b) {
-          for (std::size_t n = 0; n < points.size(); ++n) {
-            mass[b] += weights[n] * vandermonde(n, b) * vandermonde(n, b);
-          }
-        }
-        DenseMatrix result(indices.size(), points.size());
-        for (std::size_t b = 0; b < indices.size(); ++b) {
-          for (std::size_t n = 0; n < points.size(); ++n) {
-            result(b, n) = weights[n] * vandermonde(n, b) / mass[b];
-          }
-        }
-        return result;
       }
+      DenseMatrix result(indices.size(), points.size());
+      for (std::size_t b = 0; b < indices.size(); ++b) {
+        for (std::size_t n = 0; n < points.size(); ++n) {
+          result(b, n) = weights[n] * vandermonde(n, b) / mass[b];
+        }
+      }
+      return result;
     }
   } else {
     static_assert(Dim == 2, "Only 2D and 3D nodal bases are supported.");
@@ -548,7 +545,7 @@ DenseMatrix nodalToModal(std::size_t order, NodalSet set) {
   }
 
   // unisolvent nodal set: the transform is the inverse Vandermonde matrix
-  const auto points = [&]() {
+  const auto points = [&] {
     if constexpr (Dim == 3) {
       return nodalPoints3D(order, set);
     } else {
@@ -559,7 +556,7 @@ DenseMatrix nodalToModal(std::size_t order, NodalSet set) {
   DenseMatrix vandermonde(points.size(), indices.size());
   for (std::size_t n = 0; n < points.size(); ++n) {
     for (std::size_t b = 0; b < indices.size(); ++b) {
-      vandermonde(n, b) = basisValue<Dim>(order, indices[b], points[n]);
+      vandermonde(n, b) = functions::dubinerP<Dim>(indices[b], points[n]);
     }
   }
   return vandermonde.inverse();
@@ -580,9 +577,9 @@ DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPo
   const auto evaluate = [&](const std::array<double, To>& position, std::size_t basis) {
     if (spec.derivative.has_value()) {
       assert(spec.derivative.value() < To);
-      return basisGradient<To>(spec.order, sourceIndices[basis], position)[spec.derivative.value()];
+      return functions::gradDubinerP<To>(sourceIndices[basis], position)[spec.derivative.value()];
     }
-    return basisValue<To>(spec.order, sourceIndices[basis], position);
+    return functions::dubinerP<To>(sourceIndices[basis], position);
   };
 
   DenseMatrix matrix(pointCount, sourceCount);
@@ -596,8 +593,7 @@ DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPo
     }
   } else {
     // L2 projection onto the Lagrange space of the target points. With psi_i the modal basis of
-    // the target space -- the Dubiner basis, whichever basis the source is in, since it is
-    // orthogonal -- and V(p,i) = psi_i(x_p), the Lagrange mass matrix is
+    // the target space and V(p,i) = psi_i(x_p), the Lagrange mass matrix is
     //   M = |det A| V^-T diag(m_i) V^-1  ,  m_i = int psi_i^2 ,
     // and the right hand side is |det A| V^-T C with C(i,b) = int psi_i * phi_b(A .) ; hence
     //   P = M^-1 B = V diag(1/m_i) C ,
@@ -623,7 +619,7 @@ DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPo
     for (std::size_t q = 0; q < quadraturePoints.size(); ++q) {
       const auto position = map(quadraturePoints[q]);
       for (std::size_t i = 0; i < targetCount; ++i) {
-        targetValues[i] = functions::DubinerP<From>(targetIndices[i], quadraturePoints[q]);
+        targetValues[i] = functions::dubinerP<From>(targetIndices[i], quadraturePoints[q]);
         mass[i] += quadratureWeights[q] * targetValues[i] * targetValues[i];
       }
       for (std::size_t b = 0; b < sourceCount; ++b) {
@@ -642,7 +638,7 @@ DenseMatrix build(const std::vector<std::array<double, From>>& referenceTargetPo
     DenseMatrix vandermonde(pointCount, targetCount);
     for (std::size_t p = 0; p < pointCount; ++p) {
       for (std::size_t i = 0; i < targetCount; ++i) {
-        vandermonde(p, i) = functions::DubinerP<From>(targetIndices[i], referenceTargetPoints[p]);
+        vandermonde(p, i) = functions::dubinerP<From>(targetIndices[i], referenceTargetPoints[p]);
       }
     }
 
@@ -670,14 +666,14 @@ template DenseMatrix build<3, 3>(const std::vector<std::array<double, 3>>&,
                                  const AffineMap<3, 3>&,
                                  const Spec&);
 
-template <std::size_t From, std::size_t To>
-Table<From, To>::Table(const std::vector<AffineMap<From, To>>& subcells,
-                       const std::vector<std::array<double, From>>& referenceTargetPoints,
-                       std::size_t targetDegree,
-                       std::size_t leadingDimension,
-                       const Spec& spec,
-                       std::size_t minOrder,
-                       std::size_t maxOrder)
+template <std::size_t From, std::size_t To, typename RealT>
+Table<From, To, RealT>::Table(const std::vector<AffineMap<From, To>>& subcells,
+                              const std::vector<std::array<double, From>>& referenceTargetPoints,
+                              std::size_t targetDegree,
+                              std::size_t leadingDimension,
+                              const Spec& spec,
+                              std::size_t minOrder,
+                              std::size_t maxOrder)
     : subcellCount_(subcells.size()), minOrder_(minOrder), maxOrder_(maxOrder),
       leadingDimension_(leadingDimension) {
   assert(minOrder >= 1 && minOrder <= maxOrder);
@@ -698,7 +694,7 @@ Table<From, To>::Table(const std::vector<AffineMap<From, To>>& subcells,
   }
 
   storage_.resize(subcellCount_ * subcellStride_);
-  std::fill(storage_.begin(), storage_.end(), static_cast<real>(0));
+  std::fill(storage_.begin(), storage_.end(), static_cast<RealT>(0));
 
   for (std::size_t subcell = 0; subcell < subcellCount_; ++subcell) {
     for (std::size_t order = minOrder; order <= maxOrder; ++order) {
@@ -709,16 +705,19 @@ Table<From, To>::Table(const std::vector<AffineMap<From, To>>& subcells,
       auto* target = storage_.data() + this->offset(subcell, order);
       for (std::size_t p = 0; p < matrix.rows(); ++p) {
         for (std::size_t b = 0; b < matrix.cols(); ++b) {
-          target[p + b * leadingDimension] = static_cast<real>(matrix(p, b));
+          target[p + b * leadingDimension] = static_cast<RealT>(matrix(p, b));
         }
       }
     }
   }
 }
 
-template class Table<2, 2>;
-template class Table<2, 3>;
-template class Table<3, 3>;
+template class Table<2, 2, float>;
+template class Table<2, 3, float>;
+template class Table<3, 3, float>;
+template class Table<2, 2, double>;
+template class Table<2, 3, double>;
+template class Table<3, 3, double>;
 
 } // namespace projection
 

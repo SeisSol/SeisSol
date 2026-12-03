@@ -7,12 +7,14 @@
 
 #include "MiniSeisSolWriter.h"
 
-#include "Core/Common/Filesystem.h"
+#include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/Parallel/SystemInfo.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -28,10 +30,12 @@ std::size_t widest(const std::vector<std::string>& values) {
 } // namespace
 
 void seissol::writer::MiniSeisSolWriter::record(double elapsedTime, double weight) {
-  measurement_ = Measurement{elapsedTime, weight};
+  measurement_ = Measurement{.elapsedTime = elapsedTime, .weight = weight};
 }
 
-void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix) const {
+void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix,
+                                               const std::string& runId,
+                                               const SystemInfo& systemInfo) const {
   if (!measurement_.has_value()) {
     return;
   }
@@ -48,11 +52,11 @@ void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix) 
     }
 
     // the slowest rank first, which is the one a reader of this file is after
-    std::sort(ranks.begin(), ranks.end(), [&elapsedTimeVector](const size_t& i, const size_t& j) {
+    std::ranges::sort(ranks, [&elapsedTimeVector](const size_t& i, const size_t& j) {
       return elapsedTimeVector[i] > elapsedTimeVector[j];
     });
 
-    const auto& hostNames = seissol::Mpi::mpi.getHostNames();
+    const auto& hostNames = systemInfo.getHostNames();
 
     seissol::io::instance::point::Csv table("miniSeissol");
     table.addTextColumn("hostname", widest(hostNames));
@@ -60,17 +64,19 @@ void seissol::writer::MiniSeisSolWriter::write(const std::string& outputPrefix) 
     table.addColumn<int>("localRank");
     table.addColumn<double>("elapsedTime");
     table.addColumn<double>("weight");
+    table.addTextColumn("runId", seissol::RunIdLength);
 
-    for (auto rank : ranks) {
+    for (const auto rank : ranks) {
       table.addText(hostNames[rank]);
       table.addCell<std::size_t>(rank);
       table.addCell<int>(localRanks[rank]);
       table.addCell<double>(elapsedTimeVector[rank]);
       table.addCell<double>(weightVector[rank]);
+      table.addText(runId);
     }
 
-    seissol::filesystem::path path(outputPrefix);
-    path += seissol::filesystem::path("-miniSeissol.csv");
+    std::filesystem::path path(outputPrefix);
+    path += std::filesystem::path("-miniSeissol.csv");
     table.writeFile(path.string());
   }
 }

@@ -7,14 +7,14 @@
 
 #include <doctest.h>
 
-#include "BoxMesh.t.h"
+#include "BoxMesh.t.h" // IWYU pragma: keep
 #include "CellTransform.t.h"
 #include "FaceMap.t.h"
 #include "FaceTransform.t.h"
 #include "GmshNodes.t.h"
-#include "HighOrderPuml.t.h"
+#include "HighOrderPuml.t.h" // IWYU pragma: keep
 #include "MeshReader.t.h"
 #include "PointMapper.t.h"
-#include "PumlBoundary.t.h"
+#include "PumlBoundary.t.h" // IWYU pragma: keep
 #include "Transformations.t.h"
-#include "VertexOrderInvariance.t.h"
+#include "VertexOrderInvariance.t.h" // IWYU pragma: keep

@@ -9,79 +9,131 @@
 
 #include "TimeCommon.h"
 
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <array>
 #include <cassert>
 #include <cstddef>
-#include <stdint.h>
-#include <utils/logger.h>
+#include <cstdint>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #endif
 
+#ifndef ACL_DEVICE
+#include <utils/logger.h>
+#endif
+
 #ifndef NDEBUG
 #include "Alignment.h"
-
-#include <cstdint>
 #endif
 
 namespace seissol::kernels {
-void TimeCommon::computeNeighborTraces(Time& time,
-                                       const LtsSetup& ltsSetup,
-                                       const std::array<FaceType, Cell::NumFaces>& faceTypes,
+template <typename Cfg>
+void TimeCommon<Cfg>::computeIntegrals(Time<Cfg>& time,
+                                       const CellLocalInformation& cellInformation,
+                                       const real* timeCoeffs,
                                        const real* subtimeCoeffs,
-                                       const std::array<real*, Cell::NumFaces>& faceNeighbors,
-                                       const real* zeroTrace,
-                                       const std::array<real*, Cell::NumFaces>& traceBuffers,
-                                       std::array<const real*, Cell::NumFaces>& neighborTraces) {
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (faceTypes[face] != FaceType::Regular) {
-      neighborTraces[face] = zeroTrace;
-    } else if (ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
-      // the neighbor wrote the trace over the time step of the cell
-      neighborTraces[face] = faceNeighbors[face];
-    } else {
-      // the neighbor takes a larger time step (see LtsSetup), and the traces of its time
-      // derivatives are evaluated over the part of it the cell takes
-      assert(!ltsSetup.neighborGTSRelation(face));
-      time.evaluateTrace(subtimeCoeffs, faceNeighbors[face], traceBuffers[face]);
-      neighborTraces[face] = traceBuffers[face];
+                                       const std::array<void*, Cell::NumFaces>& timeDofs,
+                                       const std::array<real*, Cell::NumFaces>& integrationBuffer,
+                                       std::array<real*, Cell::NumFaces>& timeIntegrated) {
+  // call the more general assembly
+  /*
+   * assert valid input.
+   */
+
+#ifndef NDEBUG
+  // alignment of the time derivatives/integrated dofs and the buffer
+  for (std::size_t dofneighbor = 0; dofneighbor < Cell::NumFaces; dofneighbor++) {
+    assert(reinterpret_cast<uintptr_t>(timeDofs[dofneighbor]) % Vectorsize == 0);
+    assert(reinterpret_cast<uintptr_t>(integrationBuffer[dofneighbor]) % Vectorsize == 0);
+  }
+#endif
+
+  /*
+   * set/compute time integrated DOFs.
+   */
+  const auto& ltsSetup = cellInformation.ltsSetup;
+  for (std::size_t dofneighbor = 0; dofneighbor < Cell::NumFaces; ++dofneighbor) {
+    // collect information only in the case that neighboring element contributions are required;
+    // a neighbor of another configuration is integrated by ConfigBoundary
+    if (cellInformation.faceTypes[dofneighbor] == FaceType::Regular &&
+        cellInformation.neighborConfigIds[dofneighbor] == configIdOf<Cfg>()) {
+      // check if the time integration is already done (-> copy pointer)
+      if (ltsSetup.neighborBuffer(dofneighbor) != BufferType::Derivatives) {
+        timeIntegrated[dofneighbor] = static_cast<real*>(timeDofs[dofneighbor]);
+      }
+      // integrate the DOFs in time via the derivatives and set pointer to local buffer
+      else {
+        // select the time coefficients next: dependent on if we have GTS as a neighbor, use GTS
+        // coefficients (timeCoeffs); otherwise use LTS coefficients (subtimeCoeffs) for a large
+        // time cluster neighbor. IMPORTANT: make sure to not land in this code path if the neighbor
+        // time cluster is less than the local time cluster. It shouldn't happen with the current
+        // setup; but just be aware of it when changing things. In that case, enforce the "GTS
+        // relation" instead; then everything will work again.
+
+        const auto* coeffs = ltsSetup.neighborGTSRelation(dofneighbor) ? timeCoeffs : subtimeCoeffs;
+        time.evaluate(coeffs,
+                      static_cast<const real*>(timeDofs[dofneighbor]),
+                      integrationBuffer[dofneighbor]);
+
+        timeIntegrated[dofneighbor] = integrationBuffer[dofneighbor];
+      }
     }
   }
 }
 
-void TimeCommon::computeBatchedNeighborTraces(
-    SEISSOL_GPU_PARAM Time& time,
+template <typename Cfg>
+void TimeCommon<Cfg>::computeBatchedIntegrals(
+    SEISSOL_GPU_PARAM Time<Cfg>& time,
+    SEISSOL_GPU_PARAM const real* timeCoeffs,
     SEISSOL_GPU_PARAM const real* subtimeCoeffs,
-    SEISSOL_GPU_PARAM recording::ConditionalPointersToRealsTable& table,
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  // the neighbors that take a larger time step, over the part of it the cell takes
-  const ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
-  if (table.find(key) != table.end()) {
+  // Compute time integrated dofs using neighbors derivatives using the GTS relation,
+  // i.e. the expansion point is around 'timeStepStart'
+  ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithGtsDerivatives);
+  if (table.contains(key)) {
     auto& entry = table[key];
-    time.evaluateTraceBatched(
-        subtimeCoeffs,
-        const_cast<const real**>((entry.get(inner_keys::Wp::Id::FaceBuffer))->getDeviceDataPtr()),
-        (entry.get(inner_keys::Wp::Id::FaceTraceNeighbor))->getDeviceDataPtr(),
-        (entry.get(inner_keys::Wp::Id::FaceTraceNeighbor))->getSize(),
-        runtime);
+    time.evaluateBatched(timeCoeffs,
+                         const_cast<const real**>(
+                             entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr()),
+                         entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr(),
+                         entry.get<real*>(inner_keys::Wp::Id::Idofs)->getSize(),
+                         runtime);
+  }
+
+  // Compute time integrated dofs using neighbors derivatives using the LTS relation,
+  // i.e. the expansion point is around '0'
+  key = ConditionalKey(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
+  if (table.contains(key)) {
+    auto& entry = table[key];
+    time.evaluateBatched(subtimeCoeffs,
+                         const_cast<const real**>(
+                             entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr()),
+                         entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr(),
+                         entry.get<real*>(inner_keys::Wp::Id::Idofs)->getSize(),
+                         runtime);
   }
 #else
   logError() << "No GPU implementation provided";
 #endif
 }
+
+#define SEISSOL_INSTANTIATE(Cfg) template struct TimeCommon<Cfg>;
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
 
 } // namespace seissol::kernels

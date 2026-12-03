@@ -49,12 +49,14 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   build-dependencies
   build-seissol
   gpus
+  gpu-time-stepping
   build-run
   a-first-example
   build-parameters
   build-archs
   environment-variables
   build-problems
+  miniapp
 
 .. toctree::
   :maxdepth: 2
@@ -124,6 +126,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
 
   computing-time-vs-order-of-accuracy
   performance-measurement
+  strong-scaling
   attenuation
   physical-models
   scaling
@@ -165,6 +168,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Developer Guide
 
   basic-code-structure
-  curvilinear-elements
-  weight-adjusted-cells
-  face-traces
+  architecture
+  extending-seissol
+  verification-suite
+  verification-exact-solutions

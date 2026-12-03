@@ -7,9 +7,8 @@
 
 import numpy as np
 from kernels.aderdg.stp import STP
-from kernels.basis import shared
 from kernels.quantities import FaceRole, QuantityGroup, QuantityKind
-from yateto.input import parseJSONMatrixFile
+from yateto.input import memoryLayoutFromFile, parseJSONMatrixFile
 
 
 def choose(n, k):
@@ -30,21 +29,19 @@ class PoroelasticADERDG(STP):
     ):
 
         super().__init__(
-            order, multipleSimulations, matricesDir, memLayout, numMechanisms, **kwargs
+            order, multipleSimulations, matricesDir, memLayout, numMechanisms
         )
         clones = {
             "star": ["star(0)", "star(1)", "star(2)"],
         }
         self.db.update(
-            parseJSONMatrixFile(
-                shared(matricesDir, "equation-poroelastic.json"), clones
-            )
+            parseJSONMatrixFile(f"{matricesDir}/equation-poroelastic.json", clones)
         )
-        self.db.update(
-            parseJSONMatrixFile(shared(matricesDir, f"stp_{order}.json"), clones)
-        )
+        self.db.update(parseJSONMatrixFile(f"{matricesDir}/stp_{order}.json", clones))
 
-        self.finishConfigure(memLayout, clones, kwargs)
+        memoryLayoutFromFile(memLayout, self.db, clones)
+
+        self.kwargs = kwargs
 
     def primaryGroups(self):
         return [
@@ -53,6 +50,9 @@ class PoroelasticADERDG(STP):
             QuantityGroup("p", QuantityKind.SCALAR, FaceRole.EXTRA_TRACTION),
             QuantityGroup("vf", QuantityKind.VECTOR, FaceRole.EXTRA_VELOCITY),
         ]
+
+    def starMatrix(self, dim):
+        return self.db.star[dim]
 
     def sourceMatrix(self):
         return self.db.ET

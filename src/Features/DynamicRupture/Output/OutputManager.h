@@ -8,23 +8,35 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_OUTPUTMANAGER_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_OUTPUTMANAGER_H_
 
-#include "Core/IO/Instance/Point/Hdf5Table.h"
+#include "Core/IO/WriterParameters.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Core/Run/Context.h"
+#include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Output/Builders/ElementWiseBuilder.h"
-#include "Features/DynamicRupture/Output/Builders/PickPointBuilder.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
+#include "Features/DynamicRupture/Output/PickpointOutput.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
-#include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Output/DofSync.h"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
-namespace seissol {
-class SeisSol;
+namespace seissol::dr::output {
 
-namespace dr::output {
+/// How the outputs of the whole fault get written.
+struct FaultWriterSettings {
+  initializer::parameters::XdmfBackend backend{initializer::parameters::XdmfBackend::Posix};
+  std::uint32_t compress{0};
+};
 
 class OutputManager {
   public:
@@ -35,8 +47,23 @@ class OutputManager {
   OutputManager(OutputManager&&) = delete;
 
   OutputManager() = delete;
-  OutputManager(std::unique_ptr<ReceiverOutput> concreteImpl, seissol::SeisSol& seissolInstance);
-  void setInputParam(seissol::geometry::MeshReader& userMesher);
+  /// The outputs of the fault in the run `run`, which the friction law evaluates with `impl`, under
+  /// the parameters `drParameters`; the elementwise output gets written as `writer` says, from the
+  /// DOFs `dofSync` brings up to date.
+  OutputManager(std::unique_ptr<ReceiverOutput> concreteImpl,
+                RunContext& run,
+                const seissol::initializer::parameters::DRParameters& drParameters,
+                FaultWriterSettings writer,
+                writer::DofSync& dofSync);
+  /// The settings of the outputs of the fault: of its whole surface (elementwise), none if the
+  /// run does not write it, and of each output of receivers on it (pickpoints), by its name.
+  void
+      setOutputs(const seissol::initializer::parameters::ElementwiseFaultParameters* elementwise,
+                 const std::vector<
+                     std::pair<std::string, seissol::initializer::parameters::PickpointParameters>>&
+                     pickpoints);
+  /// Reads the receivers of the outputs in `userMesher`, for the run `setup`.
+  void setInputParam(seissol::geometry::MeshReader& userMesher, const FaultOutputSetup& setup);
   void setLtsData(LTS::Storage& userWpStorage,
                   LTS::Backmap& userWpBackmap,
                   DynamicRupture::Storage& userDrStorage);
@@ -44,48 +71,39 @@ class OutputManager {
 
   void init();
   void initFaceToLtsMap();
-  void writePickpointOutput(double time, double dt);
-  void writePickpointOutput(std::size_t layerId,
-                            double stateTime,
-                            double time,
-                            double dt,
-                            double meshDt,
-                            double meshInDt,
-                            parallel::runtime::StreamRuntime& runtime);
-  void flushPickpointDataToFile();
-  void updateElementwiseOutput(double time);
+
+  /// The outputs of receivers on the fault, in the order of the parameters.
+  [[nodiscard]] std::vector<PickpointOutput*> pickpointOutputs();
+
+  /**
+   * Records the receivers of all outputs on the fault at the start of the simulation, `time`,
+   * before the first time step; the time steps take the samples after it (see PickpointSampling).
+   */
+  void recordInitialPickpointOutput(double time);
+
+  /** Copies the data of the elementwise output from the device to the host, and waits for it. */
+  void gatherElementwiseOutput();
+  /** Evaluates the elementwise output from the data gathered, on the host. */
+  void evaluateElementwiseOutput(double time);
 
   private:
-  seissol::SeisSol& seissolInstance_;
+  RunContext& run_;
+  const seissol::initializer::parameters::DRParameters& drParameters_;
+  FaultWriterSettings writer_;
+  writer::DofSync& dofSync_;
+  FaultOutputSetup setup_;
 
   protected:
-  bool isAtPickpoint(double time, double dt);
   void initElementwiseOutput();
-  void initPickpointOutput();
-  void initPickpointTable();
 
-  //! @brief Moves the samples cached since the last write into the tables.
-  void collectPickpointSamples();
+  //! the settings of the elementwise output, none if the run does not write it
+  std::optional<seissol::initializer::parameters::ElementwiseFaultParameters> elementwise_;
 
   std::unique_ptr<ElementWiseBuilder> ewOutputBuilder_{nullptr};
-  std::unique_ptr<PickPointBuilder> ppOutputBuilder_{nullptr};
-
   std::shared_ptr<ReceiverOutputData> ewOutputData_{nullptr};
-  std::unordered_map<std::size_t, std::shared_ptr<ReceiverOutputData>> ppOutputData_;
 
-  struct PickpointFile {
-    std::string fileName;
-
-    // all points to be printed into this file
-    std::vector<std::size_t> indices;
-  };
-
-  std::unordered_map<std::size_t, std::vector<PickpointFile>> ppFiles_;
-
-  //! One table per quantity set, holding the on-fault receivers this rank samples.
-  std::unique_ptr<io::instance::point::Hdf5Table> ppTable_;
-  //! The layer and the receiver a row of the tables belongs to, in the order of the rows.
-  std::vector<std::pair<std::size_t, std::size_t>> ppTableRows_;
+  //! the outputs of receivers on the fault
+  std::vector<std::unique_ptr<PickpointOutput>> pickpointOutputs_;
 
   LTS::Storage* wpStorage_{nullptr};
   LTS::Backmap* wpBackmap_{nullptr};
@@ -94,15 +112,12 @@ class OutputManager {
   ::seissol::initializer::StorageBackmap<1> faceToLtsMap_;
   seissol::geometry::MeshReader* meshReader_{nullptr};
 
-  size_t iterationStep_{0};
-  static constexpr double TimeMargin{1.005};
   std::string backupTimeStamp_;
 
   std::unique_ptr<ReceiverOutput> impl_{nullptr};
 
   parallel::runtime::StreamRuntime runtime_;
 };
-} // namespace dr::output
-} // namespace seissol
+} // namespace seissol::dr::output
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_OUTPUTMANAGER_H_

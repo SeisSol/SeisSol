@@ -8,18 +8,21 @@
 #ifndef SEISSOL_TESTS_MODEL_ANISOTROPICIMPEDANCE_T_H_
 #define SEISSOL_TESTS_MODEL_ANISOTROPICIMPEDANCE_T_H_
 
-// The admittance of a material does not depend on the MaterialT of the build, so apart from the
-// layout test of the generated traction matrix, these tests run in every build.
+// The admittance of a material does not depend on the configurations of the build, so apart from
+// the layout test of the generated traction matrix, which runs for each anisotropic configuration,
+// these tests run in every build.
 
 #include <doctest.h>
 
 #include "Alignment.h"
+#include "Core/Common/MaterialType.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "ImpedanceReference.h"
-#include "Kernels/Precision.h"
+#include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Impedance.h"
@@ -30,7 +33,6 @@
 #include <array>
 #include <cmath>
 #include <random>
-#include <type_traits>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -108,24 +110,24 @@ inline double relError(const DrMatrix& value, const DrMatrix& reference) {
 }
 
 /**
- * The same material in units in which rho = c11 = 1. getEigenDecomposition classifies eigenvalues
- * and checks its residual against absolute thresholds (see its debug checks), which only make
- * sense for moduli of order one; with moduli of ~1e10 the zero eigenvalues come out as ~1e-7.
+ * The same material in units in which rho = c11 = 1, in which the entries of the Jacobian are of
+ * order one. getEigenDecomposition classifies its eigenvalues against an absolute threshold (see
+ * its debug checks).
  */
 inline model::AnisotropicMaterial nondimensionalized(const model::AnisotropicMaterial& material) {
   model::AnisotropicMaterial scaled = material;
   scaled.rho = 1.0;
-  for (auto coefficient : {&model::AnisotropicMaterial::c11, &model::AnisotropicMaterial::c12,
-                           &model::AnisotropicMaterial::c13, &model::AnisotropicMaterial::c14,
-                           &model::AnisotropicMaterial::c15, &model::AnisotropicMaterial::c16,
-                           &model::AnisotropicMaterial::c22, &model::AnisotropicMaterial::c23,
-                           &model::AnisotropicMaterial::c24, &model::AnisotropicMaterial::c25,
-                           &model::AnisotropicMaterial::c26, &model::AnisotropicMaterial::c33,
-                           &model::AnisotropicMaterial::c34, &model::AnisotropicMaterial::c35,
-                           &model::AnisotropicMaterial::c36, &model::AnisotropicMaterial::c44,
-                           &model::AnisotropicMaterial::c45, &model::AnisotropicMaterial::c46,
-                           &model::AnisotropicMaterial::c55, &model::AnisotropicMaterial::c56,
-                           &model::AnisotropicMaterial::c66}) {
+  for (const auto coefficient : {&model::AnisotropicMaterial::c11, &model::AnisotropicMaterial::c12,
+                                 &model::AnisotropicMaterial::c13, &model::AnisotropicMaterial::c14,
+                                 &model::AnisotropicMaterial::c15, &model::AnisotropicMaterial::c16,
+                                 &model::AnisotropicMaterial::c22, &model::AnisotropicMaterial::c23,
+                                 &model::AnisotropicMaterial::c24, &model::AnisotropicMaterial::c25,
+                                 &model::AnisotropicMaterial::c26, &model::AnisotropicMaterial::c33,
+                                 &model::AnisotropicMaterial::c34, &model::AnisotropicMaterial::c35,
+                                 &model::AnisotropicMaterial::c36, &model::AnisotropicMaterial::c44,
+                                 &model::AnisotropicMaterial::c45, &model::AnisotropicMaterial::c46,
+                                 &model::AnisotropicMaterial::c55, &model::AnisotropicMaterial::c56,
+                                 &model::AnisotropicMaterial::c66}) {
     scaled.*coefficient /= material.c11;
   }
   return scaled;
@@ -171,7 +173,7 @@ TEST_CASE("Anisotropic DR impedance reduces to the elastic one" *
                                        Eigen::Vector3d(1, 1, 1),
                                        Eigen::Vector3d(0.3, -0.5, 0.81)};
   // deterministic on purpose, so that a failure can be reproduced
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 rng(20260803);
   std::normal_distribution<double> normalDist;
   for (int i = 0; i < 64; ++i) {
@@ -290,32 +292,36 @@ TEST_CASE("Anisotropic DR impedance has orientation dependent normal coupling" *
 //    common::computeFrictionEnergy indexes directly (flat = 3 * col + row,
 //    with row running over the *stored* rows {0, 3, 5}).
 // ---------------------------------------------------------------------------
-TEST_CASE("tractionPlusMatrix CSC layout matches the friction energy indexing" *
-          doctest::test_suite("dynamicrupture")) {
-  // the pattern is only dense in the stored rows for an anisotropic build
-  if constexpr (std::is_same_v<model::MaterialT, model::AnisotropicMaterial>) {
-    // the rows initializeDynamicRuptureMatrices writes to
-    constexpr auto StoredRows = AnisotropicImpedance::TractionIndices;
-    constexpr std::size_t Rows = 3;
+TEST_CASE_TEMPLATE_DEFINE("tractionPlusMatrix CSC layout matches the friction energy indexing" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          TractionPlusMatrixLayout) {
+  using real = Real<Cfg>;
+  // the rows initializeDynamicRuptureMatrices writes to
+  constexpr auto StoredRows = AnisotropicImpedance::TractionIndices;
+  constexpr std::size_t Rows = 3;
 
-    REQUIRE(tensor::tractionPlusMatrix::size() == Rows * 3);
+  REQUIRE(tensor::tractionPlusMatrix<Cfg>::size() == Rows * 3);
 
-    alignas(Alignment) real data[tensor::tractionPlusMatrix::size()]{};
-    auto view = init::tractionPlusMatrix::view::create(data);
-    view.setZero();
-    for (std::size_t col = 0; col < 3; ++col) {
-      for (std::size_t row = 0; row < StoredRows.size(); ++row) {
-        view(StoredRows[row], col) = static_cast<real>(10 * col + row);
-      }
+  alignas(Alignment) real data[tensor::tractionPlusMatrix<Cfg>::size()]{};
+  auto view = init::tractionPlusMatrix<Cfg>::view::create(data);
+  view.setZero();
+  for (std::size_t col = 0; col < 3; ++col) {
+    for (std::size_t row = 0; row < StoredRows.size(); ++row) {
+      view(StoredRows[row], col) = static_cast<real>(10 * col + row);
     }
+  }
 
-    for (std::size_t col = 0; col < 3; ++col) {
-      for (std::size_t row = 0; row < StoredRows.size(); ++row) {
-        CHECK(data[Rows * col + row] == doctest::Approx(10.0 * col + row));
-      }
+  for (std::size_t col = 0; col < 3; ++col) {
+    for (std::size_t row = 0; row < StoredRows.size(); ++row) {
+      CHECK(data[Rows * col + row] == doctest::Approx(10.0 * col + row));
     }
   }
 }
+
+// the pattern is only dense in the stored rows for an anisotropic configuration
+TEST_CASE_TEMPLATE_APPLY(TractionPlusMatrixLayout,
+                         ConfigsOfMaterial<model::MaterialType::Anisotropic>);
 
 // ---------------------------------------------------------------------------
 // 4. Reconstruction of the stress components outside the fault-normal Riemann problem, used by

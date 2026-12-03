@@ -11,13 +11,13 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SPACETIME_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SPACETIME_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Kernels/Kernel.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Interface.h"
 
 #include <cassert>
@@ -26,8 +26,11 @@
 
 namespace seissol::kernels {
 
-class SpacetimeKernel : public Kernel {
+template <typename Cfg>
+class SpacetimeKernel : public Kernel<Cfg> {
   public:
+  using real = Real<Cfg>;
+
   ~SpacetimeKernel() override = default;
 
   /**
@@ -51,53 +54,21 @@ class SpacetimeKernel : public Kernel {
    */
   virtual void computeAder(const real* coeffs,
                            double timeStepWidth,
-                           LTS::Ref& data,
-                           LocalTmp& tmp,
+                           LTS::Ref<Cfg>& data,
+                           LocalTmp<Cfg>& tmp,
                            real* timeIntegrated,
-                           real* timeDerivativesOrSTP = nullptr,
-                           bool updateDisplacement = false) = 0;
+                           real* timeDerivativesOrSTP,
+                           bool updateDisplacement) = 0;
 
-  /**
-   * @brief computeAder for the batch the recorder noted (see recording::LocalIntegrationRecorder),
-   * which also applies the volume term of the corrector once it has formed the time integral: to
-   * the field, or to the extended field where a solver keeps one. The device has no volume kernel,
-   * so LocalKernel::computeBatchedIntegral starts from there.
-   */
   virtual void computeBatchedAder(const real* coeffs,
                                   double timeStepWidth,
                                   LTS::Layer& layer,
-                                  LocalTmp& tmp,
-                                  recording::ConditionalPointersToRealsTable& dataTable,
+                                  LocalTmp<Cfg>& tmp,
+                                  recording::ConditionalTable& dataTable,
                                   bool updateDisplacement,
                                   seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
-  /**
-   * @brief Write the traces of the space-time evolution on one face: what a neighbor that evaluates
-   * it over intervals of its own reads of the cell there, or the fault.
-   *
-   * @param timeDerivativesOrSTP The space-time evolution computeAder wrote.
-   * @param face The face.
-   * @param side In which parametrisation of the face the traces are written
-   * (CellLocalInformation::traceSides).
-   * @param faceDerivatives Output: the traces, as the TimeKernel evaluates them (evaluateTrace).
-   */
-  virtual void computeFaceDerivatives(const real* timeDerivativesOrSTP,
-                                      std::size_t face,
-                                      std::size_t side,
-                                      real* faceDerivatives) = 0;
-
-  /**
-   * @brief computeFaceDerivatives for the batches the recorder noted by face and by side, from the
-   * space-time evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
-   */
-  virtual void
-      computeBatchedFaceDerivatives(recording::ConditionalPointersToRealsTable& dataTable,
-                                    seissol::parallel::runtime::StreamRuntime& runtime) = 0;
-
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;
-
-  /// The cost of computeFaceDerivatives on one face.
-  [[nodiscard]] virtual PerformanceEstimate faceDerivativesMetrics() const = 0;
 };
 
 } // namespace seissol::kernels

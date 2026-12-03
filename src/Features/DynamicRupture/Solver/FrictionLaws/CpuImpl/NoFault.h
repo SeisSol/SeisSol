@@ -8,30 +8,22 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_CPUIMPL_NOFAULT_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_CPUIMPL_NOFAULT_H_
 
-#include "BaseFrictionLaw.h"
+#include "Core/Common/Real.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/CpuImpl/FrictionSolverHost.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NoFault.h"
 
 namespace seissol::dr::friction_law::cpu {
-/**
- * No friction computation input stress equals output
- */
-class NoFault : public BaseFrictionLaw<NoFault> {
+
+/// No friction (see friction_law::NoFault) on the host.
+template <typename Cfg>
+class NoFault final : public FrictionSolverHost<Cfg, NoFault<Cfg>>,
+                      public friction_law::NoFault<Cfg> {
   public:
-  using BaseFrictionLaw::BaseFrictionLaw;
-
-  static void updateFrictionAndSlip(const FaultStresses<Executor::Host>& faultStresses,
-                                    const FaultStresses<Executor::Host>& initialStress,
-                                    TractionResults<Executor::Host>& tractionResults,
-                                    std::array<real, misc::NumPaddedPoints>& stateVariableBuffer,
-                                    std::array<real, misc::NumPaddedPoints>& strengthBuffer,
-                                    std::size_t ltsFace,
-                                    uint32_t timeIndex);
-
-  void preHook(std::array<real, misc::NumPaddedPoints>& stateVariableBuffer, std::size_t ltsFace) {
-  };
-  void postHook(std::array<real, misc::NumPaddedPoints>& stateVariableBuffer, std::size_t ltsFace) {
-  };
-  void saveDynamicStressOutput(std::size_t ltsFace, real time) {};
+  explicit NoFault(const FrictionLawParameters<Real<Cfg>>& drParameters)
+      : FrictionSolverHost<Cfg, NoFault<Cfg>>(drParameters) {}
 };
+
 } // namespace seissol::dr::friction_law::cpu
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_CPUIMPL_NOFAULT_H_

@@ -8,28 +8,31 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERING_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERING_H_
 
+#include "Core/Common/RunConfigs.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
-#include "Simulation/Parameters/MeshParameters.h"
+#include "Core/TimeStepping/LtsParameters.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
-
-namespace seissol {
-class SeisSol;
-} // namespace seissol
 
 namespace seissol::initializer {
 
 struct ClusteringConfig {
-  parameters::BoundaryFormat boundaryFormat;
   std::vector<std::uint64_t> rate;
   std::uint64_t vertexWeightElement{};
   std::uint64_t vertexWeightDynamicRupture{};
   std::uint64_t vertexWeightFreeSurfaceWithGravity{};
   const FaceMap* faceMap{nullptr};
+  /// The cost of a cell of each configuration relative to vertexWeightElement, indexed by the id of
+  /// the configuration; empty if a cell costs the same in all of them.
+  std::vector<double> configCostFactors;
+  /// The material of a configuration of the run that does not support local time stepping, if any
+  /// (see initializer::ltsUnsupportedMaterial); then all cells advance with the same time step.
+  std::string ltsUnsupportedMaterial;
 };
 
 /// Everything the clustering decided.
@@ -58,34 +61,39 @@ struct ClusteringResult {
 /// turning that into partitioner weights is a separate concern, see VertexWeightModel.
 class Clustering {
   public:
-  Clustering(const ClusteringConfig& config, seissol::SeisSol& seissolInstance);
+  /// `runConfigs` are the configurations the cells compute in, `lts` how they are clustered;
+  /// `timesteps` computes the time steps of the cells, which the clustering starts from.
+  Clustering(const ClusteringConfig& config,
+             parameters::RunConfigs runConfigs,
+             parameters::LtsParameters lts,
+             TimestepFunction timesteps);
 
-  /// vertexOrders is the canonical vertex order of every cell, the one the simulation uses
-  /// later (see geometry::canonicalVertexOrders); the time steps are computed in it.
+  /// The arrays are those PUMLReader::read read with the cells of either mesh. vertexOrders is the
+  /// canonical vertex order of every cell, the one the simulation uses later (see
+  /// geometry::canonicalVertexOrders); the time steps are computed in it.
   const ClusteringResult& compute(const geometry::PumlMesh& meshTopology,
+                                  const geometry::PumlCellArrays& topologyArrays,
                                   const geometry::PumlMesh& meshGeometry,
+                                  const geometry::PumlCellArrays& geometryArrays,
                                   const std::vector<geometry::VertexOrder>& vertexOrders);
 
   [[nodiscard]] const ClusteringResult& result() const { return result_; }
 
   private:
-  /// The cost of every cell per time step: of an element, its faces that cost more, and what a
-  /// weight-adjusted or a curved cell (as `timesteps` says it is) adds to the work of a cell.
   [[nodiscard]] std::vector<std::uint64_t>
       computeCostsPerTimestep(const geometry::PumlMesh& mesh,
-                              const GlobalTimestep& timesteps) const;
+                              const geometry::PumlCellArrays& arrays) const;
 
-  seissol::SeisSol& seissolInstance_;
+  parameters::RunConfigs runConfigs_;
+  parameters::LtsParameters lts_;
+  TimestepFunction timesteps_;
   std::vector<std::uint64_t> rate_;
   std::uint64_t vertexWeightElement_{};
   std::uint64_t vertexWeightDynamicRupture_{};
   std::uint64_t vertexWeightFreeSurfaceWithGravity_{};
-  // what a weight-adjusted and a curved cell add to the cost of an element, in its proportion to
-  // the work of a cell whose faces are all regular
-  std::uint64_t vertexWeightWeightAdjusted_{};
-  std::uint64_t vertexWeightCurved_{};
-  parameters::BoundaryFormat boundaryFormat_;
   const FaceMap* faceMap_{nullptr};
+  std::vector<double> configCostFactors_;
+  std::string ltsUnsupportedMaterial_;
 
   ClusteringResult result_;
 };

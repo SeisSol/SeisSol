@@ -10,25 +10,25 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_DATASTRUCTURES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_VISCOACOUSTIC_DATASTRUCTURES_H_
 
-#include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/PreProcessorMacros.h"
-#include "Core/Common/Typedefs.h"
 #include "GeneratedCode/tensor.h"
-#include "Simulation/Parameters/ModelParameters.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
 #include "WavePropagation/Physics/viscoacoustic/Attenuation.h"
-#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <unordered_map>
 #include <utils/logger.h>
 #include <variant>
+#include <vector>
 
 namespace seissol::model {
 
@@ -42,13 +42,10 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   static constexpr std::size_t Mechanisms = MechanismsP;
   static constexpr MaterialType Type = MaterialType::Viscoacoustic;
   static inline const std::string Text = "viscoacoustic-" + std::to_string(MechanismsP);
+  /// The Riemann problem leaves the memory variables out: it is posed in the acoustic part.
+  using RiemannMaterial = AcousticMaterial;
   static inline const std::array<std::string, NumElasticQuantities> Quantities{
       "pprime", "v1", "v2", "v3"};
-  /// The scheme this build advances cells with. The material does not pick
-  /// it; which combinations are allowed is checked when the build is
-  /// configured. It cannot live on the base material, because Config.h
-  /// includes CommonDatastructures.h.
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
 
   static constexpr auto PrimaryGroups = AcousticQuantities;
   static constexpr auto MechanismGroups = AcousticMechanismQuantities;
@@ -63,6 +60,7 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   static constexpr std::size_t Parameters = AcousticMaterial::Parameters + 2 * Mechanisms;
 
   static constexpr bool SupportsDR = false;
+  static constexpr bool SupportsPlasticity = false;
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
@@ -72,18 +70,23 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   /// block, because the flux solver contracts over it, but the inverse is
   /// never applied there and spans the elastic quantities alone.
   /// Whether the memory variables share the quantity axis with the elastic
-  /// quantities, which is a property of the solver rather than the material.
-  static constexpr bool Fused = Config::Solver == SolverType::LinearCK;
-  static constexpr std::size_t RotationRepetitions = Fused ? Mechanisms : 1;
-  static constexpr std::size_t InverseRotationRepetitions = Fused ? Mechanisms : 0;
+  /// quantities is a property of the solver `SolverT` rather than the material.
+  template <typename SolverT>
+  static constexpr std::size_t RotationRepetitions = SolverT::FusedMechanisms ? Mechanisms : 1;
+  template <typename SolverT>
+  static constexpr std::size_t InverseRotationRepetitions =
+      SolverT::FusedMechanisms ? Mechanisms : 0;
+  template <typename SolverT>
   static constexpr auto RotationGroups =
-      withMechanisms<RotationRepetitions>(PrimaryGroups, MechanismGroups);
+      withMechanisms<RotationRepetitions<SolverT>>(PrimaryGroups, MechanismGroups);
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups =
-      withMechanisms<InverseRotationRepetitions>(PrimaryGroups, MechanismGroups);
+      withMechanisms<InverseRotationRepetitions<SolverT>>(PrimaryGroups, MechanismGroups);
 
   using LocalSpecificData = std::monostate;
   using NeighborSpecificData = std::monostate;
 
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   //! Relaxation frequencies
@@ -112,6 +115,27 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
   explicit ViscoAcousticMaterial(const AcousticMaterial& acoustic) : AcousticMaterial(acoustic) {}
 
   ~ViscoAcousticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The acoustic material averaged as an
+  /// acoustic one, with the mean quality factor.
+  static ViscoAcousticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const ViscoAcousticMaterial&(std::size_t)>& sample) {
+    double qpMean = 0.0;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      const double weight = 6.0 * weights[point];
+      qpMean += sample(point).qp * weight;
+    }
+
+    const auto base = AcousticMaterial::averaged(
+        weights, [&sample](std::size_t point) -> const AcousticMaterial& { return sample(point); });
+
+    auto result = ViscoAcousticMaterial(base);
+    result.qp = qpMean;
+    return result;
+  }
 
   /**
    * Modulus defect of relaxation mechanism `mech`, i.e. the stiffness of the
@@ -162,7 +186,7 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
-  void initialize(const initializer::parameters::ModelParameters& parameters) override {
+  void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
 
     if constexpr (Mechanisms > 0) {
@@ -187,6 +211,11 @@ inline const std::unordered_map<std::string, double ViscoAcousticMaterial<N>::*>
     ViscoAcousticMaterial<N>::ParameterMap{{"rho", &ViscoAcousticMaterial<N>::rho},
                                            {"lambda", &ViscoAcousticMaterial<N>::lambda},
                                            {"Qp", &ViscoAcousticMaterial<N>::qp}};
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Viscoacoustic, Mechanisms> {
+  using Type = ViscoAcousticMaterial<Mechanisms>;
+};
 
 } // namespace seissol::model
 

@@ -12,6 +12,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/Halo.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <cstdint>
 #include <mpi.h>
@@ -34,7 +35,7 @@ void DofSync::syncDofs(double time) {
 
   logInfo() << "Synchronizing halo dofs for output.";
 
-  MPI_Barrier(seissol::Mpi::mpi.comm());
+  seissol::Mpi::mpi.barrier();
 
   // TODO: unify with the haloCommunication functions
 

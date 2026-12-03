@@ -7,9 +7,14 @@
 
 add_library(seissol-memory OBJECT
     DataCollector.cpp
+    Descriptor/Faces.cpp
     GlobalData.cpp
+    HostData.cpp
+    HostSnapshot.cpp
     MemoryAllocator.cpp
 )
 
 target_link_libraries(seissol-memory PUBLIC seissol-common-properties)
+# the high-bandwidth memory
+target_link_libraries(seissol-memory PUBLIC seissol-dep-memkind)
 target_link_libraries(seissol-lib PUBLIC seissol-memory)

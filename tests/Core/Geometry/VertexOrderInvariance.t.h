@@ -16,26 +16,28 @@
 // may depend on the order in which a cell lists its vertices.
 
 #include "Core/Common/CompactOptional.h"
+#include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/Geometry/PartitioningLib.h"
+#include "Core/IO/Easi/EasiContext.h"
+#include "Core/IO/Easi/ReaderBuilder.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
+#include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsModels.h"
-#include "Simulation/Parameters/LtsParameters.h"
-#include "Simulation/Parameters/MeshParameters.h"
+#include "Core/TimeStepping/LtsParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
-#include "Simulation/SeisSol.h"
 #include "TestHelper.h"
+#include "WavePropagation/Setup/Timesteps.h"
 
-#include <PUML/DataHandle.h>
-#include <PUML/Hdf5Reader.h>
 #include <PUML/PUML.h>
 #include <PUML/PartitionGraph.h>
+#include <PUML/Types.h>
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -49,34 +51,44 @@ namespace vertexorderinvariancetest {
 // as PUMLReader reads a mesh without periodic identification
 inline void readPumlMesh(seissol::geometry::PumlMesh& mesh, const std::string& file) {
   mesh.setComm(seissol::Mpi::mpi.comm());
-  {
-    PUML::Hdf5Reader<seissol::geometry::PumlTopology> reader(mesh);
-    reader.open(file + ":/connect", file + ":/geometry");
-    reader.addData<int>(
-        seissol::geometry::pumldata::Group, file + ":/group", PUML::DataType::Cell, {});
-    reader.addData<std::uint32_t>(
-        seissol::geometry::pumldata::Boundary, file + ":/boundary", PUML::DataType::Cell, {});
-  }
+  static_cast<void>(seissol::geometry::PUMLReader::read(
+      mesh, file, seissol::initializer::parameters::BoundaryFormat::I32));
   mesh.generateMesh();
 }
 
-inline std::unique_ptr<seissol::geometry::PUMLReader> readMesh(const std::string& file,
-                                                               const std::string& partitioningLib,
-                                                               seissol::SeisSol& seissolInstance) {
+inline std::unique_ptr<seissol::geometry::PUMLReader>
+    readMesh(const std::string& file,
+             const std::string& partitioningLib,
+             const seissol::initializer::parameters::SeisSolParameters& parameters) {
   using namespace seissol::initializer;
   static const auto FaceMap = defaultFaceMap();
-  const ClusteringConfig config{
-      seissol::initializer::parameters::BoundaryFormat::I32, {2}, 1, 1, 1, &FaceMap};
-  Clustering clustering(config, seissolInstance);
+  const ClusteringConfig config{.rate = {2},
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &FaceMap,
+                                .configCostFactors = {},
+                                .ltsUnsupportedMaterial = {}};
+  Clustering clustering(config,
+                        parameters.runConfigs,
+                        parameters.timeStepping.lts,
+                        [&parameters](const CellToVertexArray& cells) {
+                          return computeTimesteps(
+                              cells,
+                              parameters.runConfigs,
+                              parameters.wavePropagation,
+                              parameters.timeStepping,
+                              parameters.model.materialFileNames,
+                              seissol::data::modelLoader(seissol::data::EasiContext{}));
+                        });
   ExponentialWeights weightModel;
-  return std::make_unique<seissol::geometry::PUMLReader>(
+  auto reader = std::make_unique<seissol::geometry::PUMLReader>(
       tpath(file),
-      partitioningLib,
       FaceMap,
       seissol::initializer::parameters::BoundaryFormat::I32,
-      seissol::initializer::parameters::TopologyFormat::Geometric,
-      &clustering,
-      &weightModel);
+      seissol::initializer::parameters::TopologyFormat::Geometric);
+  seissol::initializer::clusterAndPartition(*reader, clustering, weightModel, partitioningLib);
+  return reader;
 }
 
 // a mesh, and the same mesh with the vertices of its cells listed in another order
@@ -112,10 +124,11 @@ using namespace vertexorderinvariancetest;
 
 TEST_CASE("The dual graph does not depend on the vertex order within a cell" *
           doctest::test_suite("geometry")) {
-  for (const auto& meshPair : MeshPairs) {
-    const auto& file = meshPair.first;
-    const auto& filePermuted = meshPair.second;
-    CAPTURE(file);
+  for (const auto& [file, filePermuted] : MeshPairs) {
+    // CAPTURE takes its argument into a lambda, which Clang 18 does not allow for a structured
+    // binding when OpenMP is enabled
+    const auto& meshFile = file;
+    CAPTURE(meshFile);
     seissol::geometry::PumlMesh mesh;
     seissol::geometry::PumlMesh meshPermuted;
     readPumlMesh(mesh, tpath(file));
@@ -146,17 +159,17 @@ TEST_CASE("The dual graph does not depend on the vertex order within a cell" *
     CHECK(coordinatesFloat == coordinatesFloatPermuted);
 
     // the edge ids handed out while iterating over the faces address the (sorted) adjacency
-    std::vector<unsigned long> gids(mesh.cells().size());
+    std::vector<PUML::GlobalId> gids(mesh.cells().size());
     for (std::size_t i = 0; i < gids.size(); ++i) {
       gids[i] = mesh.cells()[i].gid();
     }
     std::vector<int> visits(graph.localEdgeCount(), 0);
-    graph.forEachLocalEdges<unsigned long>(
+    graph.forEachLocalEdges<PUML::GlobalId>(
         gids,
         [&](int /*fid*/,
             int lid,
-            const unsigned long& neighbor,
-            const unsigned long& self,
+            const PUML::GlobalId& neighbor,
+            const PUML::GlobalId& self,
             int eid) {
           // no REQUIRE: the faces are iterated collectively
           const bool inRange = eid >= 0 && static_cast<std::size_t>(eid) < visits.size();
@@ -165,12 +178,12 @@ TEST_CASE("The dual graph does not depend on the vertex order within a cell" *
             return;
           }
           ++visits[eid];
-          CHECK(graph.adjDisp()[lid] <= static_cast<unsigned long>(eid));
-          CHECK(static_cast<unsigned long>(eid) < graph.adjDisp()[lid + 1]);
+          CHECK(graph.adjDisp()[lid] <= static_cast<std::size_t>(eid));
+          CHECK(static_cast<std::size_t>(eid) < graph.adjDisp()[lid + 1]);
           CHECK(graph.adj()[eid] == neighbor);
           CHECK(self == gids[lid]);
         });
-    CHECK(std::all_of(visits.begin(), visits.end(), [](int count) { return count == 1; }));
+    CHECK(std::ranges::all_of(visits, [](int count) { return count == 1; }));
   }
 }
 
@@ -192,11 +205,9 @@ TEST_CASE("PUMLReader does not depend on the vertex order within a cell" *
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
   // varies inside the cells, so that the clustering sees the vertex order if it can
-  seissolParameters.model.materialFileName = tpath("Testing/material-graded.yaml");
-  seissolParameters.model.useCellHomogenizedMaterial = true;
-  seissolParameters.model.plasticity = false;
-  const utils::Env env("SEISSOL_");
-  seissol::SeisSol seissolInstance(seissolParameters, env);
+  seissolParameters.model.materialFileNames = {tpath("Testing/material-graded.yaml")};
+  seissolParameters.wavePropagation.useCellHomogenizedMaterial = true;
+  seissolParameters.plasticity.enabled = false;
 
   // "None" keeps the cells where they were read. On a single rank, there is nothing to partition
   // (PUML skips the partitioner for a single part), so the others only run with several ranks.
@@ -209,14 +220,14 @@ TEST_CASE("PUMLReader does not depend on the vertex order within a cell" *
     }
   }
   for (const auto& partitioningLib : partitioningLibs) {
-    for (const auto& meshPair : MeshPairs) {
-      const auto& file = meshPair.first;
-      const auto& filePermuted = meshPair.second;
+    for (const auto& [file, filePermuted] : MeshPairs) {
+      // as above, a structured binding cannot go into CAPTURE
+      const auto& meshFile = file;
       CAPTURE(partitioningLib);
-      CAPTURE(file);
+      CAPTURE(meshFile);
       std::cout.setstate(std::ios_base::failbit);
-      const auto reader = readMesh(file, partitioningLib, seissolInstance);
-      const auto readerPermuted = readMesh(filePermuted, partitioningLib, seissolInstance);
+      const auto reader = readMesh(file, partitioningLib, seissolParameters);
+      const auto readerPermuted = readMesh(filePermuted, partitioningLib, seissolParameters);
       std::cout.clear();
 
       // with several ranks, this also requires the same partition

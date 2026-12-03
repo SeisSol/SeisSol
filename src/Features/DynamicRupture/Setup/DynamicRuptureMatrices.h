@@ -13,17 +13,13 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Initializer/Model/FaceSamples.h"
 
 namespace seissol::initializer {
 
-/// \param faceSamples where the material varies inside a cell, the material both sides of each
-/// fault face see at the points of the fault
 void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshReader,
                                       LTS::Storage& ltsStorage,
                                       const LTS::Backmap& backmap,
-                                      DynamicRupture::Storage& drStorage,
-                                      const FaceSamples& faceSamples);
+                                      DynamicRupture::Storage& drStorage);
 
 } // namespace seissol::initializer
 

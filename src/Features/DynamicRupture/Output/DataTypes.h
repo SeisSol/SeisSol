@@ -8,20 +8,23 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_DATATYPES_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_DATATYPES_H_
 
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/DataCollector.h"
 #include "Core/Memory/Tree/Backmap.h"
+#include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "Features/DynamicRupture/Setup/ReadParameters.h"
+#include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/tensor.h"
 #include "Geometry.h"
-#include "Kernels/Precision.h"
 
 #include <Eigen/Dense>
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -32,17 +35,19 @@
 #include <vector>
 
 namespace seissol::dr::output {
+/// The values one output variable records, per component, cache level and receiver; in double, as
+/// the fault output writes them.
 template <std::size_t Dim>
 struct VarT {
   VarT() = default;
   [[nodiscard]] constexpr std::size_t dim() const { return Dim; }
 
-  real* operator[](std::size_t dim) {
+  double* operator[](std::size_t dim) {
     assert(dim < Dim && "access is out of the Dim. bounds");
     return data[dim].data();
   }
 
-  real& operator()(std::size_t dim, size_t level, size_t index) {
+  double& operator()(std::size_t dim, size_t level, size_t index) {
     assert(dim < Dim && "access is out of Dim. bounds");
     assert(level < maxCacheLevel && "access is out of cache bounds");
     assert(index < size && "access is out of size bounds");
@@ -50,17 +55,17 @@ struct VarT {
     return data[dim][index + level * size];
   }
 
-  real& operator()(size_t level, size_t index) {
+  double& operator()(size_t level, size_t index) {
     static_assert(Dim == 1, "access of the overload is allowed only for 1 dim variables");
     return this->operator()(0, level, index);
   }
 
-  const real* operator[](std::size_t dim) const {
+  const double* operator[](std::size_t dim) const {
     assert(dim < Dim && "access is out of the Dim. bounds");
     return data[dim].data();
   }
 
-  const real& operator()(std::size_t dim, size_t level, size_t index) const {
+  const double& operator()(std::size_t dim, size_t level, size_t index) const {
     assert(dim < Dim && "access is out of Dim. bounds");
     assert(level < maxCacheLevel && "access is out of cache bounds");
     assert(index < size && "access is out of size bounds");
@@ -68,7 +73,7 @@ struct VarT {
     return data[dim][index + level * size];
   }
 
-  const real& operator()(size_t level, size_t index) const {
+  const double& operator()(size_t level, size_t index) const {
     static_assert(Dim == 1, "access of the overload is allowed only for 1 dim variables");
     return this->operator()(0, level, index);
   }
@@ -98,7 +103,7 @@ struct VarT {
     }
   }
 
-  std::array<std::vector<real>, Dim> data;
+  std::array<std::vector<double>, Dim> data;
   bool isActive{false};
   size_t size{0};
   size_t maxCacheLevel{1};
@@ -108,29 +113,48 @@ using Var1D = VarT<1>;
 using Var2D = VarT<2>;
 using Var3D = VarT<3>;
 
-// Description is given in `enum VariableID`
+/// The variables of the fault output, in the order of the constants of VariableID.
 using DrVarsT =
     std::tuple<Var2D, Var3D, Var1D, Var2D, Var3D, Var2D, Var1D, Var1D, Var1D, Var1D, Var1D, Var2D>;
 
-enum DirectionID { Strike = 0, Dip = 1, Normal = 2 };
-enum TPID { Pressure = 0, Temperature = 1 };
-enum ParamID { FrictionCoefficient = 0, State = 1 };
-
-enum VariableID {
-  SlipRate = 0,
-  TransientTractions,
-  NormalVelocity,
-  FrictionAndState,
-  TotalTractions,
-  Slip,
-  RuptureVelocity,
-  AccumulatedSlip,
-  PeakSlipRate,
-  RuptureTime,
-  DynamicStressTime,
-  ThermalPressurizationVariables,
-  Size
+/// The components of the vector variables of the fault output.
+struct DirectionID {
+  static constexpr std::size_t Strike = 0;
+  static constexpr std::size_t Dip = 1;
+  static constexpr std::size_t Normal = 2;
 };
+
+/// The components of the thermal pressurization variable of the fault output.
+struct TPID {
+  static constexpr std::size_t Pressure = 0;
+  static constexpr std::size_t Temperature = 1;
+};
+
+/// The components of the friction and state variable of the fault output.
+struct ParamID {
+  static constexpr std::size_t FrictionCoefficient = 0;
+  static constexpr std::size_t State = 1;
+};
+
+/// The variables of the fault output, as indices into DrVarsT and VariableLabels.
+struct VariableID {
+  static constexpr std::size_t SlipRate = 0;
+  static constexpr std::size_t TransientTractions = 1;
+  static constexpr std::size_t NormalVelocity = 2;
+  static constexpr std::size_t FrictionAndState = 3;
+  static constexpr std::size_t TotalTractions = 4;
+  static constexpr std::size_t Slip = 5;
+  static constexpr std::size_t RuptureVelocity = 6;
+  static constexpr std::size_t AccumulatedSlip = 7;
+  static constexpr std::size_t PeakSlipRate = 8;
+  static constexpr std::size_t RuptureTime = 9;
+  static constexpr std::size_t DynamicStressTime = 10;
+  static constexpr std::size_t ThermalPressurizationVariables = 11;
+  static constexpr std::size_t Size = 12;
+};
+
+static_assert(std::tuple_size_v<DrVarsT> == VariableID::Size,
+              "DrVarsT holds one entry per variable of VariableID.");
 
 const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SRd"},
                                                                      {"T_s", "T_d", "P_n"},
@@ -148,21 +172,23 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
 } // namespace seissol::dr::output
 
 namespace seissol::dr {
+/// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
+/// of its face.
+template <typename Cfg>
 struct PlusMinusBasisFunctions {
-  std::vector<real> plusSide;
-  std::vector<real> minusSide;
+  std::vector<Real<Cfg>> plusSide;
+  std::vector<Real<Cfg>> minusSide;
 };
 
-/**
-  The frame of the fault which the output is given in: its directions, the rotations into them, and
-  the map from the coordinates of the reference face to the tangential ones of the frame.
- */
-struct OutputFrame {
-  FaultDirections faultDirections{};
-  std::array<real, seissol::tensor::stressRotationMatrix::size()> stressGlbToDipStrikeAligned{};
-  std::array<real, seissol::tensor::stressRotationMatrix::size()> stressFaceAlignedToGlb{};
-  std::array<real, seissol::tensor::Tinv::size()> glbToFaceAlignedData{};
-  Eigen::Matrix<real, 2, 2> jacobianT2d{Eigen::Matrix<real, 2, 2>::Zero()};
+/// The transformations of a fault face of the configuration `Cfg` that the output applies.
+template <typename Cfg>
+struct FaceTransform {
+  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+      stressGlbToDipStrikeAligned{};
+  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+      stressFaceAlignedToGlb{};
+  std::array<Real<Cfg>, seissol::tensor::Tinv<Cfg>::size()> glbToFaceAlignedData{};
+  Eigen::Matrix<Real<Cfg>, 2, 2> jacobianT2d{Eigen::Matrix<Real<Cfg>, 2, 2>::Zero()};
 };
 
 /**
@@ -173,42 +199,20 @@ struct OutputFrame {
  */
 struct OutputFace {
   std::size_t faultFaceIndex{};
+  // the simulation copy of the face
+  std::size_t copy{};
   ::seissol::initializer::StoragePosition position;
 
   std::size_t elementIndex{};
   std::size_t localFaceSideId{};
 
-  /// the frame of the face, which the output at all of its points is given in where it is plane
-  OutputFrame frame;
+  FaultDirections faultDirections{};
+  /// in the configuration of the face
+  ConfigVariantOf<FaceTransform> transform;
 
   // gather indices into ReceiverOutputData::deviceDataCollector
   std::size_t deviceDataPlus{};
   std::size_t deviceDataMinus{};
-};
-
-/**
-  What a point on a curved face reads off the quadrature point it reads the fault at -- the stress
-  the fault starts out under, and the slip -- is given in the frame of the fault there. This turns
-  it into the frame of the point.
- */
-struct QuadraturePointFrame {
-  /// turns the six components of a stress in the frame of the quadrature point into the ones in
-  /// the frame of the point; column-major
-  std::array<real, 36> stressToPoint{};
-  /// the tangents of the frame of the quadrature point, which the slip is given along
-  std::array<double, 3> tangent1{};
-  std::array<double, 3> tangent2{};
-
-  /// a stress in the frame of the quadrature point, in the one of the point
-  [[nodiscard]] std::array<real, 6> turn(const std::array<real, 6>& stress) const {
-    std::array<real, 6> turned{};
-    for (std::size_t column = 0; column < 6; ++column) {
-      for (std::size_t row = 0; row < 6; ++row) {
-        turned[row] += stressToPoint[row + 6 * column] * stress[column];
-      }
-    }
-    return turned;
-  }
 };
 
 /**
@@ -217,17 +221,10 @@ struct QuadraturePointFrame {
  */
 struct OutputPoint {
   std::size_t faceId{};
-  PlusMinusBasisFunctions basisFunctions;
-  /// the face basis at the point, in the reference face of the plus side, which reads the traces of
-  /// either side at it (see getFaceBasisFunctions)
-  std::vector<real> faceBasisFunctions;
+  /// in the configuration of the face
+  ConfigVariantOf<PlusMinusBasisFunctions> basisFunctions;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
-  /// On a curved face the frame of the fault turns along the face. A point then gives what it
-  /// evaluates itself -- the state there -- in the frame it has itself, which replaces the one of
-  /// the face, and turns what it reads off the quadrature point nearest to it into that frame.
-  std::optional<OutputFrame> frame;
-  std::optional<QuadraturePointFrame> quadraturePointFrame;
 };
 
 /**
@@ -266,12 +263,6 @@ struct OutputTopology {
     return receiverOffset[point];
   }
 
-  /// the frame the output at a point is given in: its own where it has one, else its face's
-  [[nodiscard]] const OutputFrame& frameOf(std::size_t point) const {
-    const auto& frame = points[point].frame;
-    return frame.has_value() ? frame.value() : faces[points[point].faceId].frame;
-  }
-
   void addFace(const OutputFace& face) {
     faces.push_back(face);
     pointOffset.push_back(points.size());
@@ -288,6 +279,9 @@ struct ReceiverOutputData {
   output::DrVarsT vars;
   std::vector<Receiver> receivers;
   OutputTopology topology;
+  /// the receivers in the order the builder generated them, by their index in `receivers`; the
+  /// elementwise output writes them in this order (cell-major, then point and simulation)
+  std::vector<std::size_t> outputOrder;
 
   std::vector<double> cachedTime;
   size_t currentCacheLevel{0};
@@ -295,11 +289,54 @@ struct ReceiverOutputData {
   bool isActive{false};
   std::optional<int64_t> clusterId;
 
-  std::unique_ptr<parallel::DataCollector<real>> deviceDataCollector;
+  /// the derivatives of the cells next to the faces; one element size, so all faces of one
+  /// configuration
+  std::unique_ptr<parallel::DataCollectorUntyped> deviceDataCollector;
   std::size_t cellCount{0};
 
-  std::unordered_map<std::size_t, std::unique_ptr<parallel::DataCollectorUntyped>> deviceVariables;
+  /// the variables of the faces, all gathered by one kernel; null without any
+  std::unique_ptr<parallel::DataCollectorUntyped> deviceVariables;
+  /// the set of each variable (by its index in the storage) in deviceVariables
+  std::unordered_map<std::size_t, std::size_t> deviceVariableSets;
   std::optional<parallel::runtime::StreamRuntime> extraRuntime;
+
+  /// with the host actor (instead of the extra runtime): the samples, taken once the device has
+  /// gathered the data of a step into a buffer of its own: the start of the step (at run time), the
+  /// derivatives at dataOffset, the variables at variablesOffset
+  std::unique_ptr<parallel::runtime::HostActor::Queue> hostQueue;
+  std::size_t dataOffset{0};
+  std::size_t variablesOffset{0};
+  /// the buffer that the work of the host actor reads at the moment; null for the collectors
+  const void* gathered{nullptr};
+
+  /// block `index` of the gathered derivatives
+  [[nodiscard]] const void* gatheredData(std::size_t index) const {
+    if (gathered != nullptr) {
+      return deviceDataCollector->get(
+          0, index, static_cast<const std::uint8_t*>(gathered) + dataOffset);
+    }
+    return deviceDataCollector->get(index);
+  }
+
+  /// the gathered variable of set `set` of face `face`
+  [[nodiscard]] const void* gatheredVariable(std::size_t set, std::size_t face) const {
+    if (gathered != nullptr) {
+      return deviceVariables->get(
+          set, face, static_cast<const std::uint8_t*>(gathered) + variablesOffset);
+    }
+    return deviceVariables->get(set, face);
+  }
+
+  /// a variable of the friction state of all faces, one face after the other
+  struct FaceData {
+    std::vector<std::uint8_t> data;
+    std::size_t faceBytes{0};
+  };
+
+  /// The friction state of the faces at the start of the current time step, by variable (its index
+  /// in the storage); the samples within the step interpolate between it and the state at the end.
+  /// Empty before the first time step.
+  std::unordered_map<std::size_t, FaceData> stepStart;
 };
 } // namespace seissol::dr
 

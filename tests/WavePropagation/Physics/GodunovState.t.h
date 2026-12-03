@@ -5,6 +5,12 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Config.h"
+#include "Core/Common/Real.h"
+#include "Core/Numerical/Eigenvalues.h"
+#include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
+#include "TestConfigs.h"
 #include "TestHelper.h"
 #include "Values.h"
 #include "WavePropagation/Physics/Common.h"
@@ -12,14 +18,22 @@
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
 #include "WavePropagation/Solver/Setup.h"
 
+#include <Eigen/Dense>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <type_traits>
 #include <vector>
+#include <yateto.h>
 
 namespace seissol::unit_test {
 
 // silence double == real cast
-inline double castReal(real value) {
-  if constexpr (std::is_same_v<double, real>) {
+template <typename RealT>
+double castReal(RealT value) {
+  if constexpr (std::is_same_v<double, RealT>) {
     return value;
   } else {
     return static_cast<double>(value);
@@ -39,8 +53,8 @@ inline void checkRelative(double frobDiffSquared, double frobASquared, double ep
   CHECK(frobDiffSquared <= epsilon * epsilon * frobASquared);
 }
 
-template <typename T>
-void testMatrix(init::QgodLocal::view::type& qgod, const T& solution, double epsilon) {
+template <typename ViewT, typename T>
+void testMatrix(ViewT& qgod, const T& solution, double epsilon) {
   double frobDiffSquared = 0.0;
   double frobASquared = 0.0;
   for (std::size_t i = 0; i < solution[0].size(); i++) {
@@ -54,7 +68,7 @@ void testMatrix(init::QgodLocal::view::type& qgod, const T& solution, double eps
 }
 
 /**
- * QgodLocal + QgodNeighbor == I.
+ * QgodLocal + QgodNeighbor == I, on the `quantities` the Godunov state acts on.
  *
  * This is an invariant of the Godunov decomposition, not of any particular implementation: the two
  * selectors partition the full set of characteristic modes, so the two projectors are complementary
@@ -64,13 +78,15 @@ void testMatrix(init::QgodLocal::view::type& qgod, const T& solution, double eps
  * a mode partition that leaves the null space out of both matrices (which is what the poroelastic
  * setup used to do).
  */
-inline void testConsistency(init::QgodLocal::view::type& qgodLocal,
-                            init::QgodNeighbor::view::type& qgodNeighbor,
-                            double epsilon) {
+template <typename LocalViewT, typename NeighborViewT>
+void testConsistency(LocalViewT& qgodLocal,
+                     NeighborViewT& qgodNeighbor,
+                     std::size_t quantities,
+                     double epsilon) {
   double diffSquared = 0.0;
   double frobASquared = 0.0;
-  for (std::size_t i = 0; i < qgodNeighbor.shape(0); i++) {
-    for (std::size_t j = 0; j < qgodNeighbor.shape(1); j++) {
+  for (std::size_t i = 0; i < quantities; i++) {
+    for (std::size_t j = 0; j < quantities; j++) {
       const auto sol = (i == j) ? 1.0 : 0.0;
       const auto diff = (castReal(qgodLocal(i, j)) + castReal(qgodNeighbor(i, j))) - sol;
       diffSquared += diff * diff;
@@ -81,7 +97,7 @@ inline void testConsistency(init::QgodLocal::view::type& qgodLocal,
 }
 
 /**
- * QgodNeighbor is a projector, i.e. P^2 == P.
+ * QgodNeighbor is a projector, i.e. P^2 == P, on the `quantities` the Godunov state acts on.
  *
  * Unlike the consistency check this cannot be satisfied by construction -- it is a genuine
  * numerical statement about the quality of the eigenbasis that matR was built from. It is the
@@ -93,9 +109,10 @@ inline void testConsistency(init::QgodLocal::view::type& qgodLocal,
  * order 1e6 that cancel back down to order 1e6 amplifies the input rounding by ||P||_F, so this is
  * the scaling at which the residual is precision-independent (~1e-16 in double, ~1e-8 in single).
  */
-inline void testProjector(init::QgodNeighbor::view::type& qgodNeighbor, double epsilon) {
-  const std::size_t rows = qgodNeighbor.shape(0);
-  const std::size_t cols = qgodNeighbor.shape(1);
+template <typename ViewT>
+void testProjector(ViewT& qgodNeighbor, std::size_t quantities, double epsilon) {
+  const std::size_t rows = quantities;
+  const std::size_t cols = quantities;
 
   std::vector<double> matP(rows * cols);
   for (std::size_t i = 0; i < rows; i++) {
@@ -120,68 +137,262 @@ inline void testProjector(init::QgodNeighbor::view::type& qgodNeighbor, double e
   checkRelative(frobDiffSquared, frobASquared, epsilon);
 }
 
-inline void testNAN(init::QgodNeighbor::view::type& qgodNeighbor) {
-  for (std::size_t i = 0; i < qgodNeighbor.shape(0); i++) {
-    for (std::size_t j = 0; j < qgodNeighbor.shape(1); j++) {
+template <typename ViewT>
+void testNAN(ViewT& qgodNeighbor, std::size_t quantities) {
+  for (std::size_t i = 0; i < quantities; i++) {
+    for (std::size_t j = 0; j < quantities; j++) {
       CHECK(std::isnan(qgodNeighbor(i, j)));
     }
   }
 }
 
-TEST_CASE("Godunov state is correct" * doctest::test_suite("model")) {
+TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  using real = Real<Cfg>;
+
   // Tolerance for comparing against the stored reference matrices. This is a property of the
   // equation set (see SolutionData::MatrixEpsilon): the elastic family assembles its eigenbasis in
   // closed form and hits machine precision, whereas the poroelastic one goes through a numerical
   // eigendecomposition and cannot.
-  constexpr double MatrixEpsilon = SolutionData<model::MaterialT>::MatrixEpsilon;
+  constexpr double MatrixEpsilon = SolutionData<MaterialT>::template MatrixEpsilon<real>;
 
   // The structural invariants below hold independently of how well conditioned matR is, so they are
   // checked at machine precision for every equation set.
   constexpr double StructuralEpsilon = 1e2 * std::numeric_limits<real>::epsilon();
 
-  real localData[tensor::QgodLocal::size()]{};
-  real neighborData[tensor::QgodNeighbor::size()]{};
-  init::QgodLocal::view::type qgodLocal = init::QgodLocal::view::create(localData);
-  init::QgodNeighbor::view::type qgodNeighbor = init::QgodNeighbor::view::create(neighborData);
+  // The Godunov state acts on the quantities of the Riemann problem, i.e. the elastic ones. A
+  // solver that keeps the anelastic quantities in the same tensor (fused mechanisms) only stores
+  // the rows of these, so the checks stay within them.
+  constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
+
+  real localData[tensor::QgodLocal<Cfg>::size()]{};
+  real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+  auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+  auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
   qgodLocal.setZero();
   qgodNeighbor.setZero();
 
   SUBCASE("Homogenous material") {
     // material 1 vs 1
-    const model::MaterialT local(SolutionData<model::MaterialT>::MaterialVal1);
-    const model::MaterialT neighbor(SolutionData<model::MaterialT>::MaterialVal1);
+    const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+    const MaterialT neighbor(SolutionData<MaterialT>::MaterialVal1);
 
     model::getTransposedGodunovState(local, neighbor, FaceType::Regular, qgodLocal, qgodNeighbor);
-    testMatrix(qgodLocal, SolutionData<model::MaterialT>::SolutionHomogeneousLocal, MatrixEpsilon);
-    testMatrix(
-        qgodNeighbor, SolutionData<model::MaterialT>::SolutionHomogeneousNeighbor, MatrixEpsilon);
-    testConsistency(qgodLocal, qgodNeighbor, StructuralEpsilon);
-    testProjector(qgodNeighbor, StructuralEpsilon);
+    testMatrix(qgodLocal, SolutionData<MaterialT>::SolutionHomogeneousLocal, MatrixEpsilon);
+    testMatrix(qgodNeighbor, SolutionData<MaterialT>::SolutionHomogeneousNeighbor, MatrixEpsilon);
+    testConsistency(qgodLocal, qgodNeighbor, Quantities, StructuralEpsilon);
+    testProjector(qgodNeighbor, Quantities, StructuralEpsilon);
   }
 
   SUBCASE("Free surface material") {
     // material 1 vs 1
-    const model::MaterialT local(SolutionData<model::MaterialT>::MaterialVal1);
-    const model::MaterialT neighbor(SolutionData<model::MaterialT>::MaterialVal1);
+    const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+    const MaterialT neighbor(SolutionData<MaterialT>::MaterialVal1);
 
     model::getTransposedGodunovState(
         local, neighbor, FaceType::FreeSurface, qgodLocal, qgodNeighbor);
-    testMatrix(qgodLocal, SolutionData<model::MaterialT>::SolutionBoundary, MatrixEpsilon);
-    testNAN(qgodNeighbor);
+    testMatrix(qgodLocal, SolutionData<MaterialT>::SolutionBoundary, MatrixEpsilon);
+    testNAN(qgodNeighbor, Quantities);
   }
 
   SUBCASE("Heterogenous material") {
     // material 1 vs 2
-    const model::MaterialT local(SolutionData<model::MaterialT>::MaterialVal1);
-    const model::MaterialT neighbor(SolutionData<model::MaterialT>::MaterialVal2);
+    const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+    const MaterialT neighbor(SolutionData<MaterialT>::MaterialVal2);
 
     model::getTransposedGodunovState(local, neighbor, FaceType::Regular, qgodLocal, qgodNeighbor);
-    testMatrix(
-        qgodLocal, SolutionData<model::MaterialT>::SolutionHeterogeneousLocal, MatrixEpsilon);
-    testMatrix(
-        qgodNeighbor, SolutionData<model::MaterialT>::SolutionHeterogeneousNeighbor, MatrixEpsilon);
-    testConsistency(qgodLocal, qgodNeighbor, StructuralEpsilon);
-    testProjector(qgodNeighbor, StructuralEpsilon);
+    testMatrix(qgodLocal, SolutionData<MaterialT>::SolutionHeterogeneousLocal, MatrixEpsilon);
+    testMatrix(qgodNeighbor, SolutionData<MaterialT>::SolutionHeterogeneousNeighbor, MatrixEpsilon);
+    testConsistency(qgodLocal, qgodNeighbor, Quantities, StructuralEpsilon);
+    testProjector(qgodNeighbor, Quantities, StructuralEpsilon);
   }
 }
+TEST_CASE_TEMPLATE("Between an anisotropic and an isotropic solid, the Godunov state is the "
+                   "isotropic one where the anisotropic solid is isotropic" *
+                       doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  if constexpr (model::SameFamily<MaterialT, model::ElasticMaterial>) {
+    using real = Real<Cfg>;
+    constexpr double Epsilon = SolutionData<MaterialT>::template MatrixEpsilon<real>;
+    constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
+
+    // the face with the normal along x, whose coordinates are the global ones
+    std::array<double, 36> rotation{};
+    model::getBondMatrix({1, 0, 0}, {0, 1, 0}, {0, 0, 1}, rotation);
+
+    const model::ElasticMaterial elastic(SolutionData<model::ElasticMaterial>::MaterialVal1);
+    const model::ElasticMaterial neighbor(SolutionData<model::ElasticMaterial>::MaterialVal2);
+
+    real referenceLocalData[tensor::QgodLocal<Cfg>::size()]{};
+    real referenceNeighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+    real localData[tensor::QgodLocal<Cfg>::size()]{};
+    real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+    auto referenceLocal = init::QgodLocal<Cfg>::view::create(referenceLocalData);
+    auto referenceNeighbor = init::QgodNeighbor<Cfg>::view::create(referenceNeighborData);
+    auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+    auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
+
+    const auto check = [&](auto& computed, auto& reference) {
+      double diffSquared = 0.0;
+      double referenceSquared = 0.0;
+      for (std::size_t i = 0; i < Quantities; ++i) {
+        for (std::size_t j = 0; j < Quantities; ++j) {
+          const auto diff = castReal(computed(i, j)) - castReal(reference(i, j));
+          diffSquared += diff * diff;
+          referenceSquared += castReal(reference(i, j)) * castReal(reference(i, j));
+        }
+      }
+      checkRelative(diffSquared, referenceSquared, Epsilon);
+    };
+
+    if constexpr (std::is_same_v<MaterialT, model::AnisotropicMaterial>) {
+      // an anisotropic cell with an isotropic neighbor
+      model::getTransposedGodunovState(
+          elastic, neighbor, FaceType::Regular, referenceLocal, referenceNeighbor);
+      model::getFaceGodunovState(rotation,
+                                 model::AnisotropicMaterial(elastic),
+                                 neighbor,
+                                 FaceType::Regular,
+                                 qgodLocal,
+                                 qgodNeighbor);
+    } else {
+      // a cell of an isotropic solid with an anisotropic neighbor; the Riemann problem of a
+      // viscoelastic solid is posed with its elastic part
+      const MaterialT local(SolutionData<MaterialT>::MaterialVal1);
+      model::getTransposedGodunovState(static_cast<const model::ElasticMaterial&>(local),
+                                       neighbor,
+                                       FaceType::Regular,
+                                       referenceLocal,
+                                       referenceNeighbor);
+      model::getFaceGodunovState(rotation,
+                                 local,
+                                 model::AnisotropicMaterial(neighbor),
+                                 FaceType::Regular,
+                                 qgodLocal,
+                                 qgodNeighbor);
+    }
+    check(qgodLocal, referenceLocal);
+    check(qgodNeighbor, referenceNeighbor);
+  }
+}
+
+/**
+ * The Godunov states of a poroelastic solid hold its waves, whatever basis the eigensolver returns
+ * for them. On a face within the solid, the projector P onto the outgoing waves (the transpose of
+ * QgodNeighbor) commutes with the Jacobian A along the normal; at a free surface, the state maps
+ * the tractions of every outgoing wave, a column of P, to minus its velocities. Both are measured
+ * in the balanced basis of A (see eigenvalues::balance), in which the stresses and the velocities
+ * of a wave compare. Besides the materials of the other tests, the materials are four, drawn at
+ * random, for which Eigen 3.4.0 returns the eigenvectors of the shear waves parallel, or with
+ * complex factors that leave their real parts close to zero.
+ */
+TEST_CASE_TEMPLATE("The Godunov states of a poroelastic solid hold its waves" *
+                       doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  if constexpr (std::is_same_v<MaterialT, model::PoroElasticMaterial>) {
+    using real = Real<Cfg>;
+    constexpr std::size_t Quantities = MaterialT::NumQuantities;
+    constexpr double Epsilon = std::max(1e-13, 1e2 * std::numeric_limits<real>::epsilon());
+    using Matrix = Eigen::Matrix<double, Quantities, Quantities>;
+
+    const std::array<int, 4> tractions = {0, 3, 5, 9};
+    const std::array<int, 6> velocities = {6, 7, 8, 10, 11, 12};
+    const std::vector<std::vector<double>> materials = {SolutionData<MaterialT>::MaterialVal1,
+                                                        SolutionData<MaterialT>::MaterialVal2,
+                                                        {44564636678.115028,
+                                                         2890.0262629452109,
+                                                         21791374128.141182,
+                                                         13692636429.049688,
+                                                         0.073859362721722624,
+                                                         1.8347793308397006e-15,
+                                                         2.8557363252934556,
+                                                         2477306928.3512659,
+                                                         1005.7302325633887,
+                                                         0.001},
+                                                        {23779612930.962402,
+                                                         2391.5765046602664,
+                                                         8116829825.9581985,
+                                                         17511912363.283329,
+                                                         0.063505100561300445,
+                                                         1.5665912677342567e-13,
+                                                         2.3917663307696793,
+                                                         2219620186.7326226,
+                                                         1040.5566790854302,
+                                                         0.001},
+                                                        {35309325206.656868,
+                                                         2554.3280264548694,
+                                                         20172166757.33548,
+                                                         2443508260.8886094,
+                                                         0.34109863490187897,
+                                                         4.2115433437873606e-15,
+                                                         1.6533820054665773,
+                                                         2242569169.0628324,
+                                                         1048.9297326676815,
+                                                         0.001},
+                                                        {50339484502.353134,
+                                                         2078.7721615636492,
+                                                         20256335086.400734,
+                                                         14144301454.696543,
+                                                         0.33633906593111418,
+                                                         2.5463020317398182e-16,
+                                                         2.4666003072817011,
+                                                         2317561307.7610407,
+                                                         1028.5550706784359,
+                                                         0.001}};
+
+    for (const auto& values : materials) {
+      const MaterialT material(values);
+
+      std::array<double, Quantities * Quantities> transposedData{};
+      auto transposed =
+          yateto::DenseTensorView<2, double>(transposedData.data(), {Quantities, Quantities});
+      model::MaterialSetup<MaterialT>::getTransposedCoefficientMatrix(material, 0, transposed);
+      Matrix balanced;
+      for (std::size_t i = 0; i < Quantities; ++i) {
+        for (std::size_t j = 0; j < Quantities; ++j) {
+          balanced(i, j) = transposed(j, i);
+        }
+      }
+      const auto scale = eigenvalues::balance(balanced);
+
+      real localData[tensor::QgodLocal<Cfg>::size()]{};
+      real neighborData[tensor::QgodNeighbor<Cfg>::size()]{};
+      auto qgodLocal = init::QgodLocal<Cfg>::view::create(localData);
+      auto qgodNeighbor = init::QgodNeighbor<Cfg>::view::create(neighborData);
+      model::getTransposedGodunovState(
+          material, material, FaceType::Regular, qgodLocal, qgodNeighbor);
+      Matrix projector;
+      for (std::size_t i = 0; i < Quantities; ++i) {
+        for (std::size_t j = 0; j < Quantities; ++j) {
+          projector(i, j) = castReal(qgodNeighbor(j, i)) * scale(j) / scale(i);
+        }
+      }
+      const double commutator = (balanced * projector - projector * balanced).cwiseAbs().maxCoeff();
+      CHECK(commutator <=
+            Epsilon * balanced.cwiseAbs().maxCoeff() * projector.cwiseAbs().maxCoeff());
+
+      model::getTransposedGodunovState(
+          material, material, FaceType::FreeSurface, qgodLocal, qgodNeighbor);
+      for (std::size_t column = 0; column < Quantities; ++column) {
+        double residual = 0.0;
+        for (const auto velocity : velocities) {
+          double sum = projector(velocity, column);
+          for (const auto traction : tractions) {
+            sum += castReal(qgodLocal(traction, velocity)) * scale(traction) / scale(velocity) *
+                   projector(traction, column);
+          }
+          residual = std::max(residual, std::abs(sum));
+        }
+        CHECK(residual <= Epsilon * std::max(projector.col(column).cwiseAbs().maxCoeff(), 1.0));
+      }
+    }
+  }
+}
+
 } // namespace seissol::unit_test

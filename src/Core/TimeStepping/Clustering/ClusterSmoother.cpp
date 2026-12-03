@@ -14,13 +14,12 @@
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/Parallel/MPI.h"
-#include "Simulation/Parameters/MeshParameters.h"
 
 #include <PUML/Downward.h>
+#include <PUML/Types.h>
 #include <PUML/Upward.h>
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <mpi.h>
 #include <unordered_map>
 #include <utility>
@@ -29,29 +28,28 @@
 
 namespace seissol::initializer {
 
-FaceType decodeFaceType(const void* boundaryCond,
+FaceType decodeFaceType(const geometry::BoundaryTagsView& boundaryTags,
                         std::size_t cell,
-                        std::uint8_t face,
-                        parameters::BoundaryFormat boundaryFormat,
+                        std::size_t face,
                         const FaceMap& faceMap) {
-  const auto tag = seissol::geometry::decodeBoundary(boundaryCond, cell, face, boundaryFormat);
+  const auto tag = boundaryTags.tag(cell, face);
   const auto faceType = faceMap.at(tag);
   if (!faceType.has_value()) {
     logError() << "Read invalid face tag during cluster determining:" << tag;
   }
-  return faceType.value();
+  return *faceType;
 }
 
 // PUML's traversal API works in `PUML::LocalId` face and cell ids, and MPI counts are `int`.
 // Those types appear verbatim wherever this file talks to either library; everything in between
 // uses `std::size_t`.
 ClusterSmoother::ClusterSmoother(const geometry::PumlMesh& mesh,
-                                 parameters::BoundaryFormat boundaryFormat,
+                                 const geometry::PumlCellArrays& arrays,
                                  const FaceMap& faceMap)
-    : mesh_(&mesh), boundaryFormat_(boundaryFormat), faceMap_(&faceMap) {
+    : mesh_(&mesh), arrays_(arrays), faceMap_(&faceMap) {
   const auto& cells = mesh_->cells();
   const auto& faces = mesh_->faces();
-  const void* boundaryCond = geometry::boundaryTagsOf(*mesh_, boundaryFormat_);
+  const auto boundaryTags = geometry::boundaryTagsOf(*mesh_, arrays_);
 
   std::unordered_map<int, std::vector<std::size_t>> rankToSharedFacesPre;
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
@@ -59,7 +57,7 @@ ClusterSmoother::ClusterSmoother(const geometry::PumlMesh& mesh,
     bool atBoundary = false;
     PUML::Downward::faces(*mesh_, cells[cell], faceids);
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      const auto boundary = decodeFaceType(boundaryCond, cell, f, boundaryFormat_, *faceMap_);
+      const auto boundary = decodeFaceType(boundaryTags, cell, f, *faceMap_);
       // Continue for regular, dynamic rupture, and periodic boundary cells
       if (isInternalFaceType(boundary)) {
         // We treat MPI neighbors later
@@ -77,9 +75,9 @@ ClusterSmoother::ClusterSmoother(const geometry::PumlMesh& mesh,
   }
 
   for (auto& sharedFaces : rankToSharedFacesPre) {
-    std::sort(sharedFaces.second.begin(),
-              sharedFaces.second.end(),
-              [&](unsigned int a, unsigned int b) { return faces[a].gid() < faces[b].gid(); });
+    std::ranges::sort(sharedFaces.second, [&](unsigned int a, unsigned int b) {
+      return faces[a].gid() < faces[b].gid();
+    });
   }
 
   rankToSharedFaces_ =
@@ -110,8 +108,10 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
 
   const auto& cells = mesh_->cells();
   const auto& faces = mesh_->faces();
-  const void* boundaryCond = geometry::boundaryTagsOf(*mesh_, boundaryFormat_);
+  const auto boundaryTags = geometry::boundaryTagsOf(*mesh_, arrays_);
 
+  // A cell reads the clusters of its neighbors while the threads of their cells may update them;
+  // whether it sees the old or the new value only decides how many sweeps the relaxation takes.
 #pragma omp parallel for reduction(+ : numberOfReductions)
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
     std::size_t timeCluster = clusterIds[cell];
@@ -119,7 +119,7 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
     PUML::LocalId faceids[Cell::NumFaces]{};
     PUML::Downward::faces(*mesh_, cells[cell], faceids);
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      const auto boundary = decodeFaceType(boundaryCond, cell, f, boundaryFormat_, *faceMap_);
+      const auto boundary = decodeFaceType(boundaryTags, cell, f, *faceMap_);
       // Continue for regular, dynamic rupture, and periodic boundary cells
       if (isInternalFaceType(boundary)) {
         // We treat MPI neighbors later
@@ -129,7 +129,9 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
           PUML::Upward::cells(*mesh_, face, cellIds);
 
           const auto neighborCell = (cellIds[0] == cell) ? cellIds[1] : cellIds[0];
-          const auto otherTimeCluster = clusterIds[static_cast<std::size_t>(neighborCell)];
+          std::size_t otherTimeCluster{};
+#pragma omp atomic read
+          otherTimeCluster = clusterIds[static_cast<std::size_t>(neighborCell)];
 
           // the rule yields a non-negative index difference, so the sum cannot wrap
           const auto admissible = otherTimeCluster + rule.differenceFor(boundary);
@@ -141,6 +143,7 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
         }
       }
     }
+#pragma omp atomic write
     clusterIds[cell] = timeCluster;
   }
 
@@ -171,7 +174,9 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
 
   MPI_Waitall(2 * numExchanges, requests_.data(), MPI_STATUSES_IGNORE);
 
+  // an index loop; OpenMP loop constructs take range-based loops only from OpenMP 5.0 on
 #pragma omp parallel for reduction(+ : numberOfReductions)
+  // NOLINTNEXTLINE(modernize-loop-convert)
   for (std::size_t bcell = 0; bcell < boundaryCells_.size(); ++bcell) {
     const auto cell = boundaryCells_[bcell];
     std::size_t& timeCluster = clusterIds[cell];
@@ -179,7 +184,7 @@ std::size_t ClusterSmoother::relaxOnce(std::vector<std::size_t>& clusterIds,
     PUML::LocalId faceids[Cell::NumFaces]{};
     PUML::Downward::faces(*mesh_, cells[cell], faceids);
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      const auto boundary = decodeFaceType(boundaryCond, cell, f, boundaryFormat_, *faceMap_);
+      const auto boundary = decodeFaceType(boundaryTags, cell, f, *faceMap_);
       // Continue for regular, dynamic rupture, and periodic boundary cells
       if (isInternalFaceType(boundary)) {
         // We treat MPI neighbors later
@@ -208,14 +213,9 @@ std::size_t ClusterSmoother::relax(std::vector<std::size_t>& clusterIds,
   std::size_t totalNumberOfReductions = 0;
   std::size_t globalNumberOfReductions = 0;
   do {
-    std::size_t localNumberOfReductions = relaxOnce(clusterIds, rule);
+    const std::size_t localNumberOfReductions = relaxOnce(clusterIds, rule);
 
-    MPI_Allreduce(&localNumberOfReductions,
-                  &globalNumberOfReductions,
-                  1,
-                  Mpi::castToMpiType<std::size_t>(),
-                  MPI_SUM,
-                  comm);
+    globalNumberOfReductions = Mpi::mpi.allreduce(localNumberOfReductions, MPI_SUM, comm);
     totalNumberOfReductions += globalNumberOfReductions;
   } while (globalNumberOfReductions > 0);
   return totalNumberOfReductions;

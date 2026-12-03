@@ -10,25 +10,20 @@
 
 #include "MemoryManager.h"
 
-#include "Core/Kernels/Common.h"
+#include "Alignment.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/GlobalData.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Features/DynamicRupture/Misc.h"
-#include "Features/DynamicRupture/Setup/Factory.h"
-#include "Features/DynamicRupture/Setup/ReadParameters.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
-#include "GeneratedCode/init.h"
-#include "GeneratedCode/tensor.h"
-#include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 
 #include <memory>
-#include <utility>
 #include <utils/logger.h>
+#include <vector>
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
@@ -37,41 +32,20 @@
 
 namespace seissol::initializer {
 
-MemoryManager::MemoryManager(seissol::SeisSol& instance) : seissolInstance_(instance) {}
+MemoryManager::MemoryManager(seissol::SeisSol& instance)
+    : seissolInstance_(instance), iniConds_(builtConfigCount()) {}
 
 void MemoryManager::initialize() {
   // initialize global matrices
-  GlobalDataInitializerOnHost::init(globalDataOnHost_, memoryAllocator_, memory::Memkind::Standard);
-  if constexpr (seissol::isDeviceOn()) {
-    GlobalDataInitializerOnDevice::init(
-        globalDataOnDevice_, memoryAllocator_, memory::Memkind::DeviceGlobalMemory);
-  }
-}
-
-void MemoryManager::initializeFrictionLaw() {
-  const auto& params = seissolInstance_.parameters().drParameters;
-  const auto drParameters = std::make_shared<parameters::DRParameters>(params);
-  logInfo() << "Initialize Friction Model";
-
-  logInfo() << "Friction law:" << dr::misc::frictionLawName(drParameters->frictionLawType).c_str()
-            << "(" << static_cast<int>(drParameters->frictionLawType) << ")";
-  logInfo() << "Thermal pressurization:" << (drParameters->isThermalPressureOn ? "on" : "off");
-
-  const auto factory = seissol::dr::factory::getFactory(drParameters, seissolInstance_);
-  auto product = factory->produce();
-  dynRup_ = std::move(product.storage);
-  drInitializer_ = std::move(product.initializer);
-  frictionLaw_ = std::move(product.frictionLaw);
-  frictionLawDevice_ = std::move(product.frictionLawDevice);
-  faultOutputManager_ = std::move(product.output);
-}
-
-void MemoryManager::initFrictionData() {
-  const auto& params = seissolInstance_.parameters().drParameters;
-  if (params.isDynamicRuptureEnabled) {
-
-    drInitializer_->initializeFault(drStorage_);
-  }
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    GlobalDataInitializerOnHost::init<Cfg>(
+        globalData_.onHost<Cfg>(), memoryAllocator_, memory::Memkind::Standard);
+    if constexpr (seissol::isDeviceOn()) {
+      GlobalDataInitializerOnDevice::init<Cfg>(
+          globalData_.onDevice<Cfg>(), memoryAllocator_, memory::Memkind::DeviceGlobalMemory);
+    }
+  });
 }
 
 void MemoryManager::synchronizeTo(AllocationPlace place) {
@@ -84,15 +58,17 @@ void MemoryManager::synchronizeTo(AllocationPlace place) {
   void* defaultStream = nullptr;
 
 #ifdef ACL_DEVICE
-  defaultStream = device::DeviceInstance::getInstance().api->getDefaultStream();
+  defaultStream = device::DeviceInstance::instance().api().getDefaultStream();
 #endif
   ltsStorage_.synchronizeTo(place, defaultStream);
-  drStorage_.synchronizeTo(place, defaultStream);
   boundaryStorage_.synchronizeTo(place, defaultStream);
   surfaceStorage_.synchronizeTo(place, defaultStream);
+  for (auto& feature : seissolInstance_.features()) {
+    feature->synchronizeTo(place, defaultStream);
+  }
 
 #ifdef ACL_DEVICE
-  device::DeviceInstance::getInstance().api->syncDefaultStreamWithHost();
+  device::DeviceInstance::instance().api().syncDefaultStreamWithHost();
 #endif
 }
 
