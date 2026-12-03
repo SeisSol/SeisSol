@@ -38,7 +38,10 @@ environment. Each script describes its steps and its environment at its top:
 `common.sh` holds what they share (the environment of MPI on the runners, and
 an empty directory `keep` in the session directory of Open MPI 4,
 `<tmpdir>/ompi.<host>.<uid>`, which keeps the jobs of MPI that the tests start
-at the same time from removing it under each other's feet),
+at the same time from removing it under each other's feet; the kernels of
+Haswell for the OpenBLAS of numpy, `OPENBLAS_CORETYPE`, since the old one of
+the Intel image multiplies large matrices wrongly with those it takes on a CPU
+with AVX512-BF16),
 `build-easi.sh` builds easi as the jobs need it. The checks of the code itself
 (clang-format, the headers, flake8, ...) run with
 [pre-commit](https://pre-commit.com/): `pre-commit run --all-files`.
