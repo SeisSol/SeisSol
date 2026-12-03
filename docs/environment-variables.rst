@@ -184,6 +184,12 @@ each cluster that holds fewer than ``n`` fault faces in its two layers, independ
 (``0`` combines none). Combining the faces alone makes the interior cells wait for the halo through
 the faces they share with the copy faces, so it rarely pays off.
 
+Energy
+------
+
+SeisSol counts the energy of the nodes of a run where they have sensors that can be read (see :ref:`run-energy`). With
+``SEISSOL_ENERGY=0``, it does not look for them, and loads none of the management libraries of the GPU vendors.
+
 Persistent MPI operations
 -------------------------
 
