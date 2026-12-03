@@ -12,9 +12,11 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CELLDATA_H_
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -29,8 +31,16 @@ namespace seissol {
 // data for the cell local integration
 template <typename Cfg>
 struct alignas(Alignment) LocalIntegrationData {
-  // star matrices
-  Real<Cfg> starMatrices[3][seissol::tensor::star<Cfg>::size(0)]{};
+  // star matrices, where the cell carries them assembled
+  Real<Cfg> starMatrices[3][zeroGuard(FactoredStar ? 0 : seissol::tensor::star<Cfg>::size(0))]{};
+
+  // the rows of the inverse Jacobian and the coefficients of the material, where it does not
+  // (FactoredStar): the kernels scale the fixed structures of the operator by them
+  Real<Cfg> referenceGradients[3][zeroGuard(FactoredStar ? Cell::Dim : 0)]{};
+  // one per coefficient (and, where the material varies inside the cell, one per sample point of
+  // it, the sample index the faster one)
+  Real<Cfg> materialCoefficients[zeroGuard(FactoredStar ? StarCoefficientCount : 0)]
+                                [zeroGuard(FactoredStar ? MaterialSampleCount : 0)]{};
 
   // flux solver for element local contribution
   Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};

@@ -28,6 +28,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
@@ -171,16 +172,30 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         gradZeta[i] = grad(2, i);
       }
 
-      seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 0, matAT);
-      seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 1, matBT);
-      seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 2, matCT);
+      if constexpr (FactoredStar) {
+        // the rows of the inverse Jacobian and the coefficients of the material, which the
+        // kernels scale the fixed structures of the operator by (see kernels::bindStarOperands)
+        for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+          for (std::size_t component = 0; component < Cell::Dim; ++component) {
+            localIntegration[cell].referenceGradients[dim][component] = grad(dim, component);
+          }
+        }
+        const auto coefficients = seissol::model::getStarCoefficients<Cfg>(materialLocal);
+        for (std::size_t i = 0; i < coefficients.size(); ++i) {
+          localIntegration[cell].materialCoefficients[i][0] = coefficients[i];
+        }
+      } else {
+        seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 0, matAT);
+        seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 1, matBT);
+        seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 2, matCT);
 
-      setStarMatrix<Cfg>(
-          matATData, matBTData, matCTData, gradXi, localIntegration[cell].starMatrices[0]);
-      setStarMatrix<Cfg>(
-          matATData, matBTData, matCTData, gradEta, localIntegration[cell].starMatrices[1]);
-      setStarMatrix<Cfg>(
-          matATData, matBTData, matCTData, gradZeta, localIntegration[cell].starMatrices[2]);
+        setStarMatrix<Cfg>(
+            matATData, matBTData, matCTData, gradXi, localIntegration[cell].starMatrices[0]);
+        setStarMatrix<Cfg>(
+            matATData, matBTData, matCTData, gradEta, localIntegration[cell].starMatrices[1]);
+        setStarMatrix<Cfg>(
+            matATData, matBTData, matCTData, gradZeta, localIntegration[cell].starMatrices[2]);
+      }
 
       const double volume = MeshTools::volume(elements[meshId], vertices);
 

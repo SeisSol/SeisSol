@@ -274,15 +274,15 @@ if (CURVILINEAR AND EQUATIONS MATCHES "visco|poro")
     "the rate of the momentum in the weak form, and its volume term together with a source "
     "term has not been done.")
 endif()
-# The code generation has the factored star and what builds on it, but the cells cannot carry it
-# yet: their data and its setup (the coefficients of the material and the rows of the Jacobian of a
-# cell, a material sampled inside it, curved and weight-adjusted cells) follow the face traces.
-foreach(_option FACTORED_STAR MATERIAL_NODAL CURVILINEAR)
+# The code generation has what builds on the factored star, but the cells cannot carry it yet: their
+# data and its setup for a material sampled inside a cell and for curved and weight-adjusted cells
+# follow.
+foreach(_option MATERIAL_NODAL CURVILINEAR)
   if (${_option})
     message(FATAL_ERROR
-      "${_option}=ON is not available yet: the setup of the cells for the factored star, a "
-      "material that varies inside a cell and curved cells has not been ported onto the data of "
-      "the cells and their setup here.")
+      "${_option}=ON is not available yet: the setup of the cells for a material that varies "
+      "inside a cell and for curved cells has not been ported onto the data of the cells and "
+      "their setup here.")
   endif()
 endforeach()
 # Likewise the bases besides the Dubiner one: the code generation and the sampling of the basis have

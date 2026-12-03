@@ -15,14 +15,18 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/VolumeTerm.h"
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -42,6 +46,8 @@ class SpaceTimePredictorTestFixture {
   Real<Cfg> starMatrices1_[tensor::star<Cfg>::size(1)];
   Real<Cfg> starMatrices2_[tensor::star<Cfg>::size(2)];
   Real<Cfg> sourceMatrix_[tensor::ET<Cfg>::size()];
+  //! the operator as a cell carries it (see prepareModel)
+  LocalIntegrationData<Cfg> localIntegration_{};
   Real<Cfg> zMatrix_[seissol::model::PoroElasticMaterial::NumQuantities]
                     [tensor::Zinv<Cfg>::size(0)];
 
@@ -103,6 +109,28 @@ class SpaceTimePredictorTestFixture {
     setStarMatrix(atData, btData, ctData, gradXi, starMatrices0_);
     setStarMatrix(atData, btData, ctData, gradEta, starMatrices1_);
     setStarMatrix(atData, btData, ctData, gradZeta, starMatrices2_);
+
+    // The three matrices above state the system the predictor has to solve; what a cell hands the
+    // kernel is whatever the build has it carry (kernels::bindStarOperands): the matrices, or the
+    // rows of the inverse Jacobian and the coefficients of the material (FactoredStar).
+    if constexpr (FactoredStar) {
+      for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+        for (std::size_t component = 0; component < Cell::Dim; ++component) {
+          localIntegration_.referenceGradients[dim][component] = grad(dim, component);
+        }
+      }
+      const auto coefficients = model::getStarCoefficients<Cfg>(material);
+      for (std::size_t i = 0; i < coefficients.size(); ++i) {
+        localIntegration_.materialCoefficients[i][0] = coefficients[i];
+      }
+    } else {
+      const std::array<const Real<Cfg>*, 3> matrices{
+          starMatrices0_, starMatrices1_, starMatrices2_};
+      for (std::size_t dim = 0; dim < 3; ++dim) {
+        std::copy_n(
+            matrices[dim], tensor::star<Cfg>::size(dim), localIntegration_.starMatrices[dim]);
+      }
+    }
 
     // prepare sourceterm
     auto et = init::ET<Cfg>::view::create(sourceMatrix_);
@@ -172,10 +200,9 @@ class SpaceTimePredictorTestFixture {
     seissol::kernel::spaceTimePredictor<Cfg> krnl;
     prepareKernel(krnl);
 
-    // the predictor scales the operator by the timestep itself
-    krnl.star(0) = starMatrices0_;
-    krnl.star(1) = starMatrices1_;
-    krnl.star(2) = starMatrices2_;
+    // the predictor reads the operator the way a cell carries it, and scales it by the timestep
+    // itself
+    kernels::bindStarOperands<Cfg>(krnl, localIntegration_);
 
     for (size_t i = 0; i < seissol::model::PoroElasticMaterial::NumQuantities; i++) {
       krnl.Zinv(i) = zMatrix_[i];
