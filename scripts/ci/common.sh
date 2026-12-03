@@ -6,8 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 # Sourced by the scripts of the CI jobs (scripts/ci/jobs): the environment MPI runs in on the
-# runners and in the containers of the CI, with more ranks than cores and as root; the root of the
-# repository in SEISSOL_CI_ROOT; and ci_cpus, the number of CPUs.
+# runners and in the containers of the CI, with more ranks than cores and as root; the kernels of
+# OpenBLAS for numpy; the root of the repository in SEISSOL_CI_ROOT; and ci_cpus, the number of
+# CPUs.
 
 export OMPI_MCA_rmaps_base_oversubscribe=1
 export PRTE_MCA_rmaps_base_oversubscribe=1
@@ -29,6 +30,16 @@ ci_keep_mpi_session_dir() {
   mkdir -p "${top}/keep" && chmod 700 "${top}" || true
 }
 ci_keep_mpi_session_dir
+
+# The numpy of the image of the Intel compilers (seissol/gha-gpu-intel, Ubuntu 22.04: numpy 1.21.5
+# on OpenBLAS 0.3.20) multiplies large matrices wrongly with the kernels that OpenBLAS takes for
+# Cooper Lake, as it does on a runner whose CPU has AVX512-BF16: in fault1d.py self-test, a product
+# of a 150001 x 3 and a 3 x 6 matrix came out with a relative error of 1.3 (SeisSol/SeisSol run
+# 47000678947, icx-2024). The kernels of Haswell run on every runner of x86; the OpenBLAS of the
+# other images computes the product right with either.
+if [ "$(uname -m)" = x86_64 ]; then
+  export OPENBLAS_CORETYPE="${OPENBLAS_CORETYPE:-Haswell}"
+fi
 
 SEISSOL_CI_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SEISSOL_CI_ROOT

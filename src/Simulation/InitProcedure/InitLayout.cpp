@@ -18,6 +18,7 @@
 #include "Core/TimeStepping/Feature.h"
 #include "Core/TimeStepping/Layout/CellLayout.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "Core/TimeStepping/Layout/MeshLayout.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -132,8 +133,21 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   ltsStorage.setSnapshots(keepOutputSnapshots(seissolInstance.env()));
   ltsStorage.fixate();
 
+  // the order of the cells within the interior layers (CellOrder)
+  const auto cellOrderName = seissolInstance.env().get<std::string>("CELL_ORDER", "morton");
+  auto cellOrder = CellOrder::Morton;
+  if (cellOrderName == "file") {
+    cellOrder = CellOrder::File;
+  } else if (cellOrderName != "morton") {
+    logError() << "SEISSOL_CELL_ORDER is" << cellOrderName << "; it takes morton or file.";
+  }
+  logInfo() << "Cells within the interior layers:"
+            << (cellOrder == CellOrder::Morton ? "along a Morton curve of their centroids"
+                                               : "in the mesh's order");
+
   // the cells in their layers, with their neighbors and what they keep for them
-  const auto meshLayoutCopy = setupCells(meshReader, colors, copyCount, ltsStorage, backmap);
+  const auto meshLayoutCopy =
+      setupCells(meshReader, colors, copyCount, ltsStorage, backmap, cellOrder);
 
   // what the features note on the cells, e.g. which of them may yield
   for (auto& feature : features) {

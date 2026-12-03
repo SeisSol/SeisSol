@@ -10,6 +10,7 @@
 
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/HostData.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Numerical/Transformation.h"
@@ -72,6 +73,16 @@ class AnalysisWriter {
   }
 
   void printAnalysis(double simulationTime);
+
+  /// Whether printAnalysis() compares the cells with the initial condition: once it is set up
+  /// (init()), for an initial condition that is a solution (not zero, travelling or a pressure
+  /// injection).
+  [[nodiscard]] bool analyses() const;
+
+  /// The variables printAnalysis() reads on the host, which get copied there from the device at the
+  /// end of the simulation (as the modules say theirs, cf. Module::hostData()): the unknowns of the
+  /// cells, if it analyses; their material and mesh data live on the host only.
+  [[nodiscard]] initializer::HostData hostData() const;
 }; // class AnalysisWriter
 
 } // namespace seissol::writer

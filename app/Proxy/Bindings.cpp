@@ -60,7 +60,8 @@ PYBIND11_MODULE(seissol_proxy_bindings, module) {
       .def_readwrite("plasticity", &ProxyConfig::plasticity)
       .def_readwrite("friction_law", &ProxyConfig::frictionLaw)
       .def_readwrite("verbose", &ProxyConfig::verbose)
-      .def_readwrite("executor", &ProxyConfig::executor);
+      .def_readwrite("executor", &ProxyConfig::executor)
+      .def_readwrite("layer", &ProxyConfig::layer);
 
   py::class_<ProxyOutput>(module, "ProxyOutput")
       .def(py::init<>())

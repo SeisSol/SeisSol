@@ -137,14 +137,15 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
                       const CellColors& colors,
                       std::size_t copyCount,
                       LTS::Storage& ltsStorage,
-                      LTS::Backmap& backmap) {
+                      LTS::Backmap& backmap,
+                      CellOrder cellOrder) {
   const auto rank = seissol::Mpi::mpi.rank();
   const auto ghostSize = meshReader.linearGhostlayer().size();
 
   logInfo() << "Creating mesh layout...";
 
   const auto meshLayout =
-      layoutCells(colors.cells, colors.ghostCells, ltsStorage.getColorMap(), meshReader);
+      layoutCells(colors.cells, colors.ghostCells, ltsStorage.getColorMap(), meshReader, cellOrder);
   auto meshLayoutCopy = meshLayout;
   for (auto& cluster : meshLayoutCopy) {
     for (auto& region : cluster.regions) {

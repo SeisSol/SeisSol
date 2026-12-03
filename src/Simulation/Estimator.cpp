@@ -36,7 +36,8 @@ auto costProxyConfig(ConfigId config, unsigned cells) -> proxy::ProxyConfig {
                             .mode = proxy::Mode::Cluster,
                             .verbose = false,
                             .executor = isDeviceOn() ? Executor::Device : Executor::Host,
-                            .config = config};
+                            .config = config,
+                            .layer = {}};
 }
 
 /// The time the cost run of `config` takes, the best of a few runs against noise on the machine.
@@ -75,7 +76,8 @@ auto miniSeisSol(ConfigId config) -> double {
                                         .mode = proxy::Mode::Cluster,
                                         .verbose = false,
                                         .executor = OnDevice ? Executor::Device : Executor::Host,
-                                        .config = config};
+                                        .config = config,
+                                        .layer = {}};
   proxyConfig.warmup = OnDevice ? 0.5 : 0.0;
 
   if (OnDevice) {
@@ -142,7 +144,8 @@ auto hostDeviceSwitch() -> int {
                            .kernels = {seissol::proxy::Kernel::Local},
                            .mode = proxy::Mode::Cluster,
                            .verbose = false,
-                           .executor = Executor::Host};
+                           .executor = Executor::Host,
+                           .layer = {}};
     const auto resultHost = proxy::runProxy(config);
     config.executor = Executor::Device;
     const auto resultDevice = proxy::runProxy(config);

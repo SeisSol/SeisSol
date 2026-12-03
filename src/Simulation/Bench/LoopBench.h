@@ -10,14 +10,35 @@
 #define SEISSOL_SRC_SIMULATION_BENCH_LOOPBENCH_H_
 
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Monitoring/Metric.h"
 #include "Simulation/Bench/Proxy.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace seissol::proxy {
+
+/// The cells of a real mesh layer, with their neighbors and face relations, as the storage
+/// offering's M2 harness writes them (prep_mesh.py): a header of two int64 (the cells, the ghost
+/// cells), then per cell int32 neighbor[4] (an index; at or past the cells a ghost; -1 none), int8
+/// relation[4] (the neighbor's face) and int8 type[4] (0 regular, 1 boundary, 3 dynamic rupture).
+/// It lets the proxy run its kernels on a mesh's neighbors in a given cell order (e.g. the file's
+/// or a Morton curve's) instead of random ones.
+struct ProxyLayer {
+  std::size_t ghosts{0};
+  std::vector<std::array<std::int32_t, Cell::NumFaces>> neighbors;
+  std::vector<std::array<std::int8_t, Cell::NumFaces>> relations;
+  std::vector<std::array<std::int8_t, Cell::NumFaces>> types;
+};
+
+/// Reads a ProxyLayer; throws std::runtime_error where the file cannot be read.
+std::shared_ptr<const ProxyLayer> readProxyLayer(const std::string& path);
 
 /// What the loops of the proxy run on (see SyntheticData).
 struct BenchSetup {
@@ -29,6 +50,8 @@ struct BenchSetup {
   //! (with dynamic rupture)
   FrictionLaw frictionLaw{};
   Executor executor{Executor::Host};
+  //! the neighbors and relations of a real mesh layer of `cells` cells, or none (random ones)
+  std::shared_ptr<const ProxyLayer> meshLayer;
 };
 
 /**

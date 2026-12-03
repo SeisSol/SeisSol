@@ -82,12 +82,15 @@ auto findKernel(const F& matches) -> const KernelName* {
 
 auto makeBench(const ProxyConfig& config) -> std::unique_ptr<LoopBench> {
   checkConfig(config);
+  // a real mesh layer gives the number of cells
+  const auto meshLayer = config.layer.empty() ? nullptr : readProxyLayer(config.layer);
   const BenchSetup setup{.config = config.config,
-                         .cells = config.cells,
+                         .cells = meshLayer != nullptr ? meshLayer->neighbors.size() : config.cells,
                          .dynamicRupture = needsDynamicRupture(config.kernels),
                          .plasticity = cellPlasticity(config),
                          .frictionLaw = config.frictionLaw,
-                         .executor = config.executor};
+                         .executor = config.executor,
+                         .meshLayer = meshLayer};
   return makeLoopBench(config.mode, setup);
 }
 
@@ -429,6 +432,11 @@ void checkConfig(const ProxyConfig& config) {
           ThermalPressurizationTypes.end()) {
     throw std::invalid_argument("Only the friction laws of rate and state have thermal "
                                 "pressurization (3, 4, 7, 103).");
+  }
+  if (!config.layer.empty() &&
+      (config.mode == Mode::Engine || needsDynamicRupture(config.kernels))) {
+    throw std::invalid_argument("A mesh layer runs the kernels without dynamic rupture, in the "
+                                "kernel and the cluster mode.");
   }
   if (config.mode == Mode::Engine) {
     if (config.kernels != std::vector<Kernel>{Kernel::All}) {

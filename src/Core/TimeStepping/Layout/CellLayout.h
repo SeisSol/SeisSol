@@ -14,6 +14,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Colormap.h"
 #include "Core/TimeStepping/Layout/Halo.h"
+#include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cstddef>
 #include <vector>
@@ -51,6 +52,9 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
  * the faces, ...), checks with the other ranks that the halo matches, and derives what every cell
  * keeps for its neighbors (see deriveLtsSetups()). Collective.
  *
+ * The cells of an interior layer follow each other in `cellOrder` (see CellOrder); those of the
+ * copy and ghost layers in the order of their halo regions.
+ *
  * Returns the cells of the layers with the regions of the halo, those of the copies included (see
  * bucketsAndCommunication()).
  */
@@ -58,7 +62,8 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
                       const CellColors& colors,
                       std::size_t copyCount,
                       LTS::Storage& storage,
-                      LTS::Backmap& backmap);
+                      LTS::Backmap& backmap,
+                      CellOrder cellOrder = CellOrder::Morton);
 
 } // namespace seissol::initializer
 
