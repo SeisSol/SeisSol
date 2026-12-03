@@ -13,10 +13,10 @@
 
 #include <doctest.h>
 
-#include "Common/Constants.h"
-#include "Equations/Datastructures.h"
-#include "Initializer/ParameterDB.h"
+#include "Core/Common/Constants.h"
+#include "Simulation/ParameterDB.h"
 #include "TestHelper.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <Eigen/Dense>
 #include <array>

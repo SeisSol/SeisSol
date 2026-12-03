@@ -9,16 +9,16 @@
 #define SEISSOL_SRC_RESULTWRITER_ENERGYQUADRATURE_H_
 
 #include "Alignment.h"
-#include "Common/Constants.h"
-#include "Equations/Energy.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Numerical/Quadrature.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "Kernels/Precision.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Numerical/Quadrature.h"
-#include "Solver/MultipleSimulations.h"
+#include "WavePropagation/Physics/Energy.h"
 
 #include <array>
 #include <cstddef>

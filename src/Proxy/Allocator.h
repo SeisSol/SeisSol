@@ -10,22 +10,22 @@
 #define SEISSOL_SRC_PROXY_ALLOCATOR_H_
 
 #include "Config.h"
-#include "Kernels/DynamicRupture.h"
-#include "Kernels/Local.h"
-#include "Kernels/Neighbor.h"
-#include "Kernels/Solver.h"
-#include "Memory/Descriptor/DynamicRupture.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Memory/GlobalData.h"
-#include "Memory/Tree/LTSTree.h"
-#include "Memory/Tree/Layer.h"
-#include "Parallel/Runtime/Stream.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/GlobalData.h"
+#include "Core/Memory/Tree/LTSTree.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/Runtime/Stream.h"
+#include "Features/DynamicRupture/Solver/DynamicRupture.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
+#include "WavePropagation/Solver/Local.h"
+#include "WavePropagation/Solver/Neighbor.h"
+#include "WavePropagation/Solver/Solver.h"
 
 #include <unordered_set>
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Initializer/BatchRecorders/Recorders.h"
+#include "Core/Kernels/BatchRecorders/Recorders.h"
 
 #include <Device/device.h>
 #endif

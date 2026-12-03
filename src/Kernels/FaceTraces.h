@@ -8,19 +8,19 @@
 #ifndef SEISSOL_SRC_KERNELS_FACETRACES_H_
 #define SEISSOL_SRC_KERNELS_FACETRACES_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Kernels/Common.h"
+#include "Core/Memory/Batch/Condition.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Initializer/BatchRecorders/DataTypes/Condition.h"
-#include "Initializer/BatchRecorders/DataTypes/ConditionalKey.h"
-#include "Initializer/BatchRecorders/DataTypes/ConditionalTable.h"
-#include "Initializer/BatchRecorders/DataTypes/EncodedConstants.h"
-#include "Kernels/Common.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Model/OperatorLayout.h"
-#include "Parallel/Runtime/Stream.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <algorithm>
 #include <array>

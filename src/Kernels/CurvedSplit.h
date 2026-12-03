@@ -8,16 +8,16 @@
 #ifndef SEISSOL_SRC_KERNELS_CURVEDSPLIT_H_
 #define SEISSOL_SRC_KERNELS_CURVEDSPLIT_H_
 
-#include "Common/Constants.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Initializer/CellLocalInformation.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Common.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Kernels/Common.h"
+#include "Core/Memory/CellLocalInformation.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Model/OperatorLayout.h"
-#include "Monitoring/Metric.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <array>
 #include <cstddef>

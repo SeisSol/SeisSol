@@ -7,14 +7,14 @@
 // SPDX-FileContributor: Sebastian Rettenberger
 
 #include "BuildInfo.h"
-#include "Common/ConfigHelper.h"
-#include "Initializer/InitProcedure/Init.h"
-#include "Initializer/Parameters/ParameterReader.h"
-#include "Initializer/Parameters/SeisSolParameters.h"
-#include "Modules/Modules.h"
-#include "Monitoring/Instrumentation.h"
-#include "Parallel/MPI.h"
-#include "SeisSol.h"
+#include "Core/Common/ConfigHelper.h"
+#include "Core/Common/Instrumentation.h"
+#include "Core/Data/ParameterReader.h"
+#include "Core/Modules/Modules.h"
+#include "Core/Parallel/MPI.h"
+#include "Simulation/InitProcedure/Init.h"
+#include "Simulation/Parameters/SeisSolParameters.h"
+#include "Simulation/SeisSol.h"
 
 #include <ctime>
 #include <exception>
@@ -28,7 +28,7 @@
 #include <yaml-cpp/yaml.h>
 
 #ifdef USE_ASAGI
-#include "Reader/AsagiModule.h"
+#include "Core/IO/Easi/AsagiModule.h"
 #endif
 
 #ifdef ACL_DEVICE

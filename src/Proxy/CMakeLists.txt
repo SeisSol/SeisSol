@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2024 SeisSol Group
+# SPDX-FileCopyrightText: 2026 SeisSol Group
 #
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
@@ -9,10 +9,11 @@ add_library(seissol-proxy OBJECT
     Allocator.cpp
     Common.cpp
     Kernel.cpp
-    KernelHost.cpp
     KernelDevice.cpp
+    KernelHost.cpp
     Runner.cpp
     Tools.cpp
+    Touch.cpp
 )
 
 target_link_libraries(seissol-proxy PUBLIC seissol-common-properties)

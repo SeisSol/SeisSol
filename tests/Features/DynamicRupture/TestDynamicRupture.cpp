@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2021 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include <doctest.h>
+
+#include "Misc.t.h"
+#include "Output/DataTypes.t.h"
+#include "Output/Geometry.t.h"
+#include "Output/GeometryPrimitives.t.h"
+#include "Output/OutputAux.t.h"
+#include "Output/PickpointSampling.t.h"
+#include "Output/Variables.t.h"
+#include "Physics/Dual.t.h"
+#include "Physics/RateAndStateCommon.t.h"
+#include "Physics/TPCommon.t.h"
+#include "Setup/AnisotropicImpedance.t.h" // IWYU pragma: keep
+#include "Setup/PoroelasticImpedance.t.h" // IWYU pragma: keep
+#include "Setup/ReadParameters.t.h"
+#include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep
+#include "Solver/FrictionSolverCommon.t.h"
+#include "StressSources.t.h"
+#include "Typedefs.t.h"

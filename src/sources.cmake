@@ -21,7 +21,7 @@ else()
 endif()
 
 target_sources(seissol-lib PRIVATE
-SeisSol.cpp
+Simulation/SeisSol.cpp
 )
 target_link_libraries(seissol-lib PUBLIC seissol-config)
 
@@ -29,9 +29,9 @@ target_link_libraries(seissol-lib PUBLIC seissol-config)
 
 if ("${EQUATIONS}" STREQUAL "elastic" OR "${EQUATIONS}" STREQUAL "acoustic" OR "${EQUATIONS}" STREQUAL "anisotropic")
   target_sources(seissol-lib PRIVATE
-    Kernels/LinearCK/Local.cpp
-    Kernels/LinearCK/Neighbor.cpp
-    Kernels/LinearCK/Time.cpp
+    WavePropagation/Solver/LinearCK/Local.cpp
+    WavePropagation/Solver/LinearCK/Neighbor.cpp
+    WavePropagation/Solver/LinearCK/Time.cpp
     )
   target_include_directories(seissol-common-properties INTERFACE Equations/elastic)
   target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_LINEARCK)
@@ -39,16 +39,16 @@ if ("${EQUATIONS}" STREQUAL "elastic" OR "${EQUATIONS}" STREQUAL "acoustic" OR "
 elseif ("${EQUATIONS}" STREQUAL "viscoelastic" OR "${EQUATIONS}" STREQUAL "viscoacoustic")
   if (SOLVER STREQUAL "linearckanelastic")
     target_sources(seissol-lib PRIVATE
-      Kernels/LinearCKAnelastic/Neighbor.cpp
-      Kernels/LinearCKAnelastic/Local.cpp
-      Kernels/LinearCKAnelastic/Time.cpp
+      WavePropagation/Solver/LinearCKAnelastic/Neighbor.cpp
+      WavePropagation/Solver/LinearCKAnelastic/Local.cpp
+      WavePropagation/Solver/LinearCKAnelastic/Time.cpp
     )
     target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_LINEARCKANELASTIC)
   else()
     target_sources(seissol-lib PRIVATE
-      Kernels/LinearCK/Local.cpp
-      Kernels/LinearCK/Neighbor.cpp
-      Kernels/LinearCK/Time.cpp
+      WavePropagation/Solver/LinearCK/Local.cpp
+      WavePropagation/Solver/LinearCK/Neighbor.cpp
+      WavePropagation/Solver/LinearCK/Time.cpp
     )
     target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_LINEARCK)
   endif()
@@ -56,9 +56,9 @@ elseif ("${EQUATIONS}" STREQUAL "viscoelastic" OR "${EQUATIONS}" STREQUAL "visco
 
 elseif ("${EQUATIONS}" STREQUAL "poroelastic")
   target_sources(seissol-lib PRIVATE
-    Kernels/LinearCK/Neighbor.cpp
-    Kernels/LinearCK/Local.cpp
-    Kernels/STP/Time.cpp
+    WavePropagation/Solver/LinearCK/Neighbor.cpp
+    WavePropagation/Solver/LinearCK/Local.cpp
+    WavePropagation/Solver/STP/Time.cpp
   )
   target_include_directories(seissol-common-properties INTERFACE Equations/poroelastic)
   target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_STP)
@@ -71,15 +71,15 @@ if (WITH_GPU)
   if ("${DEVICE_BACKEND}" STREQUAL "cuda" OR "${DEVICE_BACKEND}" STREQUAL "hip")
     set(DEVICE_SRC ${DEVICE_SRC}
       ${CMAKE_BINARY_DIR}/codegen/GeneratedCode/gpulike_subroutine.cpp
-      Kernels/DeviceAux/cudahip/PlasticityAux.cpp
-      DynamicRupture/FrictionLaws/GpuImpl/BaseFrictionSolverCudaHip.cpp
-      Kernels/PointSourceClusterCudaHip.cpp)
+      Features/Plasticity/Solver/DeviceAux/cudahip/PlasticityAux.cpp
+      Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolverCudaHip.cpp
+      Features/SourceTerm/Solver/PointSourceClusterCudaHip.cpp)
   elseif ("${DEVICE_BACKEND}" STREQUAL "hipsycl" OR "${DEVICE_BACKEND}" STREQUAL "acpp" OR "${DEVICE_BACKEND}" STREQUAL "oneapi")
     set(DEVICE_SRC ${DEVICE_SRC}
           ${CMAKE_BINARY_DIR}/codegen/GeneratedCode/gpulike_subroutine.cpp
-          Kernels/DeviceAux/sycl/PlasticityAux.cpp
-          DynamicRupture/FrictionLaws/GpuImpl/BaseFrictionSolverSycl.cpp
-          Kernels/PointSourceClusterSycl.cpp)
+          Features/Plasticity/Solver/DeviceAux/sycl/PlasticityAux.cpp
+          Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolverSycl.cpp
+          Features/SourceTerm/Solver/PointSourceClusterSycl.cpp)
   endif()
 
   make_device_lib(seissol-device-lib "${DEVICE_SRC}")

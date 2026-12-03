@@ -7,8 +7,8 @@
 #ifndef SEISSOL_SRC_DYNAMICRUPTURE_FAULTGEOMETRY_H_
 #define SEISSOL_SRC_DYNAMICRUPTURE_FAULTGEOMETRY_H_
 
-#include "Geometry/CellGeometry.h"
-#include "Geometry/FaceTransform.h"
+#include "Core/Geometry/CellGeometry.h"
+#include "Core/Geometry/FaceTransform.h"
 
 #include <cstddef>
 #include <optional>

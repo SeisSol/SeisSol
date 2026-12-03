@@ -9,15 +9,15 @@
 #define SEISSOL_SRC_INITIALIZER_MODEL_CELLFLUX_H_
 
 #include "Alignment.h"
-#include "Equations/Setup.h" // IWYU pragma: keep
+#include "Core/Common/BasicTypedefs.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Initializer/Parameters/ModelParameters.h"
 #include "Kernels/Precision.h"
-#include "Model/Common.h"
-#include "Model/OperatorLayout.h"
+#include "Simulation/Parameters/ModelParameters.h"
+#include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <algorithm>
 #include <array>

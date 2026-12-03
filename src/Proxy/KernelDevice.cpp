@@ -9,20 +9,20 @@
 
 #include "Allocator.h"
 #include "Common.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "Kernel.h"
-#include "Parallel/Runtime/Stream.h"
 
 #include <memory>
 
 #ifdef ACL_DEVICE
-#include "Common/Constants.h"
 #include "Constants.h"
-#include "Initializer/BasicTypedefs.h"
-#include "Initializer/BatchRecorders/DataTypes/EncodedConstants.h"
-#include "Kernels/Interface.h"
-#include "Kernels/Solver.h"
-#include "Kernels/TimeCommon.h"
-#include "Numerical/Quadrature.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
+#include "Core/Numerical/Quadrature.h"
+#include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/TimeCommon.h"
 #endif
 
 using namespace seissol::recording;

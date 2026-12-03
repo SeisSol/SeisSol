@@ -771,7 +771,7 @@ def generate(
         "#ifndef SEISSOL_GENERATEDCODE_COEFFICIENTS_H_\n",
         "#define SEISSOL_GENERATEDCODE_COEFFICIENTS_H_\n",
         "\n",
-        '#include "Model/CommonDatastructures.h"\n',
+        '#include "WavePropagation/Physics/CommonDatastructures.h"\n',
         "\n",
         "#include <array>\n",
         "#include <cstddef>\n",

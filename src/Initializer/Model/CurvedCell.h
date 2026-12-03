@@ -9,15 +9,15 @@
 #define SEISSOL_SRC_INITIALIZER_MODEL_CURVEDCELL_H_
 
 #include "Alignment.h"
-#include "Common/Constants.h"
-#include "Equations/Setup.h" // IWYU pragma: keep
+#include "Core/Common/Constants.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Geometry/CellTransform.h"
-#include "Geometry/FaceTransform.h"
 #include "Kernels/Precision.h"
-#include "Model/Common.h"
-#include "Model/OperatorLayout.h"
+#include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <array>
 #include <cmath>

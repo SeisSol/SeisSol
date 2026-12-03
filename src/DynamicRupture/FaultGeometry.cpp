@@ -7,12 +7,12 @@
 
 #include "FaultGeometry.h"
 
-#include "DynamicRupture/Misc.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "Core/Geometry/CellGeometry.h"
+#include "Core/Geometry/FaceTransform.h"
+#include "Core/Geometry/MeshReader.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/init.h"
-#include "Geometry/CellGeometry.h"
-#include "Geometry/FaceTransform.h"
-#include "Geometry/MeshReader.h"
-#include "Solver/MultipleSimulations.h"
 
 #include <cstddef>
 #include <optional>

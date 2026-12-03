@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2023 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "OutputParameters.h"
+
+#include "Core/Common/InputAux.h"
+#include "Core/Data/ParameterReader.h"
+#include "Features/Plasticity/Physics/Plasticity.h"
+#include "WavePropagation/Physics/Datastructures.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <limits>
+#include <string>
+#include <unordered_set>
+#include <utils/logger.h>
+#include <vector>
+
+namespace seissol::initializer::parameters {
+
+namespace {
+ProjectionMethod readProjectionMethod(ParameterReader* reader,
+                                      const std::string& field,
+                                      const std::string& defaultValue) {
+  return reader->readWithDefaultStringEnum<ProjectionMethod>(
+      field,
+      defaultValue,
+      {
+          {"pointwise", ProjectionMethod::Pointwise},
+          {"l2", ProjectionMethod::L2},
+      });
+}
+
+TimeSeriesMode readTimeSeriesMode(ParameterReader* reader,
+                                  const std::string& field,
+                                  const std::string& defaultValue) {
+  return reader->readWithDefaultStringEnum<TimeSeriesMode>(
+      field,
+      defaultValue,
+      {
+          {"snapshot", TimeSeriesMode::Snapshot},
+          {"incremental", TimeSeriesMode::Incremental},
+          {"monolith", TimeSeriesMode::Monolith},
+      });
+}
+
+std::string timeSeriesName(TimeSeriesMode mode) {
+  switch (mode) {
+  case TimeSeriesMode::Incremental:
+    return "incremental";
+  case TimeSeriesMode::Monolith:
+    return "monolith";
+  case TimeSeriesMode::Snapshot:
+    return "snapshot";
+  }
+  return "snapshot";
+}
+} // namespace
+
+void warnIntervalAndDisable(bool& enabled,
+                            double interval,
+                            const std::string& valName,
+                            const std::string& intName) {
+  if (enabled && interval <= 0) {
+    auto intPhrase = valName + " = 0";
+    logInfo() << "In your parameter file, you have specified a non-positive interval for" << intName
+              << ". This mechanism is deprecated and may be removed in a future version of "
+                 "SeisSol. Consider disabling the whole module by setting"
+              << valName << "to 0 instead by adding" << intPhrase
+              << "to the \"output\" section of your parameter file instead.";
+    // still, replicate the old behavior.
+    enabled = false;
+  }
+}
+
+CheckpointParameters readCheckpointParameters(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("output");
+
+  auto enabled = reader->readWithDefault("checkpoint", true);
+  double interval = 0.0;
+  if (enabled) {
+    interval = reader->readWithDefault("checkpointinterval", 0.0);
+    warnIntervalAndDisable(enabled, interval, "checkpoint", "checkpointinterval");
+  } else {
+    reader->markUnused({"checkpointinterval"});
+  }
+
+  reader->warnDeprecated({"checkpointbackend", "checkpointfile"});
+
+  return CheckpointParameters{enabled, interval};
+}
+
+ElementwiseFaultParameters readElementwiseParameters(ParameterReader* baseReader,
+                                                     const std::string& defaultTimeSeries) {
+  auto* reader = baseReader->readSubNode("elementwise");
+
+  const auto printTimeIntervalSec = reader->readWithDefault("printtimeinterval_sec", 1.0);
+  const auto outputMaskString =
+      reader->readWithDefault<std::string>("outputmask", "1 1 1 1 1 1 0 0 0 0 0 0");
+  const std::array<bool, 12> outputMask = convertStringToArray<bool, 12>(outputMaskString, false);
+  const auto refinementStrategy = reader->readWithDefaultEnum<FaultRefinement>(
+      "refinement_strategy",
+      FaultRefinement::None,
+      {FaultRefinement::Triple, FaultRefinement::Quad, FaultRefinement::None});
+  const int refinement = reader->readWithDefault("refinement", 2);
+  reader->warnDeprecated({"printintervalcriterion"});
+
+  const auto vtkorder = reader->readWithDefault("vtkorder", -1);
+
+  const auto timeSeries = readTimeSeriesMode(reader, "timeseries", defaultTimeSeries);
+
+  return ElementwiseFaultParameters{
+      printTimeIntervalSec, outputMask, refinementStrategy, refinement, vtkorder, timeSeries};
+}
+
+EnergyOutputParameters readEnergyParameters(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("output");
+
+  bool enabled = reader->readWithDefault("energyoutput", false);
+  const auto interval = reader->readWithDefault("energyoutputinterval", VeryLongTime);
+  warnIntervalAndDisable(enabled, interval, "energyoutput", "energyoutputinterval");
+
+  const auto computeVolumeEnergiesEveryOutput =
+      reader->readWithDefault("computevolumeenergieseveryoutput", 1);
+  const auto terminalOutput = reader->readWithDefault("energyterminaloutput", false);
+  const auto terminalPrecision = reader->readWithDefault("energyterminalprecision", 6);
+
+  auto* abortCriteriaReader = baseReader->readSubNode("abortcriteria");
+  const auto terminatorMaxTimePostRupture = abortCriteriaReader->readWithDefault(
+      "terminatormaxtimepostrupture", std::numeric_limits<double>::infinity());
+  const auto terminatorMomentRateThreshold = abortCriteriaReader->readWithDefault(
+      "terminatormomentratethreshold", -std::numeric_limits<double>::infinity());
+
+  return EnergyOutputParameters{enabled,
+                                computeVolumeEnergiesEveryOutput,
+                                interval,
+                                terminalOutput,
+                                terminalPrecision,
+                                terminatorMaxTimePostRupture,
+                                terminatorMomentRateThreshold};
+}
+
+FreeSurfaceOutputParameters readFreeSurfaceParameters(ParameterReader* baseReader,
+                                                      const std::string& defaultTimeSeries) {
+  auto* reader = baseReader->readSubNode("output");
+
+  auto enabled = reader->readWithDefault("surfaceoutput", false);
+  const auto interval = reader->readWithDefault("surfaceoutputinterval", VeryLongTime);
+  warnIntervalAndDisable(enabled, interval, "surfaceoutput", "surfaceoutputinterval");
+
+  const auto refinement = reader->readWithDefault("surfaceoutputrefinement", 0U);
+
+  // Every level splits each output triangle into four, and the whole refined surface is held in
+  // memory while the output is assembled. There is no level at which that stops working, so this
+  // states the price rather than refusing to pay it.
+  constexpr unsigned RefinementWarningDepth = 3;
+  if (refinement > RefinementWarningDepth) {
+    logWarning() << "surfaceoutputrefinement =" << refinement << "puts" << (1U << (2 * refinement))
+                 << "output cells on every surface face. Memory and output size grow by a factor "
+                    "of four with every level.";
+  }
+
+  const auto vtkorder = reader->readWithDefault("surfacevtkorder", -1);
+
+  // handle acoustic and elastic
+  std::string velocities;
+  for (std::size_t i = 0; i < seissol::model::MaterialT::VelocityOffset; ++i) {
+    velocities += "0 ";
+  }
+  velocities += "1 1 1";
+  const auto surfaceOutputMaskString = reader->readWithDefault("surfaceoutputmask", velocities);
+  const std::array<bool, seissol::model::MaterialT::NumQuantities> surfaceOutputMask =
+      convertStringToArray<bool, seissol::model::MaterialT::NumQuantities>(surfaceOutputMaskString,
+                                                                           false);
+
+  // The free-surface output has always been an average over each output subcell (cf. the former
+  // FreeSurfaceIntegrator::computeSubTriangleAverages), i.e. an L2 projection.
+  const auto projection = readProjectionMethod(reader, "surfaceprojection", "l2");
+
+  const auto timeSeries = readTimeSeriesMode(reader, "surfacetimeseries", defaultTimeSeries);
+
+  return FreeSurfaceOutputParameters{
+      enabled, refinement, interval, vtkorder, surfaceOutputMask, projection, timeSeries};
+}
+
+PickpointParameters readPickpointParameters(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("pickpoint");
+
+  const auto printTimeInterval = reader->readWithDefault("printtimeinterval", 1);
+
+  const auto interval = reader->readWithDefault("outputinterval", VeryLongTime);
+
+  const auto outputMaskString =
+      reader->readWithDefault<std::string>("outputmask", "1 1 1 1 1 1 0 0 0 0 0 0");
+  const std::array<bool, 12> outputMask = convertStringToArray<bool, 12>(outputMaskString, false);
+
+  const auto pickpointFileName = reader->readPath("ppfilename");
+
+  const auto collectiveio = reader->readWithDefault("receivercollectiveio", false);
+  const auto format = reader->readWithDefaultStringEnum<ReceiverOutputFormat>(
+      "format",
+      "csv",
+      {
+          {"csv", ReceiverOutputFormat::Csv},
+          {"hdf5", ReceiverOutputFormat::Hdf5},
+      });
+  const auto samplechunk = reader->readWithDefault("samplechunk", static_cast<std::size_t>(0));
+  const auto aggregate = reader->readWithDefault("aggregateperrank", false);
+
+  reader->warnDeprecated({"noutpoints", "maxpickstore"});
+
+  return PickpointParameters{printTimeInterval,
+                             interval,
+                             outputMask,
+                             pickpointFileName,
+                             aggregate,
+                             collectiveio,
+                             format,
+                             samplechunk};
+}
+
+ReceiverOutputParameters readReceiverParameters(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("output");
+
+  const auto interval = reader->readWithDefault("receiveroutputinterval", VeryLongTime);
+  auto enabled = reader->readWithDefault("receiveroutput", true);
+  warnIntervalAndDisable(enabled, interval, "receiveroutput", "receiveroutputinterval");
+
+  const auto format = reader->readWithDefaultStringEnum<ReceiverOutputFormat>(
+      "receiverformat",
+      "csv",
+      {
+          {"csv", ReceiverOutputFormat::Csv},
+          {"hdf5", ReceiverOutputFormat::Hdf5},
+      });
+
+  const auto computeRotation = reader->readWithDefault("receivercomputerotation", false);
+  const auto computeStrain = reader->readWithDefault("receivercomputestrainrate", false);
+  const auto samplingInterval = reader->readWithDefault("pickdt", 0.005);
+  const auto fileName = reader->readPath("rfilename");
+
+  warnIntervalAndDisable(enabled, samplingInterval, "receiveroutput", "pickdt");
+
+  const auto collectiveio = reader->readWithDefault("receivercollectiveio", false);
+  const auto samplechunk =
+      reader->readWithDefault("receiversamplechunk", static_cast<std::size_t>(0));
+
+  if (enabled && !fileName.has_value()) {
+    logError() << "The off-fault receiver output is enabled, but no receiver point file was given.";
+  }
+
+  // note: we'll need to supply a filename, even if we don't use the receivers
+  return ReceiverOutputParameters{enabled,
+                                  format,
+                                  computeRotation,
+                                  computeStrain,
+                                  interval,
+                                  samplingInterval,
+                                  fileName.value_or(""),
+                                  collectiveio,
+                                  samplechunk};
+}
+
+WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
+                                                  const std::string& defaultTimeSeries) {
+  auto* reader = baseReader->readSubNode("output");
+
+  bool enabled = false;
+  const auto enabledPre = reader->read<bool>("wavefieldoutput");
+  if (enabledPre.has_value()) {
+    enabled = enabledPre.value();
+  } else if (reader->hasField("format")) {
+    const auto format = reader->readWithDefaultEnum<OutputFormat>(
+        "format", OutputFormat::None, {OutputFormat::None, OutputFormat::Xdmf});
+
+    // TODO: deprecate the "format" value at some point (not yet though)
+    logInfo()
+        << "Disabling/enabling the wavefield output via the \"format\" option is deprecated "
+           "and may be removed in a future version of SeisSol. Consider using the parameter "
+           "\"wavefieldoutput\" instead. To enable/disable wavefield output, add \"wavefieldoutput "
+           "= 1\" or \"wavefieldoutput = 0\" to the \"output\" section of your parameters file, "
+           "respectively.";
+
+    enabled = format == OutputFormat::Xdmf;
+  }
+
+  const auto interval = reader->readWithDefault("timeinterval", VeryLongTime);
+  warnIntervalAndDisable(enabled, interval, "wavefieldoutput", "timeinterval");
+  const auto refinement =
+      reader->readWithDefaultEnum<VolumeRefinement>("refinement",
+                                                    VolumeRefinement::NoRefine,
+                                                    {VolumeRefinement::NoRefine,
+                                                     VolumeRefinement::Refine4,
+                                                     VolumeRefinement::Refine8,
+                                                     VolumeRefinement::Refine32});
+
+  const auto boundsString =
+      reader->readWithDefault("outputregionbounds", std::string("0.0 0.0 0.0 0.0 0.0 0.0"));
+  const auto boundsRaw = convertStringToArray<double, 6>(boundsString);
+  const auto boundsEnabled =
+      std::none_of(boundsRaw.begin(), boundsRaw.end(), [](double d) { return d == 0; });
+  const OutputInterval intervalX = {boundsRaw[0], boundsRaw[1]};
+  const OutputInterval intervalY = {boundsRaw[2], boundsRaw[3]};
+  const OutputInterval intervalZ = {boundsRaw[4], boundsRaw[5]};
+  const OutputBounds bounds(boundsEnabled, intervalX, intervalY, intervalZ);
+
+  const auto outputMaskString =
+      reader->readOrFail<std::string>("ioutputmask", "No output mask given.");
+  const std::array<bool, seissol::model::MaterialT::NumQuantities> outputMask =
+      convertStringToArray<bool, seissol::model::MaterialT::NumQuantities>(outputMaskString, false);
+
+  const auto plasticityMaskString =
+      reader->readWithDefault("iplasticitymask", std::string("0 0 0 0 0 0 1"));
+  const std::array<bool, seissol::model::PlasticityData::Quantities.size()> plasticityMask =
+      convertStringToArray<bool, seissol::model::PlasticityData::Quantities.size()>(
+          plasticityMaskString, false);
+
+  const auto material = reader->readWithDefault("materialoutput", false);
+
+  const auto integrationMaskString =
+      reader->readWithDefault("integrationmask", std::string("0 0 0 0 0 0 0 0 0"));
+  const std::array<bool, seissol::model::MaterialT::NumQuantities> integrationMask =
+      convertStringToArray<bool, seissol::model::MaterialT::NumQuantities>(integrationMaskString,
+                                                                           false);
+
+  const auto groupsRaw = reader->readWithDefault("outputgroups", std::vector<int>());
+  const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
+
+  const auto vtkorder = reader->readWithDefault("wavefieldvtkorder", -1);
+
+  const auto computeRotation = reader->readWithDefault("wavefieldcomputerotation", false);
+  const auto computeStrain = reader->readWithDefault("wavefieldcomputestrain", false);
+
+  // The wavefield output has always been a point evaluation at the output points (cf. the former
+  // refinement::VariableSubsampler), unlike the free-surface output.
+  const auto projection = readProjectionMethod(reader, "wavefieldprojection", "pointwise");
+
+  const auto timeSeries = readTimeSeriesMode(reader, "wavefieldtimeseries", defaultTimeSeries);
+
+  if (enabledPre.has_value()) {
+    reader->warnDeprecated({"format"});
+  }
+
+  return WaveFieldOutputParameters{enabled,
+                                   vtkorder,
+                                   interval,
+                                   refinement,
+                                   bounds,
+                                   outputMask,
+                                   plasticityMask,
+                                   integrationMask,
+                                   material,
+                                   groups,
+                                   computeRotation,
+                                   computeStrain,
+                                   projection,
+                                   timeSeries};
+}
+
+OutputParameters readOutputParameters(ParameterReader* baseReader) {
+  auto* reader = baseReader->readSubNode("output");
+
+  const auto hdfcompress = reader->readWithDefault("hdfcompress", 0);
+
+  // Each output has a field of its own that falls back to this one. Passing the fallback on as a
+  // string keeps that one reader helper in charge of validating every one of them; going through
+  // the enum and back also settles the spelling of what the user wrote.
+  const auto defaultTimeSeries =
+      timeSeriesName(readTimeSeriesMode(reader, "outputtimeseries", "snapshot"));
+  const auto loopStatisticsNetcdfOutput =
+      reader->readWithDefault("loopstatisticsnetcdfoutput", false);
+  const auto format = reader->readWithDefaultEnum<OutputFormat>(
+      "format", OutputFormat::None, {OutputFormat::None, OutputFormat::Xdmf});
+  const auto xdmfWriterBackend =
+      reader->readWithDefaultStringEnum<XdmfBackend>("xdmfwriterbackend",
+                                                     "posix",
+                                                     {
+                                                         {"posix", XdmfBackend::Posix},
+#ifdef USE_HDF
+                                                         {"hdf5", XdmfBackend::Hdf5},
+#endif
+                                                     });
+  const auto prefix =
+      reader->readOrFail<std::string>("outputfile", "Output file prefix not defined.");
+
+  const auto checkpointParameters = readCheckpointParameters(baseReader);
+  const auto elementwiseParameters = readElementwiseParameters(baseReader, defaultTimeSeries);
+  const auto energyParameters = readEnergyParameters(baseReader);
+  const auto freeSurfaceParameters = readFreeSurfaceParameters(baseReader, defaultTimeSeries);
+  const auto pickpointParameters = readPickpointParameters(baseReader);
+  const auto receiverParameters = readReceiverParameters(baseReader);
+  const auto waveFieldParameters = readWaveFieldParameters(baseReader, defaultTimeSeries);
+
+  reader->warnDeprecated({"projection",
+                          "rotation",
+                          "interval",
+                          "nrecordpoints",
+                          "printintervalcriterion",
+                          "pickdttype",
+                          "ioutputmaskmaterial",
+                          "faultoutputflag"});
+
+  return OutputParameters(loopStatisticsNetcdfOutput,
+                          format,
+                          xdmfWriterBackend,
+                          hdfcompress,
+                          prefix,
+                          checkpointParameters,
+                          elementwiseParameters,
+                          energyParameters,
+                          freeSurfaceParameters,
+                          pickpointParameters,
+                          receiverParameters,
+                          waveFieldParameters);
+}
+} // namespace seissol::initializer::parameters

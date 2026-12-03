@@ -8,13 +8,13 @@
 #ifndef SEISSOL_SRC_INITIALIZER_MODEL_WEIGHTADJUSTED_H_
 #define SEISSOL_SRC_INITIALIZER_MODEL_WEIGHTADJUSTED_H_
 
-#include "Common/Constants.h"
+#include "Core/Common/Constants.h"
+#include "Core/Numerical/BasisFunction.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "Kernels/Precision.h"
-#include "Model/CommonDatastructures.h"
-#include "Model/OperatorLayout.h"
-#include "Numerical/BasisFunction.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <algorithm>
 #include <array>

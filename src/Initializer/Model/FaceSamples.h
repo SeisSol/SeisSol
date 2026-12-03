@@ -8,10 +8,10 @@
 #ifndef SEISSOL_SRC_INITIALIZER_MODEL_FACESAMPLES_H_
 #define SEISSOL_SRC_INITIALIZER_MODEL_FACESAMPLES_H_
 
-#include "Common/Constants.h"
-#include "Equations/Datastructures.h" // IWYU pragma: keep
-#include "Memory/Tree/Backmap.h"
-#include "Model/OperatorLayout.h"
+#include "Core/Common/Constants.h"
+#include "Core/Memory/Tree/Backmap.h"
+#include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstddef>
 #include <vector>

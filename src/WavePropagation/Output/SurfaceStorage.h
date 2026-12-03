@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: 2017 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+// SPDX-FileContributor: Carsten Uphoff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_SURFACESTORAGE_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_SURFACESTORAGE_H_
+
+#include "Alignment.h"
+#include "Core/Memory/Tree/LTSTree.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Memory/Typedefs.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+namespace seissol {
+
+struct SurfaceLTS {
+  using FaceDisplacementType = real[tensor::faceDisplacement::size()];
+
+  struct Side : public seissol::initializer::Variable<std::uint8_t> {};
+  struct MeshId : public seissol::initializer::Variable<std::size_t> {};
+  struct LocationFlag : public seissol::initializer::Variable<std::uint8_t> {};
+
+  struct DisplacementDofs : public seissol::initializer::Variable<FaceDisplacementType> {};
+
+  struct SurfaceVarmap
+      : public initializer::SpecificVarmap<Side, MeshId, LocationFlag, DisplacementDofs> {};
+
+  using Storage = initializer::Storage<SurfaceVarmap>;
+  using Layer = initializer::Layer<SurfaceVarmap>;
+  using Ref = initializer::Layer<SurfaceVarmap>::CellRef;
+  using Backmap = initializer::StorageBackmap<1>;
+
+  static void addTo(Storage& storage) {
+    const seissol::initializer::LayerMask ghostMask(Ghost);
+    storage.add<Side>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
+    storage.add<MeshId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
+    storage.add<LocationFlag>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
+
+    storage.add<DisplacementDofs>(ghostMask, PagesizeHeap, allocationModeBoundary());
+  }
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                          Storage& storage) {
+    manager.registerData<DisplacementDofs>("displacementDofs", storage);
+  }
+};
+
+} // namespace seissol
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_SURFACESTORAGE_H_

@@ -9,19 +9,19 @@
 #define SEISSOL_SRC_INITIALIZER_MODEL_FAULTFLUX_H_
 
 #include "Alignment.h"
-#include "DynamicRupture/Misc.h"
-#include "DynamicRupture/Typedefs.h"
-#include "Equations/Setup.h" // IWYU pragma: keep
+#include "Core/Common/MultipleSimulations.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "Initializer/Model/CellFlux.h"
 #include "Kernels/Precision.h"
-#include "Model/Common.h"
-#include "Model/CommonDatastructures.h"
-#include "Model/OperatorLayout.h"
-#include "Solver/MultipleSimulations.h"
+#include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <algorithm>
 #include <array>

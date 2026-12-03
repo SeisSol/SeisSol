@@ -8,7 +8,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include <doctest.h>
 
-#include "Parallel/MPI.h"
+#include "Core/Parallel/MPI.h"
 
 // NOLINTNEXTLINE
 extern long long libxsmm_num_total_flops;

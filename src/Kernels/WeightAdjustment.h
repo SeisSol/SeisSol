@@ -8,20 +8,20 @@
 #ifndef SEISSOL_SRC_KERNELS_WEIGHTADJUSTMENT_H_
 #define SEISSOL_SRC_KERNELS_WEIGHTADJUSTMENT_H_
 
-#include "Common/Marker.h"
-#include "Initializer/BatchRecorders/DataTypes/ConditionalTable.h"
-#include "Initializer/Typedefs.h"
-#include "Kernels/Common.h"
+#include "Core/Common/Marker.h"
+#include "Core/Kernels/Common.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
-#include "Memory/Descriptor/LTS.h"
-#include "Model/OperatorLayout.h"
-#include "Monitoring/Metric.h"
-#include "Parallel/Runtime/Stream.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #ifdef ACL_DEVICE
-#include "Initializer/BatchRecorders/DataTypes/ConditionalKey.h"
-#include "Initializer/BatchRecorders/DataTypes/EncodedConstants.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
 
 #include <Device/device.h>
 #include <yateto.h>

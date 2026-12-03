@@ -8,14 +8,14 @@
 #ifndef SEISSOL_SRC_KERNELS_STAROPERANDS_H_
 #define SEISSOL_SRC_KERNELS_STAROPERANDS_H_
 
-#include "Common/Constants.h"
-#include "Common/Offset.h"
-#include "DynamicRupture/Typedefs.h"
-#include "Equations/Setup.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Offset.h"
+#include "Core/Memory/Typedefs.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Typedefs.h"
 #include "Kernels/Precision.h"
+#include "WavePropagation/Solver/Setup.h"
 
 #include <cstddef>
 #include <yateto.h>
