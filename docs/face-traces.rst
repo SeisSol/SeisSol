@@ -99,6 +99,24 @@ time steps relate (``LtsSetup::faceBuffer``):
 Across ranks, the cells exchange these per face: what a rank sends of a cell is
 what the cells of the other rank read of it.
 
+Configurations
+--------------
+
+A face between cells of two configurations of the executable converts the trace
+of the neighbour, and nothing else. The neighbour's trace for the interval of
+the cell is formed in the neighbour's configuration, as for a neighbour of the
+same one; then it goes into the canonical form of the neighbour's family
+(``toCanonical``: the modes padded to the highest order of the family, the
+quantities of its Riemann problem, in double precision if a configuration of
+the executable computes in it), and from there into a trace of the cell's
+configuration (``fromCanonical``, which keeps the modes of the cell's order).
+Between two families, the coupling matrix of the face takes the quantities of
+the neighbour's Riemann problem to those of the cell
+(``fromCoupledCanonical``). The converted trace is then the state of the
+neighbour's side: the corrector of the face takes the trace of zeros as the
+neighbour's, and runs once more with the converted trace and the flux matrix of
+the neighbour's side alone.
+
 Dynamic rupture
 ---------------
 
@@ -173,6 +191,14 @@ gravity included, to 5.5e-16. Where the plain lift grows on a jump inside a
 cell, a slab of curved cells and a viscoelastic one, the difference grows with
 it, to 1.8e-14 and 4.3e-14 by :math:`t = 0.1`.
 
+The comparisons above were made before the traces moved onto the
+configurations of the executable. Since, the verification suite holds the
+snapshots it keeps of the volume form (see :doc:`verification-suite`) to 6e-14,
+for the elastic medium and its faces with the acoustic, the anisotropic and the
+poroelastic one in another configuration, plasticity, a Dirichlet face and the
+dynamic rupture cases included; to 2.4e-11 for the rate-and-state fault with
+thermal pressurization, whose friction carries round-off further.
+
 What is not done
 ----------------
 
@@ -181,7 +207,10 @@ What is not done
   makes of the cell's own trace on such a face, which the scalars of the face
   would then take point by point as the trace of a neighbour, would take the
   material there, for a buffer per such face.
-- The device beyond the compiler: the host side of its code compiles against
-  the kernels the generator writes for CUDA (``sm_80``) for the elastic and the
-  viscoelastic medium; nothing ran on a GPU. For the poroelastic medium the
-  generator writes no kernels for a GPU.
+- The poroelastic medium on a GPU: the generator writes no kernels for it. On a
+  GPU (CUDA, TensorForge), a build of the elastic medium at order 4 in single
+  precision passes its tests and the verification suite, and the dynamic rupture
+  benchmark TPV5 at order 6 in single precision gives what it gives on the CPU,
+  for the elastic and for the viscoelastic medium; before the move onto the
+  configurations, the elastic medium ran TPV5 on a GPU with the Dubiner and the
+  Bernstein basis, with energies that agreed with those of the CPU by eye.

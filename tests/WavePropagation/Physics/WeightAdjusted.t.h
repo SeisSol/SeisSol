@@ -31,13 +31,12 @@
 #include "Core/Memory/Typedefs.h"
 #include "FaceTraces.h"
 #include "FaultFlux.t.h" // IWYU pragma: keep
+#include "Features/DynamicRupture/Setup/FaultFlux.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/FaultFlux.h"
-#include "Initializer/Model/WeightAdjusted.h"
 #include "InverseWeight.t.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
@@ -47,6 +46,7 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/WeightAdjusted.h"
 #include "WavePropagation/Solver/Setup.h"
 
 #include <Eigen/Dense>

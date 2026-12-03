@@ -8,9 +8,13 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVERBATCHES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVERBATCHES_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Memory/Batch/Table.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <cstddef>
 
@@ -45,6 +49,31 @@ struct SolverBatches {
 /// What the batches of the cells of the configuration `Cfg` take beyond what every solver takes.
 template <typename Cfg>
 using SolverBatchesOf = SolverBatches<Cfg::Solver, Cfg>;
+
+/// What the faces of the cell `cell` of the layer `layer` of the configuration `Cfg` lift into on
+/// the device where the cell is not weight-adjusted: the extended unknowns of a solver that keeps
+/// them (the static member liftedField of its SolverBatches), the unknowns otherwise.
+template <typename Cfg>
+Real<Cfg>* liftedFieldOf(LTS::Layer& layer, std::size_t cell) {
+  if constexpr (requires { SolverBatchesOf<Cfg>::liftedField(layer, cell); }) {
+    return SolverBatchesOf<Cfg>::liftedField(layer, cell);
+  } else {
+    return layer.var<LTS::Dofs>(Cfg(), initializer::AllocationPlace::Device)[cell];
+  }
+}
+
+/// What the faces of the cell `cell` of the layer `layer` of the configuration `Cfg` lift into on
+/// the device: its flux buffer where it is weight-adjusted (see WeightAdjustable), the field of
+/// liftedFieldOf otherwise.
+template <typename Cfg>
+Real<Cfg>* fluxTargetOf(LTS::Layer& layer, std::size_t cell) {
+  if constexpr (WeightAdjustable) {
+    if (layer.var<LTS::CellInformation>()[cell].weightAdjusted) {
+      return layer.var<LTS::FluxBuffer>(Cfg(), initializer::AllocationPlace::Device)[cell];
+    }
+  }
+  return liftedFieldOf<Cfg>(layer, cell);
+}
 
 } // namespace seissol::recording
 

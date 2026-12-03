@@ -22,6 +22,8 @@ struct LocalTmp {
   using real = Real<Cfg>;
 
   alignas(Alignment) real timeIntegratedAne[zeroGuard(kernels::size<tensor::Iane<Cfg>>())]{};
+  // the volume term of the corrector, where the predictor of the same cell forms it
+  alignas(Alignment) real volumeFused[zeroGuard(kernels::size<tensor::volumeFused<Cfg>>())]{};
   GravitationalFreeSurfaceBc<Cfg> gravitationalFreeSurfaceBc;
   alignas(Alignment) std::array<
       real,

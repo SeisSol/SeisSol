@@ -14,16 +14,17 @@
 
 #include <cstddef>
 
-/// How the operator of a cell is stored. The flags sit here rather than beside
-/// the cell data, because the fault reads them too and its own declarations
-/// cannot include the cell data without a cycle.
+/// How the operator of a cell is stored, for the whole build (the options other than the
+/// defaults need a build of one configuration, whose tables GeneratedCode/coefficients.h holds).
+/// The flags sit here rather than beside the cell data, because the fault reads them too and its
+/// own declarations cannot include the cell data without a cycle.
 namespace seissol {
 
 /// Whether a cell carries the coefficients its operator is linear in together
 /// with the rows of its Jacobian, instead of the star matrices the two fold
 /// into. The build decides, and a solver that does not declare the
 /// decomposition keeps the matrices whatever the build asks for.
-constexpr bool FactoredStar = Config::FactoredStar && generated::SolverNumCoefficients > 0;
+constexpr bool FactoredStar = BuildFactoredStar && generated::SolverNumCoefficients > 0;
 
 /// How many scalars the operator of a cell is linear in. The generator states
 /// it, since this is needed where a solver's declaration cannot be
@@ -33,7 +34,7 @@ constexpr std::size_t StarCoefficientCount = generated::SolverNumCoefficients;
 /// Whether the material varies inside a cell, so that a cell carries one
 /// coefficient per sample point rather than one for itself. It needs the
 /// factored star, since the coefficients are what varies.
-constexpr bool NodalMaterial = Config::MaterialNodal && FactoredStar;
+constexpr bool NodalMaterial = BuildMaterialNodal && FactoredStar;
 
 /// How many samples of the material a cell carries. One, where it does not
 /// vary inside the cell.
@@ -79,18 +80,18 @@ constexpr bool NodalFaultFlux = NodalMaterial && FaultFluxCoefficientCount > 0;
 /// Whether a cell may be curved. It then carries the rows of its inverse Jacobian at the points
 /// the operator is formed at, and a face carries its rotation and its scale at its nodes; which
 /// cells are curved, the mesh decides (see geometry::MeshReader::geometryOrder).
-constexpr bool Curvilinear = Config::Curvilinear && NodalFlux;
+constexpr bool Curvilinear = BuildCurvilinear && NodalFlux;
 
 /// How many scalars of the operator without material the normal flux of a curved cell's own trace
 /// on a face reads in the momentum rows, at each point of the face (see kernels::CurvedSplit), and
 /// which.
 constexpr std::size_t OwnTractionCoefficientCount = generated::OwnTractionNumCoefficients;
 constexpr auto OwnTractionCoefficientIndices = generated::OwnTractionCoefficientIndices;
-static_assert(Config::Curvilinear == generated::Curvilinear,
+static_assert(BuildCurvilinear == generated::Curvilinear,
               "The build and the generated code disagree about whether a cell may be curved.");
-static_assert(!Config::Curvilinear || NodalFlux,
+static_assert(!BuildCurvilinear || NodalFlux,
               "A curved face applies its flux at its nodes, which this build does not.");
-static_assert(!Config::Curvilinear || NodalFaultFlux,
+static_assert(!BuildCurvilinear || NodalFaultFlux,
               "A curved fault face applies its lift at its points, which this build does not.");
 
 /// Whether a cell can lift its fluxes without material and apply the inverse weight of its medium
@@ -130,6 +131,16 @@ constexpr bool FaultSubtractsOwnTrace = Curvilinear;
 /// itself.
 constexpr bool appliesFaceCorrector(FaceType faceType) {
   return !FaultSubtractsOwnTrace || faceType != FaceType::DynamicRupture;
+}
+
+/// Whether the map a boundary condition folds into the local flux solver -- the free surface with
+/// gravity and the Dirichlet condition (BoundarySetup::foldsConditionIntoFluxSolver) -- is applied
+/// apart from the corrector of the face: where that corrector reads the scalars of the face at its
+/// points for the cell's own side (NodalFlux), which the map is none of. The setup then keeps what
+/// the fold adds alone in that solver, and the local integral lifts it from the time integral of
+/// the cell (foldedBoundaryFlux).
+constexpr bool appliesFoldApart(FaceType faceType) {
+  return NodalFlux && (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
 }
 
 } // namespace seissol

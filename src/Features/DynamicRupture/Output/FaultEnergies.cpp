@@ -29,6 +29,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -90,30 +91,42 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
                       const GlobalData<Cfg>& global) {
   using real = Real<Cfg>;
 
-  dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg> krnl;
-  krnl.bindGlobals(global);
-
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
   alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
   alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
   alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
+  alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
+  alignas(Alignment) real traceMinus[tensor::faceTrace<Cfg>::size()];
 
   // needed to counter potential mis-alignment
   std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
   std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
 
+  // the field of each side on the face, in the parametrisation of the plus side, as the fault
+  // reads the traces of both sides (see initializer::deriveTraceSides): the plus side in its own,
+  // the minus side reflected into it
+  static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
+  kernel::faceTrace<Cfg> traceKrnl;
+  traceKrnl.bindGlobals(global);
+  traceKrnl.I = qPlus;
+  traceKrnl.faceTrace = tracePlus;
+  traceKrnl.execute(faceInfo.plusSide, 0);
+  traceKrnl.I = qMinus;
+  traceKrnl.faceTrace = traceMinus;
+  traceKrnl.execute(faceInfo.minusSide, 1);
+
+  dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
+  krnl.bindGlobals(global);
+  kernels::bindFaultRotation(krnl, godunovData.dataTinvT);
+
   krnl.QInterpolated = qInterpolatedPlus;
-  krnl.Q = qPlus;
-  krnl.TinvT = godunovData.dataTinvT;
-  krnl._prefetch.QInterpolated = qInterpolatedPlus;
-  krnl.execute(faceInfo.plusSide, 0);
+  krnl.faceTraceNeighbor = tracePlus;
+  krnl.execute();
 
   krnl.QInterpolated = qInterpolatedMinus;
-  krnl.Q = qMinus;
-  krnl.TinvT = godunovData.dataTinvT;
-  krnl._prefetch.QInterpolated = qInterpolatedMinus;
-  krnl.execute(faceInfo.minusSide, faceInfo.faceRelation);
+  krnl.faceTraceNeighbor = traceMinus;
+  krnl.execute();
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::dynamicRupture::kernel::computeTractionInterpolated trKrnl;

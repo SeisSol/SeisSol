@@ -312,9 +312,10 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
   logInfo() << "Verify the halo setup...";
   verifyHaloSetup(ltsStorage, meshLayoutCopy);
 
-  // pass 3: LTS setup
+  // pass 3: LTS setup, and the parametrisation of the faces the face traces are written in
   logInfo() << "Setting up LTS configuration...";
   deriveLtsSetups(meshLayoutCopy, ltsStorage);
+  deriveTraceSides(meshReader, ltsStorage);
 
   return meshLayoutCopy;
 }

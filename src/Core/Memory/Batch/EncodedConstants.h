@@ -122,12 +122,33 @@ struct Wp {
     static constexpr BatchVariable<QEtaNodalTag> QEtaNodal{};
     struct IntegralsTag {};
     static constexpr BatchVariable<IntegralsTag> Integrals{};
-    // a time integral of a neighbor of another configuration in the canonical form of the family
-    struct CanonicalIdofsTag {};
-    static constexpr BatchVariable<CanonicalIdofsTag> CanonicalIdofs{};
+    // a trace of a neighbor of another configuration in the canonical form of the family
+    struct CanonicalTraceTag {};
+    static constexpr BatchVariable<CanonicalTraceTag> CanonicalTrace{};
     // the coupling matrix of a face towards a neighbor of another family
     struct CouplingTag {};
     static constexpr BatchVariable<CouplingTag> Coupling{};
+    // what the faces of a cell lift into: its field, or the extended field of a solver that keeps
+    // the memory variables apart; its flux buffer, where the cell is weight-adjusted
+    struct FluxTargetTag {};
+    static constexpr BatchVariable<FluxTargetTag> FluxTarget{};
+    // the flux buffer of a weight-adjusted cell (see WeightAdjustable)
+    struct FluxBufferTag {};
+    static constexpr BatchVariable<FluxBufferTag> FluxBuffer{};
+    // the trace a cell writes on one of its faces (LTS::FaceTraces)
+    struct FaceTraceTag {};
+    static constexpr BatchVariable<FaceTraceTag> FaceTrace{};
+    // what the corrector of a face reads as the trace of the neighbor across it
+    struct FaceTraceNeighborTag {};
+    static constexpr BatchVariable<FaceTraceNeighborTag> FaceTraceNeighbor{};
+    // what a cell writes on a face for the neighbor across it (LTS::FaceBuffers), or reads there
+    // from the neighbor
+    struct FaceBufferTag {};
+    static constexpr BatchVariable<FaceBufferTag> FaceBuffer{};
+    // the operator of the side of a face, for a kernel that takes the side as data
+    // (LTS::TraceSideOperators)
+    struct TraceSideTag {};
+    static constexpr BatchVariable<TraceSideTag> TraceSide{};
   };
 };
 
@@ -150,6 +171,15 @@ struct Dr {
     static constexpr BatchVariable<QInterpolatedMinusTag> QInterpolatedMinus{};
     struct TinvTTag {};
     static constexpr BatchVariable<TinvTTag> TinvT{};
+    // the traces of the time derivatives a side writes on the fault face
+    struct FaceDerivativesTag {};
+    static constexpr BatchVariable<FaceDerivativesTag> FaceDerivatives{};
+    // where the trace of a side at one point in time is formed, for a kernel that needs it apart
+    struct TraceTag {};
+    static constexpr BatchVariable<TraceTag> Trace{};
+    // the state of a side at the points of the fault face
+    struct QInterpolatedTag {};
+    static constexpr BatchVariable<QInterpolatedTag> QInterpolated{};
   };
 };
 
@@ -189,6 +219,16 @@ struct KernelNames {
   // the time integrals of the neighbors of another configuration
   struct ConfigBoundaryTag {};
   static constexpr KernelName<ConfigBoundaryTag> ConfigBoundary{};
+  // what a cell writes on its faces: the traces of its time integral, of its time derivatives, and
+  // their sum over the steps of a neighbor that takes fewer
+  struct FaceTraceTag {};
+  static constexpr KernelName<FaceTraceTag> FaceTrace{};
+  // the corrector of a face, from the two traces of the face
+  struct FaceCorrectorTag {};
+  static constexpr KernelName<FaceCorrectorTag> FaceCorrector{};
+  // the inverse weight of the medium of a weight-adjusted cell (see WeightAdjustable)
+  struct WeightAdjustTag {};
+  static constexpr KernelName<WeightAdjustTag> WeightAdjust{};
 };
 
 enum struct ComputationKind : size_t {

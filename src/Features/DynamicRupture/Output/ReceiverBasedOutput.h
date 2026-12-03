@@ -308,13 +308,19 @@ class ReceiverOutputImpl : public ReceiverOutput {
   void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
+  /// the traces of the time derivatives the cell `meshId` (of the copy `copy`) writes on its fault
+  /// face `side`
   template <typename Cfg>
-  void getDofs(const Real<Cfg>*(&derivatives), std::size_t meshId, std::size_t copy);
+  void getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                          std::size_t meshId,
+                          std::size_t copy,
+                          std::size_t side);
+  /// the same, which the cell across the face `side` of the cell `meshId` writes there
   template <typename Cfg>
-  void getNeighborDofs(const Real<Cfg>*(&derivatives),
-                       std::size_t meshId,
-                       std::size_t copy,
-                       std::size_t side);
+  void getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                                  std::size_t meshId,
+                                  std::size_t copy,
+                                  std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve, from the strength and its slope by the normal

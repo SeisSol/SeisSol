@@ -13,7 +13,6 @@
 #include "Core/Memory/Descriptor/LTS.h"
 
 #include <cstddef>
-#include <unordered_map>
 #include <vector>
 
 namespace seissol::recording {
@@ -31,22 +30,19 @@ class LocalIntegrationRecorder : public AbstractRecorder {
   protected:
   double g_{9.81};
 
-  void setUpContext(LTS::Layer& layer) override {
-    integratedDofsAddressCounter_ = 0;
-    derivativesAddressCounter_ = 0;
-    AbstractRecorder::setUpContext(layer);
-  }
-
   private:
   void recordTimeAndVolumeIntegrals();
-  void recordLocalFluxIntegral();
+  /// What the cells write on their faces: the traces of their time integrals on all four, the
+  /// traces of their time derivatives where a face takes them, and the traces summed over the steps
+  /// of a neighbor that takes fewer (see LtsSetup::faceBuffer).
+  void recordFaceTraces();
   void recordDisplacements();
 
-  std::unordered_map<size_t, real*> idofsAddressRegistry_;
+  // per cell: its time integral and its time derivatives, in the scratch memory of the layer, and
+  // what its faces lift into (fluxTargetOf)
+  std::vector<real*> idofsPtrs_;
   std::vector<real*> dQPtrs_;
-
-  size_t integratedDofsAddressCounter_{0};
-  size_t derivativesAddressCounter_{0};
+  std::vector<real*> fluxTargets_;
 };
 
 } // namespace seissol::recording

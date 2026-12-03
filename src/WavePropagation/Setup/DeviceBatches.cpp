@@ -23,71 +23,43 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <unordered_set>
 
 namespace seissol::initializer {
 
 namespace {
 
-/// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`.
+/// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`: the time
+/// integral and the time derivatives of every cell, from which it writes its traces (see
+/// LocalIntegrationRecorder), and in the same memory, once the traces are written, the traces of
+/// the neighbors that take a larger time step over the interval of each cell (see
+/// NeighIntegrationRecorder).
 template <typename Cfg>
 void sizeScratchpads(LTS::Layer& layer) {
   using real = Real<Cfg>;
-  constexpr size_t TotalDerivativesSize = kernels::SolverOf<Cfg>::DerivativesSize;
   constexpr size_t NodalDisplacementsSize = tensor::averageNormalDisplacement<Cfg>::size();
 
   const auto* cellInformation = layer.var<LTS::CellInformation>();
+  const auto* faceNeighbors = layer.var<LTS::FaceNeighborsDevice>();
 
-  // look at const pointers (instead of non-const) to make clang-tidy happy
-  std::unordered_set<const real*> registry{};
-  auto* faceNeighbors = layer.var<LTS::FaceNeighborsDevice>();
-
-  std::size_t derivativesCounter{0};
-  std::size_t integratedDofsCounterLocal{0};
-  std::size_t integratedDofsCounterNeighbor{0};
+  std::size_t evaluatedNeighborTraces{0};
   std::size_t nodalDisplacementsCounter{0};
   std::size_t analyticCounter = 0;
-  // at most, as each face counts here, but a neighbor (and side) only once in the recorder
+  // at most, as each face counts here, but a neighbor only once in the recorder
   std::size_t configBoundaryBytes = 0;
 
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    const bool needsScratchMemForDerivatives =
-        !cellInformation[cell].ltsSetup.hasBuffer(BufferType::Derivatives);
-    const bool needsScratchMemForStepIntegral =
-        !cellInformation[cell].ltsSetup.hasBuffer(BufferType::StepIntegrals);
-    if (needsScratchMemForDerivatives) {
-      ++derivativesCounter;
-    }
-    if (needsScratchMemForStepIntegral) {
-      ++integratedDofsCounterLocal;
-    }
-
-    // include data provided by ghost layers
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-
       const auto* neighborBuffer = static_cast<const real*>(faceNeighbors[cell][face]);
       const auto neighborConfig = cellInformation[cell].neighborConfigIds[face];
-      const bool configBoundary = cellInformation[cell].faceTypes[face] == FaceType::Regular &&
-                                  neighborBuffer != nullptr && neighborConfig != configIdOf<Cfg>();
+      const bool regular =
+          cellInformation[cell].faceTypes[face] == FaceType::Regular && neighborBuffer != nullptr;
 
-      if (configBoundary) {
-        // its time integral goes into the scratch of the faces between configurations
+      if (regular && neighborConfig != configIdOf<Cfg>()) {
+        // its trace goes into the scratch of the faces between configurations
         configBoundaryBytes += kernels::ConfigBoundary<Cfg>::scratchBytes(neighborConfig);
-      } else if (registry.find(neighborBuffer) == registry.end()) {
-        // the time integral of each neighbor counts once
-
-        // maybe, because of BCs, a pointer can be a nullptr, i.e. skip it
-        if (neighborBuffer != nullptr) {
-          if (cellInformation[cell].faceTypes[face] == FaceType::Regular) {
-
-            const bool isNeighbProvidesDerivatives =
-                cellInformation[cell].ltsSetup.neighborBuffer(face) == BufferType::Derivatives;
-            if (isNeighbProvidesDerivatives) {
-              ++integratedDofsCounterNeighbor;
-            }
-            registry.insert(neighborBuffer);
-          }
-        }
+      } else if (regular &&
+                 cellInformation[cell].ltsSetup.neighborBuffer(face) == BufferType::Derivatives) {
+        ++evaluatedNeighborTraces;
       }
 
       if (cellInformation[cell].faceTypes[face] == FaceType::FreeSurfaceGravity) {
@@ -100,13 +72,13 @@ void sizeScratchpads(LTS::Layer& layer) {
     }
   }
 
-  const auto integratedDofsCounter =
-      std::max(integratedDofsCounterLocal, integratedDofsCounterNeighbor);
+  const auto integratedDofsReals =
+      std::max(layer.size() * kernels::SolverOf<Cfg>::IntegralsSize,
+               evaluatedNeighborTraces * kernels::SolverOf<Cfg>::FaceTraceSize);
 
-  layer.setEntrySize<LTS::IntegratedDofsScratch>(
-      integratedDofsCounter * kernels::SolverOf<Cfg>::IntegralsSize * sizeof(real));
-  layer.setEntrySize<LTS::DerivativesScratch>(derivativesCounter * TotalDerivativesSize *
-                                              sizeof(real));
+  layer.setEntrySize<LTS::IntegratedDofsScratch>(integratedDofsReals * sizeof(real));
+  layer.setEntrySize<LTS::DerivativesScratch>(
+      layer.size() * kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real));
   layer.setEntrySize<LTS::NodalAvgDisplacements>(nodalDisplacementsCounter *
                                                  NodalDisplacementsSize * sizeof(real));
 

@@ -172,12 +172,18 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
 } // namespace seissol::dr::output
 
 namespace seissol::dr {
+/// The values of the functions of a basis of the configuration `Cfg` at a point.
+template <typename Cfg>
+using BasisValues = std::vector<Real<Cfg>>;
+
 /// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
-/// of its face.
+/// of its face; and the face basis at the point, in the parametrisation of the plus side, which the
+/// traces of both sides on the fault face are written in (see getFaceBasisFunctions).
 template <typename Cfg>
 struct PlusMinusBasisFunctions {
-  std::vector<Real<Cfg>> plusSide;
-  std::vector<Real<Cfg>> minusSide;
+  BasisValues<Cfg> plusSide;
+  BasisValues<Cfg> minusSide;
+  BasisValues<Cfg> faceBasis;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.

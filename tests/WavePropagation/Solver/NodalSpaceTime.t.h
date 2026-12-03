@@ -27,7 +27,6 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/CurvedCell.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
 #include "WavePropagation/Physics/Common.h"
@@ -35,6 +34,7 @@
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/STP/Setup.h"
 
 #include <Eigen/Dense>

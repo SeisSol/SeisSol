@@ -16,11 +16,11 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/CellFlux.h"
 #include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <algorithm>

@@ -9,13 +9,12 @@
 #define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_VOLUMETERM_H_
 
 #include "Alignment.h"
-#include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <array>
 #include <cstddef>
@@ -44,19 +43,19 @@ template <typename KernelT>
 struct ReadsCellSource<KernelT, std::void_t<decltype(std::declval<KernelT>().ET)>>
     : std::true_type {};
 
-/// Whether the volume term of any time integral can be formed the way a cell forms it: by the
-/// volume kernel, or by the derivative chain run on that time integral as the field (see
-/// addVolumeTerm). A predictor that solves for its space-time field hands on the volume term of
-/// that field alone.
-template <typename VolumeT>
+/// Whether the volume term of any time integral of the configuration `Cfg` can be formed the way
+/// a cell forms it: by the volume kernel, or by the derivative chain run on that time integral as
+/// the field (see addVolumeTerm). A predictor that solves for its space-time field hands on the
+/// volume term of that field alone.
+template <typename Cfg, typename VolumeT>
 constexpr bool FormsVolumeTermOf =
-    !TakesVolumeFused<VolumeT>::value || TakesVolumeFused<kernel::derivative>::value;
+    !TakesVolumeFused<VolumeT>::value || TakesVolumeFused<kernel::derivative<Cfg>>::value;
 } // namespace volumeterm
 
 /// Hands a predictor or a corrector the buffer the volume term goes through, where the build
 /// forms the volume term in the predictor.
-template <typename KernelT>
-void bindVolumeFused(KernelT& krnl, kernels::LocalTmp& tmp) {
+template <typename Cfg, typename KernelT>
+void bindVolumeFused(KernelT& krnl, kernels::LocalTmp<Cfg>& tmp) {
   if constexpr (volumeterm::TakesVolumeFused<KernelT>::value) {
     krnl.volumeFused = tmp.volumeFused;
   }
@@ -72,46 +71,45 @@ void bindSourceTerm(KernelT& krnl, const LocalIntegrationT& local) {
   kernels::bindSourceOperands(krnl, local);
 }
 
-/// Adds the volume term of the corrector for the time integral `timeIntegrated` to `update`, with
-/// the operator `local` carries, the way a cell forms it.
+/// Adds the volume term of the corrector of the configuration `Cfg` for the time integral
+/// `timeIntegrated` to `update`, with the operator `local` carries, the way a cell forms it.
 ///
 /// Where the build forms the volume term in the predictor, the predictor runs first, with the
 /// first Taylor weight one and the others zero: its time integral is then the field it starts
 /// from, so the volume term it hands on is the one of `timeIntegrated`.
-template <typename VolumeT, typename LocalIntegrationT>
-void addVolumeTerm(real* timeIntegrated, real* update, const LocalIntegrationT& local) {
-  static_assert(volumeterm::FormsVolumeTermOf<VolumeT>,
+template <typename Cfg, typename VolumeT, typename LocalIntegrationT>
+void addVolumeTerm(Real<Cfg>* timeIntegrated, Real<Cfg>* update, const LocalIntegrationT& local) {
+  using real = Real<Cfg>;
+  static_assert(volumeterm::FormsVolumeTermOf<Cfg, VolumeT>,
                 "the predictor of this build forms the volume term of its own field alone");
   constexpr bool FromPredictor = volumeterm::TakesVolumeFused<VolumeT>::value;
 
   VolumeT volume{};
-  volume.bindGlobals(seissol::Pool::host());
+  volume.bindGlobals(seissol::Pool<Cfg>::host());
   volume.Q = update;
-  kernels::LocalTmp tmp(0.0);
+  kernels::LocalTmp<Cfg> tmp(0.0);
   if constexpr (FromPredictor) {
-    // named through the volume kernel, so that a build whose predictor hands nothing on never
-    // instantiates a body that names what it would hand on
-    using DerivativeT = std::conditional_t<FromPredictor, kernel::derivative, void>;
-    alignas(Alignment) std::array<real, yateto::computeFamilySize<tensor::dQ>()> derivatives{};
-    alignas(Alignment) std::array<real, tensor::I::size()> integrated{};
+    using DerivativeT = kernel::derivative<Cfg>;
+    alignas(Alignment) std::array<real, yateto::computeFamilySize<tensor::dQ<Cfg>>()> derivatives{};
+    alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> integrated{};
 
     DerivativeT derivative{};
-    derivative.bindGlobals(seissol::Pool::host());
-    kernels::bindStarOperands(derivative, local);
+    derivative.bindGlobals(seissol::Pool<Cfg>::host());
+    kernels::bindStarOperands<Cfg>(derivative, local);
     bindSourceTerm(derivative, local);
     derivative.dQ(0) = timeIntegrated;
-    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ>(); ++i) {
-      derivative.dQ(i) = derivatives.data() + yateto::computeFamilySize<tensor::dQ>(1, i);
+    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+      derivative.dQ(i) = derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
     }
     derivative.I = integrated.data();
-    for (std::size_t i = 0; i < ConvergenceOrder; ++i) {
+    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
       derivative.power(i) = i == 0 ? 1 : 0;
     }
     bindVolumeFused(derivative, tmp);
     derivative.execute();
   } else {
     volume.I = timeIntegrated;
-    kernels::bindStarOperands(volume, local);
+    kernels::bindStarOperands<Cfg>(volume, local);
     bindSourceTerm(volume, local);
   }
   bindVolumeFused(volume, tmp);

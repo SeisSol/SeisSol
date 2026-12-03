@@ -17,10 +17,13 @@ import re
 import sys
 
 import kernels.arch
+import kernels.basis
+import kernels.coefficients
 import kernels.configboundary
 import kernels.depfile
 import kernels.dynamic_rupture
 import kernels.general
+import kernels.material
 import kernels.memlayout
 import kernels.nodalbc
 import kernels.output
@@ -53,6 +56,9 @@ from yateto.metagen import MetaGenerator
 STEP_ALL = "__all__"
 STEP_SHARED = "__shared__"
 EXCHANGE_FILE = "codegen.json"
+# the tables of the factored star (kernels.coefficients), written by the step of the first
+# configuration
+COEFFICIENTS_FILE = "coefficients.h"
 
 
 def config_name(equations, numMechanisms, order, precision, multipleSimulations):
@@ -121,6 +127,9 @@ def main():
     cmdLineParser = argparse.ArgumentParser()
     cmdLineParser.add_argument("--equations")
     cmdLineParser.add_argument("--matricesDir")
+    cmdLineParser.add_argument(
+        "--basis", choices=kernels.basis.NAMES, default=kernels.basis.NAMES[0]
+    )
     cmdLineParser.add_argument("--outputDir")
     cmdLineParser.add_argument("--host_arch")
     cmdLineParser.add_argument("--device_backend", default=None)
@@ -136,15 +145,27 @@ def main():
     cmdLineParser.add_argument("--memLayout")
     cmdLineParser.add_argument("--multipleSimulations", type=int)
     cmdLineParser.add_argument("--PlasticityMethod")
+    cmdLineParser.add_argument(
+        "--material_points",
+        type=str,
+        choices=list(kernels.material.SETS),
+        default=kernels.material.SETS[0],
+    )
+    cmdLineParser.add_argument("--material_nodal", action="store_true", default=False)
+    cmdLineParser.add_argument(
+        "--material_narrow_derivatives", action="store_true", default=False
+    )
+    cmdLineParser.add_argument(
+        "--material_operator",
+        type=str,
+        choices=list(kernels.coefficients.OPERATOR_FORMS),
+        default=kernels.coefficients.OPERATOR_FORMS[0],
+    )
     cmdLineParser.add_argument("--gemm_tools")
     cmdLineParser.add_argument("--device_codegen")
     cmdLineParser.add_argument("--drQuadRule")
-    cmdLineParser.add_argument("--enable_premultiply_flux", action="store_true")
-    cmdLineParser.add_argument(
-        "--disable_premultiply_flux",
-        dest="enable_premultiply_flux",
-        action="store_false",
-    )
+    cmdLineParser.add_argument("--factored_star", action="store_true", default=False)
+    cmdLineParser.add_argument("--curvilinear", action="store_true", default=False)
     cmdLineParser.add_argument("--executable_libxsmm", default="")
     cmdLineParser.add_argument("--executable_pspamm", default="")
     cmdLineParser.add_argument(
@@ -166,8 +187,19 @@ def main():
     # the number of files the routines of the device are spread over
     cmdLineParser.add_argument("--device_shards", type=int, default=1)
 
-    cmdLineParser.set_defaults(enable_premultiply_flux=False)
     cmdLineArgs = cmdLineParser.parse_args()
+
+    # everything reads the matrices of the basis from here on; what does not
+    # depend on the basis is found through kernels.basis.shared
+    cmdLineArgs.matricesDir = kernels.basis.directory(
+        cmdLineArgs.matricesDir, cmdLineArgs.basis
+    )
+    stated = kernels.basis.Basis(cmdLineArgs.matricesDir).name
+    if stated != cmdLineArgs.basis:
+        raise ValueError(
+            f"the matrices in {cmdLineArgs.matricesDir} are those of the {stated} "
+            f"basis, not of the {cmdLineArgs.basis} basis"
+        )
 
     # what a step reads, for the build to run it again when that changes (see kernels.depfile)
     recorder = None
@@ -283,6 +315,8 @@ def main():
             "into executables of their own."
         )
 
+    materialPoints = cmdLineArgs.material_points
+
     fixArchitectureGlobal(arch)
 
     os.makedirs(cmdLineArgs.outputDir, exist_ok=True)
@@ -378,8 +412,8 @@ def main():
     # some configurations have: in the others, the key names no tensor
     # (`void`), which kernels::size and kernels::familySize count as empty.
     optionalTensors = [
-        "canonicalI",
-        "coupledCanonicalI",
+        "canonicalTrace",
+        "coupledCanonicalTrace",
         "coupling",
         "E",
         "ET",
@@ -390,7 +424,10 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "fluxBuffer",
         "spaceTimePredictor",
+        "traceSide",
+        "volumeFused",
         "w",
     ]
 
@@ -433,6 +470,7 @@ def main():
                 "multipleSimulations": args.multipleSimulations,
                 "targets": targets,
                 "gemmgen": gemm_tool_list,
+                "basis": cmdLineArgs.basis,
             }
             mem_layout = kernels.memlayout.guessMemoryLayout(env)
         else:
@@ -440,6 +478,12 @@ def main():
 
         cmdArgsDict = dict(vars(args))
         cmdArgsDict["memLayout"] = mem_layout
+        # which targets are being built, and whether the old GPU interface
+        # serves them -- the memory layouts depend on it
+        cmdArgsDict["targets"] = targets
+        cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
+        cmdArgsDict["material_points"] = materialPoints
+        cmdArgsDict["material_operator"] = cmdLineArgs.material_operator
 
         equationsModuleName = f"kernels.equations.{args.equations}"
 
@@ -458,10 +502,20 @@ def main():
         generator = Generator(arch)
 
         # Equation-specific kernels
+        materialSampleCount = 1
+        operatorPointCount = 1
+        if cmdLineArgs.material_nodal:
+            materialSampleCount = kernels.material.pointCount(
+                cmdLineArgs.matricesDir, adg, materialPoints
+            )
+        if adg.nodalMaterial:
+            operatorPointCount = adg.operatorEval.shape()[0]
+
         adg.addInit(generator)
         adg.addLocal(generator, targets)
         adg.addNeighbor(generator, targets)
         adg.addTime(generator, targets)
+        adg.addTraces(generator, targets)
         adg.add_include_tensors(include_tensors)
 
         kernels.vtkproject.addKernels(
@@ -496,6 +550,16 @@ def main():
             args.matricesDir, adg, args.PlasticityMethod, include_tensors
         )
 
+        kernels.material.addKernels(
+            generator, adg, cmdLineArgs.matricesDir, materialPoints
+        )
+        kernels.material.includeTensors(
+            cmdLineArgs.matricesDir,
+            adg,
+            materialPoints,
+            include_tensors,
+        )
+
         kernels.nodalbc.addKernels(
             generator,
             adg,
@@ -527,6 +591,31 @@ def main():
         kernels.configboundary.emit_header(
             adg, trueOutputDir, key, boundaryPlan, boundaryTargets
         )
+
+        # the tables of the factored star and of what builds on it, of the first configuration:
+        # the builds that use them have one (see cmake/configs.cmake)
+        if key == configs[0]["key"]:
+            kernels.coefficients.generate(
+                os.path.join(args.outputDir, COEFFICIENTS_FILE),
+                solver_count=adg.solverCoefficientCount(),
+                solver_origins=adg.solverCoefficientOrigins(),
+                solver_source_count=adg.sourceCoefficientCount(),
+                solver_source_deviations=adg.sourceDeviationCount(),
+                material_samples=materialSampleCount,
+                operator_points=operatorPointCount,
+                curvilinear=adg.curvilinear,
+                narrowed_derivatives=adg.narrowsDerivatives(),
+                derivatives_by_degree=adg.derivativesByDegree(),
+                face_permutations=kernels.material.faceOrientationPermutations(
+                    cmdLineArgs.matricesDir, adg
+                ),
+                flux_blocks=adg.extendedBlocks(),
+                flux_diagonal=adg.rusanovDiagonal(),
+                flux_decomposes=adg.fluxDecomposes(),
+                fault_flux_indices=adg.faultFluxCoefficients(),
+                own_traction_indices=adg.ownTractionCoefficientIndices(),
+                weight_adjustable=adg.weightAdjustable(),
+            )
 
         return generator, include_tensors
 
@@ -639,6 +728,12 @@ def main():
                 "gpu_toCanonical",
                 "gpu_fromCanonical",
                 "gpu_fromCoupledCanonical",
+                # only where a cell can be weight-adjusted or curved (see
+                # WeightAdjustable and Curvilinear in OperatorLayout.h)
+                "weightAdjust",
+                "gpu_weightAdjust",
+                "splitVolume",
+                "ownTraction",
             ],
             precompiled=[exchange["summary"] for exchange in exchanges],
         )
@@ -731,7 +826,8 @@ def main():
                     os.path.join(folder, "quantities.h"),
                     os.path.join(folder, "configboundary.h"),
                     os.path.join(folder, EXCHANGE_FILE),
-                ],
+                ]
+                + ([COEFFICIENTS_FILE] if folder == folders[0] else []),
                 "inputs": [],
             }
             for folder in folders

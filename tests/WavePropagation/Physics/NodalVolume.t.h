@@ -26,13 +26,13 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/CurvedCell.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/Setup.h"
 
 #include <Eigen/Dense>

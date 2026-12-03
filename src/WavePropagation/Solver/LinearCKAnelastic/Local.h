@@ -48,17 +48,16 @@ class Local : public LocalKernel<Cfg> {
 
   protected:
   kernel::volumeExt<Cfg> volumeKernelPrototype_;
-  kernel::localFluxExt<Cfg> localFluxKernelPrototype_;
+  kernel::faceTrace<Cfg> faceTraceKernelPrototype_;
   kernel::local<Cfg> localKernelPrototype_;
 
   //! the boundary conditions that the local integral computes
   LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_volumeExt<Cfg> deviceVolumeKernelPrototype_;
-  kernel::gpu_localFluxExt<Cfg> deviceLocalFluxKernelPrototype_;
+  // the traces of the four faces of a cell at once, with the side of each face as data
+  kernel::gpu_faceTraces<Cfg> deviceFaceTracesKernelPrototype_;
   kernel::gpu_local<Cfg> deviceLocalKernelPrototype_;
-  kernel::gpu_fluxLocalAll<Cfg> deviceFluxLocalAllKernelPrototype_;
   // folds the extended DOFs into the DOFs and the memory variables, as the neighbor integral does
   kernel::gpu_neighbor<Cfg> deviceFoldKrnlPrototype_;
 #endif

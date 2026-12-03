@@ -18,9 +18,7 @@
 
 #include <array>
 #include <cstddef>
-#include <map>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace seissol::recording {
@@ -35,7 +33,6 @@ class NeighIntegrationRecorder : public AbstractRecorder {
 
   protected:
   void setUpContext(LTS::Layer& layer) override {
-    integratedDofsAddressCounter_ = 0;
     configBoundaryBatches_.assign(builtConfigCount(), {});
     fromCanonical_ = {};
     converted_ = {};
@@ -43,55 +40,63 @@ class NeighIntegrationRecorder : public AbstractRecorder {
     coupledConverted_ = {};
     coupling_ = {};
     canonicalRegistry_.clear();
-    convertedRegistry_.clear();
     configBoundaryScratchCounter_ = 0;
     AbstractRecorder::setUpContext(layer);
   }
 
   private:
-  void recordDofsTimeEvaluation();
-  void recordNeighborFluxIntegrals();
+  /// The trace of the neighbor on each face of each cell over the time step of the cell, which the
+  /// corrector of the face reads: what the neighbor wrote there, the trace of zeros of the layer on
+  /// a face without neighbor, or for a neighbor that takes a larger time step the traces of its
+  /// time derivatives evaluated over the interval of the cell, into the scratch memory of the
+  /// layer.
+  void recordNeighborTraces();
+  void recordFaceCorrectors();
+  void recordDynamicRuptureFluxes();
 
   /// Records the face `face` of the cell `cell`, whose neighbor computes in another configuration
-  /// (see kernels::ConfigBoundary): the time integral of the neighbor in its configuration if it
-  /// provides derivatives, its conversion into the canonical form, and from there into the
-  /// configuration of the layer for the side of the neighbor; each once per neighbor (and side).
+  /// (see kernels::ConfigBoundary): the trace of the neighbor in its configuration over the
+  /// interval of the cell if it writes the traces of its time derivatives, its conversion into the
+  /// canonical form, and from there into the configuration of the layer; each once per neighbor and
+  /// face.
   void recordConfigBoundaryFace(std::size_t cell, std::size_t face);
   /// Sets the batches recordConfigBoundaryFace collected.
   void recordConfigBoundaryBatches();
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
-  std::unordered_map<real*, real*> idofsAddressRegistry_;
-  size_t integratedDofsAddressCounter_{0};
+  // per cell and face: the trace of the neighbor over the time step of the cell; and the trace of a
+  // neighbor of another family, converted with the coupling matrix of the face, null where there
+  // is none (see kernels::applyFaceCorrectors)
+  std::vector<std::array<real*, Cell::NumFaces>> neighborTraces_;
+  std::vector<std::array<real*, Cell::NumFaces>> coupledTraces_;
 
   // the canonical forms, in the same precision for all configurations
   using Canonical = generated::ConfigBoundaryKernels<Cfg>::CanonicalReal;
 
   // per configuration of the neighbors
   struct ConfigBoundaryBatches {
-    // the derivatives of the neighbors and their time integrals, with the GTS and the LTS relation
-    std::array<std::vector<void*>, 2> derivatives;
-    std::array<std::vector<void*>, 2> integrals;
-    // the time integrals of the neighbors to convert, and their canonical forms
+    // the traces of the time derivatives of the neighbors that take a larger time step, and their
+    // traces over the interval of the cell
+    std::vector<void*> derivatives;
+    std::vector<void*> traces;
+    // the traces of the neighbors to convert, and their canonical forms
     std::vector<void*> toCanonical;
     std::vector<Canonical*> canonical;
   };
   std::vector<ConfigBoundaryBatches> configBoundaryBatches_;
-  // per side of the neighbors: the canonical forms, and their conversions
-  std::array<std::vector<Canonical*>, Cell::NumFaces> fromCanonical_;
-  std::array<std::vector<real*>, Cell::NumFaces> converted_;
+  // the canonical forms, and their conversions
+  std::vector<Canonical*> fromCanonical_;
+  std::vector<real*> converted_;
   // the same per family of the neighbors of other families (see model::familyIndex), with the
   // coupling matrices of the faces
   template <typename T>
-  using PerFamilyAndSide =
-      std::array<std::array<std::vector<T>, Cell::NumFaces>, model::FamilyCount>;
-  PerFamilyAndSide<Canonical*> fromCoupledCanonical_;
-  PerFamilyAndSide<real*> coupledConverted_;
-  PerFamilyAndSide<real*> coupling_;
-  // the canonical form of each neighbor, and its conversion per side
+  using PerFamily = std::array<std::vector<T>, model::FamilyCount>;
+  PerFamily<Canonical*> fromCoupledCanonical_;
+  PerFamily<real*> coupledConverted_;
+  PerFamily<real*> coupling_;
+  // the canonical form of what each neighbor wrote on a face
   std::unordered_map<const void*, Canonical*> canonicalRegistry_;
-  std::map<std::pair<const void*, std::size_t>, real*> convertedRegistry_;
   std::size_t configBoundaryScratchCounter_{0};
 };
 

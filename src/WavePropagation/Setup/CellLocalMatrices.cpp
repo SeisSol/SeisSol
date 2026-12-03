@@ -29,6 +29,7 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
+#include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -344,20 +345,31 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
 
+        // The state the local flux applies: the Riemann problem's, or the central flux of the
+        // Rusanov form, in the form the corrector takes (toCorrectorForm): the corrector applies
+        // the flux of the face less the normal flux of the cell's own trace, as the volume term is
+        // in the strong form. A fault face has no Riemann problem of its own here, since the fault
+        // supplies its flux; what is left there is that subtraction alone.
+        const bool dynamicRupture =
+            cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture;
+        real localStateData[tensor::QgodLocal<Cfg>::size()]{};
+        if (!dynamicRupture) {
+          std::copy_n(flux == parameters::NumericalFlux::Rusanov ? centralFluxData : qGodLocalData,
+                      tensor::QgodLocal<Cfg>::size(),
+                      localStateData);
+        }
+        auto localState = init::QgodLocal<Cfg>::view::create(localStateData);
+        toCorrectorForm<Cfg>(localState);
+
         runtime::kernel::computeFluxSolverLocal localKrnl;
         localKrnl.fluxScale = fluxScale;
         localKrnl.AplusT =
             runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-        if (cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture) {
-          localKrnl.fluxScale = 0;
-        }
-        if (flux == parameters::NumericalFlux::Rusanov) {
-          localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, centralFluxData);
-          localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusData);
-        } else {
-          localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, qGodLocalData);
-          localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusNull);
-        }
+        localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, localStateData);
+        localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(
+            Variant,
+            flux == parameters::NumericalFlux::Rusanov && !dynamicRupture ? rusanovPlusData
+                                                                          : rusanovPlusNull);
         localKrnl.T = runtime::init::T::view(Variant, matTData);
         localKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
         localKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
@@ -381,7 +393,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           // the identity, in the layout it has as a tensor of its own
           neighKrnl.Tinv = runtime::init::identityT::view(Variant, init::identityT<Cfg>::Values);
         }
-        neighKrnl.execute(Variant);
+        if (hasExteriorOperator(cellInformation[cell].faceTypes[side])) {
+          neighKrnl.execute(Variant);
+        } else {
+          std::fill_n(
+              neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
+        }
 
         if (cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
           // the Dirichlet map is constant over the face, so it becomes part of

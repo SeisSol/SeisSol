@@ -10,29 +10,25 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
+#include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <array>
 #include <cstddef>
 
-namespace seissol::kernel {
-/// The kernels of the corrector of a curved cell, which the generator writes where a cell may be
-/// curved (Curvilinear); named here so that code for every build can name them.
-struct splitVolume;
-struct ownTraction;
-} // namespace seissol::kernel
-
 namespace seissol::kernels {
 
 /**
- * The corrector of a curved cell (CellLocalInformation::curved).
+ * The corrector of a curved cell (CellLocalInformation::curved) of the configuration `Cfg`.
  *
  * A curved cell is weight-adjusted with the weight J W, J its Jacobian determinant: it is tested
  * with the basis, its faces lift their fluxes without material and with the surface Jacobian alone
@@ -55,12 +51,16 @@ namespace seissol::kernels {
  * A class of its own, so that a build without the kernels never instantiates what names their
  * operands.
  */
-template <bool Enabled, typename VolumeKernelT, typename OwnTractionKernelT>
+template <bool Enabled, typename Cfg>
 class CurvedSplit {
   public:
-  void setGlobalData(const CompoundGlobalData& global) { bindGlobals(*global.onHost); }
+  using real = Real<Cfg>;
+  using VolumeKernelT = kernel::splitVolume<Cfg>;
+  using OwnTractionKernelT = kernel::ownTraction<Cfg>;
 
-  void bindGlobals(const GlobalData& global) {
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) { bindGlobals(*global.onHost); }
+
+  void bindGlobals(const GlobalData<Cfg>& global) {
     volumePrototype_.bindGlobals(global);
     ownTractionPrototype_.bindGlobals(global);
   }
@@ -68,18 +68,18 @@ class CurvedSplit {
   /// Adds the volume term of the cell, from its time integral `timeIntegrated`, and the normal
   /// flux of its own trace on each face that is not a fault, to its flux buffer. The traces of the
   /// faces are the ones of this step (writeFaceTraces).
-  void apply(const real* timeIntegrated, LTS::Ref& data) const {
+  void apply(const real* timeIntegrated, LTS::Ref<Cfg>& data) const {
     apply(timeIntegrated,
-          data.get<LTS::LocalIntegration>(),
-          data.get<LTS::CellInformation>(),
-          data.get<LTS::FaceTraces>(),
-          data.get<LTS::FluxBuffer>());
+          data.template get<LTS::LocalIntegration>(),
+          data.template get<LTS::CellInformation>(),
+          data.template get<LTS::FaceTraces>(),
+          data.template get<LTS::FluxBuffer>());
   }
 
   /// The same, with what the cell carries handed over one by one: `faceTraces` the traces of its
   /// faces, and `fluxBuffer` its flux buffer.
   void apply(const real* timeIntegrated,
-             const LocalIntegrationData& localIntegration,
+             const LocalIntegrationData<Cfg>& localIntegration,
              const CellLocalInformation& cellInformation,
              const std::array<real*, Cell::NumFaces>& faceTraces,
              real* fluxBuffer) const {
@@ -128,14 +128,16 @@ class CurvedSplit {
   OwnTractionKernelT ownTractionPrototype_;
 };
 
-template <typename VolumeKernelT, typename OwnTractionKernelT>
-class CurvedSplit<false, VolumeKernelT, OwnTractionKernelT> {
+template <typename Cfg>
+class CurvedSplit<false, Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& /*global*/) {}
-  void bindGlobals(const GlobalData& /*global*/) {}
-  void apply(const real* /*timeIntegrated*/, LTS::Ref& /*data*/) const {}
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
+  void bindGlobals(const GlobalData<Cfg>& /*global*/) {}
+  void apply(const real* /*timeIntegrated*/, LTS::Ref<Cfg>& /*data*/) const {}
   void apply(const real* /*timeIntegrated*/,
-             const LocalIntegrationData& /*localIntegration*/,
+             const LocalIntegrationData<Cfg>& /*localIntegration*/,
              const CellLocalInformation& /*cellInformation*/,
              const std::array<real*, Cell::NumFaces>& /*faceTraces*/,
              real* /*fluxBuffer*/) const {}
@@ -145,8 +147,9 @@ class CurvedSplit<false, VolumeKernelT, OwnTractionKernelT> {
   }
 };
 
-/// The one of this build.
-using CurvedSplitT = CurvedSplit<Curvilinear, kernel::splitVolume, kernel::ownTraction>;
+/// The one of the configuration `Cfg` in this build.
+template <typename Cfg>
+using CurvedSplitT = CurvedSplit<Curvilinear, Cfg>;
 
 } // namespace seissol::kernels
 

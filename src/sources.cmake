@@ -38,7 +38,6 @@ if (WITH_GPU)
       Core/Parallel/DeviceAux/cudahip/GatherAux.cpp
       Core/Parallel/DeviceAux/cudahip/HostCopyAux.cpp
       Features/Plasticity/Solver/DeviceAux/cudahip/PlasticityAux.cpp
-      WavePropagation/Solver/LinearCK/DeviceAux/cudahip/KernelsAux.cpp
       Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolverCudaHip.cpp
       Features/SourceTerm/Solver/PointSourceClusterCudaHip.cpp)
   elseif ("${DEVICE_BACKEND}" STREQUAL "hipsycl" OR "${DEVICE_BACKEND}" STREQUAL "acpp" OR "${DEVICE_BACKEND}" STREQUAL "oneapi")
@@ -49,7 +48,6 @@ if (WITH_GPU)
           Core/Parallel/DeviceAux/sycl/GatherAux.cpp
           Core/Parallel/DeviceAux/sycl/HostCopyAux.cpp
           Features/Plasticity/Solver/DeviceAux/sycl/PlasticityAux.cpp
-          WavePropagation/Solver/LinearCK/DeviceAux/sycl/KernelsAux.cpp
           Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolverSycl.cpp
           Features/SourceTerm/Solver/PointSourceClusterSycl.cpp)
   endif()
@@ -66,8 +64,4 @@ if (WITH_GPU)
 
   target_compile_options(seissol-device-lib PRIVATE -fPIC)
   target_include_directories(seissol-lib PRIVATE ${DEVICE_INCLUDE_DIRS})
-
-  if (USE_DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS)
-    target_compile_definitions(seissol-device-lib PRIVATE DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS)
-  endif()
 endif()

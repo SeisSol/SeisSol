@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 #include "Geometry.h"
 
 #include <Eigen/Core>
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <tuple>
@@ -290,6 +292,19 @@ PlusMinusBasisFunctions<Cfg>
   return basisFunctions;
 }
 
+template <typename Cfg>
+BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                       const geometry::CellTransform& plusTransform,
+                                       std::size_t plusSide) {
+  const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
+  const geometry::ReferenceFaceMap plusFace(plusSide);
+  const auto onFace = plusFace.cellToFace(plusTransform.spaceToRef(point));
+  std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
+  basis_function::face::evaluatePolynomials(
+      values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
+  return std::vector<Real<Cfg>>(values.begin(), values.end());
+}
+
 double computeTriangleArea(ExtTriangle& triangle) {
   const auto p0 = Eigen::Vector3d(triangle.point(0).data());
   const auto p1 = Eigen::Vector3d(triangle.point(1).data());
@@ -329,7 +344,11 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
-      const geometry::CellTransform& minusTransform);
+      const geometry::CellTransform& minusTransform);                                              \
+  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+      const CoordinateT& pointCoords,                                                              \
+      const geometry::CellTransform& plusTransform,                                                \
+      std::size_t plusSide);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

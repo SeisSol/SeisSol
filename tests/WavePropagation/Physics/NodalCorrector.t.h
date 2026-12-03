@@ -36,8 +36,6 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/CellFlux.h"
-#include "Initializer/Model/CurvedCell.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
 #include "Simulation/Parameters/ModelParameters.h"
@@ -45,6 +43,8 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CellFlux.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/Setup.h"
 
 #include <Eigen/Dense>

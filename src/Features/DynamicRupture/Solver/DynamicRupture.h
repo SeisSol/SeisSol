@@ -20,19 +20,20 @@
 
 namespace seissol::kernels {
 
-/// The interpolation of the space-time predictor onto the faults, for the configuration `Cfg`.
+/// The state of both sides of a fault face at its points and the points in time the friction law
+/// is evaluated at, for the configuration `Cfg`, from the traces of their time derivatives on the
+/// face (LTS::FaceBuffers). Both sides write those in the parametrisation of the plus side, so one
+/// kernel reads either side and any face of a cell.
 template <typename Cfg>
 class DynamicRupture : public Kernel<Cfg> {
   public:
   using real = Real<Cfg>;
 
   private:
-  dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg> krnlPrototype_;
+  dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnlPrototype_;
   kernels::Time<Cfg> timeKernel_;
 #ifdef ACL_DEVICE
-  dynamicRupture::kernel::gpu_evaluateAndRotateQAtInterpolationPoints<Cfg> gpuKrnlPrototype_;
-  dynamicRupture::kernel::gpu_projectToDR<Cfg> gpuCombinedKrnlPrototype_;
-  device::DeviceInstance& device_ = device::DeviceInstance::instance();
+  dynamicRupture::kernel::gpu_projectTracesToDR<Cfg> gpuCombinedKrnlPrototype_;
 #endif
 
   public:
@@ -40,23 +41,23 @@ class DynamicRupture : public Kernel<Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
 
+  /// @param timeDerivativePlus the traces of the time derivatives of the plus side on the face
+  /// @param timeDerivativeMinus the same for the minus side
   void spaceTimeInterpolation(
-      const DRFaceInformation& faceInfo,
       const DRGodunovData<Cfg>* godunovData,
       const real* timeDerivativePlus,
       const real* timeDerivativeMinus,
       real qInterpolatedPlus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
       real qInterpolatedMinus[dr::misc::TimeSteps<Cfg>]
                              [seissol::tensor::QInterpolated<Cfg>::size()],
-      const real* timeDerivativePlusPrefetch,
-      const real* timeDerivativeMinusPrefetch,
       const real* coeffs);
 
   void batchedSpaceTimeInterpolation(recording::ConditionalTable& table,
                                      const real* coeffs,
                                      seissol::parallel::runtime::StreamRuntime& runtime);
 
-  [[nodiscard]] PerformanceEstimate metrics(const DRFaceInformation& faceInfo) const;
+  /// what one fault face takes
+  [[nodiscard]] PerformanceEstimate metrics() const;
 };
 
 } // namespace seissol::kernels

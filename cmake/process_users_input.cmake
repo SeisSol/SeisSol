@@ -69,6 +69,9 @@ set(ORDER_OPTIONS 2 3 4 5 6 7 8)
 set_property(CACHE ORDER PROPERTY STRINGS ${ORDER_OPTIONS})
 
 set(NUMBER_OF_MECHANISMS 0 CACHE STRING "Number of mechanisms")
+option(FACTORED_STAR "Store the material coefficients and the Jacobian rows of a cell instead of its assembled star matrices (for now only for a build of one configuration, see cmake/configs.cmake)" OFF)
+option(CURVILINEAR "Let a cell be curved: carry the rows of its inverse Jacobian at the points the operator is formed at, and the rotation and scale of a face at the points its flux is integrated at, instead of one of each per cell and per face. Needs MATERIAL_NODAL=ON with MATERIAL_OPERATOR=assembled and a medium whose flux decomposes into scalars per point and that has no source term, and runs on the CPU. Which cells are curved, the mesh decides; a curved cell is weight-adjusted with its Jacobian determinant" OFF)
+option(MATERIAL_NODAL "Let the material vary inside a cell: sample it at MATERIAL_POINTS and form the operator there, instead of one operator per cell. A face carries its flux operator the same way, at the points of the symmetric rule its flux is integrated with, where that operator is a handful of scalars of the face, which is where the medium is isotropic and one medium per cell; elsewhere the flux keeps the one operator per side built from the material of the two cells" OFF)
 
 set(OVERRIDE_VECTORSIZE 0 CACHE STRING "If not 0, it overrides the pre-defined architecture vector length")
 set(OVERRIDE_ALIGNMENT 0 CACHE STRING "If not 0, it overrides the pre-defined architecture alignment")
@@ -116,9 +119,25 @@ set(PRECISION_OPTIONS single double)
 set_property(CACHE PRECISION PROPERTY STRINGS ${PRECISION_OPTIONS})
 
 
+set(BASIS "dubiner" CACHE STRING "Basis of the polynomials of a cell and of a face: dubiner (orthogonal and hierarchical), dubiner-normalized (the Dubiner functions with unit norm) or bernstein (the Bernstein polynomials of the degree of the scheme). A checkpoint is read by a build of the basis it was written in.")
+set(BASIS_OPTIONS dubiner dubiner-normalized bernstein)
+set_property(CACHE BASIS PROPERTY STRINGS ${BASIS_OPTIONS})
+
+
 set(PLASTICITY_METHOD "sq" CACHE STRING "Points the plastic correction is computed at: sq (points of a fully symmetric quadrature rule, all inside the cell), nb (nodal basis, one point per basis function), ip (conical-product quadrature points)")
 set(PLASTICITY_OPTIONS sq nb ip)
 set_property(CACHE PLASTICITY_METHOD PROPERTY STRINGS ${PLASTICITY_OPTIONS})
+
+
+set(MATERIAL_POINTS "sq" CACHE STRING "Point set the material is sampled at inside a cell, and the operator formed at: sq (the fully symmetric quadrature rule of degree 2(ORDER-1) with positive weights and every point inside the cell that SeisSol/matrices selects: 24 points at order 4) or ip (the conical-product rule with (ORDER+1)^3 points: 125 at order 4). Both are quadrature rules, so the operator formed there is projected back with their weights.")
+set(MATERIAL_POINTS_OPTIONS sq ip)
+set_property(CACHE MATERIAL_POINTS PROPERTY STRINGS ${MATERIAL_POINTS_OPTIONS})
+
+set(MATERIAL_OPERATOR "factored" CACHE STRING "Shape a MATERIAL_NODAL build applies the operator in: factored (the coefficients scale the fixed structures at every application) or assembled (they are folded into one operator per sample point beforehand, fewer operations against a larger temporary). Both compute the same thing; which one is faster depends on the kernel and the machine.")
+set(MATERIAL_OPERATOR_OPTIONS factored assembled)
+set_property(CACHE MATERIAL_OPERATOR PROPERTY STRINGS ${MATERIAL_OPERATOR_OPTIONS})
+
+option(MATERIAL_NARROW_DERIVATIVES "Let the k-th time derivative of the predictor of a MATERIAL_NODAL build keep only the modes up to the degree ORDER-1-k, the ones a constant operator gives it. Where the operator varies inside a cell the derivative has more, of the size of its error; dropping them keeps the order of the scheme and saves operations of the predictor. A solver with a source term keeps every mode, since the source keeps the degree" ON)
 
 
 # The quadrature rule of the dynamic rupture faces, for all configurations of the executable alike,
@@ -184,7 +203,7 @@ set(CUSTOM_BINARY_SUFFIX "" CACHE STRING "Specifies an optional extra suffix for
 #-------------------------------------------------------------------------------
 function(check_parameter parameter_name value options)
 
-    list(FIND options ${value} INDEX)
+    list(FIND options "${value}" INDEX)
 
     set(WRONG_PARAMETER -1)
     if (${INDEX} EQUAL ${WRONG_PARAMETER})
@@ -228,7 +247,51 @@ check_parameter("SOLVER" ${SOLVER} "${SOLVER_OPTIONS}")
 # whether a material of the build can be advanced with SOLVER is checked in cmake/configs.cmake
 
 check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
+check_parameter("BASIS" "${BASIS}" "${BASIS_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
+check_parameter("MATERIAL_POINTS" "${MATERIAL_POINTS}" "${MATERIAL_POINTS_OPTIONS}")
+check_parameter("MATERIAL_OPERATOR" "${MATERIAL_OPERATOR}" "${MATERIAL_OPERATOR_OPTIONS}")
+if (MATERIAL_NODAL AND NOT FACTORED_STAR)
+  message(FATAL_ERROR
+    "MATERIAL_NODAL=ON needs FACTORED_STAR=ON: what varies inside a cell are the "
+    "coefficients of its operator, which only a factored build carries.")
+endif()
+if (CURVILINEAR AND NOT MATERIAL_NODAL)
+  message(FATAL_ERROR
+    "CURVILINEAR=ON needs MATERIAL_NODAL=ON: the metric of a curved cell varies inside it "
+    "the way a material does, and goes into the operator at the same points. A constant "
+    "material is carried as samples that agree.")
+endif()
+if (CURVILINEAR AND NOT MATERIAL_OPERATOR STREQUAL "assembled")
+  message(FATAL_ERROR
+    "CURVILINEAR=ON needs MATERIAL_OPERATOR=assembled: the metric is folded into the "
+    "operator at every point once per kernel, where the factored form would fold it at "
+    "every application.")
+endif()
+if (CURVILINEAR AND EQUATIONS MATCHES "visco|poro")
+  message(FATAL_ERROR
+    "CURVILINEAR=ON is not available for EQUATIONS=${EQUATIONS} yet: a curved cell takes "
+    "the rate of the momentum in the weak form, and its volume term together with a source "
+    "term has not been done.")
+endif()
+# The code generation has the factored star and what builds on it, but the cells cannot carry it
+# yet: their data and its setup (the coefficients of the material and the rows of the Jacobian of a
+# cell, a material sampled inside it, curved and weight-adjusted cells) follow the face traces.
+foreach(_option FACTORED_STAR MATERIAL_NODAL CURVILINEAR)
+  if (${_option})
+    message(FATAL_ERROR
+      "${_option}=ON is not available yet: the setup of the cells for the factored star, a "
+      "material that varies inside a cell and curved cells has not been ported onto the data of "
+      "the cells and their setup here.")
+  endif()
+endforeach()
+# Likewise the bases besides the Dubiner one: the code generation and the sampling of the basis have
+# them, the plasticity, the dynamic rupture and the checkpoints not yet.
+if (NOT BASIS STREQUAL "dubiner")
+  message(FATAL_ERROR
+    "BASIS=${BASIS} is not available yet: the plasticity, the dynamic rupture and the "
+    "checkpoints here still take the Dubiner basis.")
+endif()
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})
@@ -433,19 +496,35 @@ if (WITH_GPU)
     list(JOIN AUTO_DEVICE_CODEGEN "," DEVICE_CODEGEN)
     message(STATUS "DEVICE_CODEGEN are: ${DEVICE_CODEGEN}")
 
-    # the premultiplication was only so far demonstrated to be efficient on AMD+NVIDIA HW; enable on others by demand
-    option(PREMULTIPLY_FLUX "Merge device flux matrices (recommended for AMD and Nvidia GPUs)" ${IS_NVIDIA_OR_AMD})
-
-    # experimental kernels should stay experimental; they've only be sort of tested on NV+AMD hardware for now
-    option(DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS "Enable experimental explicitly-written kernels" ${IS_NVIDIA_OR_AMD})
-
-    if (DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS AND NOT("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
-        set(USE_DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS ON)
-    else()
-        set(USE_DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS OFF)
+    if (MATERIAL_NODAL AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
+        message(FATAL_ERROR
+            "MATERIAL_NODAL=ON on a GPU needs DEVICE_CODEGEN=tensorforge: the kernels that "
+            "form the operator at the samples have been generated and checked with "
+            "tensorforge only, and the explicit Taylor-sum kernel the other generators "
+            "enable assumes that every derivative is narrower than the last, which it is "
+            "not where the material varies inside a cell.")
     endif()
-
-    option(DEVICE_COMBINE_LOCAL_FLUX "Combine the local flux kernels into a single one (usually increases performance; unless you have a mesh with over 50% DR faces)." ON)
+    if (CURVILINEAR)
+        message(FATAL_ERROR
+            "CURVILINEAR=ON is not available on a GPU: a curved face carries its rotation "
+            "per node, and no device kernel has been generated or checked for that yet.")
+    endif()
+    if (MATERIAL_NODAL AND SOLVER STREQUAL "stp")
+        message(FATAL_ERROR
+            "MATERIAL_NODAL=ON is not available for SOLVER=stp on a GPU: the space-time "
+            "predictor at the samples keeps the whole space-time field of a cell at the "
+            "sample points, and tensorforge asks for more shared memory for it than a "
+            "block has (144 KiB against 99 KiB on sm_120, order 6, double precision).")
+    endif()
+    if (FACTORED_STAR AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
+        # the kernels and the host have to agree, so this has to happen before
+        # the code generator and the configuration header read it
+        message(STATUS
+            "FACTORED_STAR is switched off for DEVICE_CODEGEN=${DEVICE_CODEGEN}: a factored "
+            "build assembles the star matrices in its kernels as a product looped over the "
+            "material coefficients, which only tensorforge generates on a GPU.")
+        set(FACTORED_STAR OFF)
+    endif()
 endif()
 
 

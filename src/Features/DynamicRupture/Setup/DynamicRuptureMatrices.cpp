@@ -349,10 +349,13 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       if (positionOpt.has_value()) {
         const auto position = *positionOpt;
         const auto& cellInformation = ltsStorage.lookup<LTS::CellInformation>(position);
+        // the traces of the time derivatives the cell writes on the fault face, and those the cell
+        // across it writes there
         if (timeDerivative1 == nullptr &&
-            cellInformation.ltsSetup.hasBuffer(BufferType::Derivatives)) {
-          timeDerivative1 = ltsStorage.lookup<LTS::Derivatives>(Cfg(), position);
-          timeDerivative1Device = ltsStorage.lookup<LTS::DerivativesDevice>(Cfg(), position);
+            cellInformation.ltsSetup.faceBuffer(derivativesSide) == BufferType::Derivatives) {
+          timeDerivative1 = ltsStorage.lookup<LTS::FaceBuffers>(Cfg(), position)[derivativesSide];
+          timeDerivative1Device =
+              ltsStorage.lookup<LTS::FaceBuffersDevice>(Cfg(), position)[derivativesSide];
 
           timeDofs1 = getDofs(position);
         }

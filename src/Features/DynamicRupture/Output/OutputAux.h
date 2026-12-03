@@ -95,6 +95,14 @@ PlusMinusBasisFunctions<Cfg>
                                const geometry::CellTransform& plusTransform,
                                const geometry::CellTransform& minusTransform);
 
+/// The face basis of the configuration `Cfg` at the point `pointCoords` of the face `plusSide` of
+/// the cell of `plusTransform` (the plus side of a fault face), in the parametrisation of that
+/// cell: the one the traces of both sides on the fault face are written in.
+template <typename Cfg>
+BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                       const geometry::CellTransform& plusTransform,
+                                       std::size_t plusSide);
+
 double computeTriangleArea(ExtTriangle& triangle);
 
 /**

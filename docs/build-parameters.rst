@@ -119,7 +119,9 @@ CPU-specific parameters
 - ``MEMORY_LAYOUT``: the sparsity patterns to apply. If set to ``auto``, code generation chooses
   a layout from the target-specific config folder (``codegen/config/cpu`` or
   ``codegen/config/gpu``). Passing a filename such as ``dense.xml`` or ``ms32.xml`` resolves it
-  from that same target-specific folder automatically.
+  from that same target-specific folder automatically. A file whose name has a basis among its
+  tokens (e.g. ``pspamm_bernstein.xml``) is taken for that basis alone, and over every file that names
+  none, since the sparsity of a matrix depends on the basis.
 - ``GEMM_TOOLS_LIST``: the list for CPU GEMM generators that are used. Note that SeisSol benefits from code generation specifically for small matrices. Currently supports combinations of the following:
 
     * ``auto``: automatically selects the installed and usable GEMM generators out of ``LIBXSMM_JIT``, ``LIBXSMM`` and ``PSpaMM`` (in this order).
@@ -151,4 +153,3 @@ GPU-specific parameters
 - ``SYCL_USE_NVHPC``: if AdaptiveCpp is compiled with NVHPC support, and we use NVHPC
 - ``USE_GRAPH_CAPTURING``: if a compute graph feature is available, then use it. This is currently the case for CUDA (since 11.0), HIP (requires ROCm 6.1 or higher), or oneAPI.
 - ``ENABLE_PROFILING_MARKERS``: Currently available for CUDA and HIP
-- ``DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS``: enable some faster, handwritten accumulation kernels (default for NVIDIA and AMD)

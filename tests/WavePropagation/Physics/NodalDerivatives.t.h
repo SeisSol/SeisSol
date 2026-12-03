@@ -35,13 +35,13 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Initializer/Model/CurvedCell.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/Setup.h"
 
 #include <Eigen/Dense>
@@ -122,7 +122,7 @@ inline auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& proj
   for (std::size_t point = 0; point < Points; ++point) {
     const std::array<double, Cell::Dim> xi{nodes(point, 0), nodes(point, 1), nodes(point, 2)};
     for (std::size_t function = 0; function < indices.size(); ++function) {
-      lower(point, function) = functions::DubinerP<Cell::Dim>(indices[function], xi);
+      lower(point, function) = functions::dubinerP<Cell::Dim>(indices[function], xi);
     }
   }
   // those functions in the basis of the cell, which the projection onto all of it keeps
@@ -155,7 +155,7 @@ inline auto embeddingOfDegree(std::size_t degree, const Eigen::MatrixXd& project
     const std::array<double, Cell::Dim> xi{nodes(point, 0), nodes(point, 1), nodes(point, 2)};
     for (std::size_t function = 0; function < indices.size(); ++function) {
       sampled(point, function) =
-          functions::BasisP<Config::Basis, Cell::Dim>(degree, indices[function], xi);
+          functions::basisP<Config::Basis, Cell::Dim>(degree, indices[function], xi);
     }
   }
   return project * sampled;

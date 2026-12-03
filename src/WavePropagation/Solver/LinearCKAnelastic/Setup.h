@@ -14,6 +14,7 @@
 #include "WavePropagation/Solver/LinearCKAnelastic/Data.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
 
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <yateto.h>

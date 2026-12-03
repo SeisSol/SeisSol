@@ -15,9 +15,11 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/VolumeTerm.h"
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
+#include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
 
@@ -170,22 +172,10 @@ class SpaceTimePredictorTestFixture {
     seissol::kernel::spaceTimePredictor<Cfg> krnl;
     prepareKernel(krnl);
 
-    Real<Cfg> aValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-    Real<Cfg> bValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-    Real<Cfg> cValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-
-    // Scaled by Dt, as Spacetime::executeSTP does. The minus sign of the flux term is not
-    // applied here: kDivMT carries it, negated at code generation (negateFamily in
-    // codegen/kernels/aderdg/aderdg.py).
-    for (size_t i = 0; i < seissol::tensor::star<Cfg>::size(0); i++) {
-      aValues[i] = starMatrices0_[i] * Dt;
-      bValues[i] = starMatrices1_[i] * Dt;
-      cValues[i] = starMatrices2_[i] * Dt;
-    }
-
-    krnl.star(0) = aValues;
-    krnl.star(1) = bValues;
-    krnl.star(2) = cValues;
+    // the predictor scales the operator by the timestep itself
+    krnl.star(0) = starMatrices0_;
+    krnl.star(1) = starMatrices1_;
+    krnl.star(2) = starMatrices2_;
 
     for (size_t i = 0; i < seissol::model::PoroElasticMaterial::NumQuantities; i++) {
       krnl.Zinv(i) = zMatrix_[i];
@@ -201,6 +191,9 @@ class SpaceTimePredictorTestFixture {
     krnl.I = timeIntegrated;
     krnl.timestep = Dt;
     krnl.spaceTimePredictor = stp;
+    // where the predictor hands the corrector its volume term, it writes it here
+    kernels::LocalTmp<Cfg> tmp(0.0);
+    bindVolumeFused(krnl, tmp);
     krnl.execute();
   }
 
@@ -222,8 +215,7 @@ class SpaceTimePredictorTestFixture {
     testRhsKrnl.star(1) = starMatrices1_;
     testRhsKrnl.star(2) = starMatrices2_;
     testRhsKrnl.spaceTimePredictor = stp;
-    // The flux term is -Dt * star * K^T; kDivMT already is -K^T, so its factor here is +Dt.
-    testRhsKrnl.minus = Dt;
+    testRhsKrnl.timestep = Dt;
     testRhsKrnl.testRhs = rhs;
     testRhsKrnl.execute();
   };

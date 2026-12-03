@@ -64,6 +64,25 @@ endforeach()
 list(LENGTH SEISSOL_CONFIG_TYPES SEISSOL_CONFIG_COUNT)
 math(EXPR SEISSOL_CONFIG_LAST "${SEISSOL_CONFIG_COUNT} - 1")
 
+# The factored star and what builds on it (a material that varies inside a cell, curved cells, the
+# bases other than the Dubiner one) generate the tables of one configuration (coefficients.h) and
+# assume one in their setup; for now they need a build of exactly one configuration.
+set(_single_configuration_options "")
+foreach(_option FACTORED_STAR MATERIAL_NODAL CURVILINEAR)
+  if (${_option})
+    list(APPEND _single_configuration_options "${_option}=ON")
+  endif()
+endforeach()
+if (NOT BASIS STREQUAL "dubiner")
+  list(APPEND _single_configuration_options "BASIS=${BASIS}")
+endif()
+if (_single_configuration_options AND SEISSOL_CONFIG_COUNT GREATER 1)
+  list(JOIN _single_configuration_options ", " _single_configuration_options)
+  message(FATAL_ERROR
+    "${_single_configuration_options} need a build of exactly one configuration for now; "
+    "CONFIGS gives ${SEISSOL_CONFIG_COUNT}.")
+endif()
+
 # the solver of each configuration follows from its material, as SOLVER chooses it for the build
 set(SEISSOL_CONFIG_SOLVERS)
 foreach(_material IN LISTS SEISSOL_CONFIG_MATERIALS)

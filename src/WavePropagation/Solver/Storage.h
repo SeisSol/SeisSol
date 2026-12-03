@@ -20,6 +20,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 // the variables of the solvers that keep some for themselves, as the build gathers them
 // (src/configprint.cmake)
@@ -54,14 +55,14 @@ template <typename Cfg>
 using FaceBoundaryMappings = std::array<CellBoundaryMapping<Cfg>, Cell::NumFaces>;
 template <typename Cfg>
 using EnergyDataOf = model::MaterialOf<Cfg>::template EnergyData<Cfg>;
+// (one real where the configuration has no flux buffer, as a variable needs a size)
+template <typename Cfg>
+using FluxBufferArray = Real<Cfg>[zeroGuard(kernels::size<tensor::fluxBuffer<Cfg>>())];
 
 struct Dofs : public initializer::VariantVariable<DofsArray> {};
 struct DofsHalo : public initializer::VariantVariable<DofsArray> {};
-struct StepIntegrals : public initializer::VariantVariable<RealPtr> {};
-struct AccumulatedIntegrals : public initializer::VariantVariable<RealPtr> {};
-struct Derivatives : public initializer::VariantVariable<RealPtr> {};
-// The buffers or derivatives of the neighbors, which hold them in the reals of their own
-// configuration.
+// What the neighbor across each face writes there for this cell: its FaceBuffers of that face (see
+// FaceTraces), in the reals of its own configuration.
 struct FaceNeighbors : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
 struct LocalIntegration : public initializer::VariantVariable<LocalIntegrationData> {};
 struct NeighboringIntegration : public initializer::VariantVariable<NeighboringIntegrationData> {};
@@ -75,16 +76,34 @@ struct Material : public initializer::Variable<CellMaterialData> {};
 struct DRMapping : public initializer::VariantVariable<FaceDRMappings> {};
 struct BoundaryMapping : public initializer::VariantVariable<FaceBoundaryMappings> {};
 struct FaceDisplacements : public initializer::VariantVariable<FaceRealPtrs> {};
-// The buffers and derivatives of the cells (see StepIntegrals, AccumulatedIntegrals and
-// Derivatives): of the interior in Buffers; of the copy and ghost layers, which MPI sends and
-// receives, in BuffersHalo, which SEISSOL_USM_MPI makes unified memory (see
+// The traces of the cells on their faces and what they write there for their neighbors (see
+// FaceTraces and FaceBuffers): of the interior in Buffers; of the copy and ghost layers, which MPI
+// sends and receives, in BuffersHalo, which SEISSOL_USM_MPI makes unified memory (see
 // AllocationPreset::TimebucketHalo). withBuffersOf() picks the one of a layer.
 struct Buffers : public initializer::VariantBucket<Real> {};
 struct BuffersHalo : public initializer::VariantBucket<Real> {};
 
-struct StepIntegralsDevice : public initializer::VariantVariable<RealPtr> {};
-struct AccumulatedIntegralsDevice : public initializer::VariantVariable<RealPtr> {};
-struct DerivativesDevice : public initializer::VariantVariable<RealPtr> {};
+// The traces of a cell on its faces (see kernels::writeFaceTraces), in the bucket of its buffers:
+// on each face, the trace of its time integral over its step, which its own corrector reads
+// (FaceTraces), and what it writes there for the neighbor across the face (FaceBuffers, see
+// LtsSetup::faceBuffer): the same trace where the neighbor runs at the same time step, the traces
+// summed over its steps where the neighbor takes a larger one, the traces of its time derivatives
+// where the neighbor takes a smaller one or the face is on a fault, and none at a boundary. A ghost
+// cell has only what its neighbors read of it. FaceNeighbors points to the FaceBuffers of the
+// neighbor on the same face.
+struct FaceTraces : public initializer::VariantVariable<FaceRealPtrs> {};
+struct FaceBuffers : public initializer::VariantVariable<FaceRealPtrs> {};
+struct FaceTracesDevice : public initializer::VariantVariable<FaceRealPtrs> {};
+struct FaceBuffersDevice : public initializer::VariantVariable<FaceRealPtrs> {};
+/// A trace of zeros, which the corrector of a face without a neighbor reads as the neighbor's (see
+/// kernels::applyFaceCorrectors). One per layer.
+struct ZeroFaceTrace : public initializer::VariantBucket<Real> {};
+/// The operators of the two sides of a face, the identity and the reflection, laid out as the
+/// device kernels that take the side of a face as data read them (tensor::traceSide); a cell points
+/// each of its faces to the one of the side it is on there (CellLocalInformation::traceSides). One
+/// pair per layer, on a device only.
+struct TraceSideOperators : public initializer::VariantBucket<Real> {};
+
 struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
 struct FaceDisplacementsDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
@@ -104,7 +123,14 @@ struct ConfigBoundaryScratch : public initializer::Scratchpad<std::uint8_t> {};
 
 struct Integrals : public initializer::VariantVariable<DofsArray> {};
 
-/// Calls `function` with the bucket that holds the buffers and derivatives of the cells of
+/// What the faces of a weight-adjusted cell lift without material within one step, until the cell
+/// applies the inverse weight of its medium to it (see WeightAdjustable). It has the shape of what
+/// the faces lift into: the field, or the extended field of a solver that keeps the memory
+/// variables apart. Every cell has one where a cell can be weight-adjusted; one that is not leaves
+/// it alone.
+struct FluxBuffer : public initializer::VariantVariable<FluxBufferArray> {};
+
+/// Calls `function` with the bucket that holds the traces and face buffers of the cells of
 /// `layer`: Buffers in the interior, BuffersHalo in the copy and ghost layers.
 template <typename F>
 void withBuffersOf(const Layer& layer, F&& function) {
@@ -134,12 +160,6 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   // what the solvers keep for themselves
   addSolverStorage(storage);
 
-  storage.add<StepIntegrals>(
-      LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
-  storage.add<AccumulatedIntegrals>(
-      LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
-  storage.add<Derivatives>(
-      LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
   storage.add<FaceNeighbors>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
   storage.add<LocalIntegration>(
@@ -165,10 +185,19 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
                        true);
   storage.add<BuffersHalo>(
       LayerMask(Interior), PagesizeHeap, allocationModeWP(AllocationPreset::TimebucketHalo), true);
+  storage.add<FaceTraces>(
+      LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
+  storage.add<FaceBuffers>(
+      LayerMask(), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);
+  storage.add<FaceTracesDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
+  storage.add<FaceBuffersDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
+  // read by the kernels on the device as well: ConstantShared, which a device build allocates there
+  // (Constant stays on the host)
+  storage.add<ZeroFaceTrace>(
+      LayerMask(Ghost), PagesizeHeap, allocationModeWP(AllocationPreset::ConstantShared), true);
+  storage.add<TraceSideOperators>(
+      LayerMask(Ghost), PagesizeHeap, allocationModeWP(AllocationPreset::ConstantShared), true);
 
-  storage.add<StepIntegralsDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
-  storage.add<AccumulatedIntegralsDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
-  storage.add<DerivativesDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
   storage.add<FaceDisplacementsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<CouplingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<FaceNeighborsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
@@ -177,6 +206,12 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
 
   storage.add<EnergyData>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<Integrals>(integralMask, Alignment, allocationModeWP(AllocationPreset::Dofs));
+  // the flux buffers, where a cell can be weight-adjusted
+  storage.add<FluxBuffer>(WeightAdjustable
+                              ? LayerMask(Ghost)
+                              : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior),
+                          PagesizeHeap,
+                          allocationModeWP(AllocationPreset::Dofs));
 
   if constexpr (isDeviceOn()) {
     const auto mode = AllocationMode::DeviceOnly;

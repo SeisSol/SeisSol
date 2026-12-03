@@ -20,6 +20,7 @@
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -69,168 +70,168 @@ void initBucketItem(T*& data, void* bucket, std::size_t count, bool init) {
     auto* bucketPtr = reinterpret_cast<uint8_t*>(bucket);
     // this rather strange offset behavior is required by clang-tidy (and the reason makes sense)
     data = reinterpret_cast<T*>(bucketPtr + offset);
-
     if (init) {
       std::memset(data, 0, count * sizeof(T));
     }
   }
 }
 
-auto useBuffersDerivatives(const LTS::Storage& storage,
-                           const LTS::Layer& layer,
-                           std::size_t index,
-                           const RemoteCellRegion& region) {
-  std::array<bool, BufferCount> bufferPresence{};
+/// How many reals a buffer of the given type takes on a face of a cell of the configuration `Cfg`.
+template <typename Cfg>
+constexpr std::size_t bufferSize(BufferType type) {
+  return type == BufferType::Derivatives ? kernels::SolverOf<Cfg>::FaceDerivativesSize
+                                         : kernels::SolverOf<Cfg>::FaceTraceSize;
+}
 
-  const auto& myPrimary = layer.var<LTS::CellInformation>()[index];
+/// Whether the neighbor across `face` of the cell `index` of `layer` is one of the cells `region`
+/// pairs this layer with on another rank, so that what the cell writes on that face crosses to that
+/// rank (a copy cell) or what the neighbor writes there comes from it (a ghost cell).
+bool crossesTo(const LTS::Storage& storage,
+               const LTS::Layer& layer,
+               std::size_t index,
+               std::size_t face,
+               const RemoteCellRegion& region) {
   const auto& mySecondary = layer.var<LTS::SecondaryInformation>()[index];
-
-  // what we do here: we check whether one of our neighbor cells demands derivatives from us which
-  // is in the same region. i.e. we jump onto the neighboring cell (if existent), look for the same
-  // face we jumped over from the other side, and check the `neighborHasDerivatives` for the
-  // original cell.
-  for (std::size_t j = 0; j < Cell::NumFaces; ++j) {
-    if (mySecondary.faceNeighbors[j] != StoragePosition::NullPosition) {
-      const auto& primary = storage.lookup<LTS::CellInformation>(mySecondary.faceNeighbors[j]);
-      const auto& secondary =
-          storage.lookup<LTS::SecondaryInformation>(mySecondary.faceNeighbors[j]);
-
-      const auto isCopyGhost = secondary.halo != mySecondary.halo &&
-                               mySecondary.halo != HaloType::Interior &&
-                               secondary.halo != HaloType::Interior;
-
-      const auto colorCorrect = secondary.color == region.remoteId;
-
-      if (colorCorrect && isCopyGhost &&
-          (secondary.rank == region.rank || mySecondary.rank == region.rank)) {
-        for (std::size_t k = 0; k < Cell::NumFaces; ++k) {
-          if (secondary.faceNeighbors[k] != StoragePosition::NullPosition) {
-            const auto& reverseSecondary =
-                storage.lookup<LTS::SecondaryInformation>(secondary.faceNeighbors[k]);
-            if (reverseSecondary.globalId == mySecondary.globalId) {
-              const auto bufferType = primary.ltsSetup.neighborBuffer(k);
-              if (!myPrimary.ltsSetup.hasBuffer(bufferType)) {
-                logError()
-                    << "Setup error: the given buffer type was requested, but are not present.";
-              }
-              bufferPresence[static_cast<std::size_t>(bufferType)] = true;
-            }
-          }
-        }
-      }
-    }
+  const auto& neighbor = mySecondary.faceNeighbors[face];
+  if (neighbor == StoragePosition::NullPosition) {
+    return false;
   }
-
-  // if there are suspected correctness issues, enable
-  // bufferPresence.fill(true);
-  return bufferPresence;
+  const auto& secondary = storage.lookup<LTS::SecondaryInformation>(neighbor);
+  const auto isCopyGhost = secondary.halo != mySecondary.halo &&
+                           mySecondary.halo != HaloType::Interior &&
+                           secondary.halo != HaloType::Interior;
+  const auto colorCorrect = secondary.color == region.remoteId;
+  return colorCorrect && isCopyGhost &&
+         (secondary.rank == region.rank || mySecondary.rank == region.rank);
 }
 
-template <typename TypeP, typename TypeDeviceP, std::size_t SizeP>
-struct LTSBuffer {
-  using Type = TypeP;
-  using TypeDevice = TypeDeviceP;
-  static constexpr auto Size = SizeP;
-};
-
-/// Calls `caller` with the buffer of type `type` of a cell of the configuration `Cfg`.
-template <typename Cfg, typename F>
-constexpr auto callForBuffer(BufferType type, F caller) {
-  switch (type) {
-  case BufferType::Derivatives:
-    caller(LTSBuffer<LTS::Derivatives,
-                     LTS::DerivativesDevice,
-                     kernels::SolverOf<Cfg>::DerivativesSize>());
-    break;
-  case BufferType::StepIntegrals:
-    caller(LTSBuffer<LTS::StepIntegrals,
-                     LTS::StepIntegralsDevice,
-                     kernels::SolverOf<Cfg>::IntegralsSize>());
-    break;
-  case BufferType::AccumulatedIntegrals:
-    caller(LTSBuffer<LTS::AccumulatedIntegrals,
-                     LTS::AccumulatedIntegralsDevice,
-                     kernels::SolverOf<Cfg>::IntegralsSize>());
-    break;
-  default:
-    logError() << "Unknown LTS buffer type.";
-    break;
+/// Checks that what a cell writes on a face crossing to another rank is what the neighbor there
+/// reads, both as this rank knows them.
+void checkCrossing(const LTS::Storage& storage,
+                   const LTS::Layer& layer,
+                   std::size_t index,
+                   std::size_t face) {
+  const auto& primary = layer.var<LTS::CellInformation>()[index];
+  const auto& secondary = layer.var<LTS::SecondaryInformation>()[index];
+  const auto& neighbor = storage.lookup<LTS::CellInformation>(secondary.faceNeighbors[face]);
+  const auto neighborFace = primary.faceRelations[face][0];
+  if (primary.ltsSetup.faceBuffer(face) != neighbor.ltsSetup.neighborBuffer(neighborFace)) {
+    logError() << "Setup error: a cell writes another buffer on a face than its neighbor reads.";
   }
 }
 
+/// Lays out the traces and the face buffers of the cells of `layer`, of the configuration `Cfg`,
+/// in the bucket of its buffers (as offsets, see BucketManager), the face buffers that cross to
+/// another rank contiguously per region of `regions`; returns those regions.
 template <typename Cfg>
 std::vector<solver::RemoteCluster> allocateTransferInfo(
     const LTS::Storage& storage, LTS::Layer& layer, const std::vector<RemoteCellRegion>& regions) {
   const auto* cellInformation = layer.var<LTS::CellInformation>();
+  auto* faceTraces = layer.var<LTS::FaceTraces>(Cfg());
+  auto* faceBuffers = layer.var<LTS::FaceBuffers>(Cfg());
+  auto* faceTracesDevice = layer.var<LTS::FaceTracesDevice>(Cfg());
+  auto* faceBuffersDevice = layer.var<LTS::FaceBuffersDevice>(Cfg());
+  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
+
+  // a ghost cell computes nothing here: it has what its neighbors read of it, and no trace of its
+  // own
+  const bool ghost = layer.getIdentifier().halo == HaloType::Ghost;
+
   BucketManager manager;
 
   const auto datatype = configValue(layer.getIdentifier().config).precision;
   const auto typeSize = sizeOfRealType(datatype);
 
-  const auto allocate = [&](std::size_t index, BufferType type) {
-    const bool hasBuffer = cellInformation[index].ltsSetup.hasBuffer(type);
-    if (hasBuffer) {
-      callForBuffer<Cfg>(type, [&](auto typeHelper) {
-        using Buf = decltype(typeHelper);
-        auto* offset = manager.markAllocate<Real<Cfg>>(Buf::Size * typeSize);
-        layer.var<typename Buf::Type>(Cfg())[index] = offset;
-        layer.var<typename Buf::TypeDevice>(Cfg())[index] = offset;
-      });
+  for (std::size_t index = 0; index < layer.size(); ++index) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      faceTraces[index][face] = nullptr;
+      faceBuffers[index][face] = nullptr;
+      faceTracesDevice[index][face] = nullptr;
+      faceBuffersDevice[index][face] = nullptr;
+    }
+  }
+
+  // what a cell writes on a face for the neighbor across it; the trace of its time integral is
+  // that buffer where the neighbor runs at the same time step
+  const auto allocateBuffer = [&](std::size_t index, std::size_t face) {
+    const auto type = cellInformation[index].ltsSetup.faceBuffer(face).value();
+    auto* offset = manager.markAllocate<Real<Cfg>>(bufferSize<Cfg>(type) * typeSize);
+    faceBuffers[index][face] = offset;
+    faceBuffersDevice[index][face] = offset;
+    if (type == BufferType::StepIntegrals && !ghost) {
+      faceTraces[index][face] = offset;
+      faceTracesDevice[index][face] = offset;
     }
   };
+  const auto allocateTrace = [&](std::size_t index, std::size_t face) {
+    auto* offset = manager.markAllocate<Real<Cfg>>(TraceSize * typeSize);
+    faceTraces[index][face] = offset;
+    faceTracesDevice[index][face] = offset;
+  };
 
-  const auto allocationPass =
-      [&](std::size_t counter, const RemoteCellRegion& region, bool needed, BufferType type) {
-        for (std::size_t i = 0; i < region.count; ++i) {
-          const auto index = i + counter;
-          const auto buffers = useBuffersDerivatives(storage, layer, index, region);
-          if ((needed || layer.getIdentifier().halo != HaloType::Ghost) &&
-              buffers[static_cast<std::size_t>(type)] == needed) {
-            allocate(index, type);
+  // Everything of the cells [begin, end) that stays on this rank: the traces of a cell, and what it
+  // writes on a face whose neighbor is not one of the cells `crossing` says cross to another rank.
+  const auto localPass = [&](std::size_t begin, std::size_t end, const auto& crossing) {
+    if (ghost) {
+      return;
+    }
+    for (std::size_t index = begin; index < end; ++index) {
+      const auto& ltsSetup = cellInformation[index].ltsSetup;
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        const auto type = ltsSetup.faceBuffer(face);
+        const bool crosses = crossing(index, face);
+        if (type.has_value() && !crosses) {
+          allocateBuffer(index, face);
+        }
+        if (type != BufferType::StepIntegrals) {
+          allocateTrace(index, face);
+        }
+      }
+    }
+  };
+  // what crosses: what a copy cell writes for a neighbor on the other rank, or what a neighbor
+  // there writes for a cell here, which this rank keeps as the ghost cell's
+  const auto transferPass = [&](std::size_t begin, std::size_t end, const auto& crossing) {
+    for (std::size_t index = begin; index < end; ++index) {
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        if (crossing(index, face)) {
+          checkCrossing(storage, layer, index, face);
+          if (cellInformation[index].ltsSetup.faceBuffer(face).has_value()) {
+            allocateBuffer(index, face);
           }
         }
-      };
+      }
+    }
+  };
 
   std::vector<solver::RemoteCluster> remoteClusters;
   remoteClusters.reserve(regions.size());
 
   if (regions.empty()) {
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::AccumulatedIntegrals);
-    }
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::StepIntegrals);
-    }
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::Derivatives);
-    }
+    localPass(0, layer.size(), [](std::size_t, std::size_t) { return false; });
   } else {
     std::size_t counter = 0;
 
-    // allocate all to-transfer buffers/derivatives contiguously (note: region.rank)
-    // (thus do non-relevant buffers before and non-relevant derivatives afterwards)
+    // allocate all to-transfer buffers contiguously per region (note: region.rank)
     for (const auto& region : regions) {
-      allocationPass(counter, region, false, BufferType::AccumulatedIntegrals);
-      allocationPass(counter, region, false, BufferType::StepIntegrals);
+      const auto crossing = [&](std::size_t index, std::size_t face) {
+        return crossesTo(storage, layer, index, face, region);
+      };
+      localPass(counter, counter + region.count, crossing);
 
       // transfer allocation
       manager.align();
       const auto startPosition = manager.position();
-      allocationPass(counter, region, true, BufferType::StepIntegrals);
-      allocationPass(counter, region, true, BufferType::AccumulatedIntegrals);
-      allocationPass(counter, region, true, BufferType::Derivatives);
+      transferPass(counter, counter + region.count, crossing);
       manager.align();
       const auto endPosition = manager.position();
+
       const auto size = endPosition - startPosition;
       assert(size % typeSize == 0);
-
       // the offset into the buckets, which becomes a pointer once they are allocated
       // NOLINTNEXTLINE(performance-no-int-to-ptr)
       auto* startPtr = reinterpret_cast<void*>(startPosition);
-
       remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
-
-      allocationPass(counter, region, false, BufferType::Derivatives);
 
       counter += region.count;
     }
@@ -240,45 +241,55 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
 
   LTS::withBuffersOf(layer,
                      [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });
+  if (!ghost) {
+    layer.setEntrySize<LTS::ZeroFaceTrace>(TraceSize * sizeof(Real<Cfg>));
+    layer.setEntrySize<LTS::TraceSideOperators>(kernels::traceSideOperatorsSize<Cfg>() *
+                                                sizeof(Real<Cfg>));
+  }
 
   return remoteClusters;
 }
 
-// The buckets of one cell. A function of its own rather than the body of the loop over the cells:
-// with the lambdas in an OpenMP loop, NVHPC 24.9 runs it wrongly (at -O2 and above already with
-// one thread).
-template <typename Cfg, typename BufferT>
+// The traces and the face buffers of one cell. A function of its own rather than the body of the
+// loop over the cells: with the lambdas in an OpenMP loop, NVHPC 24.9 runs it wrongly (at -O2 and
+// above already with one thread).
+template <typename Cfg>
 void setupBucketsOfCell(LTS::Layer& layer,
                         std::size_t cell,
-                        BufferT* buffers,
-                        BufferT* buffersDevice) {
-  for (std::size_t type = 0; type < BufferCount; ++type) {
-    callForBuffer<Cfg>(static_cast<BufferType>(type), [&](auto typeHelper) {
-      using Buf = decltype(typeHelper);
-      auto*& pointer = layer.var<typename Buf::Type>(Cfg())[cell];
-      initBucketItem(pointer, buffers, Buf::Size, true);
-      assert(!layer.var<LTS::CellInformation>()[cell].ltsSetup.hasBuffer(
-                 static_cast<BufferType>(type)) ||
-             pointer != nullptr || layer.getIdentifier().halo == HaloType::Ghost);
-    });
-  }
-
-  if constexpr (isDeviceOn()) {
-    for (std::size_t type = 0; type < BufferCount; ++type) {
-      callForBuffer<Cfg>(static_cast<BufferType>(type), [&](auto typeHelper) {
-        using Buf = decltype(typeHelper);
-        auto*& pointer = layer.var<typename Buf::TypeDevice>(Cfg())[cell];
-        initBucketItem(pointer, buffersDevice, Buf::Size, false);
-        assert(!layer.var<LTS::CellInformation>()[cell].ltsSetup.hasBuffer(
-                   static_cast<BufferType>(type)) ||
-               pointer != nullptr || layer.getIdentifier().halo == HaloType::Ghost);
-      });
+                        Real<Cfg>* buffers,
+                        Real<Cfg>* buffersDevice) {
+  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
+  auto& faceTraces = layer.var<LTS::FaceTraces>(Cfg())[cell];
+  auto& faceBuffers = layer.var<LTS::FaceBuffers>(Cfg())[cell];
+  const auto& ltsSetup = layer.var<LTS::CellInformation>()[cell].ltsSetup;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    const auto type = ltsSetup.faceBuffer(face);
+    initBucketItem(faceTraces[face], buffers, TraceSize, true);
+    if (type.has_value()) {
+      initBucketItem(faceBuffers[face], buffers, bufferSize<Cfg>(*type), true);
     }
+    if constexpr (isDeviceOn()) {
+      initBucketItem(
+          layer.var<LTS::FaceTracesDevice>(Cfg())[cell][face], buffersDevice, TraceSize, false);
+      if (type.has_value()) {
+        initBucketItem(layer.var<LTS::FaceBuffersDevice>(Cfg())[cell][face],
+                       buffersDevice,
+                       bufferSize<Cfg>(*type),
+                       false);
+      }
+    }
+    assert(faceTraces[face] != nullptr || layer.getIdentifier().halo == HaloType::Ghost);
   }
 }
 
 template <typename Cfg>
 void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
+  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
+  if (layer.getIdentifier().halo != HaloType::Ghost) {
+    std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, Real<Cfg>{0});
+    kernels::writeTraceSideOperators<Cfg>(layer.var<LTS::TraceSideOperators>(Cfg()));
+  }
+
   Real<Cfg>* buffers = nullptr;
   Real<Cfg>* buffersDevice = nullptr;
   LTS::withBuffersOf(layer, [&](auto bucket) {
@@ -297,17 +308,18 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
   std::size_t bucketSize = 0;
   LTS::withBuffersOf(layer,
                      [&](auto bucket) { bucketSize = layer.getEntrySize<decltype(bucket)>(); });
+  const auto inside = [&](const Real<Cfg>* pointer, std::size_t size) {
+    const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+    return address == 0 ||
+           (address >= bucketBase && address + size * sizeof(Real<Cfg>) <= bucketBase + bucketSize);
+  };
+  const auto* cellInformation = layer.var<LTS::CellInformation>();
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    for (std::size_t type = 0; type < BufferCount; ++type) {
-      callForBuffer<Cfg>(static_cast<BufferType>(type), [&](auto typeHelper) {
-        using Buf = decltype(typeHelper);
-        const auto address =
-            reinterpret_cast<std::uintptr_t>(layer.var<typename Buf::Type>(Cfg())[cell]);
-        const bool insideBucket =
-            address >= bucketBase &&
-            address + Buf::Size * sizeof(Real<Cfg>) <= bucketBase + bucketSize;
-        assert(address == 0 || insideBucket);
-      });
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      const auto type = cellInformation[cell].ltsSetup.faceBuffer(face);
+      assert(inside(layer.var<LTS::FaceTraces>(Cfg())[cell][face], TraceSize));
+      assert(!type.has_value() ||
+             inside(layer.var<LTS::FaceBuffers>(Cfg())[cell][face], bufferSize<Cfg>(type.value())));
     }
   }
 #endif
@@ -333,27 +345,27 @@ void setupFaceNeighborsOfCell(LTS::Storage& storage,
                               std::array<void*, Cell::NumFaces>* faceNeighborsDevice) {
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     const auto& faceNeighbor = secondaryInformation.faceNeighbors[face];
+    faceNeighbors[face] = nullptr;
+    if (faceNeighborsDevice != nullptr) {
+      (*faceNeighborsDevice)[face] = nullptr;
+    }
     if (getBCType(cellInformation.faceTypes[face]) != BCType::External) {
-      const auto type = cellInformation.ltsSetup.neighborBuffer(face);
-
       if (faceNeighbor == StoragePosition::NullPosition) {
         logError() << "A face that needs the Neighbor kernel has no face neighbor.";
       } else {
-        // the neighbor holds its buffers in the reals of its own configuration
+        // what the neighbor writes on the same face, which it knows by its own number, in the
+        // reals of its own configuration
+        const auto neighborFace = cellInformation.faceRelations[face][0];
         const auto neighborConfig = storage.layer(faceNeighbor.color).getIdentifier().config;
         dispatchConfig(neighborConfig, [&](auto config) {
-          using NeighborCfg = decltype(config);
-          callForBuffer<NeighborCfg>(type, [&](auto typeHandler) {
-            using Buf = decltype(typeHandler);
-            faceNeighbors[face] = storage.lookup<typename Buf::Type>(config, faceNeighbor);
-            if constexpr (isDeviceOn()) {
-              (*faceNeighborsDevice)[face] =
-                  storage.lookup<typename Buf::TypeDevice>(config, faceNeighbor);
-            }
-          });
+          faceNeighbors[face] =
+              storage.lookup<LTS::FaceBuffers>(config, faceNeighbor)[neighborFace];
+          if constexpr (isDeviceOn()) {
+            (*faceNeighborsDevice)[face] =
+                storage.lookup<LTS::FaceBuffersDevice>(config, faceNeighbor)[neighborFace];
+          }
         });
       }
-
       assert(faceNeighbors[face] != nullptr);
       if constexpr (isDeviceOn()) {
         assert((*faceNeighborsDevice)[face] != nullptr);
@@ -365,7 +377,6 @@ void setupFaceNeighborsOfCell(LTS::Storage& storage,
 void setupFaceNeighbors(LTS::Storage& storage, LTS::Layer& layer) {
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   const auto* secondaryCellInformation = layer.var<LTS::SecondaryInformation>();
-
   auto* faceNeighbors = layer.var<LTS::FaceNeighbors>();
   auto* faceNeighborsDevice = layer.var<LTS::FaceNeighborsDevice>();
 

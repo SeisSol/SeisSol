@@ -5,19 +5,19 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_CELLFLUX_H_
-#define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_CELLFLUX_H_
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_CELLFLUX_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SETUP_CELLFLUX_H_
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Simulation/Parameters/ModelParameters.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
+#include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
 #include <array>
@@ -27,7 +27,8 @@
 namespace seissol::initializer {
 
 /**
- * Turns the Godunov state of the local side of a face into the one the corrector applies.
+ * Turns the Godunov state of the local side of a face of a cell of the configuration `Cfg` into the
+ * one the corrector applies.
  *
  * The volume term of the corrector is in the strong form: it differentiates the field, not the
  * test function, so the trace of the cell's own field on its faces is not in it (see
@@ -40,12 +41,15 @@ namespace seissol::initializer {
  * On a regular face the Godunov states of the two sides add up to the identity, so there the
  * local flux is the neighbor's negated, and the corrector applies it to the jump of the two traces
  * alone (see the corrector in the generator); any other face reads a trace of zeros as the
- * neighbor's.
+ * neighbor's. A face towards a neighbor of another family of configurations, whose Godunov state
+ * for the side of the neighbor is the identity with the contribution of the neighbor in the
+ * coupling matrix of the face (see kernels::ConfigBoundary), reads a trace of zeros as well, and
+ * its corrector applies the flux for the side of the neighbor to the converted trace apart.
  */
-template <typename ViewT>
+template <typename Cfg, typename ViewT>
 void toCorrectorForm(ViewT& godunovLocal) {
   constexpr std::size_t Diagonal =
-      std::min(tensor::QgodLocal::Shape[0], tensor::QgodLocal::Shape[1]);
+      std::min(tensor::QgodLocal<Cfg>::Shape[0], tensor::QgodLocal<Cfg>::Shape[1]);
   for (std::size_t i = 0; i < Diagonal; ++i) {
     if (godunovLocal.isInRange(i, i)) {
       godunovLocal(i, i) -= 1;
@@ -62,19 +66,19 @@ void toCorrectorForm(ViewT& godunovLocal) {
 constexpr bool hasExteriorOperator(FaceType faceType) { return faceType != FaceType::FreeSurface; }
 
 /**
- * The transposed coefficient matrix of the face normal a side lifts its flux with: the one of its
- * material, or the one without material where the cell applies the inverse weight of its medium
- * after the lift (see WeightAdjustable).
+ * The transposed coefficient matrix of the face normal a side of a cell of the configuration `Cfg`
+ * lifts its flux with: the one of its material, or the one without material where the cell applies
+ * the inverse weight of its medium after the lift (see WeightAdjustable).
  */
-template <typename MaterialT, typename MatrixT>
+template <typename Cfg, typename MaterialT, typename MatrixT>
 void liftedCoefficientMatrix(const MaterialT& material, bool weightAdjusted, MatrixT& matrix) {
   if constexpr (WeightAdjustable) {
     if (weightAdjusted) {
-      seissol::model::getTransposedUnweightedCoefficientMatrix(material, 0, matrix);
+      seissol::model::getTransposedUnweightedCoefficientMatrix<Cfg>(material, 0, matrix);
       return;
     }
   }
-  seissol::model::getTransposedCoefficientMatrix(material, 0, matrix);
+  seissol::model::getTransposedCoefficientMatrix<Cfg>(material, 0, matrix);
 }
 
 /**
@@ -100,7 +104,7 @@ void liftedCoefficientMatrix(const MaterialT& material, bool weightAdjusted, Mat
  * penalty acts on the state and would have to be weighed with the material at the face, so such a
  * cell takes the Godunov flux.
  */
-template <typename MaterialT>
+template <typename Cfg, typename MaterialT>
 void fluxScalarsOfNode(const MaterialT& local,
                        const MaterialT& neighbor,
                        FaceType faceType,
@@ -109,22 +113,23 @@ void fluxScalarsOfNode(const MaterialT& local,
                        std::array<double, FluxCoefficientCount>& plus,
                        std::array<double, FluxCoefficientCount>& minus,
                        bool weightAdjusted = false) {
+  using real = Real<Cfg>;
   assert(!weightAdjusted || flux == parameters::NumericalFlux::Godunov);
   // the Riemann problem is stated over the quantities the Godunov state spans,
   // which is not the count the material declares where a solver carries the
   // relaxation in the same matrix
-  constexpr std::size_t N = tensor::QgodLocal::Shape[1];
+  constexpr std::size_t N = tensor::QgodLocal<Cfg>::Shape[1];
   constexpr std::size_t Diagonal =
-      std::min(tensor::QgodLocal::Shape[0], tensor::QgodLocal::Shape[1]);
+      std::min(tensor::QgodLocal<Cfg>::Shape[0], tensor::QgodLocal<Cfg>::Shape[1]);
 
-  alignas(Alignment) std::array<real, tensor::QgodLocal::size()> godLocalData{};
-  alignas(Alignment) std::array<real, tensor::QgodNeighbor::size()> godNeighborData{};
-  auto godLocal = init::QgodLocal::view::create(godLocalData.data());
-  auto godNeighbor = init::QgodNeighbor::view::create(godNeighborData.data());
+  alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> godLocalData{};
+  alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighborData{};
+  auto godLocal = init::QgodLocal<Cfg>::view::create(godLocalData.data());
+  auto godNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighborData.data());
 
-  alignas(Alignment) std::array<real, tensor::star::size(0)> starData{};
-  auto star = init::star::view<0>::create(starData.data());
-  liftedCoefficientMatrix(local, weightAdjusted, star);
+  alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> starData{};
+  auto star = init::star<Cfg>::template view<0>::create(starData.data());
+  liftedCoefficientMatrix<Cfg>(local, weightAdjusted, star);
 
   // the Riemann problem, or the central flux the Rusanov form uses instead
   double correction = 0.0;
@@ -146,7 +151,7 @@ void fluxScalarsOfNode(const MaterialT& local,
   } else {
     seissol::model::getTransposedGodunovState(local, neighbor, faceType, godLocal, godNeighbor);
   }
-  toCorrectorForm(godLocal);
+  toCorrectorForm<Cfg>(godLocal);
 
   const auto read =
       [&](auto& godunov, double correctionSign, std::array<double, FluxCoefficientCount>& target) {
@@ -187,4 +192,4 @@ void correctorScalars(FaceType faceType, const ArrayT& plus, const ArrayT& minus
 
 } // namespace seissol::initializer
 
-#endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_CELLFLUX_H_
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_CELLFLUX_H_

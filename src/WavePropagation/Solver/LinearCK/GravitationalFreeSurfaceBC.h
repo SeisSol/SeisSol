@@ -24,7 +24,6 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalTable.h"
-#include "WavePropagation/Solver/LinearCK/DeviceAux/KernelsAux.h"
 
 #include <Device/device.h>
 #include <tuple>
@@ -67,6 +66,8 @@ class GravitationalFreeSurfaceBc {
     assert(boundaryMapping.dataTinv != nullptr);
     assert(boundaryMapping.dataT != nullptr);
 
+    // the kernel reads the rotation in the layout it was generated for, so it
+    // takes the stored values rather than anything a view hands out
     kernel.T = boundaryMapping.dataT;
     kernel.Tinv = boundaryMapping.dataTinv;
     kernel.faceDisplacement = displacementNodalData;

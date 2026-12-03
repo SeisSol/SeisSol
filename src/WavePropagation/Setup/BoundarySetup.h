@@ -9,6 +9,7 @@
 
 #include "Core/Common/BasicTypedefs.h"
 
+#include <algorithm>
 #include <string_view>
 
 namespace seissol {
@@ -158,6 +159,13 @@ constexpr BoundaryProperties boundaryProperties(FaceType faceType) {
   }
   return BoundaryProperties{};
 }
+
+// appliesFoldApart (WavePropagation/Physics/OperatorLayout.h) names the conditions that fold their
+// map into the local flux solver for the kernels, which see no setup: these two
+static_assert(std::ranges::all_of(FaceTypes, [](FaceType faceType) {
+  return boundaryProperties(faceType).foldsConditionIntoFluxSolver ==
+         (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
+}));
 
 } // namespace seissol
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_BOUNDARYSETUP_H_

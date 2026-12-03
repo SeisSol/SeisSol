@@ -89,6 +89,35 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
 endforeach()
 string(JOIN ", " SEISSOL_CONFIG_TYPE_LIST ${SEISSOL_CONFIG_TYPE_NAMES})
 
+# the basis and the shape of the operators of the build (Config.h)
+if (BASIS STREQUAL "dubiner")
+  set(PARAMETER_BASIS "Dubiner")
+elseif (BASIS STREQUAL "dubiner-normalized")
+  set(PARAMETER_BASIS "DubinerNormalized")
+elseif (BASIS STREQUAL "bernstein")
+  set(PARAMETER_BASIS "Bernstein")
+else()
+  message(FATAL_ERROR "Invalid BASIS: ${BASIS}")
+endif()
+
+if (FACTORED_STAR)
+  set(PARAMETER_FACTORED_STAR "true")
+else()
+  set(PARAMETER_FACTORED_STAR "false")
+endif()
+
+if (MATERIAL_NODAL)
+  set(PARAMETER_MATERIAL_NODAL "true")
+else()
+  set(PARAMETER_MATERIAL_NODAL "false")
+endif()
+
+if (CURVILINEAR)
+  set(PARAMETER_CURVILINEAR "true")
+else()
+  set(PARAMETER_CURVILINEAR "false")
+endif()
+
 # the materials of SeisSol (SEISSOL_MATERIALS, cmake/confignames.cmake): their kinds with their names
 # (model::MaterialType), and the headers of every material (WavePropagation/Physics/<material>/),
 # which the wave propagation gathers in WavePropagation/Physics/Datastructures.h, Energy.h and

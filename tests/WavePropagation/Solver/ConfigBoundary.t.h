@@ -51,52 +51,20 @@ namespace seissol::unit_test {
 namespace configboundarytest {
 
 template <typename Cfg>
-constexpr std::size_t Bases = tensor::I<Cfg>::Shape[multisim::BasisDim<Cfg>];
+constexpr std::size_t Modes = tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>];
 template <typename Cfg>
-constexpr std::size_t Quantities = tensor::I<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
+constexpr std::size_t Quantities = tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
 
-/// The trace of the time integral `integral` of the configuration `Cfg`, of the quantity
-/// `quantity` and the simulation `sim`, on the side `Side`, in the face basis.
-template <typename Cfg, std::size_t Side>
-std::vector<double> trace(const Real<Cfg>* integral, std::size_t sim, std::size_t quantity) {
-  const auto matrix = init::fPrT<Cfg>::template view<Side>::create(init::fPrT<Cfg>::Values[Side]);
-  const auto values = init::I<Cfg>::view::create(integral);
-  const bool transposed = matrix.shape(1) != Bases<Cfg>;
-  const auto faceBases = transposed ? matrix.shape(1) : matrix.shape(0);
-  std::vector<double> result(faceBases);
-  for (std::size_t i = 0; i < matrix.shape(0); ++i) {
-    for (std::size_t j = 0; j < matrix.shape(1); ++j) {
-      if (matrix.isInRange(i, j)) {
-        const auto face = transposed ? j : i;
-        const auto basis = transposed ? i : j;
-        result[face] += matrix(i, j) * multisim::multisimWrap<Cfg>(values, sim, basis, quantity);
-      }
-    }
-  }
-  return result;
-}
-
-template <typename Cfg, std::size_t... Sides>
-std::vector<double> traceOnSide(const Real<Cfg>* integral,
-                                std::size_t sim,
-                                std::size_t quantity,
-                                std::size_t side,
-                                std::index_sequence<Sides...> /*sides*/) {
-  std::vector<double> result;
-  ((Sides == side ? (result = trace<Cfg, Sides>(integral, sim, quantity), 0) : 0), ...);
-  return result;
-}
-
-/// Fills `integral`, a time integral of the configuration `Cfg`, with distinct values of order one.
+/// Fills `trace`, a face trace of the configuration `Cfg`, with distinct values of order one.
 template <typename Cfg>
-void fillIntegral(Real<Cfg>* integral) {
-  auto view = init::I<Cfg>::view::create(integral);
+void fillTrace(Real<Cfg>* trace) {
+  auto view = init::faceTrace<Cfg>::view::create(trace);
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t basis = 0; basis < Bases<Cfg>; ++basis) {
+    for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
       for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
-        // not too smooth in the basis index
-        multisim::multisimWrap<Cfg>(view, sim, basis, quantity) = static_cast<Real<Cfg>>(
-            std::sin(1.0 + 0.7 * static_cast<double>(basis) + 1.3 * static_cast<double>(quantity) +
+        // not too smooth in the mode index
+        multisim::multisimWrap<Cfg>(view, sim, mode, quantity) = static_cast<Real<Cfg>>(
+            std::sin(1.0 + 0.7 * static_cast<double>(mode) + 1.3 * static_cast<double>(quantity) +
                      2.1 * static_cast<double>(sim)));
       }
     }
@@ -154,13 +122,12 @@ std::vector<std::vector<double>> quantityMap(Real<Cfg>* coupling) {
   return map;
 }
 
-/// Converts `integral`, of a neighbor of the configuration `NeighborCfg` that touches the cell with
-/// its side `side`, into `converted` on the host, through `boundary`, with the coupling matrix
-/// `coupling` of the shared face.
+/// Converts `trace`, what a neighbor of the configuration `NeighborCfg` wrote on the shared face,
+/// into `converted` on the host, through `boundary`, with the coupling matrix `coupling` of the
+/// shared face.
 template <typename Cfg, typename NeighborCfg>
 void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
-                   Real<NeighborCfg>* integral,
-                   std::size_t side,
+                   Real<NeighborCfg>* trace,
                    Real<Cfg>* coupling,
                    Real<Cfg>* converted) {
   CellLocalInformation info{};
@@ -170,17 +137,30 @@ void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                             std::numeric_limits<std::uint32_t>::max(),
                             std::numeric_limits<std::uint32_t>::max(),
                             std::numeric_limits<std::uint32_t>::max()};
-  info.faceRelations[0][0] = side;
   info.ltsSetup.setNeighborBuffer(0, BufferType::StepIntegrals);
   info.ltsSetup.setNeighborGTSRelation(0, true);
 
-  const std::array<void*, Cell::NumFaces> timeDofs{integral, nullptr, nullptr, nullptr};
-  const std::array<Real<Cfg>*, Cell::NumFaces> integrationBuffer{
-      converted, nullptr, nullptr, nullptr};
-  std::array<Real<Cfg>*, Cell::NumFaces> timeIntegrated{};
+  alignas(Alignment) std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> zeroTrace{};
+  const std::array<void*, Cell::NumFaces> faceNeighbors{trace, nullptr, nullptr, nullptr};
+  const std::array<Real<Cfg>*, Cell::NumFaces> traceBuffers{converted, nullptr, nullptr, nullptr};
+  std::array<const Real<Cfg>*, Cell::NumFaces> neighborTraces{};
+  std::array<const Real<Cfg>*, Cell::NumFaces> coupledTraces{};
   const std::array<Real<Cfg>*, Cell::NumFaces> couplings{coupling, nullptr, nullptr, nullptr};
-  boundary.computeIntegrals(info, couplings, timeDofs, integrationBuffer, timeIntegrated);
-  REQUIRE(timeIntegrated[0] == converted);
+  boundary.computeNeighborTraces(info,
+                                 couplings,
+                                 faceNeighbors,
+                                 zeroTrace.data(),
+                                 traceBuffers,
+                                 neighborTraces,
+                                 coupledTraces);
+  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors)
+    REQUIRE(coupledTraces[0] == converted);
+    REQUIRE(neighborTraces[0] == zeroTrace.data());
+  } else {
+    REQUIRE(neighborTraces[0] == converted);
+    REQUIRE(coupledTraces[0] == nullptr);
+  }
 }
 
 template <typename Cfg, typename NeighborCfg>
@@ -193,73 +173,55 @@ void checkConversion() {
 
   // the precision of the less precise configuration
   const double tolerance =
-      std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-4 : 1e-10;
+      std::is_same_v<RealT, float> || std::is_same_v<NeighborReal, float> ? 1e-5 : 1e-12;
 
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
   boundary.setIntervals(1.0, 0.0, 1.0);
 
-  alignas(Alignment) std::array<NeighborReal, tensor::I<NeighborCfg>::size()> integral{};
-  fillIntegral<NeighborCfg>(integral.data());
+  alignas(Alignment) std::array<NeighborReal, tensor::faceTrace<NeighborCfg>::size()> trace{};
+  fillTrace<NeighborCfg>(trace.data());
+  const auto neighborView = init::faceTrace<NeighborCfg>::view::create(trace.data());
 
-  alignas(Alignment) std::array<RealT, tensor::I<Cfg>::size()> buffer{};
+  // the conversion writes all of it
+  alignas(Alignment) std::array<RealT, tensor::faceTrace<Cfg>::size()> buffer{};
+  buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
+  convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
 
-  for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    CAPTURE(side);
-    // the conversion writes all of it
-    buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
-    convertOnHost<Cfg, NeighborCfg>(
-        boundary, integral.data(), side, coupling.data(), buffer.data());
-
-    const auto converted = init::I<Cfg>::view::create(buffer.data());
-    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-      for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
-        CAPTURE(quantity);
-        const auto& coefficients = map[quantity];
-        if (std::all_of(coefficients.begin(), coefficients.end(), [](double coefficient) {
-              return coefficient == 0;
-            })) {
-          // nothing to take over: zero
-          for (std::size_t basis = 0; basis < Bases<Cfg>; ++basis) {
-            CHECK(multisim::multisimWrap<Cfg>(converted, sim, basis, quantity) == RealT{0});
-          }
-          continue;
-        }
-
-        // the trace on the shared face, tested with the face basis of the cell
-        std::vector<double> expected;
-        for (std::size_t neighborQuantity = 0; neighborQuantity < coefficients.size();
-             ++neighborQuantity) {
-          if (coefficients[neighborQuantity] != 0) {
-            const auto part = traceOnSide<NeighborCfg>(
-                integral.data(), sim, neighborQuantity, side, std::make_index_sequence<4>());
-            expected.resize(std::max(expected.size(), part.size()));
-            for (std::size_t face = 0; face < part.size(); ++face) {
-              expected[face] += coefficients[neighborQuantity] * part[face];
-            }
+  // the face basis is hierarchical: the modes both have are taken over, those only the cell has
+  // are zero
+  const auto converted = init::faceTrace<Cfg>::view::create(buffer.data());
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
+      CAPTURE(quantity);
+      const auto& coefficients = map[quantity];
+      for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
+        CAPTURE(mode);
+        double expected = 0;
+        if (mode < Modes<NeighborCfg>) {
+          for (std::size_t neighborQuantity = 0; neighborQuantity < coefficients.size();
+               ++neighborQuantity) {
+            expected +=
+                coefficients[neighborQuantity] *
+                multisim::multisimWrap<NeighborCfg>(neighborView, sim, mode, neighborQuantity);
           }
         }
-        const auto actual =
-            traceOnSide<Cfg>(buffer.data(), sim, quantity, side, std::make_index_sequence<4>());
-        for (std::size_t face = 0; face < actual.size(); ++face) {
-          CAPTURE(face);
-          const auto value = face < expected.size() ? expected[face] : 0.0;
-          CHECK(actual[face] == doctest::Approx(value).epsilon(tolerance).scale(1.0));
-        }
+        CHECK(multisim::multisimWrap<Cfg>(converted, sim, mode, quantity) ==
+              doctest::Approx(expected).epsilon(tolerance).scale(1.0));
       }
     }
   }
 }
 
 #ifdef ACL_DEVICE
-/// Converts a neighbor of the configuration `NeighborCfg` for all sides at once with the batched
+/// Converts what a neighbor of the configuration `NeighborCfg` wrote on a face with the batched
 /// kernels on the device, and compares the result with the conversion on the host, all of it.
 template <typename Cfg, typename NeighborCfg>
 void checkBatchedConversion() {
   using RealT = Real<Cfg>;
   using NeighborReal = Real<NeighborCfg>;
-  constexpr auto Size = tensor::I<Cfg>::size();
-  constexpr auto NeighborSize = tensor::I<NeighborCfg>::size();
-  constexpr auto CanonicalSize = tensor::canonicalI<NeighborCfg>::size();
+  constexpr auto Size = tensor::faceTrace<Cfg>::size();
+  constexpr auto NeighborSize = tensor::faceTrace<NeighborCfg>::size();
+  constexpr auto CanonicalSize = tensor::canonicalTrace<NeighborCfg>::size();
 
   // the summation orders differ between the host and the device
   const double tolerance =
@@ -268,19 +230,14 @@ void checkBatchedConversion() {
   kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
   boundary.setIntervals(1.0, 0.0, 1.0);
 
-  alignas(Alignment) std::array<NeighborReal, NeighborSize> integral{};
-  fillIntegral<NeighborCfg>(integral.data());
+  alignas(Alignment) std::array<NeighborReal, NeighborSize> trace{};
+  fillTrace<NeighborCfg>(trace.data());
 
   alignas(Alignment) std::array<RealT, couplingSize<Cfg, NeighborCfg>()> coupling{};
   quantityMap<Cfg, NeighborCfg>(coupling.data());
 
-  std::vector<RealT> expected(Cell::NumFaces * Size);
-  for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    alignas(Alignment) std::array<RealT, Size> buffer{};
-    convertOnHost<Cfg, NeighborCfg>(
-        boundary, integral.data(), side, coupling.data(), buffer.data());
-    std::copy(buffer.begin(), buffer.end(), expected.begin() + side * Size);
-  }
+  alignas(Alignment) std::array<RealT, Size> expected{};
+  convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), expected.data());
 
   const auto& device = ::device::DeviceInstance::instance();
   memory::ManagedAllocator allocator;
@@ -293,14 +250,13 @@ void checkBatchedConversion() {
   boundary.template setDeviceGlobalData<Cfg>(&globalData);
   boundary.template setDeviceGlobalData<NeighborCfg>(&neighborGlobalData);
 
-  auto* deviceIntegral =
+  auto* deviceTrace =
       static_cast<NeighborReal*>(device.api().allocGlobMem(NeighborSize * sizeof(NeighborReal)));
   using Canonical = kernels::CanonicalReal<NeighborCfg>;
   auto* deviceCanonical =
       static_cast<Canonical*>(device.api().allocGlobMem(CanonicalSize * sizeof(Canonical)));
-  auto* deviceConverted =
-      static_cast<RealT*>(device.api().allocGlobMem(Cell::NumFaces * Size * sizeof(RealT)));
-  device.api().copyTo(deviceIntegral, integral.data(), NeighborSize * sizeof(NeighborReal));
+  auto* deviceConverted = static_cast<RealT*>(device.api().allocGlobMem(Size * sizeof(RealT)));
+  device.api().copyTo(deviceTrace, trace.data(), NeighborSize * sizeof(NeighborReal));
   // the coupling matrix of the shared face, as on the host
   std::vector<RealT*> deviceCoupling;
   if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
@@ -308,41 +264,37 @@ void checkBatchedConversion() {
     device.api().copyTo(deviceCoupling[0], coupling.data(), sizeof(coupling));
   }
   // the conversion writes all of it
-  const std::vector<RealT> nan(Cell::NumFaces * Size, std::numeric_limits<RealT>::quiet_NaN());
+  const std::vector<RealT> nan(Size, std::numeric_limits<RealT>::quiet_NaN());
   device.api().copyTo(deviceConverted, nan.data(), nan.size() * sizeof(RealT));
 
   {
     recording::ConditionalTable table;
-    std::vector<NeighborReal*> integrals{deviceIntegral};
+    std::vector<NeighborReal*> traces{deviceTrace};
     std::vector<Canonical*> canonical{deviceCanonical};
     auto& toCanonical = table[kernels::configboundary::toCanonicalKey(configIdOf<NeighborCfg>())];
-    toCanonical.set(recording::inner_keys::Wp::Id::Idofs, integrals);
-    toCanonical.set(recording::inner_keys::Wp::Id::CanonicalIdofs, canonical);
-    std::array<std::vector<RealT*>, Cell::NumFaces> converted{};
-    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      converted[side] = {deviceConverted + side * Size};
-      const auto key = kernels::FamilyConvertible<Cfg, NeighborCfg>
-                           ? kernels::configboundary::fromCanonicalKey(side)
-                           : kernels::configboundary::fromCoupledCanonicalKey(
-                                 kernels::FamilyOf<NeighborCfg>, side);
-      auto& fromCanonical = table[key];
-      fromCanonical.set(recording::inner_keys::Wp::Id::CanonicalIdofs, canonical);
-      fromCanonical.set(recording::inner_keys::Wp::Id::Idofs, converted[side]);
-      if (!deviceCoupling.empty()) {
-        fromCanonical.set(recording::inner_keys::Wp::Id::Coupling, deviceCoupling);
-      }
+    toCanonical.set(recording::inner_keys::Wp::Id::FaceTrace, traces);
+    toCanonical.set(recording::inner_keys::Wp::Id::CanonicalTrace, canonical);
+    std::vector<RealT*> converted{deviceConverted};
+    const auto key =
+        kernels::FamilyConvertible<Cfg, NeighborCfg>
+            ? kernels::configboundary::fromCanonicalKey()
+            : kernels::configboundary::fromCoupledCanonicalKey(kernels::FamilyOf<NeighborCfg>);
+    auto& fromCanonical = table[key];
+    fromCanonical.set(recording::inner_keys::Wp::Id::CanonicalTrace, canonical);
+    fromCanonical.set(recording::inner_keys::Wp::Id::FaceTraceNeighbor, converted);
+    if (!deviceCoupling.empty()) {
+      fromCanonical.set(recording::inner_keys::Wp::Id::Coupling, deviceCoupling);
     }
 
     parallel::runtime::StreamRuntime runtime;
-    boundary.computeBatchedIntegrals(table, runtime);
+    boundary.computeBatchedNeighborTraces(table, runtime);
     runtime.wait();
   }
 
-  std::vector<RealT> actual(Cell::NumFaces * Size);
+  std::vector<RealT> actual(Size);
   device.api().copyFrom(actual.data(), deviceConverted, actual.size() * sizeof(RealT));
   for (std::size_t i = 0; i < actual.size(); ++i) {
-    CAPTURE(i / Size);
-    CAPTURE(i % Size);
+    CAPTURE(i);
     CHECK(actual[i] == doctest::Approx(expected[i]).epsilon(tolerance).scale(1.0));
   }
 
@@ -351,7 +303,7 @@ void checkBatchedConversion() {
   }
   device.api().freeGlobMem(deviceConverted);
   device.api().freeGlobMem(deviceCanonical);
-  device.api().freeGlobMem(deviceIntegral);
+  device.api().freeGlobMem(deviceTrace);
 }
 #endif
 
@@ -388,7 +340,7 @@ TEST_CASE("The canonical forms are in double precision if and only if a configur
   });
 }
 
-TEST_CASE("A neighbor of another configuration keeps its trace on the shared face") {
+TEST_CASE("The trace of a neighbor of another configuration converts into the one of the cell") {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     forEachConfig([&](auto neighborCfg) {

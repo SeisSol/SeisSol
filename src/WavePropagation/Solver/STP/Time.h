@@ -45,15 +45,31 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 
+  void computeFaceDerivatives(const real* timeDerivativesOrSTP,
+                              std::size_t face,
+                              std::size_t side,
+                              real* faceDerivatives) override;
+  void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
+
   [[nodiscard]] PerformanceEstimate metrics() const override;
+  [[nodiscard]] PerformanceEstimate faceDerivativesMetrics() const override;
 
   private:
-  void executeSTP(double timeStepWidth, LTS::Ref<Cfg>& data, real* timeIntegrated, real* stp);
+  // the predictor of a cell, its time integral, and the volume term of the corrector where the
+  // build forms it here (LocalTmp::volumeFused)
+  void executeSTP(double timeStepWidth,
+                  LTS::Ref<Cfg>& data,
+                  real* timeIntegrated,
+                  real* stp,
+                  real* volumeFused);
 
   kernel::spaceTimePredictor<Cfg> krnlPrototype_;
+  kernel::faceDerivatives<Cfg> faceDerivativesKrnlPrototype_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_spaceTimePredictor<Cfg> deviceKrnlPrototype_;
+  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
 #endif
 };
 
@@ -64,11 +80,12 @@ class Time : public TimeKernel<Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
   void evaluate(const real* coeffs, const real* timeDerivatives, real* timeEvaluated) override;
-  void evaluateBatched(const real* coeffs,
-                       const real** timeDerivatives,
-                       real** timeIntegratedDofs,
-                       std::size_t numElements,
-                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+  void evaluateTrace(const real* coeffs, const real* faceDerivatives, real* faceTrace) override;
+  void evaluateTraceBatched(const real* coeffs,
+                            const real** faceDerivatives,
+                            real** faceTraces,
+                            std::size_t numElements,
+                            seissol::parallel::runtime::StreamRuntime& runtime) override;
   [[nodiscard]] PerformanceEstimate metrics() const override;
 };
 

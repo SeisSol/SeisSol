@@ -792,7 +792,8 @@ def generate(
                 "model::CoefficientEntry",
                 f"{name}CoefficientEntries",
                 [
-                    f"{{{e.coefficient}, {e.dim}, {e.row}, {e.column}, {_format(e.factor)}}}"
+                    f"{{.coefficient = {e.coefficient}, .dim = {e.dim}, .row = {e.row}, "
+                    f".column = {e.column}, .factor = {_format(e.factor)}}}"
                     for e in decomposition.entries
                 ],
             )
@@ -800,7 +801,8 @@ def generate(
             "model::AnelasticCoefficientEntry",
             f"{name}AnelasticEntries",
             [
-                f"{{{e.dim}, {e.row}, {e.column_offset}, {_format(e.factor)}}}"
+                f"{{.dim = {e.dim}, .row = {e.row}, .columnOffset = {e.column_offset}, "
+                f".factor = {_format(e.factor)}}}"
                 for e in decomposition.anelastic
             ],
         )
@@ -815,7 +817,8 @@ def generate(
                 "model::WeightEntry",
                 f"{name}WeightEntries",
                 [
-                    f"{{{e.coefficient}, {e.row}, {e.column}, {_format(e.factor)}}}"
+                    f"{{.coefficient = {e.coefficient}, .row = {e.row}, "
+                    f".column = {e.column}, .factor = {_format(e.factor)}}}"
                     for e in decomposition.weight
                 ],
             )
@@ -838,7 +841,8 @@ def generate(
                 "model::SourceCoefficientEntry",
                 f"{name}SourceEntries",
                 [
-                    f"{{{e.coefficient}, {e.row}, {e.column}, {_format(e.factor)}}}"
+                    f"{{.coefficient = {e.coefficient}, .row = {e.row}, "
+                    f".column = {e.column}, .factor = {_format(e.factor)}}}"
                     for e in decomposition.source
                 ],
             )
@@ -874,7 +878,8 @@ def generate(
         "model::FluxCoefficientEntry",
         "FluxCoefficientEntries",
         [
-            f"{{{e.coefficient}, {e.row}, {e.column}, {_format(e.factor)}}}"
+            f"{{.coefficient = {e.coefficient}, .row = {e.row}, .column = {e.column}, "
+            f".factor = {_format(e.factor)}}}"
             for e in flux_entries
         ],
     )
@@ -882,7 +887,7 @@ def generate(
         "model::FluxCoefficientSource",
         "FluxCoefficientSources",
         [
-            f"{{{flux_sources[name][0]}, {flux_sources[name][1]}}}"
+            f"{{.row = {flux_sources[name][0]}, .column = {flux_sources[name][1]}}}"
             for name in flux_names
         ],
     )

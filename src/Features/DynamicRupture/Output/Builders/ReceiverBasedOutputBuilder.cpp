@@ -250,8 +250,11 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
       using Cfg = decltype(cfg);
       for (const auto pointId : topology.pointsOf(faceId)) {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
-        topology.points[pointId].basisFunctions =
+        auto basisFunctions =
             getPlusMinusBasisFunctions<Cfg>(receiver.global, transform, neighborTransform);
+        basisFunctions.faceBasis = getFaceBasisFunctions<Cfg>(
+            receiver.global, transform, faultInfo[face.faultFaceIndex].side);
+        topology.points[pointId].basisFunctions = std::move(basisFunctions);
       }
     });
   }
@@ -266,18 +269,23 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
   // the copies of an element are gathered separately; hence, the keys carry the copy, too
   const auto copyCount = wpBackmap_->copyCount();
 
-  std::unordered_map<std::size_t, std::size_t> elementIndices;
+  // by the element (with its copy) and the side of the fault face: what a cell writes on that face
+  std::unordered_map<std::pair<std::size_t, std::size_t>,
+                     std::size_t,
+                     HashPair<std::size_t, std::size_t>>
+      elementIndices;
   std::unordered_map<std::pair<int, std::size_t>, GhostElement, HashPair<int, std::size_t>>
       elementIndicesGhost;
 
-  // The gather arrays are built per face: a face needs the derivatives of its own element and of
-  // its neighbour, no matter how many output points sit on it.
+  // The gather arrays are built per face: a face needs the traces of the time derivatives that both
+  // of its cells write on it, no matter how many output points sit on it.
   for (auto& face : topology.faces) {
     assert(faultInfo[face.faultFaceIndex].element.hasValue());
     const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
     const auto& element = elementsInfo[elementIndex];
 
-    const auto elementKey = elementIndex * copyCount + face.copy;
+    const auto elementKey = std::pair<std::size_t, std::size_t>(
+        elementIndex * copyCount + face.copy, faultInfo[face.faultFaceIndex].side);
     if (!elementIndices.contains(elementKey)) {
       elementIndices[elementKey] = elementIndices.size();
     }
@@ -285,7 +293,9 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
 
     const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
     if (neighborElementIndex.hasValue()) {
-      const auto neighborKey = neighborElementIndex.value() * copyCount + face.copy;
+      const auto neighborKey =
+          std::pair<std::size_t, std::size_t>(neighborElementIndex.value() * copyCount + face.copy,
+                                              faultInfo[face.faultFaceIndex].neighborSide);
       if (!elementIndices.contains(neighborKey)) {
         elementIndices[neighborKey] = elementIndices.size();
       }
@@ -308,8 +318,9 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
   for (auto& face : topology.faces) {
     const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
     if (neighborElementIndex.hasValue()) {
-      face.deviceDataMinus =
-          elementIndices.at(neighborElementIndex.value() * copyCount + face.copy);
+      face.deviceDataMinus = elementIndices.at(
+          std::pair<std::size_t, std::size_t>(neighborElementIndex.value() * copyCount + face.copy,
+                                              faultInfo[face.faultFaceIndex].neighborSide));
     } else {
       const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
       const auto& element = elementsInfo[elementIndex];
@@ -323,8 +334,8 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
   outputData_->cellCount = elementIndices.size() + elementIndicesGhost.size();
 
   if constexpr (isDeviceOn()) {
-    // the derivatives are gathered with one element size, which is the one of the configuration of
-    // the faces
+    // the traces of the time derivatives are gathered with one element size, which is the one of
+    // the configuration of the faces
     std::optional<ConfigId> facesConfig;
     for (const auto& face : topology.faces) {
       const auto config = configOfFace(face.faultFaceIndex);
@@ -337,7 +348,7 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
     const auto derivativesBytes =
         dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
           using Cfg = decltype(cfg);
-          return seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(Real<Cfg>);
+          return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
         });
 
     if (elementwise) {
@@ -351,10 +362,11 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
       std::vector<void*> indexPtrs(outputData_->cellCount);
 
       for (const auto& [elementKey, arrayIndex] : elementIndices) {
-        const auto position = wpBackmap_->get(elementKey / copyCount, elementKey % copyCount);
+        const auto [key, side] = elementKey;
+        const auto position = wpBackmap_->get(key / copyCount, key % copyCount);
         const auto config = wpStorage_->layer(position.color).getIdentifier().config;
         indexPtrs[arrayIndex] = dispatchConfig(config, [&](auto cfg) -> void* {
-          return wpStorage_->lookup<LTS::DerivativesDevice>(cfg, position);
+          return wpStorage_->lookup<LTS::FaceBuffersDevice>(cfg, position)[side];
         });
         assert(indexPtrs[arrayIndex] != nullptr);
       }
@@ -368,10 +380,10 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
         assert(indexPtrs[arrayIndex] != nullptr);
       }
 
-      // The derivatives are in the host-accessible memory of the MPI buffers with
-      // SEISSOL_USM_MPI=1. But the samples get taken on a stream of their own, while the clusters
-      // go on and overwrite the derivatives: then only a copy gathered in the order of the stream
-      // of the cluster holds the data of the step.
+      // The traces are in the host-accessible memory of the MPI buffers with SEISSOL_USM_MPI=1.
+      // But the samples get taken on a stream of their own, while the clusters go on and overwrite
+      // the traces: then only a copy gathered in the order of the stream of the cluster holds the
+      // data of the step.
       const bool hostAccessible = useMPIUSM() && !outputData_->extraRuntime.has_value();
       outputData_->deviceDataCollector = std::make_unique<seissol::parallel::DataCollectorUntyped>(
           indexPtrs, derivativesBytes, hostAccessible);

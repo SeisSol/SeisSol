@@ -37,6 +37,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -87,31 +88,33 @@ std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
 
 template <typename Derived>
 template <typename Cfg>
-void ReceiverOutputImpl<Derived>::getDofs(const Real<Cfg>*(&derivatives),
-                                          std::size_t meshId,
-                                          std::size_t copy) {
+void ReceiverOutputImpl<Derived>::getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                                                     std::size_t meshId,
+                                                     std::size_t copy,
+                                                     std::size_t side) {
   const auto position = wpBackmap_->get(meshId, copy);
   auto& layer = wpStorage_->layer(position.color);
-  // get DOFs from 0th derivatives
-  assert(
-      layer.var<LTS::CellInformation>()[position.cell].ltsSetup.hasBuffer(BufferType::Derivatives));
+  // the traces of the time derivatives the cell writes on the fault face
+  assert(layer.var<LTS::CellInformation>()[position.cell].ltsSetup.faceBuffer(side) ==
+         BufferType::Derivatives);
   // the cells next to a fault face compute in the configuration of the face
   assert(layer.getIdentifier().config == configIdOf<Cfg>());
 
-  derivatives = layer.var<LTS::Derivatives>(Cfg())[position.cell];
+  faceDerivatives = layer.var<LTS::FaceBuffers>(Cfg())[position.cell][side];
 }
 
 template <typename Derived>
 template <typename Cfg>
-void ReceiverOutputImpl<Derived>::getNeighborDofs(const Real<Cfg>*(&derivatives),
-                                                  std::size_t meshId,
-                                                  std::size_t copy,
-                                                  std::size_t side) {
+void ReceiverOutputImpl<Derived>::getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                                                             std::size_t meshId,
+                                                             std::size_t copy,
+                                                             std::size_t side) {
   const auto position = wpBackmap_->get(meshId, copy);
   auto& layer = wpStorage_->layer(position.color);
 
-  derivatives = static_cast<const Real<Cfg>*>(layer.var<LTS::FaceNeighbors>()[position.cell][side]);
-  assert(derivatives != nullptr);
+  faceDerivatives =
+      static_cast<const Real<Cfg>*>(layer.var<LTS::FaceNeighbors>()[position.cell][side]);
+  assert(faceDerivatives != nullptr);
 }
 
 void ReceiverOutput::gatherFaultOutput(const std::shared_ptr<ReceiverOutputData>& outputData,
@@ -328,6 +331,9 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
     alignas(Alignment) real dofsPlus[tensor::Q<Cfg>::size()]{};
     alignas(Alignment) real dofsMinus[tensor::Q<Cfg>::size()]{};
+    // the traces of both sides on the face at the time of the output
+    alignas(Alignment) real tracePlus[tensor::faceTraceNeighbor<Cfg>::size()]{};
+    alignas(Alignment) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()]{};
 
     alignas(Alignment) real faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::size()]{};
     alignas(Alignment) real faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::size()]{};
@@ -351,7 +357,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         &local.layer->template var<DynamicRupture::WaveSpeedsMinus>()[local.ltsId];
     const auto& faultInfo = faultInfos[faceIndex];
 
-    if (outputType == initializer::parameters::OutputType::Elementwise) {
+    const bool elementwise = outputType == initializer::parameters::OutputType::Elementwise;
+    if (elementwise) {
       std::memcpy(dofsPlus,
                   local.layer->template var<DynamicRupture::TimeDofsPlus>(Cfg())[local.ltsId],
                   sizeof(dofsPlus));
@@ -359,7 +366,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
                   local.layer->template var<DynamicRupture::TimeDofsMinus>(Cfg())[local.ltsId],
                   sizeof(dofsMinus));
     } else {
-      // only interpolate for the on-fault receivers
+      // only interpolate for the on-fault receivers, from the traces of the time derivatives both
+      // sides write on the face
       const real* stePlus = nullptr;
       const real* steMinus = nullptr;
 
@@ -367,17 +375,19 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         stePlus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataPlus));
         steMinus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataMinus));
       } else {
-        getDofs<Cfg>(stePlus, faultInfo.element.value(), outFace.copy);
+        getFaceDerivatives<Cfg>(stePlus, faultInfo.element.value(), outFace.copy, faultInfo.side);
         if (faultInfo.neighborElement.hasValue()) {
-          getDofs<Cfg>(steMinus, faultInfo.neighborElement.value(), outFace.copy);
+          getFaceDerivatives<Cfg>(
+              steMinus, faultInfo.neighborElement.value(), outFace.copy, faultInfo.neighborSide);
         } else {
-          getNeighborDofs<Cfg>(steMinus, faultInfo.element.value(), outFace.copy, faultInfo.side);
+          getNeighborFaceDerivatives<Cfg>(
+              steMinus, faultInfo.element.value(), outFace.copy, faultInfo.side);
         }
       }
 
       kernels::Time<Cfg> timeKernel;
-      timeKernel.evaluate(timeCoeffs.data(), stePlus, dofsPlus);
-      timeKernel.evaluate(timeCoeffs.data(), steMinus, dofsMinus);
+      timeKernel.evaluateTrace(timeCoeffs.data(), stePlus, tracePlus);
+      timeKernel.evaluateTrace(timeCoeffs.data(), steMinus, traceMinus);
     }
 
     // the rotations and the interpolation frame are properties of the face, so both kernels are
@@ -399,6 +409,9 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
     runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
     kernel.Tinv = runtime::init::Tinv::view(Variant, transform.glbToFaceAlignedData.data());
+    // both traces are in the parametrisation of the plus side, so one face basis reads both
+    dynamicRupture::kernel::evaluateFaceAlignedTraceAtPoint<Cfg> traceKernel;
+    traceKernel.Tinv = transform.glbToFaceAlignedData.data();
 
     runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
     alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
@@ -411,17 +424,29 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       const auto& outPoint = topology.points[pointId];
       const auto& basisFunctions = std::get<PlusMinusBasisFunctions<Cfg>>(outPoint.basisFunctions);
 
-      kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
-      kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
-      kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
-      kernel.execute(Variant);
+      if (elementwise) {
+        kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
+        kernel.basisFunctionsAtPoint =
+            runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
+        kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
+        kernel.execute(Variant);
 
-      kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
-      kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
-      kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
-      kernel.execute(Variant);
+        kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
+        kernel.basisFunctionsAtPoint =
+            runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
+        kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
+        kernel.execute(Variant);
+      } else {
+        traceKernel.faceBasisAtPoint = basisFunctions.faceBasis.data();
+
+        traceKernel.faceTraceNeighbor = tracePlus;
+        traceKernel.QAtPoint = faceAlignedValuesPlus;
+        traceKernel.execute();
+
+        traceKernel.faceTraceNeighbor = traceMinus;
+        traceKernel.QAtPoint = faceAlignedValuesMinus;
+        traceKernel.execute();
+      }
 
       local.nearestGpIndex = static_cast<int>(outPoint.nearestGpIndex);
       local.nearestInternalGpIndex = static_cast<int>(outPoint.nearestInternalGpIndex);
@@ -927,7 +952,7 @@ Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
       const real chi = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 0);
       const real tau = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 1);
 
-      basis_function::tri_dubiner::evaluatePolynomials(phiAtPoint.data(), chi, tau, NumPoly);
+      basis_function::face::evaluatePolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
       for (size_t d = 0; std::cmp_less(d, NumDegFr2d); ++d) {
         projectedRT[d] += weights(jBndGP) * ruptureTime(jBndGP) * phiAtPoint[d];
@@ -942,7 +967,7 @@ Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
         seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 0);
     const real tau =
         seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 1);
-    basis_function::tri_dubiner::evaluateGradPolynomials(phiAtPoint.data(), chi, tau, NumPoly);
+    basis_function::face::evaluateGradPolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
     real dTdChi{0.0};
     real dTdTau{0.0};
