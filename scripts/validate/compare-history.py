@@ -64,8 +64,15 @@ A run may name further runs to compare with ("compare_with: [id, ...]"), e.g. th
 commit in single precision against double precision.
 
 The signs of the on-fault and off-fault quantities of other codes need not be those of
-SeisSol: per quantity, the script takes the sign under which the reference run agrees
-better with the uploads (the report states it); "scec_signs" in the manifest fixes it.
+SeisSol, nor those of each other (in the uploads of TPV5, the vertical velocity points up
+in some and down in others): per code and quantity, the script takes the sign under which
+the reference run agrees better with that upload (the report states it). "scec_signs" in
+the manifest fixes it, for all codes ({quantity: sign}) or by code ({code: {quantity:
+sign}}). Two uploads are compared with each other in the convention of SeisSol.
+
+"scec_skip" in the manifest lists glob patterns of files under the SCEC directory to leave
+out, e.g. the stations of a code whose data is known to be wrong ("sassi/body*"); the
+report lists them.
 
 Writes metrics.csv (every value), summary.json, report.md and the plots to --out.
 """
@@ -73,6 +80,7 @@ Writes metrics.csv (every value), summary.json, report.md and the plots to --out
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import glob
 import importlib.util
 import json
@@ -612,12 +620,18 @@ def _upload_code(path: str, root: str, token: str) -> str:
     return code or "scec"
 
 
-def load_scec(root: str) -> tuple[list[Solution], list[str]]:
-    """The uploads of the codes under a directory, as solutions, and what was skipped."""
+def load_scec(root: str, skip=()) -> tuple[list[Solution], list[str]]:
+    """The uploads of the codes under a directory, as solutions, and what was skipped;
+    files whose path relative to the directory matches a glob pattern of skip are left
+    out."""
     codes: dict[str, Solution] = {}
     skipped = []
     for path in sorted(glob.glob(os.path.join(root, "**", "*"), recursive=True)):
         if not os.path.isfile(path):
+            continue
+        relative = os.path.relpath(path, root)
+        if any(fnmatch.fnmatch(relative, pattern) for pattern in skip):
+            skipped.append(f"{path}: left out by scec_skip")
             continue
         base = os.path.basename(path).lower()
         try:
@@ -1135,21 +1149,36 @@ def compare_solutions(
     return rows
 
 
+def _fixed_signs(fixed: dict | None, code: Solution) -> dict:
+    """The signs the manifest fixes for a code: those given for all codes ({quantity:
+    sign}), overridden by those given for the code ({code: {quantity: sign}})."""
+    fixed = fixed or {}
+    signs = {
+        name: float(value)
+        for name, value in fixed.items()
+        if not isinstance(value, dict)
+    }
+    for key in (code.label, code.id):
+        if isinstance(fixed.get(key), dict):
+            signs.update({name: float(value) for name, value in fixed[key].items()})
+            break
+    return signs
+
+
 def choose_signs(
     reference: Solution | None, codes: list[Solution], fixed: dict, end_time: float
 ) -> tuple[dict, dict]:
-    """The sign of each station field of SeisSol against the uploads, and how it was
-    chosen: fixed by the manifest, or the one under which the reference agrees better
-    with the uploads, summed over all stations and codes."""
+    """The sign of each station field of SeisSol against each upload ({code: {quantity:
+    sign}}), and how it was chosen: fixed by the manifest, or the one under which the
+    reference agrees better with that upload, summed over its stations. Each code gets
+    signs of its own, since the uploads do not all follow one convention."""
     signs, origin = {}, {}
-    for name, value in (fixed or {}).items():
-        signs[name] = float(value)
-        origin[name] = "manifest"
-    if reference is None or not codes:
-        return signs, origin
-    scores: dict[str, list[float]] = {}
-    for kind, fields in (("fault", tuple(FAULT_FIELDS)), ("body", BODY_FIELDS)):
-        for code in codes:
+    for code in codes:
+        code_signs = _fixed_signs(fixed, code)
+        code_origin = {name: "manifest" for name in code_signs}
+        scores: dict[str, list[float]] = {}
+        kinds = (("fault", tuple(FAULT_FIELDS)), ("body", BODY_FIELDS))
+        for kind, fields in kinds if reference is not None else ():
             for name in set(reference.stations[kind]) & set(code.stations[kind]):
                 a, b = reference.stations[kind][name], code.stations[kind][name]
                 start, stop = _window(a, b, end_time)
@@ -1157,7 +1186,7 @@ def choose_signs(
                     continue
                 grid = _time_grid(a, b, start, stop)
                 for quantity in fields:
-                    if quantity in signs and origin.get(quantity) == "manifest":
+                    if quantity in code_origin:
                         continue
                     values_a = sample(a, quantity, grid)
                     values_b = sample(b, quantity, grid)
@@ -1166,10 +1195,27 @@ def choose_signs(
                     score = scores.setdefault(quantity, [0.0, 0.0])
                     score[0] += nrms(values_a, values_b)
                     score[1] += nrms(-values_a, values_b)
-    for quantity, (plus, minus) in scores.items():
-        signs[quantity] = -1.0 if minus < plus else 1.0
-        origin[quantity] = "chosen"
+        for quantity, (plus, minus) in scores.items():
+            code_signs[quantity] = -1.0 if minus < plus else 1.0
+            code_origin[quantity] = "chosen"
+        signs[code.id] = code_signs
+        origin[code.id] = code_origin
     return signs, origin
+
+
+def pair_signs(a: Solution, b: Solution, signs: dict) -> dict | None:
+    """The signs that bring the station fields of a into the convention of b: none
+    between two runs, those of b for a run against an upload, and for two uploads the
+    product of theirs (both against SeisSol)."""
+    if not b.scec:
+        return None
+    if not a.scec:
+        return signs.get(b.id)
+    signs_a, signs_b = signs.get(a.id, {}), signs.get(b.id, {})
+    return {
+        name: signs_a.get(name, 1.0) * signs_b.get(name, 1.0)
+        for name in set(signs_a) | set(signs_b)
+    }
 
 
 def _summary_value(rows: list[dict], category, quantity, metric, reduce):
@@ -1343,10 +1389,29 @@ def write_report(
     if codes:
         lines += ["", "## Signs of SeisSol against the uploads", ""]
         lines += [
-            f"- `{name}`: {'+' if settings.signs.get(name, 1.0) > 0 else '-'}1 "
-            f"({sign_origin.get(name, 'default')})"
-            for name in sorted(settings.signs)
+            "Per code: -1 where a field of the upload has the opposite sign of that "
+            "of SeisSol; (m) where the manifest fixes it, else chosen by the reference.",
+            "",
         ]
+        quantities = sorted(
+            set().union(*(settings.signs.get(code.id, {}) for code in codes))
+        )
+
+        def entry(code, name):
+            value = settings.signs.get(code.id, {}).get(name)
+            if value is None:
+                return "–"
+            text = "+1" if value > 0 else "-1"
+            manifest = sign_origin.get(code.id, {}).get(name) == "manifest"
+            return text + (" (m)" if manifest else "")
+
+        lines += _table(
+            ["code"] + [f"`{name}`" for name in quantities],
+            [
+                [f"`{code.id}`"] + [entry(code, name) for name in quantities]
+                for code in codes
+            ],
+        )
     if skipped:
         lines += ["", "## Files of the uploads that were left out", ""]
         lines += [f"- {entry}" for entry in skipped]
@@ -1638,7 +1703,8 @@ def plot_stations(
     end_time: float,
 ) -> bool:
     """One quantity at every station: the runs from light (early) to dark (late), the
-    reference in orange, the uploads in grey."""
+    reference in orange, the uploads in grey, in the signs of SeisSol (signs: by code).
+    """
     import matplotlib.pyplot as plt
 
     names = sorted(set().union(*(run.stations[kind] for run in runs)))
@@ -1656,9 +1722,10 @@ def plot_stations(
             station = code.stations[kind].get(name)
             if station is not None and quantity in station.fields:
                 keep = station.time <= end_time
+                sign = signs.get(code.id, {}).get(quantity, 1.0)
                 ax.plot(
                     station.time[keep],
-                    station.fields[quantity][keep],
+                    sign * station.fields[quantity][keep],
                     color=OTHER_CODES,
                     lw=0.8,
                     label="uploads",
@@ -1669,10 +1736,9 @@ def plot_stations(
                 continue
             keep = station.time <= end_time
             is_reference = run.id == reference.id
-            values = signs.get(quantity, 1.0) * station.fields[quantity][keep]
             ax.plot(
                 station.time[keep],
-                values,
+                station.fields[quantity][keep],
                 color=SLOTS[1] if is_reference else color,
                 lw=1.6 if is_reference else 1.0,
                 label=run.label,
@@ -1824,7 +1890,10 @@ def main(argv: list[str] | None = None) -> int:
     codes, skipped = ([], [])
     if scec_dir:
         if os.path.isdir(scec_dir):
-            codes, skipped = load_scec(scec_dir)
+            skip = manifest.get("scec_skip") or ()
+            codes, skipped = load_scec(
+                scec_dir, [skip] if isinstance(skip, str) else skip
+            )
         else:
             skipped = [f"{scec_dir}: no such directory"]
     clash = {code.id for code in codes} & set(by_id)
@@ -1882,9 +1951,7 @@ def main(argv: list[str] | None = None) -> int:
 
     records, comparisons = [], []
     for a, b, kind in pairs:
-        rows = compare_solutions(
-            a, b, gridded, settings, signs if (b.scec and not a.scec) else None
-        )
+        rows = compare_solutions(a, b, gridded, settings, pair_signs(a, b, signs))
         for row in rows:
             records.append({"run": a.id, "against": b.id, "kind": kind, **row})
         comparisons.append(
@@ -1950,7 +2017,10 @@ def main(argv: list[str] | None = None) -> int:
             for run in runs
         ],
         "uploads": [{"code": code.id, "warnings": code.warnings} for code in codes],
-        "signs": {name: settings.signs[name] for name in sorted(settings.signs)},
+        "signs": {
+            code: dict(sorted(settings.signs[code].items()))
+            for code in sorted(settings.signs)
+        },
         "comparisons": comparisons,
         "skipped": skipped,
     }

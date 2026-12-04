@@ -383,6 +383,76 @@ class TestStationComparison:
         assert results[("2d-rate", "nrms")] < 1e-9
 
 
+class TestSigns:
+    """The uploads need not share a convention: each code gets signs of its own."""
+
+    def solution(self, name, scec, v_sign=1.0, n_sign=1.0):
+        time = np.arange(0.0, 3.0, 0.005)
+        velocity = pulse(time, 1.0, 0.2)
+        fields = {"h-vel": velocity, "v-vel": v_sign * 0.4 * velocity}
+        fields["n-vel"] = n_sign * 0.7 * pulse(time, 0.9, 0.2)
+        solution = ch.Solution(id=name, label=name, scec=scec)
+        solution.stations["body"]["body030st120dp000"] = ch.Station(
+            "body030st120dp000", time, fields
+        )
+        return solution
+
+    @staticmethod
+    def gridded(*solutions):
+        return {solution.id: ch.GriddedFault() for solution in solutions}
+
+    def test_each_code_gets_its_own_signs(self):
+        run = self.solution("run", False)
+        up, down = self.solution("up", True), self.solution("down", True, v_sign=-1.0)
+        signs, origin = ch.choose_signs(run, [up, down], None, 10.0)
+        assert signs["up"]["v-vel"] == 1.0 and signs["down"]["v-vel"] == -1.0
+        assert signs["up"]["h-vel"] == signs["down"]["h-vel"] == 1.0
+        assert origin["down"]["v-vel"] == "chosen"
+        for code in (up, down):
+            rows = ch.compare_solutions(
+                run,
+                code,
+                self.gridded(run, up, down),
+                ch.Settings(10.0, 0.0, signs),
+                ch.pair_signs(run, code, signs),
+            )
+            vel = [
+                r["value"]
+                for r in rows
+                if (r["quantity"], r["metric"]) == ("vel", "nrms")
+            ]
+            assert vel and vel[0] < 1e-9
+
+    def test_two_uploads_are_compared_in_the_convention_of_seissol(self):
+        run = self.solution("run", False)
+        up, down = self.solution("up", True), self.solution("down", True, v_sign=-1.0)
+        signs, _ = ch.choose_signs(run, [up, down], None, 10.0)
+        assert ch.pair_signs(up, down, signs)["v-vel"] == -1.0
+        assert ch.pair_signs(run, run, signs) is None
+        rows = ch.compare_solutions(
+            up,
+            down,
+            self.gridded(run, up, down),
+            ch.Settings(10.0, 0.0, signs),
+            ch.pair_signs(up, down, signs),
+        )
+        vel = [
+            r["value"] for r in rows if (r["quantity"], r["metric"]) == ("vel", "nrms")
+        ]
+        assert vel and vel[0] < 1e-9
+
+    def test_the_manifest_fixes_signs_for_all_codes_or_by_code(self):
+        run = self.solution("run", False)
+        up, down = self.solution("up", True), self.solution("down", True, v_sign=-1.0)
+        fixed = {"n-vel": -1.0, "down": {"n-vel": 1.0, "h-vel": -1.0}}
+        signs, origin = ch.choose_signs(run, [up, down], fixed, 10.0)
+        assert signs["up"]["n-vel"] == -1.0 and origin["up"]["n-vel"] == "manifest"
+        assert signs["down"]["n-vel"] == 1.0 and signs["down"]["h-vel"] == -1.0
+        assert origin["down"]["h-vel"] == "manifest"
+        # the others are still chosen
+        assert signs["down"]["v-vel"] == -1.0 and origin["down"]["v-vel"] == "chosen"
+
+
 class TestRupture:
     def gridded(self, delay, region=(-6000.0, 6000.0, 0.0, 12000.0)):
         vertices, cells = fault_mesh()
@@ -724,6 +794,17 @@ class TestReadingUploads:
         assert list(by_code["beta"].stations["fault"]) == ["faultst000dp030"]
         assert any("notes.txt" in entry for entry in skipped)
 
+    def test_files_can_be_left_out(self, tmp_path):
+        write_upload(tmp_path, "alpha")
+        write_upload(tmp_path, "gamma")
+        codes, skipped = ch.load_scec(str(tmp_path), ["gamma/body*", "alpha/*cplot*"])
+        by_code = {code.id: code for code in codes}
+        assert not by_code["gamma"].stations["body"]
+        assert by_code["gamma"].rupture is not None
+        assert by_code["alpha"].stations["body"] and by_code["alpha"].rupture is None
+        left_out = [entry for entry in skipped if "scec_skip" in entry]
+        assert len(left_out) == 2
+
 
 # ============================================================================
 # the whole script
@@ -775,9 +856,12 @@ def test_end_to_end(tmp_path):
     # after the shift that fits best, the slip rates agree
     assert against_upload["fault_rate_max"] < 1.0
     # the uploads have the normal stress positive in compression
-    assert summary["signs"]["n-stress"] == -1.0
-    assert summary["signs"]["psi"] == 1.0
+    for code in ("alpha", "beta"):
+        assert summary["signs"][code]["n-stress"] == -1.0
+        assert summary["signs"][code]["psi"] == 1.0
     assert ("alpha", "beta", "scec-pair") in comparisons
+    # two uploads of one convention agree after their shift
+    assert comparisons[("alpha", "beta", "scec-pair")]["fault_rate_max"] < 1.0
 
     report = (out / "report.md").read_text()
     assert "## Jumps" in report and "`abc`" not in report and "abc" in report
