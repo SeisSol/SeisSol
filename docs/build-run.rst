@@ -35,7 +35,7 @@ For benchmarking the performance (make sure you don't do that on a login node), 
 
     SeisSol_proxy_YOUR_CONFIGURATION 1000000 50 all
 
-Sometimes, it is useful to only run a specific kernel, e.g. ``ader``.
+Sometimes, it is useful to only run a specific kernel, e.g. ``ader``. See :ref:`miniapp` for the kernels, and for how the proxy runs them.
 
 Running SeisSol on a PC
 -----------------------

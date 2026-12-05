@@ -15,11 +15,11 @@
 
 #include <doctest.h>
 
-#include "Common/ConfigValue.h"
-#include "Common/Typedefs.h"
 #include "Config.h"
-#include "Equations/Datastructures.h"
-#include "Model/MaterialType.h"
+#include "Core/Common/ConfigValue.h"
+#include "Core/Common/MaterialType.h"
+#include "Core/Common/Typedefs.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <string>
 #include <tuple>

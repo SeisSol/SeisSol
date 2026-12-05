@@ -44,6 +44,8 @@ from typing import Any
 PROXY_FIELDS: dict[str, str] = {
     "name": "string",
     "cycle-source": "string",
+    "mode": "string",
+    "friction-law": "string",
     "time": "positive",
     "cycles": "non-negative",
     "gflop-libxsmm": "non-negative",
@@ -82,12 +84,12 @@ PROXY_RELATIONS: list[tuple[str, str, str, str]] = [
 ]
 
 
-# Mirrors CycleSource in src/Proxy/Cycles.h. A value outside this set means the
-# two have drifted apart.
+# Mirrors CycleSource in src/Simulation/Bench/Cycles.h. A value outside this
+# set means the two have drifted apart.
 CYCLE_SOURCES = frozenset({"tsc", "cntvct", "none"})
 
 # The parts of a node that the proxy measures (partName in
-# src/Monitoring/Energy/Sensor.cpp), and those it puts its energy against
+# src/Core/Monitoring/Energy/Sensor.cpp), and those it puts its energy against
 # (basisParts there): the node, else the sum of its CPUs, memory and GPUs
 # that it measures, in this order and the GPUs once (the devices, else the
 # accelerators), such as cpu+devices; none where the node measures no energy,
@@ -247,7 +249,9 @@ def is_energy(value: Any) -> bool:
     )
 
 
-def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
+def check_proxy_fields(
+    document: dict[str, Any], kernel: str, expected_mode: str = "kernel"
+) -> None:
     missing = sorted(set(PROXY_FIELDS) - set(document))
     unexpected = sorted(set(document) - set(PROXY_FIELDS))
     if missing:
@@ -285,6 +289,10 @@ def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
 
     if document.get("name") != kernel:
         problems.append(f"name: expected {kernel!r}, got {document.get('name')!r}")
+
+    mode = document.get("mode")
+    if mode != expected_mode:
+        problems.append(f"mode: expected {expected_mode!r}, got {mode!r}")
 
     source = document.get("cycle-source")
     if source not in CYCLE_SOURCES:
@@ -346,14 +354,28 @@ def check_proxy_fields(document: dict[str, Any], kernel: str) -> None:
         raise CheckFailed("\n  ".join(["invalid proxy output:"] + problems))
 
 
+def proxy_mode_of(options: list[str]) -> str:
+    """The mode the proxy runs in with the options `options` (its --mode, the last one given)."""
+    mode = "kernel"
+    for option in options:
+        if option.startswith("--mode="):
+            mode = option[len("--mode=") :]
+    return mode
+
+
 def mode_proxy(args: argparse.Namespace) -> int:
-    command = args.command + [
-        str(args.cells),
-        str(args.timesteps),
-        args.kernel,
-        "-f",
-        "json",
-    ]
+    command = (
+        args.command
+        + [
+            str(args.cells),
+            str(args.timesteps),
+            args.kernel,
+            "-f",
+            "json",
+        ]
+        + args.option
+    )
+    expected_mode = proxy_mode_of(args.option)
     proc = run_command(command, args.timeout)
     if proc.returncode != 0:
         echo_output(proc)
@@ -364,7 +386,7 @@ def mode_proxy(args: argparse.Namespace) -> int:
     try:
         check_no_sanitizer_report(proc.stdout + proc.stderr)
         document = parse_proxy_json(extract_json_object(proc.stdout))
-        check_proxy_fields(document, args.kernel)
+        check_proxy_fields(document, args.kernel, expected_mode)
     except CheckFailed:
         echo_output(proc)
         raise
@@ -403,6 +425,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     proxy.add_argument("--cells", type=int, default=10)
     proxy.add_argument("--timesteps", type=int, default=1)
     proxy.add_argument("--timeout", type=float, default=None, help="seconds")
+    proxy.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        help="an option for the proxy, e.g. --option=--mode=cluster",
+    )
     proxy.add_argument("command", nargs=argparse.REMAINDER)
     proxy.set_defaults(func=mode_proxy)
 

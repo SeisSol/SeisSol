@@ -93,6 +93,22 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# the time mirror makes the waves four times as fast from step 5 to step 15, and
+# the time steps four times as short: the 10 steps between become 40, so that
+# the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
+# four times the CFL limit.
+seissol_add_minitest(
+    NAME itm-box48
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+        "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
+    ACTIVITY "v1:1e-12"
+    EXPECT_SUMMARY "simulation.cellUpdates=2400"
+    LABELS "smoke;itm")
+
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
 seissol_add_minitest(
@@ -1707,6 +1723,20 @@ seissol_add_minitest(
     PARAMETERS wave.par
     STEPS 256
     THRESHOLDS thresholds.json
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
+# The same planar wave on the same box, which SeisSol meshes itself (the cube
+# generator) rather than read periodic162.
+seissol_add_minitest(
+    NAME convergence-cubegenerator
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds.json
+    GENERATE_MESH
+    NO_SNAPSHOT
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS convergence)
