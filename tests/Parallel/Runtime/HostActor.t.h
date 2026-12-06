@@ -219,6 +219,10 @@ TEST_CASE("The work for the host in a recording runs after each launch, with the
       api.copyTo(a.device, &value, sizeof(int));
       api.copyTo(b.device, pair.data(), sizeof(pair));
       recording.launched(runtime);
+      // the copies above go to the staging on the stream of the device, and the copy of a launch
+      // to the host on another one: the next launch writes the staging once this one has copied
+      // it, as the device would in a replay
+      api.syncDevice();
     }
     HostActor::instance().drain();
     CHECK(seenFirst == std::vector<int>{10, 20});
