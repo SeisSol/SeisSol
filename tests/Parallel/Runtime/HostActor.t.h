@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Memory/MemoryAllocator.h"
 #include "Parallel/Runtime/Event.h"
 #include "Parallel/Runtime/HostActor.h"
 #include "Parallel/Runtime/HostBufferPool.h"
@@ -15,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstring>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -217,6 +219,10 @@ TEST_CASE("The work for the host in a recording runs after each launch, with the
       api.copyTo(a.device, &value, sizeof(int));
       api.copyTo(b.device, pair.data(), sizeof(pair));
       recording.launched(runtime);
+      // the copies above go to the staging on the stream of the device, and the copy of a launch
+      // to the host on another one: the next launch writes the staging once this one has copied
+      // it, as the device would in a replay
+      api.syncDevice();
     }
     HostActor::instance().drain();
     CHECK(seenFirst == std::vector<int>{10, 20});
@@ -240,6 +246,18 @@ TEST_CASE("A host buffer pool grows only when all of its buffers are in use" *
   CHECK(pool.size() == 2);
   pool.give(second);
   pool.give(third);
+}
+
+TEST_CASE("The buffers of a host buffer pool have room for the kernels to read past their end" *
+          doctest::test_suite("parallel")) {
+  hostactortest::setUpDevice();
+  HostBufferPool pool(100);
+  const auto buffer = pool.take();
+  // (e.g. a GEMM of PSpaMM that loads rows of A past the end of the DOFs that end the buffer)
+  std::memset(buffer.host, 1, pool.bytes() + memory::KernelReadSlack);
+  CHECK(static_cast<const unsigned char*>(
+            buffer.host)[pool.bytes() + memory::KernelReadSlack - 1] == 1);
+  pool.give(buffer);
 }
 
 } // namespace seissol::unit_test

@@ -7,6 +7,8 @@
 
 #include "HostBufferPool.h"
 
+#include "Memory/MemoryAllocator.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <mutex>
@@ -52,14 +54,17 @@ HostBufferPool::Buffer HostBufferPool::take() {
     }
   }
   // (only the thread that takes the buffers changes all of them)
+  // with room past the end for the kernels that read what the buffers hold (e.g. the DOFs of the
+  // receivers, which may end a buffer)
+  const auto allocated = bytes_ + memory::KernelReadSlack;
   Buffer buffer;
 #ifdef ACL_DEVICE
   auto& api = device::DeviceInstance::instance().api();
-  buffer.host = api.allocPinnedMem(bytes_);
+  buffer.host = api.allocPinnedMem(allocated);
   buffer.device = api.devicePointer(buffer.host);
 #else
   // aligned like pinned memory, for what the buffers hold (e.g. DOFs read by vector loads)
-  buffer.host = ::operator new(bytes_, std::align_val_t(PageSize));
+  buffer.host = ::operator new(allocated, std::align_val_t(PageSize));
   buffer.device = buffer.host;
 #endif
   all_.push_back(buffer);

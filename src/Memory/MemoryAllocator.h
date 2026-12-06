@@ -66,6 +66,17 @@ enum class Memkind {
   DeviceGlobalCompressed = 6,
 };
 
+/**
+ * The bytes past the end of a matrix that a kernel on the host may read: the GEMMs of PSpaMM load
+ * the rows of A of a whole block of registers also in the last block of rows, where fewer are
+ * left, and leave the rows past the end unused. That is 32 bytes past the DOFs of order 6 in double
+ * precision with AVX2 (12 rows for the last 8 of 56), and at most 192 bytes among all GEMMs of the
+ * order-6 configurations with AVX2; longer vectors read further. A buffer that holds such matrices
+ * on its own, such as the DOFs gathered for the receivers, has this much room past its end, lest
+ * the reads leave the memory that is mapped (e.g. at the end of a chunk of pinned memory).
+ */
+constexpr std::size_t KernelReadSlack = 4096;
+
 void* allocate(size_t size, size_t alignment = 1, Memkind memkind = Memkind::Standard);
 
 template <typename T>

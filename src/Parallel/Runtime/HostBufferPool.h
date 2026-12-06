@@ -22,7 +22,8 @@ namespace seissol::parallel::runtime {
  * at once; the pool grows to that, and keeps its buffers until it goes.
  *
  * Buffers may be given back on any thread (e.g. by host work that runs on the thread of the
- * outputs). Without a device, the buffers are plain host memory.
+ * outputs). Without a device, the buffers are plain host memory. Past the bytes of the pool, each
+ * buffer has memory::KernelReadSlack bytes more, which the kernels on the host may read.
  */
 class HostBufferPool {
   public:
