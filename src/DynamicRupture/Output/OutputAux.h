@@ -44,7 +44,8 @@ CoordinateT getTrianglePointByCoords(const ExtTriangle& triangle,
 
 CoordinateT getMidPoint(const CoordinateT& p1, const CoordinateT& p2);
 
-/// The quadrature of a fault face of the configuration `Cfg`.
+/// The quadrature of a fault face of the configuration `Cfg`, in double precision whatever the
+/// precision of the configuration.
 template <typename Cfg>
 struct TriangleQuadratureData {
   static constexpr size_t Size{tensor::quadweights<Cfg>::Shape[0]};
