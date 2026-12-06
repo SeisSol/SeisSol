@@ -13,6 +13,7 @@
 #include "DynamicRupture/Output/DataTypes.h"
 #include "DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 #include "Geometry.h"
 #include "Geometry/CellTransform.h"
 #include "Geometry/FaceTransform.h"
@@ -20,7 +21,6 @@
 #include "Geometry/MeshTools.h"
 #include "Initializer/InputAux.h"
 #include "Numerical/BasisFunction.h"
-#include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -114,14 +114,17 @@ template <typename Cfg>
 TriangleQuadratureData<Cfg> generateTriangleQuadrature() {
   TriangleQuadratureData<Cfg> data{};
 
-  // Generate triangle quadrature points and weights (Factory Method)
-  const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
-  const auto weightsView = init::quadweights<Cfg>::view::create(init::quadweights<Cfg>::Values);
+  // the copies of the rule in double precision, which the configuration has whatever its precision
+  static_assert(tensor::quadpointsF64<Cfg>::Shape[0] == TriangleQuadratureData<Cfg>::Size);
+  static_assert(tensor::quadweightsF64<Cfg>::Shape[0] == TriangleQuadratureData<Cfg>::Size);
+  const auto pointsView = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
+  const auto weightsView =
+      init::quadweightsF64<Cfg>::view::create(init::quadweightsF64<Cfg>::Values);
 
   auto* reshapedPoints = unsafeReshape<2>(data.points.data());
   for (size_t i = 0; i < seissol::dr::TriangleQuadratureData<Cfg>::Size; ++i) {
-    reshapedPoints[i][0] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 0);
-    reshapedPoints[i][1] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 1);
+    reshapedPoints[i][0] = pointsView(i, 0);
+    reshapedPoints[i][1] = pointsView(i, 1);
     data.weights[i] = weightsView(i);
   }
 
@@ -156,7 +159,10 @@ void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransfor
   // is not conformal, and which corner of the face it maps the origin to follows the numbering of
   // the vertices of the cell (see PUMLReader's canonicalVertexOrder): the point nearest to the
   // receiver in the reference face would depend on that numbering, even where the points of a
-  // fully symmetric rule are the same in space.
+  // fully symmetric rule are the same in space. The points are in double precision also where the
+  // configuration computes in single precision: rounded to it, points that are as near would come
+  // out nearer or farther by the rounding, which would then choose among them in place of the rule
+  // below, and single precision would take other points than double precision.
   const geometry::ReferenceFaceMap faceMap(geoPoint.localFaceSideId.value());
   const auto target =
       transform.refToSpace(geometry::CellTransform::VectorEigenT(geoPoint.reference.data()));

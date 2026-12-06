@@ -7,7 +7,6 @@
 
 #include "Common/ConfigDispatch.h"
 #include "Common/ConfigValue.h"
-#include "Common/Real.h"
 #include "Common/Typedefs.h"
 #include "Config.h"
 #include "DynamicRupture/Misc.h"
@@ -180,8 +179,8 @@ TEST_CASE("DR Geometry" * doctest::test_suite("dynamicrupture")) {
       const auto config = configName(Cfg::Value);
       CAPTURE(config);
       const auto data = generateTriangleQuadrature<Cfg>();
-      // the points and weights are stored in the precision of the configuration
-      const double epsilon = Cfg::Precision == RealType::F64 ? 1e-12 : 1e-6;
+      // the points and weights are in double precision in every configuration
+      constexpr double Epsilon = 1e-12;
       const auto factorial = [](std::size_t n) {
         double result = 1;
         for (std::size_t i = 2; i <= n; ++i) {
@@ -201,7 +200,7 @@ TEST_CASE("DR Geometry" * doctest::test_suite("dynamicrupture")) {
           const auto exact = factorial(a) * factorial(b) / factorial(a + b + 2);
           CAPTURE(a);
           CAPTURE(b);
-          CHECK(integral == AbsApprox(exact).epsilon(epsilon));
+          CHECK(integral == AbsApprox(exact).epsilon(Epsilon));
         }
       }
     });

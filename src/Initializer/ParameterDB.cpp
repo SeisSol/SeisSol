@@ -18,6 +18,7 @@
 #include "Equations/viscoacoustic/Model/Datastructures.h"
 #include "Equations/viscoelastic/Model/Datastructures.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 #include "Geometry/CellTransform.h"
 #include "Geometry/FaceTransform.h"
 #include "Geometry/MeshDefinition.h"
@@ -450,7 +451,10 @@ easi::Query FaultGPGenerator<Cfg>::generate() const {
   const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
 
   constexpr size_t NumPoints = dr::misc::NumPaddedPointsSingleSim<Cfg>;
-  const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
+  // the points in double precision, also where the configuration computes in single precision: the
+  // parameters at a point do not depend on the precision then
+  static_assert(tensor::quadpointsF64<Cfg>::Shape[0] == dr::misc::NumBoundaryGaussPoints<Cfg>);
+  const auto pointsView = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
   easi::Query query(NumPoints * faceIDs_.size(), Cell::Dim);
   std::size_t q = 0;
   // loop over all fault elements which are managed by this generator
@@ -477,14 +481,11 @@ easi::Query FaultGPGenerator<Cfg>::generate() const {
         seissol::geometry::AffineTransform(coords),
         seissol::geometry::ReferenceFaceMap(side, sideOrientation));
     for (std::size_t n = 0; n < NumPoints; ++n, ++q) {
-      auto localPoints = seissol::geometry::FaceTransform::FaceVectorT(
-          seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 0),
-          seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 1));
       // padded points are in the middle of the tetrahedron
-      if (n >= dr::misc::NumBoundaryGaussPoints<Cfg>) {
-        localPoints =
-            seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
-      }
+      const auto localPoints =
+          n < dr::misc::NumBoundaryGaussPoints<Cfg>
+              ? seissol::geometry::FaceTransform::FaceVectorT(pointsView(n, 0), pointsView(n, 1))
+              : seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
 
       const auto xyz = face.refToSpace(localPoints);
       for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {

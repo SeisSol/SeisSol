@@ -298,7 +298,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double muMinus = project(gammaMinus);
 
             const double slipIncrease =
-                drEnergyOutput[i].accumulatedSlip[index] * init::quadweights<Cfg>::Values[k];
+                drEnergyOutput[i].accumulatedSlip[index] * init::quadweightsF64<Cfg>::Values[k];
             potencyIncrease += slipIncrease;
             momentIncrease += slipIncrease * 2.0 * muPlus * muMinus / (muPlus + muMinus);
           }
@@ -314,7 +314,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           const double mu = 2.0 * muPlus * muMinus / (muPlus + muMinus);
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             potencyIncrease += drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] *
-                               init::quadweights<Cfg>::Values[k];
+                               init::quadweightsF64<Cfg>::Values[k];
           }
           potencyIncrease *= areaWeight;
           momentIncrease = potencyIncrease * mu;
