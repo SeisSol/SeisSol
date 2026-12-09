@@ -274,6 +274,9 @@ std::string stringAttribute(const std::string& file, const char* dataset, const 
         const hid_t fileType = H5Aget_type(attribute);
         if (H5Tget_class(fileType) == H5T_STRING) {
           const hid_t memType = H5Tcopy(H5T_C_S1);
+          // in the character set of the file: h5py writes a string in UTF-8 unless told otherwise,
+          // PUMgen in ASCII, and HDF5 converts between the two only where the strings say so
+          H5Tset_cset(memType, H5Tget_cset(fileType));
           if (H5Tis_variable_str(fileType) > 0) {
             H5Tset_size(memType, H5T_VARIABLE);
             char* text = nullptr;
