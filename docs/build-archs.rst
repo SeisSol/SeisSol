@@ -300,7 +300,7 @@ The following architectures are supported:
      - split; unified possible on GB superchip
    * - ``sm_107``
      - ``cuda``
-     - Nvidia Blackwell
+     - Nvidia Rubin
      -
      - (unknown)
    * - ``sm_110``
