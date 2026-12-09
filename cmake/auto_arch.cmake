@@ -286,19 +286,22 @@ endfunction()
 
 function(determine_oneapi_arch arch)
 
-    execute_process(COMMAND "sycl-ls --verbose" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res)
+    # sycl-ls --verbose describes every device: a GPU of Level Zero shows its IP version (e.g.
+    # "Version : 12.60.7" for PVC), the form DEVICE_ARCH prefers; where no IP version shows, the
+    # architecture line names the GPU (e.g. "Architecture: intel_gpu_pvc"). The first GPU counts.
+    execute_process(COMMAND sycl-ls --verbose OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
 
+    set(myarch "")
     if (res EQUAL "0")
-
-        string(REGEX MATCH "Architecture: \s+_gpu_(\s+)" _ "${premyarch}")
-
-        if (CMAKE_MATCH_COUNT GREATER 1)
-            set(myarch ${CMAKE_MATCH_1})
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
+        if (premyarch MATCHES "Version[ \t]*: ([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+            set(myarch "${CMAKE_MATCH_1}_${CMAKE_MATCH_2}_${CMAKE_MATCH_3}")
+        elseif (premyarch MATCHES "Architecture:[ \t]*intel_gpu_([0-9a-z_]+)")
+            set(myarch "${CMAKE_MATCH_1}")
         endif()
+    endif()
 
+    if (myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()
