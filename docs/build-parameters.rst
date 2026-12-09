@@ -89,13 +89,19 @@ Generic parameters
 - ``ASAGI``: enable or disable ASAGI as input for fault and material information. Note that easi will need to be built with ASAGI support if you select this option.
 - ``COVERAGE``: determine the code coverage (currently only relevant for the CI).
 - ``DR_QUAD_RULE``: the quadrature rule used for the Dynamic Rupture, the same for all configurations of the executable; the help of the executable states it (``seissol --help``). Currently permits either ``dunavant`` (the default) or ``stroud``, referring to the respective quadrature scheme names. ``dunavant`` uses Dunavant's symmetric rules exact up to degree 2 · order, with 6, 12, 16, 25, 33, 42 and 61 points for the orders 2 to 8 (degree 17 for order 8, since the rule of degree 16 has points outside the triangle); ``stroud`` is the conical product rule with (order + 1)² points, exact up to degree 2 · order + 1, whose points crowd towards one corner of the face. Both integrate the product of two basis functions of a face exactly; with its fewer points, ``dunavant`` takes about 30 % less work per fault face at order 6.
-- ``BASIS``: the basis of the polynomials of a cell and of a face, the same for all configurations of the executable; the help of the executable states it (``seissol --help``), and its name carries it where it is not the default (e.g. ``seissol-bernstein``). A basis other than the default needs a build of one configuration.
+- ``BASIS``: the basis of the polynomials of a cell and of a face, the same for all configurations of the executable; the help of the executable states it (``seissol --help``), as it does the quadrature rule of the faults, and the name of the executable does not carry it.
 
     * ``dubiner``: (default) the Dubiner basis, orthogonal and ordered by degree, with diagonal mass matrices.
     * ``dubiner-normalized``: the Dubiner functions scaled to unit norm, so that the mass matrices are identities.
     * ``bernstein``: the Bernstein polynomials of the degree of the scheme, ordered by grade. The mass matrices are dense; a derivative has two entries per row, which the time derivatives of the predictor take through the basis of one degree less.
 
   The matrices of the Dubiner basis lie in ``codegen/matrices``, the ones of every other basis in a directory of its name there, as written by SeisSol/matrices (``generate.py seissol --basis <name> --reference-dir codegen/matrices``, compressed with ``xz``). A checkpoint can only be read by a build of the basis it was written in.
+- ``FACTORED_STAR``: how a cell stores its operator, chosen per configuration as the solver is. Either as its star matrices, assembled once (the coefficient matrices of its material times the rows of its Jacobian), or factored: as the coefficients of its material together with the rows of its Jacobian, which the kernels fold together where they apply the operator. A material that varies inside a cell needs the factored form, since what varies are the coefficients.
+
+    * ``auto``: (default) factored exactly in the configurations that need it (``MATERIAL_NODAL``, ``CURVILINEAR``), assembled in the others. Where the material is constant in a cell, the assembled form is the faster one on a CPU: factored, a step of a cell takes about 1 to 8 % more time for the elastic, anisotropic, acoustic and viscoelastic materials and about 30 % more for the poroelastic one, mostly in the predictor, and saves 2 to 7 % of the memory.
+    * ``on``: factored in every configuration whose solver declares the decomposition.
+    * ``off``: assembled everywhere; ``MATERIAL_NODAL`` is not available then.
+
 - ``PLASTICITY_METHOD``: the points at which the plastic correction is computed, and with them the plasticity matrices to be used. Options are
 
     * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 128 and 188 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.

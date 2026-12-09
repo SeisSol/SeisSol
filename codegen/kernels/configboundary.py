@@ -250,19 +250,99 @@ def canonical_type(plan):
     return Datatype.F64 if plan.canonical_double else Datatype.F32
 
 
-def _change_of_order(aderdg, rows, columns, name, real):
-    """The face basis of `columns` modes into the one of `rows` modes: the
-    identity on the modes both have, which pads a smaller face basis and
-    projects a larger one in an orthogonal hierarchical basis."""
-    if rows != columns:
-        assert aderdg.basis.hierarchical and aderdg.basis.orthogonal, (
-            "configurations of different orders meet only in an orthogonal "
-            "hierarchical basis"
+def _face_degree(modes):
+    """The degree of the face basis of `modes` functions."""
+    degree = 0
+    while num_face_bases(degree + 1) < modes:
+        degree += 1
+    assert num_face_bases(degree + 1) == modes, f"no face basis has {modes} functions"
+    return degree
+
+
+def _bernstein_indices(degree):
+    """The multi-indices (a_0, a_1, a_2) of the Bernstein polynomials of a face
+    of `degree`, in the order of the basis (see the basis.json of its
+    matrices): by a_1 + a_2, and within the same sum a_2 slowest and a_1
+    fastest, a_0 = degree - a_1 - a_2 at the vertex at the origin."""
+    indices = []
+    for grade in range(degree + 1):
+        for a2 in range(grade + 1):
+            a1 = grade - a2
+            indices.append((degree - a1 - a2, a1, a2))
+    return indices
+
+
+def _bernstein_face_mass(rowDegree, columnDegree):
+    """The integrals of the products of the Bernstein polynomials of a face of
+    the degrees `rowDegree` and `columnDegree` over the reference triangle: a
+    product of two of them is a multiple of one of the summed degree, whose
+    integral is the area of the triangle times 2 / ((k + 1) (k + 2))."""
+    from math import factorial
+
+    def multinomial(index):
+        result = factorial(sum(index))
+        for part in index:
+            result //= factorial(part)
+        return result
+
+    total = rowDegree + columnDegree
+    rows = _bernstein_indices(rowDegree)
+    columns = _bernstein_indices(columnDegree)
+    mass = np.zeros((len(rows), len(columns)))
+    for i, alpha in enumerate(rows):
+        for j, beta in enumerate(columns):
+            gamma = tuple(a + b for a, b in zip(alpha, beta))
+            mass[i, j] = (
+                multinomial(alpha)
+                * multinomial(beta)
+                / multinomial(gamma)
+                / ((total + 1) * (total + 2))
+            )
+    return mass
+
+
+def _face_mass(aderdg, rowDegree, columnDegree):
+    """The integrals of the products of the face basis functions of two degrees,
+    for a basis that is not hierarchical and orthogonal, checked against the
+    mass matrix of the face of the configuration where the degrees are its
+    own."""
+    if aderdg.basis.name != "bernstein":
+        raise ValueError(
+            f"configurations of different orders meet in the {aderdg.basis.name} basis "
+            "only where it is hierarchical and orthogonal"
         )
+    own = aderdg.order - 1
+    expected = _dense(aderdg.db.M2)
+    if aderdg.transpose(aderdg.db.M2.name()):
+        expected = expected.T
+    computed = _bernstein_face_mass(own, own)
+    if not np.allclose(computed, expected, rtol=1e-12, atol=1e-14):
+        raise RuntimeError(
+            "the Bernstein polynomials of a face are not numbered as their matrices are"
+        )
+    return _bernstein_face_mass(rowDegree, columnDegree)
+
+
+def _change_of_order(aderdg, rows, columns, name, real):
+    """The face basis of `columns` modes into the one of `rows` modes: the L2
+    projection, which keeps a smaller face basis as it is and projects a
+    larger one. In an orthogonal hierarchical basis that is the identity on the
+    modes both have, which pads and selects; in another (Bernstein), it is
+    M_rr^-1 M_rc with the integrals of the products of the two face bases."""
+    if rows == columns or (aderdg.basis.hierarchical and aderdg.basis.orthogonal):
+        matrix = np.eye(rows, columns)
+    else:
+        rowDegree = _face_degree(rows)
+        columnDegree = _face_degree(columns)
+        matrix = np.linalg.solve(
+            _face_mass(aderdg, rowDegree, rowDegree),
+            _face_mass(aderdg, rowDegree, columnDegree),
+        )
+        matrix[np.abs(matrix) < 1e-14 * np.abs(matrix).max()] = 0.0
     return Tensor(
         name,
         (rows, columns),
-        np.eye(rows, columns),
+        matrix,
         CSCMemoryLayout,
         datatype=real,
     )

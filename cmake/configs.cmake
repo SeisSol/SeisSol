@@ -64,18 +64,31 @@ endforeach()
 list(LENGTH SEISSOL_CONFIG_TYPES SEISSOL_CONFIG_COUNT)
 math(EXPR SEISSOL_CONFIG_LAST "${SEISSOL_CONFIG_COUNT} - 1")
 
-# The factored star and what builds on it (a material that varies inside a cell, curved cells, the
-# bases other than the Dubiner one) generate the tables of one configuration (coefficients.h) and
-# assume one in their setup; for now they need a build of exactly one configuration.
+# Whether each configuration factors its star (FACTORED_STAR): auto where the configuration needs it,
+# which a material that varies inside a cell (and so a curved cell) does; SEISSOL_CONFIG_FACTORED_STARS
+# holds TRUE or FALSE per configuration. A solver that does not declare the decomposition keeps its
+# matrices whatever this says (see WavePropagation/Physics/OperatorLayout.h).
+set(SEISSOL_CONFIG_FACTORED_STARS)
+foreach(_name IN LISTS _config_names)
+  if (SEISSOL_FACTORED_STAR STREQUAL "on")
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS TRUE)
+  elseif (SEISSOL_FACTORED_STAR STREQUAL "off")
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS FALSE)
+  elseif (MATERIAL_NODAL OR CURVILINEAR)
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS TRUE)
+  else()
+    list(APPEND SEISSOL_CONFIG_FACTORED_STARS FALSE)
+  endif()
+endforeach()
+
+# A material that varies inside a cell and curved cells assume one configuration in their setup;
+# for now they need a build of exactly one configuration.
 set(_single_configuration_options "")
-foreach(_option FACTORED_STAR MATERIAL_NODAL CURVILINEAR)
+foreach(_option MATERIAL_NODAL CURVILINEAR)
   if (${_option})
     list(APPEND _single_configuration_options "${_option}=ON")
   endif()
 endforeach()
-if (NOT BASIS STREQUAL "dubiner")
-  list(APPEND _single_configuration_options "BASIS=${BASIS}")
-endif()
 if (_single_configuration_options AND SEISSOL_CONFIG_COUNT GREATER 1)
   list(JOIN _single_configuration_options ", " _single_configuration_options)
   message(FATAL_ERROR

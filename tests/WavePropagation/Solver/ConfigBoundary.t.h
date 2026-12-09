@@ -17,6 +17,8 @@
 #include "Core/Common/Real.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
+#include "Core/Numerical/BasisFunction.h"
+#include "Core/Numerical/Quadrature.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
@@ -187,26 +189,64 @@ void checkConversion() {
   buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
 
-  // the face basis is hierarchical: the modes both have are taken over, those only the cell has
-  // are zero
+  // the converted trace is the projection of the one of the neighbor onto the face basis of the
+  // cell, in the sense of L2 (the polynomial of the neighbor itself where its degree is not above
+  // the one of the cell): their difference is orthogonal to every function of the face basis of
+  // the cell. That holds in every basis; in a hierarchical orthogonal one it takes over the modes
+  // both have and leaves the others zero. The integrals over the reference triangle are exact for
+  // the products of the two degrees.
+  constexpr std::size_t Degree = Cfg::ConvergenceOrder - 1;
+  constexpr std::size_t NeighborDegree = NeighborCfg::ConvergenceOrder - 1;
+  static_assert(Modes<Cfg> == (Degree + 1) * (Degree + 2) / 2);
+  static_assert(Modes<NeighborCfg> == (NeighborDegree + 1) * (NeighborDegree + 2) / 2);
+  const std::size_t pointsPerDirection = std::max(Degree, NeighborDegree) + 1;
+  std::vector<std::array<double, 2>> points(pointsPerDirection * pointsPerDirection);
+  std::vector<double> weights(points.size());
+  quadrature::triangleQuadrature(points.data(), weights.data(), pointsPerDirection);
+  std::vector<std::vector<double>> functions(points.size(), std::vector<double>(Modes<Cfg>));
+  std::vector<std::vector<double>> neighborFunctions(points.size(),
+                                                     std::vector<double>(Modes<NeighborCfg>));
+  for (std::size_t point = 0; point < points.size(); ++point) {
+    basis_function::face::evaluatePolynomials(
+        functions[point].data(), points[point][0], points[point][1], Degree);
+    basis_function::face::evaluatePolynomials(
+        neighborFunctions[point].data(), points[point][0], points[point][1], NeighborDegree);
+  }
+
   const auto converted = init::faceTrace<Cfg>::view::create(buffer.data());
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
     for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
       CAPTURE(quantity);
       const auto& coefficients = map[quantity];
-      for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
-        CAPTURE(mode);
+      // the integrals of the difference against the functions of the cell, and of the magnitude of
+      // the polynomial of the neighbor against them, which the difference is measured by
+      std::vector<double> residual(Modes<Cfg>);
+      std::vector<double> magnitude(Modes<Cfg>);
+      for (std::size_t point = 0; point < points.size(); ++point) {
+        double value = 0;
+        for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
+          value +=
+              multisim::multisimWrap<Cfg>(converted, sim, mode, quantity) * functions[point][mode];
+        }
         double expected = 0;
-        if (mode < Modes<NeighborCfg>) {
-          for (std::size_t neighborQuantity = 0; neighborQuantity < coefficients.size();
-               ++neighborQuantity) {
+        for (std::size_t neighborQuantity = 0; neighborQuantity < coefficients.size();
+             ++neighborQuantity) {
+          for (std::size_t mode = 0; mode < Modes<NeighborCfg>; ++mode) {
             expected +=
                 coefficients[neighborQuantity] *
-                multisim::multisimWrap<NeighborCfg>(neighborView, sim, mode, neighborQuantity);
+                multisim::multisimWrap<NeighborCfg>(neighborView, sim, mode, neighborQuantity) *
+                neighborFunctions[point][mode];
           }
         }
-        CHECK(multisim::multisimWrap<Cfg>(converted, sim, mode, quantity) ==
-              doctest::Approx(expected).epsilon(tolerance).scale(1.0));
+        for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
+          residual[mode] += weights[point] * (value - expected) * functions[point][mode];
+          magnitude[mode] += weights[point] * std::abs(expected * functions[point][mode]);
+        }
+      }
+      const double scale = std::max(1e-3, *std::max_element(magnitude.begin(), magnitude.end()));
+      for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
+        CAPTURE(mode);
+        CHECK(residual[mode] == doctest::Approx(0.0).epsilon(tolerance).scale(scale));
       }
     }
   }

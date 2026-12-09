@@ -23,12 +23,6 @@ else()
   set(OVERRIDE_ALIGNMENT_PARAM "")
 endif()
 
-if (FACTORED_STAR)
-  set(FACTORED_STAR_PARAM "--factored_star")
-else()
-  set(FACTORED_STAR_PARAM "")
-endif()
-
 if (MATERIAL_NODAL)
   set(MATERIAL_NODAL_PARAM "--material_nodal")
 else()
@@ -69,9 +63,15 @@ endif()
 # faces is the one of --drQuadRule for all of them
 set(SEISSOL_CONFIGS_JSON "[")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
-  foreach(FIELD TYPES NAMES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+  foreach(FIELD TYPES NAMES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS
+          FACTORED_STARS)
     list(GET SEISSOL_CONFIG_${FIELD} ${IDX} CONFIG_${FIELD})
   endforeach()
+  if (CONFIG_FACTORED_STARS)
+    set(CONFIG_FACTORED_STAR "true")
+  else()
+    set(CONFIG_FACTORED_STAR "false")
+  endif()
   string(SUBSTRING ${CONFIG_PRECISIONS} 0 1 CONFIG_PRECISION_PREFIX)
   if (IDX GREATER 0)
     string(APPEND SEISSOL_CONFIGS_JSON ",")
@@ -81,7 +81,8 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "\"equations\": \"${CONFIG_MATERIALS}\", "
     "\"solver\": \"${CONFIG_SOLVERS}\", \"numMechanisms\": ${CONFIG_MECHANISMS}, "
     "\"order\": ${CONFIG_ORDERS}, \"precision\": \"${CONFIG_PRECISION_PREFIX}\", "
-    "\"multipleSimulations\": ${CONFIG_SIMULATIONS}}")
+    "\"multipleSimulations\": ${CONFIG_SIMULATIONS}, "
+    "\"factored_star\": ${CONFIG_FACTORED_STAR}}")
 endforeach()
 string(APPEND SEISSOL_CONFIGS_JSON "\n]\n")
 # written only when its content changes: the code generation depends on it, and a rerun of CMake
@@ -122,7 +123,6 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--multipleSimulations" ${NUMBER_OF_FUSED_SIMULATIONS}
      "--PlasticityMethod" ${PLASTICITY_METHOD}
      "--material_points" ${MATERIAL_POINTS}
-     ${FACTORED_STAR_PARAM}
      ${MATERIAL_NODAL_PARAM}
      ${CURVILINEAR_PARAM}
      ${MATERIAL_NARROW_DERIVATIVES_PARAM}

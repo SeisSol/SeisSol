@@ -506,7 +506,7 @@ def main():
         # Equation-specific kernels
         materialSampleCount = 1
         operatorPointCount = 1
-        if cmdLineArgs.material_nodal:
+        if args.material_nodal:
             materialSampleCount = kernels.material.pointCount(
                 cmdLineArgs.matricesDir, adg, materialPoints
             )

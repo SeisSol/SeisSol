@@ -69,7 +69,16 @@ set(ORDER_OPTIONS 2 3 4 5 6 7 8)
 set_property(CACHE ORDER PROPERTY STRINGS ${ORDER_OPTIONS})
 
 set(NUMBER_OF_MECHANISMS 0 CACHE STRING "Number of mechanisms")
-option(FACTORED_STAR "Store the material coefficients and the Jacobian rows of a cell instead of its assembled star matrices (for now only for a build of one configuration, see cmake/configs.cmake)" OFF)
+set(FACTORED_STAR "auto" CACHE STRING "How a cell stores its operator: as the coefficients of its material together with the rows of its Jacobian (factored), or as its assembled star matrices. auto factors exactly the configurations that need it (a material that varies inside a cell, curved cells) and assembles the others, which are faster that way; on factors every configuration whose solver declares the decomposition; off none. Chosen per configuration, as the solver is (see cmake/configs.cmake)")
+set(FACTORED_STAR_OPTIONS auto on off)
+set_property(CACHE FACTORED_STAR PROPERTY STRINGS ${FACTORED_STAR_OPTIONS})
+# (ON and OFF as well, which this option took when it was one for the whole build)
+string(TOLOWER "${FACTORED_STAR}" SEISSOL_FACTORED_STAR)
+if (SEISSOL_FACTORED_STAR MATCHES "^(true|yes|y|1)$")
+  set(SEISSOL_FACTORED_STAR "on")
+elseif (SEISSOL_FACTORED_STAR MATCHES "^(false|no|n|0)$")
+  set(SEISSOL_FACTORED_STAR "off")
+endif()
 option(CURVILINEAR "Let a cell be curved: carry the rows of its inverse Jacobian at the points the operator is formed at, and the rotation and scale of a face at the points its flux is integrated at, instead of one of each per cell and per face. Needs MATERIAL_NODAL=ON with MATERIAL_OPERATOR=assembled and a medium whose flux decomposes into scalars per point and that has no source term, and runs on the CPU. Which cells are curved, the mesh decides; a curved cell is weight-adjusted with its Jacobian determinant" OFF)
 option(MATERIAL_NODAL "Let the material vary inside a cell: sample it at MATERIAL_POINTS and form the operator there, instead of one operator per cell. A face carries its flux operator the same way, at the points of the symmetric rule its flux is integrated with, where that operator is a handful of scalars of the face, which is where the medium is isotropic and one medium per cell; elsewhere the flux keeps the one operator per side built from the material of the two cells" OFF)
 
@@ -251,10 +260,11 @@ check_parameter("BASIS" "${BASIS}" "${BASIS_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
 check_parameter("MATERIAL_POINTS" "${MATERIAL_POINTS}" "${MATERIAL_POINTS_OPTIONS}")
 check_parameter("MATERIAL_OPERATOR" "${MATERIAL_OPERATOR}" "${MATERIAL_OPERATOR_OPTIONS}")
-if (MATERIAL_NODAL AND NOT FACTORED_STAR)
+check_parameter("FACTORED_STAR" "${SEISSOL_FACTORED_STAR}" "${FACTORED_STAR_OPTIONS}")
+if (MATERIAL_NODAL AND SEISSOL_FACTORED_STAR STREQUAL "off")
   message(FATAL_ERROR
-    "MATERIAL_NODAL=ON needs FACTORED_STAR=ON: what varies inside a cell are the "
-    "coefficients of its operator, which only a factored build carries.")
+    "MATERIAL_NODAL=ON needs the factored star (FACTORED_STAR=auto or on): what varies inside a "
+    "cell are the coefficients of its operator, which only a factored configuration carries.")
 endif()
 if (CURVILINEAR AND NOT MATERIAL_NODAL)
   message(FATAL_ERROR
@@ -485,14 +495,16 @@ if (WITH_GPU)
             "CURVILINEAR=ON is not available on a GPU: a curved face carries its rotation "
             "per node, and no device kernel has been generated or checked for that yet.")
     endif()
-    if (FACTORED_STAR AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
+    if (SEISSOL_FACTORED_STAR STREQUAL "on" AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
         # the kernels and the host have to agree, so this has to happen before
-        # the code generator and the configuration header read it
+        # the code generator and the configuration header read it; with auto, only a
+        # configuration whose material varies inside a cell factors its star, which needs
+        # tensorforge anyway (see above)
         message(STATUS
-            "FACTORED_STAR is switched off for DEVICE_CODEGEN=${DEVICE_CODEGEN}: a factored "
-            "build assembles the star matrices in its kernels as a product looped over the "
-            "material coefficients, which only tensorforge generates on a GPU.")
-        set(FACTORED_STAR OFF)
+            "FACTORED_STAR=on is taken as auto for DEVICE_CODEGEN=${DEVICE_CODEGEN}: a factored "
+            "configuration assembles the star matrices in its kernels as a product looped over "
+            "the material coefficients, which only tensorforge generates on a GPU.")
+        set(SEISSOL_FACTORED_STAR "auto")
     endif()
 endif()
 

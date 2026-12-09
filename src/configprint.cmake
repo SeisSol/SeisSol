@@ -53,11 +53,16 @@ set(SEISSOL_CONFIGS_PER_MATERIAL "")
 set(SEISSOL_CONFIGS_WITH_SOLVERS "")
 set(_seen_materials "")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
-  foreach(FIELD TYPES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+  foreach(FIELD TYPES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS FACTORED_STARS)
     list(GET SEISSOL_CONFIG_${FIELD} ${IDX} CONFIG_${FIELD})
   endforeach()
 
   capitalize(${CONFIG_MATERIALS} PARAMETER_MATERIAL)
+  # what a configuration decides for itself (cmake/configs.cmake), where it differs from ConfigOf
+  set(CONFIG_OWN "")
+  if (CONFIG_FACTORED_STARS)
+    string(APPEND CONFIG_OWN "  static constexpr bool FactoredStar = true;\n")
+  endif()
   if (NOT CONFIG_SOLVERS IN_LIST SEISSOL_SOLVERS)
     message(FATAL_ERROR "Invalid solver: ${CONFIG_SOLVERS}")
   endif()
@@ -75,7 +80,9 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "               model::MaterialType::${PARAMETER_MATERIAL},\n"
     "               RealType::${PARAMETER_REALTYPE},\n"
     "               ${CONFIG_SIMULATIONS},\n"
-    "               SolverType::${PARAMETER_SOLVER}> {};\n")
+    "               SolverType::${PARAMETER_SOLVER}> {\n"
+    "${CONFIG_OWN}"
+    "};\n")
   string(APPEND SEISSOL_CONFIG_LIST " X(::seissol::${CONFIG_TYPES})")
   list(APPEND SEISSOL_CONFIG_TYPE_NAMES "::seissol::${CONFIG_TYPES}")
   string(TOUPPER ${CONFIG_SOLVERS} PARAMETER_SOLVER_UPPER)
@@ -100,7 +107,8 @@ else()
   message(FATAL_ERROR "Invalid BASIS: ${BASIS}")
 endif()
 
-if (FACTORED_STAR)
+# whether some configuration factors its star
+if (TRUE IN_LIST SEISSOL_CONFIG_FACTORED_STARS)
   set(PARAMETER_FACTORED_STAR "true")
 else()
   set(PARAMETER_FACTORED_STAR "false")

@@ -983,9 +983,18 @@ Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
         projectedRT[d] += weights(jBndGP) * ruptureTime(jBndGP) * phiAtPoint[d];
       }
     }
+    // the integrals against the face basis, times the inverse of its mass matrix, which is not
+    // diagonal in every basis
     const auto m2inv = seissol::init::M2inv<Cfg>::view::create(seissol::init::M2inv<Cfg>::Values);
+    const auto integrals = projectedRT;
     for (size_t d = 0; std::cmp_less(d, NumDegFr2d); ++d) {
-      projectedRT[d] *= m2inv(d, d);
+      double projected = 0.0;
+      for (size_t e = 0; std::cmp_less(e, NumDegFr2d); ++e) {
+        if (m2inv.isInRange(d, e)) {
+          projected += m2inv(d, e) * integrals[e];
+        }
+      }
+      projectedRT[d] = projected;
     }
 
     const real chi =
