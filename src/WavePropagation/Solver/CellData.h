@@ -76,6 +76,21 @@ struct alignas(Alignment) LocalIntegrationData {
                                                             : seissol::tensor::T<Cfg>::size())
                                              : 0)]{};
 
+  // 1 / J at the points the operator is formed at, which the inverse weight of a weight-adjusted
+  // cell carries on top of the one of its medium where a cell may be curved (see
+  // initializer::CurvedCell)
+  Real<Cfg> weightScale[zeroGuard(Curvilinear ? OperatorPointCount : 0)]{};
+
+  // What the corrector of a curved cell reads (see kernels::CurvedSplit): J times the coefficients
+  // of the operator without material at the points the operator is formed at, which its volume
+  // term reads; and at every point of every face the scale of the face there times the
+  // coefficients of the operator without material the normal flux of the cell's own trace reads in
+  // the momentum rows.
+  Real<Cfg> splitCoefficients[zeroGuard(Curvilinear ? StarCoefficientCount : 0)]
+                             [zeroGuard(Curvilinear ? OperatorPointCount : 0)]{};
+  Real<Cfg> ownTractionCoefficients[zeroGuard(Curvilinear ? Cell::NumFaces : 0)][zeroGuard(
+      Curvilinear ? OwnTractionCoefficientCount : 0)][zeroGuard(Curvilinear ? FluxFaceNodes : 0)]{};
+
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;
 };

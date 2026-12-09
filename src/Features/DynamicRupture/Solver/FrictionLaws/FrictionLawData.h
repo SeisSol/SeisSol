@@ -49,6 +49,8 @@ struct FrictionLawData {
   real (*__restrict imposedStateMinus)[tensor::QInterpolated<Cfg>::size()]{};
   DREnergyOutput<Cfg>* __restrict energyData{};
   const DRGodunovData<Cfg>* __restrict godunovData{};
+  // which sides of a face are curved (see FaultSubtractsOwnTrace), on the host
+  const DRFaceInformation* __restrict faceInformation{};
   const real (*__restrict stressSourcePressure)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict stressSourceOnset)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict stressSourceRiseTime)[misc::NumPaddedPoints<Cfg>]{};
@@ -128,6 +130,7 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
   data->imposedStateMinus = layerData.var<DynamicRupture::ImposedStateMinus>(Cfg(), place);
   data->energyData = layerData.var<DynamicRupture::DREnergyOutputVar>(Cfg(), place);
   data->godunovData = layerData.var<DynamicRupture::GodunovData>(Cfg(), place);
+  data->faceInformation = layerData.var<DynamicRupture::FaceInformation>();
   data->dynStressTime = layerData.var<DynamicRupture::DynStressTime>(Cfg(), place);
   data->dynStressTimePending = layerData.var<DynamicRupture::DynStressTimePending>(Cfg(), place);
   data->qInterpolatedPlus = layerData.var<DynamicRupture::QInterpolatedPlus>(Cfg(), place);

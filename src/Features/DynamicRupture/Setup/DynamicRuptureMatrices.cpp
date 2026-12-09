@@ -15,6 +15,8 @@
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellGeometry.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -23,6 +25,7 @@
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "Features/DynamicRupture/FaultGeometry.h"
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "Features/DynamicRupture/Setup/FaultFlux.h"
@@ -44,8 +47,10 @@
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -57,6 +62,104 @@
 namespace seissol::initializer {
 
 namespace {
+
+/**
+ * What a fault face of the configuration `Cfg` carries at each of its points where it may be
+ * curved: the rotation into the coordinates of the fault (transposed, as DRGodunovData::dataTinvT),
+ * the one back out of them (as kernels::FaultFluxLayout), the scale each side lifts with -- the
+ * surface Jacobian, over the Jacobian determinant of the cell of that side at the point unless that
+ * cell is weight-adjusted (its weight carries it, see CurvedCell::setWeightScale), with the sign of
+ * the side -- and the doubled area of the face.
+ */
+template <typename Cfg>
+struct FaultFaceAtPoints {
+  std::vector<Real<Cfg>> rotationIntoFault;
+  std::vector<Real<Cfg>> rotationOutOfFault;
+  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalePlus{};
+  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scaleMinus{};
+  std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> surfaceJacobians{};
+  double doubledSurfaceArea{};
+};
+
+template <typename Cfg>
+FaultFaceAtPoints<Cfg> faultFaceAtPoints(const seissol::geometry::MeshReader& meshReader,
+                                         std::size_t meshFace,
+                                         bool plusWeightAdjusted,
+                                         bool minusWeightAdjusted) {
+  using real = Real<Cfg>;
+  constexpr auto NumBoundaryGaussPoints = seissol::dr::misc::NumBoundaryGaussPoints<Cfg>;
+  const auto& fault = meshReader.getFault()[meshFace];
+  const auto frames = seissol::dr::faultFramesAtPoints<Cfg>(meshFace, meshReader);
+
+  FaultFaceAtPoints<Cfg> face;
+  std::vector<std::array<real, tensor::T<Cfg>::size()>> rotations(frames.size());
+  std::vector<std::array<real, tensor::Tinv<Cfg>::size()>> inverses(frames.size());
+  for (std::size_t point = 0; point < frames.size(); ++point) {
+    auto matT = init::T<Cfg>::view::create(rotations[point].data());
+    auto matTinv = init::Tinv<Cfg>::view::create(inverses[point].data());
+    seissol::model::getFaceRotationMatrix<Cfg>(
+        frames[point].normal, frames[point].tangent1, frames[point].tangent2, matT, matTinv);
+  }
+  face.rotationIntoFault.resize(tensor::TinvTPoints<Cfg>::size());
+  init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
+      .forall([&](const auto* entry, auto& value) {
+        value = init::Tinv<Cfg>::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
+      });
+  face.rotationOutOfFault.resize(tensor::TPoints<Cfg>::size());
+  init::TPoints<Cfg>::view::create(face.rotationOutOfFault.data())
+      .forall([&](const auto* entry, auto& value) {
+        value = init::T<Cfg>::view::create(rotations[entry[0]].data())(entry[1], entry[2]);
+      });
+
+  // the view only reads, but takes its data mutable
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  const auto weights =
+      init::quadweights<Cfg>::view::create(const_cast<real*>(init::quadweights<Cfg>::Values));
+  for (std::size_t point = 0; point < NumBoundaryGaussPoints; ++point) {
+    face.surfaceJacobians[point] = frames[point].surfaceJacobian;
+    face.doubledSurfaceArea += 2.0 * weights(point) * frames[point].surfaceJacobian;
+  }
+
+  // a side that is not on this rank blows up the solution if its scale is used by mistake
+  const auto scales = [&](const auto& element,
+                          std::int8_t side,
+                          seissol::geometry::FaceOrientation orientation,
+                          double sign,
+                          bool weightAdjusted,
+                          std::array<double, NumBoundaryGaussPoints>& target) {
+    if (!element.hasValue()) {
+      target.fill(sign * 1.e99);
+      return;
+    }
+    const auto cell = seissol::geometry::cellTransformOf(element.value(), meshReader);
+    const auto ofSide =
+        seissol::geometry::faceTransformOf(element.value(), side, meshReader, orientation);
+    for (std::size_t point = 0; point < NumBoundaryGaussPoints; ++point) {
+      const auto chiTau = seissol::dr::quadraturePoint<Cfg>(point);
+      const auto jacobian = cell->refToSpaceJacobian(ofSide->refToCell(chiTau));
+      target[point] = sign * ofSide->surfaceJacobian(chiTau) /
+                      (weightAdjusted ? 1.0 : std::abs(jacobian.determinant()));
+    }
+  };
+  scales(fault.element,
+         fault.side,
+         seissol::geometry::FaceOrientation::Local,
+         -1.0,
+         plusWeightAdjusted,
+         face.scalePlus);
+  const auto minusOrientation = fault.neighborElement.hasValue()
+                                    ? static_cast<seissol::geometry::FaceOrientation>(
+                                          meshReader.getElements()[fault.neighborElement.value()]
+                                              .sideOrientations[fault.neighborSide])
+                                    : seissol::geometry::FaceOrientation::Rotate0;
+  scales(fault.neighborElement,
+         fault.neighborSide,
+         minusOrientation,
+         1.0,
+         minusWeightAdjusted,
+         face.scaleMinus);
+  return face;
+}
 
 void surfaceAreaAndVolume(const seissol::geometry::MeshReader& meshReader,
                           std::size_t meshId,
@@ -530,12 +633,16 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
 
     // The cell of a side, where it is on this rank; a side on another rank is set up there. A side
-    // whose cell is weight-adjusted lifts without material, as its other faces do.
-    const bool plusWeightAdjusted =
-        plusLtsId.has_value() && ltsStorage.lookup<LTS::CellInformation>(*plusLtsId).weightAdjusted;
-    const bool minusWeightAdjusted =
-        minusLtsId.has_value() &&
-        ltsStorage.lookup<LTS::CellInformation>(*minusLtsId).weightAdjusted;
+    // whose cell is weight-adjusted lifts without material, as its other faces do, and one whose
+    // cell is curved takes the momentum rows in the weak form (see FaultSubtractsOwnTrace).
+    const auto* plusCell =
+        plusLtsId.has_value() ? &ltsStorage.lookup<LTS::CellInformation>(*plusLtsId) : nullptr;
+    const auto* minusCell =
+        minusLtsId.has_value() ? &ltsStorage.lookup<LTS::CellInformation>(*minusLtsId) : nullptr;
+    const bool plusWeightAdjusted = plusCell != nullptr && plusCell->weightAdjusted;
+    const bool minusWeightAdjusted = minusCell != nullptr && minusCell->weightAdjusted;
+    faceInformation[ltsFace].plusSideCurved = plusCell != nullptr && plusCell->curved;
+    faceInformation[ltsFace].minusSideCurved = minusCell != nullptr && minusCell->curved;
 
     // The material at the points of the fault. Where it does not vary inside a cell every point
     // sees the cell's own material, so the two arrays hold one entry and the loops below collapse.
@@ -608,8 +715,19 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
     }
 
-    /// Transpose matTinv.
-    transposeInverseRotation<Cfg>(matTinv, godunovData[ltsFace].dataTinvT);
+    // a face that may be curved has its rotation, and with it its scales, at each of its points
+    [[maybe_unused]] const auto atPoints =
+        Curvilinear
+            ? faultFaceAtPoints<Cfg>(meshReader, meshFace, plusWeightAdjusted, minusWeightAdjusted)
+            : FaultFaceAtPoints<Cfg>{};
+    if constexpr (Curvilinear) {
+      std::copy(atPoints.rotationIntoFault.begin(),
+                atPoints.rotationIntoFault.end(),
+                godunovData[ltsFace].dataTinvT);
+    } else {
+      /// Transpose matTinv.
+      transposeInverseRotation<Cfg>(matTinv, godunovData[ltsFace].dataTinvT);
+    }
 
     double plusSurfaceArea = 0;
     double plusVolume = 0;
@@ -640,7 +758,14 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       minusSurfaceArea = 1.e99;
       minusVolume = 1.0;
     }
-    godunovData[ltsFace].doubledSurfaceArea = 2.0 * surfaceArea;
+    // a face that may be curved has the mean of its surface Jacobian, and the one of every point
+    godunovData[ltsFace].doubledSurfaceArea =
+        Curvilinear ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
+    if constexpr (Curvilinear) {
+      std::copy(atPoints.surfaceJacobians.begin(),
+                atPoints.surfaceJacobians.end(),
+                godunovData[ltsFace].surfaceJacobians);
+    }
 
     const double fluxScalePlus = -2.0 * plusSurfaceArea / (6.0 * plusVolume);
     const double fluxScaleMinus = 2.0 * minusSurfaceArea / (6.0 * minusVolume);
@@ -654,20 +779,29 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     seissol::model::getBondMatrix(
         fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, bond);
     if constexpr (NodalFaultFlux) {
-      // the lift of every point from the material there, as the impedances are
+      // the lift of every point from the material there, as the impedances are, with the rotation
+      // and the scale of the point where the face may be curved; a curved face takes only media
+      // that a rotation leaves as they are (see CURVILINEAR), so the frame of the face does for the
+      // material at all of its points
       std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalesPlus{};
       std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalesMinus{};
       scalesPlus.fill(fluxScalePlus);
       scalesMinus.fill(fluxScaleMinus);
+      const Real<Cfg>* rotation = matTData;
+      if constexpr (Curvilinear) {
+        scalesPlus = atPoints.scalePlus;
+        scalesMinus = atPoints.scaleMinus;
+        rotation = atPoints.rotationOutOfFault.data();
+      }
       setPointwiseFaultFlux<Cfg>(fluxSolverPlus[ltsFace],
-                                 matTData,
+                                 rotation,
                                  scalesPlus,
                                  plusAtPoints,
                                  *plusMaterial,
                                  bond,
                                  plusWeightAdjusted);
       setPointwiseFaultFlux<Cfg>(fluxSolverMinus[ltsFace],
-                                 matTData,
+                                 rotation,
                                  scalesMinus,
                                  minusAtPoints,
                                  *minusMaterial,

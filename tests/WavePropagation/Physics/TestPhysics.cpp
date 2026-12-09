@@ -23,8 +23,10 @@
 #include "MaterialSampling.t.h"
 #include "NodalCorrector.t.h"
 #include "NodalEnergy.t.h"
-// the volume term and the time derivatives of the solvers whose volume kernel forms the field
+// the volume term, the time derivatives and the curved cells of the solvers whose volume kernel
+// forms the field
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+#include "CurvedCell.t.h"
 #include "NodalDerivatives.t.h"
 #include "NodalVolume.t.h"
 #endif

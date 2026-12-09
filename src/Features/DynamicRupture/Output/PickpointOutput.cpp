@@ -163,7 +163,9 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
   const auto& receiverOffset = outputData.topology.receiverOffset;
   const auto point = static_cast<std::size_t>(std::ranges::upper_bound(receiverOffset, index) -
                                               receiverOffset.begin() - 1);
-  const auto& face = outputData.topology.faces[outputData.topology.points[point].faceId];
+  // the frame of the point, which is the one of its face unless the face may be curved
+  const auto& frame = outputData.topology.frameOf(point);
+  const auto& quadraturePointFrame = outputData.topology.points[point].quadraturePointFrame;
   const auto position = faceToLtsMap_->get(receiver.faultFaceIndex.value(), receiver.copy);
   const auto sourceCount = dr::stressSourceCount(drParameters_);
   auto& drLayer = drStorage_->layer(position.color);
@@ -182,9 +184,13 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
                               sourceCount,
                               static_cast<std::uint32_t>(receiver.gpIndex),
                               static_cast<real>(0.0));
+    // read off the quadrature point, in the frame there
+    if (quadraturePointFrame.has_value()) {
+      unrotatedInitialStress = quadraturePointFrame->turn(unrotatedInitialStress);
+    }
 
     constexpr auto Variant = configIdOf<Cfg>();
-    const auto& transform = std::get<FaceTransform<Cfg>>(face.transform);
+    const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
     runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
     alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
         Variant, transform.stressGlbToDipStrikeAligned.data());

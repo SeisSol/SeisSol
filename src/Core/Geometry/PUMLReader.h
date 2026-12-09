@@ -9,6 +9,7 @@
 #ifndef SEISSOL_SRC_CORE_GEOMETRY_PUMLREADER_H_
 #define SEISSOL_SRC_CORE_GEOMETRY_PUMLREADER_H_
 
+#include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Parallel/MPI.h"
@@ -21,7 +22,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <hdf5.h>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +41,7 @@ constexpr const char* CellIdsAsInFile = "cellIdsAsInFile";
 constexpr const char* ClusterIds = "clusterIds";
 constexpr const char* Timesteps = "timesteps";
 constexpr const char* WeightAdjusted = "weightAdjusted";
+constexpr const char* Curved = "curved";
 constexpr const char* VertexOrders = "vertexOrders";
 /// the cells by the vertices of the topology, where the file gives a topology of its own
 constexpr const char* Topology = "topology";
@@ -50,6 +54,13 @@ constexpr const char* HighOrderNodes = "highOrderNodes";
  * The arrays PUMLReader reads with the cells of a mesh, by the handles PUML hands out for them: a
  * handle knows the type of the values it names, and it reads the mesh it is of only.
  */
+/// The order of every cell and its nodes but the vertices, where the file gives them; neither
+/// handle is valid where it gives none.
+struct HighOrderArrays {
+  PUML::DataHandle<std::uint8_t> order;
+  PUML::RaggedHandle<double> nodes;
+};
+
 struct PumlCellArrays {
   PUML::DataHandle<int> group;
   /// the boundary condition tags of the faces, in `boundaryFormat` (see BoundaryTagsView)
@@ -57,8 +68,12 @@ struct PumlCellArrays {
   seissol::initializer::parameters::BoundaryFormat boundaryFormat{
       seissol::initializer::parameters::BoundaryFormat::I32};
   PUML::DataHandle<std::size_t> cellIdsAsInFile;
+  /// the nodes of the cells of a higher order, which travel with them where the build has curved
+  /// cells (see PUMLReader::acceptHighOrderGeometry); of the mesh of the geometry only
+  HighOrderArrays highOrder;
 
-  /// The handles of the same arrays in `clone`, a clone of the mesh these are of.
+  /// The handles of the same arrays in `clone`, a clone of the mesh these are of; without the nodes
+  /// of a higher order, which the clone, a topology, does not need.
   [[nodiscard]] auto rebasedTo(const PumlMesh& clone) const -> PumlCellArrays;
 };
 
@@ -106,13 +121,6 @@ struct BoundaryTagsView {
 inline auto boundaryTagsOf(const PumlMesh& mesh, const PumlCellArrays& arrays) -> BoundaryTagsView {
   return BoundaryTagsView{.values = mesh.data(arrays.boundary), .format = arrays.boundaryFormat};
 }
-
-/// The order of every cell and its nodes but the vertices, where the file gives them; neither
-/// handle is valid where it gives none.
-struct HighOrderArrays {
-  PUML::DataHandle<std::uint8_t> order;
-  PUML::RaggedHandle<double> nodes;
-};
 
 /// The local vertex order of a cell: entry k is the slot, in the vertex list of the cell as the
 /// mesh file gives it, of the vertex that SeisSol uses as local vertex k.
@@ -179,6 +187,24 @@ struct HighOrderGeometrySummary {
 auto summarizeHighOrderGeometry(const PumlMesh& meshGeometry, const HighOrderArrays& arrays)
     -> HighOrderGeometrySummary;
 
+/**
+ * The order of the geometry of the cells of `meshGeometry` over all ranks, collectively: the
+ * highest order of a cell where the build has curved cells (BuildCurvilinear) and the file gives
+ * nodes of a higher order (`arrays`), and one otherwise.
+ */
+auto geometryOrderOf(const PumlMesh& meshGeometry, const HighOrderArrays& arrays) -> std::size_t;
+
+/**
+ * The maps of the cells of `meshGeometry`, with their vertices in the orders `vertexOrders` (see
+ * initializer::CellToVertexArray::fromPUML): through their nodes where the build has curved cells
+ * and the file gives a cell nodes of a higher order (`arrays`), straight-sided otherwise. The
+ * function refers to the mesh and to `vertexOrders`, which therefore have to outlive it.
+ */
+auto cellTransformsOf(const PumlMesh& meshGeometry,
+                      const HighOrderArrays& arrays,
+                      const std::vector<VertexOrder>& vertexOrders)
+    -> std::function<std::unique_ptr<CellTransform>(std::size_t)>;
+
 class PUMLReader : public seissol::geometry::MeshReader {
   public:
   /// a cell whose nodes are this close to the straight-sided one, relative to its longest edge, is
@@ -198,6 +224,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
     const std::size_t* clusterIds{nullptr};
     const double* timesteps{nullptr};
     const std::uint8_t* weightAdjusted{nullptr};
+    const std::uint8_t* curved{nullptr};
   };
 
   /**
@@ -269,10 +296,11 @@ class PUMLReader : public seissol::geometry::MeshReader {
       -> HighOrderArrays;
 
   /**
-   * Takes a mesh whose file gives nodes of a higher order only where its cells are straight-sided,
-   * and then forgets the nodes, so that they do not travel with their cells through the
-   * partitioning; a mesh with a curved cell it refuses, since SeisSol cannot compute on curved
-   * cells yet. Collective, and the mesh has to be generated.
+   * Takes the nodes of a higher order a mesh file gives its cells. A build with curved cells
+   * (CURVILINEAR) keeps them, and they travel with their cells through the partitioning (see
+   * getMesh). Another build takes a mesh whose cells with such nodes are all straight-sided, and
+   * then forgets the nodes, so that they do not travel; a mesh with a curved cell it refuses.
+   * Collective, and the mesh has to be generated.
    */
   static void acceptHighOrderGeometry(PumlMesh& meshGeometry, const HighOrderArrays& arrays);
 
@@ -282,6 +310,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
     PUML::DataHandle<std::size_t> clusterIds;
     PUML::DataHandle<double> timesteps;
     PUML::DataHandle<std::uint8_t> weightAdjusted;
+    PUML::DataHandle<std::uint8_t> curved;
     PUML::DataHandle<std::uint8_t> vertexOrders;
   };
 

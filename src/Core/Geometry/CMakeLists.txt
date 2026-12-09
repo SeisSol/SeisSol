@@ -7,11 +7,13 @@
 
 add_library(seissol-geometry OBJECT
     BoxMesh.cpp
+    CellGeometry.cpp
     CellToVertexArray.cpp
     CellTransform.cpp
     FaceMap.cpp
     FaceTransform.cpp
     GmshNodes.cpp
+    IsoparametricTransform.cpp
     MeshReader.cpp
     MeshTools.cpp
     PUMLReader.cpp

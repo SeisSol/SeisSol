@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_PICKPOINTBUILDER_H_
 
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
@@ -111,6 +112,7 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
           const auto faceTransform = seissol::geometry::AffineFaceTransform::fromMeshCell(
               faultItem.element.value(), faultItem.side, *meshReader_);
+          const Eigen::Vector3d given(receiver.global.data());
           receiver.globalTriangle = toExtTriangle(faceTransform);
           projectPointToFace(receiver.global, receiver.globalTriangle, faultItem.normal);
 
@@ -128,6 +130,20 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
                                  faultItem.element.value(), *meshReader_)
                                  .spaceToRef(Eigen::Vector3d(receiver.global.data()));
           std::ranges::copy(point, receiver.reference.begin());
+
+          if (curvedFaces()) {
+            // the point of the curved face nearest to the one given, found from the one of the
+            // plane face through its vertices
+            const auto curved = seissol::geometry::faceTransformOf(
+                faultItem.element.value(), faultItem.side, *meshReader_);
+            const auto start =
+                seissol::geometry::ReferenceFaceMap(faultItem.side).cellToFace(point);
+            const auto chi = closestPointOnFace(*curved, given, start);
+            const auto onFace = curved->refToSpace(chi);
+            const auto reference = curved->refToCell(chi);
+            std::copy_n(onFace.data(), Cell::Dim, receiver.global.begin());
+            std::copy_n(reference.data(), Cell::Dim, receiver.reference.begin());
+          }
         }
       } catch (const std::exception& error) {
         logError() << "An error occurred while trying to find an on-fault receiver point:"

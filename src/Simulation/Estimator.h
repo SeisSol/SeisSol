@@ -35,6 +35,10 @@ auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference,
 /// no cell and for the ones built that are not in `configs`.
 auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double>;
 
+/// The same for what a curved cell adds besides (see Curvilinear): its volume term in the split
+/// form; a curved cell is weight-adjusted as well.
+auto curvedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double>;
+
 auto hostDeviceSwitch() -> int;
 
 } // namespace seissol::solver

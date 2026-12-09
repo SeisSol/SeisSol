@@ -301,11 +301,18 @@ struct DRFaceInformation {
   std::uint8_t minusSide{};
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
+  // whether the cell of a side is curved, whose momentum rows the fault takes in the weak form (see
+  // FaultSubtractsOwnTrace)
+  bool plusSideCurved{};
+  bool minusSideCurved{};
 };
 
 template <typename Cfg>
 struct DRGodunovData {
-  Real<Cfg> dataTinvT[seissol::tensor::TinvT<Cfg>::size()]{};
+  // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
+  // where the face may be curved
+  Real<Cfg> dataTinvT[Curvilinear ? seissol::tensor::TinvTPoints<Cfg>::size()
+                                  : seissol::tensor::TinvT<Cfg>::size()]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
   // The integration is effectively done in the reference element, and the scaling factor of
@@ -316,6 +323,12 @@ struct DRGodunovData {
   // sequences of earthquakes and aseismic slip on multiple faults using unstructured curvilinear
   // grids. Geophysical Journal International, 233(1), 586-626.
   double doubledSurfaceArea{};
+  // A face that may be curved has a surface Jacobian of its own at each of its points, which an
+  // integral over the face weighs the point with; a plane face has doubledSurfaceArea at every
+  // point. Zero at the points the padding adds.
+  Real<Cfg> surfaceJacobians[Curvilinear
+                                 ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
+                                 : 1]{};
 };
 
 template <typename Cfg>

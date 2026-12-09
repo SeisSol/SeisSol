@@ -11,6 +11,7 @@
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/PointGenerators.h"
 #include "Core/Geometry/QueryGenerator.h"
@@ -46,6 +47,8 @@ struct TimestepReport {
   // weight-adjusted, and the ones that spread smoothly
   std::size_t weightAdjusted{0};
   std::size_t smooth{0};
+  // the curved cells (see initializer::CurvedCell)
+  std::size_t curved{0};
   double minWeightAdjustedFactor{1.0};
   // the most points per cell the material was asked at, the largest ratio between the maximum and
   // the mean wave speed of a cell, and the smallest time step bounded by the mean wave speeds
@@ -179,9 +182,32 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
 
       const std::array<Eigen::Vector3d, 4> vertices = cellsOfConfig.elementCoordinates(i);
       const auto cellMaxTimestep = std::min(materialMaxTimestep, timeStepping.maxTimestepWidth);
+      // a curved cell is as narrow as it is where it is thinnest, which its vertices do not say;
+      // that scales what the wave speed permits, not the bounds from above. Only a mesh with curved
+      // cells has a map of its own per cell; a straight-sided one keeps its time steps to the bit.
+      double thickness = 1.0;
+      if (cellsOfConfig.elementTransform) {
+        const auto transform = cellsOfConfig.elementTransform(i);
+        // a curved cell is weight-adjusted with the weight J W whatever its material does (see
+        // initializer::CurvedCell); its time step is shortened for its material alone, as above
+        if constexpr (Curvilinear) {
+          if (seissol::geometry::isCurved(*transform, vertices)) {
+            if (timestep.curved[cells[i]] == 0) {
+              ++report.curved;
+            }
+            timestep.curved[cells[i]] = 1;
+            timestep.weightAdjusted[cells[i]] = 1;
+          }
+        }
+        thickness = std::min(1.0, seissol::geometry::relativeThickness(*transform, vertices));
+      }
       const auto cellTimestep = [&](double waveSpeed) {
-        return computeCellTimestep(
-            vertices, waveSpeed, timeStepping.cfl, cellMaxTimestep, Cfg::ConvergenceOrder);
+        return std::min(thickness * computeCellTimestep(vertices,
+                                                        waveSpeed,
+                                                        timeStepping.cfl,
+                                                        std::numeric_limits<double>::max(),
+                                                        Cfg::ConvergenceOrder),
+                        cellMaxTimestep);
       };
       timestep.cellTimeStepWidths[cells[i]] =
           std::min(timestep.cellTimeStepWidths[cells[i]], cellTimestep(pWaveVel * waveSpeedFactor));
@@ -204,6 +230,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   GlobalTimestep timestep;
   timestep.cellTimeStepWidths.resize(cellToVertex.size);
   timestep.weightAdjusted.assign(cellToVertex.size, 0);
+  timestep.curved.assign(cellToVertex.size, 0);
   TimestepReport report;
 
   // every cell with the material and the order of the configuration of its mesh group; the
@@ -249,6 +276,13 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
 
   timestep.globalMinTimeStep = seissol::Mpi::mpi.allreduce(localMinTimestep, MPI_MIN);
   timestep.globalMaxTimeStep = seissol::Mpi::mpi.allreduce(localMaxTimestep, MPI_MAX);
+
+  if constexpr (Curvilinear) {
+    const auto globalCurved = seissol::Mpi::mpi.allreduce(report.curved, MPI_SUM);
+    logInfo() << globalCurved
+              << "cells are curved: they are weight-adjusted with their Jacobian determinant and "
+                 "take the momentum in the weak form.";
+  }
 
   if (wavePropagation.weightAdjustedRatio > 0.0) {
     const auto globalWeightAdjusted = seissol::Mpi::mpi.allreduce(report.weightAdjusted, MPI_SUM);

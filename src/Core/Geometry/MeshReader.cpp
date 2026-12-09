@@ -10,7 +10,9 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaultOrientation.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Parallel/MPI.h"
 #include "MeshDefinition.h"
 #include "MeshTools.h"
@@ -69,6 +71,11 @@ void MeshReader::displaceMesh(const Eigen::Vector3d& displacement) {
       vertex.coords[i] += displacement[i];
     }
   }
+  for (auto& node : cellNodes_) {
+    for (std::size_t i = 0; i < Cell::Dim; ++i) {
+      node[i] += displacement[i];
+    }
+  }
 }
 
 // TODO: Test proper scaling
@@ -83,6 +90,101 @@ void MeshReader::scaleMesh(const Eigen::Matrix3d& scalingMatrix) {
       vertex.coords[i] = result[i];
     }
   }
+  // the map of a cell is a polynomial in its nodes, so a linear map of space carries the nodes
+  // along with the vertices
+  for (auto& node : cellNodes_) {
+    const Eigen::Vector3d result = scalingMatrix * Eigen::Vector3d(node[0], node[1], node[2]);
+    for (std::size_t i = 0; i < Cell::Dim; ++i) {
+      node[i] = result[i];
+    }
+  }
+}
+
+std::size_t MeshReader::geometryOrder() const { return geometryOrder_; }
+
+std::vector<CoordinateT> MeshReader::cellNodes(std::size_t id) const {
+  if (geometryOrder_ <= 1) {
+    std::vector<CoordinateT> nodes(Cell::NumVertices);
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      nodes[i] = vertices_[elements_[id].vertices[i]].coords;
+    }
+    return nodes;
+  }
+  const auto perCell = cellNodes_.size() / elements_.size();
+  return {cellNodes_.begin() + static_cast<std::ptrdiff_t>(id * perCell),
+          cellNodes_.begin() + static_cast<std::ptrdiff_t>((id + 1) * perCell)};
+}
+
+std::vector<CoordinateT> MeshReader::ghostCellNodes(int rank, std::size_t index) const {
+  if (geometryOrder_ <= 1) {
+    const auto& vertices = ghostlayerMetadata_.at(rank).at(index).vertices;
+    std::vector<CoordinateT> nodes(Cell::NumVertices);
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      for (std::size_t d = 0; d < Cell::Dim; ++d) {
+        nodes[i][d] = vertices[i][d];
+      }
+    }
+    return nodes;
+  }
+  const auto& nodes = ghostCellNodes_.at(rank);
+  const auto perCell = nodes.size() / ghostlayerMetadata_.at(rank).size();
+  return {nodes.begin() + static_cast<std::ptrdiff_t>(index * perCell),
+          nodes.begin() + static_cast<std::ptrdiff_t>((index + 1) * perCell)};
+}
+
+void MeshReader::setCurvedGeometry(std::size_t order, const std::vector<CoordinateT>& nodes) {
+  const auto lattice = IsoparametricTransform::latticeNodes(order);
+  const auto perCell = lattice.size();
+  if (nodes.size() != perCell * elements_.size()) {
+    logError() << "A curved mesh of order" << order << "has" << perCell << "nodes per cell, so"
+               << perCell * elements_.size() << "for this rank, but" << nodes.size()
+               << "were given.";
+  }
+
+  bool correct = true;
+#pragma omp parallel for schedule(static)
+  for (std::size_t cell = 0; cell < elements_.size(); ++cell) {
+    std::vector<CellTransform::VectorEigenT> cellNodes(perCell);
+    for (std::size_t i = 0; i < perCell; ++i) {
+      const auto& node = nodes[cell * perCell + i];
+      cellNodes[i] = CellTransform::VectorEigenT(node[0], node[1], node[2]);
+    }
+    // the vertices come first on the lattice, and they are where the straight-sided cell has them
+    double size = 0;
+    double offset = 0;
+    for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+      const auto& vertex = vertices_[elements_[cell].vertices[i]].coords;
+      const auto vertexEigen = CellTransform::VectorEigenT(vertex[0], vertex[1], vertex[2]);
+      offset = std::max(offset, (cellNodes[i] - vertexEigen).norm());
+      size = std::max(size, (cellNodes[i] - cellNodes[0]).norm());
+    }
+    if (offset > 1e-9 * size) {
+      logWarning() << "The nodes of the curved cell" << cell
+                   << "do not start with its vertices, in its order.";
+#pragma omp critical
+      correct = false;
+    }
+    // and the cell may be curved, but not turned inside out -- checked on a lattice finer than the
+    // one of its nodes, since the determinant has the degree 3 * (order - 1)
+    const IsoparametricTransform transform(order, cellNodes);
+    auto points = IsoparametricTransform::latticeNodes(2 * order);
+    points.emplace_back(Cell::ReferenceBarycenter.data());
+    for (const auto& point : points) {
+      if (transform.refToSpaceJacobian(point).determinant() <= 0) {
+        logWarning() << "The curved cell" << cell
+                     << "has a Jacobian determinant that is not positive everywhere.";
+#pragma omp critical
+        correct = false;
+        break;
+      }
+    }
+  }
+  if (!correct) {
+    logError() << "There are geometric problems with the given curved mesh.";
+  }
+
+  geometryOrder_ = order;
+  cellNodes_ = order <= 1 ? std::vector<CoordinateT>{} : nodes;
 }
 
 void MeshReader::disableDR() {
@@ -338,6 +440,34 @@ void MeshReader::exchangeGhostlayerMetadata() {
   ghostlayerMetadata_ = std::move(recvData);
 
   MPI_Type_free(&ghostElementType);
+
+  // the nodes of the curved ghost cells, through which what a face across ranks needs is sampled
+  // on the face where it is
+  ghostCellNodes_.clear();
+  if (geometryOrder_ > 1) {
+    constexpr int NodeTag = 11;
+    std::unordered_map<int, std::vector<CoordinateT>> sendNodes;
+    std::vector<MPI_Request> nodeRequests(mpiNeighbors_.size() * 2);
+    std::size_t request = 0;
+    for (const auto& [targetRank, neighbor] : mpiNeighbors_) {
+      auto& send = sendNodes[targetRank];
+      for (const auto& element : neighbor.elements) {
+        const auto nodes = cellNodes(element.localElement);
+        send.insert(send.end(), nodes.begin(), nodes.end());
+      }
+      // every cell of the mesh has the nodes of the same order
+      auto& receive = ghostCellNodes_[targetRank];
+      receive.resize(send.size());
+      static_assert(sizeof(CoordinateT) == Cell::Dim * sizeof(double));
+      const auto count = static_cast<int>(send.size() * Cell::Dim);
+      MPI_Irecv(
+          receive.data(), count, MPI_DOUBLE, targetRank, NodeTag, comm, &nodeRequests[request]);
+      MPI_Isend(
+          send.data(), count, MPI_DOUBLE, targetRank, NodeTag, comm, &nodeRequests[request + 1]);
+      request += 2;
+    }
+    MPI_Waitall(static_cast<int>(nodeRequests.size()), nodeRequests.data(), MPI_STATUSES_IGNORE);
+  }
 }
 
 void MeshReader::linearizeGhostlayer() {
@@ -361,7 +491,8 @@ void MeshReader::linearizeGhostlayer() {
 }
 
 void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
-                              const std::vector<std::uint8_t>& weightAdjusted) {
+                              const std::vector<std::uint8_t>& weightAdjusted,
+                              const std::vector<std::uint8_t>& curved) {
   for (auto [cell, timestep] : seissol::common::zip(elements_, cellTimesteps)) {
     cell.timestep = timestep;
 
@@ -370,6 +501,9 @@ void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
   }
   for (auto [cell, adjusted] : seissol::common::zip(elements_, weightAdjusted)) {
     cell.weightAdjusted = adjusted != 0;
+  }
+  for (auto [cell, isCurved] : seissol::common::zip(elements_, curved)) {
+    cell.curved = isCurved != 0;
   }
 }
 

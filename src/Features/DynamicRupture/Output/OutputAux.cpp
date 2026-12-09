@@ -297,12 +297,56 @@ BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
                                        const geometry::CellTransform& plusTransform,
                                        std::size_t plusSide) {
   const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
+  return getFaceBasisFunctions<Cfg>(plusTransform.spaceToRef(point), plusSide);
+}
+
+template <typename Cfg>
+PlusMinusBasisFunctions<Cfg>
+    getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                               const geometry::CellTransform::VectorEigenT& minusReference) {
+  const auto getBasisFunctions = [](const geometry::CellTransform::VectorEigenT& referenceCoords) {
+    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+        Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
+    return sampler.data();
+  };
+
+  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  basisFunctions.plusSide = getBasisFunctions(plusReference);
+  basisFunctions.minusSide = getBasisFunctions(minusReference);
+  return basisFunctions;
+}
+
+template <typename Cfg>
+BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                                       std::size_t plusSide) {
   const geometry::ReferenceFaceMap plusFace(plusSide);
-  const auto onFace = plusFace.cellToFace(plusTransform.spaceToRef(point));
+  const auto onFace = plusFace.cellToFace(plusReference);
   std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
   basis_function::face::evaluatePolynomials(
       values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
   return std::vector<Real<Cfg>>(values.begin(), values.end());
+}
+
+geometry::FaceTransform::FaceVectorT
+    closestPointOnFace(const geometry::FaceTransform& face,
+                       const geometry::FaceTransform::VectorT& point,
+                       const geometry::FaceTransform::FaceVectorT& start) {
+  // converges quadratically where the point is on the face, and linearly, at a rate of its
+  // distance over the radius of curvature, where it is off it
+  constexpr int MaxIterations = 50;
+  constexpr double Tolerance = 1e-14;
+  geometry::FaceTransform::FaceVectorT chi = start;
+  for (int iteration = 0; iteration < MaxIterations; ++iteration) {
+    const auto jacobian = face.refToSpaceJacobian(chi);
+    const geometry::FaceTransform::VectorT residual = point - face.refToSpace(chi);
+    const geometry::FaceTransform::FaceVectorT step =
+        (jacobian.transpose() * jacobian).ldlt().solve(jacobian.transpose() * residual);
+    chi += step;
+    if (step.norm() < Tolerance) {
+      break;
+    }
+  }
+  return chi;
 }
 
 double computeTriangleArea(ExtTriangle& triangle) {
@@ -348,7 +392,12 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
-      std::size_t plusSide);
+      std::size_t plusSide);                                                                       \
+  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+      const geometry::CellTransform::VectorEigenT& plusReference,                                  \
+      const geometry::CellTransform::VectorEigenT& minusReference);                                \
+  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+      const geometry::CellTransform::VectorEigenT& plusReference, std::size_t plusSide);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

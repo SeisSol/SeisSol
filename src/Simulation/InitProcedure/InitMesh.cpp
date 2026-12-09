@@ -89,7 +89,8 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
         parameters.plasticity.enabled,
         parameters.model.materialFileNames,
         seissolInstance.modelLoader());
-    meshReader.setTimesteps(timesteps.cellTimeStepWidths, timesteps.weightAdjusted);
+    meshReader.setTimesteps(
+        timesteps.cellTimeStepWidths, timesteps.weightAdjusted, timesteps.curved);
   }
 
   logInfo() << "Exchanging ghostlayer metadata.";
@@ -296,6 +297,8 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
       .weightAdjustedCostShares = WeightAdjustable
                                       ? seissol::solver::weightAdjustedCostShares(configs)
                                       : std::vector<double>{},
+      .curvedCostShares =
+          Curvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
       .ltsUnsupportedMaterial =
           seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 

@@ -14,6 +14,7 @@
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
@@ -46,10 +47,10 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   struct FaultFace {
     std::size_t element{0};
     std::int8_t side{0};
-    seissol::geometry::AffineFaceTransform transform;
+    // through the map of the face, which is curved where the cell is
+    std::shared_ptr<const seissol::geometry::FaceTransform> transform;
   };
   const std::vector<Fault>& fault = meshReader_.getFault();
-  const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
   const auto faces = std::make_shared<std::vector<FaultFace>>();
   faces->reserve(faceIDs_.size());
   for (const auto& faultId : faceIDs_) {
@@ -68,12 +69,10 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
       // the canonical vertex numbering pins the face orientation index to zero
       sideOrientation = seissol::geometry::FaceOrientation::Rotate0;
     }
-    faces->push_back(
-        FaultFace{.element = element,
-                  .side = side,
-                  .transform = seissol::geometry::AffineFaceTransform(
-                      seissol::geometry::AffineTransform(cellToVertex.elementCoordinates(element)),
-                      seissol::geometry::ReferenceFaceMap(side, sideOrientation))});
+    faces->push_back(FaultFace{.element = element,
+                               .side = side,
+                               .transform = seissol::geometry::faceTransformOf(
+                                   element, side, meshReader_, sideOrientation)});
   }
 
   data::DataTable table(NumPoints * faceIDs_.size());
@@ -92,7 +91,7 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
             localPoints =
                 seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
           }
-          const auto point = (*faces)[q / NumPoints].transform.refToSpace(localPoints);
+          const auto point = (*faces)[q / NumPoints].transform->refToSpace(localPoints);
           for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
             xyz[i * Cell::Dim + dim] = point(dim);
           }
@@ -175,13 +174,13 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
       cells[0] = cellAcross(element, side);
       cells[1] = ownCell(element);
     }
-    const seissol::geometry::AffineFaceTransform face(
-        seissol::geometry::AffineTransform(cellToVertex.elementCoordinates(element)),
-        seissol::geometry::ReferenceFaceMap(side, sideOrientation));
+    // through the map of the face, which is curved where the cell is
+    const auto face =
+        seissol::geometry::faceTransformOf(element, side, meshReader_, sideOrientation);
 
     for (const auto& cell : cells) {
       for (std::size_t n = 0; n < NumPoints; ++n) {
-        const auto onFace = face.refToSpace(seissol::geometry::FaceTransform::FaceVectorT(
+        const auto onFace = face->refToSpace(seissol::geometry::FaceTransform::FaceVectorT(
             seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 0),
             seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 1)));
         points->push_back((1 - InwardPull) * onFace + InwardPull * cell.barycenter);

@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
@@ -337,6 +338,11 @@ NamedOutputs waveFieldOutputsOf(
   const auto& cells = setup.cells;
   const auto& dataBase = setup.dataBase;
   const auto pointsPerSubcell = dataBase.size();
+  // the output points of every subcell in the reference coordinates of the cell, where a curved
+  // cell takes the derivatives of its field
+  const auto dataPoints =
+      std::make_shared<const std::vector<std::vector<std::array<double, Cell::Dim>>>>(
+          io::instance::geometry::applyMaps(setup.subcells, dataBase));
 
   const auto makeVolumeTable = [&](projection::Source source,
                                    std::optional<std::size_t> derivative) {
@@ -409,15 +415,19 @@ NamedOutputs waveFieldOutputsOf(
       projectVolume(dataY.data(), dofsSingleQuantity, (*projD[1])(subcell, Cfg::ConvergenceOrder));
       projectVolume(dataZ.data(), dofsSingleQuantity, (*projD[2])(subcell, Cfg::ConvergenceOrder));
 
-      const auto transform =
-          seissol::geometry::AffineTransform::fromMeshCell(cells->at(index), *meshReader);
+      const auto transform = seissol::geometry::cellTransformOf(cells->at(index), *meshReader);
 
-      // IMPORTANT NOTE: we rely on the linearity of the cell transform in this place.
-      // (the rows of the inverse Jacobian are grad xi, grad eta, grad zeta)
-      const auto grad = transform.refToSpaceJacobianInverse(
+      // the rows of the inverse Jacobian are grad xi, grad eta, grad zeta; one matrix for a
+      // straight-sided cell, and one per output point for a curved one
+      const bool curved = meshReader->geometryOrder() > 1;
+      auto grad = transform->refToSpaceJacobianInverse(
           seissol::geometry::CellTransform::VectorEigenT(Cell::ReferenceBarycenter.data()));
 
       for (std::size_t i = 0; i < pointsPerSubcell; ++i) {
+        if (curved) {
+          grad = transform->refToSpaceJacobianInverse(
+              seissol::geometry::CellTransform::VectorEigenT((*dataPoints)[subcell][i].data()));
+        }
         target[i] = dataX[i] * grad(0, dir) + dataY[i] * grad(1, dir) + dataZ[i] * grad(2, dir);
       }
     };
@@ -704,11 +714,10 @@ void setupWaveFieldOutput(
       setup.subcells.size(),
 
       [=](double* target, std::size_t index, std::size_t subcell) {
-        const auto transform =
-            seissol::geometry::AffineTransform::fromMeshCell(cells->at(index), *meshReader);
+        const auto transform = seissol::geometry::cellTransformOf(cells->at(index), *meshReader);
 
         for (std::size_t i = 0; i < truePoints[subcell].size(); ++i) {
-          const auto xyz = transform.refToSpace(truePoints[subcell][i]);
+          const auto xyz = transform->refToSpace(truePoints[subcell][i]);
           std::copy_n(xyz.begin(), Cell::Dim, &target[i * 3]);
         }
       });

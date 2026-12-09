@@ -13,6 +13,7 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
@@ -46,6 +47,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <utils/logger.h>
 #include <vector>
 
@@ -197,10 +199,26 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         gradZeta[i] = grad(2, i);
       }
 
+      // the cell as the mesh gives it, where it may be curved
+      const auto curvedTransform =
+          Curvilinear ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
+
       if constexpr (FactoredStar) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
         // kernels scale the fixed structures of the operator by (see kernels::bindStarOperands)
-        CurvedCell<Cfg>::setConstantGradients(grad, localIntegration[cell].referenceGradients);
+        if constexpr (Curvilinear) {
+          // a curved cell has its metric at every point the operator is formed at, and its
+          // weight and its volume term take the Jacobian determinant there
+          CurvedCell<Cfg>::setGradients(*curvedTransform,
+                                        localIntegration[cell].referenceGradients);
+          CurvedCell<Cfg>::setWeightScale(*curvedTransform, localIntegration[cell].weightScale);
+          CurvedCell<Cfg>::setSplitCoefficients(
+              *curvedTransform,
+              layer.var<LTS::NodalMaterialData>(Cfg())[cell].data(),
+              localIntegration[cell].splitCoefficients);
+        } else {
+          CurvedCell<Cfg>::setConstantGradients(grad, localIntegration[cell].referenceGradients);
+        }
         if constexpr (NodalMaterial) {
           // one operator per sample point, so one coefficient per point
           const auto& sampled = layer.var<LTS::NodalMaterialData>(Cfg())[cell];
@@ -412,10 +430,21 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         if constexpr (NodalFlux) {
           // the operator at the points of the face, from the material of both cells there; the
-          // rotation is the face's own and the same for both sides, so it is kept once
+          // rotation is the face's own and the same for both sides, so it is kept once -- once per
+          // point, where the face may be curved, and so is the scale
           std::array<double, FluxFaceNodes> nodeScale{};
-          CurvedCell<Cfg>::setConstantRotation(matTData, localIntegration[cell].faceRotation[side]);
-          nodeScale.fill(fluxScale);
+          if constexpr (Curvilinear) {
+            CurvedCell<Cfg>::setFace(*curvedTransform,
+                                     *seissol::geometry::faceTransformOf(meshId, side, meshReader),
+                                     side,
+                                     weightAdjusted,
+                                     localIntegration[cell].faceRotation[side],
+                                     nodeScale);
+          } else {
+            CurvedCell<Cfg>::setConstantRotation(matTData,
+                                                 localIntegration[cell].faceRotation[side]);
+            nodeScale.fill(fluxScale);
+          }
 
           using FaceMaterialT = FaceSamples::MaterialT;
           const auto* ownSamples = faceSamples.atFace(StoragePosition(layer.id(), cell, 0), side);
@@ -451,6 +480,14 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             correctorScalars(cellInformation[cell].faceTypes[side], plus, minus, scalars);
             for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
               localIntegration[cell].fluxCoefficients[side][c][node] = scalars[c];
+            }
+            if constexpr (Curvilinear) {
+              // what the momentum rows of a curved cell take back of the flux the corrector
+              // subtracts at this point (see kernels::CurvedSplit)
+              CurvedCell<Cfg>::setOwnTraction(ownAtFace[node],
+                                              nodeScale[node],
+                                              node,
+                                              localIntegration[cell].ownTractionCoefficients[side]);
             }
           }
         }
@@ -565,6 +602,26 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::Material>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
+
+  if (!Curvilinear && meshReader.geometryOrder() > 1) {
+    logError() << "The mesh has curved cells, but this build treats every cell as straight-sided. "
+                  "A build with CURVILINEAR=ON takes them as they are.";
+  }
+  if (meshReader.geometryOrder() > 1) {
+    // What a curved face supports is what its flux carries at its nodes, or a fault at its points.
+    // The boundary conditions that state a ghost cell apply it with the one matrix per face, which
+    // is a straight face's.
+    for (const auto& element : meshReader.getElements()) {
+      for (const auto faceType : element.boundaries) {
+        if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
+            faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
+          logError() << "A curved mesh supports regular, free-surface, outflow and fault faces so "
+                        "far, but has a face of the type"
+                     << std::string(faceTypeName(faceType)) << ".";
+        }
+      }
+    }
+  }
 
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {

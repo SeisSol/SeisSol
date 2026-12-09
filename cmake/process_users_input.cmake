@@ -268,19 +268,6 @@ if (CURVILINEAR AND NOT MATERIAL_OPERATOR STREQUAL "assembled")
     "operator at every point once per kernel, where the factored form would fold it at "
     "every application.")
 endif()
-if (CURVILINEAR AND EQUATIONS MATCHES "visco|poro")
-  message(FATAL_ERROR
-    "CURVILINEAR=ON is not available for EQUATIONS=${EQUATIONS} yet: a curved cell takes "
-    "the rate of the momentum in the weak form, and its volume term together with a source "
-    "term has not been done.")
-endif()
-# The code generation has curved cells, but the cells cannot carry them yet: their geometry, its
-# setup and the reading of curved meshes follow.
-if (CURVILINEAR)
-  message(FATAL_ERROR
-    "CURVILINEAR=ON is not available yet: the setup of curved cells has not been ported onto the "
-    "data of the cells and their setup here.")
-endif()
 # Likewise the bases besides the Dubiner one: the code generation and the sampling of the basis have
 # them, the plasticity, the dynamic rupture and the checkpoints not yet.
 if (NOT BASIS STREQUAL "dubiner")

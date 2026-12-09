@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -376,6 +377,57 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 
       handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig.at(i), -1);
       handleSide(state.plus, qIPlus, impedanceMatrices.impedance.at(i), 1);
+    }
+  }
+}
+
+/**
+ * Turns the imposed state of both sides into its jump against the own trace of the side, the two
+ * integrated in time with the same weights. The lift of a side then applies the flux of the fault
+ * normal to the jump, which is the strong form with the subtraction of the side's own normal flux
+ * taken at the points of the fault (see FaultSubtractsOwnTrace). A quantity the lift does not read
+ * is left as it is.
+ *
+ * A side whose cell is curved takes the momentum rows in the weak form, which want the flux of the
+ * imposed state alone: of its own trace, the velocity is subtracted, which the stress rows read,
+ * and the stress is not, which the momentum rows read.
+ *
+ * @param[inout] state
+ * @param[in] qInterpolatedPlus
+ * @param[in] qInterpolatedMinus
+ * @param[in] timeWeights
+ * @param[in] plusCurved whether the cell of the plus side is curved
+ * @param[in] minusCurved the same for the minus side
+ */
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
+    ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> timeWeights[misc::TimeSteps<Cfg>],
+    bool plusCurved,
+    bool minusCurved,
+    uint32_t startIndex = 0) {
+  using real = Real<Cfg>;
+  using NumPointsRange = NumPoints<Cfg, Type>::Range;
+
+  using QInterpolatedShapeT =
+      const real(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
+  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+
+  for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
+    const bool velocity = misc::isVelocity(q);
+    const real plus = !plusCurved || velocity ? 1 : 0;
+    const real minus = !minusCurved || velocity ? 1 : 0;
+    for (std::uint32_t o = 0; o < misc::TimeSteps<Cfg>; ++o) {
+      const auto weight = timeWeights[o];
+      for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
+           index += NumPointsRange::Step) {
+        const auto i{startIndex + index};
+        state.plus[q][i] -= plus * weight * qIPlus[o][q][i];
+        state.minus[q][i] -= minus * weight * qIMinus[o][q][i];
+      }
     }
   }
 }
@@ -831,7 +883,12 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
                                                bMinus21 * qIMinusT1 + bMinus22 * qIMinusT2;
 
       const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
-      const auto weight = timeWeight * spaceWeight * doubledSurfaceAreaN;
+      // a face that may be curved weighs every point with its own surface Jacobian
+      auto surfaceJacobianN = doubledSurfaceAreaN;
+      if constexpr (Curvilinear) {
+        surfaceJacobianN = -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
+      }
+      const auto weight = timeWeight * spaceWeight * surfaceJacobianN;
       localFrictionalEnergy[index] += weight * (interpolatedTraction12 * interpolatedSlipRate2 +
                                                 interpolatedTraction13 * interpolatedSlipRate3);
     }

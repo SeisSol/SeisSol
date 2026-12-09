@@ -16,10 +16,12 @@
 #include "TestHelper.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace seissol::unit_test {
 
@@ -243,6 +245,47 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
       CHECK(iSPlus[1][p] == AbsApprox(0.0).epsilon(Epsilon));
       CHECK(iSPlus[2][p] == AbsApprox(0.0).epsilon(Epsilon));
       CHECK(iSPlus[4][p] == AbsApprox(0.0).epsilon(Epsilon));
+    }
+  }
+
+  SUBCASE("Subtract Own Traces") {
+    // the jump against the own trace of either side, the trace integrated with the time weights;
+    // a side whose cell is curved has its trace subtracted in the velocity alone, of the solid and,
+    // in a poroelastic medium, of the fluid
+    auto before = [](int side, size_t q, size_t p) {
+      return static_cast<real>(side * (1.0 + q) + 0.01 * p);
+    };
+    for (const auto& [plusCurved, minusCurved] :
+         std::array<std::pair<bool, bool>, 3>{{{false, false}, {true, false}, {false, true}}}) {
+      ImposedState<Cfg, Executor::Host> state{};
+      for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
+        for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
+          state.plus[q][p] = before(1, q, p);
+          state.minus[q][p] = before(-2, q, p);
+        }
+      }
+      friction_law::common::subtractOwnTraces<Cfg>(
+          state, qInterpolatedPlus, qInterpolatedMinus, timeWeights, plusCurved, minusCurved);
+      for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
+        using namespace misc::quantity_indices;
+        const bool velocity = q == U || q == V || q == W || q == FU || q == FV || q == FW;
+        for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
+          real tracePlus = 0;
+          real traceMinus = 0;
+          for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
+            tracePlus += timeWeights[o] * qP(o, q, p);
+            traceMinus += timeWeights[o] * qM(o, q, p);
+          }
+          if (plusCurved && !velocity) {
+            tracePlus = 0;
+          }
+          if (minusCurved && !velocity) {
+            traceMinus = 0;
+          }
+          CHECK(state.plus[q][p] == AbsApprox(before(1, q, p) - tracePlus).epsilon(Epsilon));
+          CHECK(state.minus[q][p] == AbsApprox(before(-2, q, p) - traceMinus).epsilon(Epsilon));
+        }
+      }
     }
   }
 

@@ -15,6 +15,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstdint>
 
@@ -140,6 +141,17 @@ struct FrictionLawDriver {
       }
 
       LawT::postHook(ctx);
+
+      // a CURVILINEAR build runs on the host only
+      if constexpr (FaultSubtractsOwnTrace) {
+        common::subtractOwnTraces<Cfg, Type>(imposedState,
+                                             ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                             ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                             ctx.args->timeWeights,
+                                             ctx.data->faceInformation[ctx.ltsFace].plusSideCurved,
+                                             ctx.data->faceInformation[ctx.ltsFace].minusSideCurved,
+                                             firstPoint(ctx));
+      }
 
       common::finalizeImposedState<Cfg, Type>(imposedState,
                                               ctx.data->imposedStatePlus[ctx.ltsFace],

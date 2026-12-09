@@ -28,6 +28,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
 #include "WavePropagation/Solver/StarOperands.h"
 
@@ -178,6 +179,24 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   feKrnl.staticFrictionalWork =
       runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
+
+  // a face that may be curved weighs every point with its own surface Jacobian, which rides on
+  // the slip there
+  alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
+  if constexpr (Curvilinear) {
+    using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];
+    const auto* slipOfPoints =
+        reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(slip);
+    auto* weighted = reinterpret_cast<SlipShapeT>(weightedSlip);
+    for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
+      for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
+        weighted[direction][index] = slipOfPoints[direction][index] *
+                                     godunovData.surfaceJacobians[index / Cfg::NumSimulations];
+      }
+    }
+    feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, weightedSlip);
+    feKrnl.minusSurfaceArea = -0.5;
+  }
   feKrnl.execute(Variant);
 
   std::array<real, Cfg::NumSimulations> frictionalWorkReturn{};
@@ -251,7 +270,17 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
               drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
         }
 
-        const double areaWeight = godunovData[i].doubledSurfaceArea;
+        // the weight of a point in an integral over the face: the quadrature weight, times the
+        // surface Jacobian there where the face may be curved, and times the one of the whole face
+        // below where it is plane
+        const double areaWeight = Curvilinear ? 1.0 : godunovData[i].doubledSurfaceArea;
+        const auto pointWeight = [&](std::size_t point) -> double {
+          if constexpr (Curvilinear) {
+            return init::quadweights<Cfg>::Values[point] * godunovData[i].surfaceJacobians[point];
+          } else {
+            return init::quadweights<Cfg>::Values[point];
+          }
+        };
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
@@ -301,8 +330,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double muPlus = project(gammaPlus);
             const double muMinus = project(gammaMinus);
 
-            const double slipIncrease =
-                drEnergyOutput[i].accumulatedSlip[index] * init::quadweights<Cfg>::Values[k];
+            const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
             momentIncrease += slipIncrease * 2.0 * muPlus * muMinus / (muPlus + muMinus);
           }
@@ -324,8 +352,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             // the modulus of each point, where the material varies along the fault
             for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
               const auto index = k * SimCount + sim;
-              const double slipIncrease =
-                  drEnergyOutput[i].accumulatedSlip[index] * init::quadweights<Cfg>::Values[k];
+              const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
               potencyIncrease += slipIncrease;
               momentIncrease += slipIncrease * shearModulus(index);
             }
@@ -334,8 +361,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           } else {
             const double mu = shearModulus(0);
             for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
-              potencyIncrease += drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] *
-                                 init::quadweights<Cfg>::Values[k];
+              potencyIncrease +=
+                  drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] * pointWeight(k);
             }
             potencyIncrease *= areaWeight;
             momentIncrease = potencyIncrease * mu;

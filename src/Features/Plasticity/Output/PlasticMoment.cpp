@@ -13,6 +13,7 @@
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Unit.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -30,6 +31,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <Eigen/Core>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -63,6 +65,7 @@ static_assert(model::detail::descriptorsWellFormed(PlasticMomentDescriptors),
 /// the `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addPlasticMoment(const LTS::Layer& layer,
+                      const seissol::geometry::MeshReader& mesh,
                       const std::vector<Element>& elements,
                       const std::vector<Vertex>& vertices,
                       std::size_t simulationCount,
@@ -111,8 +114,23 @@ void addPlasticMoment(const LTS::Layer& layer,
     // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
     const auto& material = materialData[cell];
 
-    // Needed to weight the integral.
-    const auto jacobiDet = 6 * volume;
+    // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
+    // Jacobian determinant there instead.
+    auto jacobiDet = 6 * volume;
+    std::array<double, NumQuadraturePointsTet> jacobians{};
+    jacobians.fill(1.0);
+    if (mesh.geometryOrder() > 1) {
+      const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
+      for (std::size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
+        jacobians[qp] =
+            std::abs(transform
+                         ->refToSpaceJacobian(Eigen::Vector3d(quadratureTet.first[qp][0],
+                                                              quadratureTet.first[qp][1],
+                                                              quadratureTet.first[qp][2]))
+                         .determinant());
+      }
+      jacobiDet = 1.0;
+    }
 
     // plastic moment
     const real* pstrainCell = pstrainData[cell];
@@ -145,8 +163,8 @@ void addPlasticMoment(const LTS::Layer& layer,
       const auto qEtaQuadSim = multisim::simtensor<Cfg>(qEtaQuadView, sim);
       double pMoment = 0;
       for (size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
-        pMoment +=
-            quadratureWeightsTet[qp] * qEtaQuadSim(qp) * (pointwise ? shearModulus[qp] : 1.0);
+        pMoment += quadratureWeightsTet[qp] * jacobians[qp] * qEtaQuadSim(qp) *
+                   (pointwise ? shearModulus[qp] : 1.0);
       }
       localPlasticMoment[offset + sim] += (pointwise ? 1.0 : mu) * jacobiDet * pMoment;
     }
@@ -181,7 +199,7 @@ void PlasticMoment::computeEnergies(writer::EnergiesStorage& energies, bool volu
   for (const auto& layer : cells_.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       addPlasticMoment<decltype(cfg)>(
-          layer, mesh_.getElements(), mesh_.getVertices(), simulationCount_, energies);
+          layer, mesh_, mesh_.getElements(), mesh_.getVertices(), simulationCount_, energies);
     });
   }
 }

@@ -135,10 +135,15 @@ auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference,
   return factors;
 }
 
-auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
+namespace {
+
+/// What `extra` of a cell of each configuration in `configs` adds to the work of a cell of it whose
+/// faces are all regular, in proportion to that work; 0 for the others built.
+template <typename ExtraT>
+auto costShares(const std::vector<ConfigId>& configs, const ExtraT& extra) -> std::vector<double> {
   std::vector<double> shares(builtConfigCount(), 0.0);
   for (const auto config : configs) {
-    shares[config] = dispatchConfig(config, [](auto cfg) {
+    shares[config] = dispatchConfig(config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       const kernels::Spacetime<Cfg> spacetime{};
       const kernels::Local<Cfg> local{};
@@ -149,13 +154,28 @@ auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vect
       auto regular = spacetime.metrics();
       regular += local.metrics(faceTypes);
       regular += neighbor.metrics(faceTypes, drMapping).first;
-      const auto extra = neighbor.weightAdjustMetrics();
+      const PerformanceEstimate added = extra(local, neighbor, faceTypes);
       return regular.hardwareFlop == 0 ? 0.0
-                                       : static_cast<double>(extra.hardwareFlop) /
+                                       : static_cast<double>(added.hardwareFlop) /
                                              static_cast<double>(regular.hardwareFlop);
     });
   }
   return shares;
+}
+
+} // namespace
+
+auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
+  return costShares(configs,
+                    [](const auto& /*local*/, const auto& neighbor, const auto& /*faces*/) {
+                      return neighbor.weightAdjustMetrics();
+                    });
+}
+
+auto curvedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
+  return costShares(configs, [](const auto& local, const auto& /*neighbor*/, const auto& faces) {
+    return local.curvedMetrics(faces);
+  });
 }
 
 auto hostDeviceSwitch() -> int {

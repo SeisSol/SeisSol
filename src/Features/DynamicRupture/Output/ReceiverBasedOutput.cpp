@@ -327,7 +327,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       // the face is output by the pass of its own configuration
       return;
     }
-    const auto& transform = std::get<FaceTransform<Cfg>>(outFace.transform);
 
     alignas(Alignment) real dofsPlus[tensor::Q<Cfg>::size()]{};
     alignas(Alignment) real dofsMinus[tensor::Q<Cfg>::size()]{};
@@ -390,15 +389,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       timeKernel.evaluateTrace(timeCoeffs.data(), steMinus, traceMinus);
     }
 
-    // the rotations and the interpolation frame are properties of the face, so both kernels are
-    // configured once here and only fed with per-point basis functions below
-    const auto& normal = outFace.faultDirections.faceNormal;
-    const auto& tangent1 = outFace.faultDirections.tangent1;
-    const auto& tangent2 = outFace.faultDirections.tangent2;
-    const auto& strike = outFace.faultDirections.strike;
-    const auto& dip = outFace.faultDirections.dip;
-    const auto& jacobiT2d = transform.jacobianT2d;
-
     const auto sourceCount = stressSourceCount(*drParameters_);
     const auto* stressSources =
         local.layer->template var<DynamicRupture::StressSourceInFaultCS>(Cfg());
@@ -408,21 +398,32 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.layer->template var<DynamicRupture::StressSourceRiseTime>(Cfg());
 
     runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
-    kernel.Tinv = runtime::init::Tinv::view(Variant, transform.glbToFaceAlignedData.data());
     // both traces are in the parametrisation of the plus side, so one face basis reads both
     dynamicRupture::kernel::evaluateFaceAlignedTraceAtPoint<Cfg> traceKernel;
-    traceKernel.Tinv = transform.glbToFaceAlignedData.data();
-
     runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
-    alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
-        Variant, transform.stressGlbToDipStrikeAligned.data());
-    alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
-        runtime::init::reducedFaceAlignedMatrix::view(Variant,
-                                                      transform.stressFaceAlignedToGlb.data());
 
     for (const auto pointId : topology.pointsOf(faceId)) {
       const auto& outPoint = topology.points[pointId];
       const auto& basisFunctions = std::get<PlusMinusBasisFunctions<Cfg>>(outPoint.basisFunctions);
+
+      // the rotations and the interpolation frame are the ones of the face, unless the face may be
+      // curved and the point has its own
+      const auto& frame = topology.frameOf(pointId);
+      const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
+      const auto& normal = frame.faultDirections.faceNormal;
+      const auto& tangent1 = frame.faultDirections.tangent1;
+      const auto& tangent2 = frame.faultDirections.tangent2;
+      const auto& strike = frame.faultDirections.strike;
+      const auto& dip = frame.faultDirections.dip;
+      const auto& jacobiT2d = transform.jacobianT2d;
+
+      kernel.Tinv = runtime::init::Tinv::view(Variant, transform.glbToFaceAlignedData.data());
+      traceKernel.Tinv = transform.glbToFaceAlignedData.data();
+      alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
+          Variant, transform.stressGlbToDipStrikeAligned.data());
+      alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
+          runtime::init::reducedFaceAlignedMatrix::view(Variant,
+                                                        transform.stressFaceAlignedToGlb.data());
 
       if (elementwise) {
         kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
@@ -465,14 +466,17 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.frictionCoefficient = stateAt<DynamicRupture::Mu>(local, local.gpIndex);
         local.stateVariable = derived().computeStateVariable(local);
 
-        // the whole tensor, since the total traction output rotates it
-        const auto initialStress =
-            stressAtTime<Cfg>(&stressSources[local.ltsId * sourceCount],
-                              &stressSourceRiseTime[local.ltsId * sourceCount],
-                              &stressSourceOnset[local.ltsId * sourceCount],
-                              sourceCount,
-                              static_cast<std::uint32_t>(local.gpIndex),
-                              static_cast<real>(local.time));
+        // the whole tensor, since the total traction output rotates it; read off the quadrature
+        // point, and turned out of the frame there where the point has a frame of its own
+        auto initialStress = stressAtTime<Cfg>(&stressSources[local.ltsId * sourceCount],
+                                               &stressSourceRiseTime[local.ltsId * sourceCount],
+                                               &stressSourceOnset[local.ltsId * sourceCount],
+                                               sourceCount,
+                                               static_cast<std::uint32_t>(local.gpIndex),
+                                               static_cast<real>(local.time));
+        if (outPoint.quadraturePointFrame.has_value()) {
+          initialStress = outPoint.quadraturePointFrame->turn(initialStress);
+        }
 
         local.iniTraction1 = initialStress[QuantityIndices::XY];
         local.iniTraction2 = initialStress[QuantityIndices::XZ];
@@ -615,7 +619,17 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         }
 
         auto& slipVectors = std::get<VariableID::Slip>(outputData->vars);
-        if (slipVectors.isActive) {
+        if (slipVectors.isActive && outPoint.quadraturePointFrame.has_value()) {
+          // the slip is along the tangents of the quadrature point it is read off
+          const auto& there = outPoint.quadraturePointFrame.value();
+          const auto slip1 = stateAt<DynamicRupture::Slip1>(local, local.gpIndex);
+          const auto slip2 = stateAt<DynamicRupture::Slip2>(local, local.gpIndex);
+          slipVectors(DirectionID::Strike, level, i) =
+              MeshTools::dot(there.tangent1, strike) * slip1 +
+              MeshTools::dot(there.tangent2, strike) * slip2;
+          slipVectors(DirectionID::Dip, level, i) = MeshTools::dot(there.tangent1, dip) * slip1 +
+                                                    MeshTools::dot(there.tangent2, dip) * slip2;
+        } else if (slipVectors.isActive) {
           CoordinateT crossProduct = {0.0, 0.0, 0.0};
           MeshTools::cross(strike, tangent1, crossProduct);
 

@@ -93,6 +93,14 @@ endforeach()
 set(SEISSOL_SOLVERS_USED ${SEISSOL_CONFIG_SOLVERS})
 list(REMOVE_DUPLICATES SEISSOL_SOLVERS_USED)
 
+# (here, where the materials of the configurations are known)
+if (CURVILINEAR AND "${SEISSOL_CONFIG_MATERIALS}" MATCHES "visco|poro")
+  message(FATAL_ERROR
+    "CURVILINEAR=ON is not available for ${SEISSOL_CONFIG_MATERIALS} yet: a curved cell takes "
+    "the rate of the momentum in the weak form, and its volume term together with a source "
+    "term has not been done.")
+endif()
+
 # (here, where the solvers of the configurations are known: SOLVER=auto gives a poroelastic one the
 # space-time predictor)
 if (WITH_GPU AND MATERIAL_NODAL AND "stp" IN_LIST SEISSOL_SOLVERS_USED)

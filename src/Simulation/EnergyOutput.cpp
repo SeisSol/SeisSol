@@ -15,13 +15,16 @@
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/RunId.h"
 #include "Core/Common/Unit.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -86,6 +89,7 @@ constexpr std::array MomentumComponents{
 /// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
+                       const seissol::geometry::MeshReader& mesh,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
                        double g,
@@ -113,6 +117,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
       NodalMaterial ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
   const auto energyQuadrature =
       NodalMaterial ? std::optional<EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
+  // the points of that quadrature, where a curved cell takes its Jacobian determinant
+  const auto quadratureTet = seissol::quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
 
   constexpr auto EnergyCountSingle = EnergyComputeT::EnergyCount;
 
@@ -146,8 +152,24 @@ void addVolumeEnergies(const LTS::Layer& layer,
     const auto& cellInformation = cellInformationData[cell];
     const auto& faceDisplacements = faceDisplacementsData[cell];
 
-    // Needed to weight the integral.
-    const auto jacobiDet = 6 * volume;
+    // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
+    // Jacobian determinant there instead; its material varies inside it, so it takes the path of
+    // such a material below.
+    auto jacobiDet = 6 * volume;
+    std::array<double, EnergyQuadrature<Cfg>::Points> jacobians{};
+    jacobians.fill(1.0);
+    if (mesh.geometryOrder() > 1) {
+      const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
+      for (std::size_t qp = 0; qp < jacobians.size(); ++qp) {
+        jacobians[qp] =
+            std::abs(transform
+                         ->refToSpaceJacobian(Eigen::Vector3d(quadratureTet.first[qp][0],
+                                                              quadratureTet.first[qp][1],
+                                                              quadratureTet.first[qp][2]))
+                         .determinant());
+      }
+      jacobiDet = 1.0;
+    }
 
     if (nodalMaterialData != nullptr) {
       // for a material that does not vary, this is what the moments below give
@@ -156,7 +178,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
           energyQuadrature->energies(nodalMaterialData[cell],
                                      dofsData[cell],
                                      dofsAneData != nullptr ? dofsAneData[cell] : nullptr,
-                                     shearModulus);
+                                     shearModulus,
+                                     jacobians);
       for (std::size_t i = 0; i < values.size(); ++i) {
         energyValues[EnergyCountSingle * offset + i] += jacobiDet * values[i];
       }
@@ -399,7 +422,8 @@ void EnergyOutput::computeVolumeEnergies() {
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addVolumeEnergies<Cfg>(layer, elements, vertices, g, simulationCount_, energiesStorage_);
+      addVolumeEnergies<Cfg>(
+          layer, *meshReader_, elements, vertices, g, simulationCount_, energiesStorage_);
     });
   }
 }

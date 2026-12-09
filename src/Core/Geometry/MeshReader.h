@@ -71,6 +71,16 @@ class MeshReader {
   /** Has a plus fault side */
   bool hasPlusFault_{false};
 
+  /** The order of the geometry of the cells; one where every cell is straight-sided */
+  std::size_t geometryOrder_{1};
+
+  /** The nodes of every local cell on the lattice of geometryOrder_, cell after cell; empty for a
+   * straight-sided mesh */
+  std::vector<CoordinateT> cellNodes_;
+
+  /** The same for the ghost cells, per neighbour rank in the order of ghostlayerMetadata_ */
+  std::unordered_map<int, std::vector<CoordinateT>> ghostCellNodes_;
+
   MeshReader();
 
   public:
@@ -88,17 +98,47 @@ class MeshReader {
   const std::vector<LinearGhostCell>& linearGhostlayer() const;
   const std::map<std::pair<int, std::size_t>, std::size_t>& toLinearGhostlayer() const;
 
+  /**
+   * The order of the geometry of the cells: one where every cell is straight-sided, the order of
+   * the map through their nodes where the mesh carries curved cells (see setCurvedGeometry).
+   */
+  [[nodiscard]] std::size_t geometryOrder() const;
+
+  /**
+   * The nodes of a local cell on the lattice of geometryOrder() (see
+   * IsoparametricTransform::latticeNodes), in space coordinates and in the vertex order of the
+   * cell as this reader stores it; for a straight-sided mesh, its vertices.
+   */
+  [[nodiscard]] std::vector<CoordinateT> cellNodes(std::size_t id) const;
+
+  /**
+   * The same for the ghost cell `index` of the neighbour rank `rank`, in the order of
+   * getGhostlayerMetadata(); exchanged with it by exchangeGhostlayerMetadata().
+   */
+  [[nodiscard]] std::vector<CoordinateT> ghostCellNodes(int rank, std::size_t index) const;
+
+  /**
+   * Makes the local cells curved. `nodes` holds the nodes of every local cell on the lattice of
+   * `order`, cell after cell, each in the vertex order of the cell as this reader stores it --
+   * which is not necessarily the order of the mesh file, since a reader may renumber the vertices
+   * of a cell. The vertices among the nodes have to be the cell's vertices, and the map through
+   * the nodes must not turn the cell inside out anywhere; both are checked. To be called before
+   * exchangeGhostlayerMetadata(), which hands the nodes on to the neighbours.
+   */
+  void setCurvedGeometry(std::size_t order, const std::vector<CoordinateT>& nodes);
+
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }
 
   void displaceMesh(const Eigen::Vector3d& displacement);
 
-  /// Sets the time steps of the cells, for a reader that does not compute them while reading (see
-  /// inlineTimestepCompute()); the cells all go into cluster 0 then (global time stepping).
-  /// Sets the time steps of the cells, and which of them are weight-adjusted (none where
-  /// `weightAdjusted` is empty), for a reader that does not cluster its cells while it reads them.
+  /// Sets the time steps of the cells, and which of them are weight-adjusted and which curved (none
+  /// where `weightAdjusted` or `curved` is empty), for a reader that does not compute them while
+  /// reading (see inlineTimestepCompute()); the cells all go into cluster 0 then (global time
+  /// stepping).
   void setTimesteps(const std::vector<double>& cellTimesteps,
-                    const std::vector<std::uint8_t>& weightAdjusted);
+                    const std::vector<std::uint8_t>& weightAdjusted,
+                    const std::vector<std::uint8_t>& curved = {});
 
   // scalingMatrix is stored column-major, i.e.
   // scalingMatrix_ij = scalingMatrix[j][i]
