@@ -19,6 +19,10 @@ enum class DRQuadRuleType { Stroud, Dunavant, WitherdenVincent };
 /// writes for it. A checkpoint stores the value, so a basis keeps its number.
 enum class BasisType { Dubiner = 0, DubinerNormalized = 1, Bernstein = 2 };
 
+/// The variant of a configuration: its base, or a companion of it whose material varies inside a
+/// cell (Nodal), or whose cells may be curved as well (Curved); see cmake/configs.cmake.
+enum class OperatorVariant { Standard = 0, Nodal = 1, Curved = 2 };
+
 enum class BuildType { Cpu, Gpu };
 
 enum class DeviceBackend { None, Cuda, Hip, Sycl };

@@ -216,13 +216,15 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                                                            {"rusanov", NumericalFlux::Rusanov},
                                                        });
 
-  // A build that forms the operator where the material is sampled needs the samples of every cell,
-  // so it takes them unless told otherwise, and it cannot run without them.
+  // A build that can form the operator where the material is sampled needs the samples of every
+  // cell, which decide where it does that (see OperatorVariant), so it takes them unless told
+  // otherwise, and it cannot run without them.
   const bool materialNodal =
       reader->readWithDefault("materialnodal", AnyNodalMaterial || defaults.materialNodal);
   if (AnyNodalMaterial && !materialNodal) {
-    logError() << "This build forms the operator where the material is sampled inside each cell "
-                  "(MATERIAL_NODAL=ON), so it needs materialnodal = 1.";
+    logError() << "This build forms the operator of a cell where the material is sampled inside it "
+                  "wherever the cell needs that (MATERIAL_NODAL=ON or CURVILINEAR=ON), so it needs "
+                  "materialnodal = 1.";
   }
   if (!AnyNodalMaterial && materialNodal) {
     logWarning() << "materialnodal = 1 samples the material inside each cell for the time step, "

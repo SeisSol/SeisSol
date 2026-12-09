@@ -84,9 +84,11 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   seissolInstance.memoryManager().setClusterLayout(clusterLayout);
   seissolInstance.runSummary()["lts"] = ltsSection(clusterLayout);
 
-  // every cell computes in the configuration of its mesh group, ghost cells included
+  // every cell computes in the configuration of its mesh group or in a companion of it, ghost
+  // cells included
   const auto& runConfigs = seissolParams.runConfigs;
-  const auto colorMap = cellColorMap(clusterLayout.globalClusterCount, runConfigs.configs());
+  const auto colorMap =
+      cellColorMap(clusterLayout.globalClusterCount, runConfigs.configsWithCompanions());
   const auto colors = colorCells(meshReader, colorMap, runConfigs);
 
   // the time integrals of the cells, for the wave field outputs that write them or the strain
@@ -194,7 +196,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   seissol::solver::WaveClusterFactory cellClusters(
       seissolInstance,
       memoryManager.globalDataStore(),
-      seissolParams.runConfigs.configs(),
+      seissolParams.runConfigs.configsWithCompanions(),
       memoryManager.initialConditions(),
       seissolParams.wavePropagation.gravitationalAcceleration,
       [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });

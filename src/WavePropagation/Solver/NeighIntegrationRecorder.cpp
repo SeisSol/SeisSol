@@ -78,7 +78,8 @@ void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
       auto* neighborBuffer = static_cast<real*>(faceNeighborsDevice[cell][face]);
       if (cellInformation[cell].faceTypes[face] != FaceType::Regular) {
         neighborTraces_[cell][face] = zeroTrace;
-      } else if (cellInformation[cell].neighborConfigIds[face] != configIdOf<Cfg>()) {
+      } else if (!kernels::traceCompatible(configIdOf<Cfg>(),
+                                           cellInformation[cell].neighborConfigIds[face])) {
         // a neighbor of another configuration, converted (see kernels::ConfigBoundary)
         assert(neighborBuffer != nullptr);
         recordConfigBoundaryFace(cell, face);

@@ -18,6 +18,7 @@
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <array>
@@ -52,7 +53,8 @@ void TimeCommon<Cfg>::computeNeighborTraces(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     if (cellInformation.faceTypes[face] != FaceType::Regular) {
       neighborTraces[face] = zeroTrace;
-    } else if (cellInformation.neighborConfigIds[face] != configIdOf<Cfg>()) {
+    } else if (cellInformation.neighborConfigIds[face] != configIdOf<Cfg>() &&
+               !traceCompatible(configIdOf<Cfg>(), cellInformation.neighborConfigIds[face])) {
       // a neighbor of another configuration: ConfigBoundary converts what it wrote
       continue;
     } else if (ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {

@@ -103,6 +103,33 @@ constexpr ConfigId configIdOf() {
   return internal::configIdOf<Cfg>();
 }
 
+namespace internal {
+template <typename Cfg, OperatorVariant Variant, std::size_t Index = 0>
+constexpr auto companionOf() {
+  if constexpr (Index == std::variant_size_v<ConfigVariant>) {
+    return std::type_identity<void>{};
+  } else {
+    using Candidate = std::variant_alternative_t<Index, ConfigVariant>;
+    constexpr bool Matches = [] {
+      auto value = Cfg::Value;
+      value.variant = Variant;
+      return Candidate::Value == value;
+    }();
+    if constexpr (Matches) {
+      return std::type_identity<Candidate>{};
+    } else {
+      return companionOf<Cfg, Variant, Index + 1>();
+    }
+  }
+}
+} // namespace internal
+
+/// The companion of the configuration `Cfg` of the variant `Variant` built into the executable (see
+/// OperatorVariant): the configuration whose value is that of `Cfg` but for its variant; void where
+/// the build has none.
+template <typename Cfg, OperatorVariant Variant>
+using CompanionOf = typename decltype(internal::companionOf<Cfg, Variant>())::type;
+
 /**
  * @brief Calls `function` with the configuration type that `id` stands for.
  *

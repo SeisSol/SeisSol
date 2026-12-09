@@ -287,6 +287,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   // requires an vector there)
   std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
   std::vector<int> ghostGroups;
+  std::vector<std::uint8_t> ghostVariants;
   // where the cells may be curved, the ghost cells are, so that a face across ranks is sampled
   // where it is from both sides
   std::vector<std::vector<CoordinateT>> ghostNodes;
@@ -303,6 +304,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
         }
       }
       ghostGroups.push_back(metadata.group);
+      ghostVariants.push_back(static_cast<std::uint8_t>(metadata.variant));
       if (meshReader.geometryOrder() > 1) {
         ghostNodes.emplace_back(meshReader.ghostCellNodes(neighbor.first, index));
       }
@@ -319,7 +321,17 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   // every configuration that some cells compute in sets the materials of its cells, which are
   // the ones of its mesh groups
   const auto& runConfigs = seissolInstance.parameters().runConfigs;
-  const bool singleConfig = runConfigs.configs().size() == 1;
+  // the configuration of every cell, the ghost cells after the others: the one of its mesh group,
+  // or a companion of it (Element::variant)
+  std::vector<ConfigId> cellConfigs(ctv.size);
+  for (std::size_t cell = 0; cell < ghostOffset; ++cell) {
+    const auto& element = meshReader.getElements()[cell];
+    cellConfigs[cell] = runConfigs.configOfCell(element.group, element.variant);
+  }
+  for (std::size_t ghost = 0; ghost < ghostVariants.size(); ++ghost) {
+    cellConfigs[ghostOffset + ghost] =
+        runConfigs.configOfCell(ghostGroups[ghost], ghostVariants[ghost]);
+  }
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     bool hasCells = false;
@@ -330,8 +342,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
     if (hasCells) {
       std::vector<std::size_t> cells;
       for (std::size_t cell = 0; cell < ctv.size; ++cell) {
-        if (singleConfig ||
-            runConfigs.configOfGroup(ctv.elementGroups(cell)) == configIdOf<Cfg>()) {
+        if (cellConfigs[cell] == configIdOf<Cfg>()) {
           cells.push_back(cell);
         }
       }
@@ -426,22 +437,34 @@ void initModel(seissol::SeisSol& seissolInstance) {
   // these four methods need to be called in this order.
   logInfo() << "Model info:";
   const auto& runConfigs = seissolInstance.parameters().runConfigs;
-  const auto configs = runConfigs.configs();
+  const auto chosen = runConfigs.configs();
+  const auto configs = runConfigs.configsWithCompanions();
   if (configs.size() == 1) {
     logInfo() << "Configuration:" << configName(configValue(runConfigs.config)).c_str();
   } else {
     // numbered as in the output
     const std::map<int, ConfigId> groupConfigs(runConfigs.groupConfigs.begin(),
                                                runConfigs.groupConfigs.end());
-    for (std::size_t i = 0; i < configs.size(); ++i) {
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
       std::string groups = i == 0 ? "the mesh groups without one of their own" : "the mesh groups";
       for (const auto& [group, config] : groupConfigs) {
-        if (config == configs[i]) {
+        if (config == chosen[i]) {
           groups += " " + std::to_string(group);
         }
       }
-      logInfo() << "Configuration" << i << ":" << configName(configValue(configs[i])).c_str()
+      logInfo() << "Configuration" << i << ":" << configName(configValue(chosen[i])).c_str()
                 << "for" << groups.c_str();
+    }
+    // the companions, for the cells that need their operator (see closeVariants)
+    for (std::size_t i = chosen.size(); i < configs.size(); ++i) {
+      std::string of;
+      for (std::size_t j = 0; j < chosen.size(); ++j) {
+        if (baseConfig(chosen[j]) == baseConfig(configs[i])) {
+          of += (of.empty() ? "" : ", ") + std::to_string(j);
+        }
+      }
+      logInfo() << "Configuration" << i << ":" << configName(configValue(configs[i])).c_str()
+                << "for the cells of configuration" << of.c_str() << "that need its operator";
     }
   }
   logInfo() << "Plasticity:" << (seissolInstance.parameters().plasticity.enabled ? "on" : "off");

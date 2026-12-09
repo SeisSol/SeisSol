@@ -42,6 +42,7 @@ constexpr const char* ClusterIds = "clusterIds";
 constexpr const char* Timesteps = "timesteps";
 constexpr const char* WeightAdjusted = "weightAdjusted";
 constexpr const char* Curved = "curved";
+constexpr const char* Variants = "variants";
 constexpr const char* VertexOrders = "vertexOrders";
 /// the cells by the vertices of the topology, where the file gives a topology of its own
 constexpr const char* Topology = "topology";
@@ -225,6 +226,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
     const double* timesteps{nullptr};
     const std::uint8_t* weightAdjusted{nullptr};
     const std::uint8_t* curved{nullptr};
+    /// what each cell needs of the variants of its configuration (GlobalTimestep::variants)
+    const std::uint8_t* variants{nullptr};
   };
 
   /**
@@ -311,6 +314,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
     PUML::DataHandle<double> timesteps;
     PUML::DataHandle<std::uint8_t> weightAdjusted;
     PUML::DataHandle<std::uint8_t> curved;
+    PUML::DataHandle<std::uint8_t> variants;
     PUML::DataHandle<std::uint8_t> vertexOrders;
   };
 

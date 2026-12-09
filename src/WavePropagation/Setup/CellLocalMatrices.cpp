@@ -11,6 +11,8 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -454,12 +456,42 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           std::array<FaceMaterialT, FluxFaceNodes<Cfg>> neighborAtFace{};
           if (isInternalFaceType(cellInformation[cell].faceTypes[side])) {
             const auto neighborPosition = secondaryInformation[cell].faceNeighbors[side];
-            faceMaterials<Cfg>(ownSamples,
-                               faceSamples.atFace<Cfg>(
-                                   neighborPosition, cellInformation[cell].faceRelations[side][0]),
-                               cellInformation[cell].faceRelations[side][1],
-                               ownAtFace,
-                               neighborAtFace);
+            const auto neighborConfig = cellInformation[cell].neighborConfigIds[side];
+            if (neighborConfig == configIdOf<Cfg>()) {
+              faceMaterials<Cfg>(
+                  ownSamples,
+                  faceSamples.atFace<Cfg>(neighborPosition,
+                                          cellInformation[cell].faceRelations[side][0]),
+                  cellInformation[cell].faceRelations[side][1],
+                  ownAtFace,
+                  neighborAtFace);
+            } else {
+              // a neighbor in another variant of the configuration (see OperatorVariant): at the
+              // points of the face, its samples where it has them, else its one material
+              faceMaterials<Cfg>(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
+              dispatchConfig(neighborConfig, [&](auto neighborCfg) {
+                using NeighborCfg = decltype(neighborCfg);
+                if constexpr (!std::is_same_v<model::MaterialOf<NeighborCfg>, FaceMaterialT>) {
+                  logError() << "A face between a cell of a companion configuration (whose "
+                                "material varies inside it, or which is curved) and a cell of "
+                                "another medium is not supported yet:"
+                             << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
+                             << configName(configValue(neighborConfig)).c_str();
+                } else if constexpr (NodalFlux<NeighborCfg>) {
+                  std::array<FaceMaterialT, FluxFaceNodes<Cfg>> unused{};
+                  faceMaterials<NeighborCfg>(
+                      ownSamples,
+                      faceSamples.atFace<NeighborCfg>(neighborPosition,
+                                                      cellInformation[cell].faceRelations[side][0]),
+                      cellInformation[cell].faceRelations[side][1],
+                      unused,
+                      neighborAtFace);
+                } else {
+                  neighborAtFace.fill(
+                      ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
+                }
+              });
+            }
           } else {
             // a boundary face has no neighbor; the matrix form takes the cell's own material for
             // both sides and so does this
@@ -609,25 +641,30 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
     logError() << "The mesh has curved cells, but this build treats every cell as straight-sided. "
                   "A build with CURVILINEAR=ON takes them as they are.";
   }
-  if (meshReader.geometryOrder() > 1) {
-    // What a curved face supports is what its flux carries at its nodes, or a fault at its points.
-    // The boundary conditions that state a ghost cell apply it with the one matrix per face, which
-    // is a straight face's.
-    for (const auto& element : meshReader.getElements()) {
-      for (const auto faceType : element.boundaries) {
-        if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
-            faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
-          logError() << "A curved mesh supports regular, free-surface, outflow and fault faces so "
-                        "far, but has a face of the type"
-                     << std::string(faceTypeName(faceType)) << ".";
-        }
-      }
-    }
-  }
 
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      initializeCellLocalMatricesOfLayer<decltype(cfg)>(
+      using Cfg = decltype(cfg);
+      if constexpr (Curvilinear<Cfg>) {
+        if (meshReader.geometryOrder() > 1) {
+          // What a face of a cell that computes curved cells supports is what its flux carries at
+          // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
+          // apply it with the one matrix per face, which is a straight face's.
+          const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+          for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+            const auto& element = meshReader.getElements()[secondaryInformation[cell].meshId];
+            for (const auto faceType : element.boundaries) {
+              if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
+                  faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
+                logError() << "A curved cell supports regular, free-surface, outflow and fault "
+                              "faces so far, but has a face of the type"
+                           << std::string(faceTypeName(faceType)) << ".";
+              }
+            }
+          }
+        }
+      }
+      initializeCellLocalMatricesOfLayer<Cfg>(
           layer, meshReader, ltsStorage, clusterLayout, parameters, faceSamples);
     });
   }

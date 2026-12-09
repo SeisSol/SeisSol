@@ -159,7 +159,14 @@ def plans(config_args):
     for args in config_args:
         key = family(args)
         orders[key] = max(orders.get(key, 0), args.order)
-        counts[key] = counts.get(key, 0) + 1
+        # a companion of a configuration (a material that varies inside a cell, curved cells)
+        # writes its traces as the configuration does, and a cell reads them as they are
+        # (kernels::traceCompatible): only the configurations themselves count
+        if not (
+            getattr(args, "material_nodal", False)
+            or getattr(args, "curvilinear", False)
+        ):
+            counts[key] = counts.get(key, 0) + 1
 
     result = []
     for args in config_args:
@@ -169,7 +176,7 @@ def plans(config_args):
             for other in FAMILIES
             if other != material and (other, simulations) in orders
         }
-        with_family = counts[(material, simulations)] > 1
+        with_family = counts.get((material, simulations), 0) > 1
         result.append(
             Plan(
                 canonical_order=(

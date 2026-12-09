@@ -217,7 +217,10 @@ std::vector<std::uint64_t>
 
     const auto costDynamicRupture = vertexWeightDynamicRupture_ * dynamicRupture;
     const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
-    const auto config = runConfigs.configOfGroup(groups[cell]);
+    // the configuration the cell computes in: a companion of the one of its group where it needs
+    // one itself (its neighbours may ask for more once the mesh is partitioned)
+    const auto config = runConfigs.configOfCell(
+        groups[cell], timesteps.variants.empty() ? 0 : (timesteps.variants[cell] & 3U));
     const auto costElement = elementWeights[config];
     const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
                                 ? weightAdjustedWeights[config]

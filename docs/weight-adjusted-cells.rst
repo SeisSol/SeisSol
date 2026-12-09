@@ -9,8 +9,10 @@
 Material jumps inside a cell
 ============================
 
-With ``MATERIAL_NODAL=ON`` a cell samples its material at the points its operator
-is formed at, and a face at the points its flux is integrated at. The flux of a
+With ``MATERIAL_NODAL=ON`` a cell whose material varies inside it computes in
+the companion ``<name>-nodal`` of its configuration, as do its neighbors (see
+:doc:`build-parameters`): it samples its material at the points its operator is
+formed at, and a face at the points its flux is integrated at. The flux of a
 face is the Riemann problem of the two materials there, times the coefficient
 matrix of the cell's own, lifted into the cell. Where the material jumps inside
 a cell, that is not stable: the lift carries the material of the face into the

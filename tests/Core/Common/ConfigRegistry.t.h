@@ -10,6 +10,8 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Common/Typedefs.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
@@ -17,8 +19,10 @@
 #include "TestHelper.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -138,6 +142,65 @@ TEST_CASE(
     const ScopedEnvironment environment("SEISSOL_CONFIGURATION", std::nullopt);
     CHECK_FALSE(environmentConfig().has_value());
     CHECK(defaultConfig() == 0);
+  }
+}
+
+TEST_CASE("The companions of a configuration and the configuration of a cell" *
+          doctest::test_suite("common")) {
+  for (ConfigId id = 0; id < builtConfigCount(); ++id) {
+    const auto& value = configValue(id);
+    CAPTURE(configName(value));
+    const auto base = baseConfig(id);
+    CHECK(configValue(base).variant == OperatorVariant::Standard);
+    CHECK(baseConfig(base) == base);
+    auto ofBase = value;
+    ofBase.variant = OperatorVariant::Standard;
+    CHECK(configValue(base) == ofBase);
+
+    // the companions, each found under its variant and with the fields of its base
+    for (const auto variant :
+         {OperatorVariant::Standard, OperatorVariant::Nodal, OperatorVariant::Curved}) {
+      const auto companion = findCompanion(id, variant);
+      if (variant == OperatorVariant::Standard) {
+        CHECK(companion == base);
+      }
+      if (companion.has_value()) {
+        auto expected = ofBase;
+        expected.variant = variant;
+        CHECK(configValue(companion.value()) == expected);
+        CHECK(baseConfig(companion.value()) == base);
+      }
+    }
+
+    // a cell takes the companion of what it needs, or the next one that forms the operator at the
+    // samples as well; the base where it needs none
+    const auto nodal = findCompanion(base, OperatorVariant::Nodal);
+    const auto curved = findCompanion(base, OperatorVariant::Curved);
+    CHECK(variantConfig(base, OperatorVariant::Standard) == base);
+    CHECK(variantConfig(base, OperatorVariant::Nodal) == nodal.value_or(curved.value_or(base)));
+    CHECK(variantConfig(base, OperatorVariant::Curved) == curved.value_or(nodal.value_or(base)));
+
+    // a mesh group of the configuration: what its cells compute in, and every configuration they
+    // may compute in, the configuration first; a companion named for a group is the least its
+    // cells compute in
+    initializer::parameters::RunConfigs runConfigs;
+    runConfigs.config = id;
+    const auto all = runConfigs.configsWithCompanions();
+    REQUIRE_FALSE(all.empty());
+    CHECK(all.front() == id);
+    for (const auto variant :
+         {OperatorVariant::Standard, OperatorVariant::Nodal, OperatorVariant::Curved}) {
+      const auto cell = runConfigs.configOfCell(0, static_cast<std::uint8_t>(variant));
+      CHECK(cell == variantConfig(base, std::max(variant, value.variant)));
+      CHECK(std::ranges::find(all, cell) != all.end());
+    }
+    CHECK(runConfigs.configOfCell(0, 0) == id);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      CHECK(baseConfig(all[i]) == base);
+      for (std::size_t j = 0; j < i; ++j) {
+        CHECK(all[i] != all[j]);
+      }
+    }
   }
 }
 

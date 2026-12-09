@@ -19,12 +19,20 @@ series carry the details.
 Building and feeding it
 -----------------------
 
-``CURVILINEAR=ON`` needs ``MATERIAL_NODAL=ON`` and
-``MATERIAL_OPERATOR=assembled``, runs on the CPU, and takes the media whose flux
-decomposes into scalars per face point and that have no source term: elastic
-and acoustic, not the attenuating, the anisotropic or the poroelastic ones.
-cmake and the code generator refuse the rest. A material that does not vary is
-carried as samples that agree.
+``CURVILINEAR=ON`` builds a companion configuration ``<name>-curved`` for every
+configuration of a medium whose flux decomposes into scalars per face point and
+that has no source term: elastic and acoustic, not the attenuating, the
+anisotropic or the poroelastic ones. The companion samples the material as the
+one of ``MATERIAL_NODAL`` does, assembles its operator at the samples, and runs
+on the CPU. A material that does not vary is carried as samples that agree.
+
+A run names the configurations as before. A curved cell of the mesh computes in
+the companion of its configuration, and so does the cell on the other side of a
+fault face of it; every other cell computes in its configuration, or in its
+``-nodal`` companion where its material varies inside it (see
+:doc:`weight-adjusted-cells`). A curved cell of a configuration that has no
+companion is refused. A mesh group can name the companion itself, to have all
+of its cells compute in it.
 
 Which cells are curved, the mesh decides. PUMGen writes a mesh of gmsh whose
 cells are of a higher order (from its master at ``662398c`` on, msh 2 and 4)
@@ -63,9 +71,16 @@ straight-sided -- their nodes within :math:`10^{-8}` of their longest edge of
 where the straight-sided cell has them -- and then leaves the nodes aside; a
 mesh with a curved cell it refuses before anything is partitioned.
 
-On a straight-sided mesh a ``CURVILINEAR`` build computes what the build without
-it computes: a plane wave through a cube gives the same error norms to
-:math:`10^{-12}` and the same energies to :math:`10^{-15}`.
+On a straight-sided mesh no cell computes in the companion, and a
+``CURVILINEAR`` build computes what the build without it computes. A
+straight-sided cell that computes in the companion computes what it would in its
+configuration: a plane wave through a cube of cells all in the companion gives
+the same error norms to :math:`10^{-12}` and the same energies to
+:math:`10^{-15}`; on a cube whose cells at :math:`x < 0.5` are curved (four by
+four by four cubes, elastic, order 4), a run whose cells take the companion
+where they need it gives the receivers and the energies of a run of all cells in
+the companion to :math:`10^{-14}`, the fault output as well with a fault between
+the two halves, on one rank and on two.
 
 At order 4 a cell carries 1.7 kB of metric at the 24 points the operator is formed at and 17.3 kB
 of face rotations at the 12 points of each face, against 72 B and 1.4 kB for a

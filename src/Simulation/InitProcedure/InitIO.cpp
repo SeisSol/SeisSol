@@ -738,8 +738,8 @@ void setupWaveFieldOutput(
         target[0] = meshReader->getElements()[cells->at(index)].globalId;
       });
 
-  // the cells of every configuration of the run
-  const auto configs = seissolParams.runConfigs.configs();
+  // the cells of every configuration of the run, companions included
+  const auto configs = seissolParams.runConfigs.configsWithCompanions();
   auto& ltsStorage = memoryManager.ltsStorage();
   const auto& backmap = memoryManager.backmap();
   std::vector<ConfigId> configOfCell(cells->size());
@@ -1018,8 +1018,8 @@ void setupSurfaceOutput(
         target[0] = meshReader->getElements()[meshId].globalId * 4 + side;
       });
 
-  // the faces of every configuration of the run
-  const auto configs = seissolParams.runConfigs.configs();
+  // the faces of every configuration of the run, companions included
+  const auto configs = seissolParams.runConfigs.configsWithCompanions();
   auto& ltsStorage = memoryManager.ltsStorage();
   const auto& backmap = memoryManager.backmap();
   std::vector<ConfigId> configOfFace(freeSurfaceIntegrator->backmap.size());

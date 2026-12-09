@@ -79,8 +79,8 @@ if (SEISSOL_FACTORED_STAR MATCHES "^(true|yes|y|1)$")
 elseif (SEISSOL_FACTORED_STAR MATCHES "^(false|no|n|0)$")
   set(SEISSOL_FACTORED_STAR "off")
 endif()
-option(CURVILINEAR "Let a cell be curved: carry the rows of its inverse Jacobian at the points the operator is formed at, and the rotation and scale of a face at the points its flux is integrated at, instead of one of each per cell and per face. Needs MATERIAL_NODAL=ON with MATERIAL_OPERATOR=assembled and a medium whose flux decomposes into scalars per point and that has no source term, and runs on the CPU. Which cells are curved, the mesh decides; a curved cell is weight-adjusted with its Jacobian determinant" OFF)
-option(MATERIAL_NODAL "Let the material vary inside a cell: sample it at MATERIAL_POINTS and form the operator there, instead of one operator per cell. A face carries its flux operator the same way, at the points of the symmetric rule its flux is integrated with, where that operator is a handful of scalars of the face, which is where the medium is isotropic and one medium per cell; elsewhere the flux keeps the one operator per side built from the material of the two cells" OFF)
+option(CURVILINEAR "Build, for every configuration whose medium allows it, a companion configuration <name>-curved whose cells may be curved: a cell carries the rows of its inverse Jacobian at the points the operator is formed at, and a face its rotation and scale at the points its flux is integrated at, with the material sampled there as with MATERIAL_NODAL and the operator assembled at the samples. Needs a medium whose flux decomposes into scalars per point and that has no source term, and runs on the CPU. A curved cell of the mesh computes in the companion, the other cells in their configuration; a curved cell is weight-adjusted with its Jacobian determinant" OFF)
+option(MATERIAL_NODAL "Build, for every configuration, a companion configuration <name>-nodal in which the material varies inside a cell: it is sampled at MATERIAL_POINTS and the operator formed there, instead of one operator per cell. A face carries its flux operator the same way, at the points of the symmetric rule its flux is integrated with, where that operator is a handful of scalars of the face, which is where the medium is isotropic and one medium per cell; elsewhere the flux keeps the one operator per side built from the material of the two cells. A cell whose material varies computes in the companion, and so do its neighbors; the other cells in their configuration" OFF)
 
 set(OVERRIDE_VECTORSIZE 0 CACHE STRING "If not 0, it overrides the pre-defined architecture vector length")
 set(OVERRIDE_ALIGNMENT 0 CACHE STRING "If not 0, it overrides the pre-defined architecture alignment")
@@ -142,7 +142,7 @@ set(MATERIAL_POINTS "sq" CACHE STRING "Point set the material is sampled at insi
 set(MATERIAL_POINTS_OPTIONS sq ip)
 set_property(CACHE MATERIAL_POINTS PROPERTY STRINGS ${MATERIAL_POINTS_OPTIONS})
 
-set(MATERIAL_OPERATOR "factored" CACHE STRING "Shape a MATERIAL_NODAL build applies the operator in: factored (the coefficients scale the fixed structures at every application) or assembled (they are folded into one operator per sample point beforehand, fewer operations against a larger temporary). Both compute the same thing; which one is faster depends on the kernel and the machine.")
+set(MATERIAL_OPERATOR "factored" CACHE STRING "Shape the companions of MATERIAL_NODAL apply the operator in (those of CURVILINEAR assemble it): factored (the coefficients scale the fixed structures at every application) or assembled (they are folded into one operator per sample point beforehand, fewer operations against a larger temporary). Both compute the same thing; which one is faster depends on the kernel and the machine.")
 set(MATERIAL_OPERATOR_OPTIONS factored assembled)
 set_property(CACHE MATERIAL_OPERATOR PROPERTY STRINGS ${MATERIAL_OPERATOR_OPTIONS})
 
@@ -261,22 +261,17 @@ check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}"
 check_parameter("MATERIAL_POINTS" "${MATERIAL_POINTS}" "${MATERIAL_POINTS_OPTIONS}")
 check_parameter("MATERIAL_OPERATOR" "${MATERIAL_OPERATOR}" "${MATERIAL_OPERATOR_OPTIONS}")
 check_parameter("FACTORED_STAR" "${SEISSOL_FACTORED_STAR}" "${FACTORED_STAR_OPTIONS}")
-if (MATERIAL_NODAL AND SEISSOL_FACTORED_STAR STREQUAL "off")
+if ((MATERIAL_NODAL OR CURVILINEAR) AND SEISSOL_FACTORED_STAR STREQUAL "off")
   message(FATAL_ERROR
-    "MATERIAL_NODAL=ON needs the factored star (FACTORED_STAR=auto or on): what varies inside a "
-    "cell are the coefficients of its operator, which only a factored configuration carries.")
+    "MATERIAL_NODAL=ON and CURVILINEAR=ON need the factored star (FACTORED_STAR=auto or on): what "
+    "varies inside a cell of their companions are the coefficients of its operator, which only a "
+    "factored configuration carries.")
 endif()
-if (CURVILINEAR AND NOT MATERIAL_NODAL)
+if ((MATERIAL_NODAL OR CURVILINEAR) AND NOT MATERIAL_NARROW_DERIVATIVES)
   message(FATAL_ERROR
-    "CURVILINEAR=ON needs MATERIAL_NODAL=ON: the metric of a curved cell varies inside it "
-    "the way a material does, and goes into the operator at the same points. A constant "
-    "material is carried as samples that agree.")
-endif()
-if (CURVILINEAR AND NOT MATERIAL_OPERATOR STREQUAL "assembled")
-  message(FATAL_ERROR
-    "CURVILINEAR=ON needs MATERIAL_OPERATOR=assembled: the metric is folded into the "
-    "operator at every point once per kernel, where the factored form would fold it at "
-    "every application.")
+    "MATERIAL_NODAL=ON and CURVILINEAR=ON need MATERIAL_NARROW_DERIVATIVES=ON: their companions "
+    "read the traces of the time derivatives of the cells of their configurations as they are, "
+    "and those keep the modes of a constant operator.")
 endif()
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 

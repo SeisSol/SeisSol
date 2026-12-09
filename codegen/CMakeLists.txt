@@ -23,18 +23,6 @@ else()
   set(OVERRIDE_ALIGNMENT_PARAM "")
 endif()
 
-if (MATERIAL_NODAL)
-  set(MATERIAL_NODAL_PARAM "--material_nodal")
-else()
-  set(MATERIAL_NODAL_PARAM "")
-endif()
-
-if (CURVILINEAR)
-  set(CURVILINEAR_PARAM "--curvilinear")
-else()
-  set(CURVILINEAR_PARAM "")
-endif()
-
 if (MATERIAL_NARROW_DERIVATIVES)
   set(MATERIAL_NARROW_DERIVATIVES_PARAM "--material_narrow_derivatives")
 else()
@@ -64,13 +52,22 @@ endif()
 set(SEISSOL_CONFIGS_JSON "[")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
   foreach(FIELD TYPES NAMES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS
-          FACTORED_STARS)
+          FACTORED_STARS VARIANTS MATERIAL_OPERATORS)
     list(GET SEISSOL_CONFIG_${FIELD} ${IDX} CONFIG_${FIELD})
   endforeach()
   if (CONFIG_FACTORED_STARS)
     set(CONFIG_FACTORED_STAR "true")
   else()
     set(CONFIG_FACTORED_STAR "false")
+  endif()
+  # the variant: a material that varies inside a cell, and cells that may be curved
+  set(CONFIG_MATERIAL_NODAL "false")
+  set(CONFIG_CURVILINEAR "false")
+  if (NOT CONFIG_VARIANTS STREQUAL "standard")
+    set(CONFIG_MATERIAL_NODAL "true")
+  endif()
+  if (CONFIG_VARIANTS STREQUAL "curved")
+    set(CONFIG_CURVILINEAR "true")
   endif()
   string(SUBSTRING ${CONFIG_PRECISIONS} 0 1 CONFIG_PRECISION_PREFIX)
   if (IDX GREATER 0)
@@ -82,7 +79,9 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "\"solver\": \"${CONFIG_SOLVERS}\", \"numMechanisms\": ${CONFIG_MECHANISMS}, "
     "\"order\": ${CONFIG_ORDERS}, \"precision\": \"${CONFIG_PRECISION_PREFIX}\", "
     "\"multipleSimulations\": ${CONFIG_SIMULATIONS}, "
-    "\"factored_star\": ${CONFIG_FACTORED_STAR}}")
+    "\"factored_star\": ${CONFIG_FACTORED_STAR}, "
+    "\"material_nodal\": ${CONFIG_MATERIAL_NODAL}, \"curvilinear\": ${CONFIG_CURVILINEAR}, "
+    "\"material_operator\": \"${CONFIG_MATERIAL_OPERATORS}\"}")
 endforeach()
 string(APPEND SEISSOL_CONFIGS_JSON "\n]\n")
 # written only when its content changes: the code generation depends on it, and a rerun of CMake
@@ -123,10 +122,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--multipleSimulations" ${NUMBER_OF_FUSED_SIMULATIONS}
      "--PlasticityMethod" ${PLASTICITY_METHOD}
      "--material_points" ${MATERIAL_POINTS}
-     ${MATERIAL_NODAL_PARAM}
-     ${CURVILINEAR_PARAM}
      ${MATERIAL_NARROW_DERIVATIVES_PARAM}
-     "--material_operator" ${MATERIAL_OPERATOR}
      "--gemm_tools" ${GEMM_TOOLS_LIST}
      "--drQuadRule" ${DR_QUAD_RULE}
      "--executable_libxsmm=${Libxsmm_executable_PROGRAM}"

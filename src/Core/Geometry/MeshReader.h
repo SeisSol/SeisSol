@@ -37,6 +37,9 @@ struct GhostElementMetadata {
   size_t globalId{};
   std::size_t clusterId{};
   double timestep{};
+  /** Element::variant and Element::materialVaries of the ghost cell */
+  int variant{};
+  int materialVaries{};
 };
 
 struct LinearGhostCell {
@@ -136,9 +139,13 @@ class MeshReader {
   /// where `weightAdjusted` or `curved` is empty), for a reader that does not compute them while
   /// reading (see inlineTimestepCompute()); the cells all go into cluster 0 then (global time
   /// stepping).
+  /** The variants of the cells (Element::variant), in the order of getElements(). */
+  void setVariants(const std::vector<std::uint8_t>& variants);
+
   void setTimesteps(const std::vector<double>& cellTimesteps,
                     const std::vector<std::uint8_t>& weightAdjusted,
-                    const std::vector<std::uint8_t>& curved = {});
+                    const std::vector<std::uint8_t>& curved = {},
+                    const std::vector<std::uint8_t>& variants = {});
 
   // scalingMatrix is stored column-major, i.e.
   // scalingMatrix_ij = scalingMatrix[j][i]

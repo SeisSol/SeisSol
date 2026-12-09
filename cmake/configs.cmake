@@ -55,6 +55,76 @@ foreach(_name IN LISTS _further_configs)
   list(APPEND SEISSOL_CONFIG_SIMULATIONS ${_config_SIMULATIONS})
 endforeach()
 
+# The variants of the configurations: where the build lets the material vary inside a cell
+# (MATERIAL_NODAL) or lets a cell be curved (CURVILINEAR), a configuration whose material allows it
+# gets a companion that does, named after it: <name>-nodal, <name>-curved. A run names the
+# configurations of the list (the bases); a cell computes in the base of its mesh group, or in a
+# companion of it where it needs one (see OperatorVariant and initializer::closeVariants).
+# SEISSOL_CONFIG_VARIANTS holds standard, nodal or curved per configuration, SEISSOL_CONFIG_BASES
+# the index of its base.
+set(SEISSOL_CONFIG_VARIANTS)
+set(SEISSOL_CONFIG_BASES)
+list(LENGTH _config_names _base_count)
+math(EXPR _base_last "${_base_count} - 1")
+foreach(_base RANGE ${_base_last})
+  list(APPEND SEISSOL_CONFIG_VARIANTS standard)
+  list(APPEND SEISSOL_CONFIG_BASES ${_base})
+endforeach()
+set(_curved_skipped)
+set(_nodal_skipped)
+foreach(_base RANGE ${_base_last})
+  foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+    list(GET SEISSOL_CONFIG_${FIELD} ${_base} _base_${FIELD})
+  endforeach()
+  list(GET _config_names ${_base} _base_name)
+  seissol_solver_of(_base_solver ${_base_MATERIALS})
+  set(_variants)
+  if (MATERIAL_NODAL)
+    if (WITH_GPU AND _base_solver STREQUAL "stp")
+      # the predictor at the samples keeps the whole space-time field of a cell at the sample
+      # points, and tensorforge asks for more shared memory for it than a block has (144 KiB
+      # against 99 KiB on sm_120, order 6, double precision)
+      list(APPEND _nodal_skipped ${_base_name})
+    else()
+      list(APPEND _variants nodal)
+    endif()
+  endif()
+  if (CURVILINEAR)
+    if (NOT _base_MATERIALS MATCHES "^(elastic|acoustic)$")
+      # a curved face applies its flux at its nodes, as scalars of the face per point, which only
+      # the isotropic media without memory variables have; and a curved cell takes the rate of the
+      # momentum in the weak form, whose volume term together with a source term has not been done
+      list(APPEND _curved_skipped ${_base_name})
+    else()
+      list(APPEND _variants curved)
+    endif()
+  endif()
+  foreach(_variant IN LISTS _variants)
+    list(APPEND _config_names "${_base_name}-${_variant}")
+    foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+      list(APPEND SEISSOL_CONFIG_${FIELD} ${_base_${FIELD}})
+    endforeach()
+    list(APPEND SEISSOL_CONFIG_VARIANTS ${_variant})
+    list(APPEND SEISSOL_CONFIG_BASES ${_base})
+  endforeach()
+endforeach()
+if (_nodal_skipped)
+  message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
+    "${_nodal_skipped}: the space-time predictor at the samples does not fit into a block of a GPU.")
+endif()
+if (_curved_skipped)
+  list(LENGTH _curved_skipped _curved_skipped_count)
+  if (_curved_skipped_count EQUAL _base_count)
+    message(FATAL_ERROR "CURVILINEAR=ON is not available for ${_curved_skipped} yet: curved cells "
+      "are done for the elastic and the acoustic medium (a curved face applies its flux as scalars "
+      "of the face per point, and a curved cell takes the rate of the momentum in the weak form, "
+      "whose volume term together with a source term has not been done).")
+  endif()
+  message(WARNING "CURVILINEAR=ON: no companion with curved cells for ${_curved_skipped}: curved "
+    "cells are done for the elastic and the acoustic medium. A mesh with a curved cell of them is "
+    "refused.")
+endif()
+
 set(SEISSOL_CONFIG_TYPES)
 foreach(_name IN LISTS _config_names)
   seissol_config_type(_type ${_name})
@@ -69,32 +139,22 @@ math(EXPR SEISSOL_CONFIG_LAST "${SEISSOL_CONFIG_COUNT} - 1")
 # holds TRUE or FALSE per configuration. A solver that does not declare the decomposition keeps its
 # matrices whatever this says (see WavePropagation/Physics/OperatorLayout.h).
 set(SEISSOL_CONFIG_FACTORED_STARS)
-foreach(_name IN LISTS _config_names)
-  if (SEISSOL_FACTORED_STAR STREQUAL "on")
-    list(APPEND SEISSOL_CONFIG_FACTORED_STARS TRUE)
-  elseif (SEISSOL_FACTORED_STAR STREQUAL "off")
-    list(APPEND SEISSOL_CONFIG_FACTORED_STARS FALSE)
-  elseif (MATERIAL_NODAL OR CURVILINEAR)
+# and the shape a configuration applies the operator at its samples in (MATERIAL_OPERATOR): a
+# curved one assembles it, since its metric is folded into the operator at every point once per
+# kernel, where the factored form would fold it at every application
+set(SEISSOL_CONFIG_MATERIAL_OPERATORS)
+foreach(_variant IN LISTS SEISSOL_CONFIG_VARIANTS)
+  if (NOT _variant STREQUAL "standard" OR SEISSOL_FACTORED_STAR STREQUAL "on")
     list(APPEND SEISSOL_CONFIG_FACTORED_STARS TRUE)
   else()
     list(APPEND SEISSOL_CONFIG_FACTORED_STARS FALSE)
   endif()
-endforeach()
-
-# A material that varies inside a cell and curved cells assume one configuration in their setup;
-# for now they need a build of exactly one configuration.
-set(_single_configuration_options "")
-foreach(_option MATERIAL_NODAL CURVILINEAR)
-  if (${_option})
-    list(APPEND _single_configuration_options "${_option}=ON")
+  if (_variant STREQUAL "curved")
+    list(APPEND SEISSOL_CONFIG_MATERIAL_OPERATORS assembled)
+  else()
+    list(APPEND SEISSOL_CONFIG_MATERIAL_OPERATORS ${MATERIAL_OPERATOR})
   endif()
 endforeach()
-if (_single_configuration_options AND SEISSOL_CONFIG_COUNT GREATER 1)
-  list(JOIN _single_configuration_options ", " _single_configuration_options)
-  message(FATAL_ERROR
-    "${_single_configuration_options} need a build of exactly one configuration for now; "
-    "CONFIGS gives ${SEISSOL_CONFIG_COUNT}.")
-endif()
 
 # the solver of each configuration follows from its material, as SOLVER chooses it for the build
 set(SEISSOL_CONFIG_SOLVERS)
@@ -105,24 +165,6 @@ endforeach()
 
 set(SEISSOL_SOLVERS_USED ${SEISSOL_CONFIG_SOLVERS})
 list(REMOVE_DUPLICATES SEISSOL_SOLVERS_USED)
-
-# (here, where the materials of the configurations are known)
-if (CURVILINEAR AND "${SEISSOL_CONFIG_MATERIALS}" MATCHES "visco|poro")
-  message(FATAL_ERROR
-    "CURVILINEAR=ON is not available for ${SEISSOL_CONFIG_MATERIALS} yet: a curved cell takes "
-    "the rate of the momentum in the weak form, and its volume term together with a source "
-    "term has not been done.")
-endif()
-
-# (here, where the solvers of the configurations are known: SOLVER=auto gives a poroelastic one the
-# space-time predictor)
-if (WITH_GPU AND MATERIAL_NODAL AND "stp" IN_LIST SEISSOL_SOLVERS_USED)
-  message(FATAL_ERROR
-    "MATERIAL_NODAL=ON is not available for the space-time predictor (stp) on a GPU: the "
-    "predictor at the samples keeps the whole space-time field of a cell at the sample points, "
-    "and tensorforge asks for more shared memory for it than a block has (144 KiB against "
-    "99 KiB on sm_120, order 6, double precision).")
-endif()
 
 if ((NOT SOLVER STREQUAL "auto") AND (NOT SOLVER IN_LIST SEISSOL_SOLVERS_USED))
   set(_materials ${SEISSOL_CONFIG_MATERIALS})

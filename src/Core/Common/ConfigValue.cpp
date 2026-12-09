@@ -45,6 +45,13 @@ constexpr std::array<NameEntry<BasisType>, 3> BasisNames{{
     {BasisType::Bernstein, "bernstein"},
 }};
 
+// the variants of the companions; a base has none in its name
+constexpr std::array<NameEntry<OperatorVariant>, 3> VariantNames{{
+    {OperatorVariant::Standard, ""},
+    {OperatorVariant::Nodal, "nodal"},
+    {OperatorVariant::Curved, "curved"},
+}};
+
 constexpr std::array<RealType, 2> Precisions{RealType::F32, RealType::F64};
 
 template <typename T, std::size_t N>
@@ -117,6 +124,8 @@ std::string_view drQuadRuleName(DRQuadRuleType rule) { return nameOf(DRQuadRuleN
 
 std::string_view basisName(BasisType basis) { return nameOf(BasisNames, basis); }
 
+std::string_view variantName(OperatorVariant variant) { return nameOf(VariantNames, variant); }
+
 std::string configName(const ConfigValue& value) {
   std::string name;
   name += materialTypeName(value.materialType);
@@ -128,6 +137,10 @@ std::string configName(const ConfigValue& value) {
   name += stringRealType(value.precision);
   if (value.numSimulations != 1) {
     name += "-s" + std::to_string(value.numSimulations);
+  }
+  if (value.variant != OperatorVariant::Standard) {
+    name += '-';
+    name += variantName(value.variant);
   }
   return name;
 }
@@ -173,6 +186,14 @@ std::optional<ConfigValue> parseConfigName(std::string_view name) {
     ++next;
   }
 
+  if (!peek().empty()) {
+    if (const auto variant = entryOf(VariantNames, peek());
+        variant.has_value() && variant.value() != OperatorVariant::Standard) {
+      value.variant = variant.value();
+      ++next;
+    }
+  }
+
   if (next != tokens.size()) {
     return std::nullopt;
   }
@@ -191,6 +212,10 @@ std::string describeConfig(const ConfigValue& value) {
   stream << "Convergence order: " << value.convergenceOrder << "\n";
   stream << "Precision: " << stringRealType(value.precision) << "\n";
   stream << "Fused simulations: " << value.numSimulations << "\n";
+  if (value.variant != OperatorVariant::Standard) {
+    stream << "Variant: " << variantName(value.variant) << " (a companion, see MATERIAL_NODAL and "
+           << "CURVILINEAR)\n";
+  }
   return stream.str();
 }
 

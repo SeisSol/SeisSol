@@ -60,6 +60,24 @@ std::optional<ConfigId> findConfig(const ConfigValue& value);
 /// The id of the configuration with the given canonical name, if it is built into the executable.
 std::optional<ConfigId> findConfig(std::string_view name);
 
+/// The companion of the built configuration `id` of the variant `variant` (see OperatorVariant):
+/// the configuration whose value is that of `id` but for its variant, if it is built.
+std::optional<ConfigId> findCompanion(ConfigId id, OperatorVariant variant);
+
+/// The base of the built configuration `id`: itself where it is one, else the configuration it is
+/// a companion of.
+ConfigId baseConfig(ConfigId id);
+
+/// The configuration a cell computes in whose base is `base` and whose operator needs at least the
+/// variant `variant`: the companion of that variant, else the other companion, which forms the
+/// operator at the samples as well, else the base.
+ConfigId variantConfig(ConfigId base, OperatorVariant variant);
+
+/// The configurations `configs` by their bases (see baseConfig): a group per base, in the order of
+/// the first of its configurations in `configs`, each in the order of `configs`. The configurations
+/// of a group hold the degrees of freedom of a cell alike (see OperatorVariant).
+std::vector<std::vector<ConfigId>> groupedByBase(const std::vector<ConfigId>& configs);
+
 /// The names of the configurations built into the executable, in the order of their ids,
 /// separated by commas.
 std::string builtConfigNames();

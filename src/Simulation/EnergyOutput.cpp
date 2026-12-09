@@ -154,11 +154,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
     // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
     // Jacobian determinant there instead; its material varies inside it, so it takes the path of
-    // such a material below.
+    // such a material below. Only a configuration that computes curved cells takes their map (its
+    // cells take that path); another one computes every cell as the straight one of its vertices,
+    // also in a mesh of a higher order.
     auto jacobiDet = 6 * volume;
     std::array<double, EnergyQuadrature<Cfg>::Points> jacobians{};
     jacobians.fill(1.0);
-    if (mesh.geometryOrder() > 1) {
+    if (Curvilinear<Cfg> && mesh.geometryOrder() > 1) {
       const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
       for (std::size_t qp = 0; qp < jacobians.size(); ++qp) {
         jacobians[qp] =

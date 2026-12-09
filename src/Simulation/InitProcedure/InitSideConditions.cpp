@@ -200,7 +200,8 @@ void initInitialCondition(seissol::SeisSol& seissolInstance) {
       return configValue(first).materialType == configValue(second).materialType &&
              configValue(first).relaxationMechanisms == configValue(second).relaxationMechanisms;
     };
-    const auto configs = seissolInstance.parameters().runConfigs.configs();
+    // a companion after its configuration, so that it sets up the scenario as that one does
+    const auto configs = seissolInstance.parameters().runConfigs.configsWithCompanions();
     for (const auto config : configs) {
       for (const auto reference : configs) {
         if (sameMaterial(reference, config) && firstCell[reference].has_value()) {

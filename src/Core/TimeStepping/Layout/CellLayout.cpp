@@ -112,14 +112,15 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
                       const parameters::RunConfigs& runConfigs) {
   const auto rank = seissol::Mpi::mpi.rank();
 
-  // every cell computes in the configuration of its mesh group, ghost cells included
+  // every cell computes in the configuration of its mesh group, or in a companion of it where it
+  // needs one (Element::variant), ghost cells included
   CellColors colors;
   colors.cells.resize(meshReader.getElements().size());
   for (std::size_t i = 0; i < colors.cells.size(); ++i) {
     const auto& element = meshReader.getElements()[i];
     const auto halo = geometry::isCopy(element, rank) ? HaloType::Copy : HaloType::Interior;
-    colors.cells[i] =
-        colorMap.color(halo, element.clusterId, runConfigs.configOfGroup(element.group));
+    colors.cells[i] = colorMap.color(
+        halo, element.clusterId, runConfigs.configOfCell(element.group, element.variant));
   }
 
   colors.ghostCells.resize(meshReader.linearGhostlayer().size());
@@ -127,8 +128,10 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
     const auto& element =
         meshReader.getGhostlayerMetadata().at(linearGhost.rank)[linearGhost.inRankIndices[0]];
     const auto halo = HaloType::Ghost;
-    colors.ghostCells[i] =
-        colorMap.color(halo, element.clusterId, runConfigs.configOfGroup(element.group));
+    colors.ghostCells[i] = colorMap.color(
+        halo,
+        element.clusterId,
+        runConfigs.configOfCell(element.group, static_cast<std::uint8_t>(element.variant)));
   }
   return colors;
 }

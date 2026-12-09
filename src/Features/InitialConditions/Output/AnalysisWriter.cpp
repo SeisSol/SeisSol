@@ -78,16 +78,18 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
   logInfo() << "Print analysis for initial conditions" << static_cast<int>(initialConditionType)
             << " at time " << simulationTime;
 
-  // every configuration of the run is compared on its own cells, in its quantities
-  const auto configs = storage_->configs();
-  for (const auto config : configs) {
-    dispatchConfig(config, [&](auto cfg) {
+  // every configuration of the run is compared on its own cells, in its quantities, together with
+  // the cells of its companions (see OperatorVariant), which hold their degrees of freedom alike
+  const auto groups = groupedByBase(storage_->configs());
+  for (const auto& group : groups) {
+    dispatchConfig(group.front(), [&](auto cfg) {
       using Cfg = decltype(cfg);
-      if (configs.size() == 1) {
-        printAnalysisOf<Cfg>(simulationTime, "", fileNamePrefix_ + "-analysis.csv");
+      if (groups.size() == 1) {
+        printAnalysisOf<Cfg>(simulationTime, group, "", fileNamePrefix_ + "-analysis.csv");
       } else {
-        const auto name = configName(configValue(config));
+        const auto name = configName(configValue(group.front()));
         printAnalysisOf<Cfg>(simulationTime,
+                             group,
                              " (configuration " + name + ")",
                              fileNamePrefix_ + "-analysis-" + name + ".csv");
       }
@@ -97,16 +99,25 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
 
 template <typename Cfg>
 void AnalysisWriter::printAnalysisOf(double simulationTime,
+                                     const std::vector<ConfigId>& group,
                                      const std::string& configLabel,
                                      const std::string& fileName) {
   using real = Real<Cfg>;
   const auto& mpi = seissol::Mpi::mpi;
   const auto initialConditionType = initialization_.type;
 
-  // the cells of the configuration
+  // the cells of the configurations of the group, which they read as the first one of it does
   std::vector<const LTS::Layer*> layers;
   for (const auto& layer : storage_->leaves(Ghost)) {
-    if (layer.getIdentifier().config == configIdOf<Cfg>()) {
+    const auto config = layer.getIdentifier().config;
+    if (std::ranges::find(group, config) != group.end()) {
+      dispatchConfig(config, [&](auto layerCfg) {
+        if (tensor::Q<decltype(layerCfg)>::size() != tensor::Q<Cfg>::size()) {
+          logError() << "The configurations" << configName(configValue(config)).c_str() << "and"
+                     << configName(configValue(configIdOf<Cfg>())).c_str()
+                     << "hold the degrees of freedom of a cell differently.";
+        }
+      });
       layers.push_back(&layer);
     }
   }

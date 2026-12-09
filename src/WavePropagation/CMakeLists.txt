@@ -25,6 +25,7 @@ add_library(seissol-wavepropagation OBJECT
     Setup/DirichletCondition.cpp
     Setup/MaterialParameterDB.cpp
     Setup/Timesteps.cpp
+    Setup/Variants.cpp
     Solver/ConfigBoundary.cpp
     Solver/LocalIntegrationRecorder.cpp
     Solver/NeighIntegrationRecorder.cpp

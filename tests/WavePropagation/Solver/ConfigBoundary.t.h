@@ -252,6 +252,41 @@ void checkConversion() {
   }
 }
 
+/// A face towards a neighbor of the configuration `NeighborCfg`, a companion of the configuration
+/// `Cfg` or its base, whose trace the cell reads as it is: the conversion leaves its traces alone.
+template <typename Cfg, typename NeighborCfg>
+void checkLeftAlone() {
+  CellLocalInformation info{};
+  info.faceTypes = {
+      FaceType::Regular, FaceType::FreeSurface, FaceType::FreeSurface, FaceType::FreeSurface};
+  info.neighborConfigIds = {configIdOf<NeighborCfg>(),
+                            std::numeric_limits<std::uint32_t>::max(),
+                            std::numeric_limits<std::uint32_t>::max(),
+                            std::numeric_limits<std::uint32_t>::max()};
+  kernels::ConfigBoundary<Cfg> boundary({configIdOf<Cfg>(), configIdOf<NeighborCfg>()});
+  boundary.setIntervals(1.0, 0.0, 1.0);
+  CHECK_FALSE(kernels::coupledFace<Cfg>(info, 0, nullptr));
+
+  alignas(Alignment) std::array<Real<NeighborCfg>, tensor::faceTrace<NeighborCfg>::size()> trace{};
+  alignas(Alignment) std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> zeroTrace{};
+  alignas(Alignment) std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> buffer{};
+  const std::array<void*, Cell::NumFaces> faceNeighbors{trace.data(), nullptr, nullptr, nullptr};
+  const std::array<Real<Cfg>*, Cell::NumFaces> traceBuffers{
+      buffer.data(), nullptr, nullptr, nullptr};
+  const std::array<Real<Cfg>*, Cell::NumFaces> couplings{};
+  std::array<const Real<Cfg>*, Cell::NumFaces> neighborTraces{};
+  std::array<const Real<Cfg>*, Cell::NumFaces> coupledTraces{};
+  boundary.computeNeighborTraces(info,
+                                 couplings,
+                                 faceNeighbors,
+                                 zeroTrace.data(),
+                                 traceBuffers,
+                                 neighborTraces,
+                                 coupledTraces);
+  CHECK(neighborTraces[0] == nullptr);
+  CHECK(coupledTraces[0] == nullptr);
+}
+
 #ifdef ACL_DEVICE
 /// Converts what a neighbor of the configuration `NeighborCfg` wrote on a face with the batched
 /// kernels on the device, and compares the result with the conversion on the host, all of it.
@@ -390,7 +425,13 @@ TEST_CASE("The trace of a neighbor of another configuration converts into the on
         const auto neighbor = configName(configValue(configIdOf<NeighborCfg>()));
         CAPTURE(cell);
         CAPTURE(neighbor);
-        configboundarytest::checkConversion<Cfg, NeighborCfg>();
+        if (kernels::traceCompatible(configIdOf<Cfg>(), configIdOf<NeighborCfg>())) {
+          // a companion of the configuration (see OperatorVariant), whose trace the cell reads as
+          // it is: the conversion leaves the face alone
+          configboundarytest::checkLeftAlone<Cfg, NeighborCfg>();
+        } else {
+          configboundarytest::checkConversion<Cfg, NeighborCfg>();
+        }
       }
     });
   });
@@ -412,7 +453,10 @@ TEST_CASE("On GPUs a neighbor of another configuration converts as on the host")
         const auto neighbor = configName(configValue(configIdOf<NeighborCfg>()));
         CAPTURE(cell);
         CAPTURE(neighbor);
-        configboundarytest::checkBatchedConversion<Cfg, NeighborCfg>();
+        // (a companion of the configuration is read as it is, see the test on the host)
+        if (!kernels::traceCompatible(configIdOf<Cfg>(), configIdOf<NeighborCfg>())) {
+          configboundarytest::checkBatchedConversion<Cfg, NeighborCfg>();
+        }
       }
     });
   });

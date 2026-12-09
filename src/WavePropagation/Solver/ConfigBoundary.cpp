@@ -144,8 +144,8 @@ bool coupledFace(const CellLocalInformation& cellInformation,
                  std::size_t face,
                  std::size_t* family) {
   const auto neighborConfig = cellInformation.neighborConfigIds[face];
-  if (cellInformation.faceTypes[face] != FaceType::Regular || neighborConfig == configIdOf<Cfg>() ||
-      neighborConfig >= builtConfigCount()) {
+  if (cellInformation.faceTypes[face] != FaceType::Regular ||
+      traceCompatible(configIdOf<Cfg>(), neighborConfig)) {
     return false;
   }
   return dispatchConfig(neighborConfig, [&](auto neighborCfg) {
@@ -155,6 +155,39 @@ bool coupledFace(const CellLocalInformation& cellInformation,
     }
     return CoupledConvertible<Cfg, NeighborCfg>;
   });
+}
+
+bool traceCompatible(ConfigId cell, ConfigId neighbor) {
+  if (cell == neighbor || cell >= builtConfigCount() || neighbor >= builtConfigCount()) {
+    return true;
+  }
+  // per pair of configurations, once
+  static const auto Compatible = [] {
+    const auto count = builtConfigCount();
+    std::vector<bool> table(count * count, false);
+    for (ConfigId first = 0; first < count; ++first) {
+      for (ConfigId second = 0; second < count; ++second) {
+        if (first == second) {
+          table[first * count + second] = true;
+          continue;
+        }
+        if (baseConfig(first) != baseConfig(second)) {
+          continue;
+        }
+        table[first * count + second] = dispatchConfig(first, [&](auto firstCfg) {
+          return dispatchConfig(second, [&](auto secondCfg) {
+            using First = decltype(firstCfg);
+            using Second = decltype(secondCfg);
+            return std::is_same_v<Real<First>, Real<Second>> &&
+                   SolverOf<First>::FaceTraceSize == SolverOf<Second>::FaceTraceSize &&
+                   SolverOf<First>::FaceDerivativesSize == SolverOf<Second>::FaceDerivativesSize;
+          });
+        });
+      }
+    }
+    return table;
+  }();
+  return Compatible[cell * builtConfigCount() + neighbor];
 }
 
 bool deviceConvertible(ConfigId cell, ConfigId neighbor) {
@@ -196,7 +229,7 @@ template <typename Cfg>
 ConfigBoundary<Cfg>::ConfigBoundary(const std::vector<ConfigId>& configs)
     : neighbors_(builtConfigCount()), devicePools_(builtConfigCount(), nullptr) {
   for (const auto config : configs) {
-    if (config != configIdOf<Cfg>()) {
+    if (!traceCompatible(configIdOf<Cfg>(), config)) {
       neighbors_.at(config) = Neighbor{};
       empty_ = false;
     }
@@ -232,7 +265,7 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     const auto neighborConfig = cellInformation.neighborConfigIds[face];
     if (cellInformation.faceTypes[face] != FaceType::Regular ||
-        neighborConfig == configIdOf<Cfg>()) {
+        traceCompatible(configIdOf<Cfg>(), neighborConfig)) {
       continue;
     }
     assert(neighborConfig < neighbors_.size() && neighbors_[neighborConfig].has_value());

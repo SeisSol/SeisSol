@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_INITIALCONDITIONS_OUTPUT_ANALYSISWRITER_H_
 #define SEISSOL_SRC_FEATURES_INITIALCONDITIONS_OUTPUT_ANALYSISWRITER_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/HostData.h"
@@ -44,10 +45,13 @@ class AnalysisWriter {
   LTS::Storage* storage_{nullptr};
   std::size_t simulationCount_{1};
 
-  /// Compares the cells of the configuration `Cfg` with the initial condition; `configLabel` tells
-  /// the configuration apart in the log, `fileName` is the table the errors go to.
+  /// Compares the cells of the configurations `group` with the initial condition, which hold their
+  /// degrees of freedom as the first of them, `Cfg`, does (a configuration and its companions);
+  /// `configLabel` tells the configuration apart in the log, `fileName` is the table the errors go
+  /// to.
   template <typename Cfg>
   void printAnalysisOf(double simulationTime,
+                       const std::vector<ConfigId>& group,
                        const std::string& configLabel,
                        const std::string& fileName);
 

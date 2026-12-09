@@ -485,7 +485,7 @@ def main():
         cmdArgsDict["targets"] = targets
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
         cmdArgsDict["material_points"] = materialPoints
-        cmdArgsDict["material_operator"] = cmdLineArgs.material_operator
+        cmdArgsDict["material_operator"] = args.material_operator
 
         equationsModuleName = f"kernels.equations.{args.equations}"
 

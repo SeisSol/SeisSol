@@ -10,6 +10,7 @@
 
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/PreProcessorMacros.h"
@@ -31,6 +32,7 @@
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -181,13 +183,15 @@ void projectEasiInitialField(const parameters::SimulationFiles& iniFields,
                              LTS::Storage& storage,
                              bool needsTime,
                              const data::EasiContext& easi) {
-  // the fields are sampled at the points of each configuration, once for all of its layers
-  for (const auto config : storage.configs()) {
-    dispatchConfig(config, [&](auto cfg) {
+  // the fields are sampled at the points of each configuration, once for all of its layers and
+  // those of its companions (see OperatorVariant), which have its points and hold their degrees
+  // of freedom alike
+  for (const auto& group : groupedByBase(storage.configs())) {
+    dispatchConfig(group.front(), [&](auto cfg) {
       using Cfg = decltype(cfg);
       const auto data = projectEasiFields<Cfg>(iniFields.files, 0, meshReader, needsTime, easi);
       for (auto& layer : storage.leaves(Ghost)) {
-        if (layer.getIdentifier().config == config) {
+        if (std::ranges::find(group, layer.getIdentifier().config) != group.end()) {
           projectEasiFieldsOnLayer<Cfg>(
               data, iniFields.files.size(), iniFields.fileOfSimulation, layer);
         }

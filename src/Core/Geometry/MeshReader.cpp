@@ -369,20 +369,24 @@ void MeshReader::exchangeGhostlayerMetadata() {
   MPI_Datatype ghostElementTypePre = MPI_DATATYPE_NULL;
 
   // assume that all vertices are stored contiguously
-  const int datatypeCount = 6;
-  const std::vector<int> datatypeBlocklen{Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1};
+  const int datatypeCount = 8;
+  const std::vector<int> datatypeBlocklen{Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1, 1, 1};
   const std::vector<MPI_Aint> datatypeDisplacement{offsetof(GhostElementMetadata, vertices),
                                                    offsetof(GhostElementMetadata, group),
                                                    offsetof(GhostElementMetadata, localId),
                                                    offsetof(GhostElementMetadata, globalId),
                                                    offsetof(GhostElementMetadata, clusterId),
-                                                   offsetof(GhostElementMetadata, timestep)};
+                                                   offsetof(GhostElementMetadata, timestep),
+                                                   offsetof(GhostElementMetadata, variant),
+                                                   offsetof(GhostElementMetadata, materialVaries)};
   const std::vector<MPI_Datatype> datatypeDatatype{MPI_DOUBLE,
                                                    MPI_INT,
                                                    PUML::MPITypeInfer<size_t>::type(),
                                                    PUML::MPITypeInfer<size_t>::type(),
                                                    Mpi::castToMpiType<std::size_t>(),
-                                                   MPI_DOUBLE};
+                                                   MPI_DOUBLE,
+                                                   MPI_INT,
+                                                   MPI_INT};
 
   MPI_Type_create_struct(datatypeCount,
                          datatypeBlocklen.data(),
@@ -416,6 +420,8 @@ void MeshReader::exchangeGhostlayerMetadata() {
       ghost.globalId = element.globalId;
       ghost.clusterId = element.clusterId;
       ghost.timestep = element.timestep;
+      ghost.variant = element.variant;
+      ghost.materialVaries = element.materialVaries ? 1 : 0;
     }
 
     // TODO(David): evaluate, if MPI_Ssend (instead of just MPI_Send) makes sense here?
@@ -490,9 +496,16 @@ void MeshReader::linearizeGhostlayer() {
   }
 }
 
+void MeshReader::setVariants(const std::vector<std::uint8_t>& variants) {
+  for (auto [cell, variant] : seissol::common::zip(elements_, variants)) {
+    cell.variant = variant;
+  }
+}
+
 void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
                               const std::vector<std::uint8_t>& weightAdjusted,
-                              const std::vector<std::uint8_t>& curved) {
+                              const std::vector<std::uint8_t>& curved,
+                              const std::vector<std::uint8_t>& variants) {
   for (auto [cell, timestep] : seissol::common::zip(elements_, cellTimesteps)) {
     cell.timestep = timestep;
 
@@ -504,6 +517,11 @@ void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
   }
   for (auto [cell, isCurved] : seissol::common::zip(elements_, curved)) {
     cell.curved = isCurved != 0;
+  }
+  // (GlobalTimestep::variants)
+  for (auto [cell, variant] : seissol::common::zip(elements_, variants)) {
+    cell.variant = variant & 3U;
+    cell.materialVaries = (variant & 4U) != 0;
   }
 }
 

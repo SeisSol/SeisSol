@@ -41,13 +41,15 @@ struct ConfigValue {
   model::MaterialType materialType{};
   RealType precision{};
   std::size_t numSimulations{};
+  /// a base configuration, or one of its companions (see OperatorVariant)
+  OperatorVariant variant{OperatorVariant::Standard};
 };
 
 constexpr bool operator==(const ConfigValue& lhs, const ConfigValue& rhs) {
   return lhs.convergenceOrder == rhs.convergenceOrder &&
          lhs.relaxationMechanisms == rhs.relaxationMechanisms &&
          lhs.materialType == rhs.materialType && lhs.precision == rhs.precision &&
-         lhs.numSimulations == rhs.numSimulations;
+         lhs.numSimulations == rhs.numSimulations && lhs.variant == rhs.variant;
 }
 
 constexpr bool operator!=(const ConfigValue& lhs, const ConfigValue& rhs) { return !(lhs == rhs); }
@@ -65,12 +67,16 @@ std::string_view drQuadRuleName(DRQuadRuleType rule);
 /// `bernstein`.
 std::string_view basisName(BasisType basis);
 
+/// The name of a variant of a configuration, as its configuration name ends with it: empty for a
+/// base, "nodal" or "curved" for a companion.
+std::string_view variantName(OperatorVariant variant);
+
 /**
  * @brief The canonical name of a configuration.
  *
  * It lists every field of the value in a fixed order, as
  *
- *     <material>[-m<mechanisms>]-o<order>-<precision>[-s<simulations>]
+ *     <material>[-m<mechanisms>]-o<order>-<precision>[-s<simulations>][-<variant>]
  *
  * e.g. `elastic-o6-f64` or `viscoelastic-m3-o4-f32-s8`. Every part after the material starts with a
  * letter that says what it is. The mechanisms are left out when there are none, the simulations

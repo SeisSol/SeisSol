@@ -8,6 +8,8 @@
 #include "Timesteps.h"
 
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
@@ -29,11 +31,13 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <memory>
 #include <mpi.h>
 #include <string>
+#include <type_traits>
 #include <utils/logger.h>
 #include <vector>
 
@@ -86,7 +90,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
   constexpr std::size_t NoSet = std::numeric_limits<std::size_t>::max();
   std::size_t sampleSet = NoSet;
   std::size_t faceSet = NoSet;
-  if (wavePropagation.materialNodal) {
+  if (NodalMaterial<Cfg> && wavePropagation.materialNodal) {
     sampleSet = queryGens.size();
     queryGens.push_back(
         std::make_shared<NodalPointGenerator>(cellsOfConfig, materialPoints<Cfg>()));
@@ -141,6 +145,9 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       double materialMaxTimestep = std::numeric_limits<double>::max();
       ImpedanceSpread spread;
       ImpedanceJump<Cfg> jump(faceBasis);
+      // whether the material varies inside the cell: whether a sample differs from the first one
+      // in a parameter by more than rounding
+      bool materialVaries = false;
       for (std::size_t set = 0; set < queryGens.size(); ++set) {
         const auto perCell = queryGens[set]->outputPerCell();
         for (std::size_t point = 0; point < perCell; ++point) {
@@ -151,6 +158,16 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           materialMaxTimestep = std::min(materialMaxTimestep, material.maximumTimestep());
           if (set < operatorSets) {
             spread.add(material);
+          }
+          if (set == sampleSet && point > 0 && !materialVaries) {
+            const auto& first = materials[set][i * perCell];
+            for (const auto& [name, member] : Material::ParameterMap) {
+              const double reference = first.*member;
+              if (std::abs(material.*member - reference) >
+                  1.0e-12 * std::max(1.0, std::abs(reference))) {
+                materialVaries = true;
+              }
+            }
           }
           if (fitsJumps && set == sampleSet) {
             jump.add(point, material);
@@ -198,9 +215,31 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
             timestep.curved[cells[i]] = 1;
             timestep.weightAdjusted[cells[i]] = 1;
           }
+        } else if (seissol::geometry::isCurved(*transform, vertices)) {
+          // a build of another configuration with curved cells takes the mesh; a cell of this one
+          // would compute as the straight one of its vertices
+          logError() << "The cell" << cells[i] << "of this rank is curved, but its configuration"
+                     << configName(configValue(configIdOf<Cfg>())).c_str()
+                     << "has no companion with curved cells (CURVILINEAR builds them for the "
+                        "elastic and the acoustic medium).";
         }
         thickness = std::min(1.0, seissol::geometry::relativeThickness(*transform, vertices));
       }
+      // what the cell needs of the variants of its configuration (GlobalTimestep::variants): the
+      // curved one where it is curved, the nodal one where its material varies
+      {
+        auto variant = static_cast<std::uint8_t>(OperatorVariant::Standard);
+        if (timestep.curved[cells[i]] != 0) {
+          variant = static_cast<std::uint8_t>(OperatorVariant::Curved);
+        } else if (materialVaries) {
+          variant = static_cast<std::uint8_t>(OperatorVariant::Nodal);
+        }
+        const auto varies = static_cast<std::uint8_t>(
+            (materialVaries || (timestep.variants[cells[i]] & 4U) != 0) ? 4U : 0U);
+        timestep.variants[cells[i]] = static_cast<std::uint8_t>(
+            std::max<std::uint8_t>(variant, timestep.variants[cells[i]] & 3U) | varies);
+      }
+
       const auto cellTimestep = [&](double waveSpeed) {
         return std::min(thickness * computeCellTimestep(vertices,
                                                         waveSpeed,
@@ -231,6 +270,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.cellTimeStepWidths.resize(cellToVertex.size);
   timestep.weightAdjusted.assign(cellToVertex.size, 0);
   timestep.curved.assign(cellToVertex.size, 0);
+  timestep.variants.assign(cellToVertex.size, 0);
   TimestepReport report;
 
   // every cell with the material and the order of the configuration of its mesh group; the
@@ -256,16 +296,25 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
         configs.size() == 1 ? cellToVertex
                             : seissol::initializer::CellToVertexArray::subset(cellToVertex, cells);
 
+    // with the most capable companion the build has of the configuration, whose samples bound
+    // every cell of it and say which ones need a companion (see OperatorVariant): the time steps
+    // are those of a build with that companion alone
     dispatchConfig(config, [&](auto cfg) {
-      timestepsOfConfig<decltype(cfg)>(cellsOfConfig,
-                                       cells,
-                                       wavePropagation,
-                                       timeStepping,
-                                       plasticity,
-                                       materialFiles,
-                                       models,
-                                       timestep,
-                                       report);
+      using Base = decltype(cfg);
+      using Curved = CompanionOf<Base, OperatorVariant::Curved>;
+      using Nodal = CompanionOf<Base, OperatorVariant::Nodal>;
+      using Top = std::conditional_t<!std::is_void_v<Curved>,
+                                     Curved,
+                                     std::conditional_t<!std::is_void_v<Nodal>, Nodal, Base>>;
+      timestepsOfConfig<Top>(cellsOfConfig,
+                             cells,
+                             wavePropagation,
+                             timeStepping,
+                             plasticity,
+                             materialFiles,
+                             models,
+                             timestep,
+                             report);
     });
   }
 

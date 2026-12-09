@@ -27,6 +27,10 @@ struct GlobalTimestep {
   // whether a cell is curved (see initializer::CurvedCell), the same way; a curved cell is
   // weight-adjusted as well
   std::vector<std::uint8_t> curved;
+  // what a cell needs of the variants of its configuration (see OperatorVariant), the same way: the
+  // variant in the low two bits (curved where it is curved and the build has curved companions,
+  // nodal where its material varies inside it), and in the third whether its material varies
+  std::vector<std::uint8_t> variants;
   double globalMinTimeStep{std::numeric_limits<double>::max()};
   double globalMaxTimeStep{std::numeric_limits<double>::min()};
 };

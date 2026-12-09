@@ -53,9 +53,17 @@ set(SEISSOL_CONFIGS_PER_MATERIAL "")
 set(SEISSOL_CONFIGS_WITH_SOLVERS "")
 set(_seen_materials "")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
-  foreach(FIELD TYPES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS FACTORED_STARS)
+  foreach(FIELD TYPES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS FACTORED_STARS
+          VARIANTS)
     list(GET SEISSOL_CONFIG_${FIELD} ${IDX} CONFIG_${FIELD})
   endforeach()
+  # a companion of a configuration (cmake/configs.cmake) says which
+  set(CONFIG_VARIANT_ARGUMENT "")
+  if (CONFIG_VARIANTS STREQUAL "nodal")
+    set(CONFIG_VARIANT_ARGUMENT ",\n               OperatorVariant::Nodal")
+  elseif (CONFIG_VARIANTS STREQUAL "curved")
+    set(CONFIG_VARIANT_ARGUMENT ",\n               OperatorVariant::Curved")
+  endif()
 
   capitalize(${CONFIG_MATERIALS} PARAMETER_MATERIAL)
   # what a configuration decides for itself (cmake/configs.cmake), where it differs from ConfigOf
@@ -80,7 +88,7 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "               model::MaterialType::${PARAMETER_MATERIAL},\n"
     "               RealType::${PARAMETER_REALTYPE},\n"
     "               ${CONFIG_SIMULATIONS},\n"
-    "               SolverType::${PARAMETER_SOLVER}> {\n"
+    "               SolverType::${PARAMETER_SOLVER}${CONFIG_VARIANT_ARGUMENT}> {\n"
     "${CONFIG_OWN}"
     "};\n")
   string(APPEND SEISSOL_CONFIG_LIST " X(::seissol::${CONFIG_TYPES})")

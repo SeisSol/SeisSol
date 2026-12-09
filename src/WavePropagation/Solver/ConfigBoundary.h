@@ -120,6 +120,12 @@ bool coupledFace(const CellLocalInformation& cellInformation,
 /// Whether the conversion from the configuration `neighbor` into `cell` exists on the device.
 bool deviceConvertible(ConfigId cell, ConfigId neighbor);
 
+/// Whether a cell of the configuration `cell` reads what a neighbor of the configuration `neighbor`
+/// writes on their common face as it is, without a conversion: where the two are one
+/// configuration, or variants of one (see OperatorVariant) whose traces and traces of the time
+/// derivatives are laid out alike, and where the neighbor is no configuration (no neighbor).
+bool traceCompatible(ConfigId cell, ConfigId neighbor);
+
 namespace configboundary {
 
 /// The batch of the traces of the neighbors of the configuration `neighbor` that take a larger

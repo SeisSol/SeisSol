@@ -54,7 +54,7 @@ void sizeScratchpads(LTS::Layer& layer) {
       const bool regular =
           cellInformation[cell].faceTypes[face] == FaceType::Regular && neighborBuffer != nullptr;
 
-      if (regular && neighborConfig != configIdOf<Cfg>()) {
+      if (regular && !kernels::traceCompatible(configIdOf<Cfg>(), neighborConfig)) {
         // its trace goes into the scratch of the faces between configurations
         configBoundaryBytes += kernels::ConfigBoundary<Cfg>::scratchBytes(neighborConfig);
       } else if (regular &&

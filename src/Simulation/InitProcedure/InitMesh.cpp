@@ -21,6 +21,7 @@
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Timesteps.h"
+#include "WavePropagation/Setup/Variants.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -89,12 +90,16 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
         parameters.plasticity.enabled,
         parameters.model.materialFileNames,
         seissolInstance.modelLoader());
-    meshReader.setTimesteps(
-        timesteps.cellTimeStepWidths, timesteps.weightAdjusted, timesteps.curved);
+    meshReader.setTimesteps(timesteps.cellTimeStepWidths,
+                            timesteps.weightAdjusted,
+                            timesteps.curved,
+                            timesteps.variants);
   }
 
   logInfo() << "Exchanging ghostlayer metadata.";
   meshReader.exchangeGhostlayerMetadata();
+  // the companions the cells compute in, once their neighbours are known
+  seissol::initializer::closeVariants(meshReader);
 
   meshReader.linearizeGhostlayer();
 
@@ -263,10 +268,11 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     logInfo() << "Skipping mini SeisSol (disabled).";
   }
 
-  // In a run with several configurations, a cell costs according to its configuration. Measuring
-  // that only matters with several ranks; a single one gets by with the estimate for the
+  // In a run with several configurations, a cell costs according to its configuration; the
+  // companions of a configuration count as configurations of their own (see OperatorVariant).
+  // Measuring that only matters with several ranks; a single one gets by with the estimate for the
   // clustering.
-  const auto configs = seissolParams.runConfigs.configs();
+  const auto configs = seissolParams.runConfigs.configsWithCompanions();
   std::vector<double> configCostFactors;
   if (configs.size() > 1) {
     const bool measure = miniSeisSolEnabled && seissol::Mpi::mpi.size() > 1;
