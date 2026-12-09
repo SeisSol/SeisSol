@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Horizon (TACC): after the job script of docs/horizon.rst. Four ranks per node, one per B200, each
+# with 36 of the 144 cores of the two Grace CPUs; 35 run the workers, the 36th is left to the helper
+# threads (the MPI progress and the outputs). Give the project, and the line that sets up your
+# installation (see docs/horizon.rst), in the campaign:
+#   machine: {profile: horizon, slurm: {account: <project>}, setup: [source <prefix>/env.sh]}
+name: horizon
+description: Horizon (TACC), four B200 GPUs and two Grace CPUs per node
+scheduler: slurm
+node:
+  cores: 144
+  threads_per_core: 1
+  gpus: 4
+  # Slurm's RealMemory of a node, 979676 MB
+  memory: 956G
+  numa_domains: 2
+layout:
+  ranks_per_node: 4
+  cpus_per_rank: 36
+  threads_per_rank: 35
+  gpus_per_rank: 1
+slurm:
+  # a job goes to the partition of its size: the QOS of gpu-dev takes up to 8 nodes per job,
+  # the one of gpu 64, the one of gpu-large 256
+  partition:
+    - {max_nodes: 8, partition: gpu-dev}
+    - {max_nodes: 64, partition: gpu}
+    - {max_nodes: 256, partition: gpu-large}
+  exclusive: true
+# srun does not take the CPUs of a task from the job script
+launcher: >-
+  srun --nodes={nodes} --ntasks={ranks} --ntasks-per-node={ranks_per_node}
+  --cpus-per-task={cpus_per_rank}
+# selects the GPU of a rank by its local rank; installed with SeisSol
+wrapper: seissol-launch
+env:
+  OMP_PLACES: cores(35)
+  OMP_PROC_BIND: close
