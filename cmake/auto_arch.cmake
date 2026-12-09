@@ -233,28 +233,25 @@ endfunction()
 
 function(determine_nvidia_arch arch)
 
-    execute_process(COMMAND "nvptx-arch" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
+    # nvptx-arch (LLVM) prints the architecture of every GPU of the system, one per line; the first
+    # one counts
+    execute_process(COMMAND nvptx-arch OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+    string(REGEX MATCH "sm_[0-9]+" myarch "${premyarch}")
 
-    if (res EQUAL "0")
+    if (NOT (res EQUAL "0") OR NOT myarch)
 
-        string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-        set(${arch} "${myarch}" PARENT_SCOPE)
-
-    else()
-
-        execute_process(COMMAND "nvidia-smi --query-gpu=\"compute_cap\" --format=noheader --id=0"
-            OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-        if (res EQUAL "0")
-
-            string(REGEX REPLACE "\." "" myarch "${myarch}")
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${premyarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
-
+        # nvidia-smi prints the compute capability of every GPU, e.g. 9.0 for sm_90
+        execute_process(COMMAND nvidia-smi --query-gpu=compute_cap --format=csv,noheader
+            OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        set(myarch "")
+        if ((res EQUAL "0") AND (premyarch MATCHES "([0-9]+)\\.([0-9]+)"))
+            set(myarch "sm_${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
         endif()
 
+    endif()
+
+    if (myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()

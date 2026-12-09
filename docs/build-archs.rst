@@ -291,13 +291,33 @@ The following architectures are supported:
    * - ``sm_101``
      - ``cuda``
      - Nvidia Blackwell
+     - Nvidia Jetson Thor (the name of ``sm_110`` before CUDA 13)
+     - (unknown)
+   * - ``sm_103``
+     - ``cuda``
+     - Nvidia Blackwell
+     - Nvidia B300
+     - split; unified on GB superchip
+   * - ``sm_107``
+     - ``cuda``
+     - Nvidia Blackwell
      -
+     - (unknown)
+   * - ``sm_110``
+     - ``cuda``
+     - Nvidia Blackwell
+     - Nvidia Jetson Thor
      - (unknown)
    * - ``sm_120``
      - ``cuda``
      - Nvidia Blackwell
      - Nvidia Geforce 5000 series
      - split
+   * - ``sm_121``
+     - ``cuda``
+     - Nvidia Blackwell
+     - Nvidia DGX Spark
+     - (unknown)
    * - ``gfx900``
      - ``hip``
      - AMD GCN 5 (Vega)
@@ -379,3 +399,25 @@ For unsupported AMD GPU architectures (e.g. ``gfx90c``), you can proceed as foll
 
 .. [#xnack1] For managed memory support to perform well, you will need to set ``HSA_XNACK=1`` as environment variable.
 .. [#xnack2] Do not support managed memory.
+
+Arch- and family-specific Nvidia targets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+From Hopper on, an Nvidia architecture also has an *arch-specific* target, with an ``a`` appended
+(``sm_90a``, ``sm_100a``, ``sm_103a``, ``sm_107a``, ``sm_110a``, ``sm_120a``, ``sm_121a``), and from Blackwell on a
+*family-specific* one, with an ``f`` appended (``sm_100f``, ``sm_103f``, ``sm_107f``, ``sm_110f``, ``sm_120f``,
+``sm_121f``). Code for an arch-specific target may use instructions that only this architecture has, and runs on it
+alone; code for a family-specific target may use those that the whole family has, and runs on all its architectures
+(e.g. ``sm_100f`` on ``sm_100``, ``sm_103`` and ``sm_107``). Code for the plain target runs on all later
+architectures as well, through the PTX it carries.
+
+All of them are valid for ``DEVICE_ARCH``. TensorForge writes the instructions of an architecture or family alone
+(e.g. ``wgmma`` on ``sm_90a``, ``tcgen05`` on ``sm_100a`` and ``sm_100f``) only for these targets, if its version
+knows them. Gemmforge and chainforge generate their routines for the plain target, and for an architecture they do
+not know (e.g. ``sm_103``, ``sm_110``, ``sm_121``) for the newest one they know of no higher compute capability;
+the compilation is for the given target all the same.
+
+With ``DEVICE_ARCH=auto``, CMake takes the architecture of the first GPU of the system (from ``nvptx-arch``, or
+else ``nvidia-smi``). For CUDA, it takes the arch-specific target of that architecture where the compute capability
+is 9.0 or higher, TensorForge generates the code, and TensorForge knows the target. Give the plain target (e.g.
+``sm_90``) explicitly for an executable that is to run on other GPUs as well.

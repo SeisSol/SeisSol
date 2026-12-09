@@ -116,6 +116,27 @@ def config_folders(configs):
     return folders
 
 
+# gemmforge and chainforge know the plain targets of some NVIDIA architectures only; they also have
+# no use for the instructions of an arch- or family-specific target
+FORGE_NVIDIA_ARCHS = (60, 61, 62, 70, 71, 75, 80, 86, 89, 90, 100, 120)
+
+
+def forge_device_arch(device_arch):
+    """The NVIDIA architecture gemmforge and chainforge generate the routines for.
+
+    An arch- or family-specific target (sm_90a, sm_100f) is generated for as its plain one; an
+    architecture they do not know (sm_87, sm_103, sm_107, sm_110, sm_121, ...), as the newest one
+    they know of no higher compute capability, whose limits (e.g. of the shared memory of a block)
+    the architecture also keeps. The compilation is for the given target all the same.
+    """
+    match = re.fullmatch(r"sm_(\d+)[af]?", device_arch or "")
+    if match is None:
+        return device_arch
+    level = int(match.group(1))
+    known = [arch for arch in FORGE_NVIDIA_ARCHS if arch <= level]
+    return f"sm_{known[-1]}" if known else device_arch
+
+
 def main():
 
     cmdLineParser = argparse.ArgumentParser()
@@ -201,13 +222,31 @@ def main():
         for config in configs
     ]
 
+    # the architecture the code generators generate for (see forge_device_arch)
+    deviceCodegenList = re.split(
+        r"[,;]", (cmdLineArgs.device_codegen or "").replace(" ", "")
+    )
+    forgeArch = (
+        "gemmforge-chainforge" in deviceCodegenList
+        and "tensorforge" not in deviceCodegenList
+    )
+    if (
+        forgeArch
+        and forge_device_arch(cmdLineArgs.device_arch) != cmdLineArgs.device_arch
+    ):
+        print(
+            f"gemmforge and chainforge generate for {forge_device_arch(cmdLineArgs.device_arch)} "
+            f"(the build is for {cmdLineArgs.device_arch}).",
+            file=sys.stderr,
+        )
+
     def deriveWith(args, vectorsize):
         host = HostArchDefinition(args.host_arch, args.precision, vectorsize, None)
         device = None
 
         if args.device_backend != "none":
             device = DeviceArchDefinition(
-                args.device_arch,
+                forge_device_arch(args.device_arch) if forgeArch else args.device_arch,
                 args.device_vendor,
                 args.device_backend,
                 args.precision,
