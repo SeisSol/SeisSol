@@ -258,28 +258,38 @@ endfunction()
 
 function(determine_amd_arch arch)
 
-    execute_process(COMMAND "amdgpu-arch" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-    if (res EQUAL "0")
-
-        string(REGEX MATCH "gfx[0-9a-f]+" myarch "${myarch}")
-        string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-        set(${arch} "${myarch}" PARENT_SCOPE)
-
-    else()
-
-        execute_process(COMMAND "rocm_agent_enumerator" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-        if (res EQUAL "0")
-
-            string(REGEX MATCH "gfx[0-9a-f]+" myarch "${myarch}")
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
-
+    # amdgpu-arch (LLVM) prints the architecture of every GPU of the system, one per line; ROCm brings
+    # it in its llvm/bin, which need not be on the PATH
+    set(_ROCM_PATHS)
+    foreach (_ROCM_ROOT "$ENV{ROCM_PATH}" "$ENV{HIP_PATH}" "/opt/rocm")
+        if (_ROCM_ROOT)
+            list(APPEND _ROCM_PATHS "${_ROCM_ROOT}/bin" "${_ROCM_ROOT}/llvm/bin")
         endif()
+    endforeach()
+    find_program(_AMDGPU_ARCH amdgpu-arch PATHS ${_ROCM_PATHS})
+    find_program(_ROCM_AGENT_ENUMERATOR rocm_agent_enumerator PATHS ${_ROCM_PATHS})
+    mark_as_advanced(_AMDGPU_ARCH _ROCM_AGENT_ENUMERATOR)
 
+    set(myarchs)
+    if (_AMDGPU_ARCH)
+        execute_process(COMMAND "${_AMDGPU_ARCH}" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        if (res EQUAL "0")
+            string(REGEX MATCHALL "gfx[0-9a-f]+" myarchs "${premyarch}")
+        endif()
+    endif()
+    if (NOT myarchs AND _ROCM_AGENT_ENUMERATOR)
+        # (older versions of rocm_agent_enumerator list the CPUs as well, as gfx000)
+        execute_process(COMMAND "${_ROCM_AGENT_ENUMERATOR}" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        if (res EQUAL "0")
+            string(REGEX MATCHALL "gfx[0-9a-f]+" myarchs "${premyarch}")
+            list(REMOVE_ITEM myarchs "gfx000")
+        endif()
+    endif()
+
+    # the first GPU counts
+    if (myarchs)
+        list(GET myarchs 0 myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()

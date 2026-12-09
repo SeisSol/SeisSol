@@ -278,6 +278,12 @@ if (DEVICE_ARCH STREQUAL "auto")
             determine_oneapi_arch(_DEVICE_ARCH)
         endif()
 
+        if ((_DEVICE_ARCH STREQUAL "generic") AND (DEVICE_BACKEND MATCHES "^(cuda|hip|oneapi)$"))
+            message(WARNING "DEVICE_ARCH=auto found no GPU for DEVICE_BACKEND ${DEVICE_BACKEND} on this machine "
+                "(e.g. on a login node). Give DEVICE_ARCH, e.g. sm_90, gfx90a or 12_60_7, to build for the GPU "
+                "of another machine.")
+        endif()
+
         set(DEVICE_ARCH "${_DEVICE_ARCH}" CACHE STRING "" FORCE)
         message(STATUS "Fixed the device arch to ${DEVICE_ARCH}")
 
