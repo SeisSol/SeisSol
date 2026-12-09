@@ -111,7 +111,7 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   // term goes to the field, except for a curved cell, which forms its own through its weight
   // (CurvedSplit).
   real* fluxTarget = update;
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     static_assert(
         kernels::size<tensor::fluxBuffer<Cfg>>() == tensor::Q<Cfg>::size(),
         "the faces of a weight-adjusted cell lift into its flux buffer as into its field");
@@ -120,7 +120,7 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
       std::fill_n(fluxTarget, kernels::size<tensor::fluxBuffer<Cfg>>(), static_cast<real>(0));
     }
   }
-  const bool curved = Curvilinear && cellInformation.curved;
+  const bool curved = Curvilinear<Cfg> && cellInformation.curved;
   assert(!curved || cellInformation.weightAdjusted);
 
   if (!curved) {

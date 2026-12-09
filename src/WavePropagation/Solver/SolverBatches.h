@@ -67,7 +67,7 @@ Real<Cfg>* liftedFieldOf(LTS::Layer& layer, std::size_t cell) {
 /// liftedFieldOf otherwise.
 template <typename Cfg>
 Real<Cfg>* fluxTargetOf(LTS::Layer& layer, std::size_t cell) {
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     if (layer.var<LTS::CellInformation>()[cell].weightAdjusted) {
       return layer.var<LTS::FluxBuffer>(Cfg(), initializer::AllocationPlace::Device)[cell];
     }

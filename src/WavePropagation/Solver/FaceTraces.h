@@ -78,13 +78,13 @@ void bindFaceDerivativesBatched(KernelT& krnl, PtrT** faceDerivatives) {
 /// whichever of the two shapes the cell carries it: the rotation of the face together with the one
 /// set of scalars at its points, or the matrix of the cell's own side, with the rotation folded in
 /// (see initializer::toCorrectorForm).
-template <typename KernelT, typename LocalIntegrationT>
+template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
 void bindCorrectorOperands(KernelT& krnl,
-                           const LocalIntegrationT& localIntegration,
+                           const LocalIntegrationT<Cfg>& localIntegration,
                            std::size_t face) {
-  if constexpr (NodalFlux) {
-    bindFaceRotation(krnl, localIntegration.faceRotation[face]);
-    for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount; ++coefficient) {
+  if constexpr (NodalFlux<Cfg>) {
+    bindFaceRotation<Cfg>(krnl, localIntegration.faceRotation[face]);
+    for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount<Cfg>; ++coefficient) {
       krnl.fluxCoefficients(coefficient) = localIntegration.fluxCoefficients[face][coefficient];
     }
   } else {
@@ -113,7 +113,7 @@ void applyFaceCorrectors(
   KernelT krnl = prototype;
   const auto& cellInformation = data.template get<LTS::CellInformation>();
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (!appliesFaceCorrector(cellInformation.faceTypes[face])) {
+    if (!appliesFaceCorrector<Cfg>(cellInformation.faceTypes[face])) {
       continue;
     }
     krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
@@ -121,7 +121,7 @@ void applyFaceCorrectors(
     bindCorrectorOperands(krnl, data.template get<LTS::LocalIntegration>(), face);
     krnl.execute(face, cellInformation.traceSides[face]);
   }
-  if constexpr (!NodalFlux) {
+  if constexpr (!NodalFlux<Cfg>) {
     if (coupledTraces != nullptr) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         if ((*coupledTraces)[face] != nullptr) {
@@ -286,7 +286,7 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
   }
 
   const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
-  if constexpr (!NodalFlux) {
+  if constexpr (!NodalFlux<Cfg>) {
     if (table.contains(coupledKey)) {
       run(table[coupledKey], [](auto& krnl, const auto& pointers) {
         using Data = NeighboringIntegrationData<Cfg>;

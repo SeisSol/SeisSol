@@ -111,11 +111,11 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
   using real = Real<Cfg>;
   using Material = seissol::model::PoroElasticMaterial;
 
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     constexpr std::size_t NQ = Material::NumQuantities;
     constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[0];
     constexpr std::size_t Order = tensor::spaceTimePredictor<Cfg>::Shape[2];
-    constexpr std::size_t Points = MaterialSampleCount;
+    constexpr std::size_t Points = MaterialSampleCount<Cfg>;
 
     // no variation at all, then a tenth of the permeability across the cell
     for (const double variation : {0.0, 0.1}) {
@@ -166,7 +166,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         const auto source = seissol::model::getSourceCoefficients<Cfg>(sampled[point]);
         for (std::size_t i = 0; i < source.size(); ++i) {
           localIntegration.sourceCoefficients[i][point] = source[i];
-          if constexpr (NodalSourceDeviation) {
+          if constexpr (NodalSourceDeviation<Cfg>) {
             localIntegration.sourceDeviation[i][point] = source[i] - meanSource[i];
           }
         }

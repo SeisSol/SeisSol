@@ -86,9 +86,10 @@ void addPlasticMoment(const LTS::Layer& layer,
   // where the material varies inside a cell, the plastic strain is weighted with the shear modulus
   // at each point of the quadrature, which the energies are integrated at as well
   const auto* nodalMaterialData =
-      NodalMaterial ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
-  const auto energyQuadrature =
-      NodalMaterial ? std::optional<writer::EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
+      NodalMaterial<Cfg> ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
+  const auto energyQuadrature = NodalMaterial<Cfg>
+                                    ? std::optional<writer::EnergyQuadrature<Cfg>>(std::in_place)
+                                    : std::nullopt;
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;

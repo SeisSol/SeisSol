@@ -14,8 +14,8 @@
 // - with one material for the cell they are what the matrices give, contracted by hand, also where
 //   the material is one per cell and the chain goes through the basis of a lower degree. Where the
 //   build lets the k-th derivative keep only the polynomials up to the degree
-//   ConvergenceOrder - 1 - k (generated::NarrowedDerivatives), this is where one dropped that a
-//   constant operator gives would show up;
+//   ConvergenceOrder - 1 - k (seissol::generated::OperatorTables<Cfg>::NarrowedDerivatives), this
+//   is where one dropped that a constant operator gives would show up;
 // - with a material that differs from point to point they are the chain formed by hand at the
 //   points: the derivative read at the points, multiplied by the operator there, and projected
 //   back onto the polynomials the derivative keeps.
@@ -144,7 +144,7 @@ auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& project) ->
 /// The basis of a degree in the basis of the cell, column by column: its functions sampled at the
 /// samples of the material and projected with `project`, which keeps a polynomial of the degree of
 /// the cell. What raises a derivative the build keeps in the basis of its degree
-/// (generated::DerivativesByDegree).
+/// (seissol::generated::OperatorTables<Cfg>::DerivativesByDegree).
 template <typename Cfg>
 auto embeddingOfDegree(std::size_t degree, const Eigen::MatrixXd& project) -> Eigen::MatrixXd {
   using real = Real<Cfg>;
@@ -183,12 +183,12 @@ void compareChain(const std::vector<MaterialT>& materials,
   LocalIntegrationData<Cfg> localIntegration{};
   initializer::CurvedCell<Cfg>::setConstantGradients(gradients,
                                                      localIntegration.referenceGradients);
-  for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+  for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
     const auto starCoefficients = seissol::model::getStarCoefficients<Cfg>(materials[point]);
     for (std::size_t i = 0; i < starCoefficients.size(); ++i) {
       localIntegration.materialCoefficients[i][point] = starCoefficients[i];
     }
-    if constexpr (NodalSource) {
+    if constexpr (NodalSource<Cfg>) {
       const auto sourceCoefficients = seissol::model::getSourceCoefficients<Cfg>(materials[point]);
       for (std::size_t i = 0; i < sourceCoefficients.size(); ++i) {
         localIntegration.sourceCoefficients[i][point] = sourceCoefficients[i];
@@ -236,7 +236,7 @@ void compareChain(const std::vector<MaterialT>& materials,
   // the time derivative: the derivatives from the first on, each with the Taylor weight of the one
   // before. The volume kernel adds it to a field of zeros here.
   constexpr bool HandsOnTaylorVolume =
-      volumeterm::TakesVolumeFused<DerivativeT>::value && !NodalMaterial;
+      volumeterm::TakesVolumeFused<DerivativeT>::value && !NodalMaterial<Cfg>;
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> volumeTerm{};
   if constexpr (HandsOnTaylorVolume) {
     kernel::volume<Cfg> volume{};
@@ -290,7 +290,7 @@ void compareChain(const std::vector<MaterialT>& materials,
             derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, K));
         auto sliced = multisim::simtensor<Cfg>(view, simulation);
         Eigen::MatrixXd computed = denseOf(sliced, Basis, Columns);
-        if constexpr (generated::DerivativesByDegree) {
+        if constexpr (seissol::generated::OperatorTables<Cfg>::DerivativesByDegree) {
           // the derivative in the basis of its degree, in the leading rows
           const auto embedding = embeddingOfDegree<Cfg>(Cfg::ConvergenceOrder - 1 - K, project);
           const Eigen::MatrixXd raised = embedding * computed.topRows(embedding.cols());
@@ -401,7 +401,7 @@ void constantMaterial() {
       return chain;
     };
     compareChain<Cfg>(
-        std::vector<Material>(MaterialSampleCount, material), gradients, rng, reference);
+        std::vector<Material>(MaterialSampleCount<Cfg>, material), gradients, rng, reference);
   }
 }
 
@@ -411,7 +411,7 @@ void varyingMaterial() {
   using Material = model::MaterialOf<Cfg>;
   constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
   constexpr std::size_t Basis = tensor::materialEval<Cfg>::Shape[1];
-  static_assert(Points == MaterialSampleCount);
+  static_assert(Points == MaterialSampleCount<Cfg>);
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261014);
   const auto stiffness = stiffnessMatrices<Cfg>();
@@ -428,7 +428,7 @@ void varyingMaterial() {
   // what the k-th derivative is projected onto
   std::vector<Eigen::MatrixXd> projections{project};
   for (std::size_t k = 1; k < Cfg::ConvergenceOrder; ++k) {
-    projections.push_back(generated::NarrowedDerivatives
+    projections.push_back(seissol::generated::OperatorTables<Cfg>::NarrowedDerivatives
                               ? projectionOntoDegree<Cfg>(Cfg::ConvergenceOrder - 1 - k, project)
                               : project);
   }
@@ -473,7 +473,7 @@ TEST_CASE_TEMPLATE_DEFINE("Time derivatives against the matrix form" * doctest::
                           Cfg,
                           TimeDerivativesAgainstMatrixForm) {
   // every build that carries the coefficients of its operator binds the chain the same way
-  if constexpr (FactoredStar) {
+  if constexpr (FactoredStar<Cfg>) {
     nodalderivatives::constantMaterial<Cfg>();
   }
 }
@@ -484,7 +484,7 @@ TEST_CASE_TEMPLATE_DEFINE("Nodal time derivatives where the material varies insi
                               doctest::test_suite("model"),
                           Cfg,
                           NodalTimeDerivatives) {
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     nodalderivatives::varyingMaterial<Cfg>();
   }
 }

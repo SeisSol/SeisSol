@@ -294,11 +294,11 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
           seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
       .faceMap = &faceMap,
       .configCostFactors = std::move(configCostFactors),
-      .weightAdjustedCostShares = WeightAdjustable
+      .weightAdjustedCostShares = AnyWeightAdjustable
                                       ? seissol::solver::weightAdjustedCostShares(configs)
                                       : std::vector<double>{},
       .curvedCostShares =
-          Curvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
+          AnyCurvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
       .ltsUnsupportedMaterial =
           seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 

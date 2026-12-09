@@ -212,7 +212,7 @@ template <typename Cfg>
 std::array<Real<Cfg>, kernels::FaultFluxLayout<Cfg>::RotationSize>
     storedRotation(std::vector<std::array<Real<Cfg>, tensor::T<Cfg>::size()>>& matT) {
   std::array<Real<Cfg>, kernels::FaultFluxLayout<Cfg>::RotationSize> rotation{};
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     init::TPoints<Cfg>::view::create(rotation.data()).forall([&](const auto* entry, auto& value) {
       value = init::T<Cfg>::view::create(matT[entry[0]].data())(entry[1], entry[2]);
     });
@@ -265,8 +265,8 @@ void pointwiseAgainstMatrix() {
     std::vector<std::array<real, tensor::T<Cfg>::size()>> matT(Points);
     std::array<double, Points> fluxScale{};
     for (std::size_t point = 0; point < Points; ++point) {
-      matT[point] = rotationOf<Cfg>(Curvilinear && point > 0 ? randomFrame(rng) : frame);
-      fluxScale[point] = Curvilinear || point == 0 ? -0.37 * positive(rng) : fluxScale[0];
+      matT[point] = rotationOf<Cfg>(Curvilinear<Cfg> && point > 0 ? randomFrame(rng) : frame);
+      fluxScale[point] = Curvilinear<Cfg> || point == 0 ? -0.37 * positive(rng) : fluxScale[0];
     }
     std::array<double, 36> bond{};
     seissol::model::getBondMatrix(frame.normal, frame.tangent1, frame.tangent2, bond);
@@ -397,7 +397,7 @@ void weightAdjustedSameWhereConstant() {
     // where a cell may be curved, the side of a weight-adjusted cell lifts with the surface
     // Jacobian alone, and its weight carries the 1 / J of the scale (see
     // initializer::CurvedCell::setWeightScale)
-    const double determinant = Curvilinear ? positive(rng) : 1.0;
+    const double determinant = Curvilinear<Cfg> ? positive(rng) : 1.0;
     std::array<double, Points> adjustedScale{};
     for (std::size_t point = 0; point < Points; ++point) {
       adjustedScale[point] = fluxScale[point] * determinant;
@@ -417,11 +417,11 @@ void weightAdjustedSameWhereConstant() {
 
     LocalIntegrationData<Cfg> local{};
     const auto values = seissol::model::getStarCoefficients<Cfg>(material);
-    for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+    for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
       for (std::size_t a = 0; a < values.size(); ++a) {
         local.materialCoefficients[a][point] = values[a];
       }
-      if constexpr (Curvilinear) {
+      if constexpr (Curvilinear<Cfg>) {
         local.weightScale[point] = static_cast<real>(1.0 / determinant);
       }
     }
@@ -454,7 +454,7 @@ TEST_CASE_TEMPLATE("Pointwise fault lift against the matrix form" *
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   // a face carries its lift per point only in a build of one configuration (NodalFaultFlux)
-  if constexpr (NodalFaultFlux) {
+  if constexpr (NodalFaultFlux<Cfg>) {
     faultflux::pointwiseAgainstMatrix<Cfg>();
   }
 }
@@ -464,7 +464,7 @@ TEST_CASE_TEMPLATE("A weight-adjusted fault side lifts what a plain one does whe
                        doctest::test_suite("dynamicrupture"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  if constexpr (WeightAdjustable && NodalFaultFlux) {
+  if constexpr (WeightAdjustable<Cfg> && NodalFaultFlux<Cfg>) {
     faultflux::weightAdjustedSameWhereConstant<Cfg>();
   }
 }

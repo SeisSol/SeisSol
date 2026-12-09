@@ -219,12 +219,12 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
   // A build that forms the operator where the material is sampled needs the samples of every cell,
   // so it takes them unless told otherwise, and it cannot run without them.
   const bool materialNodal =
-      reader->readWithDefault("materialnodal", NodalMaterial || defaults.materialNodal);
-  if (NodalMaterial && !materialNodal) {
+      reader->readWithDefault("materialnodal", AnyNodalMaterial || defaults.materialNodal);
+  if (AnyNodalMaterial && !materialNodal) {
     logError() << "This build forms the operator where the material is sampled inside each cell "
                   "(MATERIAL_NODAL=ON), so it needs materialnodal = 1.";
   }
-  if (!NodalMaterial && materialNodal) {
+  if (!AnyNodalMaterial && materialNodal) {
     logWarning() << "materialnodal = 1 samples the material inside each cell for the time step, "
                     "the plasticity and the material output only; this build keeps one operator "
                     "per cell (MATERIAL_NODAL=OFF).";
@@ -235,13 +235,13 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
   // A build that can do that does it by default where the impedances of a cell spread by more than
   // a factor of two.
   double weightAdjustedRatio = reader->readWithDefault(
-      "weightadjustedratio", WeightAdjustable ? 2.0 : defaults.weightAdjustedRatio);
+      "weightadjustedratio", AnyWeightAdjustable ? 2.0 : defaults.weightAdjustedRatio);
   if (weightAdjustedRatio < 0.0) {
     logError() << "weightadjustedratio has to be zero, which weight-adjusts no cell, or positive; "
                   "but it is"
                << weightAdjustedRatio << ".";
   }
-  if (weightAdjustedRatio > 0.0 && !WeightAdjustable) {
+  if (weightAdjustedRatio > 0.0 && !AnyWeightAdjustable) {
     logWarning() << "weightadjustedratio is ignored: a cell is weight-adjusted where the material "
                     "varies inside it (MATERIAL_NODAL=ON).";
     weightAdjustedRatio = 0.0;

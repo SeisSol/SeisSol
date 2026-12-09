@@ -94,7 +94,7 @@ void applyInverseJacobianWeight(const seissol::geometry::CellTransform& transfor
   auto view = init::mInvJInvPhisAtSources<Cfg>::view::create(modes);
   constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
   constexpr std::size_t Basis = tensor::materialEval<Cfg>::Shape[1];
-  static_assert(!Curvilinear || Points == OperatorPointCount,
+  static_assert(!Curvilinear<Cfg> || Points == OperatorPointCount<Cfg>,
                 "the operator is formed at the material samples");
   std::array<double, Points> atPoints{};
   for (std::size_t point = 0; point < Points; ++point) {
@@ -145,7 +145,7 @@ void computeMInvJInvPhisAtSources(
   // A point source is a delta in space, and in reference coordinates a delta divided by the
   // Jacobian determinant at the point; for a straight-sided cell that is six times its volume. A
   // curved cell takes the delta through its weight instead, below.
-  const bool curved = Curvilinear && elements[meshId].curved;
+  const bool curved = Curvilinear<Cfg> && elements[meshId].curved;
   double jInv = 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
   if (curved) {
     jInv = 1.0;
@@ -162,7 +162,7 @@ void computeMInvJInvPhisAtSources(
   krnl.JInv = jInv;
   krnl.execute(Variant);
 
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     if (curved) {
       applyInverseJacobianWeight<Cfg>(*transform, mInvJInvPhisAtSources.data());
     }

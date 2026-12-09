@@ -648,7 +648,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     // sees the cell's own material, so the two arrays hold one entry and the loops below collapse.
     std::array<MaterialT, seissol::dr::ImpedancePoints<Cfg>> plusAtPoints{};
     std::array<MaterialT, seissol::dr::ImpedancePoints<Cfg>> minusAtPoints{};
-    if constexpr (NodalMaterial) {
+    if constexpr (NodalMaterial<Cfg>) {
       // Both sides were asked for the material at the points of the fault, each inside its own
       // cell; the points carry one Riemann problem per fused simulation, all of them with the same
       // material.
@@ -717,10 +717,10 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
 
     // a face that may be curved has its rotation, and with it its scales, at each of its points
     [[maybe_unused]] const auto atPoints =
-        Curvilinear
+        Curvilinear<Cfg>
             ? faultFaceAtPoints<Cfg>(meshReader, meshFace, plusWeightAdjusted, minusWeightAdjusted)
             : FaultFaceAtPoints<Cfg>{};
-    if constexpr (Curvilinear) {
+    if constexpr (Curvilinear<Cfg>) {
       std::copy(atPoints.rotationIntoFault.begin(),
                 atPoints.rotationIntoFault.end(),
                 godunovData[ltsFace].dataTinvT);
@@ -760,8 +760,8 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
     // a face that may be curved has the mean of its surface Jacobian, and the one of every point
     godunovData[ltsFace].doubledSurfaceArea =
-        Curvilinear ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
-    if constexpr (Curvilinear) {
+        Curvilinear<Cfg> ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
+    if constexpr (Curvilinear<Cfg>) {
       std::copy(atPoints.surfaceJacobians.begin(),
                 atPoints.surfaceJacobians.end(),
                 godunovData[ltsFace].surfaceJacobians);
@@ -778,7 +778,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     std::array<double, 36> bond{};
     seissol::model::getBondMatrix(
         fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, bond);
-    if constexpr (NodalFaultFlux) {
+    if constexpr (NodalFaultFlux<Cfg>) {
       // the lift of every point from the material there, as the impedances are, with the rotation
       // and the scale of the point where the face may be curved; a curved face takes only media
       // that a rotation leaves as they are (see CURVILINEAR), so the frame of the face does for the
@@ -788,7 +788,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       scalesPlus.fill(fluxScalePlus);
       scalesMinus.fill(fluxScaleMinus);
       const Real<Cfg>* rotation = matTData;
-      if constexpr (Curvilinear) {
+      if constexpr (Curvilinear<Cfg>) {
         scalesPlus = atPoints.scalePlus;
         scalesMinus = atPoints.scaleMinus;
         rotation = atPoints.rotationOutOfFault.data();
@@ -848,7 +848,7 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
     // the samples inside the cells: the two sides of a fault face each see the material of their
     // own cell at the points of the fault rule. Only where the material varies inside a cell.
     FaultSamples<Cfg> faultSamples;
-    if constexpr (NodalMaterial) {
+    if constexpr (NodalMaterial<Cfg>) {
       const parameters::SimulationFiles materialFiles(materialSource.files);
       const auto generator = std::make_shared<FaultSidesGenerator<Cfg>>(meshReader);
       for (const auto& file : materialFiles.files) {

@@ -89,7 +89,7 @@ class CurvedSplit {
     for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
       volume.referenceGradients(dim) = localIntegration.referenceGradients[dim];
     }
-    for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+    for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
       volume.splitCoefficients(a) = localIntegration.splitCoefficients[a];
     }
     volume.execute();
@@ -101,9 +101,9 @@ class CurvedSplit {
         continue;
       }
       own.faceTrace = faceTraces[face];
-      bindFaceRotation(own, localIntegration.faceRotation[face]);
-      for (std::size_t c = 0; c < OwnTractionCoefficientCount; ++c) {
-        own.ownTractionCoefficients(OwnTractionCoefficientIndices[c]) =
+      bindFaceRotation<Cfg>(own, localIntegration.faceRotation[face]);
+      for (std::size_t c = 0; c < OwnTractionCoefficientCount<Cfg>; ++c) {
+        own.ownTractionCoefficients(OwnTractionCoefficientIndices<Cfg>[c]) =
             localIntegration.ownTractionCoefficients[face][c];
       }
       own.execute(face, cellInformation.traceSides[face]);
@@ -149,7 +149,7 @@ class CurvedSplit<false, Cfg> {
 
 /// The one of the configuration `Cfg` in this build.
 template <typename Cfg>
-using CurvedSplitT = CurvedSplit<Curvilinear, Cfg>;
+using CurvedSplitT = CurvedSplit<Curvilinear<Cfg>, Cfg>;
 
 } // namespace seissol::kernels
 

@@ -41,7 +41,7 @@ struct FaultFluxLayout {
 
   /// How many reals the rotation takes: one for the face, or one per point where it may be curved.
   static constexpr std::size_t RotationSize =
-      Curvilinear ? tensor::TPoints<Cfg>::size() : tensor::T<Cfg>::size();
+      Curvilinear<Cfg> ? tensor::TPoints<Cfg>::size() : tensor::T<Cfg>::size();
 
   /// A count of reals rounded up to the vector width.
   static constexpr std::size_t paddedToVector(std::size_t count) {
@@ -62,8 +62,8 @@ struct FaultFluxLayout {
 
   /// How many reals the lift of one side takes.
   static constexpr std::size_t Size =
-      NodalFaultFlux ? CoefficientsOffset + FaultFluxCoefficientCount * CoefficientStride
-                     : tensor::fluxSolver<Cfg>::size();
+      NodalFaultFlux<Cfg> ? CoefficientsOffset + FaultFluxCoefficientCount<Cfg> * CoefficientStride
+                          : tensor::fluxSolver<Cfg>::size();
 };
 
 } // namespace seissol::kernels

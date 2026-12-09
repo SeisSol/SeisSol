@@ -736,31 +736,12 @@ def _table(kind: str, name: str, rows: List[str]) -> List[str]:
     )
 
 
-def generate(
-    path: str,
-    solver_count: int = None,
-    solver_origins: List[str] = None,
-    solver_source_count: int = None,
-    solver_source_deviations: int = None,
-    material_samples: int = 1,
-    operator_points: int = 1,
-    curvilinear: bool = False,
-    narrowed_derivatives: bool = False,
-    derivatives_by_degree: bool = False,
-    face_permutations=(),
-    flux_blocks=(),
-    flux_diagonal=None,
-    flux_decomposes: bool = True,
-    fault_flux_indices=(),
-    own_traction_indices=(),
-    weight_adjustable: bool = False,
-) -> None:
-    """Write the declarations of every material into a C++ header.
-
-    With a count for the configured build, the header also states how many
-    coefficients its operator has, so that a cell can be sized without
-    instantiating the solver's declaration.
-    """
+def generate(path: str) -> None:
+    """Write the declarations of every material into a C++ header: the scalar
+    coefficients its operator is linear in, its inverse weight and its source
+    term. They depend on no configuration; what a configuration makes of them,
+    and what depends on its order and its solver, is in the header of the
+    configuration (generate_layout)."""
     # REUSE-IgnoreStart
     lines = [
         "// SPDX-FileCopyrightText: 2026 SeisSol Group\n",
@@ -846,6 +827,66 @@ def generate(
                     for e in decomposition.source
                 ],
             )
+
+    lines += [
+        "} // namespace seissol::generated\n",
+        "\n",
+        "#endif // SEISSOL_GENERATEDCODE_COEFFICIENTS_H_\n",
+    ]
+
+    with open(path, "w") as file:
+        file.writelines(lines)
+
+
+def generate_layout(
+    path: str,
+    key: str,
+    solver_count: int = None,
+    solver_origins: List[str] = None,
+    solver_source_count: int = None,
+    solver_source_deviations: int = None,
+    material_samples: int = 1,
+    operator_points: int = 1,
+    curvilinear: bool = False,
+    narrowed_derivatives: bool = False,
+    derivatives_by_degree: bool = False,
+    face_permutations=(),
+    flux_blocks=(),
+    flux_diagonal=None,
+    flux_decomposes: bool = True,
+    fault_flux_indices=(),
+    own_traction_indices=(),
+    weight_adjustable: bool = False,
+) -> None:
+    """Write how the configuration `key` stores the operator of a cell and the
+    flux of a face into a C++ header: the specialization of
+    generated::OperatorTables for it, which WavePropagation/Physics/OperatorLayout.h
+    reads. With a count for its solver, the header also states how many
+    coefficients its operator has, so that a cell can be sized without
+    instantiating the solver's declaration."""
+    # REUSE-IgnoreStart
+    lines = [
+        "// SPDX-FileCopyrightText: 2026 SeisSol Group\n",
+        "//\n",
+        "// SPDX-License-Identifier: BSD-3-Clause\n",
+        "\n",
+        # REUSE-IgnoreEnd
+        "#pragma once\n",
+        "\n",
+        '#include "Config.h"\n',
+        '#include "WavePropagation/Physics/CommonDatastructures.h"\n',
+        "\n",
+        "#include <array>\n",
+        "#include <cstddef>\n",
+        "\n",
+        "namespace seissol::generated {\n",
+        "\n",
+        "template <typename Cfg>\n",
+        "struct OperatorTables;\n",
+        "\n",
+        "template <>\n",
+        f"struct OperatorTables<{key}> {{\n",
+    ]
 
     if face_permutations:
         lines += [
@@ -996,10 +1037,13 @@ def generate(
             )
 
     lines += [
-        "} // namespace seissol::generated\n",
+        "};\n",
         "\n",
-        "#endif // SEISSOL_GENERATEDCODE_COEFFICIENTS_H_\n",
+        "} // namespace seissol::generated\n",
     ]
+
+    # members of the struct, not variables of the namespace
+    lines = [line.replace("inline constexpr ", "  static constexpr ") for line in lines]
 
     with open(path, "w") as file:
         file.writelines(lines)

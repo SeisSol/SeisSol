@@ -114,9 +114,9 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
   // only where the material varies inside a cell, whose energies are integrated point by point
   const auto* nodalMaterialData =
-      NodalMaterial ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
+      NodalMaterial<Cfg> ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
   const auto energyQuadrature =
-      NodalMaterial ? std::optional<EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
+      NodalMaterial<Cfg> ? std::optional<EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
   // the points of that quadrature, where a curved cell takes its Jacobian determinant
   const auto quadratureTet = seissol::quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
 

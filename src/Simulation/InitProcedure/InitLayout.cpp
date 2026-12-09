@@ -105,7 +105,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   // a flux buffer for every cell where one of this rank is weight-adjusted: the cells that are and
   // the ones that are not then share their clusters (see WeightAdjustable)
   settings.weightAdjusted =
-      WeightAdjustable && std::ranges::any_of(meshReader.getElements(), [](const auto& element) {
+      AnyWeightAdjustable && std::ranges::any_of(meshReader.getElements(), [](const auto& element) {
         return element.weightAdjusted;
       });
 

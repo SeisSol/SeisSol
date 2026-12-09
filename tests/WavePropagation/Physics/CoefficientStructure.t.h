@@ -11,7 +11,7 @@
 // A material's coefficient decomposition does not depend on the configurations of the build, so
 // these tests run in every build. The assembly into the generated layout of the operators needs a
 // configuration whose material it is, and the tables of the flux of a face and of the points of a
-// face (GeneratedCode/coefficients.h) are those of the first configuration (OperatorLayoutConfig).
+// face are those of the configuration of a test case (generated::OperatorTables).
 
 #include <doctest.h>
 
@@ -298,14 +298,14 @@ TEST_CASE_TEMPLATE_APPLY(CoefficientOrigins, MaterialConfigs);
 /// entries. This holds that, including where one side is acoustic and where
 /// there is no other side at all. The table of these scalars is the one of the first
 /// configuration.
-TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, OperatorLayoutConfig) {
+TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, SEISSOL_CONFIG_TYPES) {
   using real = Real<Cfg>;
-  if (seissol::generated::FluxNumCoefficients == 0) {
+  if (seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients == 0) {
     // The operator of a face is not these scalars for every layout: one that
     // couples a second medium across a face, or a material without an isotropic
     // wave split, has no such table. Then no face may carry its operator that
     // way, and the matrix form is what the flux is built from.
-    REQUIRE_FALSE(seissol::NodalFlux);
+    REQUIRE_FALSE(seissol::NodalFlux<Cfg>);
     return;
   }
   using Material = model::MaterialOf<Cfg>;
@@ -374,14 +374,14 @@ TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, Ope
   // read the scalars off an operator, put it back together from them, and
   // require the two to agree
   const auto requireDecomposes = [&](const Matrix& reference) {
-    std::array<double, seissol::generated::FluxNumCoefficients> scalars{};
+    std::array<double, seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients> scalars{};
     for (std::size_t a = 0; a < scalars.size(); ++a) {
-      const auto& source = seissol::generated::FluxCoefficientSources[a];
+      const auto& source = seissol::generated::OperatorTables<Cfg>::FluxCoefficientSources[a];
       scalars[a] = reference(source.row, source.column);
     }
 
     Matrix candidate = Matrix::Zero();
-    for (const auto& entry : seissol::generated::FluxCoefficientEntries) {
+    for (const auto& entry : seissol::generated::OperatorTables<Cfg>::FluxCoefficientEntries) {
       candidate(entry.row, entry.column) += entry.factor * scalars[entry.coefficient];
     }
 
@@ -433,8 +433,8 @@ TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, Ope
 /// the first configuration.
 TEST_CASE_TEMPLATE("Face orientation renumbering" * doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  constexpr auto Points = seissol::generated::FaceNodes;
+                   SEISSOL_CONFIG_TYPES) {
+  constexpr auto Points = seissol::generated::OperatorTables<Cfg>::FaceNodes;
   constexpr auto Modes = tensor::M2inv<Cfg>::Shape[0];
 
   // Every matrix here comes from a matrix file, and a configuration that bundles
@@ -450,7 +450,7 @@ TEST_CASE_TEMPLATE("Face orientation renumbering" * doctest::test_suite("model")
       Modes,
       Modes);
 
-  REQUIRE(seissol::generated::FaceOrientations == 3);
+  REQUIRE(seissol::generated::OperatorTables<Cfg>::FaceOrientations == 3);
   const auto check = [&](auto tag) {
     constexpr unsigned Orientation = decltype(tag)::value;
     const auto facePermutation = coefficients::mathMatrix<Cfg>(
@@ -465,7 +465,8 @@ TEST_CASE_TEMPLATE("Face orientation renumbering" * doctest::test_suite("model")
 
     // the renumbering, applied to the values at the points
     Eigen::MatrixXd renumbered = Eigen::MatrixXd::Zero(Points, Modes);
-    const auto& renumbering = seissol::generated::FaceOrientationPermutations[orientation];
+    const auto& renumbering =
+        seissol::generated::OperatorTables<Cfg>::FaceOrientationPermutations[orientation];
     for (std::size_t point = 0; point < Points; ++point) {
       renumbered.row(point) = atPoints.row(renumbering[point]);
     }

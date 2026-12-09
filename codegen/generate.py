@@ -59,6 +59,8 @@ EXCHANGE_FILE = "codegen.json"
 # the tables of the factored star (kernels.coefficients), written by the step of the first
 # configuration
 COEFFICIENTS_FILE = "coefficients.h"
+# the layout of the operator of a configuration (OperatorTables), one per configuration
+LAYOUT_FILE = "operatorlayout.h"
 
 
 def config_name(equations, numMechanisms, order, precision, multipleSimulations):
@@ -592,30 +594,34 @@ def main():
             adg, trueOutputDir, key, boundaryPlan, boundaryTargets
         )
 
-        # the tables of the factored star and of what builds on it, of the first configuration:
-        # the builds that use them have one (see cmake/configs.cmake)
+        # the tables of the materials, which depend on no configuration, once
         if key == configs[0]["key"]:
             kernels.coefficients.generate(
-                os.path.join(args.outputDir, COEFFICIENTS_FILE),
-                solver_count=adg.solverCoefficientCount(),
-                solver_origins=adg.solverCoefficientOrigins(),
-                solver_source_count=adg.sourceCoefficientCount(),
-                solver_source_deviations=adg.sourceDeviationCount(),
-                material_samples=materialSampleCount,
-                operator_points=operatorPointCount,
-                curvilinear=adg.curvilinear,
-                narrowed_derivatives=adg.narrowsDerivatives(),
-                derivatives_by_degree=adg.derivativesByDegree(),
-                face_permutations=kernels.material.faceOrientationPermutations(
-                    cmdLineArgs.matricesDir, adg
-                ),
-                flux_blocks=adg.extendedBlocks(),
-                flux_diagonal=adg.rusanovDiagonal(),
-                flux_decomposes=adg.fluxDecomposes(),
-                fault_flux_indices=adg.faultFluxCoefficients(),
-                own_traction_indices=adg.ownTractionCoefficientIndices(),
-                weight_adjustable=adg.weightAdjustable(),
+                os.path.join(args.outputDir, COEFFICIENTS_FILE)
             )
+        # how the configuration stores the operator of a cell and the flux of a face
+        kernels.coefficients.generate_layout(
+            os.path.join(trueOutputDir, LAYOUT_FILE),
+            key,
+            solver_count=adg.solverCoefficientCount(),
+            solver_origins=adg.solverCoefficientOrigins(),
+            solver_source_count=adg.sourceCoefficientCount(),
+            solver_source_deviations=adg.sourceDeviationCount(),
+            material_samples=materialSampleCount,
+            operator_points=operatorPointCount,
+            curvilinear=adg.curvilinear,
+            narrowed_derivatives=adg.narrowsDerivatives(),
+            derivatives_by_degree=adg.derivativesByDegree(),
+            face_permutations=kernels.material.faceOrientationPermutations(
+                cmdLineArgs.matricesDir, adg
+            ),
+            flux_blocks=adg.extendedBlocks(),
+            flux_diagonal=adg.rusanovDiagonal(),
+            flux_decomposes=adg.fluxDecomposes(),
+            fault_flux_indices=adg.faultFluxCoefficients(),
+            own_traction_indices=adg.ownTractionCoefficientIndices(),
+            weight_adjustable=adg.weightAdjustable(),
+        )
 
         return generator, include_tensors
 
@@ -748,6 +754,7 @@ def main():
         # to no configuration, is included from there.
         forward_files("quantities.h")
         forward_files("configboundary.h")
+        forward_files(LAYOUT_FILE)
 
     deviceShards = {"gpu": cmdLineArgs.device_shards}
     if cmdLineArgs.mode == "collect":
@@ -825,6 +832,7 @@ def main():
                 + [
                     os.path.join(folder, "quantities.h"),
                     os.path.join(folder, "configboundary.h"),
+                    os.path.join(folder, LAYOUT_FILE),
                     os.path.join(folder, EXCHANGE_FILE),
                 ]
                 + ([COEFFICIENTS_FILE] if folder == folders[0] else []),

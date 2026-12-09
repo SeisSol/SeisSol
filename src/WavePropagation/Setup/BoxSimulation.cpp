@@ -170,7 +170,7 @@ initializer::FaceSamples samplesOf(LTS::Storage& storage) {
   const auto layerCount = storage.getColorMap().size();
   faceSamples.cellOf.resize(layerCount);
   faceSamples.fileOf.resize(layerCount);
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     for (auto& layer : storage.leaves()) {
       const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
       auto* nodalMaterial = layer.var<LTS::NodalMaterialData>(Cfg());
@@ -181,18 +181,16 @@ initializer::FaceSamples samplesOf(LTS::Storage& storage) {
       }
     }
   }
-  if constexpr (NodalFlux) {
-    static_assert(std::is_same_v<Cfg, OperatorLayoutConfig>,
-                  "the faces carry their flux at points in a build of one configuration");
-    auto& flux = faceSamples.flux.emplace_back();
+  if constexpr (NodalFlux<Cfg>) {
+    auto& flux = faceSamples.of<Cfg>().flux.emplace_back();
     for (auto& layer : storage.leaves()) {
       const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
       auto& cellOf = faceSamples.cellOf.at(layer.id());
       cellOf.resize(layer.size());
       faceSamples.fileOf.at(layer.id()).assign(layer.size(), 0);
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        cellOf[cell] = flux.size() / (Cell::NumFaces * FluxFaceNodes);
-        flux.insert(flux.end(), Cell::NumFaces * FluxFaceNodes, materialData[cell]);
+        cellOf[cell] = flux.size() / (Cell::NumFaces * FluxFaceNodes<Cfg>);
+        flux.insert(flux.end(), Cell::NumFaces * FluxFaceNodes<Cfg>, materialData[cell]);
       }
     }
   }
@@ -299,7 +297,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   auto settings = dispatchConfig(
       config, [](auto cfg) { return SimulationSettings(false, 1, decltype(cfg)::NumSimulations); });
   // the material at the points of the cells, where the build forms the operator there
-  settings.materialNodal = NodalMaterial;
+  settings.materialNodal =
+      dispatchConfig(config, [](auto cfg) { return NodalMaterial<decltype(cfg)>; });
   LTS::addTo(storage_);
   LTS::addWavePropagation(storage_, settings);
   storage_.setName("box");

@@ -86,7 +86,7 @@ TEST_CASE_TEMPLATE_DEFINE("A nodal flux folded on its own adds what it adds in t
   fillRandom(e, generator);
   // the same where the material varies inside a cell: the scalars of the source at the samples
   LocalIntegrationData<Cfg> local{};
-  if constexpr (NodalSource) {
+  if constexpr (NodalSource<Cfg>) {
     std::uniform_real_distribution<real> distribution(-1, 1);
     for (auto& coefficient : local.sourceCoefficients) {
       for (auto& value : coefficient) {

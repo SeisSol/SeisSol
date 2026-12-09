@@ -143,7 +143,7 @@ class WeightAdjustment<false, Cfg> {
 
 /// The one of the configuration `Cfg` in this build.
 template <typename Cfg>
-using WeightAdjustmentT = WeightAdjustment<WeightAdjustable, Cfg>;
+using WeightAdjustmentT = WeightAdjustment<WeightAdjustable<Cfg>, Cfg>;
 
 } // namespace seissol::kernels
 

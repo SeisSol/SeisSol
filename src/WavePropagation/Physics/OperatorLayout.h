@@ -10,132 +10,210 @@
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Typedefs.h"
-#include "GeneratedCode/coefficients.h"
+#include "GeneratedCode/operatorlayout.h"
 
 #include <cstddef>
 #include <tuple>
 
-/// How the operator of a cell is stored, for the whole build (the options other than the
-/// defaults need a build of one configuration, whose tables GeneratedCode/coefficients.h holds).
-/// The flags sit here rather than beside the cell data, because the fault reads them too and its
-/// own declarations cannot include the cell data without a cycle.
 namespace seissol {
 
-/// The configuration whose tables GeneratedCode/coefficients.h holds: the first one of the build,
-/// the only one where the options other than the defaults are on.
-using OperatorLayoutConfig = std::tuple_element_t<0, std::tuple<SEISSOL_CONFIG_TYPES>>;
+/**
+ * How a configuration `Cfg` stores the operator of a cell and the flux of a face: what its
+ * options (Cfg::FactoredStar, Cfg::MaterialNodal, Cfg::Curvilinear) make of the tables the
+ * generator writes for it (generated::OperatorTables). The flags sit here rather than beside the
+ * cell data, because the fault reads them too and its own declarations cannot include the cell
+ * data without a cycle. Each is also a variable template of its own name below, e.g.
+ * NodalFlux<Cfg>.
+ */
+template <typename Cfg>
+struct OperatorLayout {
+  using Tables = generated::OperatorTables<Cfg>;
 
-/// Whether a cell carries the coefficients its operator is linear in together
-/// with the rows of its Jacobian, instead of the star matrices the two fold
-/// into. The build decides, and a solver that does not declare the
-/// decomposition keeps the matrices whatever the build asks for.
-constexpr bool FactoredStar = BuildFactoredStar && generated::SolverNumCoefficients > 0;
+  /// Whether a cell carries the coefficients its operator is linear in together with the rows of
+  /// its Jacobian, instead of the star matrices the two fold into. The configuration decides, and
+  /// a solver that does not declare the decomposition keeps the matrices whatever it asks for.
+  static constexpr bool FactoredStar = Cfg::FactoredStar && Tables::SolverNumCoefficients > 0;
 
-/// How many scalars the operator of a cell is linear in. The generator states
-/// it, since this is needed where a solver's declaration cannot be
-/// instantiated; StarOperands.h checks the two against each other.
-constexpr std::size_t StarCoefficientCount = generated::SolverNumCoefficients;
+  /// How many scalars the operator of a cell is linear in. The generator states it, since this is
+  /// needed where a solver's declaration cannot be instantiated; StarOperands.h checks the two
+  /// against each other.
+  static constexpr std::size_t StarCoefficientCount = Tables::SolverNumCoefficients;
 
-/// Whether the material varies inside a cell, so that a cell carries one
-/// coefficient per sample point rather than one for itself. It needs the
-/// factored star, since the coefficients are what varies.
-constexpr bool NodalMaterial = BuildMaterialNodal && FactoredStar;
+  /// Whether the material varies inside a cell, so that a cell carries one coefficient per sample
+  /// point rather than one for itself. It needs the factored star, since the coefficients are what
+  /// varies.
+  static constexpr bool NodalMaterial = Cfg::MaterialNodal && FactoredStar;
 
-/// How many samples of the material a cell carries. One, where it does not
-/// vary inside the cell.
-constexpr std::size_t MaterialSampleCount = generated::MaterialSampleCount;
+  /// How many samples of the material a cell carries. One, where it does not vary inside the cell.
+  static constexpr std::size_t MaterialSampleCount = Tables::MaterialSampleCount;
 
-/// How many points the operator is formed at, one where it is one per cell.
-constexpr std::size_t OperatorPointCount = generated::OperatorPointCount;
+  /// How many points the operator is formed at, one where it is one per cell.
+  static constexpr std::size_t OperatorPointCount = Tables::OperatorPointCount;
 
-/// How many scalars the source term of a cell is linear in, and whether it is
-/// formed where the material is sampled. A solver without a source term, or
-/// one that does not declare its decomposition, carries none.
-constexpr std::size_t SourceCoefficientCount = generated::SolverNumSourceCoefficients;
-constexpr bool NodalSource = NodalMaterial && SourceCoefficientCount > 0;
+  /// How many scalars the source term of a cell is linear in, and whether it is formed where the
+  /// material is sampled. A solver without a source term, or one that does not declare its
+  /// decomposition, carries none.
+  static constexpr std::size_t SourceCoefficientCount = Tables::SolverNumSourceCoefficients;
+  static constexpr bool NodalSource = NodalMaterial && SourceCoefficientCount > 0;
 
-/// How many of those a cell carries a second time, as what a sample point
-/// deviates from the cell. A solver that factorises the source term into a
-/// solve it does once per cell needs them; one that applies it as a product
-/// reads the samples themselves and carries none.
-constexpr std::size_t SourceDeviationCount = generated::SolverNumSourceDeviations;
-constexpr bool NodalSourceDeviation = NodalSource && SourceDeviationCount > 0;
+  /// How many of those a cell carries a second time, as what a sample point deviates from the
+  /// cell. A solver that factorises the source term into a solve it does once per cell needs them;
+  /// one that applies it as a product reads the samples themselves and carries none.
+  static constexpr std::size_t SourceDeviationCount = Tables::SolverNumSourceDeviations;
+  static constexpr bool NodalSourceDeviation = NodalSource && SourceDeviationCount > 0;
 
-/// How many scalars the flux operator of a face is linear in, in the
-/// coordinates of that face, and at how many points of a face -- those of the
-/// rule its flux is integrated with -- it carries them. None, where the operator
-/// of a face is not those scalars.
-constexpr std::size_t FluxCoefficientCount = generated::FluxNumCoefficients;
-constexpr std::size_t FluxFaceNodes = generated::FaceNodes;
+  /// How many scalars the flux operator of a face is linear in, in the coordinates of that face,
+  /// and at how many points of a face -- those of the rule its flux is integrated with -- it
+  /// carries them. None, where the operator of a face is not those scalars.
+  static constexpr std::size_t FluxCoefficientCount = Tables::FluxNumCoefficients;
+  static constexpr std::size_t FluxFaceNodes = Tables::FaceNodes;
 
-/// Whether the flux operator varies along a face. A material that varies
-/// inside a cell varies along its faces too, but only where the operator there
-/// is the handful of scalars above can a face carry it that way; otherwise the
-/// face keeps the one operator per side that is built from the cell's material.
-constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0;
+  /// Whether the flux operator varies along a face. A material that varies inside a cell varies
+  /// along its faces too, but only where the operator there is the handful of scalars above can a
+  /// face carry it that way; otherwise the face keeps the one operator per side that is built from
+  /// the cell's material.
+  static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0;
 
-/// How many scalars the lift of a fault face reads at each quadrature point of
-/// it, and whether it does. The lift is the coefficient matrix of the fault
-/// normal, which is a handful of scalars of the face in its own coordinates
-/// for every material, so where the material varies inside a cell a fault face
-/// carries those at its points; otherwise it carries one matrix per side.
-constexpr std::size_t FaultFluxCoefficientCount = generated::FaultFluxNumCoefficients;
-constexpr bool NodalFaultFlux = NodalMaterial && FaultFluxCoefficientCount > 0;
+  /// How many scalars the lift of a fault face reads at each quadrature point of it, and whether it
+  /// does. The lift is the coefficient matrix of the fault normal, which is a handful of scalars of
+  /// the face in its own coordinates for every material, so where the material varies inside a
+  /// cell a fault face carries those at its points; otherwise it carries one matrix per side.
+  static constexpr std::size_t FaultFluxCoefficientCount = Tables::FaultFluxNumCoefficients;
+  static constexpr bool NodalFaultFlux = NodalMaterial && FaultFluxCoefficientCount > 0;
 
-/// Whether a cell may be curved. It then carries the rows of its inverse Jacobian at the points
-/// the operator is formed at, and a face carries its rotation and its scale at its nodes; which
-/// cells are curved, the mesh decides (see geometry::MeshReader::geometryOrder).
-constexpr bool Curvilinear = BuildCurvilinear && NodalFlux;
+  /// Whether a cell may be curved. It then carries the rows of its inverse Jacobian at the points
+  /// the operator is formed at, and a face carries its rotation and its scale at its nodes; which
+  /// cells are curved, the mesh decides (see geometry::MeshReader::geometryOrder).
+  static constexpr bool Curvilinear = Cfg::Curvilinear && NodalFlux;
 
-/// How many scalars of the operator without material the normal flux of a curved cell's own trace
-/// on a face reads in the momentum rows, at each point of the face (see kernels::CurvedSplit), and
-/// which.
-constexpr std::size_t OwnTractionCoefficientCount = generated::OwnTractionNumCoefficients;
-constexpr auto OwnTractionCoefficientIndices = generated::OwnTractionCoefficientIndices;
-static_assert(BuildCurvilinear == generated::Curvilinear,
-              "The build and the generated code disagree about whether a cell may be curved.");
-static_assert(!BuildCurvilinear || NodalFlux,
-              "A curved face applies its flux at its nodes, which this build does not.");
-static_assert(!BuildCurvilinear || NodalFaultFlux,
-              "A curved fault face applies its lift at its points, which this build does not.");
+  /// How many scalars of the operator without material the normal flux of a curved cell's own
+  /// trace on a face reads in the momentum rows, at each point of the face (see
+  /// kernels::CurvedSplit), and which.
+  static constexpr std::size_t OwnTractionCoefficientCount = Tables::OwnTractionNumCoefficients;
+  static constexpr auto OwnTractionCoefficientIndices = Tables::OwnTractionCoefficientIndices;
 
-/// Whether a cell can lift its fluxes without material and apply the inverse weight of its medium
-/// at the sample points afterwards: weight-adjusted DG (Chan, Hewett and Warburton 2017). The
-/// operator of a medium is the inverse of its weight times one without material, A = W^-1 B; the
-/// faces of such a cell lift their fluxes with B into a buffer of its own (LTS::FluxBuffer), and
-/// once all of them are in, the cell adds the buffer read at the sample points, times W^-1 there,
-/// projected back (kernel::weightAdjust). Where the material jumps inside a cell, that keeps the
-/// scheme stable where lifting with the material at the face does not. It needs the material at
-/// the sample points and a medium that states its weight. A medium with memory variables takes the
-/// weight of its base material; the rows its faces lift for the memory variables carry no material
-/// and pass through. A face whose flux is one matrix per side forms it without material just as a
-/// face with its scalars per point does. Which cells take it, the run decides (see
-/// seissol::initializer::ImpedanceSpread).
-constexpr bool WeightAdjustable = NodalMaterial && generated::WeightAdjustable;
-static_assert(
-    !Curvilinear || WeightAdjustable,
-    "A curved cell is weight-adjusted with its Jacobian determinant, which needs a medium "
-    "that states its weight.");
+  /// Whether a cell can lift its fluxes without material and apply the inverse weight of its
+  /// medium at the sample points afterwards: weight-adjusted DG (Chan, Hewett and Warburton 2017).
+  /// The operator of a medium is the inverse of its weight times one without material, A = W^-1 B;
+  /// the faces of such a cell lift their fluxes with B into a buffer of its own (LTS::FluxBuffer),
+  /// and once all of them are in, the cell adds the buffer read at the sample points, times W^-1
+  /// there, projected back (kernel::weightAdjust). Where the material jumps inside a cell, that
+  /// keeps the scheme stable where lifting with the material at the face does not. It needs the
+  /// material at the sample points and a medium that states its weight. A medium with memory
+  /// variables takes the weight of its base material; the rows its faces lift for the memory
+  /// variables carry no material and pass through. A face whose flux is one matrix per side forms
+  /// it without material just as a face with its scalars per point does. Which cells take it, the
+  /// run decides (see seissol::initializer::ImpedanceSpread).
+  static constexpr bool WeightAdjustable = NodalMaterial && Tables::WeightAdjustable;
 
-/// Whether the fault takes the subtraction of the normal flux of the cell's own trace on itself
-/// (the volume term of the corrector is in the strong form, see initializer::toCorrectorForm): its
-/// lift then applies the flux of the fault normal to the imposed state less the side's own trace,
-/// at the points of the fault, where it otherwise is the corrector of the face, at the points of
-/// the face. Where a cell may be curved, the scale of a point carries the surface Jacobian there,
-/// and the inverse of the Jacobian determinant where the cell is not weight-adjusted, which no
-/// quadrature integrates exactly; the lift and the subtraction cancel for a state that is
-/// continuous across a locked fault only where they are taken at the same points. A curved cell
-/// takes the momentum rows in the weak form (see kernels::CurvedSplit), so the fault subtracts its
-/// own trace in the velocity alone, and the lift applies the flux of the imposed state alone to
-/// those rows.
-constexpr bool FaultSubtractsOwnTrace = Curvilinear;
+  /// Whether the fault takes the subtraction of the normal flux of the cell's own trace on itself
+  /// (the volume term of the corrector is in the strong form, see initializer::toCorrectorForm):
+  /// its lift then applies the flux of the fault normal to the imposed state less the side's own
+  /// trace, at the points of the fault, where it otherwise is the corrector of the face, at the
+  /// points of the face. Where a cell may be curved, the scale of a point carries the surface
+  /// Jacobian there, and the inverse of the Jacobian determinant where the cell is not
+  /// weight-adjusted, which no quadrature integrates exactly; the lift and the subtraction cancel
+  /// for a state that is continuous across a locked fault only where they are taken at the same
+  /// points. A curved cell takes the momentum rows in the weak form (see kernels::CurvedSplit), so
+  /// the fault subtracts its own trace in the velocity alone, and the lift applies the flux of the
+  /// imposed state alone to those rows.
+  static constexpr bool FaultSubtractsOwnTrace = Curvilinear;
+
+  static_assert(Cfg::Curvilinear == Tables::Curvilinear,
+                "The configuration and its generated code disagree about whether a cell may be "
+                "curved.");
+  static_assert(!Cfg::Curvilinear || NodalFlux,
+                "A curved face applies its flux at its nodes, which this configuration does not.");
+  static_assert(!Cfg::Curvilinear || NodalFaultFlux,
+                "A curved fault face applies its lift at its points, which this configuration "
+                "does not.");
+  static_assert(!Curvilinear || WeightAdjustable,
+                "A curved cell is weight-adjusted with its Jacobian determinant, which needs a "
+                "medium that states its weight.");
+};
+
+template <typename Cfg>
+inline constexpr bool FactoredStar = OperatorLayout<Cfg>::FactoredStar;
+template <typename Cfg>
+inline constexpr std::size_t StarCoefficientCount = OperatorLayout<Cfg>::StarCoefficientCount;
+template <typename Cfg>
+inline constexpr bool NodalMaterial = OperatorLayout<Cfg>::NodalMaterial;
+template <typename Cfg>
+inline constexpr std::size_t MaterialSampleCount = OperatorLayout<Cfg>::MaterialSampleCount;
+template <typename Cfg>
+inline constexpr std::size_t OperatorPointCount = OperatorLayout<Cfg>::OperatorPointCount;
+template <typename Cfg>
+inline constexpr std::size_t SourceCoefficientCount = OperatorLayout<Cfg>::SourceCoefficientCount;
+template <typename Cfg>
+inline constexpr bool NodalSource = OperatorLayout<Cfg>::NodalSource;
+template <typename Cfg>
+inline constexpr std::size_t SourceDeviationCount = OperatorLayout<Cfg>::SourceDeviationCount;
+template <typename Cfg>
+inline constexpr bool NodalSourceDeviation = OperatorLayout<Cfg>::NodalSourceDeviation;
+template <typename Cfg>
+inline constexpr std::size_t FluxCoefficientCount = OperatorLayout<Cfg>::FluxCoefficientCount;
+template <typename Cfg>
+inline constexpr std::size_t FluxFaceNodes = OperatorLayout<Cfg>::FluxFaceNodes;
+template <typename Cfg>
+inline constexpr bool NodalFlux = OperatorLayout<Cfg>::NodalFlux;
+template <typename Cfg>
+inline constexpr std::size_t FaultFluxCoefficientCount =
+    OperatorLayout<Cfg>::FaultFluxCoefficientCount;
+template <typename Cfg>
+inline constexpr bool NodalFaultFlux = OperatorLayout<Cfg>::NodalFaultFlux;
+template <typename Cfg>
+inline constexpr bool Curvilinear = OperatorLayout<Cfg>::Curvilinear;
+template <typename Cfg>
+inline constexpr std::size_t OwnTractionCoefficientCount =
+    OperatorLayout<Cfg>::OwnTractionCoefficientCount;
+template <typename Cfg>
+inline constexpr auto OwnTractionCoefficientIndices =
+    OperatorLayout<Cfg>::OwnTractionCoefficientIndices;
+template <typename Cfg>
+inline constexpr bool WeightAdjustable = OperatorLayout<Cfg>::WeightAdjustable;
+template <typename Cfg>
+inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtractsOwnTrace;
+
+/// Whether some configuration of the build has a property of OperatorLayout, for the code that
+/// runs before a cell has a configuration, or for all of them at once (e.g. the reader of the
+/// mesh keeps the nodes of curved cells if one may be curved).
+template <template <typename> class Property>
+constexpr bool anyConfiguration() {
+  return []<typename... Cfgs>(std::tuple<Cfgs...>*) {
+    return (Property<Cfgs>::value || ...);
+  }(static_cast<std::tuple<SEISSOL_CONFIG_TYPES>*>(nullptr));
+}
+
+namespace operator_layout_detail {
+template <typename Cfg>
+struct IsCurvilinear {
+  static constexpr bool value = OperatorLayout<Cfg>::Curvilinear;
+};
+template <typename Cfg>
+struct IsNodalMaterial {
+  static constexpr bool value = OperatorLayout<Cfg>::NodalMaterial;
+};
+template <typename Cfg>
+struct IsWeightAdjustable {
+  static constexpr bool value = OperatorLayout<Cfg>::WeightAdjustable;
+};
+} // namespace operator_layout_detail
+
+/// Whether a cell of some configuration of the build may be curved, its material vary inside it,
+/// or it be weight-adjusted.
+inline constexpr bool AnyCurvilinear = anyConfiguration<operator_layout_detail::IsCurvilinear>();
+inline constexpr bool AnyNodalMaterial =
+    anyConfiguration<operator_layout_detail::IsNodalMaterial>();
+inline constexpr bool AnyWeightAdjustable =
+    anyConfiguration<operator_layout_detail::IsWeightAdjustable>();
 
 /// Whether the corrector of a cell applies the flux of a face of this type to the traces of the
 /// face. A fault face supplies its flux through the fault, so what the corrector applies there is
 /// the subtraction of the normal flux of the cell's own trace alone, unless the fault takes that on
 /// itself.
+template <typename Cfg>
 constexpr bool appliesFaceCorrector(FaceType faceType) {
-  return !FaultSubtractsOwnTrace || faceType != FaceType::DynamicRupture;
+  return !FaultSubtractsOwnTrace<Cfg> || faceType != FaceType::DynamicRupture;
 }
 
 /// Whether the map a boundary condition folds into the local flux solver -- the free surface with
@@ -144,8 +222,10 @@ constexpr bool appliesFaceCorrector(FaceType faceType) {
 /// points for the cell's own side (NodalFlux), which the map is none of. The setup then keeps what
 /// the fold adds alone in that solver, and the local integral lifts it from the time integral of
 /// the cell (foldedBoundaryFlux).
+template <typename Cfg>
 constexpr bool appliesFoldApart(FaceType faceType) {
-  return NodalFlux && (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
+  return NodalFlux<Cfg> &&
+         (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
 }
 
 } // namespace seissol

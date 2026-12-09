@@ -100,13 +100,13 @@ void unweightedFluxDecomposes() {
             }
           }
         }
-        std::array<double, generated::FluxNumCoefficients> scalars{};
+        std::array<double, seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients> scalars{};
         for (std::size_t a = 0; a < scalars.size(); ++a) {
-          const auto& source = generated::FluxCoefficientSources[a];
+          const auto& source = seissol::generated::OperatorTables<Cfg>::FluxCoefficientSources[a];
           scalars[a] = reference(source.row, source.column);
         }
         Matrix candidate = Matrix::Zero();
-        for (const auto& entry : generated::FluxCoefficientEntries) {
+        for (const auto& entry : seissol::generated::OperatorTables<Cfg>::FluxCoefficientEntries) {
           candidate(entry.row, entry.column) += entry.factor * scalars[entry.coefficient];
         }
         const double scale = std::max(1.0, reference.cwiseAbs().maxCoeff());
@@ -141,7 +141,7 @@ void kernelAgainstMatrices() {
   constexpr std::size_t Quantities = Lifted<Cfg>::Quantities;
   constexpr std::size_t Weighted = seissol::model::totalExtent(Material::PrimaryGroups);
   constexpr std::size_t Size = Lifted<Cfg>::Tensor::size();
-  static_assert(Points == MaterialSampleCount);
+  static_assert(Points == MaterialSampleCount<Cfg>);
   static_assert(Weighted <= Quantities);
   static_assert(kernels::size<tensor::fluxBuffer<Cfg>>() == Size);
 
@@ -173,7 +173,7 @@ void kernelAgainstMatrices() {
         local.materialCoefficients[a][point] = values[a];
       }
       weights.emplace_back(inverseweight::inverseWeight<Material, Weighted>(material));
-      if constexpr (Curvilinear) {
+      if constexpr (Curvilinear<Cfg>) {
         local.weightScale[point] = static_cast<real>(inverseDeterminant(rng));
         weights.back() *= static_cast<double>(local.weightScale[point]);
       }
@@ -260,7 +260,7 @@ void sameWhereConstant() {
     // the faces, lifted with the operators the setup gave them into `target`
     const auto addFaces = [&](const LocalIntegrationData<Cfg>& local, real* target) {
       for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-        if (appliesFaceCorrector(faceTypes[side])) {
+        if (appliesFaceCorrector<Cfg>(faceTypes[side])) {
           applyFaceCorrector<Cfg>(
               own[side].data(), across[side].data(), local, side, side % 2, target);
         }
@@ -286,10 +286,10 @@ void sameWhereConstant() {
 TEST_CASE_TEMPLATE("The flux without material decomposes into the scalars of a face" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
+                   SEISSOL_CONFIG_TYPES) {
   // only the faces of a build of one configuration carry such scalars, and only its cells can be
   // weight-adjusted
-  if constexpr (WeightAdjustable && NodalFlux) {
+  if constexpr (WeightAdjustable<Cfg> && NodalFlux<Cfg>) {
     weightadjusted::unweightedFluxDecomposes<Cfg>();
   }
 }
@@ -486,7 +486,7 @@ TEST_CASE_TEMPLATE("Applying the inverse weight against the matrices it is made 
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   // only a build of one configuration has cells that can be weight-adjusted
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     weightadjusted::kernelAgainstMatrices<Cfg>();
   }
 }
@@ -496,7 +496,7 @@ TEST_CASE_TEMPLATE("A weight-adjusted cell adds what a plain one does where the 
                        doctest::test_suite("model"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     weightadjusted::sameWhereConstant<Cfg>();
   }
 }

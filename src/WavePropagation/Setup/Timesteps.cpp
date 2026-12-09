@@ -90,7 +90,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
     sampleSet = queryGens.size();
     queryGens.push_back(
         std::make_shared<NodalPointGenerator>(cellsOfConfig, materialPoints<Cfg>()));
-    if constexpr (NodalFlux) {
+    if constexpr (NodalFlux<Cfg>) {
       faceSet = queryGens.size();
       queryGens.push_back(std::make_shared<FacePointGenerator>(cellsOfConfig, fluxPoints<Cfg>()));
     }
@@ -190,7 +190,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
         const auto transform = cellsOfConfig.elementTransform(i);
         // a curved cell is weight-adjusted with the weight J W whatever its material does (see
         // initializer::CurvedCell); its time step is shortened for its material alone, as above
-        if constexpr (Curvilinear) {
+        if constexpr (Curvilinear<Cfg>) {
           if (seissol::geometry::isCurved(*transform, vertices)) {
             if (timestep.curved[cells[i]] == 0) {
               ++report.curved;
@@ -277,7 +277,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.globalMinTimeStep = seissol::Mpi::mpi.allreduce(localMinTimestep, MPI_MIN);
   timestep.globalMaxTimeStep = seissol::Mpi::mpi.allreduce(localMaxTimestep, MPI_MAX);
 
-  if constexpr (Curvilinear) {
+  if constexpr (AnyCurvilinear) {
     const auto globalCurved = seissol::Mpi::mpi.allreduce(report.curved, MPI_SUM);
     logInfo() << globalCurved
               << "cells are curved: they are weight-adjusted with their Jacobian determinant and "

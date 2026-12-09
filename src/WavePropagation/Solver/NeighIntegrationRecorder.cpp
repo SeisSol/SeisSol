@@ -261,7 +261,7 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto index = face * size + cell;
       sidePtrs[index] = sideOperators + cellInformation[cell].traceSides[face] * SideOperatorSize;
-      if (appliesFaceCorrector(cellInformation[cell].faceTypes[face])) {
+      if (appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face])) {
         tracePtrs[index] = faceTraces[cell][face];
         neighborTracePtrs[index] = neighborTraces_[cell][face];
       } else {

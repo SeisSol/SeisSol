@@ -120,7 +120,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
-  kernels::bindFaultRotation(krnl, godunovData.dataTinvT);
+  kernels::bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
 
   krnl.QInterpolated = qInterpolatedPlus;
   krnl.faceTraceNeighbor = tracePlus;
@@ -131,7 +131,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   krnl.execute();
 
   constexpr auto Variant = configIdOf<Cfg>();
-  if constexpr (dr::PointwiseImpedances) {
+  if constexpr (dr::PointwiseImpedances<Cfg>) {
     // the averaging weights are those of each point, so the contraction the kernel below does with
     // one pair of matrices for the whole face is done point by point instead
     auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
@@ -183,7 +183,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   // a face that may be curved weighs every point with its own surface Jacobian, which rides on
   // the slip there
   alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];
     const auto* slipOfPoints =
         reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(slip);
@@ -273,9 +273,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         // the weight of a point in an integral over the face: the quadrature weight, times the
         // surface Jacobian there where the face may be curved, and times the one of the whole face
         // below where it is plane
-        const double areaWeight = Curvilinear ? 1.0 : godunovData[i].doubledSurfaceArea;
+        const double areaWeight = Curvilinear<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
-          if constexpr (Curvilinear) {
+          if constexpr (Curvilinear<Cfg>) {
             return init::quadweights<Cfg>::Values[point] * godunovData[i].surfaceJacobians[point];
           } else {
             return init::quadweights<Cfg>::Values[point];
@@ -348,7 +348,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
                                    waveSpeedsMinus[i].sWaveVelocity(index);
             return 2.0 * muPlus * muMinus / (muPlus + muMinus);
           };
-          if constexpr (seissol::dr::PointwiseImpedances) {
+          if constexpr (seissol::dr::PointwiseImpedances<Cfg>) {
             // the modulus of each point, where the material varies along the fault
             for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
               const auto index = k * SimCount + sim;

@@ -224,7 +224,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<EnergyData>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<Integrals>(integralMask, Alignment, allocationModeWP(AllocationPreset::Dofs));
   // the flux buffers, where a cell of this rank is weight-adjusted
-  storage.add<FluxBuffer>(WeightAdjustable && settings.weightAdjusted
+  storage.add<FluxBuffer>(AnyWeightAdjustable && settings.weightAdjusted
                               ? LayerMask(Ghost)
                               : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior),
                           PagesizeHeap,

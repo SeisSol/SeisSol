@@ -72,7 +72,7 @@ constexpr bool hasExteriorOperator(FaceType faceType) { return faceType != FaceT
  */
 template <typename Cfg, typename MaterialT, typename MatrixT>
 void liftedCoefficientMatrix(const MaterialT& material, bool weightAdjusted, MatrixT& matrix) {
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     if (weightAdjusted) {
       seissol::model::getTransposedUnweightedCoefficientMatrix<Cfg>(material, 0, matrix);
       return;
@@ -110,8 +110,8 @@ void fluxScalarsOfNode(const MaterialT& local,
                        FaceType faceType,
                        parameters::NumericalFlux flux,
                        double fluxScale,
-                       std::array<double, FluxCoefficientCount>& plus,
-                       std::array<double, FluxCoefficientCount>& minus,
+                       std::array<double, FluxCoefficientCount<Cfg>>& plus,
+                       std::array<double, FluxCoefficientCount<Cfg>>& minus,
                        bool weightAdjusted = false) {
   using real = Real<Cfg>;
   assert(!weightAdjusted || flux == parameters::NumericalFlux::Godunov);
@@ -153,24 +153,25 @@ void fluxScalarsOfNode(const MaterialT& local,
   }
   toCorrectorForm<Cfg>(godLocal);
 
-  const auto read =
-      [&](auto& godunov, double correctionSign, std::array<double, FluxCoefficientCount>& target) {
-        for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
-          const auto& source = generated::FluxCoefficientSources[c];
-          double value = 0.0;
-          for (std::size_t k = 0; k < N; ++k) {
-            const double g = godunov.isInRange(source.row, k) ? godunov(source.row, k) : 0.0;
-            const double a = star.isInRange(k, source.column) ? star(k, source.column) : 0.0;
-            value += g * a;
-          }
-          // Qcorr is the diagonal the Rusanov form adds, and zero otherwise
-          if (source.row == source.column && source.row < Diagonal &&
-              godunov.isInRange(source.row, source.row)) {
-            value += correctionSign * correction;
-          }
-          target[c] = fluxScale * value;
-        }
-      };
+  const auto read = [&](auto& godunov,
+                        double correctionSign,
+                        std::array<double, FluxCoefficientCount<Cfg>>& target) {
+    for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
+      const auto& source = generated::OperatorTables<Cfg>::FluxCoefficientSources[c];
+      double value = 0.0;
+      for (std::size_t k = 0; k < N; ++k) {
+        const double g = godunov.isInRange(source.row, k) ? godunov(source.row, k) : 0.0;
+        const double a = star.isInRange(k, source.column) ? star(k, source.column) : 0.0;
+        value += g * a;
+      }
+      // Qcorr is the diagonal the Rusanov form adds, and zero otherwise
+      if (source.row == source.column && source.row < Diagonal &&
+          godunov.isInRange(source.row, source.row)) {
+        value += correctionSign * correction;
+      }
+      target[c] = fluxScale * value;
+    }
+  };
   read(godLocal, 1.0, plus);
   read(godNeighbor, -1.0, minus);
 }

@@ -103,14 +103,14 @@ void compareAgainstModal() {
                                                        localIntegration.referenceGradients);
     const auto starCoefficients = seissol::model::getStarCoefficients<Cfg>(material);
     for (std::size_t i = 0; i < starCoefficients.size(); ++i) {
-      for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+      for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
         localIntegration.materialCoefficients[i][point] = starCoefficients[i];
       }
     }
-    if constexpr (NodalSource) {
+    if constexpr (NodalSource<Cfg>) {
       const auto sourceCoefficients = seissol::model::getSourceCoefficients<Cfg>(material);
       for (std::size_t i = 0; i < sourceCoefficients.size(); ++i) {
-        for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+        for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
           localIntegration.sourceCoefficients[i][point] = sourceCoefficients[i];
         }
       }
@@ -192,7 +192,7 @@ void compareAgainstModal() {
 TEST_CASE_TEMPLATE_DEFINE("Nodal volume against the matrix form" * doctest::test_suite("model"),
                           Cfg,
                           NodalVolumeAgainstMatrixForm) {
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     nodalvolume::compareAgainstModal<Cfg>();
   }
 }

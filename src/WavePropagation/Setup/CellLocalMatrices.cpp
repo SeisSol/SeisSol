@@ -104,14 +104,15 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
 /// own parametrisation of the face gives them. The neighbor sees the face with the other
 /// parametrisation, so its values are renumbered into this cell's ordering; then both give the same
 /// physical point at the same index, which is what the flux of a point is built from.
-template <typename MaterialT>
+template <typename Cfg, typename MaterialT>
 void faceMaterials(const MaterialT* ownSamples,
                    const MaterialT* neighborSamples,
                    std::uint8_t faceRelation,
-                   std::array<MaterialT, FluxFaceNodes>& own,
-                   std::array<MaterialT, FluxFaceNodes>& neighbor) {
-  const auto& renumbering = generated::FaceOrientationPermutations[faceRelation];
-  for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+                   std::array<MaterialT, FluxFaceNodes<Cfg>>& own,
+                   std::array<MaterialT, FluxFaceNodes<Cfg>>& neighbor) {
+  const auto& renumbering =
+      generated::OperatorTables<Cfg>::FaceOrientationPermutations[faceRelation];
+  for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
     own[node] = ownSamples[node];
     neighbor[node] = neighborSamples[renumbering[node]];
   }
@@ -176,7 +177,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
       const auto timeStepWidth = clusterLayout.timestepRate(clusterId);
       const auto meshId = secondaryInformation[cell].meshId;
       // such a cell lifts its fluxes without material (WeightAdjustable)
-      const bool weightAdjusted = WeightAdjustable && cellInformation[cell].weightAdjusted;
+      const bool weightAdjusted = WeightAdjustable<Cfg> && cellInformation[cell].weightAdjusted;
 
       // the layer holds materials of exactly this type
       // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
@@ -201,12 +202,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       // the cell as the mesh gives it, where it may be curved
       const auto curvedTransform =
-          Curvilinear ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
+          Curvilinear<Cfg> ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
 
-      if constexpr (FactoredStar) {
+      if constexpr (FactoredStar<Cfg>) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
         // kernels scale the fixed structures of the operator by (see kernels::bindStarOperands)
-        if constexpr (Curvilinear) {
+        if constexpr (Curvilinear<Cfg>) {
           // a curved cell has its metric at every point the operator is formed at, and its
           // weight and its volume term take the Jacobian determinant there
           CurvedCell<Cfg>::setGradients(*curvedTransform,
@@ -219,21 +220,21 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         } else {
           CurvedCell<Cfg>::setConstantGradients(grad, localIntegration[cell].referenceGradients);
         }
-        if constexpr (NodalMaterial) {
+        if constexpr (NodalMaterial<Cfg>) {
           // one operator per sample point, so one coefficient per point
           const auto& sampled = layer.var<LTS::NodalMaterialData>(Cfg())[cell];
-          for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+          for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
             const auto coefficients = seissol::model::getStarCoefficients<Cfg>(sampled[point]);
             for (std::size_t i = 0; i < coefficients.size(); ++i) {
               localIntegration[cell].materialCoefficients[i][point] = coefficients[i];
             }
-            if constexpr (NodalSource) {
+            if constexpr (NodalSource<Cfg>) {
               // the source term varies with the material just as the flux does
               const auto source = seissol::model::getSourceCoefficients<Cfg>(sampled[point]);
               for (std::size_t i = 0; i < source.size(); ++i) {
                 localIntegration[cell].sourceCoefficients[i][point] = source[i];
               }
-              if constexpr (NodalSourceDeviation) {
+              if constexpr (NodalSourceDeviation<Cfg>) {
                 // what this point asks for beyond the term the cell already carries, which is the
                 // part a solve done once per cell misses
                 const auto mean = seissol::model::getSourceCoefficients<Cfg>(materialLocal);
@@ -428,12 +429,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
 
-        if constexpr (NodalFlux) {
+        if constexpr (NodalFlux<Cfg>) {
           // the operator at the points of the face, from the material of both cells there; the
           // rotation is the face's own and the same for both sides, so it is kept once -- once per
           // point, where the face may be curved, and so is the scale
-          std::array<double, FluxFaceNodes> nodeScale{};
-          if constexpr (Curvilinear) {
+          std::array<double, FluxFaceNodes<Cfg>> nodeScale{};
+          if constexpr (Curvilinear<Cfg>) {
             CurvedCell<Cfg>::setFace(*curvedTransform,
                                      *seissol::geometry::faceTransformOf(meshId, side, meshReader),
                                      side,
@@ -446,28 +447,29 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             nodeScale.fill(fluxScale);
           }
 
-          using FaceMaterialT = FaceSamples::MaterialT;
-          const auto* ownSamples = faceSamples.atFace(StoragePosition(layer.id(), cell, 0), side);
-          std::array<FaceMaterialT, FluxFaceNodes> ownAtFace{};
-          std::array<FaceMaterialT, FluxFaceNodes> neighborAtFace{};
+          using FaceMaterialT = typename FaceSamplesOf<Cfg>::MaterialT;
+          const auto* ownSamples =
+              faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side);
+          std::array<FaceMaterialT, FluxFaceNodes<Cfg>> ownAtFace{};
+          std::array<FaceMaterialT, FluxFaceNodes<Cfg>> neighborAtFace{};
           if (isInternalFaceType(cellInformation[cell].faceTypes[side])) {
             const auto neighborPosition = secondaryInformation[cell].faceNeighbors[side];
-            faceMaterials(
-                ownSamples,
-                faceSamples.atFace(neighborPosition, cellInformation[cell].faceRelations[side][0]),
-                cellInformation[cell].faceRelations[side][1],
-                ownAtFace,
-                neighborAtFace);
+            faceMaterials<Cfg>(ownSamples,
+                               faceSamples.atFace<Cfg>(
+                                   neighborPosition, cellInformation[cell].faceRelations[side][0]),
+                               cellInformation[cell].faceRelations[side][1],
+                               ownAtFace,
+                               neighborAtFace);
           } else {
             // a boundary face has no neighbor; the matrix form takes the cell's own material for
             // both sides and so does this
-            faceMaterials(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
+            faceMaterials<Cfg>(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
             neighborAtFace = ownAtFace;
           }
 
-          for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
-            std::array<double, FluxCoefficientCount> plus{};
-            std::array<double, FluxCoefficientCount> minus{};
+          for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+            std::array<double, FluxCoefficientCount<Cfg>> plus{};
+            std::array<double, FluxCoefficientCount<Cfg>> minus{};
             fluxScalarsOfNode<Cfg>(ownAtFace[node],
                                    neighborAtFace[node],
                                    cellInformation[cell].faceTypes[side],
@@ -476,12 +478,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                    plus,
                                    minus,
                                    weightAdjusted);
-            std::array<double, FluxCoefficientCount> scalars{};
+            std::array<double, FluxCoefficientCount<Cfg>> scalars{};
             correctorScalars(cellInformation[cell].faceTypes[side], plus, minus, scalars);
-            for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
+            for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
               localIntegration[cell].fluxCoefficients[side][c][node] = scalars[c];
             }
-            if constexpr (Curvilinear) {
+            if constexpr (Curvilinear<Cfg>) {
               // what the momentum rows of a curved cell take back of the flux the corrector
               // subtracts at this point (see kernels::CurvedSplit)
               CurvedCell<Cfg>::setOwnTraction(ownAtFace[node],
@@ -550,7 +552,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // where the corrector reads the scalars of the face for the cell's own side, the local flux
         // solver of a face whose condition folds into it keeps what the fold adds alone, which the
         // local integral applies apart (appliesFoldApart)
-        if (appliesFoldApart(cellInformation[cell].faceTypes[side])) {
+        if (appliesFoldApart<Cfg>(cellInformation[cell].faceTypes[side])) {
           std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
         }
 
@@ -603,7 +605,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
 
-  if (!Curvilinear && meshReader.geometryOrder() > 1) {
+  if (!AnyCurvilinear && meshReader.geometryOrder() > 1) {
     logError() << "The mesh has curved cells, but this build treats every cell as straight-sided. "
                   "A build with CURVILINEAR=ON takes them as they are.";
   }

@@ -60,7 +60,7 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
       readTimeSteppingParameters(parameterReader, runConfigs.configs());
 
   // the time mirror rescales the material of a cell, not the samples of it inside the cell
-  if (NodalMaterial && timeMirrorParameters.itmEnabled) {
+  if (AnyNodalMaterial && timeMirrorParameters.itmEnabled) {
     logError() << "The instantaneous time mirror rescales the material of a cell, not its samples, "
                   "so it cannot be combined with a material that varies inside a cell "
                   "(MATERIAL_NODAL=ON).";

@@ -176,7 +176,7 @@ TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kerne
     std::array<FaceType, Cell::NumFaces> faceTypesReg{};
     faceTypesReg.fill(FaceType::Regular);
     const auto [metricReg, metricRegDR] = neighbor.metrics(faceTypesReg, drMapping);
-    if constexpr (!FaultSubtractsOwnTrace) {
+    if constexpr (!FaultSubtractsOwnTrace<Cfg>) {
       // the corrector of a fault face takes off the normal flux of the cell's own trace
       // (appliesFaceCorrector)
       CHECK(metric.nonzeroFlop == metricReg.nonzeroFlop);

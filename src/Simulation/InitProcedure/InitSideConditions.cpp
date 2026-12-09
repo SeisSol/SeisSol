@@ -7,6 +7,7 @@
 
 #include "InitSideConditions.h"
 
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Data/SimulationFiles.h"
@@ -98,18 +99,18 @@ bool builtFromCellMaterial(parameters::InitializationType type) {
 /// worth checking: the samples of the cell at `position` have to agree with each other, or the
 /// field is a solution of a medium that is not the one being simulated. This says nothing about the
 /// other cells, which the choice of a single cell has always assumed.
+template <typename Cfg>
 void checkHomogeneousSamples(const LTS::Storage& storage,
                              const StoragePosition& position,
                              parameters::InitializationType type) {
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     if (builtFromCellMaterial(type)) {
-      using MaterialT = model::MaterialOf<OperatorLayoutConfig>;
-      const auto& samples =
-          storage.lookup<LTS::NodalMaterialData>(OperatorLayoutConfig(), position);
+      using MaterialT = model::MaterialOf<Cfg>;
+      const auto& samples = storage.lookup<LTS::NodalMaterialData>(Cfg(), position);
       for (const auto& [name, member] : MaterialT::ParameterMap) {
         const double reference = samples[0].*member;
         const double scale = std::max(1.0, std::abs(reference));
-        for (std::size_t node = 1; node < LTS::MaterialNodes<OperatorLayoutConfig>; ++node) {
+        for (std::size_t node = 1; node < LTS::MaterialNodes<Cfg>; ++node) {
           if (std::abs(samples[node].*member - reference) > 1.0e-12 * scale) {
             logError() << "The initial condition" << physics::scenario::name(type).data()
                        << "is a solution of a homogeneous medium, but the material"
@@ -135,8 +136,10 @@ std::vector<std::unique_ptr<physics::InitialField>>
   const auto& settings = memoryManager.simulationSettings();
   const auto& materialFiles = seissolInstance.parameters().model.materialFileNames;
 
-  checkHomogeneousSamples(
-      storage, backmap.get(cell, 0), seissolInstance.parameters().initialization.type);
+  dispatchConfig(config, [&](auto cfg) {
+    checkHomogeneousSamples<decltype(cfg)>(
+        storage, backmap.get(cell, 0), seissolInstance.parameters().initialization.type);
+  });
 
   bool copiesDiffer = false;
   for (std::size_t copy = 1; copy < settings.copyCount(); ++copy) {

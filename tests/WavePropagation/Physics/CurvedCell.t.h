@@ -112,7 +112,7 @@ void straightCell() {
 
   // a weight-adjusted cell carries 1 / J in its weight, and its faces the surface Jacobian alone
   CurvedCell::setWeightScale(cell, pointwise.weightScale);
-  for (std::size_t point = 0; point < OperatorPointCount; ++point) {
+  for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
     REQUIRE(pointwise.weightScale[point] ==
             doctest::Approx(1.0 / std::abs(cell.determinant())).epsilon(1e-13));
   }
@@ -120,7 +120,7 @@ void straightCell() {
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const seissol::geometry::AffineFaceTransform face(cell,
                                                       seissol::geometry::ReferenceFaceMap(side));
-    std::array<double, FluxFaceNodes> scale{};
+    std::array<double, FluxFaceNodes<Cfg>> scale{};
     CurvedCell::setFace(cell, face, side, false, pointwise.faceRotation[side], scale);
     for (const auto value : scale) {
       REQUIRE(value == doctest::Approx(-2.0 * face.area() / cell.determinant()).epsilon(1e-13));
@@ -157,15 +157,15 @@ void curvedFace() {
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const seissol::geometry::IsoparametricFaceTransform face(
         cell, seissol::geometry::ReferenceFaceMap(side));
-    std::array<double, FluxFaceNodes> scale{};
-    std::array<double, FluxFaceNodes> adjustedScale{};
+    std::array<double, FluxFaceNodes<Cfg>> scale{};
+    std::array<double, FluxFaceNodes<Cfg>> adjustedScale{};
     CurvedCell::setFace(cell, face, side, true, local.faceRotation[side], adjustedScale);
     CurvedCell::setFace(cell, face, side, false, local.faceRotation[side], scale);
     auto rotations = init::TNodes<Cfg>::view::create(local.faceRotation[side]);
 
     const VectorT center = cell.refToSpace(VectorT(Cell::ReferenceBarycenter.data()));
     const auto corners = face.vertices();
-    for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       const VectorT reference = CurvedCell::faceNode(side, node);
       const FaceVectorT point = face.map().cellToFace(reference);
 
@@ -257,7 +257,7 @@ void linearField() {
   initializer::CurvedCell<Cfg>::setGradients(cell, local.referenceGradients);
   const auto coefficients = seissol::model::getStarCoefficients<Cfg>(material);
   for (std::size_t i = 0; i < coefficients.size(); ++i) {
-    for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+    for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
       local.materialCoefficients[i][point] = coefficients[i];
     }
   }
@@ -338,8 +338,8 @@ auto smoothMaterial(const MaterialT& base) {
 template <typename Cfg, typename FaceT, typename MaterialT, typename CellT, typename FieldT>
 void setupSplitCell(const CellT& cell, const FieldT& materialAt, LocalIntegrationData<Cfg>& local) {
   using CurvedCell = initializer::CurvedCell<Cfg>;
-  std::array<MaterialT, MaterialSampleCount> samples{};
-  for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+  std::array<MaterialT, MaterialSampleCount<Cfg>> samples{};
+  for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
     samples[point] = materialAt(cell.refToSpace(CurvedCell::operatorPoint(point)));
     const auto coefficients = seissol::model::getStarCoefficients<Cfg>(samples[point]);
     for (std::size_t i = 0; i < coefficients.size(); ++i) {
@@ -352,12 +352,12 @@ void setupSplitCell(const CellT& cell, const FieldT& materialAt, LocalIntegratio
 
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const FaceT face(cell, seissol::geometry::ReferenceFaceMap(side));
-    std::array<double, FluxFaceNodes> scale{};
+    std::array<double, FluxFaceNodes<Cfg>> scale{};
     CurvedCell::setFace(cell, face, side, true, local.faceRotation[side], scale);
-    for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       const auto material = materialAt(cell.refToSpace(CurvedCell::faceNode(side, node)));
-      std::array<double, FluxCoefficientCount> plus{};
-      std::array<double, FluxCoefficientCount> minus{};
+      std::array<double, FluxCoefficientCount<Cfg>> plus{};
+      std::array<double, FluxCoefficientCount<Cfg>> minus{};
       initializer::fluxScalarsOfNode<Cfg>(material,
                                           material,
                                           FaceType::Regular,
@@ -366,9 +366,9 @@ void setupSplitCell(const CellT& cell, const FieldT& materialAt, LocalIntegratio
                                           plus,
                                           minus,
                                           true);
-      std::array<double, FluxCoefficientCount> scalars{};
+      std::array<double, FluxCoefficientCount<Cfg>> scalars{};
       initializer::correctorScalars(FaceType::Regular, plus, minus, scalars);
-      for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
+      for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
         local.fluxCoefficients[side][c][node] = static_cast<Real<Cfg>>(scalars[c]);
       }
       CurvedCell::setOwnTraction(material, scale[node], node, local.ownTractionCoefficients[side]);
@@ -400,7 +400,7 @@ void addSplit(const Real<Cfg>* dofs,
     writeFaceTrace<Cfg>(dofs, side, information.traceSides[side], traces[side].data());
     pointers[side] = traces[side].data();
   }
-  kernels::CurvedSplit<Curvilinear, Cfg> split{};
+  kernels::CurvedSplit<Curvilinear<Cfg>, Cfg> split{};
   split.bindGlobals(seissol::Pool<Cfg>::host());
   split.apply(dofs, local, information, pointers, buffer);
 }
@@ -558,7 +558,7 @@ void splitVolumeDoesNoWork() {
     for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
       volume.referenceGradients(dim) = local.referenceGradients[dim];
     }
-    for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+    for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
       volume.splitCoefficients(a) = local.splitCoefficients[a];
     }
     volume.execute();
@@ -653,8 +653,8 @@ void constantState() {
 TEST_CASE_TEMPLATE("A straight-sided cell carries the same geometry at every point" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg>) {
     curvedcell::straightCell<Cfg>();
   }
 }
@@ -662,8 +662,8 @@ TEST_CASE_TEMPLATE("A straight-sided cell carries the same geometry at every poi
 TEST_CASE_TEMPLATE("A curved face carries its scale and its frame at every node" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg>) {
     curvedcell::curvedFace<Cfg>();
   }
 }
@@ -671,8 +671,8 @@ TEST_CASE_TEMPLATE("A curved face carries its scale and its frame at every node"
 TEST_CASE_TEMPLATE("The volume term differentiates a linear field exactly on a curved cell" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear && Cfg::NumSimulations == 1 && !NodalSource) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg> && Cfg::NumSimulations == 1 && !NodalSource<Cfg>) {
     curvedcell::linearField<Cfg>();
   }
 }
@@ -680,8 +680,8 @@ TEST_CASE_TEMPLATE("The volume term differentiates a linear field exactly on a c
 TEST_CASE_TEMPLATE("On a straight-sided cell the split form is the strong form" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear && !NodalSource) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg> && !NodalSource<Cfg>) {
     curvedcell::splitIsStrongOnStraightCell<Cfg>();
   }
 }
@@ -689,16 +689,16 @@ TEST_CASE_TEMPLATE("On a straight-sided cell the split form is the strong form" 
 TEST_CASE_TEMPLATE("The split volume term of a curved cell does no work" *
                        doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear && !NodalSource && Cfg::NumSimulations == 1) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg> && !NodalSource<Cfg> && Cfg::NumSimulations == 1) {
     curvedcell::splitVolumeDoesNoWork<Cfg>();
   }
 }
 
 TEST_CASE_TEMPLATE("A curved cell keeps a constant state constant" * doctest::test_suite("model"),
                    Cfg,
-                   OperatorLayoutConfig) {
-  if constexpr (Curvilinear && !NodalSource) {
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (Curvilinear<Cfg> && !NodalSource<Cfg>) {
     curvedcell::constantState<Cfg>();
   }
 }

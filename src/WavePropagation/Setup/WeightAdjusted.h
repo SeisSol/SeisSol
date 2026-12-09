@@ -143,7 +143,8 @@ class ImpedanceJump {
 
   /// how many points of the faces of a cell the material is read at where the flux varies along a
   /// face: those it is integrated at, face by face (FacePointGenerator::fluxPoints)
-  static constexpr std::size_t FacePoints = NodalFlux ? Cell::NumFaces * FluxFaceNodes : 0;
+  static constexpr std::size_t FacePoints =
+      NodalFlux<Cfg> ? Cell::NumFaces * FluxFaceNodes<Cfg> : 0;
 
   /// The modes of the cell the polynomials up to one degree below the cell's are given in: the
   /// projection onto them with the weights of the rule of the samples (init::materialFit) has a row

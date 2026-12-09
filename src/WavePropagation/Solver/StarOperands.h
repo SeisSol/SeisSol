@@ -32,16 +32,16 @@ template <typename Cfg>
 constexpr bool originsAgree() {
   // a build that does not factor the star carries no coefficients, and the generator emits an
   // empty table for it
-  if (generated::SolverCoefficientOrigins.empty()) {
+  if (generated::OperatorTables<Cfg>::SolverCoefficientOrigins.empty()) {
     return true;
   }
   using Setup = model::SolverSetup<SolverOf<Cfg>, model::MaterialOf<Cfg>>;
   constexpr auto Declared = Setup::CoefficientOrigins;
-  if (Declared.size() != generated::SolverCoefficientOrigins.size()) {
+  if (Declared.size() != generated::OperatorTables<Cfg>::SolverCoefficientOrigins.size()) {
     return false;
   }
   for (std::size_t i = 0; i < Declared.size(); ++i) {
-    if (Declared[i] != generated::SolverCoefficientOrigins[i]) {
+    if (Declared[i] != generated::OperatorTables<Cfg>::SolverCoefficientOrigins[i]) {
       return false;
     }
   }
@@ -51,9 +51,9 @@ constexpr bool originsAgree() {
 /// Checks the coefficients of the factored star of the configuration `Cfg` against its solver.
 template <typename Cfg>
 constexpr void checkFactoredStar() {
-  if constexpr (FactoredStar) {
+  if constexpr (FactoredStar<Cfg>) {
     using Setup = model::SolverSetup<SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-    static_assert(StarCoefficientCount == Setup::NumCoefficients,
+    static_assert(StarCoefficientCount<Cfg> == Setup::NumCoefficients,
                   "the generated coefficient count and the solver's declaration disagree");
     static_assert(originsAgree<Cfg>(),
                   "the generated coefficient origins and the solver's declaration disagree");
@@ -66,14 +66,14 @@ constexpr void checkFactoredStar() {
 template <typename Cfg, typename KernelT, typename LocalIntegrationT>
 void bindStarOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) {
   internal::checkFactoredStar<Cfg>();
-  if constexpr (NodalMaterial) {
-    for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+  if constexpr (NodalMaterial<Cfg>) {
+    for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
       krnl.nodalCoefficients(a) = localIntegration.materialCoefficients[a];
     }
     for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
       krnl.referenceGradients(dim) = localIntegration.referenceGradients[dim];
     }
-  } else if constexpr (FactoredStar) {
+  } else if constexpr (FactoredStar<Cfg>) {
     krnl.materialCoefficients = localIntegration.materialCoefficients[0];
     for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
       krnl.referenceGradients(dim) = localIntegration.referenceGradients[dim];
@@ -89,32 +89,32 @@ void bindStarOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) 
 /// material of the cell says at its sample points: the coefficients of its operator, of which the
 /// weight reads the material's own; and where a cell may be curved, the 1 / J the weight carries
 /// at those points on top (see initializer::CurvedCell::setWeightScale).
-template <typename KernelT, typename LocalIntegrationT>
-void bindWeightOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) {
-  for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
+void bindWeightOperands(KernelT& krnl, const LocalIntegrationT<Cfg>& localIntegration) {
+  for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
     krnl.nodalCoefficients(a) = localIntegration.materialCoefficients[a];
   }
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     krnl.weightScale = localIntegration.weightScale;
   }
 }
 
 /// Hands a kernel the source term of a cell, where it is formed from what the material says at the
 /// sample points rather than from one matrix.
-template <typename KernelT, typename LocalIntegrationT>
-void bindSourceOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) {
-  if constexpr (NodalSource) {
-    for (std::size_t a = 0; a < SourceCoefficientCount; ++a) {
+template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
+void bindSourceOperands(KernelT& krnl, const LocalIntegrationT<Cfg>& localIntegration) {
+  if constexpr (NodalSource<Cfg>) {
+    for (std::size_t a = 0; a < SourceCoefficientCount<Cfg>; ++a) {
       krnl.sourceCoefficients(a) = localIntegration.sourceCoefficients[a];
     }
   }
 }
 
 /// The same for what a sample point deviates from the source term a cell carries for itself.
-template <typename KernelT, typename LocalIntegrationT>
-void bindSourceDeviationOperands(KernelT& krnl, const LocalIntegrationT& localIntegration) {
-  if constexpr (NodalSourceDeviation) {
-    for (std::size_t a = 0; a < SourceDeviationCount; ++a) {
+template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
+void bindSourceDeviationOperands(KernelT& krnl, const LocalIntegrationT<Cfg>& localIntegration) {
+  if constexpr (NodalSourceDeviation<Cfg>) {
+    for (std::size_t a = 0; a < SourceDeviationCount<Cfg>; ++a) {
       krnl.sourceDeviation(a) = localIntegration.sourceDeviation[a];
     }
   }
@@ -122,9 +122,9 @@ void bindSourceDeviationOperands(KernelT& krnl, const LocalIntegrationT& localIn
 
 /// Hands a flux kernel the rotation of a face: one for the face, or one per point of it where a
 /// face may be curved.
-template <typename KernelT, typename RealT>
+template <typename Cfg, typename KernelT, typename RealT>
 void bindFaceRotation(KernelT& krnl, const RealT* rotation) {
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     krnl.TNodes = rotation;
   } else {
     krnl.T = rotation;
@@ -138,10 +138,10 @@ void bindStarOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegrationPt
   using real = Real<Cfg>;
   using Data = LocalIntegrationData<Cfg>;
   internal::checkFactoredStar<Cfg>();
-  if constexpr (NodalMaterial) {
+  if constexpr (NodalMaterial<Cfg>) {
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, materialCoefficients);
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, referenceGradients);
-    for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+    for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
       krnl.nodalCoefficients(a) = localIntegrationPtrs;
       krnl.extraOffset_nodalCoefficients(a) = SEISSOL_ARRAY_OFFSET(Data, materialCoefficients, a);
     }
@@ -150,7 +150,7 @@ void bindStarOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegrationPt
       krnl.extraOffset_referenceGradients(dim) =
           SEISSOL_ARRAY_OFFSET(Data, referenceGradients, dim);
     }
-  } else if constexpr (FactoredStar) {
+  } else if constexpr (FactoredStar<Cfg>) {
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, materialCoefficients);
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, referenceGradients);
     krnl.materialCoefficients = localIntegrationPtrs;
@@ -176,7 +176,7 @@ void bindWeightOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegration
   using real = Real<Cfg>;
   using Data = LocalIntegrationData<Cfg>;
   SEISSOL_ARRAY_OFFSET_ASSERT(Data, materialCoefficients);
-  for (std::size_t a = 0; a < StarCoefficientCount; ++a) {
+  for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
     krnl.nodalCoefficients(a) = localIntegrationPtrs;
     krnl.extraOffset_nodalCoefficients(a) = SEISSOL_ARRAY_OFFSET(Data, materialCoefficients, a);
   }
@@ -185,11 +185,11 @@ void bindWeightOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegration
 /// The source term of a batch, where it is formed at the sample points.
 template <typename Cfg, typename KernelT>
 void bindSourceOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegrationPtrs) {
-  if constexpr (NodalSource) {
+  if constexpr (NodalSource<Cfg>) {
     using real = Real<Cfg>;
     using Data = LocalIntegrationData<Cfg>;
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, sourceCoefficients);
-    for (std::size_t a = 0; a < SourceCoefficientCount; ++a) {
+    for (std::size_t a = 0; a < SourceCoefficientCount<Cfg>; ++a) {
       krnl.sourceCoefficients(a) = localIntegrationPtrs;
       krnl.extraOffset_sourceCoefficients(a) = SEISSOL_ARRAY_OFFSET(Data, sourceCoefficients, a);
     }
@@ -199,11 +199,11 @@ void bindSourceOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegration
 /// The same for what a sample point deviates from the source term of its cell.
 template <typename Cfg, typename KernelT>
 void bindSourceDeviationOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegrationPtrs) {
-  if constexpr (NodalSourceDeviation) {
+  if constexpr (NodalSourceDeviation<Cfg>) {
     using real = Real<Cfg>;
     using Data = LocalIntegrationData<Cfg>;
     SEISSOL_ARRAY_OFFSET_ASSERT(Data, sourceDeviation);
-    for (std::size_t a = 0; a < SourceDeviationCount; ++a) {
+    for (std::size_t a = 0; a < SourceDeviationCount<Cfg>; ++a) {
       krnl.sourceDeviation(a) = localIntegrationPtrs;
       krnl.extraOffset_sourceDeviation(a) = SEISSOL_ARRAY_OFFSET(Data, sourceDeviation, a);
     }
@@ -228,17 +228,17 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl, const Real<Cfg>** localInte
   using real = Real<Cfg>;
   using Data = LocalIntegrationData<Cfg>;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if constexpr (NodalFlux) {
+    if constexpr (NodalFlux<Cfg>) {
       SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceRotation);
       SEISSOL_ARRAY_OFFSET_ASSERT(Data, fluxCoefficients);
-      if constexpr (Curvilinear) {
+      if constexpr (Curvilinear<Cfg>) {
         krnl.faceTNodes(face) = localIntegrationPtrs;
         krnl.extraOffset_faceTNodes(face) = SEISSOL_ARRAY_OFFSET(Data, faceRotation, face);
       } else {
         krnl.faceT(face) = localIntegrationPtrs;
         krnl.extraOffset_faceT(face) = SEISSOL_ARRAY_OFFSET(Data, faceRotation, face);
       }
-      for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount; ++coefficient) {
+      for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount<Cfg>; ++coefficient) {
         krnl.faceFluxCoefficients(face, coefficient) = localIntegrationPtrs;
         krnl.extraOffset_faceFluxCoefficients(face, coefficient) =
             internal::fluxCoefficientOffset<Data, real>(face, coefficient);
@@ -256,14 +256,14 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl, const Real<Cfg>** localInte
 /// face together with the scalars at its points, or the matrix the two fold into.
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
-  if constexpr (NodalFaultFlux) {
+  if constexpr (NodalFaultFlux<Cfg>) {
     using Layout = FaultFluxLayout<Cfg>;
-    if constexpr (Curvilinear) {
+    if constexpr (Curvilinear<Cfg>) {
       krnl.TPoints = fluxSolver + Layout::RotationOffset;
     } else {
       krnl.T = fluxSolver + Layout::RotationOffset;
     }
-    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount; ++coefficient) {
+    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
       krnl.faultFluxCoefficients(coefficient) = fluxSolver + Layout::coefficientOffset(coefficient);
     }
   } else {
@@ -274,9 +274,9 @@ void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
 /// Hands a kernel that takes the values at the points of a fault face into the coordinates of the
 /// fault the rotation of the face (DRGodunovData::dataTinvT): one for the face, or one per point
 /// where the face may be curved.
-template <typename KernelT, typename RealT>
+template <typename Cfg, typename KernelT, typename RealT>
 void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     krnl.TinvTPoints = rotation;
   } else {
     krnl.TinvT = rotation;
@@ -287,16 +287,16 @@ void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
 /// face stores.
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperandsBatched(KernelT& krnl, const Real<Cfg>** fluxSolvers) {
-  if constexpr (NodalFaultFlux) {
+  if constexpr (NodalFaultFlux<Cfg>) {
     using Layout = FaultFluxLayout<Cfg>;
-    if constexpr (Curvilinear) {
+    if constexpr (Curvilinear<Cfg>) {
       krnl.TPoints = fluxSolvers;
       krnl.extraOffset_TPoints = Layout::RotationOffset;
     } else {
       krnl.T = fluxSolvers;
       krnl.extraOffset_T = Layout::RotationOffset;
     }
-    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount; ++coefficient) {
+    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
       krnl.faultFluxCoefficients(coefficient) = fluxSolvers;
       krnl.extraOffset_faultFluxCoefficients(coefficient) = Layout::coefficientOffset(coefficient);
     }

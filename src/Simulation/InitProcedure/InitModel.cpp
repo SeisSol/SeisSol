@@ -152,13 +152,11 @@ void initializeCellMaterialOfConfig(
   // The material where the faces need it, asked for there rather than taken from the samples
   // inside the cells: the flux of a face is integrated at points of its own, and the two cells
   // sharing a face each see the material of their own side there.
-  if constexpr (NodalFlux) {
-    static_assert(std::is_same_v<Cfg, OperatorLayoutConfig>,
-                  "the faces carry their flux at points in a build of one configuration");
+  if constexpr (NodalFlux<Cfg>) {
     const auto faceQueryGen = std::make_shared<seissol::initializer::FacePointGenerator>(
         ctvOfConfig, seissol::initializer::fluxPoints<Cfg>());
     for (const auto& materialFile : materialFiles.files) {
-      faceSamples.flux.push_back(
+      faceSamples.of<Cfg>().flux.push_back(
           queryDB<MaterialT>(faceQueryGen, materialFile, seissolInstance.easi()));
     }
   }
@@ -173,8 +171,8 @@ void initializeCellMaterialOfConfig(
   };
   initializeAll(materialsDB);
   initializeAll(nodalMaterialsDB);
-  if constexpr (NodalFlux) {
-    initializeAll(faceSamples.flux);
+  if constexpr (NodalFlux<Cfg>) {
+    initializeAll(faceSamples.of<Cfg>().flux);
   }
   // the samples of the cell `queried` among the queried ones with the material file `file`
   const auto samplesOf = [&](std::size_t file, std::size_t queried) {

@@ -89,7 +89,7 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
   alignas(PagesizeStack) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()];
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl = krnlPrototype_;
-  kernels::bindFaultRotation(krnl, godunovData->dataTinvT);
+  kernels::bindFaultRotation<Cfg>(krnl, godunovData->dataTinvT);
   for (std::size_t timeInterval = 0; timeInterval < dr::misc::TimeSteps<Cfg>; ++timeInterval) {
     timeKernel_.evaluateTrace(
         &coeffs[timeInterval * Cfg::ConvergenceOrder], timeDerivativePlus, tracePlus);

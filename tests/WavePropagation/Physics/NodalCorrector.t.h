@@ -127,13 +127,13 @@ void setupCell(
   using MaterialT = model::MaterialOf<Cfg>;
   const auto gradients = cell.refToSpaceJacobianInverse(VectorT(Cell::ReferenceBarycenter.data()));
   initializer::CurvedCell<Cfg>::setConstantGradients(gradients, local.referenceGradients);
-  for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+  for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
     const auto material = field(cell.refToSpace(samplePoint<Cfg>(point)));
     const auto coefficients = seissol::model::getStarCoefficients<Cfg>(material);
     for (std::size_t i = 0; i < coefficients.size(); ++i) {
       local.materialCoefficients[i][point] = coefficients[i];
     }
-    if constexpr (NodalSource) {
+    if constexpr (NodalSource<Cfg>) {
       const auto source = seissol::model::getSourceCoefficients<Cfg>(material);
       for (std::size_t i = 0; i < source.size(); ++i) {
         local.sourceCoefficients[i][point] = source[i];
@@ -145,7 +145,7 @@ void setupCell(
   seissol::model::initializeSpecificLocalData<Cfg>(
       field(cell.refToSpace(VectorT(Cell::ReferenceBarycenter.data()))), 1.0e-3, &local.specific);
   // the 1 / |J| the weight of a weight-adjusted cell carries where a cell may be curved
-  if constexpr (Curvilinear) {
+  if constexpr (Curvilinear<Cfg>) {
     initializer::CurvedCell<Cfg>::setWeightScale(cell, local.weightScale);
   }
 
@@ -160,7 +160,7 @@ void setupCell(
     seissol::model::getFaceRotationMatrix<Cfg>(
         basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), viewT, viewTinv);
     // a cell keeps the rotation of a face only where it carries the scalars of that face
-    if constexpr (NodalFlux) {
+    if constexpr (NodalFlux<Cfg>) {
       initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), local.faceRotation[side]);
     }
 
@@ -182,14 +182,14 @@ void setupCell(
     // |S| / |J| with the sign of a subtracted flux, as the setup takes it; a weight-adjusted cell
     // of a build whose cells may be curved lifts with |S| alone, its weight carries the rest
     const double fluxScale = -2.0 * face.area() / std::abs(cell.determinant());
-    const double liftScale = Curvilinear && weightAdjusted ? -2.0 * face.area() : fluxScale;
+    const double liftScale = Curvilinear<Cfg> && weightAdjusted ? -2.0 * face.area() : fluxScale;
 
     // a cell keeps the scalars of a face at its points only where the flux reads the material there
-    if constexpr (NodalFlux) {
-      for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    if constexpr (NodalFlux<Cfg>) {
+      for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
         const auto material = field(cell.refToSpace(faceNode<Cfg>(side, node)));
-        std::array<double, FluxCoefficientCount> plus{};
-        std::array<double, FluxCoefficientCount> minus{};
+        std::array<double, FluxCoefficientCount<Cfg>> plus{};
+        std::array<double, FluxCoefficientCount<Cfg>> minus{};
         seissol::initializer::fluxScalarsOfNode<Cfg>(
             material,
             material,
@@ -199,9 +199,9 @@ void setupCell(
             plus,
             minus,
             weightAdjusted);
-        std::array<double, FluxCoefficientCount> scalars{};
+        std::array<double, FluxCoefficientCount<Cfg>> scalars{};
         seissol::initializer::correctorScalars(faceTypes[side], plus, minus, scalars);
-        for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
+        for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
           local.fluxCoefficients[side][c][node] = static_cast<real>(scalars[c]);
         }
       }
@@ -341,8 +341,8 @@ void weakEquivalence() {
       // A fault that takes the subtraction of the strong form on itself (FaultSubtractsOwnTrace)
       // leaves its face out of the corrector, and subtracts the same at its own points; the
       // identity is the one of the strong form, so the corrector stands in for it here.
-      REQUIRE((appliesFaceCorrector(faceTypes[side]) ||
-               (FaultSubtractsOwnTrace && faceTypes[side] == FaceType::DynamicRupture)));
+      REQUIRE((appliesFaceCorrector<Cfg>(faceTypes[side]) ||
+               (FaultSubtractsOwnTrace<Cfg> && faceTypes[side] == FaceType::DynamicRupture)));
     }
     // without the neighbours: their traces zero, which leaves every face its own part
     alignas(Alignment) const FaceTraceT<Cfg> zero{};
@@ -501,7 +501,7 @@ void constantState() {
       auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
       // a source term acts on a constant state as on any other, so there is nothing that has to
       // vanish where the solver has one, at the sample points or as the one matrix of the cell
-      if constexpr (!NodalSource && !volumeterm::ReadsCellSource<kernel::volume<Cfg>>::value) {
+      if constexpr (!NodalSource<Cfg> && !volumeterm::ReadsCellSource<kernel::volume<Cfg>>::value) {
         constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
         for (std::size_t column = 0; column < Columns; ++column) {
           double scale = 0.0;
@@ -523,7 +523,7 @@ void constantState() {
 /// of their own.
 template <typename Cfg>
 constexpr bool StrongFormChecks =
-    FactoredStar && volumeterm::FormsVolumeTermOf<Cfg, kernel::volume<Cfg>>;
+    FactoredStar<Cfg> && volumeterm::FormsVolumeTermOf<Cfg, kernel::volume<Cfg>>;
 
 #endif
 

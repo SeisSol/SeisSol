@@ -114,14 +114,14 @@ class SpaceTimePredictorTestFixture {
     // The three matrices above state the system the predictor has to solve; what a cell hands the
     // kernel is whatever the build has it carry (kernels::bindStarOperands): the matrices, or the
     // rows of the inverse Jacobian and the coefficients of the material (FactoredStar).
-    if constexpr (FactoredStar) {
+    if constexpr (FactoredStar<Cfg>) {
       // at every point the operator is formed at, where a cell may be curved
       initializer::CurvedCell<Cfg>::setConstantGradients(grad,
                                                          localIntegration_.referenceGradients);
       const auto coefficients = model::getStarCoefficients<Cfg>(material);
       for (std::size_t i = 0; i < coefficients.size(); ++i) {
         // a material that does not vary carries the same value at every sample
-        for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+        for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
           localIntegration_.materialCoefficients[i][point] = coefficients[i];
         }
       }

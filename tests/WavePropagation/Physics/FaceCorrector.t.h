@@ -165,15 +165,15 @@ void setScalars(const GodViewT& god,
                 std::size_t face,
                 LocalIntegrationData<Cfg>& local) {
   constexpr std::size_t NQ = tensor::QgodLocal<Cfg>::Shape[0];
-  for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
-    const auto& source = generated::FluxCoefficientSources[c];
+  for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
+    const auto& source = seissol::generated::OperatorTables<Cfg>::FluxCoefficientSources[c];
     double value = 0.0;
     for (std::size_t inner = 0; inner < NQ; ++inner) {
       const double g = god.isInRange(source.row, inner) ? god(source.row, inner) : 0.0;
       const double a = star.isInRange(inner, source.column) ? star(inner, source.column) : 0.0;
       value += g * a;
     }
-    for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       local.fluxCoefficients[face][c][node] = static_cast<Real<Cfg>>(scale * value);
     }
   }
@@ -295,7 +295,7 @@ void compareAgainstVolumeForm(FaceType faceType) {
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       LocalIntegrationData<Cfg> localData{};
-      if constexpr (NodalFlux) {
+      if constexpr (NodalFlux<Cfg>) {
         initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(),
                                                           localData.faceRotation[face]);
       } else {
@@ -317,7 +317,7 @@ void compareAgainstVolumeForm(FaceType faceType) {
           }
 
           alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
-          if constexpr (NodalFlux) {
+          if constexpr (NodalFlux<Cfg>) {
             // the jump of the traces is the neighbour's less the cell's own, so the cell's own part
             // takes its scalars negated
             setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
@@ -446,7 +446,7 @@ void compareFoldedBoundary() {
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     LocalIntegrationData<Cfg> localData{};
-    if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+    if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
       // the setup keeps the folded part alone
       std::copy(folded.begin(), folded.end(), localData.nApNm1[face]);
       initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), localData.faceRotation[face]);
@@ -465,7 +465,7 @@ void compareFoldedBoundary() {
 
       alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
       applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, side, update.data());
-      if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+      if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
         kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
         foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
         bindLiftTarget(foldedFlux, update.data());

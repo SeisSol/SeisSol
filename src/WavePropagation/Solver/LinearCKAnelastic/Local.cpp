@@ -92,7 +92,7 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   // memory variables (WeightAdjustable); the volume term goes there through the extended field
   // either way.
   real* fluxTarget = qext;
-  if constexpr (WeightAdjustable) {
+  if constexpr (WeightAdjustable<Cfg>) {
     static_assert(kernels::size<tensor::fluxBuffer<Cfg>>() == tensor::Qext<Cfg>::size(),
                   "the faces of a weight-adjusted cell lift into its flux buffer as into the "
                   "extended field");

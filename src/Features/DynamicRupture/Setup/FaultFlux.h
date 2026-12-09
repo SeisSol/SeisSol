@@ -98,7 +98,7 @@ void setPointwiseFaultFlux(
   using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, MaterialT>;
   using Layout = kernels::FaultFluxLayout<Cfg>;
   // a build that keeps one matrix per side never calls this, but still compiles it
-  static_assert(!NodalFaultFlux ||
+  static_assert(!NodalFaultFlux<Cfg> ||
                     Points >= dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations,
                 "The fault lift reads more points than the material is given at.");
 
@@ -106,7 +106,7 @@ void setPointwiseFaultFlux(
   std::copy_n(rotation, Layout::RotationSize, target + Layout::RotationOffset);
 
   const auto coefficientsOf = [&](const MaterialT& material) {
-    if constexpr (WeightAdjustable) {
+    if constexpr (WeightAdjustable<Cfg>) {
       if (weightAdjusted) {
         return seissol::model::getUnweightedCoefficients<Cfg>(material);
       }
@@ -118,8 +118,8 @@ void setPointwiseFaultFlux(
     // the material is one field, so every fused simulation sees the same at a point
     const auto ofPoint = coefficientsOf(seissol::model::getRotatedMaterialCoefficients(
         bond, atPoints[point * Cfg::NumSimulations]));
-    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount; ++coefficient) {
-      const auto index = generated::FaultFluxCoefficientIndices[coefficient];
+    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
+      const auto index = generated::OperatorTables<Cfg>::FaultFluxCoefficientIndices[coefficient];
       const double value =
           Setup::CoefficientOrigins[index] == seissol::model::CoefficientOrigin::Material
               ? ofPoint[index]

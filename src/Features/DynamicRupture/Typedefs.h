@@ -62,11 +62,12 @@ class PointScalar {
 
 /// Whether the fault reads its scalars per point, which it does exactly when the material is
 /// allowed to vary within a cell.
-constexpr bool PointwiseImpedances = NodalMaterial;
+template <typename Cfg>
+constexpr bool PointwiseImpedances = NodalMaterial<Cfg>;
 
 /// A scalar of the Riemann problem of a fault face of the configuration `Cfg`, per point or one
 /// for the face (see PointScalar).
-template <typename Cfg, bool Pointwise = PointwiseImpedances, typename T = Real<Cfg>>
+template <typename Cfg, bool Pointwise = PointwiseImpedances<Cfg>, typename T = Real<Cfg>>
 using PointScalarOf = PointScalar<Pointwise, misc::NumPaddedPoints<Cfg>, T>;
 
 /**
@@ -89,7 +90,7 @@ struct ImpedancesAndEtaOf {
 };
 
 template <typename Cfg>
-using ImpedancesAndEta = ImpedancesAndEtaOf<Cfg, PointwiseImpedances>;
+using ImpedancesAndEta = ImpedancesAndEtaOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /// How many points of a face of the configuration `Cfg` carry their own Riemann problem.
 template <typename Cfg>
@@ -110,7 +111,7 @@ struct WaveSpeedsOf {
 };
 
 template <typename Cfg>
-using WaveSpeeds = WaveSpeedsOf<Cfg, PointwiseImpedances>;
+using WaveSpeeds = WaveSpeedsOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /**
  * One matrix of the Riemann problem, read at a point of the fault. The counterpart of PointScalar
@@ -176,7 +177,7 @@ struct ImpedanceMatricesOf {
 };
 
 template <typename Cfg>
-using ImpedanceMatrices = ImpedanceMatricesOf<Cfg, PointwiseImpedances>;
+using ImpedanceMatrices = ImpedanceMatricesOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /**
  * What a thread of the device keeps of a quantity at the point it handles: the single value of that
@@ -311,8 +312,8 @@ template <typename Cfg>
 struct DRGodunovData {
   // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
   // where the face may be curved
-  Real<Cfg> dataTinvT[Curvilinear ? seissol::tensor::TinvTPoints<Cfg>::size()
-                                  : seissol::tensor::TinvT<Cfg>::size()]{};
+  Real<Cfg> dataTinvT[Curvilinear<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
+                                       : seissol::tensor::TinvT<Cfg>::size()]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
   // The integration is effectively done in the reference element, and the scaling factor of
@@ -326,7 +327,7 @@ struct DRGodunovData {
   // A face that may be curved has a surface Jacobian of its own at each of its points, which an
   // integral over the face weighs the point with; a plane face has doubledSurfaceArea at every
   // point. Zero at the points the padding adds.
-  Real<Cfg> surfaceJacobians[Curvilinear
+  Real<Cfg> surfaceJacobians[Curvilinear<Cfg>
                                  ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
                                  : 1]{};
 };

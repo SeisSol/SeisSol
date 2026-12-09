@@ -84,7 +84,7 @@ struct CurvedCell {
    */
   template <typename TargetT>
   static void setGradients(const geometry::CellTransform& transform, TargetT& target) {
-    for (std::size_t point = 0; point < OperatorPointCount; ++point) {
+    for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
       const auto inverse = transform.refToSpaceJacobianInverse(operatorPoint(point));
       setGradientsOfDirection<0>(target[0], point, inverse);
       setGradientsOfDirection<1>(target[1], point, inverse);
@@ -103,7 +103,7 @@ struct CurvedCell {
   /// cell carries (see setFace); `target` is LocalIntegrationData::weightScale.
   template <typename TargetT>
   static void setWeightScale(const geometry::CellTransform& transform, TargetT& target) {
-    for (std::size_t point = 0; point < OperatorPointCount; ++point) {
+    for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
       target[point] = 1.0 / jacobianDeterminant(transform, point);
     }
   }
@@ -117,9 +117,9 @@ struct CurvedCell {
   static void setSplitCoefficients(const geometry::CellTransform& transform,
                                    const MaterialT* samples,
                                    TargetT& target) {
-    static_assert(MaterialSampleCount == OperatorPointCount,
+    static_assert(MaterialSampleCount<Cfg> == OperatorPointCount<Cfg>,
                   "the material is sampled where the operator is formed");
-    for (std::size_t point = 0; point < OperatorPointCount; ++point) {
+    for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
       const auto coefficients = seissol::model::getUnweightedCoefficients<Cfg>(samples[point]);
       const double determinant = jacobianDeterminant(transform, point);
       for (std::size_t a = 0; a < coefficients.size(); ++a) {
@@ -138,8 +138,8 @@ struct CurvedCell {
   static void
       setOwnTraction(const MaterialT& material, double scale, std::size_t node, TargetT& target) {
     const auto coefficients = seissol::model::getUnweightedCoefficients<Cfg>(material);
-    for (std::size_t c = 0; c < OwnTractionCoefficientCount; ++c) {
-      target[c][node] = scale * coefficients[OwnTractionCoefficientIndices[c]];
+    for (std::size_t c = 0; c < OwnTractionCoefficientCount<Cfg>; ++c) {
+      target[c][node] = scale * coefficients[OwnTractionCoefficientIndices<Cfg>[c]];
     }
   }
 
@@ -157,9 +157,9 @@ struct CurvedCell {
                       std::size_t side,
                       bool weightAdjusted,
                       real* rotation,
-                      std::array<double, FluxFaceNodes>& fluxScale) {
+                      std::array<double, FluxFaceNodes<Cfg>>& fluxScale) {
     auto target = init::TNodes<Cfg>::view::create(rotation);
-    for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       const auto point = facePoint(node);
       const double determinant = cell.refToSpaceJacobian(face.refToCell(point)).determinant();
       const auto basis = face.faceAlignedBasis(point);
@@ -184,8 +184,8 @@ struct CurvedCell {
    */
   template <typename MatrixT, typename TargetT>
   static void setConstantGradients(const MatrixT& inverse, TargetT& target) {
-    if constexpr (Curvilinear) {
-      for (std::size_t point = 0; point < OperatorPointCount; ++point) {
+    if constexpr (Curvilinear<Cfg>) {
+      for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
         setGradientsOfDirection<0>(target[0], point, inverse);
         setGradientsOfDirection<1>(target[1], point, inverse);
         setGradientsOfDirection<2>(target[2], point, inverse);
@@ -206,9 +206,9 @@ struct CurvedCell {
    */
   static void setConstantRotation(const real* rotation, real* target) {
     const auto source = init::T<Cfg>::view::create(const_cast<real*>(rotation));
-    if constexpr (Curvilinear) {
+    if constexpr (Curvilinear<Cfg>) {
       auto view = init::TNodes<Cfg>::view::create(target);
-      for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+      for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
         setRotationOfNode(view, node, source);
       }
     } else {

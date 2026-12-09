@@ -81,7 +81,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   // a weight-adjusted cell collects what its faces lift in its flux buffer, which the local
   // integral started, and applies the inverse weight once they are all in (WeightAdjustable)
   const bool weightAdjusted =
-      WeightAdjustable && data.template get<LTS::CellInformation>().weightAdjusted;
+      WeightAdjustable<Cfg> && data.template get<LTS::CellInformation>().weightAdjusted;
   real* fluxTarget = weightAdjusted ? data.template get<LTS::FluxBuffer>() : update;
 
   kernel::faceCorrector<Cfg> correctorKrnl = correctorKrnlPrototype_;
@@ -190,7 +190,7 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the corrector of the face; both sides of a face cost the same
-    if (appliesFaceCorrector(faceTypes[face])) {
+    if (appliesFaceCorrector<Cfg>(faceTypes[face])) {
       neigh += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face, 0);
     }
     if (faceTypes[face] == FaceType::DynamicRupture) {

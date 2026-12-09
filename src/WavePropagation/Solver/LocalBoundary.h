@@ -108,7 +108,7 @@ class LocalBoundary {
     const auto faceType = data.template get<LTS::CellInformation>().faceTypes[face];
     // what the condition of the face folds into the local flux solver, where the corrector does
     // not apply it
-    if (appliesFoldApart(faceType)) {
+    if (appliesFoldApart<Cfg>(faceType)) {
       auto kernel = foldedBoundaryFlux_;
       setUpdate(kernel, update);
       kernel.I = timeIntegratedDoFs;
@@ -223,7 +223,7 @@ class LocalBoundary {
 
       kernel.execute(face);
 
-      if constexpr (appliesFoldApart(FaceType::FreeSurfaceGravity)) {
+      if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
         applyFoldApart(face, entry, tmpMem, runtime);
       }
     }
@@ -250,7 +250,7 @@ class LocalBoundary {
 
       kernel.execute(face);
 
-      if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+      if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
         applyFoldApart(face, entry, tmpMem, runtime);
       }
     }
@@ -364,7 +364,7 @@ class LocalBoundary {
 
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
     const auto fold =
-        appliesFoldApart(faceType)
+        appliesFoldApart<Cfg>(faceType)
             ? SEISSOL_KERNEL_ESTIMATE(seissol::kernel::foldedBoundaryFlux<Cfg>,
                                       seissol::kernel::gpu_foldedBoundaryFlux<Cfg>)(face)
             : PerformanceEstimate{};
@@ -571,7 +571,7 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
         table[key].set(inner_keys::Wp::Id::Derivatives, derivatives[face]);
         table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
         table[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs[face]);
-        if constexpr (appliesFoldApart(FaceType::FreeSurfaceGravity)) {
+        if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
           table[key].set(inner_keys::Wp::Id::Idofs, idofs[face]);
           table[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
         }
@@ -648,7 +648,7 @@ void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer,
         solverBatches[face].setTo(table[key]);
         table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
         table[key].set(inner_keys::Wp::Id::DirichletOffset, dirichletOffsetPtrs[face]);
-        if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+        if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
           table[key].set(inner_keys::Wp::Id::Idofs, idofs[face]);
           table[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
         }
