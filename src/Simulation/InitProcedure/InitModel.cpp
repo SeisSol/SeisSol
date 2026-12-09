@@ -393,7 +393,8 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance, const FaceSamples
     // the batches of the wave propagation, and those of the features
     recordWavePropagation(memoryManager.ltsStorage(),
                           seissolParams.wavePropagation.gravitationalAcceleration,
-                          &memoryManager.boundaryStorages());
+                          &memoryManager.boundaryStorages(),
+                          &memoryManager.surfaceStorage());
     for (auto& feature : seissolInstance.features()) {
       feature->recordBatches(memoryManager.ltsStorage());
     }

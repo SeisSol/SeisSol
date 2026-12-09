@@ -34,10 +34,12 @@ WaveClusterFactory::WaveClusterFactory(
     const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
     double gravitationalAcceleration,
     Boundary::Storages* boundaryStorages,
+    SurfaceLTS::Storage* surfaceStorage,
     std::function<Executor(std::size_t)> executionPlace)
     : run_(run), globalData_(globalData), configs_(std::move(configs)),
       initialConditions_(initialConditions), gravitationalAcceleration_(gravitationalAcceleration),
-      boundaryStorages_(boundaryStorages), executionPlace_(std::move(executionPlace)) {}
+      boundaryStorages_(boundaryStorages), surfaceStorage_(surfaceStorage),
+      executionPlace_(std::move(executionPlace)) {}
 
 std::unique_ptr<CellCluster>
     WaveClusterFactory::makeCluster(LTS::Layer& layer,
@@ -54,7 +56,8 @@ std::unique_ptr<CellCluster>
             .configs = configs_,
             .initialConditions = &initialConditions_.at(configIdOf<Cfg>()),
             .gravitationalAcceleration = gravitationalAcceleration_,
-            .boundaryStorages = boundaryStorages_};
+            .boundaryStorages = boundaryStorages_,
+            .surfaceStorage = surfaceStorage_};
         return std::make_unique<WaveCluster<Cfg>>(clusterId,
                                                   clusterId,
                                                   layer.id(),

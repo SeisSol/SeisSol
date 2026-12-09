@@ -89,7 +89,12 @@ struct DRMapping : public initializer::VariantVariable<FaceDRMappings> {};
 /// of their storage; NoBoundarySlot for the others.
 struct BoundarySlots : public initializer::Variable<std::array<std::uint32_t, Cell::NumFaces>> {};
 inline constexpr std::uint32_t NoBoundarySlot = std::numeric_limits<std::uint32_t>::max();
-struct FaceDisplacements : public initializer::VariantVariable<FaceRealPtrs> {};
+/// Where the displacement of each face of a cell is kept, where the face keeps one (the free
+/// surface, with or without gravity, and the sides of an elastic-acoustic interface, see
+/// SurfaceLTS): the index of the face among those of the storage of the surface in the layer of the
+/// same color; NoSurfaceSlot for the others.
+struct SurfaceSlots : public initializer::Variable<std::array<std::uint32_t, Cell::NumFaces>> {};
+inline constexpr std::uint32_t NoSurfaceSlot = std::numeric_limits<std::uint32_t>::max();
 // The traces of the cells on their faces and what they write there for their neighbors (see
 // FaceTraces and FaceBuffers): of the interior in Buffers; of the copy and ghost layers, which MPI
 // sends and receives, in BuffersHalo, which SEISSOL_USM_MPI makes unified memory (see
@@ -119,7 +124,6 @@ struct ZeroFaceTrace : public initializer::VariantBucket<Real> {};
 struct TraceSideOperators : public initializer::VariantBucket<Real> {};
 
 struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
-struct FaceDisplacementsDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 struct DRMappingDevice : public initializer::VariantVariable<FaceDRMappings> {};
 
@@ -193,7 +197,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<DRMapping>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::Constant), true);
   storage.add<BoundarySlots>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
-  storage.add<FaceDisplacements>(LayerMask(Ghost), PagesizeHeap, AllocationMode::HostOnly, true);
+  storage.add<SurfaceSlots>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
 
   // TODO(David): remove/rename "constant" flag (the data is temporary; and copying it for IO is
   // handled differently)
@@ -216,7 +220,6 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<TraceSideOperators>(
       LayerMask(Ghost), PagesizeHeap, allocationModeWP(AllocationPreset::ConstantShared), true);
 
-  storage.add<FaceDisplacementsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<CouplingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<FaceNeighborsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<DRMappingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);

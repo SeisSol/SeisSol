@@ -205,6 +205,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       memoryManager.initialConditions(),
       seissolParams.wavePropagation.gravitationalAcceleration,
       &memoryManager.boundaryStorages(),
+      &memoryManager.surfaceStorage(),
       [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });
   seissolInstance.timeManager().addClusters(
       clusterLayout, haloCommunication, ltsStorage, cellClusters, faceClusters);

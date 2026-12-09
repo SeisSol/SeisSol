@@ -17,6 +17,7 @@
 #include "Core/TimeStepping/Compute/CellClusterFactory.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 
@@ -32,9 +33,9 @@ class WaveClusterFactory : public CellClusterFactory {
   public:
   /// With the global data `globalData` of the configurations `configs`, the initial conditions of
   /// the cells of each configuration (by its id), the gravitational acceleration of the free
-  /// surface, the data of the faces of the boundary conditions (`boundaryStorages`, which cells
-  /// without such faces may leave out), and where a cluster of the given number of cells computes
-  /// (`executionPlace`).
+  /// surface, the data of the faces of the boundary conditions (`boundaryStorages`) and the
+  /// displacements of the faces of the surface (`surfaceStorage`), which cells without such faces
+  /// may leave out, and where a cluster of the given number of cells computes (`executionPlace`).
   WaveClusterFactory(
       RunContext& run,
       GlobalDataStore& globalData,
@@ -42,6 +43,7 @@ class WaveClusterFactory : public CellClusterFactory {
       const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
       double gravitationalAcceleration,
       Boundary::Storages* boundaryStorages,
+      SurfaceLTS::Storage* surfaceStorage,
       std::function<Executor(std::size_t)> executionPlace);
 
   std::unique_ptr<CellCluster> makeCluster(LTS::Layer& layer,
@@ -56,6 +58,7 @@ class WaveClusterFactory : public CellClusterFactory {
   const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions_;
   double gravitationalAcceleration_;
   Boundary::Storages* boundaryStorages_;
+  SurfaceLTS::Storage* surfaceStorage_;
   std::function<Executor(std::size_t)> executionPlace_;
 };
 

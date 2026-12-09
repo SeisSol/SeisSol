@@ -9,7 +9,6 @@
 #include "FreeSurfaceIntegrator.h"
 
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -66,48 +65,46 @@ void FreeSurfaceIntegrator::initializeSurfaceStorage(LTS::Storage& ltsStorage) {
             layer.var<LTS::CellInformation>()[cell], layer.var<LTS::Material>()[cell], side);
       });
 
+  // a cell finds the displacement of a face at its index among the faces of the layer of the same
+  // color (LTS::SurfaceSlots)
+  for (auto& layer : ltsStorage.leaves(seissol::initializer::LayerMask(Ghost))) {
+    auto* slots = layer.var<LTS::SurfaceSlots>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      slots[cell].fill(LTS::NoSurfaceSlot);
+    }
+  }
+
   // the faces of the output: the other copies of a cell, and the duplicates of a copy cell, take
   // theirs from the first one
   totalNumberOfFreeSurfaces = 0;
   backmap.clear();
   std::size_t faceOffset = 0;
   const seissol::initializer::LayerMask ghostMask(Ghost);
-  for (auto [ltsLayer, surfaceLtsLayer] :
+  for (auto [layer, surfaceLayer] :
        seissol::common::zip(ltsStorage.leaves(ghostMask), surfaceStorage->leaves(ghostMask))) {
-    // (with OpenMP enabled, Clang 18 does not let a lambda capture a structured binding)
-    auto& layer = ltsLayer;
-    auto& surfaceLayer = surfaceLtsLayer;
-    // the displacements of a layer are held in the configuration of the layer
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      const auto* cellInformation = layer.var<LTS::CellInformation>();
-      auto* faceDisplacements = layer.var<LTS::FaceDisplacements>(cfg);
-      auto* faceDisplacementsDevice = layer.var<LTS::FaceDisplacementsDevice>(cfg);
-      auto* displacementDofs = surfaceLayer.var<SurfaceLTS::DisplacementDofs>(cfg);
-      auto* displacementDofsDevice =
-          surfaceLayer.var<SurfaceLTS::DisplacementDofs>(cfg, initializer::AllocationPlace::Device);
-      const auto* cellMaterialData = layer.var<LTS::Material>();
-      const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-      const auto* cellPosition = surfaceLayer.var<Faces::CellPosition>();
-      const auto* faceSide = surfaceLayer.var<Faces::Side>();
-      auto* locationFlag = surfaceLayer.var<SurfaceLTS::LocationFlag>();
-      auto* meshId = surfaceLayer.var<SurfaceLTS::MeshId>();
-      auto* copyId = surfaceLayer.var<SurfaceLTS::CopyId>();
-      for (std::size_t face = 0; face < surfaceLayer.size(); ++face) {
-        const auto cell = cellPosition[face].cell;
-        const auto side = faceSide[face];
-        faceDisplacements[cell][side] = displacementDofs[face];
-        faceDisplacementsDevice[cell][side] = displacementDofsDevice[face];
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    auto* slots = layer.var<LTS::SurfaceSlots>();
+    const auto* cellMaterialData = layer.var<LTS::Material>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    const auto* cellPosition = surfaceLayer.var<Faces::CellPosition>();
+    const auto* faceSide = surfaceLayer.var<Faces::Side>();
+    auto* locationFlag = surfaceLayer.var<SurfaceLTS::LocationFlag>();
+    auto* meshId = surfaceLayer.var<SurfaceLTS::MeshId>();
+    auto* copyId = surfaceLayer.var<SurfaceLTS::CopyId>();
+    for (std::size_t face = 0; face < surfaceLayer.size(); ++face) {
+      const auto cell = cellPosition[face].cell;
+      const auto side = faceSide[face];
+      slots[cell][side] = static_cast<std::uint32_t>(face);
 
-        meshId[face] = secondaryInformation[cell].meshId;
-        copyId[face] = secondaryInformation[cell].copyId;
-        locationFlag[face] = static_cast<std::uint8_t>(
-            getLocationFlag(cellMaterialData[cell], cellInformation[cell].faceTypes[side], side));
+      meshId[face] = secondaryInformation[cell].meshId;
+      copyId[face] = secondaryInformation[cell].copyId;
+      locationFlag[face] = static_cast<std::uint8_t>(
+          getLocationFlag(cellMaterialData[cell], cellInformation[cell].faceTypes[side], side));
 
-        if (secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
-          backmap.push_back(faceOffset + face);
-        }
+      if (secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
+        backmap.push_back(faceOffset + face);
       }
-    });
+    }
     faceOffset += surfaceLayer.size();
   }
   totalNumberOfFreeSurfaces = backmap.size();

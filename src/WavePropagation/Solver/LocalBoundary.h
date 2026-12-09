@@ -543,7 +543,8 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
       for (std::size_t face = 0; face < 4; ++face) {
         if (dataHost.template get<LTS::CellInformation>().faceTypes[face] ==
             FaceType::FreeSurfaceGravity) {
-          assert(dataHost.template get<LTS::FaceDisplacementsDevice>()[face] != nullptr);
+          const auto surfaceSlot = dataHost.template get<LTS::SurfaceSlots>()[face];
+          assert(deviceFaces.displacements != nullptr && surfaceSlot != LTS::NoSurfaceSlot);
           cellIndices[face].push_back(cell);
 
           derivatives[face].push_back(cellDerivatives[cell]);
@@ -556,8 +557,7 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
           solverBatches[face].add(layer, cell);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
-          displacementsPtrs[face].push_back(
-              dataHost.template get<LTS::FaceDisplacementsDevice>()[face]);
+          displacementsPtrs[face].push_back(deviceFaces.displacements[surfaceSlot]);
           const auto slot = dataHost.template get<LTS::BoundarySlots>()[face];
           t[face].push_back(deviceFaces.gravity[slot].dataT);
           tInv[face].push_back(deviceFaces.gravity[slot].dataTinv);

@@ -28,6 +28,7 @@
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "WavePropagation/Output/Receiver.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
@@ -67,6 +68,9 @@ class WaveCluster : public CellCluster {
     //! the data of the faces of the boundary conditions (see Boundary), where the cells have such
     //! faces
     Boundary::Storages* boundaryStorages{nullptr};
+    //! the displacements of the faces of the surface (see SurfaceLTS), where the cells have such
+    //! faces; laid out once the materials are known, after the clusters (see start())
+    SurfaceLTS::Storage* surfaceStorage{nullptr};
   };
 
   WaveCluster(unsigned int clusterId,
@@ -94,6 +98,9 @@ class WaveCluster : public CellCluster {
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
   void setTime(double time) override;
   void finishPhase() override;
+  /// Before the steps from a synchronization point on: takes the displacements of the faces of the
+  /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
+  void start() override;
 
   /// The work of one prediction of the cells (their local integration), and of one correction (the
   /// contributions of their neighbors, those through the faces of dynamic rupture included), as
@@ -155,6 +162,10 @@ class WaveCluster : public CellCluster {
 
   CompoundGlobalData<Cfg> globalData_;
   double gravitationalAcceleration_;
+  // the faces of the boundary conditions and of the surface of the layer of the cluster, on the
+  // host
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
+  SurfaceLTS::Storage* surfaceStorage_{nullptr};
 
   //! the work features add to the corrections over the cells, in the order it runs in; at most
   //! MaxCellStages of them, whose counts the loop over the cells sums up without allocating

@@ -90,7 +90,8 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
                   actorStateStatistics),
       flopCounter_(setup.flopCounter), configBoundary_(setup.configs),
       globalData_(setup.globalData.template get<Cfg>()),
-      gravitationalAcceleration_(setup.gravitationalAcceleration) {
+      gravitationalAcceleration_(setup.gravitationalAcceleration),
+      surfaceStorage_(setup.surfaceStorage) {
   assert(globalData_.onHost != nullptr);
   if constexpr (seissol::isDeviceOn()) {
     assert(globalData_.onDevice != nullptr);
@@ -103,11 +104,11 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
   localKernel_.setGravitationalAcceleration(gravitationalAcceleration_);
   if (setup.boundaryStorages != nullptr) {
     // the faces of the boundary conditions of the layer of the cluster, in the layers of the same
-    // color of their storages
-    const auto boundaryFaces = Boundary::facesOfLayer<Cfg>(
+    // color of their storages; those of the surface follow in start()
+    boundaryFaces_ = Boundary::facesOfLayer<Cfg>(
         *setup.boundaryStorages, clusterData->id(), initializer::AllocationPlace::Host);
-    localKernel_.setBoundaryFaces(boundaryFaces);
-    spacetimeKernel_.setBoundaryFaces(boundaryFaces);
+    localKernel_.setBoundaryFaces(boundaryFaces_);
+    spacetimeKernel_.setBoundaryFaces(boundaryFaces_);
   }
   neighborKernel_.setGlobalData(globalData_);
   if constexpr (seissol::isDeviceOn()) {
@@ -197,6 +198,19 @@ void WaveCluster<Cfg>::hostCorrection(const StepParams& params) {
 template <typename Cfg>
 void WaveCluster<Cfg>::deviceCorrection(const StepParams& params) {
   computeNeighboringIntegrationDevice(params);
+}
+
+template <typename Cfg>
+void WaveCluster<Cfg>::start() {
+  // the displacements of the faces of the surface of the layer; their storage is laid out once the
+  // materials are known, after the clusters (a cluster without it, e.g. of the box of the engine,
+  // has no such faces)
+  if (surfaceStorage_ != nullptr) {
+    boundaryFaces_.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
+        *surfaceStorage_, clusterData_->id(), initializer::AllocationPlace::Host);
+    localKernel_.setBoundaryFaces(boundaryFaces_);
+    spacetimeKernel_.setBoundaryFaces(boundaryFaces_);
+  }
 }
 
 template <typename Cfg>
@@ -294,17 +308,19 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
           // time integral on the faces
           localKernel_.computeIntegral(integrationBuffer, data, rangeTmp, startTime, timeStepWidth);
 
-          for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-            auto& curFaceDisplacements = data.template get<LTS::FaceDisplacements>()[face];
-            // Note: Displacement for freeSurfaceGravity is computed in Time.cpp
-            if (curFaceDisplacements != nullptr &&
-                cellInformation.faceTypes[face] != FaceType::FreeSurfaceGravity) {
-              kernel::addVelocity<Cfg> addVelocityKrnl;
+          if (boundaryFaces_.displacements != nullptr) {
+            const auto& surfaceSlots = data.template get<LTS::SurfaceSlots>();
+            for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+              // Note: Displacement for freeSurfaceGravity is computed in Time.cpp
+              if (surfaceSlots[face] != LTS::NoSurfaceSlot &&
+                  cellInformation.faceTypes[face] != FaceType::FreeSurfaceGravity) {
+                kernel::addVelocity<Cfg> addVelocityKrnl;
 
-              addVelocityKrnl.bindGlobals(*globalData_.onHost);
-              addVelocityKrnl.faceDisplacement = data.template get<LTS::FaceDisplacements>()[face];
-              addVelocityKrnl.I = integrationBuffer;
-              addVelocityKrnl.execute(face);
+                addVelocityKrnl.bindGlobals(*globalData_.onHost);
+                addVelocityKrnl.faceDisplacement = boundaryFaces_.displacements[surfaceSlots[face]];
+                addVelocityKrnl.I = integrationBuffer;
+                addVelocityKrnl.execute(face);
+              }
             }
           }
 

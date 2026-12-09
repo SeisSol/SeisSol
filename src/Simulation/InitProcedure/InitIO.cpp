@@ -787,8 +787,9 @@ NamedOutputs
   const auto* ltsStorage = &memoryManager.ltsStorage();
   const auto* backmap = &memoryManager.backmap();
   auto* freeSurfaceIntegrator = &seissolInstance.freeSurfaceIntegrator();
-  const auto* surfaceMeshIds = freeSurfaceIntegrator->surfaceStorage->var<SurfaceLTS::MeshId>();
-  const auto* surfaceMeshSides = freeSurfaceIntegrator->surfaceStorage->var<Faces::Side>();
+  const auto* surfaceStorage = freeSurfaceIntegrator->surfaceStorage;
+  const auto* surfaceMeshIds = surfaceStorage->var<SurfaceLTS::MeshId>();
+  const auto* surfaceMeshSides = surfaceStorage->var<Faces::Side>();
 
   constexpr auto QDofSizePadded =
       tensor::Q<Cfg>::Size / tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
@@ -890,10 +891,13 @@ NamedOutputs
             const auto meshId = surfaceMeshIds[freeSurfaceIntegrator->backmap[index]];
             const auto side = surfaceMeshSides[freeSurfaceIntegrator->backmap[index]];
             const auto position = backmap->get(meshId, copy);
-            const auto& faceDisplacements =
-                ltsStorage->lookup<LTS::FaceDisplacements>(Cfg(), position);
+            // the face of the copy of the cell, in the layer of the same color of the storage of
+            // the surface
+            const auto slot = ltsStorage->lookup<LTS::SurfaceSlots>(position)[side];
             const auto* faceDisplacementVariable =
-                faceDisplacements[side] + FaceDisplacementPadded * quantity;
+                surfaceStorage->layer(position.color)
+                    .template var<SurfaceLTS::DisplacementDofs>(Cfg())[slot] +
+                FaceDisplacementPadded * quantity;
             runtime::kernel::projectNodalToVtkFace vtkproj{};
             memory::AlignedArray<real, Cfg::NumSimulations> simselect{};
             alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};

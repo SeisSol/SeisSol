@@ -100,7 +100,8 @@ void sizeWavePropagationScratchpads(LTS::Storage& cells) {
 
 void recordWavePropagation(LTS::Storage& cells,
                            double gravitationalAcceleration,
-                           Boundary::Storages* boundaryStorages) {
+                           Boundary::Storages* boundaryStorages,
+                           SurfaceLTS::Storage* surfaceStorage) {
   // every layer is recorded in its configuration
   for (auto& layer : cells.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
@@ -113,6 +114,12 @@ void recordWavePropagation(LTS::Storage& cells,
             Boundary::facesOfLayer<Cfg>(*boundaryStorages, layer.id(), AllocationPlace::Host);
         deviceFaces =
             Boundary::facesOfLayer<Cfg>(*boundaryStorages, layer.id(), AllocationPlace::Device);
+      }
+      if (surfaceStorage != nullptr) {
+        hostFaces.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
+            *surfaceStorage, layer.id(), AllocationPlace::Host);
+        deviceFaces.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
+            *surfaceStorage, layer.id(), AllocationPlace::Device);
       }
       recording::LocalIntegrationRecorder<Cfg>(gravitationalAcceleration, hostFaces, deviceFaces)
           .record(layer);

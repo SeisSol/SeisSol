@@ -335,7 +335,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   if constexpr (isDeviceOn()) {
     // the batches of the cells on the device, and their data there
     // (the box has no faces of boundary conditions with data of their own)
-    recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration, nullptr);
+    recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration, nullptr, nullptr);
     synchronizeTo(AllocationPlace::Device);
   }
 
@@ -348,7 +348,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
       runConfigs.configs(),
       initialConditions_,
       wavePropagation.gravitationalAcceleration,
-      // (the box has no faces of boundary conditions with data of their own)
+      // (the box has no faces of boundary conditions with data of their own, and no surface)
+      nullptr,
       nullptr,
       [](std::size_t /*cells*/) { return isDeviceOn() ? Executor::Device : Executor::Host; });
   timeManager_ =

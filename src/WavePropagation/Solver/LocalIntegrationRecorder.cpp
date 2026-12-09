@@ -195,7 +195,11 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
 
 template <typename Cfg>
 void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
-  auto* faceDisplacements = currentLayer_->var<LTS::FaceDisplacementsDevice>(Cfg());
+  if (deviceFaces_.displacements == nullptr) {
+    // no faces of the surface (see SurfaceLTS)
+    return;
+  }
+  const auto* surfaceSlots = currentLayer_->var<LTS::SurfaceSlots>();
   std::array<std::vector<real*>, Cell::NumFaces> iVelocitiesPtrs{{}};
   std::array<std::vector<real*>, Cell::NumFaces> displacementsPtrs{};
 
@@ -204,7 +208,7 @@ void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
     auto dataHost = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Host);
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      const auto isRequired = faceDisplacements[cell][face] != nullptr;
+      const auto isRequired = surfaceSlots[cell][face] != LTS::NoSurfaceSlot;
       const auto notFreeSurfaceGravity =
           dataHost.template get<LTS::CellInformation>().faceTypes[face] !=
           FaceType::FreeSurfaceGravity;
@@ -219,7 +223,7 @@ void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
                       tensor::I<Cfg>::Shape[multisim::BasisDim<Cfg> + 1]);
         iVelocitiesPtrs[face].push_back(
             &multisim::multisimWrap<Cfg>(iview, 0, 0, model::MaterialOf<Cfg>::VelocityOffset));
-        displacementsPtrs[face].push_back(faceDisplacements[cell][face]);
+        displacementsPtrs[face].push_back(deviceFaces_.displacements[surfaceSlots[cell][face]]);
       }
     }
   }

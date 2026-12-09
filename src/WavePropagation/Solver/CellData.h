@@ -154,12 +154,15 @@ struct AnalyticalFace {
 /// The faces of the boundary conditions of a layer of the cells, by the face types that keep data
 /// of their own: where those of each type start in the storage of its faces, in the layer of the
 /// same color, on the host or on the device. A face of a cell is the one at the index the cell
-/// keeps for it (LTS::BoundarySlots).
+/// keeps for it (LTS::BoundarySlots). And where the displacements of the faces that keep one start
+/// in the storage of the surface (SurfaceLTS, at the indices LTS::SurfaceSlots), which is laid out
+/// only once the materials are known (see WaveCluster::start()).
 template <typename Cfg>
 struct BoundaryFacesOfLayer {
   GravitationalFreeSurfaceFace<Cfg>* gravity{nullptr};
   DirichletFace<Cfg>* dirichlet{nullptr};
   AnalyticalFace<Cfg>* analytical{nullptr};
+  Real<Cfg> (*displacements)[seissol::tensor::faceDisplacement<Cfg>::size()]{nullptr};
 };
 
 } // namespace seissol

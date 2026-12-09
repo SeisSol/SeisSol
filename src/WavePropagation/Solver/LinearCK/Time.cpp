@@ -136,13 +136,17 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
   if (updateDisplacement) {
     auto& bc = tmp.gravitationalFreeSurfaceBc;
     for (std::size_t face = 0; face < 4; ++face) {
-      if (data.template get<LTS::FaceDisplacements>()[face] != nullptr &&
+      // a face of the free surface with gravity keeps its displacement in the storage of the
+      // surface, and the data of its condition in the one of its type
+      const auto surfaceSlot = data.template get<LTS::SurfaceSlots>()[face];
+      if (surfaceSlot != LTS::NoSurfaceSlot &&
           data.template get<LTS::CellInformation>().faceTypes[face] ==
               FaceType::FreeSurfaceGravity) {
+        assert(this->boundaryFaces_.displacements != nullptr);
         bc.evaluate(face,
                     fsgKernelPrototype_,
                     this->boundaryFaces_.gravity[data.template get<LTS::BoundarySlots>()[face]],
-                    data.template get<LTS::FaceDisplacements>()[face],
+                    this->boundaryFaces_.displacements[surfaceSlot],
                     tmp.nodalAvgDisplacements[face].data(),
                     derivativesBuffer,
                     coeffs,

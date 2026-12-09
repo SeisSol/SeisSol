@@ -90,7 +90,7 @@ constexpr std::array MomentumComponents{
 /// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
-                       const GravitationalFreeSurfaceFace<Cfg>* gravityFaces,
+                       const BoundaryFacesOfLayer<Cfg>& boundaryFaces,
                        const seissol::geometry::MeshReader& mesh,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
@@ -107,7 +107,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
   // it
   const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
   const auto* cellInformationData = layer.var<LTS::CellInformation>();
-  const auto* faceDisplacementsData = layer.var<LTS::FaceDisplacements>(Cfg());
+  const auto* surfaceSlots = layer.var<LTS::SurfaceSlots>();
   const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
   const auto* boundarySlots = layer.var<LTS::BoundarySlots>();
   const auto* dofsData = layer.var<LTS::Dofs>(Cfg());
@@ -152,7 +152,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
     // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
     const auto& material = materialData[cell];
     const auto& cellInformation = cellInformationData[cell];
-    const auto& faceDisplacements = faceDisplacementsData[cell];
 
     // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
     // Jacobian determinant there instead; its material varies inside it, so it takes the path of
@@ -234,7 +233,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
       // Displacements are stored in face-aligned coordinate system.
       // We need to rotate it to the global coordinate system.
-      const auto& boundaryFace = gravityFaces[boundarySlots[cell][face]];
+      const auto& boundaryFace = boundaryFaces.gravity[boundarySlots[cell][face]];
       auto tinv = init::Tinv<Cfg>::view::create(boundaryFace.dataTinv);
       alignas(Alignment)
           real rotateDisplacementToFaceNormalData[init::displacementRotationMatrix<Cfg>::Size];
@@ -247,7 +246,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
         }
       }
 
-      const auto* curFaceDisplacementsData = faceDisplacements[face];
+      const auto* curFaceDisplacementsData = boundaryFaces.displacements[surfaceSlots[cell][face]];
 
       // See for example (Saito, Tsunami generation and propagation, 2019) section 3.2.3 for
       // derivation.
@@ -423,16 +422,16 @@ void EnergyOutput::computeVolumeEnergies() {
   const auto g = seissolInstance_.parameters().wavePropagation.gravitationalAcceleration;
 
   // the faces of the free surface with gravity, whose displacements hold energy
-  auto& boundaryStorages = seissolInstance_.memoryManager().boundaryStorages();
+  auto& memoryManager = seissolInstance_.memoryManager();
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      const auto* gravityFaces = Boundary::facesOfLayer<Cfg>(boundaryStorages,
-                                                             layer.id(),
-                                                             initializer::AllocationPlace::Host)
-                                     .gravity;
+      auto boundaryFaces = Boundary::facesOfLayer<Cfg>(
+          memoryManager.boundaryStorages(), layer.id(), initializer::AllocationPlace::Host);
+      boundaryFaces.displacements = SurfaceLTS::displacementsOfLayer<Cfg>(
+          memoryManager.surfaceStorage(), layer.id(), initializer::AllocationPlace::Host);
       addVolumeEnergies<Cfg>(layer,
-                             gravityFaces,
+                             boundaryFaces,
                              *meshReader_,
                              elements,
                              vertices,
