@@ -23,11 +23,11 @@ Environment
 ~~~~~~~~~~~
 
 The login nodes give a user only one core: build in a job (see below).
-The default modules of Horizon are the NVIDIA HPC SDK 26.9 with CUDA 13.3 and Open MPI 5.0.11. We take the parallel
-HDF5 and the Open MPI of the GCC 16 modules, which brings the CUDA 13.3 of the HPC SDK along. Its ``nvcc``, however,
-does not accept GCC 16 as host compiler: SeisSol and the libraries below are compiled with the system GCC 14
-(``/usr/bin/gcc``). Put the following into a file, e.g. ``$SEISSOL_PREFIX/env.sh``, and source it for building and in
-the job scripts:
+The default modules of Horizon are the NVIDIA HPC SDK 26.9 with CUDA 13.3 and Open MPI 5.0.11. We take GCC 16 with
+the parallel HDF5 and the Open MPI of its modules, which brings the CUDA 13.3 of the HPC SDK along, and compile SeisSol
+and all libraries below with it. The ``nvcc`` of CUDA 13.3 takes host compilers up to GCC 15 only; the flag
+``-allow-unsupported-compiler`` lifts that check, and ``NVCC_APPEND_FLAGS`` adds it to every call of ``nvcc``. Put the
+following into a file, e.g. ``$SEISSOL_PREFIX/env.sh``, and source it for building and in the job scripts:
 
 .. code-block:: bash
 
@@ -38,12 +38,16 @@ the job scripts:
     module load gcc/16.2
 
     export SEISSOL_PREFIX=<your-install-folder>
+    # where CMake installs to by default (CMake 3.29 and newer)
+    export CMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
     source $SEISSOL_PREFIX/bin/activate
 
     export LD_LIBRARY_PATH=$SEISSOL_PREFIX/lib:$SEISSOL_PREFIX/lib64:$LD_LIBRARY_PATH
     export CMAKE_PREFIX_PATH=$SEISSOL_PREFIX:$CMAKE_PREFIX_PATH
     export PKG_CONFIG_PATH=$SEISSOL_PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH
-    export CC=/usr/bin/gcc CXX=/usr/bin/g++ FC=/usr/bin/gfortran
+    export CC=gcc CXX=g++ FC=gfortran
+    # nvcc 13.3 checks for a GCC of version 15 or older
+    export NVCC_APPEND_FLAGS=-allow-unsupported-compiler
 
 The Python environment (once, before the first ``source``) holds the code generators, PSpaMM and TensorForge:
 
@@ -59,43 +63,51 @@ Libraries
 
 What the modules do not provide: Eigen, ParMETIS (with 64-bit indices), yaml-cpp, NetCDF and ASAGI (for material
 files in the NetCDF format), and easi (with ASAGI, and with the Lua of the system, which evaluates
-``!FunctionMap``). The default CMake of Horizon is version 4, which needs ``CMAKE_POLICY_VERSION_MINIMUM`` for
-yaml-cpp 0.8.0.
+``!FunctionMap``). The default CMake of Horizon is version 4, which refuses projects that ask for a CMake older than
+3.5, as ParMETIS does; ``CMAKE_POLICY_VERSION_MINIMUM`` lets it configure them anyway. yaml-cpp needs to be 0.9.0 or
+newer: 0.8.0 lacks an include that GCC 16 requires.
 
 .. code-block:: bash
 
+    export CMAKE_POLICY_VERSION_MINIMUM=3.5
+
     # Eigen 5.0.0 (headers only)
-    cmake -S eigen-5.0.0 -B eigen-5.0.0/build -GNinja -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
+    wget https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
+    tar -xf eigen-5.0.0.tar.gz
+    cmake -S eigen-5.0.0 -B eigen-5.0.0/build -GNinja
     ninja -C eigen-5.0.0/build install
 
     # ParMETIS 4.0.3, with 64-bit indices
-    sed -i 's/IDXTYPEWIDTH 32/IDXTYPEWIDTH 64/g' parmetis-4.0.3/metis/include/metis.h
-    make -C parmetis-4.0.3 config cc=mpicc cxx=mpicxx prefix=$SEISSOL_PREFIX
-    make -C parmetis-4.0.3 install
-    cp parmetis-4.0.3/build/Linux-aarch64/libmetis/libmetis.a $SEISSOL_PREFIX/lib
-    cp parmetis-4.0.3/metis/include/metis.h $SEISSOL_PREFIX/include
-
-    # yaml-cpp 0.8.0
-    cmake -S yaml-cpp-0.8.0 -B yaml-cpp-0.8.0/build -GNinja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX -DYAML_CPP_BUILD_TESTS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-    ninja -C yaml-cpp-0.8.0/build install
-
-    # NetCDF 4.10.1, on the parallel HDF5 of the modules
-    cd netcdf-c-4.10.1
-    CC=mpicc ./configure --prefix=$SEISSOL_PREFIX
-    make -j 32 install
+    wget https://deb.debian.org/debian/pool/non-free/p/parmetis/parmetis_4.0.3.orig.tar.gz
+    tar -xf parmetis_4.0.3.orig.tar.gz
+    cd parmetis-4.0.3
+    sed -i 's/IDXTYPEWIDTH 32/IDXTYPEWIDTH 64/g' metis/include/metis.h
+    make config cc=mpicc cxx=mpicxx prefix=$SEISSOL_PREFIX
+    make install
+    cp build/Linux-aarch64/libmetis/libmetis.a $SEISSOL_PREFIX/lib
+    cp metis/include/metis.h $SEISSOL_PREFIX/include
     cd ..
+
+    # yaml-cpp 0.9.0
+    git clone --branch yaml-cpp-0.9.0 --depth 1 https://github.com/jbeder/yaml-cpp.git
+    cmake -S yaml-cpp -B yaml-cpp/build -GNinja -DCMAKE_BUILD_TYPE=Release -DYAML_CPP_BUILD_TESTS=OFF
+    ninja -C yaml-cpp/build install
+
+    # NetCDF 4.10.1, on the parallel HDF5 of the modules (which CMake finds through CMAKE_PREFIX_PATH)
+    wget -O netcdf-c-4.10.1.tar.gz https://github.com/Unidata/netcdf-c/archive/refs/tags/v4.10.1.tar.gz
+    tar -xf netcdf-c-4.10.1.tar.gz
+    cmake -S netcdf-c-4.10.1 -B netcdf-c-4.10.1/build -GNinja -DCMAKE_BUILD_TYPE=Release \
+      -DNETCDF_ENABLE_DAP=OFF -DNETCDF_ENABLE_TESTS=OFF -DNETCDF_ENABLE_EXAMPLES=OFF
+    ninja -C netcdf-c-4.10.1/build install
 
     # ASAGI
     git clone --recursive https://github.com/TUM-I5/ASAGI.git asagi
-    cmake -S asagi -B asagi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
-      -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DTESTS=OFF
+    cmake -S asagi -B asagi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DTESTS=OFF
     ninja -C asagi/build install
 
     # easi
     git clone --recursive https://github.com/SeisSol/easi.git
-    cmake -S easi -B easi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
-      -DASAGI=ON -DLUA=ON -DIMPALAJIT=OFF -DEASICUBE=OFF
+    cmake -S easi -B easi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DASAGI=ON -DLUA=ON -DIMPALAJIT=OFF -DEASICUBE=OFF
     ninja -C easi/build install
 
 Compiling SeisSol
@@ -109,7 +121,6 @@ build of two configurations takes about 15 minutes.
     git clone --recursive https://github.com/SeisSol/SeisSol.git seissol
     cmake -S seissol -B seissol/build -GNinja -DCMAKE_BUILD_TYPE=Release \
       -DDEVICE_BACKEND=cuda -DDEVICE_ARCH=sm_100 -DCMAKE_CUDA_ARCHITECTURES=100 -DHOST_ARCH=sve128 \
-      -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++ -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
       -DCMAKE_C_FLAGS=-mcpu=grace -DCMAKE_CXX_FLAGS=-mcpu=grace -DCMAKE_CUDA_FLAGS=-mcpu=grace \
       "-DCONFIGS=elastic-o6-f32" -DASAGI=ON -DNETCDF=ON -DGRAPH_PARTITIONING_LIBS=parmetis -DNEW_BINARY_NAMING=ON
     ninja -C seissol/build -j 120
