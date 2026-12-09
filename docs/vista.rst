@@ -37,6 +37,8 @@ it for building and in the job scripts:
     module load python3/3.11.8
 
     export SEISSOL_PREFIX=<your-install-folder>
+    # where CMake installs to by default (CMake 3.29 and newer)
+    export CMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
     source $SEISSOL_PREFIX/bin/activate
 
     export LD_LIBRARY_PATH=$SEISSOL_PREFIX/lib:$SEISSOL_PREFIX/lib64:$LD_LIBRARY_PATH
@@ -63,17 +65,21 @@ Libraries
 What the modules do not provide: Eigen, ParMETIS (with 64-bit indices), yaml-cpp, NetCDF and ASAGI (for material
 files in the NetCDF format), and easi (with ASAGI, and with the Lua of the system, which evaluates
 ``!FunctionMap``). The default CMake of Vista is version 4, which refuses projects that ask for a CMake older than
-3.5, as ParMETIS and yaml-cpp do; ``CMAKE_POLICY_VERSION_MINIMUM`` lets it configure them anyway.
+3.5, as ParMETIS does; ``CMAKE_POLICY_VERSION_MINIMUM`` lets it configure them anyway.
 
 .. code-block:: bash
 
     export CMAKE_POLICY_VERSION_MINIMUM=3.5
 
     # Eigen 5.0.0 (headers only)
-    cmake -S eigen-5.0.0 -B eigen-5.0.0/build -GNinja -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
+    wget https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
+    tar -xf eigen-5.0.0.tar.gz
+    cmake -S eigen-5.0.0 -B eigen-5.0.0/build -GNinja
     ninja -C eigen-5.0.0/build install
 
     # ParMETIS 4.0.3, with 64-bit indices
+    wget https://deb.debian.org/debian/pool/non-free/p/parmetis/parmetis_4.0.3.orig.tar.gz
+    tar -xf parmetis_4.0.3.orig.tar.gz
     cd parmetis-4.0.3
     sed -i 's/IDXTYPEWIDTH 32/IDXTYPEWIDTH 64/g' metis/include/metis.h
     make config cc=mpicc cxx=mpicxx prefix=$SEISSOL_PREFIX
@@ -82,27 +88,26 @@ files in the NetCDF format), and easi (with ASAGI, and with the Lua of the syste
     cp metis/include/metis.h $SEISSOL_PREFIX/include
     cd ..
 
-    # yaml-cpp 0.8.0
-    cmake -S yaml-cpp-0.8.0 -B yaml-cpp-0.8.0/build -GNinja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX -DYAML_CPP_BUILD_TESTS=OFF
-    ninja -C yaml-cpp-0.8.0/build install
+    # yaml-cpp 0.9.0
+    git clone --branch yaml-cpp-0.9.0 --depth 1 https://github.com/jbeder/yaml-cpp.git
+    cmake -S yaml-cpp -B yaml-cpp/build -GNinja -DCMAKE_BUILD_TYPE=Release -DYAML_CPP_BUILD_TESTS=OFF
+    ninja -C yaml-cpp/build install
 
     # NetCDF 4.10.1, on the parallel HDF5 of the modules (which CMake finds through CMAKE_PREFIX_PATH)
+    wget -O netcdf-c-4.10.1.tar.gz https://github.com/Unidata/netcdf-c/archive/refs/tags/v4.10.1.tar.gz
+    tar -xf netcdf-c-4.10.1.tar.gz
     cmake -S netcdf-c-4.10.1 -B netcdf-c-4.10.1/build -GNinja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX -DNETCDF_ENABLE_DAP=OFF -DNETCDF_ENABLE_TESTS=OFF \
-      -DNETCDF_ENABLE_EXAMPLES=OFF
+      -DNETCDF_ENABLE_DAP=OFF -DNETCDF_ENABLE_TESTS=OFF -DNETCDF_ENABLE_EXAMPLES=OFF
     ninja -C netcdf-c-4.10.1/build install
 
     # ASAGI
     git clone --recursive https://github.com/TUM-I5/ASAGI.git asagi
-    cmake -S asagi -B asagi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
-      -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DTESTS=OFF
+    cmake -S asagi -B asagi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DTESTS=OFF
     ninja -C asagi/build install
 
     # easi
     git clone --recursive https://github.com/SeisSol/easi.git
-    cmake -S easi -B easi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
-      -DASAGI=ON -DLUA=ON -DIMPALAJIT=OFF -DEASICUBE=OFF
+    cmake -S easi -B easi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DASAGI=ON -DLUA=ON -DIMPALAJIT=OFF -DEASICUBE=OFF
     ninja -C easi/build install
 
 The autotools build of NetCDF (``./configure``) does not find the HDF5 of the modules, which set ``INCLUDE`` and
