@@ -20,10 +20,14 @@
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/PlaneWaveOperator.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -75,6 +79,50 @@ std::vector<std::unique_ptr<physics::InitialField>>
                                .simulation = simulation});
 }
 
+/// Whether the scenario takes its medium from the material of a cell, as opposed to stating its own
+/// or not needing one.
+bool builtFromCellMaterial(parameters::InitializationType type) {
+  switch (type) {
+  case parameters::InitializationType::Planarwave:
+  case parameters::InitializationType::SuperimposedPlanarwave:
+  case parameters::InitializationType::Travelling:
+  case parameters::InitializationType::AcousticTravellingWithITM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The scenarios built from the material of a cell are solutions of a homogeneous medium, and they
+/// take that medium from one cell. Where the material varies inside a cell, that assumption is
+/// worth checking: the samples of the cell at `position` have to agree with each other, or the
+/// field is a solution of a medium that is not the one being simulated. This says nothing about the
+/// other cells, which the choice of a single cell has always assumed.
+void checkHomogeneousSamples(const LTS::Storage& storage,
+                             const StoragePosition& position,
+                             parameters::InitializationType type) {
+  if constexpr (NodalMaterial) {
+    if (builtFromCellMaterial(type)) {
+      using MaterialT = model::MaterialOf<OperatorLayoutConfig>;
+      const auto& samples =
+          storage.lookup<LTS::NodalMaterialData>(OperatorLayoutConfig(), position);
+      for (const auto& [name, member] : MaterialT::ParameterMap) {
+        const double reference = samples[0].*member;
+        const double scale = std::max(1.0, std::abs(reference));
+        for (std::size_t node = 1; node < LTS::MaterialNodes<OperatorLayoutConfig>; ++node) {
+          if (std::abs(samples[node].*member - reference) > 1.0e-12 * scale) {
+            logError() << "The initial condition" << physics::scenario::name(type).data()
+                       << "is a solution of a homogeneous medium, but the material"
+                       << "varies inside the cell it was built from (" << name.c_str()
+                       << "). Use a material without sub-cell variation for this initial"
+                       << "condition.";
+          }
+        }
+      }
+    }
+  }
+}
+
 /// The initial conditions of the cells of the configuration `config`, set up with the material of
 /// the mesh cell `cell`. Where the copies of the cells differ in their material, a simulation is
 /// set up with the one of the copy of `cell` that holds it, and so on its own; otherwise, the
@@ -86,6 +134,9 @@ std::vector<std::unique_ptr<physics::InitialField>>
   const auto& backmap = memoryManager.backmap();
   const auto& settings = memoryManager.simulationSettings();
   const auto& materialFiles = seissolInstance.parameters().model.materialFileNames;
+
+  checkHomogeneousSamples(
+      storage, backmap.get(cell, 0), seissolInstance.parameters().initialization.type);
 
   bool copiesDiffer = false;
   for (std::size_t copy = 1; copy < settings.copyCount(); ++copy) {

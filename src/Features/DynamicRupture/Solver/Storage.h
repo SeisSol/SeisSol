@@ -23,6 +23,7 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 
 namespace seissol {
 
@@ -66,8 +67,9 @@ struct DynamicRupture {
   template <typename Cfg>
   using QInterpolatedTimeArray =
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
+  /// the lift of a side (see kernels::FaultFluxLayout)
   template <typename Cfg>
-  using FluxSolverArray = Real<Cfg>[tensor::fluxSolver<Cfg>::size()];
+  using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
 
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
   struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
@@ -83,8 +85,8 @@ struct DynamicRupture {
   struct FluxSolverPlus : public initializer::VariantVariable<FluxSolverArray> {};
   struct FluxSolverMinus : public initializer::VariantVariable<FluxSolverArray> {};
   struct FaceInformation : public initializer::Variable<DRFaceInformation> {};
-  struct WaveSpeedsPlus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
-  struct WaveSpeedsMinus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
+  struct WaveSpeedsPlus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
+  struct WaveSpeedsMinus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
   struct DREnergyOutputVar : public initializer::VariantVariable<DREnergyOutput> {};
 
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};

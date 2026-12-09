@@ -31,6 +31,8 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
+#include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -94,13 +96,34 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
-/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`.
+/// The material of both sides of a face, at the points of that face its flux is integrated at.
+///
+/// Each side was asked for the material at those points inside its own cell, in the numbering its
+/// own parametrisation of the face gives them. The neighbor sees the face with the other
+/// parametrisation, so its values are renumbered into this cell's ordering; then both give the same
+/// physical point at the same index, which is what the flux of a point is built from.
+template <typename MaterialT>
+void faceMaterials(const MaterialT* ownSamples,
+                   const MaterialT* neighborSamples,
+                   std::uint8_t faceRelation,
+                   std::array<MaterialT, FluxFaceNodes>& own,
+                   std::array<MaterialT, FluxFaceNodes>& neighbor) {
+  const auto& renumbering = generated::FaceOrientationPermutations[faceRelation];
+  for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+    own[node] = ownSamples[node];
+    neighbor[node] = neighborSamples[renumbering[node]];
+  }
+}
+
+/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`; where the
+/// faces carry their flux at their points (NodalFlux), from the material there, `faceSamples`.
 template <typename Cfg>
 void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                         const seissol::geometry::MeshReader& meshReader,
                                         LTS::Storage& ltsStorage,
                                         const ClusterLayout& clusterLayout,
-                                        const parameters::WavePropagationParameters& parameters) {
+                                        const parameters::WavePropagationParameters& parameters,
+                                        const FaceSamples& faceSamples) {
   using real = Real<Cfg>;
   const std::vector<Element>& elements = meshReader.getElements();
   const std::vector<Vertex>& vertices = meshReader.getVertices();
@@ -150,6 +173,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
       const auto clusterId = secondaryInformation[cell].clusterId;
       const auto timeStepWidth = clusterLayout.timestepRate(clusterId);
       const auto meshId = secondaryInformation[cell].meshId;
+      // such a cell lifts its fluxes without material (WeightAdjustable)
+      const bool weightAdjusted = WeightAdjustable && cellInformation[cell].weightAdjusted;
 
       // the layer holds materials of exactly this type
       // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
@@ -175,14 +200,36 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
       if constexpr (FactoredStar) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
         // kernels scale the fixed structures of the operator by (see kernels::bindStarOperands)
-        for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-          for (std::size_t component = 0; component < Cell::Dim; ++component) {
-            localIntegration[cell].referenceGradients[dim][component] = grad(dim, component);
+        CurvedCell<Cfg>::setConstantGradients(grad, localIntegration[cell].referenceGradients);
+        if constexpr (NodalMaterial) {
+          // one operator per sample point, so one coefficient per point
+          const auto& sampled = layer.var<LTS::NodalMaterialData>(Cfg())[cell];
+          for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+            const auto coefficients = seissol::model::getStarCoefficients<Cfg>(sampled[point]);
+            for (std::size_t i = 0; i < coefficients.size(); ++i) {
+              localIntegration[cell].materialCoefficients[i][point] = coefficients[i];
+            }
+            if constexpr (NodalSource) {
+              // the source term varies with the material just as the flux does
+              const auto source = seissol::model::getSourceCoefficients<Cfg>(sampled[point]);
+              for (std::size_t i = 0; i < source.size(); ++i) {
+                localIntegration[cell].sourceCoefficients[i][point] = source[i];
+              }
+              if constexpr (NodalSourceDeviation) {
+                // what this point asks for beyond the term the cell already carries, which is the
+                // part a solve done once per cell misses
+                const auto mean = seissol::model::getSourceCoefficients<Cfg>(materialLocal);
+                for (std::size_t i = 0; i < source.size(); ++i) {
+                  localIntegration[cell].sourceDeviation[i][point] = source[i] - mean[i];
+                }
+              }
+            }
           }
-        }
-        const auto coefficients = seissol::model::getStarCoefficients<Cfg>(materialLocal);
-        for (std::size_t i = 0; i < coefficients.size(); ++i) {
-          localIntegration[cell].materialCoefficients[i][0] = coefficients[i];
+        } else {
+          const auto coefficients = seissol::model::getStarCoefficients<Cfg>(materialLocal);
+          for (std::size_t i = 0; i < coefficients.size(); ++i) {
+            localIntegration[cell].materialCoefficients[i][0] = coefficients[i];
+          }
         }
       } else {
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 0, matAT);
@@ -289,9 +336,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 nLocalData, materialLocal, neighborMaterial, faceType, qGodLocal, qGodNeighbor);
           }
         });
-        seissol::model::getTransposedCoefficientMatrix<Cfg>(
+        liftedCoefficientMatrix<Cfg>(
             seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
-            0,
+            weightAdjusted,
             matATtilde);
 
         // Calculate transposed T and Tinv instead
@@ -356,9 +403,57 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         const auto enforceGodunovEa = isAtElasticAcousticInterface(material[cell], side);
 
-        const auto enforceGodunov = enforceGodunovBc || enforceGodunovEa || interfaceState;
+        // a weight-adjusted cell weighs no penalty with the material at its faces, see
+        // fluxScalarsOfNode
+        const auto enforceGodunov =
+            enforceGodunovBc || enforceGodunovEa || interfaceState || weightAdjusted;
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
+
+        if constexpr (NodalFlux) {
+          // the operator at the points of the face, from the material of both cells there; the
+          // rotation is the face's own and the same for both sides, so it is kept once
+          std::array<double, FluxFaceNodes> nodeScale{};
+          CurvedCell<Cfg>::setConstantRotation(matTData, localIntegration[cell].faceRotation[side]);
+          nodeScale.fill(fluxScale);
+
+          using FaceMaterialT = FaceSamples::MaterialT;
+          const auto* ownSamples = faceSamples.atFace(StoragePosition(layer.id(), cell, 0), side);
+          std::array<FaceMaterialT, FluxFaceNodes> ownAtFace{};
+          std::array<FaceMaterialT, FluxFaceNodes> neighborAtFace{};
+          if (isInternalFaceType(cellInformation[cell].faceTypes[side])) {
+            const auto neighborPosition = secondaryInformation[cell].faceNeighbors[side];
+            faceMaterials(
+                ownSamples,
+                faceSamples.atFace(neighborPosition, cellInformation[cell].faceRelations[side][0]),
+                cellInformation[cell].faceRelations[side][1],
+                ownAtFace,
+                neighborAtFace);
+          } else {
+            // a boundary face has no neighbor; the matrix form takes the cell's own material for
+            // both sides and so does this
+            faceMaterials(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
+            neighborAtFace = ownAtFace;
+          }
+
+          for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+            std::array<double, FluxCoefficientCount> plus{};
+            std::array<double, FluxCoefficientCount> minus{};
+            fluxScalarsOfNode<Cfg>(ownAtFace[node],
+                                   neighborAtFace[node],
+                                   cellInformation[cell].faceTypes[side],
+                                   flux,
+                                   nodeScale[node],
+                                   plus,
+                                   minus,
+                                   weightAdjusted);
+            std::array<double, FluxCoefficientCount> scalars{};
+            correctorScalars(cellInformation[cell].faceTypes[side], plus, minus, scalars);
+            for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
+              localIntegration[cell].fluxCoefficients[side][c][node] = scalars[c];
+            }
+          }
+        }
 
         // The state the local flux applies: the Riemann problem's, or the central flux of the
         // Rusanov form, in the form the corrector takes (toCorrectorForm): the corrector applies
@@ -415,6 +510,13 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
         }
 
+        // where the corrector reads the scalars of the face for the cell's own side, the local flux
+        // solver of a face whose condition folds into it keeps what the fold adds alone, which the
+        // local integral applies apart (appliesFoldApart)
+        if (appliesFoldApart(cellInformation[cell].faceTypes[side])) {
+          std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
+        }
+
         if (cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
           // the Dirichlet map is constant over the face, so it becomes part of
           // the local flux solver; what is left of the boundary condition is
@@ -458,7 +560,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
                                  LTS::Storage& ltsStorage,
                                  const ClusterLayout& clusterLayout,
-                                 const parameters::WavePropagationParameters& parameters) {
+                                 const parameters::WavePropagationParameters& parameters,
+                                 const FaceSamples& faceSamples) {
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::Material>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
@@ -466,7 +569,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       initializeCellLocalMatricesOfLayer<decltype(cfg)>(
-          layer, meshReader, ltsStorage, clusterLayout, parameters);
+          layer, meshReader, ltsStorage, clusterLayout, parameters, faceSamples);
     });
   }
 }

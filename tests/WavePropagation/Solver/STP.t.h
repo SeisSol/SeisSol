@@ -20,6 +20,7 @@
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -114,14 +115,15 @@ class SpaceTimePredictorTestFixture {
     // kernel is whatever the build has it carry (kernels::bindStarOperands): the matrices, or the
     // rows of the inverse Jacobian and the coefficients of the material (FactoredStar).
     if constexpr (FactoredStar) {
-      for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-        for (std::size_t component = 0; component < Cell::Dim; ++component) {
-          localIntegration_.referenceGradients[dim][component] = grad(dim, component);
-        }
-      }
+      // at every point the operator is formed at, where a cell may be curved
+      initializer::CurvedCell<Cfg>::setConstantGradients(grad,
+                                                         localIntegration_.referenceGradients);
       const auto coefficients = model::getStarCoefficients<Cfg>(material);
       for (std::size_t i = 0; i < coefficients.size(); ++i) {
-        localIntegration_.materialCoefficients[i][0] = coefficients[i];
+        // a material that does not vary carries the same value at every sample
+        for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
+          localIntegration_.materialCoefficients[i][point] = coefficients[i];
+        }
       }
     } else {
       const std::array<const Real<Cfg>*, 3> matrices{
@@ -201,8 +203,10 @@ class SpaceTimePredictorTestFixture {
     prepareKernel(krnl);
 
     // the predictor reads the operator the way a cell carries it, and scales it by the timestep
-    // itself
+    // itself. A material that does not vary asks nothing of the source beyond what the cell
+    // carries, so that operand stays zero.
     kernels::bindStarOperands<Cfg>(krnl, localIntegration_);
+    kernels::bindSourceDeviationOperands(krnl, localIntegration_);
 
     for (size_t i = 0; i < seissol::model::PoroElasticMaterial::NumQuantities; i++) {
       krnl.Zinv(i) = zMatrix_[i];

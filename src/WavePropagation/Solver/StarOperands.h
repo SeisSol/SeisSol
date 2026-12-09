@@ -16,17 +16,11 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/Setup.h"
 
 #include <cstddef>
 #include <yateto.h>
-
-namespace seissol::dr {
-/// How a fault face stores the lift of one side (see Features/DynamicRupture/Typedefs.h), for the
-/// configuration `Cfg`.
-template <typename Cfg>
-struct FaultFluxLayout;
-} // namespace seissol::dr
 
 namespace seissol::kernels {
 
@@ -258,12 +252,12 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl, const Real<Cfg>** localInte
 }
 
 /// Hands the lift of a fault face of the configuration `Cfg` the operator of one side, in
-/// whichever of the two shapes the face stores it (see dr::FaultFluxLayout): the rotation of the
+/// whichever of the two shapes the face stores it (see FaultFluxLayout): the rotation of the
 /// face together with the scalars at its points, or the matrix the two fold into.
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
   if constexpr (NodalFaultFlux) {
-    using Layout = dr::FaultFluxLayout<Cfg>;
+    using Layout = FaultFluxLayout<Cfg>;
     if constexpr (Curvilinear) {
       krnl.TPoints = fluxSolver + Layout::RotationOffset;
     } else {
@@ -294,7 +288,7 @@ void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperandsBatched(KernelT& krnl, const Real<Cfg>** fluxSolvers) {
   if constexpr (NodalFaultFlux) {
-    using Layout = dr::FaultFluxLayout<Cfg>;
+    using Layout = FaultFluxLayout<Cfg>;
     if constexpr (Curvilinear) {
       krnl.TPoints = fluxSolvers;
       krnl.extraOffset_TPoints = Layout::RotationOffset;

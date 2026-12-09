@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_MODEL_NODALCORRECTOR_T_H_
-#define SEISSOL_TESTS_MODEL_NODALCORRECTOR_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALCORRECTOR_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALCORRECTOR_T_H_
 
 // The volume term of the corrector is the strong form: it differentiates the field, and the
 // corrector of every face takes off the normal flux of the cell's own trace, a fault face included
@@ -24,11 +24,12 @@
 #include <doctest.h>
 
 // the material builders live with the decomposition they were written for
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
+#include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/coefficients.h"
@@ -36,16 +37,18 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
-#include "Simulation/Parameters/ModelParameters.h"
+#include "MaterialBuilders.h"
+#include "TestConfigs.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -61,6 +64,12 @@ namespace nodalcorrector {
 
 using VectorT = seissol::geometry::CellTransform::VectorEigenT;
 
+/// The configurations these checks run in: not the anelastic solver, which writes its corrector
+/// into the extended quantities and adds the relaxation in a kernel of its own, so the comparison
+/// has no single kernel sequence to run there.
+template <typename Cfg>
+struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
+
 /// a well-shaped cell that is not aligned with anything
 inline auto testCell() -> seissol::geometry::AffineTransform {
   return seissol::geometry::AffineTransform(
@@ -71,14 +80,16 @@ inline auto testCell() -> seissol::geometry::AffineTransform {
 }
 
 /// the point `node` of `side` the flux is integrated at, in the reference coordinates of the cell
-inline auto faceNode(std::size_t side, std::size_t node) -> VectorT {
-  return initializer::CurvedCell::faceNode(side, node);
+template <typename Cfg>
+auto faceNode(std::size_t side, std::size_t node) -> VectorT {
+  return initializer::CurvedCell<Cfg>::faceNode(side, node);
 }
 
 /// the sample point `point` of the material, in the reference coordinates of the cell
-inline auto samplePoint(std::size_t point) -> VectorT {
-  const auto nodes =
-      init::materialNodes::view::create(const_cast<real*>(init::materialNodes::Values));
+template <typename Cfg>
+auto samplePoint(std::size_t point) -> VectorT {
+  const auto nodes = init::materialNodes<Cfg>::view::create(
+      const_cast<Real<Cfg>*>(init::materialNodes<Cfg>::Values));
   VectorT result = VectorT::Zero();
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
     if (nodes.isInRange(point, d)) {
@@ -104,23 +115,26 @@ auto varying(const MaterialT& base, const VectorT& x) -> MaterialT {
 /// The cell data the volume term and the correctors of the faces read, for a material given as a
 /// function of the position; `faceTypes` decides what the corrector of a face is, and
 /// `weightAdjusted` whether the faces lift without material (see WeightAdjustable).
-template <typename MaterialT, typename FieldT>
-void setupCell(const seissol::geometry::AffineTransform& cell,
-               const FieldT& field,
-               const std::array<FaceType, Cell::NumFaces>& faceTypes,
-               LocalIntegrationData& local,
-               std::array<std::array<real, tensor::AplusT::size()>, Cell::NumFaces>& weakAplus,
-               bool weightAdjusted = false) {
+template <typename Cfg, typename FieldT>
+void setupCell(
+    const seissol::geometry::AffineTransform& cell,
+    const FieldT& field,
+    const std::array<FaceType, Cell::NumFaces>& faceTypes,
+    LocalIntegrationData<Cfg>& local,
+    std::array<std::array<Real<Cfg>, tensor::AplusT<Cfg>::size()>, Cell::NumFaces>& weakAplus,
+    bool weightAdjusted = false) {
+  using real = Real<Cfg>;
+  using MaterialT = model::MaterialOf<Cfg>;
   const auto gradients = cell.refToSpaceJacobianInverse(VectorT(Cell::ReferenceBarycenter.data()));
-  initializer::CurvedCell::setConstantGradients(gradients, local.referenceGradients);
+  initializer::CurvedCell<Cfg>::setConstantGradients(gradients, local.referenceGradients);
   for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
-    const auto material = field(cell.refToSpace(samplePoint(point)));
-    const auto coefficients = seissol::model::getStarCoefficients(material);
+    const auto material = field(cell.refToSpace(samplePoint<Cfg>(point)));
+    const auto coefficients = seissol::model::getStarCoefficients<Cfg>(material);
     for (std::size_t i = 0; i < coefficients.size(); ++i) {
       local.materialCoefficients[i][point] = coefficients[i];
     }
     if constexpr (NodalSource) {
-      const auto source = seissol::model::getSourceCoefficients(material);
+      const auto source = seissol::model::getSourceCoefficients<Cfg>(material);
       for (std::size_t i = 0; i < source.size(); ++i) {
         local.sourceCoefficients[i][point] = source[i];
       }
@@ -128,26 +142,26 @@ void setupCell(const seissol::geometry::AffineTransform& cell,
   }
   // the data of the solver, which holds the source term as one matrix where a cell carries it so:
   // from the material at the barycentre, and with a step width that nothing here reads
-  seissol::model::initializeSpecificLocalData(
+  seissol::model::initializeSpecificLocalData<Cfg>(
       field(cell.refToSpace(VectorT(Cell::ReferenceBarycenter.data()))), 1.0e-3, &local.specific);
   // the 1 / |J| the weight of a weight-adjusted cell carries where a cell may be curved
   if constexpr (Curvilinear) {
-    initializer::CurvedCell::setWeightScale(cell, local.weightScale);
+    initializer::CurvedCell<Cfg>::setWeightScale(cell, local.weightScale);
   }
 
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const seissol::geometry::AffineFaceTransform face(cell,
                                                       seissol::geometry::ReferenceFaceMap(side));
     const auto basis = face.faceAlignedBasis();
-    alignas(Alignment) std::array<real, tensor::T::size()> matT{};
-    alignas(Alignment) std::array<real, tensor::Tinv::size()> matTinv{};
-    auto viewT = init::T::view::create(matT.data());
-    auto viewTinv = init::Tinv::view::create(matTinv.data());
-    seissol::model::getFaceRotationMatrix(
+    alignas(Alignment) std::array<real, tensor::T<Cfg>::size()> matT{};
+    alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> matTinv{};
+    auto viewT = init::T<Cfg>::view::create(matT.data());
+    auto viewTinv = init::Tinv<Cfg>::view::create(matTinv.data());
+    seissol::model::getFaceRotationMatrix<Cfg>(
         basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), viewT, viewTinv);
     // a cell keeps the rotation of a face only where it carries the scalars of that face
     if constexpr (NodalFlux) {
-      initializer::CurvedCell::setConstantRotation(matT.data(), local.faceRotation[side]);
+      initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), local.faceRotation[side]);
     }
 
     // The matrices of a face take an anisotropic medium in the coordinates of that face, as the
@@ -173,17 +187,18 @@ void setupCell(const seissol::geometry::AffineTransform& cell,
     // a cell keeps the scalars of a face at its points only where the flux reads the material there
     if constexpr (NodalFlux) {
       for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
-        const auto material = field(cell.refToSpace(faceNode(side, node)));
+        const auto material = field(cell.refToSpace(faceNode<Cfg>(side, node)));
         std::array<double, FluxCoefficientCount> plus{};
         std::array<double, FluxCoefficientCount> minus{};
-        seissol::initializer::fluxScalarsOfNode(material,
-                                                material,
-                                                faceTypes[side],
-                                                initializer::parameters::NumericalFlux::Godunov,
-                                                liftScale,
-                                                plus,
-                                                minus,
-                                                weightAdjusted);
+        seissol::initializer::fluxScalarsOfNode<Cfg>(
+            material,
+            material,
+            faceTypes[side],
+            initializer::parameters::NumericalFlux::Godunov,
+            liftScale,
+            plus,
+            minus,
+            weightAdjusted);
         std::array<double, FluxCoefficientCount> scalars{};
         seissol::initializer::correctorScalars(faceTypes[side], plus, minus, scalars);
         for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
@@ -195,21 +210,21 @@ void setupCell(const seissol::geometry::AffineTransform& cell,
       // from the material of the cell, in the form the corrector takes, and without material where
       // the cell is weight-adjusted; a fault face has no Riemann problem of its own
       const auto material = inFace(field(face.center()));
-      alignas(Alignment) std::array<real, tensor::QgodLocal::size()> godLocal{};
-      alignas(Alignment) std::array<real, tensor::QgodNeighbor::size()> godNeighbor{};
-      auto viewGodLocal = init::QgodLocal::view::create(godLocal.data());
-      auto viewGodNeighbor = init::QgodNeighbor::view::create(godNeighbor.data());
+      alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> godLocal{};
+      alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighbor{};
+      auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
+      auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
       if (faceTypes[side] != FaceType::DynamicRupture) {
         seissol::model::getTransposedGodunovState(
             material, material, faceTypes[side], viewGodLocal, viewGodNeighbor);
       }
-      initializer::toCorrectorForm(viewGodLocal);
-      alignas(Alignment) std::array<real, tensor::star::size(0)> star{};
-      auto viewStar = init::star::view<0>::create(star.data());
-      initializer::liftedCoefficientMatrix(material, weightAdjusted, viewStar);
-      alignas(Alignment) std::array<real, tensor::QcorrLocal::size()> qcorrLocal{};
+      initializer::toCorrectorForm<Cfg>(viewGodLocal);
+      alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
+      auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
+      initializer::liftedCoefficientMatrix<Cfg>(material, weightAdjusted, viewStar);
+      alignas(Alignment) std::array<real, tensor::QcorrLocal<Cfg>::size()> qcorrLocal{};
 
-      kernel::computeFluxSolverLocal localSolver{};
+      kernel::computeFluxSolverLocal<Cfg> localSolver{};
       localSolver.fluxScale = liftScale;
       localSolver.AplusT = local.nApNm1[side];
       localSolver.QgodLocal = godLocal.data();
@@ -225,18 +240,18 @@ void setupCell(const seissol::geometry::AffineTransform& cell,
     weakAplus[side].fill(0);
     if (faceTypes[side] != FaceType::DynamicRupture) {
       const auto material = inFace(field(face.center()));
-      alignas(Alignment) std::array<real, tensor::QgodLocal::size()> godLocal{};
-      alignas(Alignment) std::array<real, tensor::QgodNeighbor::size()> godNeighbor{};
-      auto viewGodLocal = init::QgodLocal::view::create(godLocal.data());
-      auto viewGodNeighbor = init::QgodNeighbor::view::create(godNeighbor.data());
+      alignas(Alignment) std::array<real, tensor::QgodLocal<Cfg>::size()> godLocal{};
+      alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighbor{};
+      auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
+      auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
       seissol::model::getTransposedGodunovState(
           material, material, faceTypes[side], viewGodLocal, viewGodNeighbor);
-      alignas(Alignment) std::array<real, tensor::star::size(0)> star{};
-      auto viewStar = init::star::view<0>::create(star.data());
-      seissol::model::getTransposedCoefficientMatrix(material, 0, viewStar);
-      alignas(Alignment) std::array<real, tensor::QcorrLocal::size()> qcorr{};
+      alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
+      auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
+      seissol::model::getTransposedCoefficientMatrix<Cfg>(material, 0, viewStar);
+      alignas(Alignment) std::array<real, tensor::QcorrLocal<Cfg>::size()> qcorr{};
 
-      kernel::computeFluxSolverLocal solver{};
+      kernel::computeFluxSolverLocal<Cfg> solver{};
       solver.fluxScale = fluxScale;
       solver.AplusT = weakAplus[side].data();
       solver.QgodLocal = godLocal.data();
@@ -262,164 +277,240 @@ auto denseOf(const ViewT& view, std::size_t rows, std::size_t columns) -> Eigen:
   return dense;
 }
 
-/// a global matrix as the mathematics has it: a build that bundles simulations stores the
+/// a global matrix as the mathematics has it: a configuration that bundles simulations stores the
 /// matrices from the matrix files the other way round
-template <typename ViewT>
+template <typename Cfg, typename ViewT>
 auto mathMatrix(const ViewT& view, std::size_t rows, std::size_t columns) -> Eigen::MatrixXd {
   const Eigen::MatrixXd stored = denseOf(view, rows, columns);
-  return multisim::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
+  return Cfg::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
 }
-
-// The anelastic solver writes its corrector into the extended quantities and
-// adds the relaxation in a kernel of its own; the comparison has no single
-// kernel sequence to run there.
-#ifndef SEISSOL_KERNELS_LINEARCKANELASTIC
-
-/// Makes the kernel names dependent on a template parameter, so that a build
-/// without a flux at the nodes never instantiates a body that names operands
-/// it does not have.
-template <bool Enabled>
-struct Kernels {
-  using Volume = std::conditional_t<Enabled, kernel::volume, kernel::volume>;
-};
 
 /// Adds the corrector of every face of the cell to `update`, from the traces of `dofs` and, as
 /// what the neighbour wrote on a face, `neighborTrace(side)`; each face writes its traces in
 /// another parametrisation than the one before.
-template <typename NeighborTraceT>
-void addCorrectors(const real* dofs,
+template <typename Cfg, typename NeighborTraceT>
+void addCorrectors(const Real<Cfg>* dofs,
                    const NeighborTraceT& neighborTrace,
-                   const LocalIntegrationData& local,
-                   real* update) {
+                   const LocalIntegrationData<Cfg>& local,
+                   Real<Cfg>* update) {
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const std::size_t traceSide = side % 2;
-    alignas(Alignment) FaceTraceT own{};
-    writeFaceTrace(dofs, side, traceSide, own.data());
-    applyFaceCorrector(own.data(), neighborTrace(own, side), local, side, traceSide, update);
+    alignas(Alignment) FaceTraceT<Cfg> own{};
+    writeFaceTrace<Cfg>(dofs, side, traceSide, own.data());
+    applyFaceCorrector<Cfg>(own.data(), neighborTrace(own, side), local, side, traceSide, update);
   }
 }
 
-template <bool Enabled>
+// The checks form the volume term with the volume kernel of the field, which a build of the
+// anelastic solver alone does not have; the helpers above are what the other tests take from here.
+#if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+template <typename Cfg>
 void weakEquivalence() {
-  if constexpr (Enabled) {
-    using Material = seissol::model::MaterialT;
-    constexpr std::size_t NQ = tensor::star::Shape[0][0];
-    constexpr std::size_t Columns = tensor::star::Shape[0][1];
-    constexpr std::size_t Basis = tensor::Q::Shape[multisim::BasisFunctionDimension];
+  using real = Real<Cfg>;
+  using Material = model::MaterialOf<Cfg>;
+  constexpr std::size_t NQ = tensor::star<Cfg>::Shape[0][0];
+  constexpr std::size_t Columns = tensor::star<Cfg>::Shape[0][1];
+  constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
 
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937 rng(20261006);
-    std::normal_distribution<double> gauss(0.0, 1.0);
-    const auto cell = testCell();
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261006);
+  std::normal_distribution<double> gauss(0.0, 1.0);
+  const auto cell = testCell();
 
-    // every face takes a different path through the subtraction: a fault face has nothing but it
-    const std::array<FaceType, Cell::NumFaces> faceTypes{
-        FaceType::Regular, FaceType::FreeSurface, FaceType::DynamicRupture, FaceType::Outflow};
+  // every face takes a different path through the subtraction: a fault face has nothing but it
+  const std::array<FaceType, Cell::NumFaces> faceTypes{
+      FaceType::Regular, FaceType::FreeSurface, FaceType::DynamicRupture, FaceType::Outflow};
 
-    for (std::size_t sample = 0; sample < 3; ++sample) {
-      const auto material = coefficients::configuredMaterial<Material>(rng);
-      const auto field = [&](const VectorT& /*x*/) { return material; };
+  for (std::size_t sample = 0; sample < 3; ++sample) {
+    const auto material = coefficients::configuredMaterial<Material>(rng);
+    const auto field = [&](const VectorT& /*x*/) { return material; };
 
-      LocalIntegrationData local{};
-      std::array<std::array<real, tensor::AplusT::size()>, Cell::NumFaces> weakAplus{};
-      setupCell<Material>(cell, field, faceTypes, local, weakAplus);
+    LocalIntegrationData<Cfg> local{};
+    std::array<std::array<real, tensor::AplusT<Cfg>::size()>, Cell::NumFaces> weakAplus{};
+    setupCell<Cfg>(cell, field, faceTypes, local, weakAplus);
 
-      alignas(Alignment) std::array<real, tensor::I::size()> dofs{};
-      for (auto& value : dofs) {
-        value = static_cast<real>(gauss(rng));
+    alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> dofs{};
+    for (auto& value : dofs) {
+      value = static_cast<real>(gauss(rng));
+    }
+    alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
+
+    addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs.data(), update.data(), local);
+
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      // A fault that takes the subtraction of the strong form on itself (FaultSubtractsOwnTrace)
+      // leaves its face out of the corrector, and subtracts the same at its own points; the
+      // identity is the one of the strong form, so the corrector stands in for it here.
+      REQUIRE((appliesFaceCorrector(faceTypes[side]) ||
+               (FaultSubtractsOwnTrace && faceTypes[side] == FaceType::DynamicRupture)));
+    }
+    // without the neighbours: their traces zero, which leaves every face its own part
+    alignas(Alignment) const FaceTraceT<Cfg> zero{};
+    addCorrectors<Cfg>(
+        dofs.data(),
+        [&](const FaceTraceT<Cfg>& /*own*/, std::size_t /*side*/) { return zero.data(); },
+        local,
+        update.data());
+
+    // the weak form, by hand out of the matrices it is made of
+    std::array<Eigen::MatrixXd, Cell::Dim> directional;
+    for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+      alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> data{};
+      auto view = init::star<Cfg>::template view<0>::create(data.data());
+      seissol::model::getTransposedCoefficientMatrix<Cfg>(material, dim, view);
+      directional[dim] = denseOf(view, NQ, Columns);
+    }
+    alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceData{};
+    auto sourceView = init::ET<Cfg>::view::create(sourceData.data());
+    seissol::model::getTransposedSourceCoefficientTensor<Cfg>(material, sourceView);
+    const auto source = denseOf(sourceView, NQ, Columns);
+
+    auto viewI = init::I<Cfg>::view::create(dofs.data());
+    auto viewQ = init::Q<Cfg>::view::create(update.data());
+    for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+      auto slicedI = multisim::simtensor<Cfg>(viewI, simulation);
+      auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
+
+      Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ);
+      for (std::size_t row = 0; row < Basis; ++row) {
+        for (std::size_t column = 0; column < NQ; ++column) {
+          field(row, column) = slicedI(row, column);
+        }
       }
-      alignas(Alignment) std::array<real, tensor::Q::size()> update{};
 
-      addVolumeTerm<typename Kernels<Enabled>::Volume>(dofs.data(), update.data(), local);
+      Eigen::MatrixXd expected = field * source;
+      const auto inverse =
+          cell.refToSpaceJacobianInverse(VectorT(Cell::ReferenceBarycenter.data()));
+      const auto addDirection = [&](auto tag) {
+        constexpr std::size_t Dim = decltype(tag)::value;
+        Eigen::MatrixXd star = Eigen::MatrixXd::Zero(NQ, Columns);
+        for (std::size_t component = 0; component < Cell::Dim; ++component) {
+          star += inverse(Dim, component) * directional[component];
+        }
+        const auto stiffness =
+            mathMatrix<Cfg>(init::kDivM<Cfg>::template view<Dim>::create(
+                                const_cast<real*>(init::kDivM<Cfg>::Values[Dim])),
+                            tensor::kDivM<Cfg>::Shape[Dim][0],
+                            tensor::kDivM<Cfg>::Shape[Dim][1]);
+        expected += stiffness * field * star;
+      };
+      addDirection(std::integral_constant<std::size_t, 0>{});
+      addDirection(std::integral_constant<std::size_t, 1>{});
+      addDirection(std::integral_constant<std::size_t, 2>{});
 
-      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-        // A fault that takes the subtraction of the strong form on itself (FaultSubtractsOwnTrace)
-        // leaves its face out of the corrector, and subtracts the same at its own points; the
-        // identity is the one of the strong form, so the corrector stands in for it here.
-        REQUIRE((appliesFaceCorrector(faceTypes[side]) ||
-                 (FaultSubtractsOwnTrace && faceTypes[side] == FaceType::DynamicRupture)));
-      }
-      // without the neighbours: their traces zero, which leaves every face its own part
-      alignas(Alignment) const FaceTraceT zero{};
-      addCorrectors(
-          dofs.data(),
-          [&](const FaceTraceT& /*own*/, std::size_t /*side*/) { return zero.data(); },
-          local,
-          update.data());
+      const auto addFace = [&](auto tag) {
+        constexpr std::size_t Side = decltype(tag)::value;
+        const auto rDivM = mathMatrix<Cfg>(init::rDivM<Cfg>::template view<Side>::create(
+                                               const_cast<real*>(init::rDivM<Cfg>::Values[Side])),
+                                           tensor::rDivM<Cfg>::Shape[Side][0],
+                                           tensor::rDivM<Cfg>::Shape[Side][1]);
+        const auto fMrT = mathMatrix<Cfg>(init::fMrT<Cfg>::template view<Side>::create(
+                                              const_cast<real*>(init::fMrT<Cfg>::Values[Side])),
+                                          tensor::fMrT<Cfg>::Shape[Side][0],
+                                          tensor::fMrT<Cfg>::Shape[Side][1]);
+        const auto aplus =
+            denseOf(init::AplusT<Cfg>::view::create(weakAplus[Side].data()), NQ, Columns);
+        expected += rDivM * fMrT * field * aplus;
+      };
+      addFace(std::integral_constant<std::size_t, 0>{});
+      addFace(std::integral_constant<std::size_t, 1>{});
+      addFace(std::integral_constant<std::size_t, 2>{});
+      addFace(std::integral_constant<std::size_t, 3>{});
 
-      // the weak form, by hand out of the matrices it is made of
-      std::array<Eigen::MatrixXd, Cell::Dim> directional;
-      for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-        alignas(Alignment) std::array<real, tensor::star::size(0)> data{};
-        auto view = init::star::view<0>::create(data.data());
-        seissol::model::getTransposedCoefficientMatrix(material, dim, view);
-        directional[dim] = denseOf(view, NQ, Columns);
-      }
-      alignas(Alignment) std::array<real, tensor::ET::size()> sourceData{};
-      auto sourceView = init::ET::view::create(sourceData.data());
-      seissol::model::getTransposedSourceCoefficientTensor(material, sourceView);
-      const auto source = denseOf(sourceView, NQ, Columns);
-
-      auto viewI = init::I::view::create(dofs.data());
-      auto viewQ = init::Q::view::create(update.data());
-      for (std::size_t simulation = 0; simulation < multisim::NumSimulations; ++simulation) {
-        auto slicedI = multisim::simtensor(viewI, simulation);
-        auto slicedQ = multisim::simtensor(viewQ, simulation);
-
-        Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ);
+      // the quantities differ by orders of magnitude -- a stress by the moduli, a velocity by the
+      // inverse density -- and entries of one quantity cancel against each other, so each is
+      // measured against the size of its own column
+      constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
+      for (std::size_t column = 0; column < Columns; ++column) {
+        const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
         for (std::size_t row = 0; row < Basis; ++row) {
-          for (std::size_t column = 0; column < NQ; ++column) {
-            field(row, column) = slicedI(row, column);
+          REQUIRE(slicedQ(row, column) ==
+                  doctest::Approx(expected(row, column)).epsilon(Tolerance).scale(scale));
+        }
+      }
+    }
+  }
+}
+
+template <typename Cfg>
+void constantState() {
+  using real = Real<Cfg>;
+  using Material = model::MaterialOf<Cfg>;
+  constexpr std::size_t Columns = tensor::star<Cfg>::Shape[0][1];
+  constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
+
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261007);
+  std::normal_distribution<double> gauss(0.0, 1.0);
+  const auto cell = testCell();
+  const std::array<FaceType, Cell::NumFaces> faceTypes{
+      FaceType::Regular, FaceType::Regular, FaceType::Regular, FaceType::Regular};
+
+  for (std::size_t sample = 0; sample < 3; ++sample) {
+    const auto base = coefficients::configuredMaterial<Material>(rng);
+    // one field for the cell and its neighbours, so that the material is continuous across the
+    // faces and varies along them as well as inside the cell
+    const auto field = [&](const VectorT& x) { return varying(base, x); };
+
+    LocalIntegrationData<Cfg> local{};
+    std::array<std::array<real, tensor::AplusT<Cfg>::size()>, Cell::NumFaces> weakAplus{};
+    setupCell<Cfg>(cell, field, faceTypes, local, weakAplus);
+
+    // a constant state: the coefficients of the function one, times a value per quantity
+    alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> dofs{};
+    auto viewI = init::I<Cfg>::view::create(dofs.data());
+    for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+      auto slicedI = multisim::simtensor<Cfg>(viewI, simulation);
+      for (std::size_t quantity = 0; quantity < tensor::star<Cfg>::Shape[0][0]; ++quantity) {
+        const double value = gauss(rng);
+        for (std::size_t mode = 0; mode < Basis; ++mode) {
+          const double coefficient = basis_function::constantCoefficient(mode);
+          if (coefficient != 0.0) {
+            slicedI(mode, quantity) = static_cast<real>(value * coefficient);
           }
         }
+      }
+    }
 
-        Eigen::MatrixXd expected = field * source;
-        const auto inverse =
-            cell.refToSpaceJacobianInverse(VectorT(Cell::ReferenceBarycenter.data()));
-        const auto addDirection = [&](auto tag) {
-          constexpr std::size_t Dim = decltype(tag)::value;
-          Eigen::MatrixXd star = Eigen::MatrixXd::Zero(NQ, Columns);
-          for (std::size_t component = 0; component < Cell::Dim; ++component) {
-            star += inverse(Dim, component) * directional[component];
-          }
-          const auto stiffness = mathMatrix(
-              init::kDivM::view<Dim>::create(const_cast<real*>(init::kDivM::Values[Dim])),
-              tensor::kDivM::Shape[Dim][0],
-              tensor::kDivM::Shape[Dim][1]);
-          expected += stiffness * field * star;
-        };
-        addDirection(std::integral_constant<std::size_t, 0>{});
-        addDirection(std::integral_constant<std::size_t, 1>{});
-        addDirection(std::integral_constant<std::size_t, 2>{});
+    // the size of what cancels: the correctors of the faces with the cell's own trace alone
+    alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> localOnly{};
+    // and everything the corrector adds for a regular face
+    alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
 
-        const auto addFace = [&](auto tag) {
-          constexpr std::size_t Side = decltype(tag)::value;
-          const auto rDivM = mathMatrix(
-              init::rDivM::view<Side>::create(const_cast<real*>(init::rDivM::Values[Side])),
-              tensor::rDivM::Shape[Side][0],
-              tensor::rDivM::Shape[Side][1]);
-          const auto fMrT = mathMatrix(
-              init::fMrT::view<Side>::create(const_cast<real*>(init::fMrT::Values[Side])),
-              tensor::fMrT::Shape[Side][0],
-              tensor::fMrT::Shape[Side][1]);
-          const auto aplus =
-              denseOf(init::AplusT::view::create(weakAplus[Side].data()), NQ, Columns);
-          expected += rDivM * fMrT * field * aplus;
-        };
-        addFace(std::integral_constant<std::size_t, 0>{});
-        addFace(std::integral_constant<std::size_t, 1>{});
-        addFace(std::integral_constant<std::size_t, 2>{});
-        addFace(std::integral_constant<std::size_t, 3>{});
+    alignas(Alignment) const FaceTraceT<Cfg> zero{};
+    addCorrectors<Cfg>(
+        dofs.data(),
+        [&](const FaceTraceT<Cfg>& /*own*/, std::size_t /*side*/) { return zero.data(); },
+        local,
+        localOnly.data());
 
-        // the quantities differ by orders of magnitude -- a stress by the moduli, a velocity by
-        // the inverse density -- and entries of one quantity cancel against each other, so each
-        // is measured against the size of its own column
+    addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs.data(), update.data(), local);
+
+    // the neighbour's trace of a constant state is the cell's own, in either parametrisation of
+    // the face
+    addCorrectors<Cfg>(
+        dofs.data(),
+        [&](const FaceTraceT<Cfg>& own, std::size_t /*side*/) { return own.data(); },
+        local,
+        update.data());
+
+    auto viewLocal = init::Q<Cfg>::view::create(localOnly.data());
+    auto viewQ = init::Q<Cfg>::view::create(update.data());
+    for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+      auto slicedLocal = multisim::simtensor<Cfg>(viewLocal, simulation);
+      auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
+      // a source term acts on a constant state as on any other, so there is nothing that has to
+      // vanish where the solver has one, at the sample points or as the one matrix of the cell
+      if constexpr (!NodalSource && !volumeterm::ReadsCellSource<kernel::volume<Cfg>>::value) {
         constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
         for (std::size_t column = 0; column < Columns; ++column) {
-          const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
+          double scale = 0.0;
           for (std::size_t row = 0; row < Basis; ++row) {
-            REQUIRE(slicedQ(row, column) ==
-                    doctest::Approx(expected(row, column)).epsilon(Tolerance).scale(scale));
+            scale = std::max(scale, std::abs(static_cast<double>(slicedLocal(row, column))));
+          }
+          for (std::size_t row = 0; row < Basis; ++row) {
+            REQUIRE(std::abs(static_cast<double>(slicedQ(row, column))) <=
+                    Tolerance * std::max(scale, 1.0));
           }
         }
       }
@@ -427,115 +518,40 @@ void weakEquivalence() {
   }
 }
 
-template <bool Enabled>
-void constantState() {
-  if constexpr (Enabled) {
-    using Material = seissol::model::MaterialT;
-    constexpr std::size_t Columns = tensor::star::Shape[0][1];
-    constexpr std::size_t Basis = tensor::Q::Shape[multisim::BasisFunctionDimension];
+/// Whether the configuration `Cfg` runs these checks: the cell data they build carries the
+/// material, not the star matrices it folds into, and they form the volume term of a time integral
+/// of their own.
+template <typename Cfg>
+constexpr bool StrongFormChecks =
+    FactoredStar && volumeterm::FormsVolumeTermOf<Cfg, kernel::volume<Cfg>>;
 
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937 rng(20261007);
-    std::normal_distribution<double> gauss(0.0, 1.0);
-    const auto cell = testCell();
-    const std::array<FaceType, Cell::NumFaces> faceTypes{
-        FaceType::Regular, FaceType::Regular, FaceType::Regular, FaceType::Regular};
-
-    for (std::size_t sample = 0; sample < 3; ++sample) {
-      const auto base = coefficients::configuredMaterial<Material>(rng);
-      // one field for the cell and its neighbours, so that the material is continuous across the
-      // faces and varies along them as well as inside the cell
-      const auto field = [&](const VectorT& x) { return varying(base, x); };
-
-      LocalIntegrationData local{};
-      std::array<std::array<real, tensor::AplusT::size()>, Cell::NumFaces> weakAplus{};
-      setupCell<Material>(cell, field, faceTypes, local, weakAplus);
-
-      // a constant state: the coefficients of the function one, times a value per quantity
-      alignas(Alignment) std::array<real, tensor::I::size()> dofs{};
-      auto viewI = init::I::view::create(dofs.data());
-      for (std::size_t simulation = 0; simulation < multisim::NumSimulations; ++simulation) {
-        auto slicedI = multisim::simtensor(viewI, simulation);
-        for (std::size_t quantity = 0; quantity < tensor::star::Shape[0][0]; ++quantity) {
-          const double value = gauss(rng);
-          for (std::size_t mode = 0; mode < tensor::Q::Shape[multisim::BasisFunctionDimension];
-               ++mode) {
-            const double coefficient = basisFunction::constantCoefficient(mode);
-            if (coefficient != 0.0) {
-              slicedI(mode, quantity) = static_cast<real>(value * coefficient);
-            }
-          }
-        }
-      }
-
-      // the size of what cancels: the correctors of the faces with the cell's own trace alone
-      alignas(Alignment) std::array<real, tensor::Q::size()> localOnly{};
-      // and everything the corrector adds for a regular face
-      alignas(Alignment) std::array<real, tensor::Q::size()> update{};
-
-      alignas(Alignment) const FaceTraceT zero{};
-      addCorrectors(
-          dofs.data(),
-          [&](const FaceTraceT& /*own*/, std::size_t /*side*/) { return zero.data(); },
-          local,
-          localOnly.data());
-
-      addVolumeTerm<typename Kernels<Enabled>::Volume>(dofs.data(), update.data(), local);
-
-      // the neighbour's trace of a constant state is the cell's own, in either parametrisation of
-      // the face
-      addCorrectors(
-          dofs.data(),
-          [&](const FaceTraceT& own, std::size_t /*side*/) { return own.data(); },
-          local,
-          update.data());
-
-      auto viewLocal = init::Q::view::create(localOnly.data());
-      auto viewQ = init::Q::view::create(update.data());
-      for (std::size_t simulation = 0; simulation < multisim::NumSimulations; ++simulation) {
-        auto slicedLocal = multisim::simtensor(viewLocal, simulation);
-        auto slicedQ = multisim::simtensor(viewQ, simulation);
-        // a source term acts on a constant state as on any other, so there is nothing that has to
-        // vanish where the solver has one, at the sample points or as the one matrix of the cell
-        if constexpr (!NodalSource &&
-                      !volumeterm::ReadsCellSource<typename Kernels<Enabled>::Volume>::value) {
-          constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
-          for (std::size_t column = 0; column < Columns; ++column) {
-            double scale = 0.0;
-            for (std::size_t row = 0; row < Basis; ++row) {
-              scale = std::max(scale, std::abs(static_cast<double>(slicedLocal(row, column))));
-            }
-            for (std::size_t row = 0; row < Basis; ++row) {
-              REQUIRE(std::abs(static_cast<double>(slicedQ(row, column))) <=
-                      Tolerance * std::max(scale, 1.0));
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-#endif // SEISSOL_KERNELS_LINEARCKANELASTIC
+#endif
 
 } // namespace nodalcorrector
 
-#ifndef SEISSOL_KERNELS_LINEARCKANELASTIC
-
-// the cell data these checks build carries the material, not the star matrices it folds into, and
-// they form the volume term of a time integral of their own
-constexpr bool StrongFormChecks = FactoredStar && volumeterm::FormsVolumeTermOf<kernel::volume>;
-
-TEST_CASE("Strong-form corrector is the weak form where the material does not vary") {
-  nodalcorrector::weakEquivalence<StrongFormChecks>();
+#if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+TEST_CASE_TEMPLATE_DEFINE(
+    "Strong-form corrector is the weak form where the material does not vary" *
+        doctest::test_suite("model"),
+    Cfg,
+    StrongFormWeakEquivalence) {
+  if constexpr (nodalcorrector::StrongFormChecks<Cfg>) {
+    nodalcorrector::weakEquivalence<Cfg>();
+  }
 }
+TEST_CASE_TEMPLATE_APPLY(StrongFormWeakEquivalence, ConfigsWhere<nodalcorrector::LiftsIntoField>);
 
-TEST_CASE("Strong-form corrector keeps a constant state constant") {
-  nodalcorrector::constantState<StrongFormChecks>();
+TEST_CASE_TEMPLATE_DEFINE("Strong-form corrector keeps a constant state constant" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          StrongFormConstantState) {
+  if constexpr (nodalcorrector::StrongFormChecks<Cfg>) {
+    nodalcorrector::constantState<Cfg>();
+  }
 }
-
-#endif // SEISSOL_KERNELS_LINEARCKANELASTIC
+TEST_CASE_TEMPLATE_APPLY(StrongFormConstantState, ConfigsWhere<nodalcorrector::LiftsIntoField>);
+#endif
 
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_TESTS_MODEL_NODALCORRECTOR_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALCORRECTOR_T_H_

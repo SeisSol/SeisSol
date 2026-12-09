@@ -37,6 +37,7 @@ constexpr const char* Boundary = "boundary";
 constexpr const char* CellIdsAsInFile = "cellIdsAsInFile";
 constexpr const char* ClusterIds = "clusterIds";
 constexpr const char* Timesteps = "timesteps";
+constexpr const char* WeightAdjusted = "weightAdjusted";
 constexpr const char* VertexOrders = "vertexOrders";
 /// the cells by the vertices of the topology, where the file gives a topology of its own
 constexpr const char* Topology = "topology";
@@ -187,7 +188,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
   /**
    * What the partitioning of the cells takes (see partition()): the weights of the cells, as the
    * partitioner wants them (a block of `weightsPerVertex` per cell), the imbalance it may leave
-   * (e.g. 0.05), and what goes along with every cell: its time cluster and its time step.
+   * (e.g. 0.05), and what goes along with every cell: its time cluster, its time step, and
+   * whether it is weight-adjusted (one byte per cell).
    */
   struct Partitioning {
     const std::uint64_t* vertexWeights{nullptr};
@@ -195,6 +197,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
     double imbalance{0};
     const std::size_t* clusterIds{nullptr};
     const double* timesteps{nullptr};
+    const std::uint8_t* weightAdjusted{nullptr};
   };
 
   /**
@@ -278,6 +281,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
   struct PartitionArrays {
     PUML::DataHandle<std::size_t> clusterIds;
     PUML::DataHandle<double> timesteps;
+    PUML::DataHandle<std::uint8_t> weightAdjusted;
     PUML::DataHandle<std::uint8_t> vertexOrders;
   };
 

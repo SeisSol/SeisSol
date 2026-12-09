@@ -30,6 +30,10 @@ struct ClusteringConfig {
   /// The cost of a cell of each configuration relative to vertexWeightElement, indexed by the id of
   /// the configuration; empty if a cell costs the same in all of them.
   std::vector<double> configCostFactors;
+  /// What a weight-adjusted cell of each configuration adds to the cost of a cell of it, in
+  /// proportion to the work of a cell whose faces are all regular, indexed by the id of the
+  /// configuration (see WeightAdjustable); empty where no cell can be weight-adjusted.
+  std::vector<double> weightAdjustedCostShares;
   /// The material of a configuration of the run that does not support local time stepping, if any
   /// (see initializer::ltsUnsupportedMaterial); then all cells advance with the same time step.
   std::string ltsUnsupportedMaterial;
@@ -80,9 +84,12 @@ class Clustering {
   [[nodiscard]] const ClusteringResult& result() const { return result_; }
 
   private:
+  /// The cost of every cell per time step: of an element of its configuration, of its faces that
+  /// cost more, and what a weight-adjusted cell (as `timesteps` says it is) adds.
   [[nodiscard]] std::vector<std::uint64_t>
       computeCostsPerTimestep(const geometry::PumlMesh& mesh,
-                              const geometry::PumlCellArrays& arrays) const;
+                              const geometry::PumlCellArrays& arrays,
+                              const GlobalTimestep& timesteps) const;
 
   parameters::RunConfigs runConfigs_;
   parameters::LtsParameters lts_;
@@ -93,6 +100,7 @@ class Clustering {
   std::uint64_t vertexWeightFreeSurfaceWithGravity_{};
   const FaceMap* faceMap_{nullptr};
   std::vector<double> configCostFactors_;
+  std::vector<double> weightAdjustedCostShares_;
   std::string ltsUnsupportedMaterial_;
 
   ClusteringResult result_;

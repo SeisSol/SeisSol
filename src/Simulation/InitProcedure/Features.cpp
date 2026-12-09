@@ -16,6 +16,7 @@
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/IntegrationFeature.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <memory>
 #include <variant>
@@ -57,12 +58,18 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
   auto& features = seissolInstance.features();
   features.clear();
 
+  // what the features derive from the material inside the cells comes from
+  const initializer::MaterialSource materialSource{.sampled = settings.materialNodal,
+                                                   .files = parameters.model.materialFileNames,
+                                                   .wavePropagation = parameters.wavePropagation};
+
   // the plasticity before the time integral of the DOFs for the outputs, which integrates the DOFs
   // after the plasticity
   features.push_back(
       std::make_unique<kernels::PlasticityFeature>(seissolInstance,
                                                    parameters.plasticity,
                                                    parameters.model.plasticityFileNames,
+                                                   materialSource,
                                                    memoryManager.globalDataStore(),
                                                    memoryManager.ltsStorage(),
                                                    seissolInstance.meshReader()));
@@ -74,7 +81,8 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
                                                                  seissolInstance.dofSync(),
                                                                  settings.copyCount(),
                                                                  memoryManager.globalDataStore(),
-                                                                 parameters.timeStepping.endTime));
+                                                                 parameters.timeStepping.endTime,
+                                                                 materialSource));
   features.push_back(std::make_unique<sourceterm::SourceTermFeature>(
       parameters.source, seissolInstance.meshReader(), memoryManager.backmap(), settings));
   features.push_back(std::make_unique<physics::TimeMirrorFeature>(seissolInstance,

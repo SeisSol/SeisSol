@@ -27,6 +27,7 @@
 #include "SolverStorage.h" // IWYU pragma: export
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <utility>
@@ -58,6 +59,12 @@ using EnergyDataOf = model::MaterialOf<Cfg>::template EnergyData<Cfg>;
 // (one real where the configuration has no flux buffer, as a variable needs a size)
 template <typename Cfg>
 using FluxBufferArray = Real<Cfg>[zeroGuard(kernels::size<tensor::fluxBuffer<Cfg>>())];
+/// How many points the material of a cell of the configuration `Cfg` is sampled at inside it (see
+/// NodalPointGenerator::materialPoints).
+template <typename Cfg>
+constexpr std::size_t MaterialNodes = tensor::materialNodes<Cfg>::Shape[0];
+template <typename Cfg>
+using NodalMaterialArray = std::array<model::MaterialOf<Cfg>, MaterialNodes<Cfg>>;
 
 struct Dofs : public initializer::VariantVariable<DofsArray> {};
 struct DofsHalo : public initializer::VariantVariable<DofsArray> {};
@@ -72,6 +79,10 @@ struct NeighboringIntegration : public initializer::VariantVariable<NeighboringI
 struct Coupling : public initializer::VariantVariable<FaceRealPtrs> {};
 struct CouplingMatrices : public initializer::VariantBucket<Real> {};
 struct MaterialData : public initializer::VariantVariable<model::MaterialOf> {};
+/// The material of a cell at the points it is sampled at inside the cell, where the run samples it
+/// (WavePropagationParameters::materialNodal); of the ghost cells as well, since a fault face reads
+/// the material of both its cells at its own points, and one of them can sit on another rank.
+struct NodalMaterialData : public initializer::VariantVariable<NodalMaterialArray> {};
 struct Material : public initializer::Variable<CellMaterialData> {};
 struct DRMapping : public initializer::VariantVariable<FaceDRMappings> {};
 struct BoundaryMapping : public initializer::VariantVariable<FaceBoundaryMappings> {};
@@ -170,6 +181,12 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<CouplingMatrices>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::ConstantShared), true);
   storage.add<MaterialData>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
+  storage.add<NodalMaterialData>(settings.materialNodal
+                                     ? LayerMask()
+                                     : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior),
+                                 Alignment,
+                                 AllocationMode::HostOnly,
+                                 true);
   storage.add<Material>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<DRMapping>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::Constant), true);
@@ -206,8 +223,8 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
 
   storage.add<EnergyData>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<Integrals>(integralMask, Alignment, allocationModeWP(AllocationPreset::Dofs));
-  // the flux buffers, where a cell can be weight-adjusted
-  storage.add<FluxBuffer>(WeightAdjustable
+  // the flux buffers, where a cell of this rank is weight-adjusted
+  storage.add<FluxBuffer>(WeightAdjustable && settings.weightAdjusted
                               ? LayerMask(Ghost)
                               : LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior),
                           PagesizeHeap,

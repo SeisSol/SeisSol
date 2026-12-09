@@ -117,13 +117,6 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
-    const auto etaP = impAndEta.etaP * etaPDamp;
-    const auto etaS = impAndEta.etaS;
-    const auto invZp = impAndEta.invZp;
-    const auto invZs = impAndEta.invZs;
-    const auto invZpNeig = impAndEta.invZpNeig;
-    const auto invZsNeig = impAndEta.invZsNeig;
-
     using namespace dr::misc::quantity_indices;
 
     using Range = NumPoints<Cfg, Type>::Range;
@@ -133,6 +126,14 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 #endif
     for (auto index = Range::Start; index < Range::End; index += Range::Step) {
       const auto i{startLoopIndex + index};
+      // read inside the loop, since a material varying along the face gives a different Riemann
+      // problem at every point of it
+      const auto etaP = impAndEta.etaP(i) * etaPDamp;
+      const auto etaS = impAndEta.etaS(i);
+      const auto invZp = impAndEta.invZp(i);
+      const auto invZs = impAndEta.invZs(i);
+      const auto invZpNeig = impAndEta.invZpNeig(i);
+      const auto invZsNeig = impAndEta.invZsNeig(i);
       faultStresses.normalStress[i] =
           etaP * (qIMinus[o][U][i] - qIPlus[o][U][i] + qIPlus[o][N][i] * invZp +
                   qIMinus[o][N][i] * invZpNeig);
@@ -179,11 +180,14 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
       Real<Cfg> strP[Count]{};
       Real<Cfg> strM[Count]{};
+      const auto* __restrict impedance = impedanceMatrices.impedance.at(i);
+      const auto* __restrict impedanceNeig = impedanceMatrices.impedanceNeig.at(i);
+      const auto* __restrict eta = impedanceMatrices.eta.at(i);
       const auto rowCompute = [&](auto linear, auto qindex) {
 #pragma unroll
         for (std::uint32_t j = 0; j < Count; ++j) {
-          strP[j] += impedanceMatrices.impedance[linear * Count + j] * qIPlus[o][qindex][i];
-          strM[j] += impedanceMatrices.impedanceNeig[linear * Count + j] * qIMinus[o][qindex][i];
+          strP[j] += impedance[linear * Count + j] * qIPlus[o][qindex][i];
+          strM[j] += impedanceNeig[linear * Count + j] * qIMinus[o][qindex][i];
         }
       };
       rowCompute(0, N);
@@ -200,7 +204,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       for (std::uint32_t k = 0; k < Count; ++k) {
 #pragma unroll
         for (std::uint32_t j = 0; j < Count; ++j) {
-          res[j] += impedanceMatrices.eta[k * Count + j] * (velDiff[k] + strP[k] + strM[k]);
+          res[j] += eta[k * Count + j] * (velDiff[k] + strP[k] + strM[k]);
         }
       }
 
@@ -280,11 +284,6 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
-    const auto invZs = impAndEta.invZs;
-    const auto invZp = impAndEta.invZp;
-    const auto invZsNeig = impAndEta.invZsNeig;
-    const auto invZpNeig = impAndEta.invZpNeig;
-
     using namespace dr::misc::quantity_indices;
 
 #ifndef ACL_DEVICE
@@ -293,6 +292,10 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
     for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
          index += NumPointsRange::Step) {
       const auto i{startIndex + index};
+      const auto invZs = impAndEta.invZs(i);
+      const auto invZp = impAndEta.invZp(i);
+      const auto invZsNeig = impAndEta.invZsNeig(i);
+      const auto invZpNeig = impAndEta.invZpNeig(i);
 
       const auto normalStress = tractionResults.normalStress[i];
       const auto traction1 = tractionResults.traction1[i];
@@ -371,8 +374,8 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
             }
           };
 
-      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig, -1);
-      handleSide(state.plus, qIPlus, impedanceMatrices.impedance, 1);
+      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig.at(i), -1);
+      handleSide(state.plus, qIPlus, impedanceMatrices.impedance.at(i), 1);
     }
   }
 }
@@ -695,6 +698,7 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     const ImpedancesAndEta<Cfg>& __restrict impAndEta,
+    [[maybe_unused]] const ImpedanceMatrices<Cfg>& __restrict impedanceMatrices,
     const Real<Cfg> timeWeights[misc::TimeSteps<Cfg>],
     const Real<Cfg> spaceWeights[seissol::kernels::NumSpaceQuadraturePoints<Cfg>],
     const DRGodunovData<Cfg>& __restrict godunovData,
@@ -712,50 +716,6 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
   const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
 
   using namespace dr::misc::quantity_indices;
-
-  Real<Cfg> bPlus11{};
-  Real<Cfg> bPlus12{};
-  Real<Cfg> bPlus21{};
-  Real<Cfg> bPlus22{};
-  Real<Cfg> bMinus11{};
-  Real<Cfg> bMinus12{};
-  Real<Cfg> bMinus21{};
-  Real<Cfg> bMinus22{};
-  // the fault-normal column: with an anisotropic impedance the normal traction contributes to the
-  // interpolated *shear* traction as well
-  Real<Cfg> bPlus10{};
-  Real<Cfg> bPlus20{};
-  Real<Cfg> bMinus10{};
-  Real<Cfg> bMinus20{};
-
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    constexpr auto Rows = 3;
-    bPlus10 = godunovData.tractionPlusMatrix[Rows * 1 + 0];
-    bPlus11 = godunovData.tractionPlusMatrix[Rows * 1 + 1];
-    bPlus12 = godunovData.tractionPlusMatrix[Rows * 1 + 2];
-    bPlus20 = godunovData.tractionPlusMatrix[Rows * 2 + 0];
-    bPlus21 = godunovData.tractionPlusMatrix[Rows * 2 + 1];
-    bPlus22 = godunovData.tractionPlusMatrix[Rows * 2 + 2];
-    bMinus10 = godunovData.tractionMinusMatrix[Rows * 1 + 0];
-    bMinus11 = godunovData.tractionMinusMatrix[Rows * 1 + 1];
-    bMinus12 = godunovData.tractionMinusMatrix[Rows * 1 + 2];
-    bMinus20 = godunovData.tractionMinusMatrix[Rows * 2 + 0];
-    bMinus21 = godunovData.tractionMinusMatrix[Rows * 2 + 1];
-    bMinus22 = godunovData.tractionMinusMatrix[Rows * 2 + 2];
-  } else {
-    bPlus10 = 0;
-    bPlus11 = impAndEta.etaS * impAndEta.invZs;
-    bPlus12 = 0;
-    bPlus20 = 0;
-    bPlus21 = 0;
-    bPlus22 = impAndEta.etaS * impAndEta.invZs;
-    bMinus10 = 0;
-    bMinus11 = impAndEta.etaS * impAndEta.invZsNeig;
-    bMinus12 = 0;
-    bMinus20 = 0;
-    bMinus21 = 0;
-    bMinus22 = impAndEta.etaS * impAndEta.invZsNeig;
-  }
 
   using Range = NumPoints<Cfg, Type>::Range;
   double localAccumulatedSlip[Range::Size]{};
@@ -781,6 +741,54 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     for (size_t index = Range::Start; index < Range::End; index += Range::Step) {
 
       const size_t i{startIndex + index}; // startIndex is always 0 for CPU
+
+      Real<Cfg> bPlus11{};
+      Real<Cfg> bPlus12{};
+      Real<Cfg> bPlus21{};
+      Real<Cfg> bPlus22{};
+      Real<Cfg> bMinus11{};
+      Real<Cfg> bMinus12{};
+      Real<Cfg> bMinus21{};
+      Real<Cfg> bMinus22{};
+      // the fault-normal column: with an anisotropic impedance the normal traction contributes to
+      // the interpolated *shear* traction as well
+      Real<Cfg> bPlus10{};
+      Real<Cfg> bPlus20{};
+      Real<Cfg> bMinus10{};
+      Real<Cfg> bMinus20{};
+
+      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+        // the weights of this point: they follow its impedances, which vary along the face
+        // wherever the material does
+        constexpr auto Rows = 3;
+        const auto* __restrict tractionPlus = impedanceMatrices.tractionPlus.at(i);
+        const auto* __restrict tractionMinus = impedanceMatrices.tractionMinus.at(i);
+        bPlus10 = tractionPlus[Rows * 1 + 0];
+        bPlus11 = tractionPlus[Rows * 1 + 1];
+        bPlus12 = tractionPlus[Rows * 1 + 2];
+        bPlus20 = tractionPlus[Rows * 2 + 0];
+        bPlus21 = tractionPlus[Rows * 2 + 1];
+        bPlus22 = tractionPlus[Rows * 2 + 2];
+        bMinus10 = tractionMinus[Rows * 1 + 0];
+        bMinus11 = tractionMinus[Rows * 1 + 1];
+        bMinus12 = tractionMinus[Rows * 1 + 2];
+        bMinus20 = tractionMinus[Rows * 2 + 0];
+        bMinus21 = tractionMinus[Rows * 2 + 1];
+        bMinus22 = tractionMinus[Rows * 2 + 2];
+      } else {
+        bPlus10 = 0;
+        bPlus11 = impAndEta.etaS(i) * impAndEta.invZs(i);
+        bPlus12 = 0;
+        bPlus20 = 0;
+        bPlus21 = 0;
+        bPlus22 = impAndEta.etaS(i) * impAndEta.invZs(i);
+        bMinus10 = 0;
+        bMinus11 = impAndEta.etaS(i) * impAndEta.invZsNeig(i);
+        bMinus12 = 0;
+        bMinus20 = 0;
+        bMinus21 = 0;
+        bMinus22 = impAndEta.etaS(i) * impAndEta.invZsNeig(i);
+      }
 
       const Real<Cfg> interpolatedSlipRate1 = qIMinus[o][U][i] - qIPlus[o][U][i];
       const Real<Cfg> interpolatedSlipRate2 = qIMinus[o][V][i] - qIPlus[o][V][i];
@@ -811,9 +819,10 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       const auto qIMinusT1 = qIMinus[o][T1][i];
       const auto qIMinusT2 = qIMinus[o][T2][i];
 
-      // tau* = b+ tau+ + b- tau-, i.e. b+ pairs with the *plus* side -- matching the
-      // computeTractionInterpolated kernel in EnergyOutput, which contracts tractionPlusMatrix
-      // with QInterpolatedPlus. Only relevant for a bimaterial interface, where b+ != b-.
+      // tau* = b+ tau+ + b- tau-, i.e. b+ pairs with the *plus* side -- matching the static work
+      // of the energy output, which contracts tractionPlusMatrix with QInterpolatedPlus, per
+      // point where the weights vary along the face and with the computeTractionInterpolated
+      // kernel where they do not. Only relevant for a bimaterial interface, where b+ != b-.
       const Real<Cfg> interpolatedTraction12 = bPlus10 * qIPlusN + bPlus11 * qIPlusT1 +
                                                bPlus12 * qIPlusT2 + bMinus10 * qIMinusN +
                                                bMinus11 * qIMinusT1 + bMinus12 * qIMinusT2;
@@ -849,6 +858,7 @@ template <typename Cfg>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     projectEta(const ImpedancesAndEta<Cfg>& impAndEta,
                [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+               std::size_t point,
                [[maybe_unused]] Real<Cfg> t1,
                [[maybe_unused]] Real<Cfg> t2,
                [[maybe_unused]] Real<Cfg> tmag) {
@@ -859,14 +869,14 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
-    const Real<Cfg> etaProj = impedanceMatrices.eta[Count * 1 + 1] * n1 * n1 +
-                              impedanceMatrices.eta[Count * 1 + 2] * n1 * n2 +
-                              impedanceMatrices.eta[Count * 2 + 1] * n2 * n1 +
-                              impedanceMatrices.eta[Count * 2 + 2] * n2 * n2;
+    const Real<Cfg> etaProj = impedanceMatrices.eta.at(point)[Count * 1 + 1] * n1 * n1 +
+                              impedanceMatrices.eta.at(point)[Count * 1 + 2] * n1 * n2 +
+                              impedanceMatrices.eta.at(point)[Count * 2 + 1] * n2 * n1 +
+                              impedanceMatrices.eta.at(point)[Count * 2 + 2] * n2 * n2;
 
     return {etaProj, static_cast<Real<Cfg>>(1.0) / etaProj};
   } else {
-    return {impAndEta.etaS, impAndEta.invEtaS};
+    return {impAndEta.etaS(point), impAndEta.invEtaS(point)};
   }
 }
 
@@ -891,6 +901,7 @@ template <typename Cfg>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                      [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                     std::size_t point,
                      [[maybe_unused]] Real<Cfg> t1,
                      [[maybe_unused]] Real<Cfg> t2,
                      [[maybe_unused]] Real<Cfg> tmag) {
@@ -902,7 +913,8 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    return impedanceMatrices.eta[Count * 1 + 0] * n1 + impedanceMatrices.eta[Count * 2 + 0] * n2;
+    return impedanceMatrices.eta.at(point)[Count * 1 + 0] * n1 +
+           impedanceMatrices.eta.at(point)[Count * 2 + 0] * n2;
   } else {
     return static_cast<Real<Cfg>>(0.0);
   }
@@ -918,6 +930,7 @@ template <typename Cfg>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     matmulEta(const ImpedancesAndEta<Cfg>& impAndEta,
               [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+              std::size_t point,
               Real<Cfg> v1,
               Real<Cfg> v2) {
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
@@ -925,15 +938,15 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     constexpr std::uint32_t Count = 3;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const Real<Cfg> w1 =
-        impedanceMatrices.eta[Count * 1 + 1] * v1 + impedanceMatrices.eta[Count * 2 + 1] * v2;
+    const Real<Cfg> w1 = impedanceMatrices.eta.at(point)[Count * 1 + 1] * v1 +
+                         impedanceMatrices.eta.at(point)[Count * 2 + 1] * v2;
 
-    const Real<Cfg> w2 =
-        impedanceMatrices.eta[Count * 1 + 2] * v1 + impedanceMatrices.eta[Count * 2 + 2] * v2;
+    const Real<Cfg> w2 = impedanceMatrices.eta.at(point)[Count * 1 + 2] * v1 +
+                         impedanceMatrices.eta.at(point)[Count * 2 + 2] * v2;
 
     return {w1, w2};
   } else {
-    return {impAndEta.etaS * v1, impAndEta.etaS * v2};
+    return {impAndEta.etaS(point) * v1, impAndEta.etaS(point) * v2};
   }
 }
 
@@ -953,6 +966,7 @@ template <typename Cfg>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     matmulEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                     [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                    std::size_t point,
                     [[maybe_unused]] Real<Cfg> v1,
                     [[maybe_unused]] Real<Cfg> v2) {
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
@@ -960,7 +974,8 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
     constexpr std::uint32_t Count = 3;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    return impedanceMatrices.eta[Count * 1 + 0] * v1 + impedanceMatrices.eta[Count * 2 + 0] * v2;
+    return impedanceMatrices.eta.at(point)[Count * 1 + 0] * v1 +
+           impedanceMatrices.eta.at(point)[Count * 2 + 0] * v2;
   } else {
     return static_cast<Real<Cfg>>(0.0);
   }
@@ -993,6 +1008,7 @@ template <typename Cfg>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     updateSlipDirection([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                         [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                        std::size_t point,
                         [[maybe_unused]] Real<Cfg> strength,
                         [[maybe_unused]] Real<Cfg> slipRate,
                         Real<Cfg> t1,
@@ -1003,10 +1019,10 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     constexpr std::uint32_t Count = 3;
 
     // the very same 2x2 block, in the same convention, that matmulEta and projectEta use
-    const Real<Cfg> e11 = impedanceMatrices.eta[Count * 1 + 1];
-    const Real<Cfg> e12 = impedanceMatrices.eta[Count * 1 + 2];
-    const Real<Cfg> e21 = impedanceMatrices.eta[Count * 2 + 1];
-    const Real<Cfg> e22 = impedanceMatrices.eta[Count * 2 + 2];
+    const Real<Cfg> e11 = impedanceMatrices.eta.at(point)[Count * 1 + 1];
+    const Real<Cfg> e12 = impedanceMatrices.eta.at(point)[Count * 1 + 2];
+    const Real<Cfg> e21 = impedanceMatrices.eta.at(point)[Count * 2 + 1];
+    const Real<Cfg> e22 = impedanceMatrices.eta.at(point)[Count * 2 + 2];
 
     // adjugate of (S * I + V * eta_ss), applied to tau0
     const Real<Cfg> u1 = (strength + slipRate * e22) * t1 - slipRate * e12 * t2;
@@ -1061,6 +1077,7 @@ struct SlipRateSolution {
 template <typename Cfg>
 SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
                                              const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                                             std::size_t point,
                                              Real<Cfg> traction1,
                                              Real<Cfg> traction2,
                                              Real<Cfg> tractionMagnitude,
@@ -1074,9 +1091,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   Real<Cfg> n2 = traction2 * invAbsolute;
   Real<Cfg> projectedTraction = tractionMagnitude;
   Real<Cfg> eta =
-      projectEta(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude).first;
-  Real<Cfg> etaNormal =
-      projectEtaNormal(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude);
+      projectEta(impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude)
+          .first;
+  Real<Cfg> etaNormal = projectEtaNormal(
+      impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude);
   Real<Cfg> slipRate{};
   Real<Cfg> etaEff{};
 
@@ -1098,6 +1116,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,
+                                              point,
                                               localStrength,
                                               slipRate,
                                               traction1,
@@ -1106,8 +1125,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     n1 = d1;
     n2 = d2;
     projectedTraction = n1 * traction1 + n2 * traction2;
-    eta = projectEta(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0)).first;
-    etaNormal = projectEtaNormal(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0));
+    eta =
+        projectEta(impAndEta, impedanceMatrices, point, n1, n2, static_cast<Real<Cfg>>(1.0)).first;
+    etaNormal =
+        projectEtaNormal(impAndEta, impedanceMatrices, point, n1, n2, static_cast<Real<Cfg>>(1.0));
   }
 
   solution = {slipRate, n1, n2, projectedTraction, etaEff};

@@ -40,9 +40,11 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Buckets.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -158,6 +160,44 @@ void setMaterials(LTS::Storage& storage,
   }
 }
 
+/// The material of the cells of the configuration `Cfg` at their points, where the run samples it
+/// inside the cells (NodalMaterial) or the faces carry their flux at their points (NodalFlux): the
+/// box has one material per cell, so it is the same at every point.
+template <typename Cfg>
+initializer::FaceSamples samplesOf(LTS::Storage& storage) {
+  initializer::FaceSamples faceSamples;
+  const auto layerCount = storage.getColorMap().size();
+  faceSamples.cellOf.resize(layerCount);
+  faceSamples.fileOf.resize(layerCount);
+  if constexpr (NodalMaterial) {
+    for (auto& layer : storage.leaves()) {
+      const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+      auto* nodalMaterial = layer.var<LTS::NodalMaterialData>(Cfg());
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        for (auto& sample : nodalMaterial[cell]) {
+          initializer::initAssign(sample, materialData[cell]);
+        }
+      }
+    }
+  }
+  if constexpr (NodalFlux) {
+    static_assert(std::is_same_v<Cfg, OperatorLayoutConfig>,
+                  "the faces carry their flux at points in a build of one configuration");
+    auto& flux = faceSamples.flux.emplace_back();
+    for (auto& layer : storage.leaves()) {
+      const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+      auto& cellOf = faceSamples.cellOf.at(layer.id());
+      cellOf.resize(layer.size());
+      faceSamples.fileOf.at(layer.id()).assign(layer.size(), 0);
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        cellOf[cell] = flux.size() / (Cell::NumFaces * FluxFaceNodes);
+        flux.insert(flux.end(), Cell::NumFaces * FluxFaceNodes, materialData[cell]);
+      }
+    }
+  }
+  return faceSamples;
+}
+
 /// The unknowns of a cell of the configuration `Cfg` in the constant state `state`.
 template <typename Cfg>
 std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
@@ -246,8 +286,10 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   // the cells in their layers, with the halo
   const auto colorMap = cellColorMap(clusterLayout.globalClusterCount, runConfigs.configs());
   const auto colors = colorCells(*mesh_, colorMap, runConfigs);
-  const auto settings = dispatchConfig(
+  auto settings = dispatchConfig(
       config, [](auto cfg) { return SimulationSettings(false, 1, decltype(cfg)::NumSimulations); });
+  // the material at the points of the cells, where the build forms the operator there
+  settings.materialNodal = NodalMaterial;
   LTS::addTo(storage_);
   LTS::addWavePropagation(storage_, settings);
   storage_.setName("box");
@@ -257,9 +299,11 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   halo_ = bucketsAndCommunication(storage_, meshLayout);
 
   // the materials and the matrices of the cells, and the global data, also on a device
+  initializer::FaceSamples faceSamples;
   dispatchConfig(config, [&](auto cfg) {
     using Cfg = decltype(cfg);
     setMaterials<Cfg>(storage_, spec, wavePropagation);
+    faceSamples = samplesOf<Cfg>(storage_);
     GlobalDataInitializerOnHost::init<Cfg>(
         globalData_.onHost<Cfg>(), allocator_, memory::Memkind::Standard);
     if constexpr (isDeviceOn()) {
@@ -276,7 +320,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                      ? ScratchpadSharing::PerLayer
                                      : ScratchpadSharing::Shared);
   }
-  initializeCellLocalMatrices(*mesh_, storage_, clusterLayout, wavePropagation);
+  initializeCellLocalMatrices(*mesh_, storage_, clusterLayout, wavePropagation, faceSamples);
   if constexpr (isDeviceOn()) {
     // the batches of the cells on the device, and their data there
     recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration);

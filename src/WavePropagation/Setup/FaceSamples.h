@@ -10,7 +10,7 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Memory/Tree/Backmap.h"
-#include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstddef>
@@ -19,38 +19,31 @@
 namespace seissol::initializer {
 
 /**
- * The material where the faces of the cells need it: at the points the flux of a face is
- * integrated at, and at the points of the fault rule on either side of a fault face. Both are
- * queried directly, each point pulled slightly into the cell it is asked for (see InwardPull), so
- * that the two sides of a face see the material of their own cells there. Held only while the
- * operators of the faces are set up.
+ * The material at the points the flux of the faces of the cells is integrated at, where a face
+ * carries its flux at those points (NodalFlux). It is queried directly, each point pulled slightly
+ * into the cell it is asked for (see InwardPull), so that the two sides of a face see the material
+ * of their own cells there. Held only while the operators of the faces are set up.
+ *
+ * The faces carry their flux at points only in a build of one configuration, the one of the tables
+ * of the operators (OperatorLayoutConfig).
  */
 struct FaceSamples {
-  using MaterialT = seissol::model::MaterialT;
+  using MaterialT = seissol::model::MaterialOf<OperatorLayoutConfig>;
 
-  /// The material at the points of the faces of every queried cell, cell by cell, face by face.
-  std::vector<MaterialT> flux;
+  /// Per material file of the simulations, the material at the points of the faces of every queried
+  /// cell, cell by cell, face by face.
+  std::vector<std::vector<MaterialT>> flux;
 
-  /// Per layer of the storage and cell of the layer, ghost cells included: which cell of `flux`
-  /// it is.
+  /// Per layer of the storage and cell of the layer, ghost cells included: which queried cell it
+  /// is, and which material file its copy of the cells takes.
   std::vector<std::vector<std::size_t>> cellOf;
-
-  /// Per fault face of the mesh, in the order of MeshReader::getFault(): the material at the
-  /// points of the fault rule on its plus side, then on its minus side.
-  std::vector<MaterialT> fault;
-
-  /// How many points a side of a fault face is sampled at.
-  std::size_t faultPoints{0};
+  std::vector<std::vector<std::size_t>> fileOf;
 
   /// The material at the points of the face `side` of the cell at `position`.
   [[nodiscard]] const MaterialT* atFace(const StoragePosition& position, std::size_t side) const {
     const auto cell = cellOf.at(position.color).at(position.cell);
-    return &flux.at((cell * Cell::NumFaces + side) * FluxFaceNodes);
-  }
-
-  /// The material at the points of the fault face `face` on its plus (0) or minus (1) side.
-  [[nodiscard]] const MaterialT* atFault(std::size_t face, std::size_t side) const {
-    return &fault.at((2 * face + side) * faultPoints);
+    const auto file = fileOf.at(position.color).at(position.cell);
+    return &flux.at(file).at((cell * Cell::NumFaces + side) * FluxFaceNodes);
   }
 };
 

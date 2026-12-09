@@ -10,13 +10,14 @@
 
 #include "Alignment.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <array>
@@ -26,7 +27,7 @@
 namespace seissol::initializer {
 
 /**
- * What a cell that may be curved carries of its geometry.
+ * What a cell of the configuration `Cfg` that may be curved carries of its geometry.
  *
  * The predictor of every cell applies the strong form, whose metric is the inverse Jacobian at a
  * point (CurvedCell::setGradients). A straight-sided cell runs the corrector of the one-per-cell
@@ -40,11 +41,14 @@ namespace seissol::initializer {
  * (CurvedCell::setSplitCoefficients). A weight-adjusted cell that is straight-sided takes its
  * scales the same way, with a J that is constant.
  */
+template <typename Cfg>
 struct CurvedCell {
+  using real = Real<Cfg>;
+
   /// The reference coordinates of the point `point` the operator is formed at.
   static auto operatorPoint(std::size_t point) -> geometry::CellTransform::VectorEigenT {
     const auto nodes =
-        init::operatorNodes::view::create(const_cast<real*>(init::operatorNodes::Values));
+        init::operatorNodes<Cfg>::view::create(const_cast<real*>(init::operatorNodes<Cfg>::Values));
     geometry::CellTransform::VectorEigenT result = geometry::CellTransform::VectorEigenT::Zero();
     for (std::size_t d = 0; d < Cell::Dim; ++d) {
       if (nodes.isInRange(point, d)) {
@@ -57,8 +61,8 @@ struct CurvedCell {
   /// The reference coordinates, on the reference face, of the point `node` the flux of a face is
   /// integrated at.
   static auto facePoint(std::size_t node) -> geometry::FaceTransform::FaceVectorT {
-    const auto points =
-        init::faceQuadPoints::view::create(const_cast<real*>(init::faceQuadPoints::Values));
+    const auto points = init::faceQuadPoints<Cfg>::view::create(
+        const_cast<real*>(init::faceQuadPoints<Cfg>::Values));
     geometry::FaceTransform::FaceVectorT result = geometry::FaceTransform::FaceVectorT::Zero();
     for (std::size_t d = 0; d < Face::Dim; ++d) {
       if (points.isInRange(node, d)) {
@@ -116,7 +120,7 @@ struct CurvedCell {
     static_assert(MaterialSampleCount == OperatorPointCount,
                   "the material is sampled where the operator is formed");
     for (std::size_t point = 0; point < OperatorPointCount; ++point) {
-      const auto coefficients = seissol::model::getUnweightedCoefficients(samples[point]);
+      const auto coefficients = seissol::model::getUnweightedCoefficients<Cfg>(samples[point]);
       const double determinant = jacobianDeterminant(transform, point);
       for (std::size_t a = 0; a < coefficients.size(); ++a) {
         target[a][point] = determinant * coefficients[a];
@@ -133,7 +137,7 @@ struct CurvedCell {
   template <typename MaterialT, typename TargetT>
   static void
       setOwnTraction(const MaterialT& material, double scale, std::size_t node, TargetT& target) {
-    const auto coefficients = seissol::model::getUnweightedCoefficients(material);
+    const auto coefficients = seissol::model::getUnweightedCoefficients<Cfg>(material);
     for (std::size_t c = 0; c < OwnTractionCoefficientCount; ++c) {
       target[c][node] = scale * coefficients[OwnTractionCoefficientIndices[c]];
     }
@@ -147,13 +151,14 @@ struct CurvedCell {
    * normal is the outward one; the rotation's frame is the one faceAlignedBasis gives at the point,
    * so a straight face gets the rotation it would get as one face.
    */
+  template <typename FaceTransformT>
   static void setFace(const geometry::CellTransform& cell,
-                      const geometry::FaceTransform& face,
+                      const FaceTransformT& face,
                       std::size_t side,
                       bool weightAdjusted,
                       real* rotation,
                       std::array<double, FluxFaceNodes>& fluxScale) {
-    auto target = init::TNodes::view::create(rotation);
+    auto target = init::TNodes<Cfg>::view::create(rotation);
     for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
       const auto point = facePoint(node);
       const double determinant = cell.refToSpaceJacobian(face.refToCell(point)).determinant();
@@ -162,11 +167,11 @@ struct CurvedCell {
       // checks; its norm is the surface Jacobian
       fluxScale[node] = -basis[0].norm() / (weightAdjusted ? 1.0 : std::abs(determinant));
 
-      alignas(Alignment) std::array<real, tensor::T::size()> matT{};
-      alignas(Alignment) std::array<real, tensor::Tinv::size()> matTinv{};
-      auto viewT = init::T::view::create(matT.data());
-      auto viewTinv = init::Tinv::view::create(matTinv.data());
-      seissol::model::getFaceRotationMatrix(
+      alignas(Alignment) std::array<real, tensor::T<Cfg>::size()> matT{};
+      alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> matTinv{};
+      auto viewT = init::T<Cfg>::view::create(matT.data());
+      auto viewTinv = init::Tinv<Cfg>::view::create(matTinv.data());
+      seissol::model::getFaceRotationMatrix<Cfg>(
           basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), viewT, viewTinv);
       setRotationOfNode(target, node, viewT);
     }
@@ -200,17 +205,17 @@ struct CurvedCell {
    * point of the face.
    */
   static void setConstantRotation(const real* rotation, real* target) {
-    const auto source = init::T::view::create(const_cast<real*>(rotation));
+    const auto source = init::T<Cfg>::view::create(const_cast<real*>(rotation));
     if constexpr (Curvilinear) {
-      auto view = init::TNodes::view::create(target);
+      auto view = init::TNodes<Cfg>::view::create(target);
       for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
         setRotationOfNode(view, node, source);
       }
     } else {
-      auto view = init::T::view::create(target);
+      auto view = init::T<Cfg>::view::create(target);
       view.setZero();
-      for (std::size_t row = 0; row < tensor::T::Shape[0]; ++row) {
-        for (std::size_t column = 0; column < tensor::T::Shape[1]; ++column) {
+      for (std::size_t row = 0; row < tensor::T<Cfg>::Shape[0]; ++row) {
+        for (std::size_t column = 0; column < tensor::T<Cfg>::Shape[1]; ++column) {
           if (view.isInRange(row, column)) {
             view(row, column) = source(row, column);
           }
@@ -222,8 +227,8 @@ struct CurvedCell {
   private:
   template <typename TargetT, typename SourceT>
   static void setRotationOfNode(TargetT& target, std::size_t node, const SourceT& source) {
-    for (std::size_t row = 0; row < tensor::T::Shape[0]; ++row) {
-      for (std::size_t column = 0; column < tensor::T::Shape[1]; ++column) {
+    for (std::size_t row = 0; row < tensor::T<Cfg>::Shape[0]; ++row) {
+      for (std::size_t column = 0; column < tensor::T<Cfg>::Shape[1]; ++column) {
         if (target.isInRange(node, row, column)) {
           target(node, row, column) = source.isInRange(row, column) ? source(row, column) : 0;
         }
@@ -233,7 +238,7 @@ struct CurvedCell {
 
   template <std::size_t Dim, typename TargetT, typename MatrixT>
   static void setGradientsOfDirection(TargetT& target, std::size_t point, const MatrixT& inverse) {
-    auto view = init::referenceGradients::view<Dim>::create(target);
+    auto view = init::referenceGradients<Cfg>::template view<Dim>::create(target);
     for (std::size_t component = 0; component < Cell::Dim; ++component) {
       view(point, component) = inverse(Dim, component);
     }

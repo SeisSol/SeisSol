@@ -5,18 +5,19 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_MODEL_INVERSEWEIGHT_T_H_
-#define SEISSOL_TESTS_MODEL_INVERSEWEIGHT_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INVERSEWEIGHT_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INVERSEWEIGHT_T_H_
 
 // The coefficient matrix of every direction is the inverse weight of the medium times one without
 // material, A_d = W^-1 B_d (see WeightEntry): checked against the matrices the materials write
 // themselves, for solids, a fluid in an elastic build, acoustic, anisotropic and poroelastic media,
-// and for the media with memory variables against the operator of the solver that relaxes them.
+// and for the media with memory variables against the operator of the solver that relaxes them, in
+// the configurations of that solver.
 
 #include <doctest.h>
 
-// the material builders live with the decomposition they were written for
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
+#include "MaterialBuilders.h"
+#include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
@@ -101,12 +102,12 @@ void checkWeight(const MaterialT& material, bool isotropic = true) {
   }
 }
 
-/// The same for the operator of the solver of a medium with memory variables: the inverse weight
-/// is the base material's on the quantities of the medium and the identity on the memory
+/// The same for the operator of the solver `SolverT` of a medium with memory variables: the inverse
+/// weight is the base material's on the quantities of the medium and the identity on the memory
 /// variables, which a mechanism couples to the strain rate with its relaxation frequency alone.
-template <typename MaterialT>
+template <typename SolverT, typename MaterialT>
 void checkSolverWeight(const MaterialT& material) {
-  using Setup = seissol::model::SolverSetup<typename MaterialT::Solver, MaterialT>;
+  using Setup = seissol::model::SolverSetup<SolverT, MaterialT>;
   constexpr std::size_t N = MaterialT::NumQuantities;
   constexpr std::size_t Weighted = seissol::model::totalExtent(MaterialT::PrimaryGroups);
   Eigen::Matrix<double, N, N> weight = Eigen::Matrix<double, N, N>::Identity();
@@ -139,7 +140,8 @@ void checkSolverWeight(const MaterialT& material) {
 
 } // namespace inverseweight
 
-TEST_CASE("The operator of a medium is its inverse weight times the one without material") {
+TEST_CASE("The operator of a medium is its inverse weight times the one without material" *
+          doctest::test_suite("model")) {
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261015);
   std::uniform_real_distribution<double> positive(0.5, 5.0);
@@ -181,7 +183,6 @@ TEST_CASE("The operator of a medium is its inverse weight times the one without 
     for (std::size_t sample = 0; sample < 8; ++sample) {
       const auto material = coefficients::configuredMaterial<Material>(rng, sample % 4 == 3);
       inverseweight::checkWeight<Material, 9>(material);
-      inverseweight::checkSolverWeight(material);
     }
   }
   SUBCASE("viscoacoustic, the base material's") {
@@ -189,7 +190,6 @@ TEST_CASE("The operator of a medium is its inverse weight times the one without 
     for (std::size_t sample = 0; sample < 8; ++sample) {
       const auto material = coefficients::configuredMaterial<Material>(rng);
       inverseweight::checkWeight<Material, 4>(material);
-      inverseweight::checkSolverWeight(material);
     }
   }
 #ifdef SEISSOL_KERNELS_STP
@@ -210,6 +210,22 @@ TEST_CASE("The operator of a medium is its inverse weight times the one without 
 #endif
 }
 
+TEST_CASE_TEMPLATE_DEFINE("The operator of the solver that relaxes a medium is its inverse weight "
+                          "times the one without material" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          RelaxationInverseWeight) {
+  using Material = model::MaterialOf<Cfg>;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261015);
+  for (std::size_t sample = 0; sample < 8; ++sample) {
+    // a fluid among them, where the medium has shear
+    const auto material = coefficients::configuredMaterial<Material>(rng, sample % 4 == 3);
+    inverseweight::checkSolverWeight<kernels::SolverOf<Cfg>>(material);
+  }
+}
+TEST_CASE_TEMPLATE_APPLY(RelaxationInverseWeight, ConfigsOfSolver<SolverType::LinearCKAnelastic>);
+
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_TESTS_MODEL_INVERSEWEIGHT_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INVERSEWEIGHT_T_H_

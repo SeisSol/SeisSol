@@ -93,7 +93,7 @@ void plasticityNonlinearOfSolid(Real<Cfg>** __restrict nodalStressTensors,
         real stressUpdate[model::plasticity::StressComponents];
         real pstrainUpdate[model::plasticity::StressComponents];
         const real etaGrowth = model::plasticity::relaxNode(
-            node, cellPlasticity.mufactor, stressUpdate, pstrainUpdate);
+            node, cellPlasticity.mufactor[tid], stressUpdate, pstrainUpdate);
 
 #pragma unroll
         for (int i = 0; i < model::plasticity::StressComponents; ++i) {

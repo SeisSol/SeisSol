@@ -25,8 +25,6 @@
 
 #include <doctest.h>
 
-// the material builders live with the decomposition they were written for
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
@@ -42,6 +40,7 @@
 #include "Kernels/CurvedSplit.h"
 #include "Kernels/Precision.h"
 #include "Kernels/StarOperands.h"
+#include "MaterialBuilders.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"

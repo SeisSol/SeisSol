@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_MODEL_MATERIALSAMPLING_T_H_
-#define SEISSOL_TESTS_MODEL_MATERIALSAMPLING_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_MATERIALSAMPLING_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_MATERIALSAMPLING_T_H_
 
 // Where a material varies inside a cell it is carried as samples, and the
 // energies, which are integrated over the conical-product quadrature, take it
@@ -17,10 +17,11 @@
 #include <doctest.h>
 
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Numerical/Quadrature.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
+#include "TestConfigs.h"
 
 #include <array>
 #include <cstddef>
@@ -29,14 +30,17 @@
 
 namespace seissol::unit_test {
 
-TEST_CASE("Material at the points of the volume quadrature") {
-  constexpr std::size_t Samples = tensor::materialNodes::Shape[0];
+TEST_CASE_TEMPLATE("Material at the points of the volume quadrature" * doctest::test_suite("model"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using real = Real<Cfg>;
+  constexpr std::size_t Samples = tensor::materialNodes<Cfg>::Shape[0];
   constexpr double Tolerance = std::is_same_v<real, double> ? 1e-11 : 1e-5;
 
   // A field of degree two, or one where the basis does not reach that, which
   // every sample set carries exactly: sampled where the material is, it has to
   // arrive at the points it is read at as itself, in the order of those points.
-  constexpr double Quadratic = ConvergenceOrder > 2 ? 1.0 : 0.0;
+  constexpr double Quadratic = Cfg::ConvergenceOrder > 2 ? 1.0 : 0.0;
   const auto field = [&](const double* point) {
     return 1.0 + 0.3 * point[0] - 0.2 * point[1] + 0.5 * point[2] +
            Quadratic * (0.4 * point[0] * point[2] - 0.1 * point[1] * point[1]);
@@ -54,7 +58,8 @@ TEST_CASE("Material at the points of the volume quadrature") {
     return point;
   };
 
-  const auto nodes = init::materialNodes::view::create(init::materialNodes::Values);
+  const auto nodes =
+      init::materialNodes<Cfg>::view::create(const_cast<real*>(init::materialNodes<Cfg>::Values));
   std::vector<double> sampled(Samples);
   for (std::size_t sample = 0; sample < Samples; ++sample) {
     sampled[sample] = field(pointOf(nodes, sample).data());
@@ -74,14 +79,15 @@ TEST_CASE("Material at the points of the volume quadrature") {
   };
 
   SUBCASE("where the energies are integrated") {
-    constexpr std::size_t PerDirection = ConvergenceOrder + 1;
+    constexpr std::size_t PerDirection = Cfg::ConvergenceOrder + 1;
     constexpr std::size_t Points = PerDirection * PerDirection * PerDirection;
-    static_assert(tensor::materialToQuadrature::Shape[0] == Points);
-    static_assert(tensor::materialToQuadrature::Shape[1] == Samples);
+    static_assert(tensor::materialToQuadrature<Cfg>::Shape[0] == Points);
+    static_assert(tensor::materialToQuadrature<Cfg>::Shape[1] == Samples);
     std::array<std::array<double, 3>, Points> points{};
     double weights[Points]{};
-    seissol::quadrature::TetrahedronQuadrature(points.data(), weights, PerDirection);
-    check(init::materialToQuadrature::view::create(init::materialToQuadrature::Values),
+    seissol::quadrature::tetrahedronQuadrature(points.data(), weights, PerDirection);
+    check(init::materialToQuadrature<Cfg>::view::create(
+              const_cast<real*>(init::materialToQuadrature<Cfg>::Values)),
           Points,
           [&](std::size_t point) {
             return std::array<double, 3>{points[point][0], points[point][1], points[point][2]};
@@ -91,4 +97,4 @@ TEST_CASE("Material at the points of the volume quadrature") {
 
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_TESTS_MODEL_MATERIALSAMPLING_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_MATERIALSAMPLING_T_H_

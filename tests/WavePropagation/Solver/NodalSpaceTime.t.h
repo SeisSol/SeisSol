@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_KERNEL_NODALSPACETIME_T_H_
-#define SEISSOL_TESTS_KERNEL_NODALSPACETIME_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_SOLVER_NODALSPACETIME_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_SOLVER_NODALSPACETIME_T_H_
 
 // The space-time predictor for a material that varies inside the cell. Its
 // block sweep is replaced by a fixed point there, and the solve that fixed
@@ -21,21 +21,25 @@
 
 #include <doctest.h>
 
+#include "Alignment.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
-#include "Core/Kernels/Common.h"
-#include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
+#include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
 #include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <array>
@@ -74,41 +78,48 @@ Eigen::MatrixXd denseOf(ViewT view, std::size_t rows, std::size_t columns) {
 }
 
 /// The star matrix of one reference direction for one material.
-inline Eigen::MatrixXd starOf(const seissol::model::PoroElasticMaterial& material,
-                              const std::array<double, Cell::Dim>& gradient) {
+template <typename Cfg>
+Eigen::MatrixXd starOf(const seissol::model::PoroElasticMaterial& material,
+                       const std::array<double, Cell::Dim>& gradient) {
   constexpr std::size_t NQ = seissol::model::PoroElasticMaterial::NumQuantities;
   Eigen::MatrixXd star = Eigen::MatrixXd::Zero(NQ, NQ);
   for (std::size_t dim = 0; dim < 3; ++dim) {
-    alignas(Alignment) std::array<real, seissol::tensor::star::size(0)> data{};
-    auto view = seissol::init::star::view<0>::create(data.data());
-    seissol::model::getTransposedCoefficientMatrix(material, dim, view);
+    alignas(Alignment) std::array<Real<Cfg>, seissol::tensor::star<Cfg>::size(0)> data{};
+    auto view = seissol::init::star<Cfg>::template view<0>::create(data.data());
+    seissol::model::getTransposedCoefficientMatrix<Cfg>(material, dim, view);
     star += gradient[dim] * denseOf(view, NQ, NQ);
   }
   return star;
 }
 
-inline Eigen::MatrixXd sourceOf(const seissol::model::PoroElasticMaterial& material) {
+template <typename Cfg>
+Eigen::MatrixXd sourceOf(const seissol::model::PoroElasticMaterial& material) {
   constexpr std::size_t NQ = seissol::model::PoroElasticMaterial::NumQuantities;
-  alignas(Alignment) std::array<real, seissol::tensor::ET::size()> data{};
-  auto view = seissol::init::ET::view::create(data.data());
-  seissol::model::getTransposedSourceCoefficientTensor(material, view);
+  alignas(Alignment) std::array<Real<Cfg>, seissol::tensor::ET<Cfg>::size()> data{};
+  auto view = seissol::init::ET<Cfg>::view::create(data.data());
+  seissol::model::getTransposedSourceCoefficientTensor<Cfg>(material, view);
   return denseOf(view, NQ, NQ);
 }
 
 } // namespace nodalspacetime
 
-TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("kernel")) {
+TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
+                              doctest::test_suite("kernel"),
+                          Cfg,
+                          NodalSpaceTimePredictor) {
   using namespace nodalspacetime;
+  using real = Real<Cfg>;
   using Material = seissol::model::PoroElasticMaterial;
 
   if constexpr (NodalMaterial) {
     constexpr std::size_t NQ = Material::NumQuantities;
-    constexpr std::size_t Basis = tensor::Q::Shape[0];
-    constexpr std::size_t Order = tensor::spaceTimePredictor::Shape[2];
+    constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[0];
+    constexpr std::size_t Order = tensor::spaceTimePredictor<Cfg>::Shape[2];
     constexpr std::size_t Points = MaterialSampleCount;
 
     // no variation at all, then a tenth of the permeability across the cell
     for (const double variation : {0.0, 0.1}) {
+      // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
       std::mt19937 rng(20260927);
       std::uniform_real_distribution<real> unit(0.0, 1.0);
 
@@ -136,7 +147,7 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
         sampled.push_back(drawMaterial(1.0 + offset));
       }
 
-      LocalIntegrationData localIntegration{};
+      LocalIntegrationData<Cfg> localIntegration{};
       Eigen::Matrix3d inverse;
       for (std::size_t dim = 0; dim < 3; ++dim) {
         for (std::size_t component = 0; component < 3; ++component) {
@@ -144,14 +155,15 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
         }
       }
       // at every point the operator is formed at, where a cell may be curved
-      initializer::CurvedCell::setConstantGradients(inverse, localIntegration.referenceGradients);
-      const auto meanSource = seissol::model::getSourceCoefficients(cellMaterial);
+      initializer::CurvedCell<Cfg>::setConstantGradients(inverse,
+                                                         localIntegration.referenceGradients);
+      const auto meanSource = seissol::model::getSourceCoefficients<Cfg>(cellMaterial);
       for (std::size_t point = 0; point < Points; ++point) {
-        const auto coefficients = seissol::model::getStarCoefficients(sampled[point]);
+        const auto coefficients = seissol::model::getStarCoefficients<Cfg>(sampled[point]);
         for (std::size_t i = 0; i < coefficients.size(); ++i) {
           localIntegration.materialCoefficients[i][point] = coefficients[i];
         }
-        const auto source = seissol::model::getSourceCoefficients(sampled[point]);
+        const auto source = seissol::model::getSourceCoefficients<Cfg>(sampled[point]);
         for (std::size_t i = 0; i < source.size(); ++i) {
           localIntegration.sourceCoefficients[i][point] = source[i];
           if constexpr (NodalSourceDeviation) {
@@ -161,32 +173,32 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
       }
 
       // the time system, factorised for the cell
-      alignas(Alignment) std::array<real, tensor::ET::size()> sourceData{};
-      auto sourceView = init::ET::view::create(sourceData.data());
-      seissol::model::getTransposedSourceCoefficientTensor(cellMaterial, sourceView);
-      std::array<std::array<real, tensor::Zinv::size(0)>, NQ> zMatrix{};
+      alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceData{};
+      auto sourceView = init::ET<Cfg>::view::create(sourceData.data());
+      seissol::model::getTransposedSourceCoefficientTensor<Cfg>(cellMaterial, sourceView);
+      std::array<std::array<real, tensor::Zinv<Cfg>::size(0)>, NQ> zMatrix{};
 
-      alignas(PagesizeStack) std::array<real, tensor::spaceTimePredictor::size()> stp{};
-      alignas(PagesizeStack) std::array<real, tensor::I::size()> integrated{};
-      alignas(PagesizeStack) std::array<real, tensor::Q::size()> dofs{};
+      alignas(PagesizeStack) std::array<real, tensor::spaceTimePredictor<Cfg>::size()> stp{};
+      alignas(PagesizeStack) std::array<real, tensor::I<Cfg>::size()> integrated{};
+      alignas(PagesizeStack) std::array<real, tensor::Q<Cfg>::size()> dofs{};
 
       // scaled the way the quantities are, so that the residual is not read off
       // a field the material barely moves
       const std::array<real, NQ> factor{{1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1, 1, 1, 1e9, 1, 1, 1}};
-      auto viewQ = init::Q::view::create(dofs.data());
+      auto viewQ = init::Q<Cfg>::view::create(dofs.data());
       for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
         for (std::size_t mode = 0; mode < Basis; ++mode) {
           viewQ(mode, quantity) = unit(rng) * factor[quantity];
         }
       }
 
-      kernel::spaceTimePredictor krnl;
-      krnl.bindGlobals(seissol::Pool::host());
-      kernels::bindStarOperands(krnl, localIntegration);
+      kernel::spaceTimePredictor<Cfg> krnl;
+      krnl.bindGlobals(seissol::Pool<Cfg>::host());
+      kernels::bindStarOperands<Cfg>(krnl, localIntegration);
       kernels::bindSourceDeviationOperands(krnl, localIntegration);
       for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-        auto zinv = init::Zinv::view<0>::create(zMatrix[quantity].data());
-        seissol::model::calcZinv(
+        auto zinv = init::Zinv<Cfg>::template view<0>::create(zMatrix[quantity].data());
+        seissol::model::calcZinv<Cfg>(
             zinv, sourceView, quantity, seissol::model::isStiffRow<Material>(quantity), Dt);
         krnl.Zinv(quantity) = zMatrix[quantity].data();
       }
@@ -204,20 +216,20 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
       // forms it: project a mode onto the samples, apply the star and the
       // deviation of the source there, and project back with the weights of the
       // rule the samples are the points of.
-      const auto evaluate =
-          denseOf(init::materialEval::view::create(const_cast<real*>(init::materialEval::Values)),
-                  Points,
-                  Basis);
-      const auto project = denseOf(
-          init::materialProject::view::create(const_cast<real*>(init::materialProject::Values)),
-          Basis,
-          Points);
-      const auto timeOperator =
-          denseOf(init::Z::view::create(const_cast<real*>(init::Z::Values)), Order, Order);
-      const auto wHat = init::wHat::Values;
-      const auto cellSource = sourceOf(cellMaterial);
+      const auto evaluate = denseOf(
+          init::materialEval<Cfg>::view::create(const_cast<real*>(init::materialEval<Cfg>::Values)),
+          Points,
+          Basis);
+      const auto project = denseOf(init::materialProject<Cfg>::view::create(
+                                       const_cast<real*>(init::materialProject<Cfg>::Values)),
+                                   Basis,
+                                   Points);
+      const auto timeOperator = denseOf(
+          init::Z<Cfg>::view::create(const_cast<real*>(init::Z<Cfg>::Values)), Order, Order);
+      const auto wHat = init::wHat<Cfg>::Values;
+      const auto cellSource = sourceOf<Cfg>(cellMaterial);
 
-      auto viewStp = init::spaceTimePredictor::view::create(stp.data());
+      auto viewStp = init::spaceTimePredictor<Cfg>::view::create(stp.data());
       Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ * Order);
       for (std::size_t mode = 0; mode < Basis; ++mode) {
         for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
@@ -257,14 +269,14 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
       // every member of a family has a layout of its own
       const auto addDirection = [&](auto tag) {
         constexpr std::size_t dim = decltype(tag)::value;
-        const auto stiffness =
-            denseOf(init::kDivMT::view<dim>::create(const_cast<real*>(init::kDivMT::Values[dim])),
-                    Basis,
-                    Basis);
+        const auto stiffness = denseOf(init::kDivMT<Cfg>::template view<dim>::create(
+                                           const_cast<real*>(init::kDivMT<Cfg>::Values[dim])),
+                                       Basis,
+                                       Basis);
         const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
         Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
         for (std::size_t point = 0; point < Points; ++point) {
-          const Eigen::MatrixXd star = starOf(sampled[point], gradients[dim]);
+          const Eigen::MatrixXd star = starOf<Cfg>(sampled[point], gradients[dim]);
           for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
             for (std::size_t step = 0; step < Order; ++step) {
               double value = 0.0;
@@ -284,7 +296,7 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
         const Eigen::MatrixXd atPoints = evaluate * field;
         Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
         for (std::size_t point = 0; point < Points; ++point) {
-          const Eigen::MatrixXd deviation = sourceOf(sampled[point]) - cellSource;
+          const Eigen::MatrixXd deviation = sourceOf<Cfg>(sampled[point]) - cellSource;
           for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
             for (std::size_t step = 0; step < Order; ++step) {
               double value = 0.0;
@@ -336,7 +348,8 @@ TEST_CASE("Space time predictor at the material samples" * doctest::test_suite("
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(NodalSpaceTimePredictor, ConfigsOfSolver<SolverType::STP>);
 
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_TESTS_KERNEL_NODALSPACETIME_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_SOLVER_NODALSPACETIME_T_H_

@@ -25,13 +25,16 @@
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Output/EnergyQuadrature.h"
 #include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <iomanip>
+#include <optional>
 #include <string_view>
 #include <utils/logger.h>
 #include <vector>
@@ -77,6 +80,12 @@ void addPlasticMoment(const LTS::Layer& layer,
   const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
   const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
   const auto* pstrainData = layer.var<LTSPlasticity::PStrain>(Cfg());
+  // where the material varies inside a cell, the plastic strain is weighted with the shear modulus
+  // at each point of the quadrature, which the energies are integrated at as well
+  const auto* nodalMaterialData =
+      NodalMaterial ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
+  const auto energyQuadrature =
+      NodalMaterial ? std::optional<writer::EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
@@ -108,6 +117,14 @@ void addPlasticMoment(const LTS::Layer& layer,
     // plastic moment
     const real* pstrainCell = pstrainData[cell];
     const double mu = material.getMuBar();
+    const bool pointwise = nodalMaterialData != nullptr;
+    std::array<double, NumQuadraturePointsTet> shearModulus{};
+    if (pointwise) {
+      static_assert(writer::EnergyQuadrature<Cfg>::Points == NumQuadraturePointsTet);
+      for (std::size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
+        shearModulus[qp] = energyQuadrature->materialAt(nodalMaterialData[cell], qp).getMuBar();
+      }
+    }
 
     // integrating over all collocation points suffices
     const real* __restrict qEta = &pstrainCell[tensor::QStressNodal<Cfg>::size()];
@@ -128,9 +145,10 @@ void addPlasticMoment(const LTS::Layer& layer,
       const auto qEtaQuadSim = multisim::simtensor<Cfg>(qEtaQuadView, sim);
       double pMoment = 0;
       for (size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
-        pMoment += quadratureWeightsTet[qp] * qEtaQuadSim(qp);
+        pMoment +=
+            quadratureWeightsTet[qp] * qEtaQuadSim(qp) * (pointwise ? shearModulus[qp] : 1.0);
       }
-      localPlasticMoment[offset + sim] += mu * jacobiDet * pMoment;
+      localPlasticMoment[offset + sim] += (pointwise ? 1.0 : mu) * jacobiDet * pMoment;
     }
   }
 

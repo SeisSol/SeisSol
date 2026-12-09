@@ -16,6 +16,7 @@ add_library(seissol-geometry OBJECT
     MeshTools.cpp
     PUMLReader.cpp
     PartitioningLib.cpp
+    PointGenerators.cpp
     PointMapper.cpp
 )
 

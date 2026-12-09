@@ -18,6 +18,7 @@
 #include "Physics/RateAndStateCommon.t.h" // IWYU pragma: keep
 #include "Physics/TPCommon.t.h"           // IWYU pragma: keep
 #include "Setup/AnisotropicImpedance.t.h" // IWYU pragma: keep
+#include "Setup/FaultFlux.t.h"            // IWYU pragma: keep
 #include "Setup/PoroelasticImpedance.t.h" // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"
 #include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep

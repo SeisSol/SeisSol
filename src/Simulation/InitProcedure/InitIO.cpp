@@ -34,6 +34,8 @@
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -512,6 +514,52 @@ NamedOutputs waveFieldOutputsOf(
               for (std::size_t i = 0; i < tensor::vtk3d<Cfg>::Shape[order][1]; ++i) {
                 target[i] -= itarget[i];
               }
+            });
+      }
+    }
+
+    if (waveField.material) {
+      // a stable order across runs and builds, which the hash map the material binds its
+      // parameters with does not give
+      std::vector<std::pair<std::string, double MaterialT::*>> parameters(
+          MaterialT::ParameterMap.begin(), MaterialT::ParameterMap.end());
+      std::ranges::sort(parameters, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+      const bool nodal = memoryManager.simulationSettings().materialNodal;
+      for (const auto& [parameterName, member] : parameters) {
+        outputs.emplace_back(
+            namewrap(parameterName, sim),
+            [=, member = member](double* target, std::size_t index, std::size_t subcell) {
+              const auto position = backmap->get(cells->at(index), copy);
+
+              if (!nodal) {
+                // the cell carries one value, so every output point of it takes that value
+                const auto& material = ltsStorage->lookup<LTS::MaterialData>(Cfg(), position);
+                std::fill_n(target, pointsPerSubcell, material.*member);
+                return;
+              }
+
+              // through the modal basis rather than straight off the samples: that is the shape
+              // the operator carries the material in, and it does not care which point set the
+              // samples came from
+              const auto& sampled = ltsStorage->lookup<LTS::NodalMaterialData>(Cfg(), position);
+              alignas(Alignment) std::array<real, tensor::materialSamples<Cfg>::size()> values{};
+              for (std::size_t node = 0; node < LTS::MaterialNodes<Cfg>; ++node) {
+                // the material is one field, so every fused simulation sees the same sample at a
+                // point
+                for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+                  values[s + Cfg::NumSimulations * node] = static_cast<real>(sampled[node].*member);
+                }
+              }
+
+              alignas(Alignment) std::array<real, tensor::modalVar<Cfg>::size()> modal{};
+              kernel::projectMaterialToModal<Cfg> toModal{};
+              toModal.bindGlobals(seissol::Pool<Cfg>::host());
+              toModal.materialSamples = values.data();
+              toModal.modalVar = modal.data();
+              toModal.execute();
+
+              projectVolume(target, modal.data(), (*proj)(subcell, Cfg::ConvergenceOrder));
             });
       }
     }

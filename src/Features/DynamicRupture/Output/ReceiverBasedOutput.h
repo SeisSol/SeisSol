@@ -206,8 +206,8 @@ class ReceiverOutputImpl : public ReceiverOutput {
     real faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
     real faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
 
-    model::IsotropicWaveSpeeds* waveSpeedsPlus{};
-    model::IsotropicWaveSpeeds* waveSpeedsMinus{};
+    WaveSpeeds<Cfg>* waveSpeedsPlus{};
+    WaveSpeeds<Cfg>* waveSpeedsMinus{};
 
     ReceiverOutputData* state{};
   };

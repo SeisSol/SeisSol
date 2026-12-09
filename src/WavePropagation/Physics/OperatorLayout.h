@@ -13,12 +13,17 @@
 #include "GeneratedCode/coefficients.h"
 
 #include <cstddef>
+#include <tuple>
 
 /// How the operator of a cell is stored, for the whole build (the options other than the
 /// defaults need a build of one configuration, whose tables GeneratedCode/coefficients.h holds).
 /// The flags sit here rather than beside the cell data, because the fault reads them too and its
 /// own declarations cannot include the cell data without a cycle.
 namespace seissol {
+
+/// The configuration whose tables GeneratedCode/coefficients.h holds: the first one of the build,
+/// the only one where the options other than the defaults are on.
+using OperatorLayoutConfig = std::tuple_element_t<0, std::tuple<SEISSOL_CONFIG_TYPES>>;
 
 /// Whether a cell carries the coefficients its operator is linear in together
 /// with the rows of its Jacobian, instead of the star matrices the two fold

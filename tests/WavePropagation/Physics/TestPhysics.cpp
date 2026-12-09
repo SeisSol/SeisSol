@@ -17,8 +17,18 @@
 #include "FaceCoupling.t.h"
 #include "GodunovState.t.h"
 #include "ImpedanceLayout.t.h" // IWYU pragma: keep
+#include "InverseWeight.t.h"
 #include "MaterialConfig.t.h"
 #include "MaterialInvariants.t.h"
+#include "MaterialSampling.t.h"
+#include "NodalCorrector.t.h"
+#include "NodalEnergy.t.h"
+// the volume term and the time derivatives of the solvers whose volume kernel forms the field
+#if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+#include "NodalDerivatives.t.h"
+#include "NodalVolume.t.h"
+#endif
 #include "PlaneWaveDispersion.t.h" // IWYU pragma: keep
 #include "Quantities.t.h"
 #include "ViscoAcousticMaterial.t.h"
+#include "WeightAdjusted.t.h"

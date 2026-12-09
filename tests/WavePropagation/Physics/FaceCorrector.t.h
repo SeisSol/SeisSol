@@ -24,32 +24,37 @@
 // two sides add up to the normal flux -- the comparison with the neighbour's operator checks that
 // as well.
 //
+// Where the flux is the scalars at the points of a face, the corrector applies one set of them to
+// the jump of the two traces, the neighbour's less the cell's own; the part of either side is then
+// checked with the other trace zero, with the scalars of that part.
+//
 // A face without a neighbour reads a trace of zeros as the neighbour's, against the operator the
 // setup stores for the side outside the cell, which is zero where there is none
 // (initializer::hasExteriorOperator); it is checked that way, and has to come back with the cell's
 // own part alone. A condition that folds a map into the operator of the cell's own side has to
-// come back with that operator.
-//
-// The flux of a face as scalars at its points (NodalFlux) needs a material that varies inside a
-// cell, which the cells of this build cannot carry yet.
+// come back with that operator, where the scalars of the face leave the folded part to a kernel of
+// its own (appliesFoldApart).
 
 #include <doctest.h>
 
 // the material builders live with the decomposition they were written for
 #include "Alignment.h"
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "FaceTraces.h"
+#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
+#include "MaterialBuilders.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 
@@ -64,10 +69,6 @@
 namespace seissol::unit_test {
 
 namespace facecorrectortest {
-
-static_assert(!NodalFlux,
-              "the comparison below hands the corrector the matrix of a side, not the scalars of a "
-              "face at its points");
 
 /// The configurations whose corrector lifts into the field. The anelastic solver lifts into the
 /// extended quantities, and its decomposition is a separate table; the comparison here is for the
@@ -152,6 +153,30 @@ auto fieldOf(ViewT view, std::size_t simulation, std::size_t quantities) -> Eige
     }
   }
   return field;
+}
+
+/// The scalars of the flux of a face, read off its operator in face coordinates, `god` times the
+/// coefficient matrix of the normal, scaled as the setup scales them. A material that does not vary
+/// along the face has the same at every point.
+template <typename Cfg, typename GodViewT, typename StarViewT>
+void setScalars(const GodViewT& god,
+                const StarViewT& star,
+                double scale,
+                std::size_t face,
+                LocalIntegrationData<Cfg>& local) {
+  constexpr std::size_t NQ = tensor::QgodLocal<Cfg>::Shape[0];
+  for (std::size_t c = 0; c < FluxCoefficientCount; ++c) {
+    const auto& source = generated::FluxCoefficientSources[c];
+    double value = 0.0;
+    for (std::size_t inner = 0; inner < NQ; ++inner) {
+      const double g = god.isInRange(source.row, inner) ? god(source.row, inner) : 0.0;
+      const double a = star.isInRange(inner, source.column) ? star(inner, source.column) : 0.0;
+      value += g * a;
+    }
+    for (std::size_t node = 0; node < FluxFaceNodes; ++node) {
+      local.fluxCoefficients[face][c][node] = static_cast<Real<Cfg>>(scale * value);
+    }
+  }
 }
 
 /// A face rotation of a general orthonormal frame: the first tangent of a face is one of its
@@ -270,7 +295,12 @@ void compareAgainstVolumeForm(FaceType faceType) {
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       LocalIntegrationData<Cfg> localData{};
-      std::copy(aplus.begin(), aplus.end(), localData.nApNm1[face]);
+      if constexpr (NodalFlux) {
+        initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(),
+                                                          localData.faceRotation[face]);
+      } else {
+        std::copy(aplus.begin(), aplus.end(), localData.nApNm1[face]);
+      }
 
       // only a regular face has a neighbour; the others keep the trace of zeros as its trace
       const bool hasNeighbor = faceType == FaceType::Regular;
@@ -280,13 +310,27 @@ void compareAgainstVolumeForm(FaceType faceType) {
           // the traces the two cells write on the face, both in the parametrisation of `side`
           alignas(Alignment) FaceTraceT<Cfg> own{};
           alignas(Alignment) FaceTraceT<Cfg> across{};
+          alignas(Alignment) const FaceTraceT<Cfg> zero{};
           writeFaceTrace<Cfg>(dofs.data(), face, side, own.data());
           if (hasNeighbor) {
             writeFaceTrace<Cfg>(neighborDofs.data(), neighborFace, 1 - side, across.data());
           }
 
           alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
-          applyFaceCorrector<Cfg>(own.data(), across.data(), localData, face, side, update.data());
+          if constexpr (NodalFlux) {
+            // the jump of the traces is the neighbour's less the cell's own, so the cell's own part
+            // takes its scalars negated
+            setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
+            applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, side, update.data());
+            if (hasNeighbor) {
+              setScalars<Cfg>(viewGodNeighbor, viewStar, fluxScale, face, localData);
+              applyFaceCorrector<Cfg>(
+                  zero.data(), across.data(), localData, face, side, update.data());
+            }
+          } else {
+            applyFaceCorrector<Cfg>(
+                own.data(), across.data(), localData, face, side, update.data());
+          }
 
           auto viewI = init::I<Cfg>::view::create(dofs.data());
           auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
@@ -402,8 +446,16 @@ void compareFoldedBoundary() {
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     LocalIntegrationData<Cfg> localData{};
-    for (std::size_t i = 0; i < aplus.size(); ++i) {
-      localData.nApNm1[face][i] = aplus[i] + folded[i];
+    if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+      // the setup keeps the folded part alone
+      std::copy(folded.begin(), folded.end(), localData.nApNm1[face]);
+      initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), localData.faceRotation[face]);
+      // a face without a neighbour takes its own part negated against the trace of zeros
+      setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
+    } else {
+      for (std::size_t i = 0; i < aplus.size(); ++i) {
+        localData.nApNm1[face][i] = aplus[i] + folded[i];
+      }
     }
 
     for (std::size_t side = 0; side < 2; ++side) {
@@ -413,6 +465,14 @@ void compareFoldedBoundary() {
 
       alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
       applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, side, update.data());
+      if constexpr (appliesFoldApart(FaceType::Dirichlet)) {
+        kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
+        foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
+        bindLiftTarget(foldedFlux, update.data());
+        foldedFlux.I = dofs.data();
+        foldedFlux.AplusT = localData.nApNm1[face];
+        foldedFlux.execute(face);
+      }
 
       auto viewI = init::I<Cfg>::view::create(dofs.data());
       auto viewQ = init::Q<Cfg>::view::create(update.data());

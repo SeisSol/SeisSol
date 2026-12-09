@@ -352,9 +352,9 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =
-        &local.layer->template var<DynamicRupture::WaveSpeedsPlus>()[local.ltsId];
+        &local.layer->template var<DynamicRupture::WaveSpeedsPlus>(Cfg())[local.ltsId];
     local.waveSpeedsMinus =
-        &local.layer->template var<DynamicRupture::WaveSpeedsMinus>()[local.ltsId];
+        &local.layer->template var<DynamicRupture::WaveSpeedsMinus>(Cfg())[local.ltsId];
     const auto& faultInfo = faultInfos[faceIndex];
 
     const bool elementwise = outputType == initializer::parameters::OutputType::Elementwise;
@@ -687,9 +687,9 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     std::array<real, Count> admittedMinus{};
     for (std::size_t k = 0; k < Count; ++k) {
       for (std::size_t j = 0; j < Count; ++j) {
-        admittedPlus[j] += impedanceMatrices.impedance[k * Count + j] *
+        admittedPlus[j] += impedanceMatrices.impedance.at(local.gpIndex)[k * Count + j] *
                            local.faceAlignedValuesPlus[StressIndices[k]];
-        admittedMinus[j] += impedanceMatrices.impedanceNeig[k * Count + j] *
+        admittedMinus[j] += impedanceMatrices.impedanceNeig.at(local.gpIndex)[k * Count + j] *
                             local.faceAlignedValuesMinus[StressIndices[k]];
       }
     }
@@ -698,7 +698,7 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     for (std::size_t k = 0; k < Count; ++k) {
       const real rhs = diff(VelocityIndices[k]) + admittedPlus[k] + admittedMinus[k];
       for (std::size_t j = 0; j < Count; ++j) {
-        traction[j] += impedanceMatrices.eta[k * Count + j] * rhs;
+        traction[j] += impedanceMatrices.eta.at(local.gpIndex)[k * Count + j] * rhs;
       }
     }
 
@@ -714,9 +714,11 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     real normalVelocity = local.faceAlignedValuesPlus[QuantityIndices::U];
     std::array<real, 3> lateralStress{};
     for (std::size_t k = 0; k < Count; ++k) {
-      normalVelocity += impedanceMatrices.impedance[k * Count + 0] * tractionDiff[k];
+      normalVelocity +=
+          impedanceMatrices.impedance.at(local.gpIndex)[k * Count + 0] * tractionDiff[k];
       for (std::size_t j = 0; j < 3; ++j) {
-        lateralStress[j] += impedanceMatrices.lateralStress[k * 3 + j] * tractionDiff[k];
+        lateralStress[j] +=
+            impedanceMatrices.lateralStress.at(local.gpIndex)[k * 3 + j] * tractionDiff[k];
       }
     }
     local.faultNormalVelocity = normalVelocity;
@@ -728,34 +730,39 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
   } else {
     const auto& impAndEta =
         local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
-    const real normalDivisor = 1.0 / (impAndEta.zpNeig + impAndEta.zp);
-    const real shearDivisor = 1.0 / (impAndEta.zsNeig + impAndEta.zs);
+    const real normalDivisor =
+        1.0 / (impAndEta.zpNeig(local.gpIndex) + impAndEta.zp(local.gpIndex));
+    const real shearDivisor = 1.0 / (impAndEta.zsNeig(local.gpIndex) + impAndEta.zs(local.gpIndex));
 
     local.faceAlignedStress12 =
         local.faceAlignedValuesPlus[QuantityIndices::XY] +
-        ((diff(QuantityIndices::XY) + impAndEta.zsNeig * diff(QuantityIndices::V)) * impAndEta.zs) *
+        ((diff(QuantityIndices::XY) + impAndEta.zsNeig(local.gpIndex) * diff(QuantityIndices::V)) *
+         impAndEta.zs(local.gpIndex)) *
             shearDivisor;
 
     local.faceAlignedStress13 =
         local.faceAlignedValuesPlus[QuantityIndices::XZ] +
-        ((diff(QuantityIndices::XZ) + impAndEta.zsNeig * diff(QuantityIndices::W)) * impAndEta.zs) *
+        ((diff(QuantityIndices::XZ) + impAndEta.zsNeig(local.gpIndex) * diff(QuantityIndices::W)) *
+         impAndEta.zs(local.gpIndex)) *
             shearDivisor;
 
     local.transientNormalTraction =
         local.faceAlignedValuesPlus[QuantityIndices::XX] +
-        ((diff(QuantityIndices::XX) + impAndEta.zpNeig * diff(QuantityIndices::U)) * impAndEta.zp) *
+        ((diff(QuantityIndices::XX) + impAndEta.zpNeig(local.gpIndex) * diff(QuantityIndices::U)) *
+         impAndEta.zp(local.gpIndex)) *
             normalDivisor;
 
     local.faultNormalVelocity =
         local.faceAlignedValuesPlus[QuantityIndices::U] +
         (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]) *
-            impAndEta.invZp;
+            impAndEta.invZp(local.gpIndex);
 
     real missingSigmaValues =
         (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]);
-    missingSigmaValues *= (1.0 - 2.0 * std::pow(local.waveSpeedsPlus->sWaveVelocity /
-                                                    local.waveSpeedsPlus->pWaveVelocity,
-                                                2));
+    missingSigmaValues *=
+        (1.0 - 2.0 * std::pow(local.waveSpeedsPlus->sWaveVelocity(local.gpIndex) /
+                                  local.waveSpeedsPlus->pWaveVelocity(local.gpIndex),
+                              2));
 
     local.faceAlignedStress22 =
         local.faceAlignedValuesPlus[QuantityIndices::YY] + missingSigmaValues;
@@ -786,6 +793,7 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
     friction_law::common::SlipRateSolution<Cfg> solution{};
     friction_law::common::solveSlipRate<Cfg>(impAndEta,
                                              impedanceMatrices,
+                                             local.gpIndex,
                                              component1,
                                              component2,
                                              tracEla,
@@ -824,10 +832,10 @@ void ReceiverOutputImpl<Derived>::applySlipRate(LocalInfo<Cfg>& local,
   local.slipRateTangent1 = slipRate1;
   local.slipRateTangent2 = slipRate2;
 
-  const auto [tractionUpdate1, tractionUpdate2] =
-      friction_law::common::matmulEta<Cfg>(impAndEta, impedanceMatrices, slipRate1, slipRate2);
+  const auto [tractionUpdate1, tractionUpdate2] = friction_law::common::matmulEta<Cfg>(
+      impAndEta, impedanceMatrices, local.gpIndex, slipRate1, slipRate2);
   const auto normalUpdate = friction_law::common::matmulEtaNormal<Cfg>(
-      impAndEta, impedanceMatrices, slipRate1, slipRate2);
+      impAndEta, impedanceMatrices, local.gpIndex, slipRate1, slipRate2);
 
   local.updatedTraction1 = local.faceAlignedStress12 - tractionUpdate1;
   local.updatedTraction2 = local.faceAlignedStress13 - tractionUpdate2;
@@ -838,9 +846,10 @@ void ReceiverOutputImpl<Derived>::applySlipRate(LocalInfo<Cfg>& local,
     // state through the first row of Y+. The slip moves that traction, and with an anisotropic
     // admittance the two shear components move the fault-normal velocity as well.
     constexpr std::size_t Count = tensor::Zplus<Cfg>::Shape[0];
-    local.faultNormalVelocity -= impedanceMatrices.impedance[0 * Count + 0] * normalUpdate +
-                                 impedanceMatrices.impedance[1 * Count + 0] * tractionUpdate1 +
-                                 impedanceMatrices.impedance[2 * Count + 0] * tractionUpdate2;
+    local.faultNormalVelocity -=
+        impedanceMatrices.impedance.at(local.gpIndex)[0 * Count + 0] * normalUpdate +
+        impedanceMatrices.impedance.at(local.gpIndex)[1 * Count + 0] * tractionUpdate1 +
+        impedanceMatrices.impedance.at(local.gpIndex)[2 * Count + 0] * tractionUpdate2;
   }
 }
 
@@ -887,10 +896,12 @@ void ReceiverOutputImpl<Derived>::computeSlipRate(
     // a scalar is exact and the order of scaling and rotation does not matter
     const auto& impAndEta =
         local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
-    local.slipRateStrike = -impAndEta.invEtaS * (rotatedUpdatedStress[QuantityIndices::XY] -
-                                                 rotatedStress[QuantityIndices::XY]);
-    local.slipRateDip = -impAndEta.invEtaS * (rotatedUpdatedStress[QuantityIndices::XZ] -
-                                              rotatedStress[QuantityIndices::XZ]);
+    local.slipRateStrike =
+        -impAndEta.invEtaS(local.gpIndex) *
+        (rotatedUpdatedStress[QuantityIndices::XY] - rotatedStress[QuantityIndices::XY]);
+    local.slipRateDip =
+        -impAndEta.invEtaS(local.gpIndex) *
+        (rotatedUpdatedStress[QuantityIndices::XZ] - rotatedStress[QuantityIndices::XZ]);
   }
 }
 

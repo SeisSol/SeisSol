@@ -29,6 +29,12 @@ auto miniSeisSol(ConfigId config) -> double;
 auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference, bool measure)
     -> std::vector<double>;
 
+/// What a weight-adjusted cell of each configuration in `configs` adds to the work of a cell of it
+/// whose faces are all regular, in proportion to that work, as the clusters count the work (see
+/// WeightAdjustable), indexed by the id of the configuration; 0 for the configurations that adjust
+/// no cell and for the ones built that are not in `configs`.
+auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double>;
+
 auto hostDeviceSwitch() -> int;
 
 } // namespace seissol::solver

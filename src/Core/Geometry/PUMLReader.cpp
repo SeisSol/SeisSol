@@ -822,6 +822,15 @@ auto PUMLReader::partitionMeshes(PumlMesh& meshTopology,
       pumldata::ClusterIds, partitioning.clusterIds, PUML::DataType::Cell, {});
   arrays.timesteps = meshGeometry.addDataArray(
       pumldata::Timesteps, partitioning.timesteps, PUML::DataType::Cell, {});
+  // no cell is weight-adjusted where the partitioning does not say
+  const std::vector<std::uint8_t> noneWeightAdjusted(
+      partitioning.weightAdjusted == nullptr ? meshGeometry.cells().size() : 0, 0);
+  arrays.weightAdjusted =
+      meshGeometry.addDataArray(pumldata::WeightAdjusted,
+                                partitioning.weightAdjusted != nullptr ? partitioning.weightAdjusted
+                                                                       : noneWeightAdjusted.data(),
+                                PUML::DataType::Cell,
+                                {});
 
   // the vertex order the clustering has used
   static_assert(sizeof(VertexOrder) == Cell::NumVertices * sizeof(std::uint8_t));
@@ -870,6 +879,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   const auto cellIdsAsInFile = meshGeometry.data(cellArrays.cellIdsAsInFile);
   const auto clusterIds = meshGeometry.data(partitionArrays.clusterIds);
   const auto timestep = meshGeometry.data(partitionArrays.timesteps);
+  const auto weightAdjusted = meshGeometry.data(partitionArrays.weightAdjusted);
   const auto vertexOrders = meshGeometry.data(partitionArrays.vertexOrders);
 
   // List of shared local face ids
@@ -898,6 +908,7 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
     elements_[i].localId = i;
     elements_[i].clusterId = clusterIds[i];
     elements_[i].timestep = timestep[i];
+    elements_[i].weightAdjusted = weightAdjusted[i] != 0;
 
     const auto& pumlToSeisSol = pumlFaceMaps[i];
     const auto vertexOrder = vertexOrderFromFaceMap(pumlToSeisSol);

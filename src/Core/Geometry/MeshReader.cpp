@@ -360,12 +360,16 @@ void MeshReader::linearizeGhostlayer() {
   }
 }
 
-void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps) {
+void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
+                              const std::vector<std::uint8_t>& weightAdjusted) {
   for (auto [cell, timestep] : seissol::common::zip(elements_, cellTimesteps)) {
     cell.timestep = timestep;
 
     // enforce GTS in the case here
     cell.clusterId = 0;
+  }
+  for (auto [cell, adjusted] : seissol::common::zip(elements_, weightAdjusted)) {
+    cell.weightAdjusted = adjusted != 0;
   }
 }
 

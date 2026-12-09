@@ -50,6 +50,7 @@ inline seissol::initializer::GlobalTimestep
                                                 parameters.runConfigs,
                                                 parameters.wavePropagation,
                                                 parameters.timeStepping,
+                                                parameters.plasticity.enabled,
                                                 parameters.model.materialFileNames,
                                                 data::modelLoader(data::EasiContext{}));
 }

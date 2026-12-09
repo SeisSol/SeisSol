@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_INITIALIZER_FACESAMPLING_T_H_
-#define SEISSOL_TESTS_INITIALIZER_FACESAMPLING_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_SETUP_FACESAMPLING_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_SETUP_FACESAMPLING_T_H_
 
 // The material a face needs is asked for at the points of the face, each pulled into the cell
 // it is asked for, so that the two cells sharing a face see their own sides of it.
@@ -14,18 +14,49 @@
 #include <doctest.h>
 
 #include "Core/Common/Constants.h"
-#include "Simulation/ParameterDB.h"
+#include "Core/Data/DataTable.h"
+#include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/PointGenerators.h"
+#include "Core/IO/Easi/EasiContext.h"
+#include "Core/IO/Easi/ReaderBuilder.h"
+#include "TestConfigs.h"
 #include "TestHelper.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <Eigen/Dense>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 namespace seissol::unit_test {
 
-TEST_CASE("Material at the points of a face" * doctest::test_suite("initializer")) {
+namespace facesampling {
+
+/// The column `name` of a query.
+inline const data::DataEntry& column(const data::DataTable& table, const std::string& name) {
+  for (const auto& entry : table.dataEntries()) {
+    if (entry.name == name) {
+      return entry;
+    }
+  }
+  FAIL("the query has no column " << name);
+  return table.dataEntries().front();
+}
+
+/// The configurations whose material has plastic strain to ask the material for.
+template <typename Cfg>
+struct SupportsPlasticity : std::bool_constant<model::MaterialOf<Cfg>::SupportsPlasticity> {};
+
+} // namespace facesampling
+
+TEST_CASE_TEMPLATE("Material at the points of a face" * doctest::test_suite("initializer"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
   using namespace seissol::initializer;
   using Vertices = std::array<std::array<double, Cell::Dim>, Cell::NumVertices>;
 
@@ -39,11 +70,16 @@ TEST_CASE("Material at the points of a face" * doctest::test_suite("initializer"
   const std::vector<int> groups{1, 1};
   const auto cells = CellToVertexArray::fromVectors(vertices, groups);
 
-  const auto points = FacePointGenerator::fluxPoints();
+  const auto points = fluxPoints<Cfg>();
   const FacePointGenerator generator(cells, points);
-  REQUIRE(generator.outputPerCell() == Cell::NumFaces * points.count);
+  REQUIRE(generator.outputPerCell() == Cell::NumFaces * points.size());
   const auto query = generator.generate();
   REQUIRE(query.numPoints() == vertices.size() * generator.outputPerCell());
+  const std::array<const data::DataEntry*, Cell::Dim> coordinates{
+      &facesampling::column(query, "x"),
+      &facesampling::column(query, "y"),
+      &facesampling::column(query, "z")};
+  const auto& group = facesampling::column(query, "group");
 
   // the vertex each face is opposite to
   constexpr std::array<std::size_t, Cell::NumFaces> Opposite{3, 2, 1, 0};
@@ -76,9 +112,11 @@ TEST_CASE("Material at the points of a face" * doctest::test_suite("initializer"
     }
     const Eigen::Vector3d origin(vertices[cell][0].data());
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      for (std::size_t i = 0; i < points.count; ++i) {
-        const auto index = cell * generator.outputPerCell() + side * points.count + i;
-        const Eigen::Vector3d point(query.x(index, 0), query.x(index, 1), query.x(index, 2));
+      for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto index = cell * generator.outputPerCell() + side * points.size() + i;
+        const Eigen::Vector3d point(coordinates[0]->getValue<double>(index),
+                                    coordinates[1]->getValue<double>(index),
+                                    coordinates[2]->getValue<double>(index));
         const Eigen::Vector3d reference = edges.inverse() * (point - origin);
         const std::array<double, Cell::NumVertices> barycentric{
             1.0 - reference.sum(), reference(0), reference(1), reference(2)};
@@ -87,39 +125,45 @@ TEST_CASE("Material at the points of a face" * doctest::test_suite("initializer"
           CHECK(coordinate > 0.0);
         }
         CHECK(barycentric[Opposite[side]] == doctest::Approx(InwardPull / Cell::NumVertices));
-        const auto expected = onFace(side, points.point(i));
+        const auto expected = onFace(side, points[i]);
         for (std::size_t d = 0; d < Cell::Dim; ++d) {
           CHECK(reference(d) == doctest::Approx((1 - InwardPull) * expected[d] +
                                                 InwardPull * Cell::ReferenceBarycenter[d])
                                     .epsilon(1e-10)
                                     .scale(1.0));
         }
-        CHECK(query.group(index) == groups[cell]);
+        CHECK(group.getValue<std::int32_t>(index) == groups[cell]);
       }
     }
   }
 
   // each side of the shared face reads its own material there
-  std::vector<seissol::model::MaterialT> materials;
-  MaterialParameterDB<seissol::model::MaterialT> parameterDB;
+  using MaterialT = model::MaterialOf<Cfg>;
+  std::vector<MaterialT> materials;
+  MaterialParameterDB<MaterialT> parameterDB;
   parameterDB.setMaterialVector(&materials);
-  parameterDB.evaluateModel(tpath("Testing/material.yaml"), generator);
+  parameterDB.evaluate(
+      *data::modelLoader(data::EasiContext{})(tpath("Testing/material.yaml"), {"x", "y", "z"}),
+      generator);
   REQUIRE(materials.size() == query.numPoints());
-  for (std::size_t i = 0; i < points.count; ++i) {
+  for (std::size_t i = 0; i < points.size(); ++i) {
     CHECK(materials[i].rho == doctest::Approx(2500.0));
     CHECK(materials[generator.outputPerCell() + i].rho == doctest::Approx(1000.0));
   }
 }
 
-TEST_CASE("Material at the points of the plastic strain" * doctest::test_suite("initializer")) {
+TEST_CASE_TEMPLATE_DEFINE("Material at the points of the plastic strain" *
+                              doctest::test_suite("initializer"),
+                          Cfg,
+                          MaterialAtPlasticStrain) {
   using namespace seissol::initializer;
-  const auto points = NodalPointGenerator::plasticityPoints();
-  const auto pulled = NodalPointGenerator::plasticityMaterialPoints();
-  REQUIRE(pulled.count == points.count);
-  CHECK(NodalPointGenerator::samePoints(points, points));
-  for (std::size_t i = 0; i < points.count; ++i) {
-    const auto point = points.point(i);
-    const auto inside = pulled.point(i);
+  const auto points = plasticityPoints<Cfg>();
+  const auto pulled = plasticityMaterialPoints<Cfg>();
+  REQUIRE(pulled.size() == points.size());
+  CHECK(samePoints(points, points));
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto& point = points[i];
+    const auto& inside = pulled[i];
     // inside the cell, also where the point of the plastic strain lies on its boundary
     CHECK(1.0 - inside[0] - inside[1] - inside[2] > 0.0);
     for (std::size_t d = 0; d < Cell::Dim; ++d) {
@@ -128,7 +172,8 @@ TEST_CASE("Material at the points of the plastic strain" * doctest::test_suite("
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(MaterialAtPlasticStrain, ConfigsWhere<facesampling::SupportsPlasticity>);
 
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_TESTS_INITIALIZER_FACESAMPLING_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_SETUP_FACESAMPLING_T_H_

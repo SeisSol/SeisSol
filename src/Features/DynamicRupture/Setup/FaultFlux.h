@@ -9,18 +9,19 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_FAULTFLUX_H_
 
 #include "Alignment.h"
-#include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
-#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
 
 #include <algorithm>
@@ -30,8 +31,8 @@
 namespace seissol::initializer {
 
 /**
- * The lift of one side of a fault face, where the face carries it as one matrix (see
- * dr::FaultFluxLayout); `target` takes tensor::fluxSolver::size() reals.
+ * The lift of one side of a fault face of the configuration `Cfg`, where the face carries it as one
+ * matrix (see kernels::FaultFluxLayout); `target` takes tensor::fluxSolver<Cfg>::size() reals.
  *
  * The lift applies the coefficient matrix of the fault normal to the imposed state, which is given
  * in the coordinates of the face. So it is the star of the first direction of the material seen in
@@ -39,30 +40,34 @@ namespace seissol::initializer {
  * poroelastic face and the flux of a regular face are formed from as well; rotating an isotropic
  * material changes nothing. The scale of the side and the rotation back to global coordinates are
  * folded into the matrix.
+ *
+ * The side of a weight-adjusted cell lifts with the matrix without material instead, as its other
+ * faces do (see liftedCoefficientMatrix).
  */
-template <typename MaterialT>
-void setMatrixFaultFlux(real* target,
-                        const real* rotation,
+template <typename Cfg, typename MaterialT>
+void setMatrixFaultFlux(Real<Cfg>* target,
+                        const Real<Cfg>* rotation,
                         double fluxScale,
                         const MaterialT& material,
                         const std::array<double, 36>& bond,
                         bool weightAdjusted = false) {
-  alignas(Alignment) std::array<real, tensor::star::size(0)> star{};
-  auto viewStar = init::star::view<0>::create(star.data());
-  liftedCoefficientMatrix(
+  constexpr auto Variant = configIdOf<Cfg>();
+  alignas(Alignment) std::array<Real<Cfg>, tensor::star<Cfg>::size(0)> star{};
+  auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
+  liftedCoefficientMatrix<Cfg>(
       seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
 
-  dynamicRupture::kernel::rotateFluxMatrix krnl;
-  krnl.T = rotation;
-  krnl.fluxSolver = target;
+  runtime::dynamicRupture::kernel::rotateFluxMatrix krnl;
+  krnl.T = runtime::init::T::view(Variant, rotation);
+  krnl.fluxSolver = runtime::init::fluxSolver::view(Variant, target);
   krnl.fluxScaleDR = fluxScale;
-  krnl.star(0) = star.data();
-  krnl.execute();
+  krnl.star(0) = runtime::init::star::view(Variant, 0, star.data());
+  krnl.execute(Variant);
 }
 
 /**
- * The lift of one side of a fault face, where the face carries it per point (see
- * dr::FaultFluxLayout).
+ * The lift of one side of a fault face of the configuration `Cfg`, where the face carries it per
+ * point (see kernels::FaultFluxLayout).
  *
  * The lift applies the coefficient matrix of the fault normal to the imposed state, which is given
  * in the coordinates of the face. So at every point it is the star of the first direction of the
@@ -81,45 +86,46 @@ void setMatrixFaultFlux(real* target,
  * The side of a weight-adjusted cell lifts with the matrix without material instead, as its other
  * faces do (see liftedCoefficientMatrix).
  */
-template <typename MaterialT, std::size_t Points>
-void setPointwiseFaultFlux(real* target,
-                           const real* rotation,
-                           const std::array<double, dr::misc::NumBoundaryGaussPoints>& fluxScale,
-                           const std::array<MaterialT, Points>& atPoints,
-                           const MaterialT& cellMaterial,
-                           const std::array<double, 36>& bond,
-                           bool weightAdjusted = false) {
-  using Setup = seissol::model::SolverSetup<typename MaterialT::Solver, MaterialT>;
+template <typename Cfg, typename MaterialT, std::size_t Points>
+void setPointwiseFaultFlux(
+    Real<Cfg>* target,
+    const Real<Cfg>* rotation,
+    const std::array<double, dr::misc::NumBoundaryGaussPoints<Cfg>>& fluxScale,
+    const std::array<MaterialT, Points>& atPoints,
+    const MaterialT& cellMaterial,
+    const std::array<double, 36>& bond,
+    bool weightAdjusted = false) {
+  using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, MaterialT>;
+  using Layout = kernels::FaultFluxLayout<Cfg>;
   // a build that keeps one matrix per side never calls this, but still compiles it
   static_assert(!NodalFaultFlux ||
-                    Points >= dr::misc::NumBoundaryGaussPoints * multisim::NumSimulations,
+                    Points >= dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations,
                 "The fault lift reads more points than the material is given at.");
 
-  std::fill_n(target, dr::FaultFluxLayout::Size, static_cast<real>(0));
-  std::copy_n(
-      rotation, dr::FaultFluxLayout::RotationSize, target + dr::FaultFluxLayout::RotationOffset);
+  std::fill_n(target, Layout::Size, static_cast<Real<Cfg>>(0));
+  std::copy_n(rotation, Layout::RotationSize, target + Layout::RotationOffset);
 
   const auto coefficientsOf = [&](const MaterialT& material) {
     if constexpr (WeightAdjustable) {
       if (weightAdjusted) {
-        return seissol::model::getUnweightedCoefficients(material);
+        return seissol::model::getUnweightedCoefficients<Cfg>(material);
       }
     }
-    return seissol::model::getStarCoefficients(material);
+    return seissol::model::getStarCoefficients<Cfg>(material);
   };
   const auto ofCell = coefficientsOf(cellMaterial);
-  for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints; ++point) {
+  for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
     // the material is one field, so every fused simulation sees the same at a point
     const auto ofPoint = coefficientsOf(seissol::model::getRotatedMaterialCoefficients(
-        bond, atPoints[point * multisim::NumSimulations]));
+        bond, atPoints[point * Cfg::NumSimulations]));
     for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount; ++coefficient) {
       const auto index = generated::FaultFluxCoefficientIndices[coefficient];
       const double value =
           Setup::CoefficientOrigins[index] == seissol::model::CoefficientOrigin::Material
               ? ofPoint[index]
               : ofCell[index];
-      target[dr::FaultFluxLayout::coefficientOffset(coefficient) + point] =
-          static_cast<real>(fluxScale[point] * value);
+      target[Layout::coefficientOffset(coefficient) + point] =
+          static_cast<Real<Cfg>>(fluxScale[point] * value);
     }
   }
 }

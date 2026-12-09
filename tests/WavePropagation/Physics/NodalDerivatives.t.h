@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_TESTS_MODEL_NODALDERIVATIVES_T_H_
-#define SEISSOL_TESTS_MODEL_NODALDERIVATIVES_T_H_
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALDERIVATIVES_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALDERIVATIVES_T_H_
 
 // The time derivatives of the predictor where the material varies inside a cell, as the kernel a
 // cell runs computes them:
@@ -23,9 +23,11 @@
 #include <doctest.h>
 
 // the material builders live with the decomposition they were written for
-#include "CoefficientStructure.t.h" // IWYU pragma: keep
+#include "Alignment.h"
+#include "Config.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
-#include "Core/Memory/Typedefs.h"
+#include "Core/Common/Real.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Functions.h"
 #include "Core/Numerical/Projection.h"
@@ -35,14 +37,18 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Kernels/StarOperands.h"
+#include "MaterialBuilders.h"
+#include "TestConfigs.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -54,21 +60,15 @@
 #include <vector>
 #include <yateto.h>
 
-// The anelastic solver keeps its own chain, with the relaxation in tensors of
-// its own; there is no single derivative to compare here.
-#ifndef SEISSOL_KERNELS_LINEARCKANELASTIC
-
 namespace seissol::unit_test {
 
 namespace nodalderivatives {
 
-/// Makes the kernel name dependent on a template parameter, so that a build
-/// without a varying material never instantiates a body that names operands it
-/// does not have.
-template <bool Enabled>
-struct Kernels {
-  using Derivative = std::conditional_t<Enabled, kernel::derivative, kernel::derivative>;
-};
+/// The configurations whose chain this compares: not those of the anelastic solver, which keeps its
+/// own chain, with the relaxation in tensors of its own; there is no single derivative to compare
+/// there.
+template <typename Cfg>
+struct FormsDerivativeChain : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
 
 /// Whether a kernel reads the source term as one matrix of the cell (ET), where the build carries
 /// it that way.
@@ -92,12 +92,12 @@ auto denseOf(const ViewT& view, std::size_t rows, std::size_t columns) -> Eigen:
   return dense;
 }
 
-/// a global matrix as the mathematics has it: a build that bundles simulations
-/// stores the matrices from the matrix files the other way round
-template <typename ViewT>
+/// a global matrix as the mathematics has it: a configuration that bundles simulations stores the
+/// matrices from the matrix files the other way round
+template <typename Cfg, typename ViewT>
 auto mathMatrix(const ViewT& view, std::size_t rows, std::size_t columns) -> Eigen::MatrixXd {
   const Eigen::MatrixXd stored = denseOf(view, rows, columns);
-  return multisim::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
+  return Cfg::NumSimulations > 1 ? Eigen::MatrixXd(stored.transpose()) : stored;
 }
 
 /// calls `function` with every member index of a family, as a constant
@@ -111,12 +111,13 @@ void forEachMember(F&& function, std::index_sequence<Ks...> /*members*/) {
 /// `project` is the one onto every function of the cell. It is formed from the Dubiner functions up
 /// to that degree, which span those polynomials whatever the basis, and the mass matrix of the
 /// cell.
-inline auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& project)
-    -> Eigen::MatrixXd {
-  constexpr std::size_t Points = tensor::materialEval::Shape[0];
-  constexpr std::size_t Basis = tensor::materialEval::Shape[1];
+template <typename Cfg>
+auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& project) -> Eigen::MatrixXd {
+  using real = Real<Cfg>;
+  constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
+  constexpr std::size_t Basis = tensor::materialEval<Cfg>::Shape[1];
   const auto nodes =
-      init::materialNodes::view::create(const_cast<real*>(init::materialNodes::Values));
+      init::materialNodes<Cfg>::view::create(const_cast<real*>(init::materialNodes<Cfg>::Values));
   const auto indices = numerical::projection::modalIndices<Cell::Dim>(degree + 1);
   Eigen::MatrixXd lower(Points, indices.size());
   for (std::size_t point = 0; point < Points; ++point) {
@@ -128,11 +129,11 @@ inline auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& proj
   // those functions in the basis of the cell, which the projection onto all of it keeps
   const Eigen::MatrixXd inCell = project * lower;
   // a rule of ConvergenceOrder points per direction integrates the product of two functions
-  const auto rule = seissol::quadrature::simplexRule<Cell::Dim>(ConvergenceOrder);
+  const auto rule = seissol::quadrature::simplexRule<Cell::Dim>(Cfg::ConvergenceOrder);
   Eigen::MatrixXd mass = Eigen::MatrixXd::Zero(Basis, Basis);
   for (std::size_t q = 0; q < rule.first.size(); ++q) {
-    const basisFunction::SampledBasisFunctions<double> sampled(
-        ConvergenceOrder, rule.first[q][0], rule.first[q][1], rule.first[q][2]);
+    const basis_function::SampledBasisFunctions<double> sampled(
+        Cfg::ConvergenceOrder, rule.first[q][0], rule.first[q][1], rule.first[q][2]);
     const Eigen::Map<const Eigen::VectorXd> values(sampled.data().data(), Basis);
     mass += rule.second[q] * values * values.transpose();
   }
@@ -144,86 +145,90 @@ inline auto projectionOntoDegree(std::size_t degree, const Eigen::MatrixXd& proj
 /// samples of the material and projected with `project`, which keeps a polynomial of the degree of
 /// the cell. What raises a derivative the build keeps in the basis of its degree
 /// (generated::DerivativesByDegree).
-inline auto embeddingOfDegree(std::size_t degree, const Eigen::MatrixXd& project)
-    -> Eigen::MatrixXd {
-  constexpr std::size_t Points = tensor::materialEval::Shape[0];
+template <typename Cfg>
+auto embeddingOfDegree(std::size_t degree, const Eigen::MatrixXd& project) -> Eigen::MatrixXd {
+  using real = Real<Cfg>;
+  constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
   const auto nodes =
-      init::materialNodes::view::create(const_cast<real*>(init::materialNodes::Values));
+      init::materialNodes<Cfg>::view::create(const_cast<real*>(init::materialNodes<Cfg>::Values));
   const auto indices = numerical::projection::modalIndices<Cell::Dim>(degree + 1);
   Eigen::MatrixXd sampled(Points, indices.size());
   for (std::size_t point = 0; point < Points; ++point) {
     const std::array<double, Cell::Dim> xi{nodes(point, 0), nodes(point, 1), nodes(point, 2)};
     for (std::size_t function = 0; function < indices.size(); ++function) {
       sampled(point, function) =
-          functions::basisP<Config::Basis, Cell::Dim>(degree, indices[function], xi);
+          functions::basisP<BuildBasis, Cell::Dim>(degree, indices[function], xi);
     }
   }
   return project * sampled;
 }
 
-/// What the kernel gives for one material per sample point, against `reference`, which forms
-/// the derivatives of the field `dofs` from the operators per point (the star matrices of the
-/// three directions, and the source) and is handed the field of one simulation.
-template <bool Enabled, typename MaterialT, typename ReferenceT>
+/// What the kernel gives for one material per sample point, against `reference`, which forms the
+/// derivatives of the field `dofs` from the operators per point (the star matrices of the three
+/// directions, and the source) and is handed the field of one simulation.
+template <typename Cfg, typename MaterialT, typename ReferenceT>
 void compareChain(const std::vector<MaterialT>& materials,
                   const Eigen::Matrix3d& gradients,
                   std::mt19937& rng,
                   const ReferenceT& reference) {
-  constexpr std::size_t NQ = tensor::star::Shape[0][0];
-  constexpr std::size_t Columns = tensor::star::Shape[0][1];
-  constexpr std::size_t Basis = tensor::Q::Shape[multisim::BasisFunctionDimension];
-  constexpr std::size_t Derivatives = yateto::numFamilyMembers<tensor::dQ>();
-  static_assert(Derivatives == ConvergenceOrder);
+  using real = Real<Cfg>;
+  using DerivativeT = kernel::derivative<Cfg>;
+  constexpr std::size_t NQ = tensor::star<Cfg>::Shape[0][0];
+  constexpr std::size_t Columns = tensor::star<Cfg>::Shape[0][1];
+  constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
+  constexpr std::size_t Derivatives = yateto::numFamilyMembers<tensor::dQ<Cfg>>();
+  static_assert(Derivatives == Cfg::ConvergenceOrder);
   std::normal_distribution<double> gauss(0.0, 1.0);
 
-  LocalIntegrationData localIntegration{};
-  initializer::CurvedCell::setConstantGradients(gradients, localIntegration.referenceGradients);
+  LocalIntegrationData<Cfg> localIntegration{};
+  initializer::CurvedCell<Cfg>::setConstantGradients(gradients,
+                                                     localIntegration.referenceGradients);
   for (std::size_t point = 0; point < MaterialSampleCount; ++point) {
-    const auto starCoefficients = seissol::model::getStarCoefficients(materials[point]);
+    const auto starCoefficients = seissol::model::getStarCoefficients<Cfg>(materials[point]);
     for (std::size_t i = 0; i < starCoefficients.size(); ++i) {
       localIntegration.materialCoefficients[i][point] = starCoefficients[i];
     }
     if constexpr (NodalSource) {
-      const auto sourceCoefficients = seissol::model::getSourceCoefficients(materials[point]);
+      const auto sourceCoefficients = seissol::model::getSourceCoefficients<Cfg>(materials[point]);
       for (std::size_t i = 0; i < sourceCoefficients.size(); ++i) {
         localIntegration.sourceCoefficients[i][point] = sourceCoefficients[i];
       }
     }
   }
 
-  alignas(Alignment) std::array<real, tensor::Q::size()> dofs{};
+  alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs{};
   for (auto& value : dofs) {
     value = static_cast<real>(gauss(rng));
   }
-  alignas(Alignment) std::array<real, yateto::computeFamilySize<tensor::dQ>()> derivatives{};
-  alignas(Alignment) std::array<real, tensor::I::size()> integrated{};
+  alignas(Alignment) std::array<real, yateto::computeFamilySize<tensor::dQ<Cfg>>()> derivatives{};
+  alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> integrated{};
   std::array<double, Derivatives> powers{};
   for (auto& power : powers) {
     power = gauss(rng);
   }
 
-  typename Kernels<Enabled>::Derivative krnl{};
-  krnl.bindGlobals(seissol::Pool::host());
-  kernels::bindStarOperands(krnl, localIntegration);
+  DerivativeT krnl{};
+  krnl.bindGlobals(seissol::Pool<Cfg>::host());
+  kernels::bindStarOperands<Cfg>(krnl, localIntegration);
   kernels::bindSourceOperands(krnl, localIntegration);
   // a kernel that reads the source term as one matrix reads the one of the material of the cell,
   // which is one material for the cell there
-  alignas(Alignment) std::array<real, tensor::ET::size()> sourceMatrix{};
-  if constexpr (TakesSourceMatrix<typename Kernels<Enabled>::Derivative>::value) {
-    auto sourceView = init::ET::view::create(sourceMatrix.data());
-    seissol::model::getTransposedSourceCoefficientTensor(materials[0], sourceView);
+  alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceMatrix{};
+  if constexpr (TakesSourceMatrix<DerivativeT>::value) {
+    auto sourceView = init::ET<Cfg>::view::create(sourceMatrix.data());
+    seissol::model::getTransposedSourceCoefficientTensor<Cfg>(materials[0], sourceView);
     krnl.ET = sourceMatrix.data();
   }
   krnl.dQ(0) = dofs.data();
   for (std::size_t k = 1; k < Derivatives; ++k) {
-    krnl.dQ(k) = derivatives.data() + yateto::computeFamilySize<tensor::dQ>(1, k);
+    krnl.dQ(k) = derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, k);
   }
   krnl.I = integrated.data();
   for (std::size_t k = 0; k < Derivatives; ++k) {
     krnl.power(k) = powers[k];
   }
   // where the build forms the volume term of the corrector in the chain, the chain writes it too
-  kernels::LocalTmp tmp(0.0);
+  kernels::LocalTmp<Cfg> tmp(0.0);
   bindVolumeFused(krnl, tmp);
   krnl.execute();
 
@@ -231,26 +236,27 @@ void compareChain(const std::vector<MaterialT>& materials,
   // the time derivative: the derivatives from the first on, each with the Taylor weight of the one
   // before. The volume kernel adds it to a field of zeros here.
   constexpr bool HandsOnTaylorVolume =
-      volumeterm::TakesVolumeFused<typename Kernels<Enabled>::Derivative>::value && !NodalMaterial;
-  alignas(Alignment) std::array<real, tensor::Q::size()> volumeTerm{};
+      volumeterm::TakesVolumeFused<DerivativeT>::value && !NodalMaterial;
+  alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> volumeTerm{};
   if constexpr (HandsOnTaylorVolume) {
-    kernel::volume volume{};
-    volume.bindGlobals(seissol::Pool::host());
+    kernel::volume<Cfg> volume{};
+    volume.bindGlobals(seissol::Pool<Cfg>::host());
     volume.Q = volumeTerm.data();
     bindVolumeFused(volume, tmp);
     volume.execute();
   }
 
-  auto viewQ = init::Q::view::create(dofs.data());
-  auto viewI = init::I::view::create(integrated.data());
+  auto viewQ = init::Q<Cfg>::view::create(dofs.data());
+  auto viewI = init::I<Cfg>::view::create(integrated.data());
   // the projection from the samples of the material, which raises a derivative kept in the basis of
   // its degree into the basis of the cell
   const Eigen::MatrixXd project =
-      denseOf(init::materialProject::view::create(const_cast<real*>(init::materialProject::Values)),
+      denseOf(init::materialProject<Cfg>::view::create(
+                  const_cast<real*>(init::materialProject<Cfg>::Values)),
               Basis,
-              tensor::materialEval::Shape[0]);
-  for (std::size_t simulation = 0; simulation < multisim::NumSimulations; ++simulation) {
-    auto slicedQ = multisim::simtensor(viewQ, simulation);
+              tensor::materialEval<Cfg>::Shape[0]);
+  for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+    auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
     Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ);
     for (std::size_t row = 0; row < Basis; ++row) {
       for (std::size_t column = 0; column < NQ; ++column) {
@@ -276,18 +282,17 @@ void compareChain(const std::vector<MaterialT>& materials,
     };
 
     Eigen::MatrixXd expectedIntegral = powers[0] * expected[0];
-    // every member of a family has a layout of its own, so it has to be read
-    // through its own view
+    // every member of a family has a layout of its own, so it has to be read through its own view
     const auto checkDerivative = [&](auto tag) {
       constexpr std::size_t K = decltype(tag)::value;
       if constexpr (K > 0 && K < Derivatives) {
-        auto view = init::dQ::view<K>::create(derivatives.data() +
-                                              yateto::computeFamilySize<tensor::dQ>(1, K));
-        auto sliced = multisim::simtensor(view, simulation);
+        auto view = init::dQ<Cfg>::template view<K>::create(
+            derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, K));
+        auto sliced = multisim::simtensor<Cfg>(view, simulation);
         Eigen::MatrixXd computed = denseOf(sliced, Basis, Columns);
         if constexpr (generated::DerivativesByDegree) {
           // the derivative in the basis of its degree, in the leading rows
-          const auto embedding = embeddingOfDegree(ConvergenceOrder - 1 - K, project);
+          const auto embedding = embeddingOfDegree<Cfg>(Cfg::ConvergenceOrder - 1 - K, project);
           const Eigen::MatrixXd raised = embedding * computed.topRows(embedding.cols());
           computed = raised;
         }
@@ -299,7 +304,7 @@ void compareChain(const std::vector<MaterialT>& materials,
     };
     forEachMember(checkDerivative, std::make_index_sequence<Derivatives>{});
 
-    auto slicedI = multisim::simtensor(viewI, simulation);
+    auto slicedI = multisim::simtensor<Cfg>(viewI, simulation);
     check(denseOf(slicedI, Basis, Columns), expectedIntegral);
 
     if constexpr (HandsOnTaylorVolume) {
@@ -307,8 +312,8 @@ void compareChain(const std::vector<MaterialT>& materials,
       for (std::size_t k = 1; k < Derivatives; ++k) {
         expectedVolume += powers[k - 1] * expected[k];
       }
-      auto viewVolume = init::Q::view::create(volumeTerm.data());
-      auto slicedVolume = multisim::simtensor(viewVolume, simulation);
+      auto viewVolume = init::Q<Cfg>::view::create(volumeTerm.data());
+      auto slicedVolume = multisim::simtensor<Cfg>(viewVolume, simulation);
       check(denseOf(slicedVolume, Basis, Columns), expectedVolume);
     }
   }
@@ -316,16 +321,17 @@ void compareChain(const std::vector<MaterialT>& materials,
 
 /// the operators of one material: the star matrices of the three directions for the rows of the
 /// inverse Jacobian `gradients`, and the source
-template <typename MaterialT>
+template <typename Cfg, typename MaterialT>
 auto operatorsOf(const MaterialT& material, const Eigen::Matrix3d& gradients)
     -> std::array<Eigen::MatrixXd, Cell::Dim + 1> {
-  constexpr std::size_t NQ = tensor::star::Shape[0][0];
-  constexpr std::size_t Columns = tensor::star::Shape[0][1];
+  using real = Real<Cfg>;
+  constexpr std::size_t NQ = tensor::star<Cfg>::Shape[0][0];
+  constexpr std::size_t Columns = tensor::star<Cfg>::Shape[0][1];
   std::array<Eigen::MatrixXd, Cell::Dim> directional;
   for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-    alignas(Alignment) std::array<real, tensor::star::size(0)> data{};
-    auto view = init::star::view<0>::create(data.data());
-    seissol::model::getTransposedCoefficientMatrix(material, dim, view);
+    alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> data{};
+    auto view = init::star<Cfg>::template view<0>::create(data.data());
+    seissol::model::getTransposedCoefficientMatrix<Cfg>(material, dim, view);
     directional[dim] = denseOf(view, NQ, Columns);
   }
   std::array<Eigen::MatrixXd, Cell::Dim + 1> operators;
@@ -335,22 +341,24 @@ auto operatorsOf(const MaterialT& material, const Eigen::Matrix3d& gradients)
       operators[dim] += gradients(dim, component) * directional[component];
     }
   }
-  alignas(Alignment) std::array<real, tensor::ET::size()> sourceData{};
-  auto sourceView = init::ET::view::create(sourceData.data());
-  seissol::model::getTransposedSourceCoefficientTensor(material, sourceView);
+  alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceData{};
+  auto sourceView = init::ET<Cfg>::view::create(sourceData.data());
+  seissol::model::getTransposedSourceCoefficientTensor<Cfg>(material, sourceView);
   operators[Cell::Dim] = denseOf(sourceView, NQ, Columns);
   return operators;
 }
 
 /// the derivative matrices the chain applies, as the mathematics has them
-inline auto stiffnessMatrices() -> std::array<Eigen::MatrixXd, Cell::Dim> {
+template <typename Cfg>
+auto stiffnessMatrices() -> std::array<Eigen::MatrixXd, Cell::Dim> {
+  using real = Real<Cfg>;
   std::array<Eigen::MatrixXd, Cell::Dim> stiffness;
   const auto read = [&](auto tag) {
     constexpr std::size_t Dim = decltype(tag)::value;
-    stiffness[Dim] =
-        mathMatrix(init::kDivMT::view<Dim>::create(const_cast<real*>(init::kDivMT::Values[Dim])),
-                   tensor::kDivMT::Shape[Dim][0],
-                   tensor::kDivMT::Shape[Dim][1]);
+    stiffness[Dim] = mathMatrix<Cfg>(init::kDivMT<Cfg>::template view<Dim>::create(
+                                         const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
+                                     tensor::kDivMT<Cfg>::Shape[Dim][0],
+                                     tensor::kDivMT<Cfg>::Shape[Dim][1]);
   };
   read(std::integral_constant<std::size_t, 0>{});
   read(std::integral_constant<std::size_t, 1>{});
@@ -369,111 +377,120 @@ inline auto randomGradients(std::mt19937& rng) -> Eigen::Matrix3d {
   return gradients;
 }
 
-template <bool Enabled>
+template <typename Cfg>
 void constantMaterial() {
-  if constexpr (Enabled) {
-    using Material = seissol::model::MaterialT;
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937 rng(20261013);
-    const auto stiffness = stiffnessMatrices();
-    for (std::size_t sample = 0; sample < 4; ++sample) {
-      const auto material = coefficients::configuredMaterial<Material>(rng);
-      const auto gradients = randomGradients(rng);
-      const auto operators = operatorsOf(material, gradients);
-      // the chain of the matrix form, every mode of every derivative: a derivative the kernel
-      // keeps fewer modes of has to be zero beyond them
-      const auto reference = [&](const Eigen::MatrixXd& field) {
-        std::vector<Eigen::MatrixXd> chain{field};
-        for (std::size_t k = 1; k < ConvergenceOrder; ++k) {
-          Eigen::MatrixXd next = chain.back() * operators[Cell::Dim];
-          for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-            next += stiffness[dim] * chain.back() * operators[dim];
-          }
-          chain.push_back(next);
+  using Material = model::MaterialOf<Cfg>;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261013);
+  const auto stiffness = stiffnessMatrices<Cfg>();
+  for (std::size_t sample = 0; sample < 4; ++sample) {
+    const auto material = coefficients::configuredMaterial<Material>(rng);
+    const auto gradients = randomGradients(rng);
+    const auto operators = operatorsOf<Cfg>(material, gradients);
+    // the chain of the matrix form, every mode of every derivative: a derivative the kernel keeps
+    // fewer modes of has to be zero beyond them
+    const auto reference = [&](const Eigen::MatrixXd& field) {
+      std::vector<Eigen::MatrixXd> chain{field};
+      for (std::size_t k = 1; k < Cfg::ConvergenceOrder; ++k) {
+        Eigen::MatrixXd next = chain.back() * operators[Cell::Dim];
+        for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+          next += stiffness[dim] * chain.back() * operators[dim];
         }
-        return chain;
-      };
-      compareChain<Enabled>(
-          std::vector<Material>(MaterialSampleCount, material), gradients, rng, reference);
-    }
+        chain.push_back(next);
+      }
+      return chain;
+    };
+    compareChain<Cfg>(
+        std::vector<Material>(MaterialSampleCount, material), gradients, rng, reference);
   }
 }
 
-template <bool Enabled>
+template <typename Cfg>
 void varyingMaterial() {
-  if constexpr (Enabled) {
-    using Material = seissol::model::MaterialT;
-    constexpr std::size_t Points = tensor::materialEval::Shape[0];
-    constexpr std::size_t Basis = tensor::materialEval::Shape[1];
-    static_assert(Points == MaterialSampleCount);
-    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-    std::mt19937 rng(20261014);
-    const auto stiffness = stiffnessMatrices();
-    // the material points and their weights: read a field there, project back from there
-    const Eigen::MatrixXd evaluate =
-        denseOf(init::materialEval::view::create(const_cast<real*>(init::materialEval::Values)),
-                Points,
-                Basis);
-    const Eigen::MatrixXd project = denseOf(
-        init::materialProject::view::create(const_cast<real*>(init::materialProject::Values)),
-        Basis,
-        Points);
-    // what the k-th derivative is projected onto
-    std::vector<Eigen::MatrixXd> projections{project};
-    for (std::size_t k = 1; k < ConvergenceOrder; ++k) {
-      projections.push_back(generated::NarrowedDerivatives
-                                ? projectionOntoDegree(ConvergenceOrder - 1 - k, project)
-                                : project);
-    }
+  using real = Real<Cfg>;
+  using Material = model::MaterialOf<Cfg>;
+  constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
+  constexpr std::size_t Basis = tensor::materialEval<Cfg>::Shape[1];
+  static_assert(Points == MaterialSampleCount);
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261014);
+  const auto stiffness = stiffnessMatrices<Cfg>();
+  // the material points and their weights: read a field there, project back from there
+  const Eigen::MatrixXd evaluate = denseOf(
+      init::materialEval<Cfg>::view::create(const_cast<real*>(init::materialEval<Cfg>::Values)),
+      Points,
+      Basis);
+  const Eigen::MatrixXd project =
+      denseOf(init::materialProject<Cfg>::view::create(
+                  const_cast<real*>(init::materialProject<Cfg>::Values)),
+              Basis,
+              Points);
+  // what the k-th derivative is projected onto
+  std::vector<Eigen::MatrixXd> projections{project};
+  for (std::size_t k = 1; k < Cfg::ConvergenceOrder; ++k) {
+    projections.push_back(generated::NarrowedDerivatives
+                              ? projectionOntoDegree<Cfg>(Cfg::ConvergenceOrder - 1 - k, project)
+                              : project);
+  }
 
-    for (std::size_t sample = 0; sample < 3; ++sample) {
-      std::vector<Material> materials;
-      for (std::size_t point = 0; point < Points; ++point) {
-        materials.push_back(coefficients::configuredMaterial<Material>(rng));
-      }
-      const auto gradients = randomGradients(rng);
-      std::vector<std::array<Eigen::MatrixXd, Cell::Dim + 1>> operators;
-      for (const auto& material : materials) {
-        operators.push_back(operatorsOf(material, gradients));
-      }
-      const auto reference = [&](const Eigen::MatrixXd& field) {
-        std::vector<Eigen::MatrixXd> chain{field};
-        for (std::size_t k = 1; k < ConvergenceOrder; ++k) {
-          const Eigen::MatrixXd& previous = chain.back();
-          Eigen::MatrixXd product = Eigen::MatrixXd::Zero(Points, previous.cols());
-          const Eigen::MatrixXd atPoints = evaluate * previous;
-          std::array<Eigen::MatrixXd, Cell::Dim> derivativeAtPoints;
-          for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-            derivativeAtPoints[dim] = evaluate * stiffness[dim] * previous;
-          }
-          for (std::size_t point = 0; point < Points; ++point) {
-            product.row(point) = atPoints.row(point) * operators[point][Cell::Dim];
-            for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-              product.row(point) += derivativeAtPoints[dim].row(point) * operators[point][dim];
-            }
-          }
-          chain.push_back(projections[k] * product);
-        }
-        return chain;
-      };
-      compareChain<Enabled>(materials, gradients, rng, reference);
+  for (std::size_t sample = 0; sample < 3; ++sample) {
+    std::vector<Material> materials;
+    for (std::size_t point = 0; point < Points; ++point) {
+      materials.push_back(coefficients::configuredMaterial<Material>(rng));
     }
+    const auto gradients = randomGradients(rng);
+    std::vector<std::array<Eigen::MatrixXd, Cell::Dim + 1>> operators;
+    for (const auto& material : materials) {
+      operators.push_back(operatorsOf<Cfg>(material, gradients));
+    }
+    const auto reference = [&](const Eigen::MatrixXd& field) {
+      std::vector<Eigen::MatrixXd> chain{field};
+      for (std::size_t k = 1; k < Cfg::ConvergenceOrder; ++k) {
+        const Eigen::MatrixXd& previous = chain.back();
+        Eigen::MatrixXd product = Eigen::MatrixXd::Zero(Points, previous.cols());
+        const Eigen::MatrixXd atPoints = evaluate * previous;
+        std::array<Eigen::MatrixXd, Cell::Dim> derivativeAtPoints;
+        for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+          derivativeAtPoints[dim] = evaluate * stiffness[dim] * previous;
+        }
+        for (std::size_t point = 0; point < Points; ++point) {
+          product.row(point) = atPoints.row(point) * operators[point][Cell::Dim];
+          for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
+            product.row(point) += derivativeAtPoints[dim].row(point) * operators[point][dim];
+          }
+        }
+        chain.push_back(projections[k] * product);
+      }
+      return chain;
+    };
+    compareChain<Cfg>(materials, gradients, rng, reference);
   }
 }
 
 } // namespace nodalderivatives
 
-TEST_CASE("Time derivatives against the matrix form") {
+TEST_CASE_TEMPLATE_DEFINE("Time derivatives against the matrix form" * doctest::test_suite("model"),
+                          Cfg,
+                          TimeDerivativesAgainstMatrixForm) {
   // every build that carries the coefficients of its operator binds the chain the same way
-  nodalderivatives::constantMaterial<FactoredStar>();
+  if constexpr (FactoredStar) {
+    nodalderivatives::constantMaterial<Cfg>();
+  }
 }
+TEST_CASE_TEMPLATE_APPLY(TimeDerivativesAgainstMatrixForm,
+                         ConfigsWhere<nodalderivatives::FormsDerivativeChain>);
 
-TEST_CASE("Nodal time derivatives where the material varies inside the cell") {
-  nodalderivatives::varyingMaterial<NodalMaterial>();
+TEST_CASE_TEMPLATE_DEFINE("Nodal time derivatives where the material varies inside the cell" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          NodalTimeDerivatives) {
+  if constexpr (NodalMaterial) {
+    nodalderivatives::varyingMaterial<Cfg>();
+  }
 }
+TEST_CASE_TEMPLATE_APPLY(NodalTimeDerivatives,
+                         ConfigsWhere<nodalderivatives::FormsDerivativeChain>);
 
 } // namespace seissol::unit_test
 
-#endif // SEISSOL_KERNELS_LINEARCKANELASTIC
-
-#endif // SEISSOL_TESTS_MODEL_NODALDERIVATIVES_T_H_
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALDERIVATIVES_T_H_

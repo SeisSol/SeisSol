@@ -96,13 +96,15 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # the time mirror makes the waves four times as fast from step 5 to step 15, and
 # the time steps four times as short: the 10 steps between become 40, so that
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
-# four times the CFL limit.
+# four times the CFL limit. It rescales the material of a cell, not the samples
+# of a material that varies inside the cell, which a build with MATERIAL_NODAL
+# forms its operator from, and such a build stops a run that asks for it.
 seissol_add_minitest(
     NAME itm-box48
     MESH box48
     PARAMETERS wave.par
     STEPS 20
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic material-nodal=false
     SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
         "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"

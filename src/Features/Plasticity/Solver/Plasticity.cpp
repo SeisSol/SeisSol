@@ -124,8 +124,8 @@ std::size_t
 
       real stressUpdate[model::plasticity::StressComponents];
       real pstrainUpdate[model::plasticity::StressComponents];
-      qEtaNodal[qp] +=
-          model::plasticity::relaxNode(node, plasticityData->mufactor, stressUpdate, pstrainUpdate);
+      qEtaNodal[qp] += model::plasticity::relaxNode(
+          node, plasticityData->mufactor[qp], stressUpdate, pstrainUpdate);
 
       for (int x = 0; x < model::plasticity::StressComponents; ++x) {
         const auto q = qp + NumTotalPoints * x;

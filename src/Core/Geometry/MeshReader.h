@@ -14,6 +14,7 @@
 
 #include <Eigen/Dense>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <unordered_map>
 #include <vector>
@@ -94,7 +95,10 @@ class MeshReader {
 
   /// Sets the time steps of the cells, for a reader that does not compute them while reading (see
   /// inlineTimestepCompute()); the cells all go into cluster 0 then (global time stepping).
-  void setTimesteps(const std::vector<double>& cellTimesteps);
+  /// Sets the time steps of the cells, and which of them are weight-adjusted (none where
+  /// `weightAdjusted` is empty), for a reader that does not cluster its cells while it reads them.
+  void setTimesteps(const std::vector<double>& cellTimesteps,
+                    const std::vector<std::uint8_t>& weightAdjusted);
 
   // scalingMatrix is stored column-major, i.e.
   // scalingMatrix_ij = scalingMatrix[j][i]

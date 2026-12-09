@@ -93,6 +93,16 @@ endforeach()
 set(SEISSOL_SOLVERS_USED ${SEISSOL_CONFIG_SOLVERS})
 list(REMOVE_DUPLICATES SEISSOL_SOLVERS_USED)
 
+# (here, where the solvers of the configurations are known: SOLVER=auto gives a poroelastic one the
+# space-time predictor)
+if (WITH_GPU AND MATERIAL_NODAL AND "stp" IN_LIST SEISSOL_SOLVERS_USED)
+  message(FATAL_ERROR
+    "MATERIAL_NODAL=ON is not available for the space-time predictor (stp) on a GPU: the "
+    "predictor at the samples keeps the whole space-time field of a cell at the sample points, "
+    "and tensorforge asks for more shared memory for it than a block has (144 KiB against "
+    "99 KiB on sm_120, order 6, double precision).")
+endif()
+
 if ((NOT SOLVER STREQUAL "auto") AND (NOT SOLVER IN_LIST SEISSOL_SOLVERS_USED))
   set(_materials ${SEISSOL_CONFIG_MATERIALS})
   list(REMOVE_DUPLICATES _materials)

@@ -39,6 +39,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -391,7 +392,7 @@ void SyntheticData<Cfg>::initPlasticity() {
               std::end(data.cohesionTimesCosAngularFriction),
               cohesion);
     std::fill(std::begin(data.sinAngularFriction), std::end(data.sinAngularFriction), 0);
-    data.mufactor = muFactor;
+    std::fill(std::begin(data.mufactor), std::end(data.mufactor), muFactor);
   }
 }
 
@@ -445,7 +446,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 
   real(*imposedStatePlus)[tensor::QInterpolated<Cfg>::size()] =
       faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
-  real(*fluxSolverPlus)[tensor::fluxSolver<Cfg>::size()] =
+  real(*fluxSolverPlus)[kernels::FaultFluxLayout<Cfg>::Size] =
       faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
   real** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>(Cfg());
   real** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
@@ -522,12 +523,12 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
 
   // the material on both sides
   auto* impAndEta = faults.var<DynamicRupture::ImpAndEta>(Cfg());
-  auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>();
-  auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>();
+  auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
+  auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   for (std::size_t face = 0; face < faults.size(); ++face) {
-    waveSpeedsPlus[face] = FaultMaterial;
-    waveSpeedsMinus[face] = FaultMaterial;
-    impAndEta[face] = dr::impedancesAndEta<Cfg>(FaultMaterial, FaultMaterial);
+    dr::setWaveSpeeds<Cfg>(waveSpeedsPlus[face], FaultMaterial);
+    dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
+    dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
   }
 
   // the initial state, the last stress source of a face, which is in effect from the start (its

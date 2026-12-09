@@ -91,6 +91,7 @@ struct WaveFieldFields {
   const char* mask;
   const char* plasticityMask;
   const char* integrationMask;
+  const char* material;
   const char* groups;
   const char* vtkorder;
   const char* computeRotation;
@@ -105,6 +106,7 @@ constexpr WaveFieldFields LegacyWaveFieldFields{.interval = "timeinterval",
                                                 .mask = "ioutputmask",
                                                 .plasticityMask = "iplasticitymask",
                                                 .integrationMask = "integrationmask",
+                                                .material = "materialoutput",
                                                 .groups = "outputgroups",
                                                 .vtkorder = "wavefieldvtkorder",
                                                 .computeRotation = "wavefieldcomputerotation",
@@ -118,6 +120,7 @@ constexpr WaveFieldFields BlockWaveFieldFields{.interval = "interval",
                                                .mask = "mask",
                                                .plasticityMask = "plasticitymask",
                                                .integrationMask = "integrationmask",
+                                               .material = "material",
                                                .groups = "groups",
                                                .vtkorder = "vtkorder",
                                                .computeRotation = "computerotation",
@@ -280,6 +283,8 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
       reader->readWithDefault(fields.integrationMask, std::string("0 0 0 0 0 0 0 0 0"));
   const auto integrationMask = quantityMasks(integrationMaskString, configs);
 
+  const auto material = reader->readWithDefault(fields.material, defaults.material);
+
   const auto groupsRaw = reader->readWithDefault(
       fields.groups, std::vector<int>(defaults.groups.begin(), defaults.groups.end()));
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
@@ -303,6 +308,7 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
                                    .outputMask = outputMask,
                                    .plasticityMask = plasticityMask,
                                    .integrationMask = integrationMask,
+                                   .material = material,
                                    .groups = groups,
                                    .computeRotation = computeRotation,
                                    .computeStrain = computeStrain,

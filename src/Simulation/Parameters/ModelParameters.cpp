@@ -11,6 +11,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
@@ -215,11 +216,58 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                                                            {"rusanov", NumericalFlux::Rusanov},
                                                        });
 
+  // A build that forms the operator where the material is sampled needs the samples of every cell,
+  // so it takes them unless told otherwise, and it cannot run without them.
+  const bool materialNodal =
+      reader->readWithDefault("materialnodal", NodalMaterial || defaults.materialNodal);
+  if (NodalMaterial && !materialNodal) {
+    logError() << "This build forms the operator where the material is sampled inside each cell "
+                  "(MATERIAL_NODAL=ON), so it needs materialnodal = 1.";
+  }
+  if (!NodalMaterial && materialNodal) {
+    logWarning() << "materialnodal = 1 samples the material inside each cell for the time step, "
+                    "the plasticity and the material output only; this build keeps one operator "
+                    "per cell (MATERIAL_NODAL=OFF).";
+  }
+
+  // Where the material jumps inside a cell, lifting the fluxes with the material at the face is
+  // unstable; such a cell lifts them without material and applies it afterwards (WeightAdjustable).
+  // A build that can do that does it by default where the impedances of a cell spread by more than
+  // a factor of two.
+  double weightAdjustedRatio = reader->readWithDefault(
+      "weightadjustedratio", WeightAdjustable ? 2.0 : defaults.weightAdjustedRatio);
+  if (weightAdjustedRatio < 0.0) {
+    logError() << "weightadjustedratio has to be zero, which weight-adjusts no cell, or positive; "
+                  "but it is"
+               << weightAdjustedRatio << ".";
+  }
+  if (weightAdjustedRatio > 0.0 && !WeightAdjustable) {
+    logWarning() << "weightadjustedratio is ignored: a cell is weight-adjusted where the material "
+                    "varies inside it (MATERIAL_NODAL=ON).";
+    weightAdjustedRatio = 0.0;
+  }
+  // A material that varies smoothly inside a cell keeps the plain lift stable where a jump of the
+  // same spread does not; a cell whose impedances spread by more than the ratio is weight-adjusted
+  // where they, less their projection onto the polynomials of one degree below the cell's, still
+  // spread by more than this (ImpedanceJump).
+  const double weightAdjustedJumpRatio =
+      reader->readWithDefault("weightadjustedjumpratio", defaults.weightAdjustedJumpRatio);
+  if (weightAdjustedRatio > 0.0 &&
+      (flux == NumericalFlux::Rusanov || fluxNearFault == NumericalFlux::Rusanov)) {
+    // the Rusanov penalty acts on the state, which a cell without material at its faces would
+    // have to weigh with the material there first
+    logWarning() << "A weight-adjusted cell takes the Godunov flux on all of its faces; the "
+                    "Rusanov flux applies to the other cells only.";
+  }
+
   return WavePropagationParameters{.flux = flux,
                                    .fluxNearFault = fluxNearFault,
                                    .freqCentral = freqCentral,
                                    .freqRatio = freqRatio,
                                    .useCellHomogenizedMaterial = useCellHomogenizedMaterial,
+                                   .materialNodal = materialNodal,
+                                   .weightAdjustedRatio = weightAdjustedRatio,
+                                   .weightAdjustedJumpRatio = weightAdjustedJumpRatio,
                                    .gravitationalAcceleration = gravitationalAcceleration};
 }
 

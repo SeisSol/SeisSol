@@ -239,6 +239,8 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
         secondaryCellInformation[index].rank = rank;
         secondaryCellInformation[index].globalId = element.globalId;
         secondaryCellInformation[index].group = element.group;
+        // decided where its time step is (see WeightAdjustable)
+        cellInformation[index].weightAdjusted = element.weightAdjusted;
         for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
           secondaryCellInformation[index].neighborRanks[face] = element.neighborRanks[face];
           cellInformation[index].faceTypes[face] = element.boundaries[face];

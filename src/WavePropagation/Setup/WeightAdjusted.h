@@ -9,10 +9,10 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SETUP_WEIGHTADJUSTED_H_
 
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 
@@ -53,10 +53,10 @@ constexpr double weightAdjustedTimestepScale(std::size_t order) {
  * Which cells are weight-adjusted (see WeightAdjustable), and how much shorter their time step is.
  *
  * A cell is where its impedances spread by more than the ratio the run asks for
- * (ModelParameters::weightAdjustedRatio) over the points its material is asked at -- the samples
- * the operator is formed at and the points of its faces the flux is integrated at -- and they are
- * not close to a material that varies smoothly (ImpedanceJump). Lifting the fluxes with the
- * material at the face grows where the material jumps inside a cell, the more the higher the
+ * (WavePropagationParameters::weightAdjustedRatio) over the points its material is asked at -- the
+ * samples the operator is formed at and the points of its faces the flux is integrated at -- and
+ * they are not close to a material that varies smoothly (ImpedanceJump). Lifting the fluxes with
+ * the material at the face grows where the material jumps inside a cell, the more the higher the
  * contrast. In an acoustic prototype it did so, for a jump at one place against the points, at
  * order 4 from an impedance ratio of 4 on, at order 5 at 10, at orders 3 and 6 not up to 10; at
  * order 3 from 5 on where the jump lies elsewhere, and nowhere for a transition over a tenth of a
@@ -90,10 +90,10 @@ class ImpedanceSpread {
   [[nodiscard]] double ratio() const { return std::max(ratioP(), ratioS()); }
 
   /// What the time step of a weight-adjusted cell is shortened by against the one its largest wave
-  /// speed permits, at the order of the scheme: c / r for the P waves, c as the order permits
-  /// (weightAdjustedTimestepScale), and the same for the S waves weighed with their speed against
-  /// the largest P wave speed; one at most.
-  [[nodiscard]] double timestepFactor(std::size_t order = ConvergenceOrder) const {
+  /// speed permits, at the order `order` of the scheme: c / r for the P waves, c as the order
+  /// permits (weightAdjustedTimestepScale), and the same for the S waves weighed with their speed
+  /// against the largest P wave speed; one at most.
+  [[nodiscard]] double timestepFactor(std::size_t order) const {
     const double pWaves = ratioP();
     const double sWaves = pWaveSpeed_ > 0.0 ? sWaveSpeed_ / pWaveSpeed_ * ratioS() : 0.0;
     return std::min(1.0, weightAdjustedTimestepScale(order) / std::max(pWaves, sWaves));
@@ -135,10 +135,11 @@ class ImpedanceSpread {
  * not tell them apart: it follows the samples of a jump so closely that the cells it leaves out
  * make the plain lift grow.
  */
+template <typename Cfg>
 class ImpedanceJump {
   public:
-  /// how many samples the material has in a cell (init::materialNodes)
-  static constexpr std::size_t Samples = tensor::materialEval::Shape[0];
+  /// how many samples the material has in a cell of the configuration `Cfg` (init::materialNodes)
+  static constexpr std::size_t Samples = tensor::materialEval<Cfg>::Shape[0];
 
   /// how many points of the faces of a cell the material is read at where the flux varies along a
   /// face: those it is integrated at, face by face (FacePointGenerator::fluxPoints)
@@ -147,7 +148,7 @@ class ImpedanceJump {
   /// The modes of the cell the polynomials up to one degree below the cell's are given in: the
   /// projection onto them with the weights of the rule of the samples (init::materialFit) has a row
   /// per mode, which in a hierarchical and orthogonal basis is zero past the modes of that degree.
-  static constexpr std::size_t FitModes = tensor::materialFit::Shape[0];
+  static constexpr std::size_t FitModes = tensor::materialFit<Cfg>::Shape[0];
 
   /// those modes at the points of the faces
   using FaceBasis = std::array<std::array<double, FitModes>, FacePoints>;
@@ -159,8 +160,8 @@ class ImpedanceJump {
     FaceBasis basis{};
     for (std::size_t point = 0; point < FacePoints; ++point) {
       const auto xi = referencePoint(point);
-      const basisFunction::SampledBasisFunctions<double> sampled(
-          ConvergenceOrder, xi[0], xi[1], xi[2]);
+      const basis_function::SampledBasisFunctions<double> sampled(
+          Cfg::ConvergenceOrder, xi[0], xi[1], xi[2]);
       for (std::size_t mode = 0; mode < FitModes; ++mode) {
         basis[point][mode] = sampled.data()[mode];
       }
@@ -206,8 +207,10 @@ class ImpedanceJump {
 
   [[nodiscard]] double residualRatio(const std::array<double, Samples>& values,
                                      const std::array<double, FacePoints>& faceValues) const {
-    const auto project = init::materialFit::view::create(init::materialFit::Values);
-    const auto evaluate = init::materialEval::view::create(init::materialEval::Values);
+    const auto project = init::materialFit<Cfg>::view::create(
+        const_cast<Real<Cfg>*>(init::materialFit<Cfg>::Values));
+    const auto evaluate = init::materialEval<Cfg>::view::create(
+        const_cast<Real<Cfg>*>(init::materialEval<Cfg>::Values));
     std::array<double, FitModes> modes{};
     for (std::size_t mode = 0; mode < FitModes; ++mode) {
       for (std::size_t sample = 0; sample < Samples; ++sample) {
@@ -256,10 +259,10 @@ class ImpedanceJump {
   std::size_t withShear_{0};
 };
 
-/// Whether a cell is weight-adjusted, for the ratios the run asks for (ModelParameters): where its
-/// impedances spread by more than `ratioThreshold`, and less their projection still by more than
-/// `jumpThreshold` (ImpedanceJump). None is where `ratioThreshold` is zero; with a `jumpThreshold`
-/// of one at most, every cell whose impedances spread by more than the ratio is.
+/// Whether a cell is weight-adjusted, for the ratios the run asks for (WavePropagationParameters):
+/// where its impedances spread by more than `ratioThreshold`, and less their projection still by
+/// more than `jumpThreshold` (ImpedanceJump). None is where `ratioThreshold` is zero; with a
+/// `jumpThreshold` of one at most, every cell whose impedances spread by more than the ratio is.
 inline bool
     isWeightAdjusted(double ratio, double jump, double ratioThreshold, double jumpThreshold) {
   return ratioThreshold > 0.0 && ratio > ratioThreshold &&

@@ -9,15 +9,21 @@
 #include "Estimator.h"
 
 #include "Alignment.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utils/logger.h>
 #include <vector>
@@ -127,6 +133,29 @@ auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference,
     factors[config] = factor;
   }
   return factors;
+}
+
+auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
+  std::vector<double> shares(builtConfigCount(), 0.0);
+  for (const auto config : configs) {
+    shares[config] = dispatchConfig(config, [](auto cfg) {
+      using Cfg = decltype(cfg);
+      const kernels::Spacetime<Cfg> spacetime{};
+      const kernels::Local<Cfg> local{};
+      const kernels::Neighbor<Cfg> neighbor{};
+      std::array<FaceType, Cell::NumFaces> faceTypes{};
+      faceTypes.fill(FaceType::Regular);
+      const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
+      auto regular = spacetime.metrics();
+      regular += local.metrics(faceTypes);
+      regular += neighbor.metrics(faceTypes, drMapping).first;
+      const auto extra = neighbor.weightAdjustMetrics();
+      return regular.hardwareFlop == 0 ? 0.0
+                                       : static_cast<double>(extra.hardwareFlop) /
+                                             static_cast<double>(regular.hardwareFlop);
+    });
+  }
+  return shares;
 }
 
 auto hostDeviceSwitch() -> int {

@@ -274,17 +274,13 @@ if (CURVILINEAR AND EQUATIONS MATCHES "visco|poro")
     "the rate of the momentum in the weak form, and its volume term together with a source "
     "term has not been done.")
 endif()
-# The code generation has what builds on the factored star, but the cells cannot carry it yet: their
-# data and its setup for a material sampled inside a cell and for curved and weight-adjusted cells
-# follow.
-foreach(_option MATERIAL_NODAL CURVILINEAR)
-  if (${_option})
-    message(FATAL_ERROR
-      "${_option}=ON is not available yet: the setup of the cells for a material that varies "
-      "inside a cell and for curved cells has not been ported onto the data of the cells and "
-      "their setup here.")
-  endif()
-endforeach()
+# The code generation has curved cells, but the cells cannot carry them yet: their geometry, its
+# setup and the reading of curved meshes follow.
+if (CURVILINEAR)
+  message(FATAL_ERROR
+    "CURVILINEAR=ON is not available yet: the setup of curved cells has not been ported onto the "
+    "data of the cells and their setup here.")
+endif()
 # Likewise the bases besides the Dubiner one: the code generation and the sampling of the basis have
 # them, the plasticity, the dynamic rupture and the checkpoints not yet.
 if (NOT BASIS STREQUAL "dubiner")
@@ -508,13 +504,6 @@ if (WITH_GPU)
         message(FATAL_ERROR
             "CURVILINEAR=ON is not available on a GPU: a curved face carries its rotation "
             "per node, and no device kernel has been generated or checked for that yet.")
-    endif()
-    if (MATERIAL_NODAL AND SOLVER STREQUAL "stp")
-        message(FATAL_ERROR
-            "MATERIAL_NODAL=ON is not available for SOLVER=stp on a GPU: the space-time "
-            "predictor at the samples keeps the whole space-time field of a cell at the "
-            "sample points, and tensorforge asks for more shared memory for it than a "
-            "block has (144 KiB against 99 KiB on sm_120, order 6, double precision).")
     endif()
     if (FACTORED_STAR AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
         # the kernels and the host have to agree, so this has to happen before
