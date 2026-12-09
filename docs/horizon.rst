@@ -1,0 +1,173 @@
+..
+  SPDX-FileCopyrightText: 2026 SeisSol Group
+
+  SPDX-License-Identifier: BSD-3-Clause
+  SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+
+  SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+Horizon (TACC)
+==============
+
+Horizon is a GPU system of the Texas Advanced Computing Center (TACC). Its GPU nodes consist of:
+
+- 4× NVIDIA B200 GPUs (``sm_100``),
+- 2× NVIDIA Grace CPUs with 72 Arm Neoverse V2 cores each, and about 950 GB of memory.
+
+We run one MPI rank per GPU, i.e. four per node, each with 36 of the 144 cores. The architecture settings for
+SeisSol are ``sm_100`` for the GPU and ``sve128`` for the CPU, with ``-mcpu=grace`` as compiler flag.
+
+These instructions were tested in December 2026 with SeisSol master.
+
+Environment
+~~~~~~~~~~~
+
+The login nodes give a user only one core: build in a job (see below).
+The default modules of Horizon are the NVIDIA HPC SDK 26.9 with CUDA 13.3 and Open MPI 5.0.11. We take the parallel
+HDF5 and the Open MPI of the GCC 16 modules, which brings the CUDA 13.3 of the HPC SDK along. Its ``nvcc``, however,
+does not accept GCC 16 as host compiler: SeisSol and the libraries below are compiled with the system GCC 14
+(``/usr/bin/gcc``). Put the following into a file, e.g. ``$SEISSOL_PREFIX/env.sh``, and source it for building and in
+the job scripts:
+
+.. code-block:: bash
+
+    module reset
+    # in this order: the GCC module replaces the HPC SDK, and loads HDF5 and Open MPI again for GCC 16
+    module load phdf5/2.1.1
+    module load nvidia/26.9
+    module load gcc/16.2
+
+    export SEISSOL_PREFIX=<your-install-folder>
+    source $SEISSOL_PREFIX/bin/activate
+
+    export LD_LIBRARY_PATH=$SEISSOL_PREFIX/lib:$SEISSOL_PREFIX/lib64:$LD_LIBRARY_PATH
+    export CMAKE_PREFIX_PATH=$SEISSOL_PREFIX:$CMAKE_PREFIX_PATH
+    export PKG_CONFIG_PATH=$SEISSOL_PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH
+    export CC=/usr/bin/gcc CXX=/usr/bin/g++ FC=/usr/bin/gfortran
+
+The Python environment (once, before the first ``source``) holds the code generators, PSpaMM and TensorForge:
+
+.. code-block:: bash
+
+    python3 -m venv $SEISSOL_PREFIX
+    source $SEISSOL_PREFIX/bin/activate
+    pip install numpy pyyaml ninja
+    pip install git+https://github.com/SeisSol/PSpaMM.git git+https://github.com/SeisSol/TensorForge.git
+
+Libraries
+~~~~~~~~~
+
+What the modules do not provide: Eigen, ParMETIS (with 64-bit indices), yaml-cpp, NetCDF and ASAGI (for material
+files in the NetCDF format), and easi (with ASAGI, and with the Lua of the system, which evaluates
+``!FunctionMap``). The default CMake of Horizon is version 4, which needs ``CMAKE_POLICY_VERSION_MINIMUM`` for
+yaml-cpp 0.8.0.
+
+.. code-block:: bash
+
+    # Eigen 5.0.0 (headers only)
+    cmake -S eigen-5.0.0 -B eigen-5.0.0/build -GNinja -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX
+    ninja -C eigen-5.0.0/build install
+
+    # ParMETIS 4.0.3, with 64-bit indices
+    sed -i 's/IDXTYPEWIDTH 32/IDXTYPEWIDTH 64/g' parmetis-4.0.3/metis/include/metis.h
+    make -C parmetis-4.0.3 config cc=mpicc cxx=mpicxx prefix=$SEISSOL_PREFIX
+    make -C parmetis-4.0.3 install
+    cp parmetis-4.0.3/build/Linux-aarch64/libmetis/libmetis.a $SEISSOL_PREFIX/lib
+    cp parmetis-4.0.3/metis/include/metis.h $SEISSOL_PREFIX/include
+
+    # yaml-cpp 0.8.0
+    cmake -S yaml-cpp-0.8.0 -B yaml-cpp-0.8.0/build -GNinja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX -DYAML_CPP_BUILD_TESTS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    ninja -C yaml-cpp-0.8.0/build install
+
+    # NetCDF 4.10.1, on the parallel HDF5 of the modules
+    cd netcdf-c-4.10.1
+    CC=mpicc ./configure --prefix=$SEISSOL_PREFIX
+    make -j 32 install
+    cd ..
+
+    # ASAGI
+    git clone --recursive https://github.com/TUM-I5/ASAGI.git asagi
+    cmake -S asagi -B asagi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
+      -DSHARED_LIB=OFF -DSTATIC_LIB=ON -DTESTS=OFF
+    ninja -C asagi/build install
+
+    # easi
+    git clone --recursive https://github.com/SeisSol/easi.git
+    cmake -S easi -B easi/build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$SEISSOL_PREFIX \
+      -DASAGI=ON -DLUA=ON -DIMPALAJIT=OFF -DEASICUBE=OFF
+    ninja -C easi/build install
+
+Compiling SeisSol
+~~~~~~~~~~~~~~~~~
+
+Build on a compute node, e.g. in a job of one node on ``gpu-dev`` (see the partitions below) with ``ninja -j 120``; a
+build of two configurations takes about 15 minutes.
+
+.. code-block:: bash
+
+    git clone --recursive https://github.com/SeisSol/SeisSol.git seissol
+    cmake -S seissol -B seissol/build -GNinja -DCMAKE_BUILD_TYPE=Release \
+      -DDEVICE_BACKEND=cuda -DDEVICE_ARCH=sm_100 -DCMAKE_CUDA_ARCHITECTURES=100 -DHOST_ARCH=sve128 \
+      -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++ -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ \
+      -DCMAKE_C_FLAGS=-mcpu=grace -DCMAKE_CXX_FLAGS=-mcpu=grace -DCMAKE_CUDA_FLAGS=-mcpu=grace \
+      "-DCONFIGS=elastic-o6-f32" -DASAGI=ON -DNETCDF=ON -DGRAPH_PARTITIONING_LIBS=parmetis -DNEW_BINARY_NAMING=ON
+    ninja -C seissol/build -j 120
+
+The build directory then holds ``seissol`` and ``seissol-launch``. For a fully coupled model with a water layer, build
+the acoustic configuration next to the elastic one (``"-DCONFIGS=elastic-o6-f32;acoustic-o6-f32"``) and give the water
+its own configuration with ``ConfigMap`` (see :ref:`several_configurations`).
+
+The HPC SDK also brings NCCL and NVSHMEM, for the transfer modes of the halo exchange other than the default (see
+:ref:`gpu-env`): add ``-DCCL=ON -DSHMEM=ON`` with
+``-DNCCL_INCLUDE_DIRS=$NV/comm_libs/13.3/nccl/include -DNCCL_LIBRARIES=$NV/comm_libs/13.3/nccl/lib/libnccl.so``
+and ``-DNVSHMEM_DIR=$NV/comm_libs/13.3/nvshmem/lib/cmake/nvshmem``, where ``NV=/home1/apps/nvidia/Linux_aarch64/26.9``.
+
+Running Jobs
+~~~~~~~~~~~~
+
+A job script for four ranks per node, one per GPU. ``seissol-launch`` gives each rank the GPU of its local rank; each
+rank holds 36 cores, of which 35 run the OpenMP workers, and the last is left to the threads that advance the
+communication and write the outputs.
+
+.. code-block:: bash
+
+    #!/bin/bash
+    #SBATCH -J seissol
+    #SBATCH -A <your-project>
+    #SBATCH -p gpu
+    #SBATCH -N <number-of-nodes>
+    #SBATCH --ntasks-per-node=4
+    #SBATCH --cpus-per-task=36
+    #SBATCH --gpus-per-node=4
+    #SBATCH --exclusive
+    #SBATCH -t 01:00:00
+
+    source <your-install-folder>/env.sh
+
+    export OMP_NUM_THREADS=35 OMP_PLACES="cores(35)" OMP_PROC_BIND=close
+
+    # srun does not take the CPUs per task from the job script
+    srun --ntasks-per-node=4 --cpus-per-task=36 ./seissol-launch ./seissol parameters.par
+
+With ``mpirun`` instead of ``srun``, the wrapper takes the local rank from Open MPI (``OMPI_COMM_WORLD_LOCAL_RANK``);
+a wrapper of your own has to do the same, as ``SLURM_LOCALID`` then does not tell the ranks of a node apart, and all
+of them would end up on the first GPU.
+
+The partitions, as of December 2026 (``sacctmgr show qos`` lists the limits of their QOS):
+
+- ``gpu-dev``: up to 8 nodes, 2 hours, one running job per user; for tests and builds.
+- ``gpu``: up to 64 nodes per job, and 96 per user.
+- ``gpu-large``: up to 256 nodes per job, one running job per user.
+
+``scripts/benchmark/machines/horizon.yaml`` is the machine profile of the strong-scaling scripts
+(:ref:`strong-scaling`) for Horizon; it picks the partition by the size of a job.
+
+Known issues
+~~~~~~~~~~~~
+
+- Now and then, a run dies at its start with ``ibv_reg_mr(...) failed: Connection timed out`` from UCX, followed by
+  ``ucx send failed``, on different nodes from time to time and in any transfer mode. In November 2026, this happened
+  in about a third of our jobs of 128 nodes. Submit the job again.
+- TACC's ``sbatch`` checks the allocation before it submits: a project whose balance is negative cannot submit jobs.
+  ``/usr/local/etc/taccinfo`` shows the balance.
