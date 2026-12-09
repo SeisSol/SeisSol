@@ -268,13 +268,6 @@ if (CURVILINEAR AND NOT MATERIAL_OPERATOR STREQUAL "assembled")
     "operator at every point once per kernel, where the factored form would fold it at "
     "every application.")
 endif()
-# Likewise the bases besides the Dubiner one: the code generation and the sampling of the basis have
-# them, the plasticity, the dynamic rupture and the checkpoints not yet.
-if (NOT BASIS STREQUAL "dubiner")
-  message(FATAL_ERROR
-    "BASIS=${BASIS} is not available yet: the plasticity, the dynamic rupture and the "
-    "checkpoints here still take the Dubiner basis.")
-endif()
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})

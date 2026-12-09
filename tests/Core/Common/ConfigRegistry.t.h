@@ -103,6 +103,7 @@ TEST_CASE("Built configurations" * doctest::test_suite("common")) {
             std::string::npos);
     }
     CHECK(description.find(std::string(drQuadRuleName(builtDRQuadRule()))) != std::string::npos);
+    CHECK(description.find(std::string(basisName(builtBasis()))) != std::string::npos);
   }
 
   SUBCASE("Configurations of one material share their solver") {

@@ -42,6 +42,8 @@ const std::vector<BuiltConfig>& builtConfigs() {
 
 DRQuadRuleType builtDRQuadRule() { return DRQuadRule; }
 
+BasisType builtBasis() { return BuildBasis; }
+
 std::size_t builtConfigCount() { return builtConfigs().size(); }
 
 const ConfigValue& configValue(ConfigId id) { return builtConfigs().at(id).config; }
@@ -106,6 +108,7 @@ std::string describeBuiltConfigs() {
   }
   stream << "Dynamic rupture quadrature rule (all configurations): "
          << drQuadRuleName(builtDRQuadRule()) << "\n";
+  stream << "Basis (all configurations): " << basisName(builtBasis()) << "\n";
   return stream.str();
 }
 

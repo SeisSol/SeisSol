@@ -25,6 +25,7 @@
 #include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
@@ -198,16 +199,25 @@ initializer::FaceSamples samplesOf(LTS::Storage& storage) {
   return faceSamples;
 }
 
-/// The unknowns of a cell of the configuration `Cfg` in the constant state `state`.
+/// The unknowns of a cell of the configuration `Cfg` in the constant state `state`, in the basis of
+/// the build: the coefficient of every function times the one of the function one.
 template <typename Cfg>
 std::vector<Real<Cfg>> constantState(const std::vector<double>& state) {
   std::vector<Real<Cfg>> dofs(tensor::Q<Cfg>::size(), 0);
   auto view = init::Q<Cfg>::view::create(dofs.data());
   const auto quantities =
       std::min<std::size_t>(state.size(), model::MaterialOf<Cfg>::NumQuantities);
+  constexpr std::size_t Functions = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t quantity = 0; quantity < quantities; ++quantity) {
-      multisim::multisimWrap<Cfg>(view, sim, 0, quantity) = static_cast<Real<Cfg>>(state[quantity]);
+    for (std::size_t function = 0; function < Functions; ++function) {
+      const double coefficient = basis_function::constantCoefficient(function);
+      if (coefficient == 0.0) {
+        continue;
+      }
+      for (std::size_t quantity = 0; quantity < quantities; ++quantity) {
+        multisim::multisimWrap<Cfg>(view, sim, function, quantity) =
+            static_cast<Real<Cfg>>(coefficient * state[quantity]);
+      }
     }
   }
   return dofs;
