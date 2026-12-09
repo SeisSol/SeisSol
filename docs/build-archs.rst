@@ -227,10 +227,10 @@ For GPUs, SeisSol supports two types of memory management on GPUs.
 * **split**: separate host and device buffers which are synchronized for e.g. IO
 * **unified**: combined host-device buffers which are transferred by the system as needed
 
-As default, SeisSol will use unified host-device buffers by default on all systems where the CPU can freely access
-GPU memory, i.e. the Nvidia Superchips (e.g. GH100, e.g. GH200) and the AMD APUs (e.g. MI300A).
-
-In all other cases, split host-device buffers will be used as default.
+SeisSol uses split buffers by default, also on the systems where the CPU can access the memory of the GPU freely,
+i.e. the Nvidia superchips (e.g. GH200, GB200) and the AMD APUs (e.g. MI300A): separate buffers keep what the host
+reads (e.g. for the outputs) apart from what the device works on. On those systems, ``SEISSOL_USM=1`` switches to
+unified buffers, which saves the copies the host keeps of the data; the log of a run points this out.
 
 The following architectures are supported:
 
@@ -282,12 +282,12 @@ The following architectures are supported:
      - ``cuda``
      - Nvidia Hopper
      - Nvidia H100, H200
-     - split; unified on GH superchip
+     - split; unified possible on GH superchip
    * - ``sm_100``
      - ``cuda``
      - Nvidia Blackwell
      - Nvidia B100, B200
-     - split; unified on GB superchip
+     - split; unified possible on GB superchip
    * - ``sm_101``
      - ``cuda``
      - Nvidia Blackwell
@@ -297,7 +297,7 @@ The following architectures are supported:
      - ``cuda``
      - Nvidia Blackwell
      - Nvidia B300
-     - split; unified on GB superchip
+     - split; unified possible on GB superchip
    * - ``sm_107``
      - ``cuda``
      - Nvidia Blackwell
@@ -342,7 +342,7 @@ The following architectures are supported:
      - ``hip``
      - AMD CDNA 3
      - AMD Instinct MI300A, MI300X
-     - split [#xnack1]_; unified on MI300A
+     - split [#xnack1]_; unified possible on MI300A
    * - ``gfx950``
      - ``hip``
      - AMD CDNA 4
