@@ -67,6 +67,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   frontera
   frontier
   horizon
+  vista
   heisenbug
   leonardo
   lumi
