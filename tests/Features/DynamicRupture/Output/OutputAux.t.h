@@ -8,8 +8,20 @@
 #include <doctest.h>
 
 #include "Core/Common/Constants.h"
+#include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
+#include "Core/Geometry/IsoparametricTransform.h"
+#include "Core/Numerical/BasisFunction.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
+#include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
+#include "GeneratedCode/tensor.h"
+#include "TestConfigs.h"
+#include "TestHelper.h"
 
 #include <array>
 #include <cmath>
@@ -17,6 +29,8 @@
 #include <cstdint>
 #include <numbers>
 #include <numeric>
+#include <random>
+#include <type_traits>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -262,6 +276,140 @@ TEST_CASE("fault output cell properties" * doctest::test_suite("dynamicrupture")
     for (std::size_t cell = 0; cell < 2; ++cell) {
       CHECK(static_cast<std::size_t>(faultTagOfCell(points, order, cell, 1, 1)) !=
             globalFaceIdOfCell(points, order, cell, 1, 1));
+    }
+  }
+}
+
+TEST_CASE("closestPointOnFace" * doctest::test_suite("dynamicrupture")) {
+  using VectorT = geometry::CellTransform::VectorEigenT;
+  using FaceVectorT = geometry::FaceTransform::FaceVectorT;
+  const std::array<VectorT, Cell::NumVertices> vertices{VectorT(0.1, 0.2, -0.3),
+                                                        VectorT(2.1, 0.0, 0.4),
+                                                        VectorT(-0.2, 1.7, 0.1),
+                                                        VectorT(0.3, 0.1, 2.2)};
+  constexpr std::size_t Side = 1;
+  const std::vector<FaceVectorT> points{
+      FaceVectorT(0.2, 0.3), FaceVectorT(0.6, 0.1), FaceVectorT(0.05, 0.85)};
+
+  SUBCASE("A plane face projects orthogonally") {
+    const geometry::AffineFaceTransform face{geometry::AffineTransform(vertices),
+                                             geometry::ReferenceFaceMap(Side)};
+    for (const auto& point : points) {
+      const VectorT normal = face.normal(point).normalized();
+      const VectorT off = face.refToSpace(point) + 0.3 * normal;
+      const auto found = closestPointOnFace(face, off, FaceVectorT(1.0 / 3, 1.0 / 3));
+      CHECK((found - point).norm() == AbsApprox(0.0).epsilon(1e-12));
+    }
+  }
+
+  SUBCASE("A curved face gives the foot of the perpendicular") {
+    // bend the cell: every edge midpoint moves off the straight edge
+    constexpr std::array<std::array<std::size_t, 2>, 6> Edges{
+        {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}}};
+    std::array<VectorT, 6> midpoints{};
+    for (std::size_t edge = 0; edge < Edges.size(); ++edge) {
+      midpoints[edge] = 0.5 * (vertices[Edges[edge][0]] + vertices[Edges[edge][1]]) +
+                        0.05 * VectorT(1.0 + edge, -0.5 * edge, 0.3);
+    }
+    const geometry::IsoparametricFaceTransform face(
+        geometry::IsoparametricTransform::fromEdgeMidpoints(vertices, midpoints),
+        geometry::ReferenceFaceMap(Side));
+    for (const auto& point : points) {
+      // a point off the face along its normal, closer than the face curves away
+      const VectorT normal = face.normal(point).normalized();
+      const VectorT off = face.refToSpace(point) + 0.02 * normal;
+      const auto found = closestPointOnFace(face, off, FaceVectorT(1.0 / 3, 1.0 / 3));
+      CHECK((found - point).norm() == AbsApprox(0.0).epsilon(1e-10));
+      // and a point on the face is found where it is
+      const auto onFace = closestPointOnFace(face, face.refToSpace(point), FaceVectorT(0.3, 0.3));
+      CHECK((onFace - point).norm() == AbsApprox(0.0).epsilon(1e-12));
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("A face trace read at a point of a fault is the field there" *
+                       doctest::test_suite("dynamicrupture"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using real = Real<Cfg>;
+  // The fault output reads either side at a point from the traces the two write on the face, with
+  // the face basis at the point in the reference face of the plus side (getFaceBasisFunctions).
+  // The plus side writes its traces in its own parametrisation of the face, the minus side
+  // reflected into it, so the trace of either side read there is its field at the point of its
+  // own cell the face point maps to: through the face itself for the plus side, and through the
+  // face as the neighbour sees it for the minus side.
+  constexpr auto BasisDim = multisim::BasisDim<Cfg>;
+  constexpr std::size_t Basis = tensor::I<Cfg>::Shape[BasisDim];
+  constexpr std::size_t Quantities = tensor::I<Cfg>::Shape[BasisDim + 1];
+  constexpr std::size_t Modes = tensor::faceTrace<Cfg>::Shape[BasisDim];
+  constexpr double Tolerance = std::is_same_v<real, double> ? 1e-12 : 1e-5;
+
+  // the reference cell itself, so that a point of a face is the point of the cell it maps to
+  const geometry::AffineTransform reference(std::array<CoordinateT, Cell::NumVertices>{
+      CoordinateT{0, 0, 0}, CoordinateT{1, 0, 0}, CoordinateT{0, 1, 0}, CoordinateT{0, 0, 1}});
+
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 rng(20261020);
+  std::normal_distribution<double> gauss(0.0, 1.0);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+
+  std::array<real, tensor::I<Cfg>::size()> field{};
+  for (auto& value : field) {
+    value = static_cast<real>(gauss(rng));
+  }
+  const auto fieldView = init::I<Cfg>::view::create(field.data());
+
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    for (std::size_t side = 0; side < 2; ++side) {
+      CAPTURE(face);
+      CAPTURE(side);
+      std::array<real, tensor::faceTrace<Cfg>::size()> trace{};
+      kernel::faceTrace<Cfg> krnl{};
+      krnl.bindGlobals(seissol::Pool<Cfg>::host());
+      krnl.I = field.data();
+      krnl.faceTrace = trace.data();
+      krnl.execute(face, side);
+      const auto traceView = init::faceTrace<Cfg>::view::create(trace.data());
+
+      const geometry::ReferenceFaceMap plus(face);
+      const geometry::ReferenceFaceMap map(
+          face, side == 0 ? geometry::FaceOrientation::Local : geometry::FaceOrientation::Rotate0);
+      for (std::size_t sample = 0; sample < 5; ++sample) {
+        // a point of the reference triangle
+        double chi = unit(rng);
+        double tau = unit(rng);
+        if (chi + tau > 1.0) {
+          chi = 1.0 - chi;
+          tau = 1.0 - tau;
+        }
+        const geometry::ReferenceFaceMap::FaceVectorT onFace(chi, tau);
+        const auto onPlus = plus.faceToCell(onFace);
+        const auto faceBasis = dr::getFaceBasisFunctions<Cfg>(
+            CoordinateT{onPlus(0), onPlus(1), onPlus(2)}, reference, face);
+        REQUIRE(faceBasis.size() == Modes);
+        const auto inCell = map.faceToCell(onFace);
+        const basis_function::SampledBasisFunctions<double> cellBasis(
+            Cfg::ConvergenceOrder, inCell(0), inCell(1), inCell(2));
+        REQUIRE(cellBasis.size() == Basis);
+
+        for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+          const auto fieldOfSim = multisim::simtensor<Cfg>(fieldView, simulation);
+          const auto traceOfSim = multisim::simtensor<Cfg>(traceView, simulation);
+          for (std::size_t quantity = 0; quantity < Quantities; ++quantity) {
+            double expected = 0.0;
+            double scale = 0.0;
+            for (std::size_t mode = 0; mode < Basis; ++mode) {
+              expected += cellBasis.data()[mode] * fieldOfSim(mode, quantity);
+              scale += std::abs(cellBasis.data()[mode] * fieldOfSim(mode, quantity));
+            }
+            double read = 0.0;
+            for (std::size_t mode = 0; mode < Modes; ++mode) {
+              read += faceBasis[mode] * traceOfSim(mode, quantity);
+            }
+            REQUIRE(read == doctest::Approx(expected).epsilon(Tolerance).scale(scale));
+          }
+        }
+      }
     }
   }
 }

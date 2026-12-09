@@ -53,15 +53,13 @@ namespace seissol::kernels {
 
 namespace {
 
-/// Converts `integral`, a time integral of a neighbor of the configuration `NeighborCfg`, into
-/// `converted`, a time integral of the configuration `Cfg` of the cell, which the neighbor touches
-/// with its side `neighborSide`; with the coupling matrix `coupling` of the shared face if the
-/// neighbor is of another family.
+/// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
+/// `converted`, a trace of the configuration `Cfg` of the cell; with the coupling matrix `coupling`
+/// of the face if the neighbor is of another family.
 template <typename Cfg, typename NeighborCfg>
-void convertNeighborIntegral(const Real<NeighborCfg>* integral,
-                             Real<Cfg>* converted,
-                             std::size_t neighborSide,
-                             const Real<Cfg>* coupling) {
+void convertNeighborTrace(const Real<NeighborCfg>* trace,
+                          Real<Cfg>* converted,
+                          const Real<Cfg>* coupling) {
   using CellKernels = generated::ConfigBoundaryKernels<Cfg>;
   using NeighborKernels = generated::ConfigBoundaryKernels<NeighborCfg>;
 
@@ -70,42 +68,43 @@ void convertNeighborIntegral(const Real<NeighborCfg>* integral,
   static const auto CellPool = seissol::Pool<Cfg>::host();
 
   static_assert(std::is_same_v<CanonicalReal<Cfg>, CanonicalReal<NeighborCfg>>);
-  alignas(Alignment) CanonicalReal<NeighborCfg> canonical[tensor::canonicalI<NeighborCfg>::size()];
+  alignas(Alignment) CanonicalReal<NeighborCfg>
+      canonical[tensor::canonicalTrace<NeighborCfg>::size()];
 
   kernel::toCanonical<NeighborCfg> toCanonical;
   toCanonical.bindGlobals(NeighborPool);
-  toCanonical.I = integral;
-  toCanonical.canonicalI = canonical;
+  toCanonical.faceTrace = trace;
+  toCanonical.canonicalTrace = canonical;
   toCanonical.execute();
 
-  // both write all of `converted`, the padding included: the neighbor kernel may read it
   if constexpr (FamilyConvertible<Cfg, NeighborCfg>) {
     // the same canonical form: both configurations are of one family
     static_assert(CellKernels::CanonicalOrder == NeighborKernels::CanonicalOrder &&
                   CellKernels::CanonicalQuantities == NeighborKernels::CanonicalQuantities);
-    static_assert(tensor::canonicalI<Cfg>::size() == tensor::canonicalI<NeighborCfg>::size());
+    static_assert(tensor::canonicalTrace<Cfg>::size() ==
+                  tensor::canonicalTrace<NeighborCfg>::size());
 
     kernel::fromCanonical<Cfg> fromCanonical;
     fromCanonical.bindGlobals(CellPool);
-    fromCanonical.canonicalI = canonical;
-    fromCanonical.I = converted;
-    fromCanonical.execute(neighborSide);
+    fromCanonical.canonicalTrace = canonical;
+    fromCanonical.faceTraceNeighbor = converted;
+    fromCanonical.execute();
   } else {
     // the canonical form of the family of the neighbor, which is coupled to the one of the cell
     constexpr auto Family = FamilyOf<NeighborCfg>;
     static_assert(CellKernels::CoupledCanonicalOrder[Family] == NeighborKernels::CanonicalOrder &&
                   CellKernels::CoupledCanonicalQuantities[Family] ==
                       NeighborKernels::CanonicalQuantities);
-    static_assert(tensor::coupledCanonicalI<Cfg>::size(Family) ==
-                  tensor::canonicalI<NeighborCfg>::size());
+    static_assert(tensor::coupledCanonicalTrace<Cfg>::size(Family) ==
+                  tensor::canonicalTrace<NeighborCfg>::size());
 
     kernel::fromCoupledCanonical<Cfg> fromCoupledCanonical;
     fromCoupledCanonical.bindGlobals(CellPool);
-    fromCoupledCanonical.coupledCanonicalI(Family) = canonical;
+    fromCoupledCanonical.coupledCanonicalTrace(Family) = canonical;
     assert(coupling != nullptr);
     fromCoupledCanonical.coupling(Family) = coupling;
-    fromCoupledCanonical.I = converted;
-    fromCoupledCanonical.execute(Family, neighborSide);
+    fromCoupledCanonical.faceTraceNeighbor = converted;
+    fromCoupledCanonical.execute(Family);
   }
 }
 
@@ -168,12 +167,10 @@ bool deviceConvertible(ConfigId cell, ConfigId neighbor) {
 
 namespace configboundary {
 
-recording::ConditionalKey timeKey(ConfigId neighbor, bool gts) {
+recording::ConditionalKey timeKey(ConfigId neighbor) {
   using namespace seissol::recording;
-  return ConditionalKey(*KernelNames::ConfigBoundary,
-                        gts ? *ComputationKind::WithGtsDerivatives
-                            : *ComputationKind::WithLtsDerivatives,
-                        neighbor);
+  return ConditionalKey(
+      *KernelNames::ConfigBoundary, *ComputationKind::WithLtsDerivatives, neighbor);
 }
 
 recording::ConditionalKey toCanonicalKey(ConfigId neighbor) {
@@ -181,18 +178,16 @@ recording::ConditionalKey toCanonicalKey(ConfigId neighbor) {
   return ConditionalKey(*KernelNames::ConfigBoundary, *ComputationKind::None, neighbor);
 }
 
-recording::ConditionalKey fromCanonicalKey(std::size_t side) {
+recording::ConditionalKey fromCanonicalKey() {
   using namespace seissol::recording;
-  return ConditionalKey(*KernelNames::ConfigBoundary, *ComputationKind::None, *FaceId::Any, side);
+  return ConditionalKey(*KernelNames::ConfigBoundary, *ComputationKind::None, *FaceId::Any, 0);
 }
 
-recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family, std::size_t side) {
+recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family) {
   using namespace seissol::recording;
-  // after the sides of fromCanonicalKey
-  return ConditionalKey(*KernelNames::ConfigBoundary,
-                        *ComputationKind::None,
-                        *FaceId::Any,
-                        Cell::NumFaces * (1 + family) + side);
+  // after fromCanonicalKey
+  return ConditionalKey(
+      *KernelNames::ConfigBoundary, *ComputationKind::None, *FaceId::Any, 1 + family);
 }
 
 } // namespace configboundary
@@ -218,7 +213,6 @@ void ConfigBoundary<Cfg>::setIntervals(double timestep,
         using NeighborCfg = decltype(neighborCfg);
         const auto timeBasis = typename SolverOf<NeighborCfg>::template TimeBasis<double>(
             NeighborCfg::ConvergenceOrder);
-        neighbors_[config]->timeCoeffs = timeBasis.integrate(0, timestep, timestep);
         neighbors_[config]->subtimeCoeffs =
             timeBasis.integrate(subTimeStart, timestep + subTimeStart, neighborTimestep);
       });
@@ -227,12 +221,14 @@ void ConfigBoundary<Cfg>::setIntervals(double timestep,
 }
 
 template <typename Cfg>
-void ConfigBoundary<Cfg>::computeIntegrals(
+void ConfigBoundary<Cfg>::computeNeighborTraces(
     const CellLocalInformation& cellInformation,
     const std::array<real*, Cell::NumFaces>& coupling,
-    const std::array<void*, Cell::NumFaces>& timeDofs,
-    const std::array<real*, Cell::NumFaces>& integrationBuffer,
-    std::array<real*, Cell::NumFaces>& timeIntegrated) const {
+    const std::array<void*, Cell::NumFaces>& faceNeighbors,
+    const real* zeroTrace,
+    const std::array<real*, Cell::NumFaces>& traceBuffers,
+    std::array<const real*, Cell::NumFaces>& neighborTraces,
+    std::array<const real*, Cell::NumFaces>& coupledTraces) const {
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     const auto neighborConfig = cellInformation.neighborConfigIds[face];
     if (cellInformation.faceTypes[face] != FaceType::Regular ||
@@ -246,13 +242,20 @@ void ConfigBoundary<Cfg>::computeIntegrals(
       using NeighborCfg = decltype(neighborCfg);
       // a neighbor of the same configuration is skipped above
       if constexpr (!std::is_same_v<NeighborCfg, Cfg>) {
-        computeIntegral<NeighborCfg>(cellInformation,
-                                     face,
-                                     neighbor,
-                                     coupling[face],
-                                     timeDofs[face],
-                                     integrationBuffer[face]);
-        timeIntegrated[face] = integrationBuffer[face];
+        computeNeighborTrace<NeighborCfg>(cellInformation,
+                                          face,
+                                          neighbor,
+                                          coupling[face],
+                                          faceNeighbors[face],
+                                          traceBuffers[face]);
+        if constexpr (CoupledConvertible<Cfg, NeighborCfg>) {
+          // the corrector applies the flux of the cell alone to the converted trace, and the jump
+          // of the cell's own trace against zero
+          neighborTraces[face] = zeroTrace;
+          coupledTraces[face] = traceBuffers[face];
+        } else {
+          neighborTraces[face] = traceBuffers[face];
+        }
       }
     });
   }
@@ -260,12 +263,12 @@ void ConfigBoundary<Cfg>::computeIntegrals(
 
 template <typename Cfg>
 template <typename NeighborCfg>
-void ConfigBoundary<Cfg>::computeIntegral(const CellLocalInformation& cellInformation,
-                                          std::size_t face,
-                                          const Neighbor& neighbor,
-                                          const real* coupling,
-                                          const void* timeDofs,
-                                          real* integrationBuffer) {
+void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellInformation,
+                                               std::size_t face,
+                                               const Neighbor& neighbor,
+                                               const real* coupling,
+                                               const void* faceNeighbor,
+                                               real* traceBuffer) {
   using NeighborReal = Real<NeighborCfg>;
   if constexpr (!Convertible<Cfg, NeighborCfg>) {
     // checkConfigBoundaries admits only the faces between the configurations that fuse the same
@@ -274,26 +277,27 @@ void ConfigBoundary<Cfg>::computeIntegral(const CellLocalInformation& cellInform
                << configName(configValue(configIdOf<NeighborCfg>())) << "into"
                << configName(configValue(configIdOf<Cfg>())) << "was generated.";
   } else {
-    alignas(Alignment) NeighborReal buffer[SolverOf<NeighborCfg>::IntegralsSize];
-    const NeighborReal* integral = nullptr;
+    alignas(Alignment) NeighborReal buffer[SolverOf<NeighborCfg>::FaceTraceSize];
+    const NeighborReal* trace = nullptr;
     if (cellInformation.ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
-      integral = static_cast<const NeighborReal*>(timeDofs);
+      // the neighbor wrote the trace over the time step of the cell
+      trace = static_cast<const NeighborReal*>(faceNeighbor);
     } else {
-      // the coefficients as in TimeCommon, in the time basis of the neighbor
-      const auto& coeffs = cellInformation.ltsSetup.neighborGTSRelation(face)
-                               ? neighbor.timeCoeffs
-                               : neighbor.subtimeCoeffs;
+      // the neighbor takes a larger time step: the traces of its time derivatives, evaluated over
+      // the part of it the cell takes, as in TimeCommon, in the time basis of the neighbor
+      assert(!cellInformation.ltsSetup.neighborGTSRelation(face));
+      const auto& coeffs = neighbor.subtimeCoeffs;
       std::array<NeighborReal, NeighborCfg::ConvergenceOrder> neighborCoeffs{};
       assert(coeffs.size() == neighborCoeffs.size());
       std::transform(coeffs.begin(), coeffs.end(), neighborCoeffs.begin(), [](double coeff) {
         return static_cast<NeighborReal>(coeff);
       });
       Time<NeighborCfg> time;
-      time.evaluate(neighborCoeffs.data(), static_cast<const NeighborReal*>(timeDofs), buffer);
-      integral = buffer;
+      time.evaluateTrace(
+          neighborCoeffs.data(), static_cast<const NeighborReal*>(faceNeighbor), buffer);
+      trace = buffer;
     }
-    convertNeighborIntegral<Cfg, NeighborCfg>(
-        integral, integrationBuffer, cellInformation.faceRelations[face][0], coupling);
+    convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling);
   }
 }
 
@@ -303,10 +307,10 @@ std::size_t ConfigBoundary<Cfg>::scratchBytes(ConfigId neighbor) {
     using NeighborCfg = decltype(neighborCfg);
     if constexpr (DeviceConvertible<Cfg, NeighborCfg>) {
       using configboundary::alignScratch;
-      return alignScratch(SolverOf<NeighborCfg>::IntegralsSize * sizeof(Real<NeighborCfg>)) +
-             alignScratch(tensor::canonicalI<NeighborCfg>::size() *
+      return alignScratch(SolverOf<NeighborCfg>::FaceTraceSize * sizeof(Real<NeighborCfg>)) +
+             alignScratch(tensor::canonicalTrace<NeighborCfg>::size() *
                           sizeof(CanonicalReal<NeighborCfg>)) +
-             alignScratch(SolverOf<Cfg>::IntegralsSize * sizeof(real));
+             alignScratch(SolverOf<Cfg>::FaceTraceSize * sizeof(real));
     } else {
       return 0;
     }
@@ -314,7 +318,7 @@ std::size_t ConfigBoundary<Cfg>::scratchBytes(ConfigId neighbor) {
 }
 
 template <typename Cfg>
-void ConfigBoundary<Cfg>::computeBatchedIntegrals(
+void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) const {
 #ifdef ACL_DEVICE
@@ -332,49 +336,44 @@ void ConfigBoundary<Cfg>::computeBatchedIntegrals(
     }
   }
 
-  // from the canonical form, per side of the neighbors
+  // from the canonical form
   if constexpr (generated::ConfigBoundaryKernels<Cfg>::Device) {
     const auto* pool = static_cast<const GlobalData<Cfg>*>(devicePools_.at(configIdOf<Cfg>()));
-    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      const auto key = configboundary::fromCanonicalKey(side);
-      if (table.contains(key)) {
-        auto& entry = table.at(key);
-        auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalIdofs);
-        auto* integrals = entry.get<real*>(inner_keys::Wp::Id::Idofs);
-        assert(pool != nullptr);
-        kernel::gpu_fromCanonical<Cfg> krnl;
-        krnl.bindGlobals(*pool);
-        krnl.canonicalI = const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
-        krnl.I = integrals->getDeviceDataPtr();
-        executeWithTemporaries(krnl, integrals->getSize(), runtime, [&] { krnl.execute(side); });
-      }
+    const auto key = configboundary::fromCanonicalKey();
+    if (table.contains(key)) {
+      auto& entry = table.at(key);
+      auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
+      auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+      assert(pool != nullptr);
+      kernel::gpu_fromCanonical<Cfg> krnl;
+      krnl.bindGlobals(*pool);
+      krnl.canonicalTrace = const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
+      krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+      executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(); });
     }
   }
 
-  // from the canonical forms of the coupled families, per family and side of the neighbors
+  // from the canonical forms of the coupled families, per family of the neighbors
   if constexpr (!std::is_void_v<kernel::gpu_fromCoupledCanonical<Cfg>>) {
     const auto* pool = static_cast<const GlobalData<Cfg>*>(devicePools_.at(configIdOf<Cfg>()));
     for (std::size_t family = 0; family < model::FamilyCount; ++family) {
       if (!generated::ConfigBoundaryKernels<Cfg>::CoupledDevice[family]) {
         continue;
       }
-      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-        const auto key = configboundary::fromCoupledCanonicalKey(family, side);
-        if (table.contains(key)) {
-          auto& entry = table.at(key);
-          auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalIdofs);
-          auto* integrals = entry.get<real*>(inner_keys::Wp::Id::Idofs);
-          auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
-          assert(pool != nullptr);
-          kernel::gpu_fromCoupledCanonical<Cfg> krnl;
-          krnl.bindGlobals(*pool);
-          krnl.coupledCanonicalI(family) =
-              const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
-          krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
-          krnl.I = integrals->getDeviceDataPtr();
-          executeWithTemporaries(
-              krnl, integrals->getSize(), runtime, [&] { krnl.execute(family, side); });
-        }
+      const auto key = configboundary::fromCoupledCanonicalKey(family);
+      if (table.contains(key)) {
+        auto& entry = table.at(key);
+        auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
+        auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+        auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
+        assert(pool != nullptr);
+        kernel::gpu_fromCoupledCanonical<Cfg> krnl;
+        krnl.bindGlobals(*pool);
+        krnl.coupledCanonicalTrace(family) =
+            const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
+        krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
+        krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+        executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(family); });
       }
     }
   }
@@ -393,41 +392,41 @@ void ConfigBoundary<Cfg>::computeBatchedCanonical(
   using namespace seissol::recording;
   using NeighborReal = Real<NeighborCfg>;
 
-  // the time integrals of the neighbors that provide derivatives, in their time basis
-  for (const bool gts : {true, false}) {
-    const ConditionalKey key = configboundary::timeKey(configIdOf<NeighborCfg>(), gts);
+  // the traces of the neighbors that take a larger time step, in their time basis
+  {
+    const ConditionalKey key = configboundary::timeKey(configIdOf<NeighborCfg>());
     if (table.contains(key)) {
       auto& entry = table.at(key);
-      const auto& coeffs = gts ? neighbor.timeCoeffs : neighbor.subtimeCoeffs;
+      const auto& coeffs = neighbor.subtimeCoeffs;
       std::array<NeighborReal, NeighborCfg::ConvergenceOrder> neighborCoeffs{};
       assert(coeffs.size() == neighborCoeffs.size());
       std::transform(coeffs.begin(), coeffs.end(), neighborCoeffs.begin(), [](double coeff) {
         return static_cast<NeighborReal>(coeff);
       });
-      auto* derivatives = entry.get<NeighborReal*>(inner_keys::Wp::Id::Derivatives);
-      auto* integrals = entry.get<NeighborReal*>(inner_keys::Wp::Id::Idofs);
+      auto* derivatives = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceBuffer);
+      auto* traces = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceTrace);
       Time<NeighborCfg> time;
-      time.evaluateBatched(neighborCoeffs.data(),
-                           const_cast<const NeighborReal**>(derivatives->getDeviceDataPtr()),
-                           integrals->getDeviceDataPtr(),
-                           integrals->getSize(),
-                           runtime);
+      time.evaluateTraceBatched(neighborCoeffs.data(),
+                                const_cast<const NeighborReal**>(derivatives->getDeviceDataPtr()),
+                                traces->getDeviceDataPtr(),
+                                traces->getSize(),
+                                runtime);
     }
   }
 
   const ConditionalKey key = configboundary::toCanonicalKey(configIdOf<NeighborCfg>());
   if (table.contains(key)) {
     auto& entry = table.at(key);
-    auto* integrals = entry.get<NeighborReal*>(inner_keys::Wp::Id::Idofs);
-    auto* canonical = entry.get<CanonicalReal<NeighborCfg>*>(inner_keys::Wp::Id::CanonicalIdofs);
+    auto* traces = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceTrace);
+    auto* canonical = entry.get<CanonicalReal<NeighborCfg>*>(inner_keys::Wp::Id::CanonicalTrace);
     const auto* pool =
         static_cast<const GlobalData<NeighborCfg>*>(devicePools_.at(configIdOf<NeighborCfg>()));
     assert(pool != nullptr);
     kernel::gpu_toCanonical<NeighborCfg> krnl;
     krnl.bindGlobals(*pool);
-    krnl.I = const_cast<const NeighborReal**>(integrals->getDeviceDataPtr());
-    krnl.canonicalI = canonical->getDeviceDataPtr();
-    executeWithTemporaries(krnl, integrals->getSize(), runtime, [&] { krnl.execute(); });
+    krnl.faceTrace = const_cast<const NeighborReal**>(traces->getDeviceDataPtr());
+    krnl.canonicalTrace = canonical->getDeviceDataPtr();
+    executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(); });
   }
 #endif
 }

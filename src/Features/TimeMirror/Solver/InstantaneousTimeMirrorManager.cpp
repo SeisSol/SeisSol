@@ -18,6 +18,7 @@
 #include "Features/TimeMirror/ITMParameters.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -120,8 +121,10 @@ void InstantaneousTimeMirrorManager::syncPoint(double currentTime) {
   updateVelocities();
 
   logInfo() << "Updating CellLocalMatrices";
+  // a run with the time mirror has one material per cell (see SeisSolParameters), so the faces
+  // carry no flux at their points
   initializer::initializeCellLocalMatrices(
-      *meshReader_, *ltsStorage_, *clusterLayout_, wavePropagation_);
+      *meshReader_, *ltsStorage_, *clusterLayout_, wavePropagation_, initializer::FaceSamples{});
 
 #ifdef ACL_DEVICE
   void* stream = device::DeviceInstance::instance().api().getDefaultStream();

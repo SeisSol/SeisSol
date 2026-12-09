@@ -32,29 +32,30 @@
 namespace seissol::kernels {
 
 /**
- * @brief Whether the time integral of a face neighbor of the configuration `NeighborCfg` converts
- * into the configuration `Cfg` of the cell.
+ * @brief Whether the trace a face neighbor of the configuration `NeighborCfg` writes on the shared
+ * face converts into the configuration `Cfg` of the cell.
  *
- * The neighbor flux of the cell reads the time integral of a neighbor only through its trace on
- * the shared face, tested with the face basis of the cell. The conversion keeps these face
- * integrals exact. It goes through the canonical form of the family of both configurations (the
- * configurations whose materials pose the Riemann problem in the same quantities, and that fuse the
- * same number of simulations): toCanonical of the neighbor pads its time integral to the largest
- * order of the family in the build, selects the quantities of the Riemann problem and widens it to
- * the precision of the canonical forms (CanonicalReal); fromCanonical of the cell, for the side of
- * the neighbor on the shared face, projects the trace on that face to the face basis of the cell
- * and lifts it into the volume basis of the cell, and narrows it to the precision of the cell.
- * Quantities of the cell outside the canonical form, such as memory variables, are zero. The code
- * generator generates both kernels for the configurations of a family that has more than one
- * configuration in the build.
+ * The corrector of the face reads the trace of the neighbor's time integral on the face, in the
+ * face basis (see kernels::applyFaceCorrectors). The conversion goes through the canonical form of
+ * the family of both configurations (the configurations whose materials pose the Riemann problem in
+ * the same quantities, and that fuse the same number of simulations): toCanonical of the neighbor
+ * pads its trace to the face basis of the largest order of the family in the build, selects the
+ * quantities of the Riemann problem and widens it to the precision of the canonical forms
+ * (CanonicalReal); fromCanonical of the cell projects it to the face basis of the cell and narrows
+ * it to the precision of the cell. Both sides write their traces in the same parametrisation of the
+ * face, so the conversion needs no side. Quantities of the cell outside the canonical form, such as
+ * memory variables, are zero. The code generator generates both kernels for the configurations of
+ * a family that has more than one configuration in the build.
  *
  * Configurations of different families pose the Riemann problem in different quantities, but
  * their families are coupled: fromCoupledCanonical of the cell converts from the canonical form of
  * the family of the neighbor instead (the kernel and its tensors are indexed by
  * model::familyIndex of the neighbor), with the coupling matrix of the face (LTS::Coupling): the
  * contribution of the neighbor to the Godunov state at the face, in the quantities of the cell
- * (model::coupledNeighborMap). The flux matrix of the cell at such a face (AminusT) is its own
- * flux alone.
+ * (model::coupledNeighborMap). The flux matrix of the cell for the side of the neighbor at such a
+ * face (AminusT) is its own flux alone; the corrector applies it to the converted trace apart from
+ * the jump of the two traces, for which the neighbor's trace is zero there (see
+ * kernels::applyFaceCorrectors).
  */
 template <typename Cfg, typename NeighborCfg>
 constexpr bool FamilyConvertible =
@@ -121,21 +122,19 @@ bool deviceConvertible(ConfigId cell, ConfigId neighbor);
 
 namespace configboundary {
 
-/// The batch of the time integrals of the neighbors of the configuration `neighbor` that provide
-/// derivatives, with the GTS relation (`gts`) or the LTS one.
-recording::ConditionalKey timeKey(ConfigId neighbor, bool gts);
+/// The batch of the traces of the neighbors of the configuration `neighbor` that take a larger
+/// time step, evaluated over the interval of the cell from the traces of their time derivatives.
+recording::ConditionalKey timeKey(ConfigId neighbor);
 
-/// The batch of the conversion of the time integrals of the neighbors of the configuration
-/// `neighbor` into the canonical form.
+/// The batch of the conversion of the traces of the neighbors of the configuration `neighbor` into
+/// the canonical form.
 recording::ConditionalKey toCanonicalKey(ConfigId neighbor);
 
-/// The batch of the conversion from the canonical form, for the neighbors that touch the cell with
-/// their side `side`.
-recording::ConditionalKey fromCanonicalKey(std::size_t side);
+/// The batch of the conversion from the canonical form.
+recording::ConditionalKey fromCanonicalKey();
 
-/// The batch of the conversion from the canonical form of the coupled family `family`, for the
-/// neighbors that touch the cell with their side `side`.
-recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family, std::size_t side);
+/// The batch of the conversion from the canonical form of the coupled family `family`.
+recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family);
 
 /// The alignment of each part of the device scratch of a face.
 constexpr std::size_t ScratchAlignment = 256;
@@ -151,9 +150,10 @@ constexpr std::size_t alignScratch(std::size_t bytes) {
  * @brief The faces of the cells of the configuration `Cfg` whose neighbor computes in another
  * configuration.
  *
- * The time integrals of such a neighbor are in its own configuration. They are computed there,
- * from the buffers or derivatives of the neighbor and the time basis of its solver, and converted
- * into the configuration of the cell.
+ * What such a neighbor writes on the face is in its own configuration: the trace of its time
+ * integral, or the traces of its time derivatives where it takes a larger time step. The trace over
+ * the interval of the cell is evaluated there, with the time basis of the solver of the neighbor,
+ * and converted into the configuration of the cell.
  */
 template <typename Cfg>
 class ConfigBoundary {
@@ -177,19 +177,24 @@ class ConfigBoundary {
 
   /**
    * For the faces of a cell with `cellInformation` whose neighbor computes in another
-   * configuration: computes the time integral of the neighbor from `timeDofs` into
-   * `integrationBuffer`, and points `timeIntegrated` to it. The other faces are left as they are.
+   * configuration: evaluates what the neighbor wrote there (`faceNeighbors`) over the interval of
+   * the cell and converts it into `traceBuffers`. A neighbor of the same family has its trace
+   * pointed to by `neighborTraces`; a neighbor of another family, which takes the coupling matrix
+   * of the face (`coupling`), by `coupledTraces`, with `zeroTrace` in `neighborTraces` (see
+   * kernels::applyFaceCorrectors). The other faces are left as they are.
    */
-  void computeIntegrals(const CellLocalInformation& cellInformation,
-                        const std::array<real*, Cell::NumFaces>& coupling,
-                        const std::array<void*, Cell::NumFaces>& timeDofs,
-                        const std::array<real*, Cell::NumFaces>& integrationBuffer,
-                        std::array<real*, Cell::NumFaces>& timeIntegrated) const;
+  void computeNeighborTraces(const CellLocalInformation& cellInformation,
+                             const std::array<real*, Cell::NumFaces>& coupling,
+                             const std::array<void*, Cell::NumFaces>& faceNeighbors,
+                             const real* zeroTrace,
+                             const std::array<real*, Cell::NumFaces>& traceBuffers,
+                             std::array<const real*, Cell::NumFaces>& neighborTraces,
+                             std::array<const real*, Cell::NumFaces>& coupledTraces) const;
 
   /**
    * The bytes of device scratch that a face of a cell towards a neighbor of the configuration
-   * `neighbor` takes at most: for the time integral of the neighbor in its configuration, in the
-   * canonical form, and converted into the configuration of the cell.
+   * `neighbor` takes at most: for the trace of the neighbor in its configuration, in the canonical
+   * form, and converted into the configuration of the cell.
    */
   static std::size_t scratchBytes(ConfigId neighbor);
 
@@ -200,34 +205,33 @@ class ConfigBoundary {
   }
 
   /**
-   * The batched counterpart of computeIntegrals for the cells of a layer, with the batches that
-   * `table` holds (see NeighIntegrationRecorder): computes the time integrals of the neighbors of
-   * other configurations in their configuration, converts them into the canonical form of their
-   * family, and from there into the configuration of the cells.
+   * The batched counterpart of computeNeighborTraces for the cells of a layer, with the batches
+   * that `table` holds (see NeighIntegrationRecorder): evaluates the traces of the neighbors of
+   * other configurations that take a larger time step in their configuration, converts all of them
+   * into the canonical form of their family, and from there into the configuration of the cells.
    */
-  void computeBatchedIntegrals(recording::ConditionalTable& table,
-                               seissol::parallel::runtime::StreamRuntime& runtime) const;
+  void computeBatchedNeighborTraces(recording::ConditionalTable& table,
+                                    seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   private:
   struct Neighbor {
-    // the coefficients of the time basis of the neighbor for its step relation to the cell (GTS)
-    // and for the sub-interval of a larger time step of the neighbor (LTS)
-    std::vector<double> timeCoeffs;
+    // the coefficients of the time basis of the neighbor for the sub-interval of a larger time step
+    // of the neighbor (LTS)
     std::vector<double> subtimeCoeffs;
   };
 
-  /// Computes the time integral of the neighbor of the configuration `NeighborCfg` on the face
-  /// `face` from `timeDofs`, and converts it into `integrationBuffer`, with the coupling matrix of
-  /// the face `coupling` if the neighbor is of another family.
+  /// Evaluates what the neighbor of the configuration `NeighborCfg` wrote on the face `face`
+  /// (`faceNeighbor`) over the interval of the cell, and converts it into `traceBuffer`, with the
+  /// coupling matrix of the face `coupling` if the neighbor is of another family.
   template <typename NeighborCfg>
-  static void computeIntegral(const CellLocalInformation& cellInformation,
-                              std::size_t face,
-                              const Neighbor& neighbor,
-                              const real* coupling,
-                              const void* timeDofs,
-                              real* integrationBuffer);
+  static void computeNeighborTrace(const CellLocalInformation& cellInformation,
+                                   std::size_t face,
+                                   const Neighbor& neighbor,
+                                   const real* coupling,
+                                   const void* faceNeighbor,
+                                   real* traceBuffer);
 
-  /// The batched counterpart of computeIntegral, up to the canonical form.
+  /// The batched counterpart of computeNeighborTrace, up to the canonical form.
   template <typename NeighborCfg>
   void computeBatchedCanonical(recording::ConditionalTable& table,
                                const Neighbor& neighbor,

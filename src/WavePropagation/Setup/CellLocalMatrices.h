@@ -12,6 +12,7 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 namespace seissol::initializer {
@@ -19,10 +20,13 @@ namespace seissol::initializer {
 /**
  * Computes the star matrices A*, B*, and C*, and solves the Riemann problems at the interfaces.
  **/
+/// The operators of the cells of `ltsStorage`; where the faces carry their flux at their points
+/// (NodalFlux), from the material there, `faceSamples`.
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
                                  LTS::Storage& ltsStorage,
                                  const ClusterLayout& clusterLayout,
-                                 const parameters::WavePropagationParameters& parameters);
+                                 const parameters::WavePropagationParameters& parameters,
+                                 const FaceSamples& faceSamples);
 
 } // namespace seissol::initializer
 

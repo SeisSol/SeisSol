@@ -35,6 +35,10 @@ struct Element {
   std::array<int, Cell::NumFaces> faultTags{};
   std::size_t clusterId{};
   double timestep{};
+  /** Whether the cell is weight-adjusted, decided where its time step is (see WeightAdjustable) */
+  bool weightAdjusted{false};
+  /** Whether the cell is curved, decided where its time step is (see initializer::CurvedCell) */
+  bool curved{false};
 };
 
 struct Vertex {

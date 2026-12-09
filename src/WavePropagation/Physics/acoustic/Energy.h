@@ -51,6 +51,21 @@ struct EnergyCompute<AcousticMaterial> {
     return {};
   }
 
+  /// The same, point by point, for a material that varies inside the cell (see the viscoelastic
+  /// one, whose anelastic variables are evaluated there).
+  template <typename Cfg>
+  struct AnelasticAtPoints {};
+  template <typename Cfg>
+  static AnelasticAtPoints<Cfg> evaluateAnelastic(const Real<Cfg>* /*dofsAne*/) {
+    return {};
+  }
+  template <typename Cfg>
+  static Moments<Cfg> pointMoments(const Real<Cfg>* /*dofsAtPoints*/,
+                                   const AnelasticAtPoints<Cfg>& /*anelastic*/,
+                                   std::size_t /*point*/) {
+    return {};
+  }
+
   template <typename Cfg>
   static AcousticMaterial::EnergyData<Cfg> initEnergyData(const AcousticMaterial& /*material*/) {
     return {};

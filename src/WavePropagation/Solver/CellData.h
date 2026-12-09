@@ -12,9 +12,11 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CELLDATA_H_
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -29,11 +31,69 @@ namespace seissol {
 // data for the cell local integration
 template <typename Cfg>
 struct alignas(Alignment) LocalIntegrationData {
-  // star matrices
-  Real<Cfg> starMatrices[3][seissol::tensor::star<Cfg>::size(0)]{};
+  // star matrices, where the cell carries them assembled
+  Real<Cfg> starMatrices[3]
+                        [zeroGuard(FactoredStar<Cfg> ? 0 : seissol::tensor::star<Cfg>::size(0))]{};
 
-  // flux solver for element local contribution
-  Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
+  // the rows of the inverse Jacobian and the coefficients of the material, where it does not
+  // (FactoredStar): the kernels scale the fixed structures of the operator by them. A curved cell
+  // has the rows at every point the operator is formed at.
+  Real<Cfg> referenceGradients[3][zeroGuard(
+      FactoredStar<Cfg> ? (Curvilinear<Cfg> ? Cell::Dim * OperatorPointCount<Cfg> : Cell::Dim)
+                        : 0)]{};
+  // one per coefficient, and where the material varies inside the cell one per sample point of it.
+  // The sample index is the faster one, so that a coefficient's samples lie together the way the
+  // kernel reads them.
+  Real<Cfg> materialCoefficients[zeroGuard(FactoredStar<Cfg> ? StarCoefficientCount<Cfg> : 0)]
+                                [zeroGuard(FactoredStar<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+
+  // The scalars the source term is linear in, at the sample points, where a cell forms it from the
+  // material it carries rather than from one matrix.
+  Real<Cfg> sourceCoefficients[zeroGuard(NodalSource<Cfg> ? SourceCoefficientCount<Cfg> : 0)]
+                              [zeroGuard(NodalSource<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+  // What a sample point deviates from the source term the cell carries for itself, for a solver
+  // that factorises that term into a solve of its own.
+  Real<Cfg> sourceDeviation[zeroGuard(NodalSourceDeviation<Cfg> ? SourceDeviationCount<Cfg> : 0)]
+                           [zeroGuard(NodalSourceDeviation<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+
+  // the operator the corrector of a face applies to the cell's own trace of it, with the rotation
+  // folded in. Where the flux reads the material at the points of a face, the corrector reads the
+  // scalars below instead, on the host and on the device alike; there, a face whose boundary
+  // condition folds its map into this operator keeps that part alone, which the local integral
+  // applies (appliesFoldApart), and no kernel reads it on the other faces. Where a column is a
+  // whole number of vectors (the four quantities of an acoustic medium), the kernels that fold a
+  // boundary map into it store it aligned; every face of it starts aligned then, as the whole does.
+  alignas(Alignment) Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
+
+  // Where the material varies along a face, the flux operator does too, and a face carries the
+  // scalars it is built from at the points of that face its flux is integrated at, rather than the
+  // matrix they fold into: one set, which the corrector applies to the jump of the two traces of
+  // the face (see initializer::correctorScalars). The rotation into the face coordinates those
+  // scalars are stated in is kept apart; the inverse follows from it inside the kernel. A face that
+  // may be curved keeps one per point.
+  Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                            [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
+                            [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)][zeroGuard(
+      NodalFlux<Cfg> ? (Curvilinear<Cfg> ? seissol::tensor::TNodes<Cfg>::size()
+                                         : seissol::tensor::T<Cfg>::size())
+                     : 0)]{};
+
+  // 1 / J at the points the operator is formed at, which the inverse weight of a weight-adjusted
+  // cell carries on top of the one of its medium where a cell may be curved (see
+  // initializer::CurvedCell)
+  Real<Cfg> weightScale[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
+
+  // What the corrector of a curved cell reads (see kernels::CurvedSplit): J times the coefficients
+  // of the operator without material at the points the operator is formed at, which its volume
+  // term reads; and at every point of every face the scale of the face there times the
+  // coefficients of the operator without material the normal flux of the cell's own trace reads in
+  // the momentum rows.
+  Real<Cfg> splitCoefficients[zeroGuard(Curvilinear<Cfg> ? StarCoefficientCount<Cfg> : 0)]
+                             [zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
+  Real<Cfg> ownTractionCoefficients[zeroGuard(Curvilinear<Cfg> ? Cell::NumFaces : 0)][zeroGuard(
+      Curvilinear<Cfg> ? OwnTractionCoefficientCount<Cfg> : 0)]
+                                   [zeroGuard(Curvilinear<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
 
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;

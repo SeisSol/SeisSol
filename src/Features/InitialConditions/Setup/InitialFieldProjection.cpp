@@ -15,6 +15,7 @@
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/Real.h"
 #include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Easi/EasiContext.h"
@@ -80,8 +81,8 @@ void projectInitialFieldOnLayer(
 #endif
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
       const auto meshId = secondaryInformation[cell].meshId;
-      const auto transform = seissol::geometry::AffineTransform::fromMeshCell(meshId, meshReader);
-      transform.refToSpace(
+      const auto transform = seissol::geometry::cellTransformOf(meshId, meshReader);
+      transform->refToSpace(
           quadraturePoints.data(), quadraturePointsXyz.data(), quadraturePoints.size());
 
       const CellMaterialData& materialData = material[cell];

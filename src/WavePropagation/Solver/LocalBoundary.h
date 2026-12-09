@@ -24,6 +24,7 @@
 #include "GeneratedCode/tensor.h"
 #include "SolverRecording.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -55,9 +56,11 @@ namespace seissol::kernels {
 /**
  * The boundary conditions that the local integral of a cell computes: the free surface with
  * gravity, the Dirichlet condition and the analytical boundary (see BoundarySetup for what the
- * setup prepares for each face type). Both schemes of the local integral run them: LinearCK adds
- * their fluxes to the update of the unknowns of the cell (Q), LinearCKAnelastic to the extended
- * one (Qext), which its kernels of the boundary conditions take in its place.
+ * setup prepares for each face type), and what a condition folds into the local flux solver where
+ * the corrector of the face does not apply it (appliesFoldApart). Both schemes of the local
+ * integral run them: LinearCK adds their fluxes to what the faces of the cell lift into (the update
+ * of its unknowns Q, or its flux buffer where the cell is weight-adjusted), LinearCKAnelastic to
+ * the extended one (Qext), which its kernels of the boundary conditions take in its place.
  *
  * A boundary condition that the local integral computes lives here: its kernels, its contribution
  * on the host (apply()) and on the device (applyBatched(); for the analytical boundary, which
@@ -76,18 +79,22 @@ class LocalBoundary {
     fsgFlux_.bindGlobals(*global.onHost);
     dirichletFlux_.bindGlobals(*global.onHost);
     nodalFlux_.bindGlobals(*global.onHost);
+    foldedBoundaryFlux_.bindGlobals(*global.onHost);
 #ifdef ACL_DEVICE
     deviceFsgFlux_.bindGlobals(*global.onDevice);
     deviceDirichletFlux_.bindGlobals(*global.onDevice);
     deviceNodalFlux_.bindGlobals(*global.onDevice);
+    deviceFoldedBoundaryFlux_.bindGlobals(*global.onDevice);
 #endif
   }
 
   /**
    * Adds the flux of the boundary condition of the side `face` of the cell `data` to `update` (Q
-   * or Qext, see ExtendedUpdate), if the local integral computes it, for the step of the width
-   * `timeStepWidth` from `time`; `timeIntegratedDoFs` is the time integral of the cell, which the
-   * kernels prefetch from.
+   * or Qext, see ExtendedUpdate; or the flux buffer of a weight-adjusted cell), if the local
+   * integral computes it, for the step of the width `timeStepWidth` from `time`;
+   * `timeIntegratedDoFs` is the time integral of the cell, from which the map a condition folds
+   * into the local flux solver is lifted where the corrector does not apply it (appliesFoldApart),
+   * and which the kernels prefetch from.
    */
   void apply(std::size_t face,
              real* update,
@@ -98,7 +105,18 @@ class LocalBoundary {
              double timeStepWidth,
              double gravitationalAcceleration,
              const std::vector<std::unique_ptr<physics::InitialField>>* initConds) {
-    switch (data.template get<LTS::CellInformation>().faceTypes[face]) {
+    const auto faceType = data.template get<LTS::CellInformation>().faceTypes[face];
+    // what the condition of the face folds into the local flux solver, where the corrector does
+    // not apply it
+    if (appliesFoldApart<Cfg>(faceType)) {
+      auto kernel = foldedBoundaryFlux_;
+      setUpdate(kernel, update);
+      kernel.I = timeIntegratedDoFs;
+      kernel.AplusT = data.template get<LTS::LocalIntegration>().nApNm1[face];
+      kernel.execute(face);
+    }
+
+    switch (faceType) {
     case FaceType::FreeSurfaceGravity: {
       auto kernel = fsgFlux_;
       kernel.g2m = -2 * gravitationalAcceleration;
@@ -158,7 +176,8 @@ class LocalBoundary {
   /// The temporary memory of the kernels of applyBatched() for each cell, in bytes.
   [[nodiscard]] std::size_t batchedTmpMemRequired() const {
 #ifdef ACL_DEVICE
-    return yateto::getMaxTmpMemRequired(deviceFsgFlux_, deviceDirichletFlux_);
+    return yateto::getMaxTmpMemRequired(
+        deviceFsgFlux_, deviceDirichletFlux_, deviceFoldedBoundaryFlux_);
 #else
     return 0;
 #endif
@@ -203,6 +222,10 @@ class LocalBoundary {
       kernel.streamPtr = runtime.stream();
 
       kernel.execute(face);
+
+      if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
+        applyFoldApart(face, entry, tmpMem, runtime);
+      }
     }
 
     const ConditionalKey dirichletKey(
@@ -226,6 +249,10 @@ class LocalBoundary {
       kernel.streamPtr = runtime.stream();
 
       kernel.execute(face);
+
+      if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
+        applyFoldApart(face, entry, tmpMem, runtime);
+      }
     }
 #endif
   }
@@ -326,11 +353,26 @@ class LocalBoundary {
    */
   /// Records the batches of the boundary conditions that the local integral computes for the
   /// cells of the copy or interior layer `layer`, into its table, on a device (see applyBatched()
-  /// and analyticalEntry()): `derivatives` holds the derivatives of each cell of the layer (as the
-  /// recorder of the local integral lays them out), `g` the gravitational acceleration.
-  static void recordBatches(LTS::Layer& layer, const std::vector<real*>& derivatives, double g);
+  /// and analyticalEntry()): `derivatives`, `integrals` and `fluxTargets` hold the derivatives, the
+  /// time integral and what the faces lift into of each cell of the layer (as the recorder of the
+  /// local integral lays them out), `g` the gravitational acceleration.
+  static void recordBatches(LTS::Layer& layer,
+                            const std::vector<real*>& derivatives,
+                            const std::vector<real*>& integrals,
+                            const std::vector<real*>& fluxTargets,
+                            double g);
 
   static PerformanceEstimate estimate(FaceType faceType, std::size_t face) {
+    const auto fold =
+        appliesFoldApart<Cfg>(faceType)
+            ? SEISSOL_KERNEL_ESTIMATE(seissol::kernel::foldedBoundaryFlux<Cfg>,
+                                      seissol::kernel::gpu_foldedBoundaryFlux<Cfg>)(face)
+            : PerformanceEstimate{};
+    return fold + estimateCondition(faceType, face);
+  }
+
+  private:
+  static PerformanceEstimate estimateCondition(FaceType faceType, std::size_t face) {
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:
       return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::fsgFlux<Cfg>,
@@ -348,15 +390,21 @@ class LocalBoundary {
     }
   }
 
-  private:
   static void checkKey(const recording::ConditionalTable& table,
                        const recording::ConditionalKey& key);
   static void recordFreeSurfaceGravity(LTS::Layer& layer,
                                        recording::ConditionalTable& table,
                                        const std::vector<real*>& cellDerivatives,
+                                       const std::vector<real*>& integrals,
+                                       const std::vector<real*>& fluxTargets,
                                        double g);
-  static void recordDirichlet(LTS::Layer& layer, recording::ConditionalTable& table);
-  static void recordAnalytical(LTS::Layer& layer, recording::ConditionalTable& table);
+  static void recordDirichlet(LTS::Layer& layer,
+                              recording::ConditionalTable& table,
+                              const std::vector<real*>& integrals,
+                              const std::vector<real*>& fluxTargets);
+  static void recordAnalytical(LTS::Layer& layer,
+                               recording::ConditionalTable& table,
+                               const std::vector<real*>& fluxTargets);
 
   /// Sets the target of `kernel`, the update of the unknowns or the extended one.
   template <typename KernelT, typename T>
@@ -369,25 +417,44 @@ class LocalBoundary {
   }
 
 #ifdef ACL_DEVICE
-  /// the entry of the tables of the device with the update the kernels add to
-  static constexpr auto updateId() {
-    if constexpr (ExtendedUpdate) {
-      return recording::inner_keys::Wp::Id::DofsExt;
-    } else {
-      return recording::inner_keys::Wp::Id::Dofs;
-    }
+  /// the entry of the tables of the device with what the kernels add to: the update of the unknowns
+  /// or the extended one, or the flux buffer of a weight-adjusted cell
+  static constexpr auto updateId() { return recording::inner_keys::Wp::Id::FluxTarget; }
+
+  /// What the condition of the faces `face` of the batch `entry` folds into the local flux solver,
+  /// where the corrector does not apply it (appliesFoldApart).
+  void applyFoldApart(std::size_t face,
+                      recording::BatchTable& entry,
+                      real* tmpMem,
+                      parallel::runtime::StreamRuntime& runtime) {
+    using namespace seissol::recording;
+    auto kernel = deviceFoldedBoundaryFlux_;
+    kernel.numElements = entry.get<real*>(updateId())->getSize();
+    setUpdate(kernel, entry.get<real*>(updateId())->getDeviceDataPtr());
+    kernel.I =
+        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
+    kernel.AplusT = const_cast<const real**>(
+        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
+    kernel.extraOffset_AplusT = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, nApNm1, face);
+    kernel.linearAllocator.initialize(tmpMem);
+    kernel.streamPtr = runtime.stream();
+    kernel.execute(face);
   }
 #endif
 
   kernel::fsgFlux<Cfg> fsgFlux_;
   kernel::dirichletFlux<Cfg> dirichletFlux_;
   kernel::localFluxNodal<Cfg> nodalFlux_;
+  // what a boundary folds into the local flux solver, where the corrector does not apply it
+  // (appliesFoldApart)
+  kernel::foldedBoundaryFlux<Cfg> foldedBoundaryFlux_;
   AnalyticalBoundary<Cfg> analyticalBoundary_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_fsgFlux<Cfg> deviceFsgFlux_;
   kernel::gpu_dirichletFlux<Cfg> deviceDirichletFlux_;
   kernel::gpu_localFluxNodal<Cfg> deviceNodalFlux_;
+  kernel::gpu_foldedBoundaryFlux<Cfg> deviceFoldedBoundaryFlux_;
 #endif
 };
 
@@ -402,17 +469,21 @@ void LocalBoundary<Cfg>::checkKey(const recording::ConditionalTable& table,
 template <typename Cfg>
 void LocalBoundary<Cfg>::recordBatches(LTS::Layer& layer,
                                        const std::vector<real*>& derivatives,
+                                       const std::vector<real*>& integrals,
+                                       const std::vector<real*>& fluxTargets,
                                        double g) {
   auto& table = layer.getConditionalTable();
-  recordFreeSurfaceGravity(layer, table, derivatives, g);
-  recordDirichlet(layer, table);
-  recordAnalytical(layer, table);
+  recordFreeSurfaceGravity(layer, table, derivatives, integrals, fluxTargets, g);
+  recordDirichlet(layer, table, integrals, fluxTargets);
+  recordAnalytical(layer, table, fluxTargets);
 }
 
 template <typename Cfg>
 void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
                                                   recording::ConditionalTable& table,
                                                   const std::vector<real*>& cellDerivatives,
+                                                  const std::vector<real*>& integrals,
+                                                  const std::vector<real*>& fluxTargets,
                                                   double g) {
   using namespace seissol::recording;
   using initializer::AllocationPlace;
@@ -429,7 +500,12 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
 
     std::array<std::vector<real*>, 4> derivatives{};
     std::array<std::vector<real*>, 4> dofsPtrs{};
+    std::array<std::vector<real*>, 4> fluxTargetPtrs{};
     std::array<std::vector<real*>, 4> neighPtrs{};
+    // what the local flux solver of the face keeps of the fold, where it is applied apart
+    // (appliesFoldApart), and the time integral it is applied to
+    std::array<std::vector<real*>, 4> idofs{};
+    std::array<std::vector<real*>, 4> localPtrs{};
     std::array<std::vector<real*>, 4> t{};
     std::array<std::vector<real*>, 4> tInv{};
     std::array<std::vector<real*>, 4> fsgdata{};
@@ -451,6 +527,11 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
 
           derivatives[face].push_back(cellDerivatives[cell]);
           dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+          fluxTargetPtrs[face].push_back(fluxTargets[cell]);
+          // read only where the fold is applied apart
+          idofs[face].push_back(integrals[cell]);
+          localPtrs[face].push_back(
+              reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>()));
           solverBatches[face].add(layer, cell);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
@@ -489,6 +570,11 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
 
         table[key].set(inner_keys::Wp::Id::Derivatives, derivatives[face]);
         table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        table[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs[face]);
+        if constexpr (appliesFoldApart<Cfg>(FaceType::FreeSurfaceGravity)) {
+          table[key].set(inner_keys::Wp::Id::Idofs, idofs[face]);
+          table[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
+        }
         solverBatches[face].setTo(table[key]);
         table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
 
@@ -506,16 +592,24 @@ void LocalBoundary<Cfg>::recordFreeSurfaceGravity(LTS::Layer& layer,
 }
 
 template <typename Cfg>
-void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer, recording::ConditionalTable& table) {
+void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer,
+                                         recording::ConditionalTable& table,
+                                         const std::vector<real*>& integrals,
+                                         const std::vector<real*>& fluxTargets) {
   using namespace seissol::recording;
   using initializer::AllocationPlace;
   const auto size = layer.size();
   if (size > 0) {
     std::array<std::vector<real*>, Cell::NumFaces> dofsPtrs{};
+    std::array<std::vector<real*>, Cell::NumFaces> fluxTargetPtrs{};
     std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
     std::array<typename SolverBatchesOf<Cfg>::Flux, Cell::NumFaces> solverBatches{};
 
     std::array<std::vector<real*>, Cell::NumFaces> dirichletOffsetPtrs{};
+    // what the local flux solver of the face keeps of the fold, where it is applied apart
+    // (appliesFoldApart), and the time integral it is applied to
+    std::array<std::vector<real*>, Cell::NumFaces> idofs{};
+    std::array<std::vector<real*>, Cell::NumFaces> localPtrs{};
 
     std::array<std::size_t, 4> counter{};
 
@@ -527,12 +621,17 @@ void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer, recording::Condition
         if (dataHost.template get<LTS::CellInformation>().faceTypes[face] == FaceType::Dirichlet) {
 
           dofsPtrs[face].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+          fluxTargetPtrs[face].push_back(fluxTargets[cell]);
           solverBatches[face].add(layer, cell);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
 
           dirichletOffsetPtrs[face].push_back(
               dataHost.template get<LTS::BoundaryMappingDevice>()[face].dirichletOffset);
+          // read only where the fold is applied apart
+          idofs[face].push_back(integrals[cell]);
+          localPtrs[face].push_back(
+              reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>()));
 
           ++counter[face];
         }
@@ -545,21 +644,29 @@ void LocalBoundary<Cfg>::recordDirichlet(LTS::Layer& layer, recording::Condition
             *KernelNames::BoundaryConditions, *ComputationKind::Dirichlet, face);
         checkKey(table, key);
         table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        table[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs[face]);
         solverBatches[face].setTo(table[key]);
         table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
         table[key].set(inner_keys::Wp::Id::DirichletOffset, dirichletOffsetPtrs[face]);
+        if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
+          table[key].set(inner_keys::Wp::Id::Idofs, idofs[face]);
+          table[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
+        }
       }
     }
   }
 }
 
 template <typename Cfg>
-void LocalBoundary<Cfg>::recordAnalytical(LTS::Layer& layer, recording::ConditionalTable& table) {
+void LocalBoundary<Cfg>::recordAnalytical(LTS::Layer& layer,
+                                          recording::ConditionalTable& table,
+                                          const std::vector<real*>& fluxTargets) {
   using namespace seissol::recording;
   using initializer::AllocationPlace;
   const auto size = layer.size();
   if (size > 0) {
     std::array<std::vector<real*>, Cell::NumFaces> dofsPtrs{};
+    std::array<std::vector<real*>, Cell::NumFaces> fluxTargetPtrs{};
     std::array<std::vector<real*>, Cell::NumFaces> neighPtrs{};
     std::array<std::vector<unsigned>, Cell::NumFaces> cellIndices{};
     std::array<std::vector<real*>, Cell::NumFaces> analytical{};
@@ -576,6 +683,7 @@ void LocalBoundary<Cfg>::recordAnalytical(LTS::Layer& layer, recording::Conditio
         if (dataHost.template get<LTS::CellInformation>().faceTypes[face] == FaceType::Analytical) {
           cellIndices[face].push_back(cell);
           dofsPtrs[face].push_back(data.template get<LTS::Dofs>());
+          fluxTargetPtrs[face].push_back(fluxTargets[cell]);
           neighPtrs[face].push_back(
               reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
           solverBatches[face].add(layer, cell);
@@ -594,6 +702,7 @@ void LocalBoundary<Cfg>::recordAnalytical(LTS::Layer& layer, recording::Conditio
         table[key].set(inner_keys::Indices::Id::Cells, cellIndices[face]);
 
         table[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs[face]);
+        table[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs[face]);
         table[key].set(inner_keys::Wp::Id::NeighborIntegrationData, neighPtrs[face]);
 
         table[key].set(inner_keys::Wp::Id::Analytical, analytical[face]);

@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
@@ -34,6 +35,8 @@
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -335,6 +338,11 @@ NamedOutputs waveFieldOutputsOf(
   const auto& cells = setup.cells;
   const auto& dataBase = setup.dataBase;
   const auto pointsPerSubcell = dataBase.size();
+  // the output points of every subcell in the reference coordinates of the cell, where a curved
+  // cell takes the derivatives of its field
+  const auto dataPoints =
+      std::make_shared<const std::vector<std::vector<std::array<double, Cell::Dim>>>>(
+          io::instance::geometry::applyMaps(setup.subcells, dataBase));
 
   const auto makeVolumeTable = [&](projection::Source source,
                                    std::optional<std::size_t> derivative) {
@@ -407,15 +415,19 @@ NamedOutputs waveFieldOutputsOf(
       projectVolume(dataY.data(), dofsSingleQuantity, (*projD[1])(subcell, Cfg::ConvergenceOrder));
       projectVolume(dataZ.data(), dofsSingleQuantity, (*projD[2])(subcell, Cfg::ConvergenceOrder));
 
-      const auto transform =
-          seissol::geometry::AffineTransform::fromMeshCell(cells->at(index), *meshReader);
+      const auto transform = seissol::geometry::cellTransformOf(cells->at(index), *meshReader);
 
-      // IMPORTANT NOTE: we rely on the linearity of the cell transform in this place.
-      // (the rows of the inverse Jacobian are grad xi, grad eta, grad zeta)
-      const auto grad = transform.refToSpaceJacobianInverse(
+      // the rows of the inverse Jacobian are grad xi, grad eta, grad zeta; one matrix for a
+      // straight-sided cell, and one per output point for a curved one
+      const bool curved = meshReader->geometryOrder() > 1;
+      auto grad = transform->refToSpaceJacobianInverse(
           seissol::geometry::CellTransform::VectorEigenT(Cell::ReferenceBarycenter.data()));
 
       for (std::size_t i = 0; i < pointsPerSubcell; ++i) {
+        if (curved) {
+          grad = transform->refToSpaceJacobianInverse(
+              seissol::geometry::CellTransform::VectorEigenT((*dataPoints)[subcell][i].data()));
+        }
         target[i] = dataX[i] * grad(0, dir) + dataY[i] * grad(1, dir) + dataZ[i] * grad(2, dir);
       }
     };
@@ -512,6 +524,52 @@ NamedOutputs waveFieldOutputsOf(
               for (std::size_t i = 0; i < tensor::vtk3d<Cfg>::Shape[order][1]; ++i) {
                 target[i] -= itarget[i];
               }
+            });
+      }
+    }
+
+    if (waveField.material) {
+      // a stable order across runs and builds, which the hash map the material binds its
+      // parameters with does not give
+      std::vector<std::pair<std::string, double MaterialT::*>> parameters(
+          MaterialT::ParameterMap.begin(), MaterialT::ParameterMap.end());
+      std::ranges::sort(parameters, [](const auto& a, const auto& b) { return a.first < b.first; });
+
+      const bool nodal = memoryManager.simulationSettings().materialNodal;
+      for (const auto& [parameterName, member] : parameters) {
+        outputs.emplace_back(
+            namewrap(parameterName, sim),
+            [=, member = member](double* target, std::size_t index, std::size_t subcell) {
+              const auto position = backmap->get(cells->at(index), copy);
+
+              if (!nodal) {
+                // the cell carries one value, so every output point of it takes that value
+                const auto& material = ltsStorage->lookup<LTS::MaterialData>(Cfg(), position);
+                std::fill_n(target, pointsPerSubcell, material.*member);
+                return;
+              }
+
+              // through the modal basis rather than straight off the samples: that is the shape
+              // the operator carries the material in, and it does not care which point set the
+              // samples came from
+              const auto& sampled = ltsStorage->lookup<LTS::NodalMaterialData>(Cfg(), position);
+              alignas(Alignment) std::array<real, tensor::materialSamples<Cfg>::size()> values{};
+              for (std::size_t node = 0; node < LTS::MaterialNodes<Cfg>; ++node) {
+                // the material is one field, so every fused simulation sees the same sample at a
+                // point
+                for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+                  values[s + Cfg::NumSimulations * node] = static_cast<real>(sampled[node].*member);
+                }
+              }
+
+              alignas(Alignment) std::array<real, tensor::modalVar<Cfg>::size()> modal{};
+              kernel::projectMaterialToModal<Cfg> toModal{};
+              toModal.bindGlobals(seissol::Pool<Cfg>::host());
+              toModal.materialSamples = values.data();
+              toModal.modalVar = modal.data();
+              toModal.execute();
+
+              projectVolume(target, modal.data(), (*proj)(subcell, Cfg::ConvergenceOrder));
             });
       }
     }
@@ -656,11 +714,10 @@ void setupWaveFieldOutput(
       setup.subcells.size(),
 
       [=](double* target, std::size_t index, std::size_t subcell) {
-        const auto transform =
-            seissol::geometry::AffineTransform::fromMeshCell(cells->at(index), *meshReader);
+        const auto transform = seissol::geometry::cellTransformOf(cells->at(index), *meshReader);
 
         for (std::size_t i = 0; i < truePoints[subcell].size(); ++i) {
-          const auto xyz = transform.refToSpace(truePoints[subcell][i]);
+          const auto xyz = transform->refToSpace(truePoints[subcell][i]);
           std::copy_n(xyz.begin(), Cell::Dim, &target[i * 3]);
         }
       });

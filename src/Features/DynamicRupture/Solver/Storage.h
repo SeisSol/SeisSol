@@ -23,6 +23,7 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 
 namespace seissol {
 
@@ -66,11 +67,14 @@ struct DynamicRupture {
   template <typename Cfg>
   using QInterpolatedTimeArray =
       Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
+  /// the lift of a side (see kernels::FaultFluxLayout)
   template <typename Cfg>
-  using FluxSolverArray = Real<Cfg>[tensor::fluxSolver<Cfg>::size()];
+  using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
 
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
   struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
+  /// the traces of the time derivatives of a side on the face, in the parametrisation of the plus
+  /// side (LTS::FaceBuffers)
   struct TimeDerivativePlus : public initializer::VariantVariable<RealPtr> {};
   struct TimeDerivativeMinus : public initializer::VariantVariable<RealPtr> {};
   struct TimeDerivativePlusDevice : public initializer::VariantVariable<RealPtr> {};
@@ -81,8 +85,8 @@ struct DynamicRupture {
   struct FluxSolverPlus : public initializer::VariantVariable<FluxSolverArray> {};
   struct FluxSolverMinus : public initializer::VariantVariable<FluxSolverArray> {};
   struct FaceInformation : public initializer::Variable<DRFaceInformation> {};
-  struct WaveSpeedsPlus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
-  struct WaveSpeedsMinus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
+  struct WaveSpeedsPlus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
+  struct WaveSpeedsMinus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
   struct DREnergyOutputVar : public initializer::VariantVariable<DREnergyOutput> {};
 
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
@@ -118,8 +122,9 @@ struct DynamicRupture {
   struct QInterpolatedPlus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
   struct QInterpolatedMinus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
 
-  struct IdofsPlusOnDevice : public initializer::VariantScratchpad<Real> {};
-  struct IdofsMinusOnDevice : public initializer::VariantScratchpad<Real> {};
+  /// where the trace of each side at one point in time is formed on the device, by a kernel that
+  /// needs it apart: two per face
+  struct TracesOnDevice : public initializer::VariantScratchpad<Real> {};
 
   using Storage = initializer::Storage;
   using Layer = initializer::Layer;
@@ -175,8 +180,7 @@ struct DynamicRupture {
     storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
 
     if constexpr (isDeviceOn()) {
-      storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-      storage.add<IdofsMinusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+      storage.add<TracesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
     }
   }
 

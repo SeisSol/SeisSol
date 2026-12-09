@@ -26,6 +26,7 @@
 #include <PUML/Downward.h>
 #include <PUML/Types.h>
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +47,8 @@ Clustering::Clustering(const ClusteringConfig& config,
       vertexWeightDynamicRupture_(config.vertexWeightDynamicRupture),
       vertexWeightFreeSurfaceWithGravity_(config.vertexWeightFreeSurfaceWithGravity),
       faceMap_(config.faceMap), configCostFactors_(config.configCostFactors),
+      weightAdjustedCostShares_(config.weightAdjustedCostShares),
+      curvedCostShares_(config.curvedCostShares),
       ltsUnsupportedMaterial_(config.ltsUnsupportedMaterial) {}
 
 const ClusteringResult&
@@ -69,7 +72,7 @@ const ClusteringResult&
 
   auto details =
       timesteps_(CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders));
-  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays);
+  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, details);
 
   const auto& ltsParameters = lts_;
   // getMaxNumberOfClusters() is validated to be positive, so the decrement cannot wrap
@@ -169,7 +172,8 @@ const ClusteringResult&
 
 std::vector<std::uint64_t>
     Clustering::computeCostsPerTimestep(const seissol::geometry::PumlMesh& mesh,
-                                        const seissol::geometry::PumlCellArrays& arrays) const {
+                                        const seissol::geometry::PumlCellArrays& arrays,
+                                        const GlobalTimestep& timesteps) const {
   const auto& cells = mesh.cells();
 
   // the weight of a cell of each configuration
@@ -179,6 +183,20 @@ std::vector<std::uint64_t>
         std::llround(static_cast<double>(vertexWeightElement_) * configCostFactors_[config]);
     elementWeights[config] = static_cast<std::uint64_t>(std::max<long long>(1, weight));
   }
+  // and what a weight-adjusted cell of it adds, in proportion to that
+  std::vector<std::uint64_t> weightAdjustedWeights(builtConfigCount(), 0);
+  for (std::size_t config = 0; config < weightAdjustedCostShares_.size(); ++config) {
+    weightAdjustedWeights[config] = static_cast<std::uint64_t>(std::llround(
+        static_cast<double>(elementWeights[config]) * weightAdjustedCostShares_[config]));
+  }
+  assert(timesteps.weightAdjusted.empty() || timesteps.weightAdjusted.size() == cells.size());
+  // and what a curved cell adds besides
+  std::vector<std::uint64_t> curvedWeights(builtConfigCount(), 0);
+  for (std::size_t config = 0; config < curvedCostShares_.size(); ++config) {
+    curvedWeights[config] = static_cast<std::uint64_t>(
+        std::llround(static_cast<double>(elementWeights[config]) * curvedCostShares_[config]));
+  }
+  assert(timesteps.curved.empty() || timesteps.curved.size() == cells.size());
 
   const auto& runConfigs = runConfigs_;
   std::vector<std::uint64_t> cellCosts(cells.size());
@@ -199,8 +217,14 @@ std::vector<std::uint64_t>
 
     const auto costDynamicRupture = vertexWeightDynamicRupture_ * dynamicRupture;
     const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
-    const auto costElement = elementWeights[runConfigs.configOfGroup(groups[cell])];
-    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement;
+    const auto config = runConfigs.configOfGroup(groups[cell]);
+    const auto costElement = elementWeights[config];
+    const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
+                                ? weightAdjustedWeights[config]
+                                : 0;
+    const auto costCurved =
+        !timesteps.curved.empty() && timesteps.curved[cell] != 0 ? curvedWeights[config] : 0;
+    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement + costWeight + costCurved;
   }
   return cellCosts;
 }

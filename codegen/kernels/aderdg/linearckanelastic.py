@@ -14,7 +14,6 @@ from yateto import Scalar, Tensor, ops, simpleParameterSpace
 from yateto.ast.node import Accumulate
 from yateto.input import parseJSONMatrixFile
 from yateto.memory import CSCMemoryLayout
-from yateto.util import tensor_collection_from_constant_expression
 
 from .aderdg import ADERDGBase
 
@@ -109,6 +108,19 @@ class LinearCKAnelastic(ADERDGBase):
     def numAnelasticQuantities(self):
         return total_extent(layout(self.mechanismGroups()))
 
+    def anelasticSource(self, source, target):
+        """The relaxation added to a target, in whichever shape this build
+        forms it: from the tensor a cell carries, or from the scalars it
+        carries at the sample points."""
+        if self.sourceCoefficientCount() == 0:
+            return [target["kp"] <= target["kp"] + source["kqm"] * self.E["qmp"]]
+        return self.nodalSource(source, target, "nqm")
+
+    def sourceStructurePrototype(self):
+        """The relaxation, which this solver keeps in a tensor of its own with
+        the mechanism as a dimension."""
+        return self.E
+
     def numExtendedQuantities(self):
         """Return the number of quantities for fused computation of elastic and anelastic update."""
         return self.numQuantities() + self.numAnelasticQuantities()
@@ -119,9 +131,6 @@ class LinearCKAnelastic(ADERDGBase):
 
     def extendedQTensor(self):
         return self.Qext
-
-    def starMatrix(self, dim):
-        return self.db.star[dim]
 
     def name(self):
         return "linearckanelastic"
@@ -204,6 +213,25 @@ class LinearCKAnelastic(ADERDGBase):
             dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
             attrs=cold_kernel_attrs(),
         )
+        # the anelastic variables at the same points, which the energies of a
+        # material varying inside the cell are integrated at
+        dofsAneQP = OptionalDimTensor(
+            "dofsAneQP",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (
+                self.num3DQuadraturePoints(),
+                self.numAnelasticQuantities(),
+                self.numMechanisms,
+            ),
+            alignStride=True,
+        )
+        generator.add(
+            "evalAneAtQP",
+            dofsAneQP["kpm"] <= self.db.evalAtQP[self.t("kl")] * self.Qane["lpm"],
+            attrs=cold_kernel_attrs(),
+        )
 
         self.addAnelasticEnergyProducts(generator)
 
@@ -260,87 +288,56 @@ class LinearCKAnelastic(ADERDGBase):
             attrs=cold_kernel_attrs(),
         )
 
+    def volumeStatements(self):
+        """The volume term, a step of the chain (volumeDerivatives) applied to
+        the time integral, into the extended field, which the local kernel
+        hands on to the field and the memory variables together with the
+        fluxes of the faces. The operators are the ones the chain applies,
+        assembled by starAssembly. A predictor that applies the volume term
+        (predictorAppliesVolume) writes it there itself; nothing on the device
+        uses the extended field between the predictor and the local kernel but
+        the fluxes of the faces, which add to it."""
+        if self.nodalMaterial:
+            return self.nodalApply(self.I, self.Qext, self.volumeDerivatives())
+        statements, terms = self.modalDerivative(self.I)
+        volumeSum = Accumulate(ops.Add())
+        for term in terms:
+            volumeSum += term
+        return statements + [self.Qext["kp"] <= volumeSum]
+
     def addLocal(self, generator, targets):
         for target in targets:
-            name_prefix = generate_kernel_name_prefix(target)
+            # a device kernel writes each temporary once, see
+            # singleDefinitions
+            with self.singleDefinitions(target == "gpu"):
+                name_prefix = generate_kernel_name_prefix(target)
 
-            volumeSum = Accumulate(ops.Add())
-            for i in range(3):
-                volumeSum += (
-                    self.db.kDivM[i][self.t("kl")]
-                    * self.I["lq"]
-                    * self.db.star[i]["qp"]
+                if not self.predictorAppliesVolume(target):
+                    generator.add(
+                        f"{name_prefix}volumeExt",
+                        self.starAssembly() + self.volumeStatements(),
+                        target=target,
+                    )
+
+                local_ops = [
+                    self.Qane["kpm"]
+                    <= self.Qane["kpm"]
+                    + self.w["m"]
+                    * self.Qext["kp"].subslice(
+                        "p",
+                        self.numQuantities(),
+                        self.numExtendedQuantities(),
+                    )
+                    + self.Iane["kpl"] * self.W["lm"],
+                    self.Q["kp"]
+                    <= self.Q["kp"]
+                    + self.Qext["kp"].subslice("p", 0, self.numQuantities()),
+                ] + self.anelasticSource(self.Iane, self.Q)
+                generator.add(
+                    f"{name_prefix}local",
+                    local_ops,
+                    target=target,
                 )
-            volumeExt = self.Qext["kp"] <= volumeSum
-            generator.add(f"{name_prefix}volumeExt", volumeExt, target=target)
-
-            plusFluxMatrixAccessor = (
-                lambda i: self.db.rDivM[i][self.t("km")] * self.db.fMrT[i][self.t("ml")]
-            )
-            if self.kwargs["enable_premultiply_flux"] and target == "gpu":
-                contractionResult = tensor_collection_from_constant_expression(
-                    "plusFluxMatrices",
-                    plusFluxMatrixAccessor,
-                    simpleParameterSpace(4),
-                    target_indices="kl",
-                )
-                self.db.update(contractionResult)
-                plusFluxMatrixAccessor = lambda i: self.db.plusFluxMatrices[i]["kl"]
-
-            localFluxExt = (
-                lambda i: self.Qext["kp"]
-                <= self.Qext["kp"]
-                + plusFluxMatrixAccessor(i) * self.I["lq"] * self.AplusT["qp"]
-            )
-            localFluxExtPrefetch = lambda i: (
-                self.I if i == 0 else (self.Q if i == 1 else None)
-            )
-            generator.addFamily(
-                f"{name_prefix}localFluxExt",
-                simpleParameterSpace(4),
-                localFluxExt,
-                localFluxExtPrefetch,
-                target=target,
-            )
-
-            local_ops = [
-                self.Qane["kpm"]
-                <= self.Qane["kpm"]
-                + self.w["m"]
-                * self.Qext["kp"].subslice(
-                    "p",
-                    self.numQuantities(),
-                    self.numExtendedQuantities(),
-                )
-                + self.Iane["kpl"] * self.W["lm"],
-                self.Q["kp"]
-                <= self.Q["kp"]
-                + self.Qext["kp"].subslice("p", 0, self.numQuantities())
-                + self.Iane["kqm"] * self.E["qmp"],
-            ]
-            generator.add(
-                f"{name_prefix}local",
-                local_ops,
-                target=target,
-            )
-
-            flux_ops = [
-                self.Qext["kp"]
-                <= sum(
-                    [
-                        plusFluxMatrixAccessor(i)
-                        * self.I["lq"]
-                        * self.AplusTAll[i]["qp"]
-                        for i in range(4)
-                    ],
-                    start=self.Qext["kp"],
-                )
-            ]
-            generator.add(
-                f"{name_prefix}fluxLocalAll",
-                flux_ops + local_ops,
-                target=target,
-            )
 
         # The analytical boundary adds its flux where the local flux lands, in
         # the extended DOFs.
@@ -362,55 +359,48 @@ class LinearCKAnelastic(ADERDGBase):
 
     def addNeighbor(self, generator, targets):
         for target in targets:
-            name_prefix = generate_kernel_name_prefix(target)
+            # a device kernel writes each temporary once, see
+            # singleDefinitions
+            with self.singleDefinitions(target == "gpu"):
+                name_prefix = generate_kernel_name_prefix(target)
 
-            minusFluxMatrixAccessor = (
-                lambda j, i: self.db.rDivM[i][self.t("km")]
-                * self.db.fPrT[j][self.t("ml")]
-            )
-            if self.kwargs["enable_premultiply_flux"] and target == "gpu":
-                contractionResult = tensor_collection_from_constant_expression(
-                    "minusFluxMatrices",
-                    minusFluxMatrixAccessor,
-                    simpleParameterSpace(4, 4),
-                    target_indices="kl",
+                generator.add(
+                    f"{name_prefix}neighbor",
+                    [
+                        self.Qane["kpm"]
+                        <= self.Qane["kpm"]
+                        + self.w["m"]
+                        * self.Qext["kp"].subslice(
+                            "p",
+                            self.numQuantities(),
+                            self.numExtendedQuantities(),
+                        ),
+                        self.Q["kp"]
+                        <= self.Q["kp"]
+                        + self.Qext["kp"].subslice("p", 0, self.numQuantities()),
+                    ],
+                    target=target,
                 )
-                self.db.update(contractionResult)
-                minusFluxMatrixAccessor = lambda j, i: self.db.minusFluxMatrices[j, i][
-                    "kl"
-                ]
 
-            neighborFluxExt = (
-                lambda j, i: self.Qext["kp"]
-                <= self.Qext["kp"]
-                + minusFluxMatrixAccessor(j, i) * self.I["lq"] * self.AminusT["qp"]
-            )
-            neighborFluxExtPrefetch = lambda j, i: self.I
-            generator.addFamily(
-                f"{name_prefix}neighborFluxExt",
-                simpleParameterSpace(4, 4),
-                neighborFluxExt,
-                neighborFluxExtPrefetch,
-                target=target,
-            )
-
+        if self.weightAdjustable():
+            # the end of the neighbour phase, where a cell that lifts its fluxes
+            # without material has them all (see _configureWeightAdjust); they
+            # come back into the extended field, which the neighbour kernel then
+            # hands to the field and the memory variables as it does a flux
             generator.add(
-                f"{name_prefix}neighbor",
-                [
-                    self.Qane["kpm"]
-                    <= self.Qane["kpm"]
-                    + self.w["m"]
-                    * self.Qext["kp"].subslice(
-                        "p",
-                        self.numQuantities(),
-                        self.numExtendedQuantities(),
-                    ),
-                    self.Q["kp"]
-                    <= self.Q["kp"]
-                    + self.Qext["kp"].subslice("p", 0, self.numQuantities()),
-                ],
-                target=target,
+                "weightAdjust",
+                self.weightAdjust(self.fluxBuffer, self.Qext),
+                target="cpu",
             )
+            if "gpu" in targets:
+                # a device kernel writes each temporary once, see
+                # singleDefinitions
+                with self.singleDefinitions():
+                    generator.add(
+                        "gpu_weightAdjust",
+                        self.weightAdjust(self.fluxBuffer, self.Qext),
+                        target="gpu",
+                    )
 
     def addTime(self, generator, targets):
         qShape = (self.num3DBasisFunctions(), self.numQuantities())
@@ -454,83 +444,110 @@ class LinearCKAnelastic(ADERDGBase):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
 
         for target in targets:
-            name_prefix = generate_kernel_name_prefix(target)
+            # a device kernel writes each temporary once, see
+            # singleDefinitions
+            with self.singleDefinitions(target == "gpu"):
+                name_prefix = generate_kernel_name_prefix(target)
 
-            derivativeTaylorExpansionEla = Accumulate(ops.Add())
-            # derivativeTaylorExpansionAne = Accumulate(ops.Add())
-            for d in range(0, self.order):
-                derivativeTaylorExpansionEla += powers[d] * dQ[d]["kp"]
-                # derivativeTaylorExpansionAne += powers[d] * dQane[d]['kpm']
-            derivativeTaylorExpansionElaExpr = (
-                self.I["kp"] <= derivativeTaylorExpansionEla
-            )
-            # derivativeTaylorExpansionAneExpr = self.Iane['kpm'] <= derivativeTaylorExpansionAne
+                derivativeTaylorExpansionEla = Accumulate(ops.Add())
+                # derivativeTaylorExpansionAne = Accumulate(ops.Add())
+                for d in range(0, self.order):
+                    derivativeTaylorExpansionEla += powers[d] * dQ[d]["kp"]
+                    # derivativeTaylorExpansionAne += powers[d] * dQane[d]['kpm']
+                derivativeTaylorExpansionElaExpr = (
+                    self.I["kp"] <= derivativeTaylorExpansionEla
+                )
+                # derivativeTaylorExpansionAneExpr = self.Iane['kpm'] <= derivativeTaylorExpansionAne
 
-            def derivative(kthDer):
-                derivativeSum = Accumulate(ops.Add())
-                for j in range(3):
-                    derivativeSum += (
-                        self.db.kDivMT[j][self.t("kl")]
-                        * dQ[kthDer - 1]["lq"]
-                        * self.db.star[j]["qp"]
-                    )
-                return derivativeSum
+                def derivative(kthDer):
+                    statements, terms = self.modalDerivative(dQ[kthDer - 1])
+                    derivativeSum = Accumulate(ops.Add())
+                    for term in terms:
+                        derivativeSum += term
+                    return statements, derivativeSum
 
-            # WARNING: the following kernel may produce incorrect results,
-            # if not executed in the order as specified here
-            # the reason for that is that dQext, dQane (except dQane(0))
-            # and potentially dQ (except dQ(0)) are allocated in temporary arrays
-            # which are smaller than the whole tensor families
-            # (even indices share the same buffer,
-            # and odd indices share the same buffer)
+                def derivativeStep(kthDer):
+                    """One step of the chain, in whichever shape the operator has.
 
-            if target == "gpu":
-                derivativeExpr = [
-                    dQ[0]["kp"] <= self.Q["kp"],
-                    self.I["kp"] <= powers[0] * self.Q["kp"],  # == dQ[0]
-                ]
-            else:
-                derivativeExpr = [
-                    self.I["kp"] <= powers[0] * dQ[0]["kp"],
-                ]
+                    The relaxation keeps the degree of the field it acts on, so
+                    every derivative here has as many modes as the field, whether
+                    the operator is constant or varies inside the cell; where it
+                    varies, it is read where its samples are.
+                    """
+                    if self.nodalMaterial:
+                        return self.nodalApply(
+                            dQ[kthDer - 1], dQext[kthDer], self.db.kDivMT
+                        )
+                    statements, derivativeSum = derivative(kthDer)
+                    return statements + [dQext[kthDer]["kp"] <= derivativeSum]
 
-            derivativeExpr += [
-                self.Iane["kpm"] <= powers[0] * dQane[0]["kpm"],
-            ]
+                # WARNING: the following kernel may produce incorrect results,
+                # if not executed in the order as specified here
+                # the reason for that is that dQext, dQane (except dQane(0))
+                # and potentially dQ (except dQ(0)) are allocated in temporary arrays
+                # which are smaller than the whole tensor families
+                # (even indices share the same buffer,
+                # and odd indices share the same buffer)
 
-            for d in range(1, self.order):
+                if target == "gpu":
+                    derivativeExpr = self.starAssembly() + [
+                        dQ[0]["kp"] <= self.Q["kp"],
+                        self.I["kp"] <= powers[0] * self.Q["kp"],  # == dQ[0]
+                    ]
+                else:
+                    derivativeExpr = self.starAssembly() + [
+                        self.I["kp"] <= powers[0] * dQ[0]["kp"],
+                    ]
+
                 derivativeExpr += [
-                    dQext[d]["kp"] <= derivative(d),
-                    dQ[d]["kp"]
-                    <= dQext[d]["kp"].subslice("p", 0, self.numQuantities())
-                    + dQane[d - 1]["kqm"] * self.E["qmp"],
-                    dQane[d]["kpm"]
-                    <= self.w["m"]
-                    * dQext[d]["kp"].subslice(
-                        "p",
-                        self.numQuantities(),
-                        self.numExtendedQuantities(),
-                    )
-                    + dQane[d - 1]["kpl"] * self.W["lm"],
-                    self.I["kp"] <= self.I["kp"] + powers[d] * dQ[d]["kp"],
-                    self.Iane["kpm"] <= self.Iane["kpm"] + powers[d] * dQane[d]["kpm"],
+                    self.Iane["kpm"] <= powers[0] * dQane[0]["kpm"],
                 ]
-            # TODO(David): for now, we'll interleave the Taylor
-            # expansion with the derivative computation
-            # derivativeExpr += [
-            #   derivativeTaylorExpansionElaExpr,
-            #   derivativeTaylorExpansionAneExpr
-            # ]
 
-            generator.add(f"{name_prefix}derivative", derivativeExpr, target=target)
-            generator.add(
-                f"{name_prefix}derivativeTaylorExpansionEla",
-                derivativeTaylorExpansionElaExpr,
-                target=target,
-            )
+                for d in range(1, self.order):
+                    derivativeExpr += derivativeStep(d)
+                    derivativeExpr += [
+                        dQ[d]["kp"]
+                        <= dQext[d]["kp"].subslice("p", 0, self.numQuantities()),
+                    ]
+                    derivativeExpr += self.anelasticSource(dQane[d - 1], dQ[d])
+                    derivativeExpr += [
+                        dQane[d]["kpm"]
+                        <= self.w["m"]
+                        * dQext[d]["kp"].subslice(
+                            "p",
+                            self.numQuantities(),
+                            self.numExtendedQuantities(),
+                        )
+                        + dQane[d - 1]["kpl"] * self.W["lm"],
+                        self.I["kp"] <= self.I["kp"] + powers[d] * dQ[d]["kp"],
+                        self.Iane["kpm"]
+                        <= self.Iane["kpm"] + powers[d] * dQane[d]["kpm"],
+                    ]
+                # TODO(David): we'll need to add intermediate results to Yateto,
+                # then the temporary storage needed can be reduced.
+                # for now, we'll interleave the Taylor
+                # expansion with the derivative computation
+                # derivativeExpr += [
+                #   derivativeTaylorExpansionElaExpr,
+                #   derivativeTaylorExpansionAneExpr
+                # ]
+
+                if self.predictorAppliesVolume(target):
+                    # once the time integral is complete
+                    derivativeExpr += self.volumeStatements()
+
+                generator.add(f"{name_prefix}derivative", derivativeExpr, target=target)
+                generator.add(
+                    f"{name_prefix}derivativeTaylorExpansionEla",
+                    derivativeTaylorExpansionElaExpr,
+                    target=target,
+                )
 
     def add_include_tensors(self, include_tensors):
         super().add_include_tensors(include_tensors)
         include_tensors.add(self.db.nodes2D)
-        # The nodal flux kernel (localFluxNodal) uses this matrix
+        # the relaxation a cell carries, which no kernel names where the
+        # material varies inside the cell and the term is formed at its samples
+        include_tensors.add(self.E)
+        # The nodal flux kernel (localFluxNodal, CPU only) uses this matrix
         include_tensors.update([self.db.project2nFaceTo3m[i] for i in range(4)])

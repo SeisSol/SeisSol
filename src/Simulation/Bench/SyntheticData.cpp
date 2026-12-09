@@ -38,6 +38,8 @@
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -223,7 +225,7 @@ void SyntheticData<Cfg>::initGlobalData() {
 /// The cells take random neighbors and relations, every face of type `faceType`; or, with `mesh`,
 /// the neighbors and relations of a real mesh layer. There, a regular face takes `faceType` and its
 /// neighbor, a ghost neighbor stands in by the cell itself (the proxy has one layer), and a
-/// boundary or fault face is a free surface, which reads the cell's own buffer.
+/// boundary or fault face is a free surface, which reads the trace of zeros as its neighbor's.
 template <typename Cfg>
 void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   const initializer::LTSColorMap map(initializer::EnumLayer<HaloType>({HaloType::Interior}),
@@ -238,40 +240,53 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   ltsStorage_.setLayerCount(map);
   ltsStorage_.fixate();
 
+  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
+  // the trace of a cell on each of its faces, which is what it writes there for its neighbor too
+  const auto traceOffset = [](std::size_t cell, std::size_t face) {
+    return (cell * Cell::NumFaces + face) * TraceSize;
+  };
+
   LTS::Layer& layer = cells();
   layer.setNumberOfCells(cellCount_);
-  layer.setEntrySize<LTS::Buffers>(sizeof(real) * kernels::SolverOf<Cfg>::IntegralsSize *
-                                   cellCount_);
+  layer.setEntrySize<LTS::Buffers>(sizeof(real) * Cell::NumFaces * TraceSize * cellCount_);
+  layer.setEntrySize<LTS::ZeroFaceTrace>(sizeof(real) * TraceSize);
+  layer.setEntrySize<LTS::TraceSideOperators>(sizeof(real) *
+                                              kernels::traceSideOperatorsSize<Cfg>());
 
   ltsStorage_.allocateVariables();
   ltsStorage_.touchVariables();
   ltsStorage_.allocateBuckets();
 
   real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
-  real** buffers = layer.var<LTS::StepIntegrals>(Cfg());
-  real** derivatives = layer.var<LTS::Derivatives>(Cfg());
+  auto* faceTraces = layer.var<LTS::FaceTraces>(Cfg());
+  auto* faceBuffers = layer.var<LTS::FaceBuffers>(Cfg());
   auto* faceNeighbors = layer.var<LTS::FaceNeighbors>();
   auto* cellInformation = layer.var<LTS::CellInformation>();
   auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
   real* bucket =
       static_cast<real*>(layer.var<LTS::Buffers>(Cfg(), initializer::AllocationPlace::Host));
+  std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, real{0});
+  kernels::writeTraceSideOperators<Cfg>(layer.var<LTS::TraceSideOperators>(Cfg()));
 
-  // every cell keeps the time integral of its step in its buffer, which its neighbors read
+  // every cell writes the trace of its time integral over its step on each face, which the
+  // neighbor across it reads
   LtsSetup gts;
-  gts.setHasBuffer(true, BufferType::StepIntegrals);
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    gts.setNeighborBuffer(face, BufferType::StepIntegrals).setNeighborGTSRelation(face, true);
+    gts.setFaceBuffer(face, BufferType::StepIntegrals)
+        .setNeighborBuffer(face, BufferType::StepIntegrals)
+        .setNeighborGTSRelation(face, true);
   }
 
   std::mt19937 rng(layer.size());
   std::uniform_int_distribution<unsigned> sideDist(0, 3);
+  std::uniform_int_distribution<unsigned> traceSideDist(0, 1);
   std::uniform_int_distribution<std::size_t> cellDist(0, layer.size() - 1);
 
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    buffers[cell] = bucket + cell * kernels::SolverOf<Cfg>::IntegralsSize;
-    derivatives[cell] = nullptr;
-
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      faceTraces[cell][face] = bucket + traceOffset(cell, face);
+      faceBuffers[cell][face] = faceTraces[cell][face];
+
       std::size_t neighbor = cell;
       if (mesh == nullptr) {
         cellInformation[cell].faceTypes[face] = faceType;
@@ -288,6 +303,7 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
       }
       cellInformation[cell].faceRelations[face][1] = 0;
       cellInformation[cell].neighborConfigIds[face] = configIdOf<Cfg>();
+      cellInformation[cell].traceSides[face] = traceSideDist(rng);
 
       secondaryInformation[cell].faceNeighbors[face].global = neighbor;
       secondaryInformation[cell].faceNeighbors[face].color = 0;
@@ -302,13 +318,12 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
       switch (cellInformation[cell].faceTypes[face]) {
       case FaceType::Regular: {
         const auto neighbor = secondaryInformation[cell].faceNeighbors[face].cell;
-        faceNeighbors[cell][face] = buffers[neighbor];
+        const auto neighborFace = cellInformation[cell].faceRelations[face][0];
+        faceNeighbors[cell][face] = bucket + traceOffset(neighbor, neighborFace);
         break;
       }
-      case FaceType::FreeSurface:
-        faceNeighbors[cell][face] = buffers[cell];
-        break;
       default:
+        // a face without a neighbor (a free surface of a mesh layer) reads the zero trace
         faceNeighbors[cell][face] = nullptr;
         break;
       }
@@ -317,28 +332,27 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
 
   // the same addresses on the device (without one, these variables stay empty)
   if constexpr (isDeviceOn()) {
-    real** buffersDevice = layer.var<LTS::StepIntegralsDevice>(Cfg());
-    real** derivativesDevice = layer.var<LTS::DerivativesDevice>(Cfg());
+    auto* faceTracesDevice = layer.var<LTS::FaceTracesDevice>(Cfg());
+    auto* faceBuffersDevice = layer.var<LTS::FaceBuffersDevice>(Cfg());
     auto* faceNeighborsDevice = layer.var<LTS::FaceNeighborsDevice>();
     real* bucketDevice =
         static_cast<real*>(layer.var<LTS::Buffers>(Cfg(), initializer::AllocationPlace::Device));
 #pragma omp parallel for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      buffersDevice[cell] = bucketDevice + cell * kernels::SolverOf<Cfg>::IntegralsSize;
-      derivativesDevice[cell] = nullptr;
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        const auto faceTypeOfFace = cellInformation[cell].faceTypes[face];
-        if (faceTypeOfFace == FaceType::Regular || faceTypeOfFace == FaceType::FreeSurface) {
+        faceTracesDevice[cell][face] = bucketDevice + traceOffset(cell, face);
+        faceBuffersDevice[cell][face] = faceTracesDevice[cell][face];
+        if (cellInformation[cell].faceTypes[face] == FaceType::Regular) {
           const auto neighbor = secondaryInformation[cell].faceNeighbors[face].cell;
-          faceNeighborsDevice[cell][face] =
-              bucketDevice + neighbor * kernels::SolverOf<Cfg>::IntegralsSize;
+          const auto neighborFace = cellInformation[cell].faceRelations[face][0];
+          faceNeighborsDevice[cell][face] = bucketDevice + traceOffset(neighbor, neighborFace);
         }
       }
     }
   }
 
   fillWithStuff(reinterpret_cast<real*>(dofs), tensor::Q<Cfg>::size() * layer.size());
-  fillWithStuff(bucket, kernels::SolverOf<Cfg>::IntegralsSize * layer.size());
+  fillWithStuff(bucket, Cell::NumFaces * TraceSize * layer.size());
   // The local and the neighboring integration data (the star matrices, the flux solvers, ...)
   // stay zero: the kernels compute with them as with any other values, and the cells keep the
   // values of their unknowns from step to step. With arbitrary values there, these grew by about
@@ -378,7 +392,7 @@ void SyntheticData<Cfg>::initPlasticity() {
               std::end(data.cohesionTimesCosAngularFriction),
               cohesion);
     std::fill(std::begin(data.sinAngularFriction), std::end(data.sinAngularFriction), 0);
-    data.mufactor = muFactor;
+    std::fill(std::begin(data.mufactor), std::end(data.mufactor), muFactor);
   }
 }
 
@@ -402,7 +416,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
   drStorage_.allocateVariables();
   drStorage_.touchVariables();
 
-  constexpr auto DerivativesSize = kernels::SolverOf<Cfg>::DerivativesSize;
+  // the traces of the time derivatives of a cell on a face, which the fault reads of both sides
+  constexpr auto DerivativesSize = kernels::SolverOf<Cfg>::FaceDerivativesSize;
   const auto derivativesBytes = cellCount_ * DerivativesSize * sizeof(real);
   faceDerivatives_ = static_cast<real*>(
       allocator_.allocateMemory(derivativesBytes, PagesizeHeap, memory::Memkind::Standard));
@@ -431,7 +446,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 
   real(*imposedStatePlus)[tensor::QInterpolated<Cfg>::size()] =
       faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
-  real(*fluxSolverPlus)[tensor::fluxSolver<Cfg>::size()] =
+  real(*fluxSolverPlus)[kernels::FaultFluxLayout<Cfg>::Size] =
       faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
   real** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>(Cfg());
   real** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
@@ -508,12 +523,12 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
 
   // the material on both sides
   auto* impAndEta = faults.var<DynamicRupture::ImpAndEta>(Cfg());
-  auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>();
-  auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>();
+  auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
+  auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   for (std::size_t face = 0; face < faults.size(); ++face) {
-    waveSpeedsPlus[face] = FaultMaterial;
-    waveSpeedsMinus[face] = FaultMaterial;
-    impAndEta[face] = dr::impedancesAndEta<Cfg>(FaultMaterial, FaultMaterial);
+    dr::setWaveSpeeds<Cfg>(waveSpeedsPlus[face], FaultMaterial);
+    dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
+    dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
   }
 
   // the initial state, the last stress source of a face, which is in effect from the start (its

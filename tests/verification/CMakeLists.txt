@@ -91,7 +91,7 @@ set(SEISSOL_ANELASTIC_RATIO 100.0)
 # parameters, so one build covers most of the matrix.
 # ---------------------------------------------------------------------------
 
-foreach (flag MPI OPENMP)
+foreach (flag MPI OPENMP MATERIAL_NODAL)
   if (${flag})
     set(SEISSOL_CAP_${flag} "true")
   else()

@@ -122,6 +122,11 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
         writer::instructions::Hdf5Location(filename, {"checkpoint"}),
         "__fused",
         writer::WriteInline::create(fusedCount)));
+    // the coefficients of the polynomials are those of the basis of the build
+    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
+        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
+        "__basis",
+        writer::WriteInline::create(static_cast<int>(builtBasis()))));
     return writer;
   };
 }
@@ -156,6 +161,15 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
         << fusedRead << "fused in a cell, but this run computes" << simulationCount_
         << "simulations with" << fusedCount_
         << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
+  }
+  // a checkpoint that does not state its basis was written in the Dubiner basis
+  const auto basisRead = reader.hasAttribute("__basis")
+                             ? static_cast<BasisType>(reader.readAttributeScalar<int>("__basis"))
+                             : BasisType::Dubiner;
+  if (basisRead != builtBasis()) {
+    logError() << "The checkpoint holds the coefficients of the basis" << basisName(basisRead)
+               << ", but this build computes in the basis" << basisName(builtBasis())
+               << "; a checkpoint is read by a build of the basis it was written in.";
   }
   for (auto& [_, ckpTree] : dataRegistry_) {
     reader.openGroup(ckpTree.name);

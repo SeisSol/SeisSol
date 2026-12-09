@@ -8,3 +8,4 @@
 #include <doctest.h>
 
 #include "BoundaryMappings.t.h"
+#include "FaceSampling.t.h"

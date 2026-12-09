@@ -19,6 +19,7 @@
 #include "Simulation/Estimator.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Timesteps.h"
 
 #include <Eigen/Core>
@@ -85,9 +86,11 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
         parameters.runConfigs,
         parameters.wavePropagation,
         parameters.timeStepping,
+        parameters.plasticity.enabled,
         parameters.model.materialFileNames,
         seissolInstance.modelLoader());
-    meshReader.setTimesteps(timesteps.cellTimeStepWidths);
+    meshReader.setTimesteps(
+        timesteps.cellTimeStepWidths, timesteps.weightAdjusted, timesteps.curved);
   }
 
   logInfo() << "Exchanging ghostlayer metadata.";
@@ -291,6 +294,11 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
           seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
       .faceMap = &faceMap,
       .configCostFactors = std::move(configCostFactors),
+      .weightAdjustedCostShares = AnyWeightAdjustable
+                                      ? seissol::solver::weightAdjustedCostShares(configs)
+                                      : std::vector<double>{},
+      .curvedCostShares =
+          AnyCurvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
       .ltsUnsupportedMaterial =
           seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 
@@ -304,6 +312,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
                                                       seissolParams.runConfigs,
                                                       seissolParams.wavePropagation,
                                                       seissolParams.timeStepping,
+                                                      seissolParams.plasticity.enabled,
                                                       seissolParams.model.materialFileNames,
                                                       models);
       });

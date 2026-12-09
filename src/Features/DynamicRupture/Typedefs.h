@@ -17,6 +17,7 @@
 #include "Core/IO/Datatype/Inference.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -25,33 +26,127 @@
 namespace seissol::dr {
 
 /**
+ * One scalar of the Riemann problem, read at a point of the fault.
+ *
+ * A material that varies along a face gives a different value at every quadrature point of it; one
+ * that does not gives the same value everywhere and has no reason to store it more than once. Both
+ * answer the same question -- what is this scalar at point `index` -- so a friction law is written
+ * once and the storage follows the material. Where the value is one number the index never reaches
+ * the array and the compiler hoists the read out of the point loop again, which is what it did when
+ * the scalar was a plain member. `Points` is the number of points of a face, padded.
+ */
+template <bool Pointwise, std::size_t Points, typename T>
+class PointScalar {
+  public:
+  static constexpr std::size_t Count = Pointwise ? Points : 1;
+
+#pragma omp declare simd
+  [[nodiscard]] SEISSOL_HOSTDEVICE constexpr T operator()(std::size_t index) const {
+    return values_[Pointwise ? index : 0];
+  }
+
+  /// The same value at every point of the face.
+  SEISSOL_HOSTDEVICE constexpr void fill(T value) {
+    for (std::size_t point = 0; point < Count; ++point) {
+      values_[point] = value;
+    }
+  }
+
+  SEISSOL_HOSTDEVICE constexpr void set(std::size_t index, T value) {
+    values_[Pointwise ? index : 0] = value;
+  }
+
+  private:
+  T values_[Count]{};
+};
+
+/// Whether the fault reads its scalars per point, which it does exactly when the material is
+/// allowed to vary within a cell.
+template <typename Cfg>
+constexpr bool PointwiseImpedances = NodalMaterial<Cfg>;
+
+/// A scalar of the Riemann problem of a fault face of the configuration `Cfg`, per point or one
+/// for the face (see PointScalar).
+template <typename Cfg, bool Pointwise = PointwiseImpedances<Cfg>, typename T = Real<Cfg>>
+using PointScalarOf = PointScalar<Pointwise, misc::NumPaddedPoints<Cfg>, T>;
+
+/**
  * Stores the P and S wave impedances for an element and its neighbor as well as the eta values from
  * Carsten Uphoff's dissertation equation (4.51)
  */
+template <typename Cfg, bool Pointwise>
+struct ImpedancesAndEtaOf {
+  PointScalarOf<Cfg, Pointwise> zp;
+  PointScalarOf<Cfg, Pointwise> zs;
+  PointScalarOf<Cfg, Pointwise> zpNeig;
+  PointScalarOf<Cfg, Pointwise> zsNeig;
+  PointScalarOf<Cfg, Pointwise> etaP;
+  PointScalarOf<Cfg, Pointwise> etaS;
+  PointScalarOf<Cfg, Pointwise> invEtaS;
+  PointScalarOf<Cfg, Pointwise> invZp;
+  PointScalarOf<Cfg, Pointwise> invZs;
+  PointScalarOf<Cfg, Pointwise> invZpNeig;
+  PointScalarOf<Cfg, Pointwise> invZsNeig;
+};
+
 template <typename Cfg>
-struct ImpedancesAndEta {
-  Real<Cfg> zp{};
-  Real<Cfg> zs{};
-  Real<Cfg> zpNeig{};
-  Real<Cfg> zsNeig{};
-  Real<Cfg> etaP{};
-  Real<Cfg> etaS{};
-  Real<Cfg> invEtaS{};
-  Real<Cfg> invZp{};
-  Real<Cfg> invZs{};
-  Real<Cfg> invZpNeig{};
-  Real<Cfg> invZsNeig{};
+using ImpedancesAndEta = ImpedancesAndEtaOf<Cfg, PointwiseImpedances<Cfg>>;
+
+/// How many points of a face of the configuration `Cfg` carry their own Riemann problem.
+template <typename Cfg>
+constexpr std::size_t ImpedancePoints = PointScalarOf<Cfg>::Count;
+
+/**
+ * The density and the wave speeds on one side of a fault, read at a point of it. What the fault
+ * derives from the material beyond its Riemann problem -- the modulus that turns slip into seismic
+ * moment, the stress components outside the Riemann problem the receivers reconstruct -- reads them
+ * here, so that it sees the same material at a point as the impedances do. Stored in double, as
+ * the members of the material are, where the impedances are real.
+ */
+template <typename Cfg, bool Pointwise>
+struct WaveSpeedsOf {
+  PointScalarOf<Cfg, Pointwise, double> density;
+  PointScalarOf<Cfg, Pointwise, double> pWaveVelocity;
+  PointScalarOf<Cfg, Pointwise, double> sWaveVelocity;
+};
+
+template <typename Cfg>
+using WaveSpeeds = WaveSpeedsOf<Cfg, PointwiseImpedances<Cfg>>;
+
+/**
+ * One matrix of the Riemann problem, read at a point of the fault. The counterpart of PointScalar
+ * for the quantities that are not scalars; a point gets a contiguous matrix so that a caller can
+ * keep reading it as one.
+ */
+template <typename Cfg, bool Pointwise, std::size_t Size>
+class PointMatrix {
+  public:
+  static constexpr std::size_t Count = Pointwise ? misc::NumPaddedPoints<Cfg> : 1;
+
+  [[nodiscard]] SEISSOL_HOSTDEVICE constexpr const Real<Cfg>* at(std::size_t index) const {
+    return values_[Pointwise ? index : 0];
+  }
+
+  [[nodiscard]] SEISSOL_HOSTDEVICE constexpr Real<Cfg>* at(std::size_t index) {
+    return values_[Pointwise ? index : 0];
+  }
+
+  private:
+  alignas(Alignment) Real<Cfg> values_[Count][Size]{};
 };
 
 /**
- * Stores the impedance matrices for an element and its neighbor for a poroelastic material.
- * This generalizes equation (4.51) from Carsten's thesis
+ * Stores the matrices of the Riemann problem of a fault face, for an element and its neighbor. The
+ * admittances, eta and the lateral stress map generalize equation (4.51) from Carsten's thesis to a
+ * Riemann problem that couples the traction components; they are filled only for the materials
+ * that have one, anisotropic and poroelastic ones. The traction averaging matrices are filled for
+ * every material.
  */
-template <typename Cfg>
-struct ImpedanceMatrices {
-  alignas(Alignment) Real<Cfg> impedance[tensor::Zplus<Cfg>::size()] = {};
-  alignas(Alignment) Real<Cfg> impedanceNeig[tensor::Zminus<Cfg>::size()] = {};
-  alignas(Alignment) Real<Cfg> eta[tensor::eta<Cfg>::size()] = {};
+template <typename Cfg, bool Pointwise>
+struct ImpedanceMatricesOf {
+  PointMatrix<Cfg, Pointwise, tensor::Zplus<Cfg>::size()> impedance;
+  PointMatrix<Cfg, Pointwise, tensor::Zminus<Cfg>::size()> impedanceNeig;
+  PointMatrix<Cfg, Pointwise, tensor::eta<Cfg>::size()> eta;
   /**
    * Maps a fault-local traction difference to the difference of the stress components which do not
    * take part in the fault-normal Riemann problem:
@@ -67,8 +162,22 @@ struct ImpedanceMatrices {
    * matrix form -- for an isotropic elastic material the single relevant entry is
    * lambda / (lambda + 2 mu) = 1 - 2 (cs/cp)^2, which the output computes from the wave speeds.
    */
-  alignas(Alignment) Real<Cfg> lateralStress[3 * tensor::Zminus<Cfg>::Shape[0]] = {};
+  PointMatrix<Cfg, Pointwise, 3 * tensor::Zminus<Cfg>::Shape[0]> lateralStress;
+  /**
+   * The traction averaging matrices b+ and b-: the weights with which the state of either side
+   * enters the traction of the interface, tau = b+^T q+ + b-^T q-, stored in the layout of the
+   * tractionPlusMatrix and tractionMinusMatrix tensors. The static frictional work of the energy
+   * output contracts them for every material; the friction energy contracts them only for an
+   * anisotropic one, where the normal traction enters the shear traction, and takes the same
+   * weights from the scalar impedances otherwise. They follow from the impedances of a point
+   * exactly as eta does, so they vary along the face wherever the impedances do.
+   */
+  PointMatrix<Cfg, Pointwise, tensor::tractionPlusMatrix<Cfg>::size()> tractionPlus;
+  PointMatrix<Cfg, Pointwise, tensor::tractionMinusMatrix<Cfg>::size()> tractionMinus;
 };
+
+template <typename Cfg>
+using ImpedanceMatrices = ImpedanceMatricesOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /**
  * What a thread of the device keeps of a quantity at the point it handles: the single value of that
@@ -193,13 +302,18 @@ struct DRFaceInformation {
   std::uint8_t minusSide{};
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
+  // whether the cell of a side is curved, whose momentum rows the fault takes in the weak form (see
+  // FaultSubtractsOwnTrace)
+  bool plusSideCurved{};
+  bool minusSideCurved{};
 };
 
 template <typename Cfg>
 struct DRGodunovData {
-  Real<Cfg> dataTinvT[seissol::tensor::TinvT<Cfg>::size()]{};
-  Real<Cfg> tractionPlusMatrix[seissol::tensor::tractionPlusMatrix<Cfg>::size()]{};
-  Real<Cfg> tractionMinusMatrix[seissol::tensor::tractionMinusMatrix<Cfg>::size()]{};
+  // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
+  // where the face may be curved
+  Real<Cfg> dataTinvT[Curvilinear<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
+                                       : seissol::tensor::TinvT<Cfg>::size()]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
   // The integration is effectively done in the reference element, and the scaling factor of
@@ -210,6 +324,12 @@ struct DRGodunovData {
   // sequences of earthquakes and aseismic slip on multiple faults using unstructured curvilinear
   // grids. Geophysical Journal International, 233(1), 586-626.
   double doubledSurfaceArea{};
+  // A face that may be curved has a surface Jacobian of its own at each of its points, which an
+  // integral over the face weighs the point with; a plane face has doubledSurfaceArea at every
+  // point. Zero at the points the padding adds.
+  Real<Cfg> surfaceJacobians[Curvilinear<Cfg>
+                                 ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
+                                 : 1]{};
 };
 
 template <typename Cfg>

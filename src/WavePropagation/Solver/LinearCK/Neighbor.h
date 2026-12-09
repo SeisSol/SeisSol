@@ -13,10 +13,14 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Neighbor.h"
+#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/WeightAdjustment.h"
 #ifdef ACL_DEVICE
 #include <Device/device.h>
 #endif
@@ -32,23 +36,28 @@ class Neighbor : public NeighborKernel<Cfg> {
 
   void computeNeighborsIntegral(
       LTS::Ref<Cfg>& data,
-      const std::array<real*, Cell::NumFaces>& timeIntegrated,
-      const std::array<real*, Cell::NumFaces>& faceNeighborsPrefetch) override;
+      const std::array<const real*, Cell::NumFaces>& neighborTraces,
+      const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
 
   void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                        seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
-              const std::array<std::array<uint8_t, 2>, Cell::NumFaces>& neighboringIndices,
               const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
 
+  [[nodiscard]] PerformanceEstimate weightAdjustMetrics() const override {
+    return decltype(weightAdjustment_)::metrics();
+  }
+
   protected:
-  kernel::neighboringFlux<Cfg> nfKrnlPrototype_;
+  kernel::faceCorrector<Cfg> correctorKrnlPrototype_;
   dynamicRupture::kernel::nodalFlux<Cfg> drKrnlPrototype_;
+  WeightAdjustmentT<Cfg> weightAdjustment_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_neighboringFlux<Cfg> deviceNfKrnlPrototype_;
+  // the correctors of the four faces of a cell at once, with the side of each face as data
+  kernel::gpu_faceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
   dynamicRupture::kernel::gpu_nodalFlux<Cfg> deviceDrKrnlPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif

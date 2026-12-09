@@ -22,11 +22,14 @@ namespace seissol::initializer {
 
 /// The time steps of the cells by the CFL condition of `timeStepping`, with the materials of the
 /// files `materialFileNames` of the simulations of the run (which `models` opens), sampled as
-/// `wavePropagation` says, and the order of the configuration of each cell.
+/// `wavePropagation` says (inside the cells as well where it samples them there, and where the
+/// plastic strain lives where the run has `plasticity`), and the order of the configuration of each
+/// cell; and which cells are weight-adjusted (see WeightAdjustable).
 GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                                 const parameters::RunConfigs& runConfigs,
                                 const parameters::WavePropagationParameters& wavePropagation,
                                 const parameters::TimeSteppingParameters& timeStepping,
+                                bool plasticity,
                                 const std::vector<std::string>& materialFileNames,
                                 const data::ModelLoader& models);
 

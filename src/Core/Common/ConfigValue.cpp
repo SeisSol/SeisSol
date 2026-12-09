@@ -39,6 +39,12 @@ constexpr std::array<NameEntry<DRQuadRuleType>, 3> DRQuadRuleNames{{
     {DRQuadRuleType::WitherdenVincent, "witherdenvincent"},
 }};
 
+constexpr std::array<NameEntry<BasisType>, 3> BasisNames{{
+    {BasisType::Dubiner, "dubiner"},
+    {BasisType::DubinerNormalized, "dubiner-normalized"},
+    {BasisType::Bernstein, "bernstein"},
+}};
+
 constexpr std::array<RealType, 2> Precisions{RealType::F32, RealType::F64};
 
 template <typename T, std::size_t N>
@@ -108,6 +114,8 @@ std::string_view materialTypeName(model::MaterialType type) { return nameOf(Mate
 std::string_view solverTypeName(SolverType type) { return nameOf(SolverNames, type); }
 
 std::string_view drQuadRuleName(DRQuadRuleType rule) { return nameOf(DRQuadRuleNames, rule); }
+
+std::string_view basisName(BasisType basis) { return nameOf(BasisNames, basis); }
 
 std::string configName(const ConfigValue& value) {
   std::string name;

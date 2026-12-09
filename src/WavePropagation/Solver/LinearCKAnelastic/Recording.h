@@ -41,6 +41,10 @@ struct SolverBatches<SolverType::LinearCKAnelastic, Cfg> {
     return static_cast<real*>(dofsExt) + kernels::size<tensor::Qext<Cfg>>() * cell;
   }
 
+  /// what the faces of the cell `cell` of `layer` lift into: its extended unknowns, which the local
+  /// and the neighbor integrals fold into the unknowns and the memory variables
+  static real* liftedField(LTS::Layer& layer, std::size_t cell) { return dofsExt(layer, cell); }
+
   /// the anelastic unknowns of the cell `cell` of `layer`
   static real* dofsAne(LTS::Layer& layer, std::size_t cell) {
     return layer.var<LTS::DofsAne>(Cfg(), initializer::AllocationPlace::Device)[cell];

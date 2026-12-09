@@ -13,6 +13,7 @@
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/Geometry/PointGenerators.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -22,7 +23,6 @@
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/PlasticityParameters.h"
-#include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/PlasticityStage.h"
 #include "Features/Plasticity/Solver/Storage.h"
@@ -30,6 +30,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -44,32 +45,22 @@ namespace seissol::kernels {
 
 namespace {
 
-/// The nodes of the plasticity of the configuration `Cfg`, in reference coordinates.
-template <typename Cfg>
-std::vector<std::array<double, Cell::Dim>> plasticityNodes() {
-  const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
-  std::vector<std::array<double, Cell::Dim>> points(model::PlasticityData<Cfg>::PointCount);
-  for (std::size_t i = 0; i < points.size(); ++i) {
-    for (std::size_t j = 0; j < Cell::Dim; ++j) {
-      if (nodes.isInRange(i, j)) {
-        points[i][j] = nodes(i, j);
-      }
-    }
-  }
-  return points;
-}
-
 /**
  * Sets the parameters of the plasticity of the cells of the configuration `Cfg` in `cells`: queries
  * the easi files `files` at the nodes of the plasticity of the cells of the mesh `ctv` that the
- * configuration holds (or at their barycenters, unless `pointwise`), each file once, with `loader`.
+ * configuration holds (or at their barycenters, unless `pointwise`), each file once, with `loader`;
+ * the shear modulus of the material as `materialSource` says.
  */
 template <typename Cfg>
 void initPlasticityOfConfig(LTS::Storage& cells,
                             const initializer::CellToVertexArray& ctv,
                             const initializer::parameters::SimulationFiles& files,
+                            const initializer::MaterialSource& materialSource,
                             const data::ModelLoader& loader,
                             bool pointwise) {
+  using MaterialT = model::MaterialOf<Cfg>;
+  constexpr auto PointCount = model::PlasticityData<Cfg>::PointCount;
+
   // the cells of the mesh which the configuration holds (on this rank, without its ghost cells),
   // in increasing order, and the position of each among them
   std::vector<std::size_t> meshIds;
@@ -91,9 +82,10 @@ void initPlasticityOfConfig(LTS::Storage& cells,
   for (std::size_t i = 0; i < meshIds.size(); ++i) {
     positions[meshIds[i]] = i;
   }
+  const auto cellsOfConfig = initializer::CellToVertexArray::subset(ctv, meshIds);
 
-  const auto generator = std::make_shared<initializer::PlasticityPointGenerator>(
-      initializer::CellToVertexArray::subset(ctv, meshIds), plasticityNodes<Cfg>(), pointwise);
+  const auto generator = std::make_shared<initializer::NodalPointGenerator>(
+      cellsOfConfig, initializer::plasticityPoints<Cfg>(), pointwise);
   std::vector<std::vector<model::Plasticity>> parameters(files.files.size());
   for (std::size_t i = 0; i < parameters.size(); ++i) {
     initializer::MaterialParameterDB<model::Plasticity> parameterDB;
@@ -101,13 +93,36 @@ void initPlasticityOfConfig(LTS::Storage& cells,
     parameterDB.evaluate(*loader(files.files[i], {"x", "y", "z"}), *generator);
   }
 
-  const std::size_t pointsPerCell = pointwise ? model::PlasticityData<Cfg>::PointCount : 1;
+  // The shear modulus the plastic strain is formed with, where the material varies inside a cell:
+  // asked for at the points the plastic strain lives on, unless those are the samples already.
+  const bool atSamples = initializer::samePoints(initializer::plasticityPoints<Cfg>(),
+                                                 initializer::materialPoints<Cfg>());
+  const initializer::parameters::SimulationFiles materialFiles(materialSource.files);
+  std::vector<std::vector<MaterialT>> materialsAtNodes;
+  if (materialSource.sampled && !atSamples) {
+    const auto materialGenerator = std::make_shared<initializer::NodalPointGenerator>(
+        cellsOfConfig, initializer::plasticityMaterialPoints<Cfg>());
+    materialsAtNodes.resize(materialFiles.files.size());
+    for (std::size_t i = 0; i < materialsAtNodes.size(); ++i) {
+      initializer::MaterialParameterDB<MaterialT> parameterDB;
+      parameterDB.setMaterialVector(&materialsAtNodes[i]);
+      parameterDB.evaluate(*loader(materialFiles.files[i], {"x", "y", "z"}), *materialGenerator);
+#pragma omp parallel for schedule(static)
+      for (std::size_t j = 0; j < materialsAtNodes[i].size(); ++j) {
+        materialsAtNodes[i][j].initialize(materialSource.wavePropagation);
+      }
+    }
+  }
+
+  const std::size_t pointsPerCell = pointwise ? PointCount : 1;
   for (auto& layer : cells.leaves(Ghost)) {
     if (layer.getIdentifier().config != configIdOf<Cfg>()) {
       continue;
     }
     const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
     const auto* materials = layer.var<LTS::Material>();
+    const auto* nodalMaterials =
+        materialSource.sampled ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
     auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg());
 
 #pragma omp parallel for schedule(static)
@@ -121,9 +136,27 @@ void initPlasticityOfConfig(LTS::Storage& cells,
         localPlasticity[i] = &parameters[files.fileOfSimulation[simulation]]
                                         [positions[information.meshId] * pointsPerCell];
       }
-      initializer::initAssign(
-          plasticity[cell],
-          model::PlasticityData<Cfg>(localPlasticity, materials[cell].local, pointwise));
+
+      std::array<double, PointCount> muBar{};
+      if (!materialSource.sampled) {
+        muBar.fill(materials[cell].local->getMuBar());
+      } else if (atSamples) {
+        // the same points in the same order, so as many of them
+        for (std::size_t node = 0;
+             node < std::min<std::size_t>(PointCount, LTS::MaterialNodes<Cfg>);
+             ++node) {
+          muBar[node] = nodalMaterials[cell][node].getMuBar();
+        }
+      } else {
+        const auto file =
+            materialFiles.fileOfSimulation[firstSimulation % materialFiles.fileOfSimulation.size()];
+        const auto* sampled = &materialsAtNodes[file][positions[information.meshId] * PointCount];
+        for (std::size_t node = 0; node < PointCount; ++node) {
+          muBar[node] = sampled[node].getMuBar();
+        }
+      }
+      initializer::initAssign(plasticity[cell],
+                              model::PlasticityData<Cfg>(localPlasticity, muBar, pointwise));
     }
   }
 }
@@ -133,11 +166,13 @@ void initPlasticityOfConfig(LTS::Storage& cells,
 PlasticityFeature::PlasticityFeature(RunContext& run,
                                      initializer::parameters::PlasticityParameters parameters,
                                      std::vector<std::string> files,
+                                     initializer::MaterialSource materialSource,
                                      GlobalDataStore& globalData,
                                      LTS::Storage& cells,
                                      const geometry::MeshReader& mesh)
     : run_(run), parameters_(std::move(parameters)), files_(std::move(files)),
-      globalData_(globalData), moment_(cells, mesh, parameters_.enabled) {}
+      materialSource_(std::move(materialSource)), globalData_(globalData),
+      moment_(cells, mesh, parameters_.enabled) {}
 
 void PlasticityFeature::addStorage(LTS::Storage& cells) {
   LTSPlasticity::addTo(cells, parameters_.enabled);
@@ -179,7 +214,8 @@ void PlasticityFeature::initModel(const geometry::MeshReader& mesh,
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
-      initPlasticityOfConfig<Cfg>(cells, ctv, files, loader, parameters_.pointwise);
+      initPlasticityOfConfig<Cfg>(
+          cells, ctv, files, materialSource_, loader, parameters_.pointwise);
     }
   });
 }

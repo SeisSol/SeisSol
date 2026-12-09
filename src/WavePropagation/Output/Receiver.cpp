@@ -15,6 +15,7 @@
 #include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/DataCollector.h"
@@ -116,7 +117,7 @@ void ReceiverClusterImpl<Cfg>::addReceiver(std::size_t meshId,
                                            const Eigen::Vector3d& point,
                                            const seissol::geometry::MeshReader& mesh,
                                            const LTS::Backmap& backmap) {
-  const auto transform = seissol::geometry::AffineTransform::fromMeshCell(meshId, mesh);
+  const auto transform = seissol::geometry::cellTransformOf(meshId, mesh);
 
   if (!extraRuntime_.has_value()) {
     // use an extra stream if we have receivers
@@ -149,7 +150,7 @@ void ReceiverClusterImpl<Cfg>::addReceiver(std::size_t meshId,
   receiverCells_[meshToReceiverCell_.at(meshId)].receiverIds.emplace_back(receivers_.size());
 
   receivers_.emplace_back(pointId, point, reserved);
-  receiverBases_.emplace_back(point, transform);
+  receiverBases_.emplace_back(point, *transform);
 }
 
 template <typename Cfg>

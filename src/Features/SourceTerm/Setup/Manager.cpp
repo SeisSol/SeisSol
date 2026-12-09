@@ -15,6 +15,7 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -35,16 +36,20 @@
 #include "Features/SourceTerm/Solver/PointSourceStage.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Features/SourceTerm/Typedefs.h"
+#include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -71,8 +76,56 @@ namespace seissol::sourceterm {
 namespace {
 
 /**
+ * Applies the inverse of the weight J of a curved cell of the configuration `Cfg` to `modes`: read
+ * at the points the operator is formed at, divided by J there, and projected back (see
+ * initializer::CurvedCell).
+ */
+template <typename Cfg>
+void applyInverseJacobianWeight(const seissol::geometry::CellTransform& transform,
+                                Real<Cfg>* modes) {
+  using real = Real<Cfg>;
+  // the views only read, but take their data mutable
+  // NOLINTBEGIN(cppcoreguidelines-pro-type-const-cast)
+  const auto evaluate =
+      init::materialEval<Cfg>::view::create(const_cast<real*>(init::materialEval<Cfg>::Values));
+  const auto project = init::materialProject<Cfg>::view::create(
+      const_cast<real*>(init::materialProject<Cfg>::Values));
+  // NOLINTEND(cppcoreguidelines-pro-type-const-cast)
+  auto view = init::mInvJInvPhisAtSources<Cfg>::view::create(modes);
+  constexpr std::size_t Points = tensor::materialEval<Cfg>::Shape[0];
+  constexpr std::size_t Basis = tensor::materialEval<Cfg>::Shape[1];
+  static_assert(!Curvilinear<Cfg> || Points == OperatorPointCount<Cfg>,
+                "the operator is formed at the material samples");
+  std::array<double, Points> atPoints{};
+  for (std::size_t point = 0; point < Points; ++point) {
+    for (std::size_t mode = 0; mode < Basis; ++mode) {
+      if (evaluate.isInRange(point, mode) && view.isInRange(mode)) {
+        atPoints[point] += evaluate(point, mode) * view(mode);
+      }
+    }
+    atPoints[point] /= seissol::initializer::CurvedCell<Cfg>::jacobianDeterminant(transform, point);
+  }
+  for (std::size_t mode = 0; mode < Basis; ++mode) {
+    if (!view.isInRange(mode)) {
+      continue;
+    }
+    double value = 0;
+    for (std::size_t point = 0; point < Points; ++point) {
+      if (project.isInRange(mode, point)) {
+        value += project(mode, point) * atPoints[point];
+      }
+    }
+    view(mode) = static_cast<real>(value);
+  }
+}
+
+/**
  * Computes mInvJInvPhisAtSources[i] = |J|^-1 * M_ii^-1 * phi_i(xi, eta, zeta),
  * where xi, eta, zeta is the point in the reference tetrahedron corresponding to x, y, z.
+ *
+ * A curved cell tests with the basis and weighs with J (see initializer::CurvedCell), so it takes
+ * phi(xi, eta, zeta) through the inverse of its weight instead: M^-1 M_{1/J} M^-1 phi, with
+ * M_{1/J} the mass matrix weighted with 1 / J at the points the operator is formed at.
  */
 template <typename Cfg>
 void computeMInvJInvPhisAtSources(
@@ -84,13 +137,21 @@ void computeMInvJInvPhisAtSources(
   const auto& elements = mesh.getElements();
   const auto& vertices = mesh.getVertices();
 
-  const auto transform = seissol::geometry::AffineTransform::fromMeshCell(meshId, mesh);
-  const auto xiEtaZeta = transform.spaceToRef(center);
+  const auto transform = seissol::geometry::cellTransformOf(meshId, mesh);
+  const auto xiEtaZeta = transform->spaceToRef(center);
   const auto basisFunctionsAtPoint = basis_function::SampledBasisFunctions<Real<Cfg>>(
       Cfg::ConvergenceOrder, xiEtaZeta(0), xiEtaZeta(1), xiEtaZeta(2));
 
-  const double volume = MeshTools::volume(elements[meshId], vertices);
-  const double jInv = 1.0 / (6.0 * volume);
+  // A point source is a delta in space, and in reference coordinates a delta divided by the
+  // Jacobian determinant at the point; for a straight-sided cell that is six times its volume. A
+  // curved cell takes the delta through its weight instead, below.
+  const bool curved = Curvilinear<Cfg> && elements[meshId].curved;
+  double jInv = 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
+  if (curved) {
+    jInv = 1.0;
+  } else if (mesh.geometryOrder() > 1) {
+    jInv = 1.0 / std::abs(transform->refToSpaceJacobian(xiEtaZeta).determinant());
+  }
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::kernel::computeMInvJInvPhisAtSources krnl;
@@ -100,6 +161,12 @@ void computeMInvJInvPhisAtSources(
       runtime::init::mInvJInvPhisAtSources::view(Variant, mInvJInvPhisAtSources.data());
   krnl.JInv = jInv;
   krnl.execute(Variant);
+
+  if constexpr (Curvilinear<Cfg>) {
+    if (curved) {
+      applyInverseJacobianWeight<Cfg>(*transform, mInvJInvPhisAtSources.data());
+    }
+  }
 }
 
 struct SourceFile {

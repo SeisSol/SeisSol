@@ -37,6 +37,12 @@ using ConfigId = std::uint32_t;
  */
 DRQuadRuleType builtDRQuadRule();
 
+/**
+ * @brief The basis of the polynomials of a cell and of a face, the same for all configurations of
+ * the executable.
+ */
+BasisType builtBasis();
+
 /// The number of configurations built into the executable.
 std::size_t builtConfigCount();
 

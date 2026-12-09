@@ -239,6 +239,9 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
         secondaryCellInformation[index].rank = rank;
         secondaryCellInformation[index].globalId = element.globalId;
         secondaryCellInformation[index].group = element.group;
+        // decided where its time step is (see WeightAdjustable)
+        cellInformation[index].weightAdjusted = element.weightAdjusted;
+        cellInformation[index].curved = element.curved;
         for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
           secondaryCellInformation[index].neighborRanks[face] = element.neighborRanks[face];
           cellInformation[index].faceTypes[face] = element.boundaries[face];
@@ -313,9 +316,10 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
   logInfo() << "Verify the halo setup...";
   verifyHaloSetup(ltsStorage, meshLayoutCopy);
 
-  // pass 3: LTS setup
+  // pass 3: LTS setup, and the parametrisation of the faces the face traces are written in
   logInfo() << "Setting up LTS configuration...";
   deriveLtsSetups(meshLayoutCopy, ltsStorage);
+  deriveTraceSides(meshReader, ltsStorage);
 
   return meshLayoutCopy;
 }

@@ -8,7 +8,9 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/TensorTraits.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 
 #include <cstddef>
 #include <yateto/InitTools.h>
@@ -45,6 +47,8 @@ struct Solver {
   template <typename RealT>
   using TimeBasis = seissol::numerical::MonomialBasis<RealT>;
 
+  /// Every face type. Where the flux reads the material at the points of a face, the map a
+  /// condition folds into the flux matrix of the face is applied apart (appliesFoldApart).
   static constexpr FaceTypeSupport implementsFaceType(FaceType /*faceType*/) {
     return faceTypeSupported();
   }
@@ -55,6 +59,11 @@ struct Solver {
 
   static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
   static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ<Cfg>>();
+  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
+  /// derivatives (see kernels::writeFaceTraces).
+  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace<Cfg>>();
+  static constexpr std::size_t FaceDerivativesSize =
+      yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>();
 
   using LocalData = AnelasticLocalData<Cfg>;
   using NeighborData = AnelasticNeighborData<Cfg>;

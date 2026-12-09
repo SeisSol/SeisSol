@@ -172,12 +172,18 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
 } // namespace seissol::dr::output
 
 namespace seissol::dr {
+/// The values of the functions of a basis of the configuration `Cfg` at a point.
+template <typename Cfg>
+using BasisValues = std::vector<Real<Cfg>>;
+
 /// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
-/// of its face.
+/// of its face; and the face basis at the point, in the parametrisation of the plus side, which the
+/// traces of both sides on the fault face are written in (see getFaceBasisFunctions).
 template <typename Cfg>
 struct PlusMinusBasisFunctions {
-  std::vector<Real<Cfg>> plusSide;
-  std::vector<Real<Cfg>> minusSide;
+  BasisValues<Cfg> plusSide;
+  BasisValues<Cfg> minusSide;
+  BasisValues<Cfg> faceBasis;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.
@@ -189,6 +195,42 @@ struct FaceTransform {
       stressFaceAlignedToGlb{};
   std::array<Real<Cfg>, seissol::tensor::Tinv<Cfg>::size()> glbToFaceAlignedData{};
   Eigen::Matrix<Real<Cfg>, 2, 2> jacobianT2d{Eigen::Matrix<Real<Cfg>, 2, 2>::Zero()};
+};
+
+/**
+  The frame of the fault which the output is given in: its directions, the rotations into them, and
+  the map from the coordinates of the reference face to the tangential ones of the frame.
+ */
+struct OutputFrame {
+  FaultDirections faultDirections{};
+  /// in the configuration of the face
+  ConfigVariantOf<FaceTransform> transform;
+};
+
+/**
+  What a point on a curved face reads off the quadrature point it reads the fault at -- the stress
+  the fault starts out under, and the slip -- is given in the frame of the fault there. This turns
+  it into the frame of the point.
+ */
+struct QuadraturePointFrame {
+  /// turns the six components of a stress in the frame of the quadrature point into the ones in
+  /// the frame of the point; column-major
+  std::array<double, 36> stressToPoint{};
+  /// the tangents of the frame of the quadrature point, which the slip is given along
+  std::array<double, 3> tangent1{};
+  std::array<double, 3> tangent2{};
+
+  /// a stress in the frame of the quadrature point, in the one of the point
+  template <typename RealT>
+  [[nodiscard]] std::array<RealT, 6> turn(const std::array<RealT, 6>& stress) const {
+    std::array<RealT, 6> turned{};
+    for (std::size_t column = 0; column < 6; ++column) {
+      for (std::size_t row = 0; row < 6; ++row) {
+        turned[row] += static_cast<RealT>(stressToPoint[row + 6 * column]) * stress[column];
+      }
+    }
+    return turned;
+  }
 };
 
 /**
@@ -206,9 +248,8 @@ struct OutputFace {
   std::size_t elementIndex{};
   std::size_t localFaceSideId{};
 
-  FaultDirections faultDirections{};
-  /// in the configuration of the face
-  ConfigVariantOf<FaceTransform> transform;
+  /// the frame of the face, which the output at all of its points is given in where it is plane
+  OutputFrame frame;
 
   // gather indices into ReceiverOutputData::deviceDataCollector
   std::size_t deviceDataPlus{};
@@ -225,6 +266,11 @@ struct OutputPoint {
   ConfigVariantOf<PlusMinusBasisFunctions> basisFunctions;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
+  /// On a curved face the frame of the fault turns along the face. A point then gives what it
+  /// evaluates itself -- the state there -- in the frame it has itself, which replaces the one of
+  /// the face, and turns what it reads off the quadrature point nearest to it into that frame.
+  std::optional<OutputFrame> frame;
+  std::optional<QuadraturePointFrame> quadraturePointFrame;
 };
 
 /**
@@ -261,6 +307,12 @@ struct OutputTopology {
    */
   [[nodiscard]] std::size_t representative(std::size_t point) const {
     return receiverOffset[point];
+  }
+
+  /// the frame the output at a point is given in: its own where it has one, else its face's
+  [[nodiscard]] const OutputFrame& frameOf(std::size_t point) const {
+    const auto& frame = points[point].frame;
+    return frame.has_value() ? frame.value() : faces[points[point].faceId].frame;
   }
 
   void addFace(const OutputFace& face) {

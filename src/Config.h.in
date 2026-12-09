@@ -24,6 +24,15 @@ namespace seissol {
 /// executable (DR_QUAD_RULE).
 inline constexpr DRQuadRuleType DRQuadRule = DRQuadRuleType::@SEISSOL_DR_QUAD_RULE@;
 
+/// The basis and the shape of the operators of the executable (BASIS, FACTORED_STAR, MATERIAL_NODAL,
+/// CURVILINEAR): the basis of all configurations, and whether some configuration factors its star
+/// (each says it itself, ConfigOf::FactoredStar); a material that varies inside a cell and curved
+/// cells need a build of one configuration for now (see cmake/configs.cmake).
+inline constexpr BasisType BuildBasis = BasisType::@PARAMETER_BASIS@;
+inline constexpr bool BuildFactoredStar = @PARAMETER_FACTORED_STAR@;
+inline constexpr bool BuildMaterialNodal = @PARAMETER_MATERIAL_NODAL@;
+inline constexpr bool BuildCurvilinear = @PARAMETER_CURVILINEAR@;
+
 // contains everything that modifies the kernels in a numerical sense
 // (i.e. for which the user might re-build)
 // (the concept ConfigC in WavePropagation/Solver/Concepts.h describes a configuration; Simulation/BuiltConfigs.cpp
@@ -51,6 +60,14 @@ struct ConfigOf {
     static constexpr RealType Precision = Value.precision;
     static constexpr std::size_t NumSimulations = Value.numSimulations;
     static constexpr SolverType Solver = SolverP;
+    // the basis and the shape of the operators: the basis is the one of the build; whether a
+    // configuration factors its star, it decides for itself, where it says so (see
+    // cmake/configs.cmake); a material that varies inside a cell and curved cells need a build of
+    // one configuration for now
+    static constexpr BasisType Basis = BuildBasis;
+    static constexpr bool FactoredStar = false;
+    static constexpr bool MaterialNodal = BuildMaterialNodal;
+    static constexpr bool Curvilinear = BuildCurvilinear;
 };
 
 // The configurations built into the executable, in the order of their ids; a type each, named after

@@ -247,10 +247,6 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
 
   const auto loopBegin = LoopStatistics::begin();
 
-  real* const* stepIntegrals = clusterData_->var<LTS::StepIntegrals>(Cfg());
-  real* const* accumulatedIntegrals = clusterData_->var<LTS::AccumulatedIntegrals>(Cfg());
-  real* const* derivatives = clusterData_->var<LTS::Derivatives>(Cfg());
-
   const kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
 
   const auto timeStepWidth = params.timeStepSize;
@@ -259,69 +255,69 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
 
+  constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
+
   const parallel::runtime::HostRuntime::LoopName loopName(traceLocalIntegration_);
   parallel::runtime::HostRuntime::forRange(
       clusterData_->size(), [&](std::size_t begin, std::size_t end) {
-        // local integration buffer
+        // the time integral and the time derivatives of a cell, which it leaves on its faces
         alignas(Alignment) real integrationBuffer[kernels::SolverOf<Cfg>::IntegralsSize];
+        alignas(PagesizeStack) real derivativesBuffer[kernels::SolverOf<Cfg>::DerivativesSize];
 
         auto rangeTmp = tmp;
 
         for (std::size_t cell = begin; cell < end; ++cell) {
           auto data = clusterData_->cellRef<Cfg>(cell);
+          const auto& cellInformation = data.template get<LTS::CellInformation>();
+          const auto& ltsSetup = cellInformation.ltsSetup;
 
-          // pointer for the call of the ADER-function
-          real* bufferPointer = nullptr;
-          if (data.template get<LTS::CellInformation>().ltsSetup.hasBuffer(
-                  BufferType::StepIntegrals)) {
-            // assert presence of the buffer
-            assert(stepIntegrals[cell] != nullptr);
-
-            bufferPointer = stepIntegrals[cell];
-          } else {
-            // work on local buffer
-            bufferPointer = integrationBuffer;
-          }
+          // the time derivatives are kept where a face takes their traces
+          const bool writesDerivatives = ltsSetup.hasBuffer(BufferType::Derivatives);
 
           spacetimeKernel_.computeAder(integrationCoeffs.data(),
                                        timeStepWidth,
                                        data,
                                        rangeTmp,
-                                       bufferPointer,
-                                       derivatives[cell],
+                                       integrationBuffer,
+                                       writesDerivatives ? derivativesBuffer : nullptr,
                                        true);
 
-          // Compute local integrals (including local boundary conditions)
-          localKernel_.computeIntegral(bufferPointer, data, rangeTmp, startTime, timeStepWidth);
+          // Compute local integrals (including local boundary conditions), and the traces of the
+          // time integral on the faces
+          localKernel_.computeIntegral(integrationBuffer, data, rangeTmp, startTime, timeStepWidth);
 
           for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
             auto& curFaceDisplacements = data.template get<LTS::FaceDisplacements>()[face];
             // Note: Displacement for freeSurfaceGravity is computed in Time.cpp
             if (curFaceDisplacements != nullptr &&
-                data.template get<LTS::CellInformation>().faceTypes[face] !=
-                    FaceType::FreeSurfaceGravity) {
+                cellInformation.faceTypes[face] != FaceType::FreeSurfaceGravity) {
               kernel::addVelocity<Cfg> addVelocityKrnl;
 
               addVelocityKrnl.bindGlobals(*globalData_.onHost);
               addVelocityKrnl.faceDisplacement = data.template get<LTS::FaceDisplacements>()[face];
-              addVelocityKrnl.I = bufferPointer;
+              addVelocityKrnl.I = integrationBuffer;
               addVelocityKrnl.execute(face);
             }
           }
 
-          // We've used a step integral so far -> accumulate update if needed.
-          if (data.template get<LTS::CellInformation>().ltsSetup.hasBuffer(
-                  BufferType::AccumulatedIntegrals)) {
-            assert(accumulatedIntegrals[cell] != nullptr);
-
-            if (resetBuffers) {
-              std::memcpy(accumulatedIntegrals[cell],
-                          bufferPointer,
-                          kernels::SolverOf<Cfg>::IntegralsSize * sizeof(real));
-            } else {
+          // what the cell leaves on a face for a neighbor that does not read the trace of this
+          // step
+          for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+            real* buffer = data.template get<LTS::FaceBuffers>()[face];
+            const real* trace = data.template get<LTS::FaceTraces>()[face];
+            const auto type = ltsSetup.faceBuffer(face);
+            if (type == BufferType::Derivatives) {
+              spacetimeKernel_.computeFaceDerivatives(
+                  derivativesBuffer, face, cellInformation.traceSides[face], buffer);
+            } else if (type == BufferType::AccumulatedIntegrals) {
+              // the trace of this step, accumulated over the steps the neighbor takes at once
+              if (resetBuffers) {
+                std::memcpy(buffer, trace, TraceSize * sizeof(real));
+              } else {
 #pragma omp simd
-              for (std::size_t dof = 0; dof < kernels::SolverOf<Cfg>::IntegralsSize; ++dof) {
-                accumulatedIntegrals[cell][dof] += bufferPointer[dof];
+                for (std::size_t dof = 0; dof < TraceSize; ++dof) {
+                  buffer[dof] += trace[dof];
+                }
               }
             }
           }
@@ -392,27 +388,31 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
           }
         }
 
-        const ConditionalKey key =
-            ConditionalKey(*KernelNames::Time, *ComputationKind::WithLtsBuffers);
+        // what the cells leave on a face for a neighbor that does not read the trace of this step:
+        // the traces of their time derivatives, or the trace of this step accumulated over the
+        // steps the neighbor takes at once
+        spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, streamRuntime);
+
+        const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
         if (dataTable.contains(key)) {
           auto& entry = dataTable[key];
+          const auto** traces = const_cast<const real**>(
+              entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
+          auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
+          const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
 
           if (resetBuffers) {
-            device_.algorithms().streamBatchedData(
-                const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr()),
-                entry.get<real*>(inner_keys::Wp::Id::Buffers)->getDeviceDataPtr(),
-                tensor::I<Cfg>::Size,
-                entry.get<real*>(inner_keys::Wp::Id::Idofs)->getSize(),
-                streamRuntime_.stream());
+            device_.algorithms().streamBatchedData(traces,
+                                                   buffers,
+                                                   kernels::SolverOf<Cfg>::FaceTraceSize,
+                                                   count,
+                                                   streamRuntime_.stream());
           } else {
-            device_.algorithms().accumulateBatchedData(
-                const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr()),
-                entry.get<real*>(inner_keys::Wp::Id::Buffers)->getDeviceDataPtr(),
-                tensor::I<Cfg>::Size,
-                entry.get<real*>(inner_keys::Wp::Id::Idofs)->getSize(),
-                streamRuntime_.stream());
+            device_.algorithms().accumulateBatchedData(traces,
+                                                       buffers,
+                                                       kernels::SolverOf<Cfg>::FaceTraceSize,
+                                                       count,
+                                                       streamRuntime_.stream());
           }
         }
       },
@@ -449,15 +449,14 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
   auto& table = clusterData_->getConditionalTable();
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
   const auto subtimeCoeffs = timeBasis.integrate(
       params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborTimeStepSize);
 
-  seissol::kernels::TimeCommon<Cfg>::computeBatchedIntegrals(
-      timeKernel_, timeCoeffs.data(), subtimeCoeffs.data(), table, streamRuntime_);
+  seissol::kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
+      timeKernel_, subtimeCoeffs.data(), table, streamRuntime_);
   if (!configBoundary_.empty()) {
     configBoundary_.setIntervals(timeStepWidth, params.subTimeStart, params.neighborTimeStepSize);
-    configBoundary_.computeBatchedIntegrals(table, streamRuntime_);
+    configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
   }
 
   const ComputeGraphType graphType = ComputeGraphType::NeighborIntegral;
@@ -496,6 +495,16 @@ void WaveCluster<Cfg>::computeLocalIntegrationFlops() {
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
     estimate += spacetimeKernel_.metrics();
     estimate += localKernel_.metrics(cellInformation[cell].faceTypes);
+    if (cellInformation[cell].curved) {
+      estimate += localKernel_.curvedMetrics(cellInformation[cell].faceTypes);
+    }
+
+    // the traces of the time derivatives on the faces that take them
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (cellInformation[cell].ltsSetup.faceBuffer(face) == BufferType::Derivatives) {
+        estimate += spacetimeKernel_.faceDerivativesMetrics();
+      }
+    }
 
     // Contribution from displacement/integrated displacement
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -517,11 +526,14 @@ void WaveCluster<Cfg>::computeNeighborIntegrationFlops() {
   const auto* cellInformation = clusterData_->var<LTS::CellInformation>();
   const auto* drMapping = clusterData_->var<LTS::DRMapping>(Cfg());
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
-    const auto [cellRegular, cellDR] = neighborKernel_.metrics(
-        cellInformation[cell].faceTypes, cellInformation[cell].faceRelations, drMapping[cell]);
+    const auto [cellRegular, cellDR] =
+        neighborKernel_.metrics(cellInformation[cell].faceTypes, drMapping[cell]);
 
     estimateRegular += cellRegular;
     estimateDR += cellDR;
+    if (cellInformation[cell].weightAdjusted) {
+      estimateRegular += neighborKernel_.weightAdjustMetrics();
+    }
   }
 }
 
@@ -598,8 +610,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
   const auto loopBegin = LoopStatistics::begin();
 
   const auto* faceNeighbors = clusterData_->var<LTS::FaceNeighbors>();
-  const auto* drMapping = clusterData_->var<LTS::DRMapping>(Cfg());
-  const auto* cellInformation = clusterData_->var<LTS::CellInformation>();
+  const real* zeroTrace = clusterData_->var<LTS::ZeroFaceTrace>(Cfg());
 
   // the stages that work on each cell after its correction, and the sums of their counts
   const std::size_t stageCount = cellStages_.size();
@@ -611,7 +622,6 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
   const auto timestep = params.timeStepSize;
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto timeCoeffs = timeBasis.integrate(0, timestep, timestep);
   const auto subtimeCoeffs = timeBasis.integrate(
       params.subTimeStart, timestep + params.subTimeStart, params.neighborTimeStepSize);
 
@@ -622,59 +632,43 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
 
   const parallel::runtime::HostRuntime::LoopName loopName(traceNeighboringIntegration_);
   parallel::runtime::HostRuntime::forRange(clusterSize, [&](std::size_t begin, std::size_t end) {
-    std::array<real*, Cell::NumFaces> timeIntegrated{};
-    std::array<real*, Cell::NumFaces> faceNeighborsPrefetch{};
+    std::array<const real*, Cell::NumFaces> neighborTraces{};
     std::array<std::size_t, MaxCellStages> rangeCounts{};
+
+    // Scratch for the neighbours whose trace has to be evaluated or converted here. Written before
+    // it is read, so it needs no initialisation; the frame holds it for the whole loop, one copy
+    // per range.
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::FaceTraceSize];
+    std::array<real*, Cell::NumFaces> traceBuffers{};
+    for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
+      traceBuffers[i] = traceBuffer[i];
+    }
 
     for (std::size_t cell = begin; cell < end; ++cell) {
       auto data = clusterData_->cellRef<Cfg>(cell);
+      // the traces of the neighbors of other families, see ConfigBoundary
+      std::array<const real*, Cell::NumFaces> coupledTraces{};
 
-      // Scratch for the neighbours whose time integral has to be computed here.
-      // Written before it is read, so it needs no initialisation; the frame
-      // holds it for the whole loop, one copy per range.
-      alignas(Alignment)
-          real integrationBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::IntegralsSize];
-      std::array<real*, Cell::NumFaces> integrationBuffers{};
-      for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
-        integrationBuffers[i] = integrationBuffer[i];
-      }
-
-      seissol::kernels::TimeCommon<Cfg>::computeIntegrals(timeKernel_,
-                                                          data.template get<LTS::CellInformation>(),
-                                                          timeCoeffs.data(),
-                                                          subtimeCoeffs.data(),
-                                                          faceNeighbors[cell],
-                                                          integrationBuffers,
-                                                          timeIntegrated);
+      seissol::kernels::TimeCommon<Cfg>::computeNeighborTraces(
+          timeKernel_,
+          data.template get<LTS::CellInformation>(),
+          subtimeCoeffs.data(),
+          faceNeighbors[cell],
+          zeroTrace,
+          traceBuffers,
+          neighborTraces);
       if (configBoundary) {
-        configBoundary_.computeIntegrals(data.template get<LTS::CellInformation>(),
-                                         data.template get<LTS::Coupling>(),
-                                         faceNeighbors[cell],
-                                         integrationBuffers,
-                                         timeIntegrated);
-      }
-
-      faceNeighborsPrefetch[0] = (cellInformation[cell].faceTypes[1] != FaceType::DynamicRupture)
-                                     ? static_cast<real*>(faceNeighbors[cell][1])
-                                     : drMapping[cell][1].godunov;
-      faceNeighborsPrefetch[1] = (cellInformation[cell].faceTypes[2] != FaceType::DynamicRupture)
-                                     ? static_cast<real*>(faceNeighbors[cell][2])
-                                     : drMapping[cell][2].godunov;
-      faceNeighborsPrefetch[2] = (cellInformation[cell].faceTypes[3] != FaceType::DynamicRupture)
-                                     ? static_cast<real*>(faceNeighbors[cell][3])
-                                     : drMapping[cell][3].godunov;
-
-      // fourth face's prefetches: the next cell of the range, which comes next on this thread
-      if (cell + 1 < end) {
-        faceNeighborsPrefetch[3] =
-            (cellInformation[cell + 1].faceTypes[0] != FaceType::DynamicRupture)
-                ? static_cast<real*>(faceNeighbors[cell + 1][0])
-                : drMapping[cell + 1][0].godunov;
+        configBoundary_.computeNeighborTraces(data.template get<LTS::CellInformation>(),
+                                              data.template get<LTS::Coupling>(),
+                                              faceNeighbors[cell],
+                                              zeroTrace,
+                                              traceBuffers,
+                                              neighborTraces,
+                                              coupledTraces);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, &coupledTraces);
       } else {
-        faceNeighborsPrefetch[3] = static_cast<real*>(faceNeighbors[cell][3]);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, nullptr);
       }
-
-      neighborKernel_.computeNeighborsIntegral(data, timeIntegrated, faceNeighborsPrefetch);
 
       // the stages work on the cell while its data are still in the cache
       for (std::size_t stage = 0; stage < stageCount; ++stage) {

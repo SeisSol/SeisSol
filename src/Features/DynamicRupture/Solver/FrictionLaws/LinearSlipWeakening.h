@@ -138,8 +138,12 @@ class LinearSlipWeakening {
           ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
 
-      const auto [eta, invEta] = common::projectEta<Cfg>(
-          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
+      const auto [eta, invEta] = common::projectEta<Cfg>(impAndEta,
+                                                         impedanceMatrices,
+                                                         pointIndex,
+                                                         totalTraction1,
+                                                         totalTraction2,
+                                                         absoluteTraction);
 
       // the direction along which the slip rate is decomposed further down; scaled such that
       // dividing by `divisor` yields the unit slip direction. Only the anisotropic branch below
@@ -155,6 +159,7 @@ class LinearSlipWeakening {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
+                                   pointIndex,
                                    totalTraction1,
                                    totalTraction2,
                                    absoluteTraction,
@@ -181,11 +186,13 @@ class LinearSlipWeakening {
 
       const auto [tU1, tU2] = common::matmulEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     pointIndex,
                                                      ctx.data->slipRate1[ltsFace][pointIndex],
                                                      ctx.data->slipRate2[ltsFace][pointIndex]);
 
       const auto tUN = common::matmulEtaNormal<Cfg>(impAndEta,
                                                     impedanceMatrices,
+                                                    pointIndex,
                                                     ctx.data->slipRate1[ltsFace][pointIndex],
                                                     ctx.data->slipRate2[ltsFace][pointIndex]);
 

@@ -23,6 +23,7 @@
 #include "Simulation/InitProcedure/Features.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Buckets.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
@@ -97,8 +98,16 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
              return std::ranges::find(mask, true) != mask.end();
            });
   });
-  const auto settings = SimulationSettings(
+  auto settings = SimulationSettings(
       needsIntegration, runConfigs.simulationCount, configValue(runConfigs.config).numSimulations);
+  // the samples of the material inside the cells, where the run takes them
+  settings.materialNodal = seissolParams.wavePropagation.materialNodal;
+  // a flux buffer for every cell where one of this rank is weight-adjusted: the cells that are and
+  // the ones that are not then share their clusters (see WeightAdjustable)
+  settings.weightAdjusted =
+      AnyWeightAdjustable && std::ranges::any_of(meshReader.getElements(), [](const auto& element) {
+        return element.weightAdjusted;
+      });
 
   seissolInstance.memoryManager().setSimulationSettings(settings);
 

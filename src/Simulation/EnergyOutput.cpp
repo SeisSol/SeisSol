@@ -15,13 +15,16 @@
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/RunId.h"
 #include "Core/Common/Unit.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
@@ -30,10 +33,12 @@
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Output/EnergyQuadrature.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -84,6 +89,7 @@ constexpr std::array MomentumComponents{
 /// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
+                       const seissol::geometry::MeshReader& mesh,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
                        double g,
@@ -106,6 +112,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto* energyData = layer.var<LTS::EnergyData>(Cfg());
   // only allocated for materials with anelastic variables
   const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
+  // only where the material varies inside a cell, whose energies are integrated point by point
+  const auto* nodalMaterialData =
+      NodalMaterial<Cfg> ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
+  const auto energyQuadrature =
+      NodalMaterial<Cfg> ? std::optional<EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
+  // the points of that quadrature, where a curved cell takes its Jacobian determinant
+  const auto quadratureTet = seissol::quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
 
   constexpr auto EnergyCountSingle = EnergyComputeT::EnergyCount;
 
@@ -139,40 +152,71 @@ void addVolumeEnergies(const LTS::Layer& layer,
     const auto& cellInformation = cellInformationData[cell];
     const auto& faceDisplacements = faceDisplacementsData[cell];
 
-    // Needed to weight the integral.
-    const auto jacobiDet = 6 * volume;
+    // Needed to weight the integral. A curved cell weighs every point of the quadrature with the
+    // Jacobian determinant there instead; its material varies inside it, so it takes the path of
+    // such a material below.
+    auto jacobiDet = 6 * volume;
+    std::array<double, EnergyQuadrature<Cfg>::Points> jacobians{};
+    jacobians.fill(1.0);
+    if (mesh.geometryOrder() > 1) {
+      const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
+      for (std::size_t qp = 0; qp < jacobians.size(); ++qp) {
+        jacobians[qp] =
+            std::abs(transform
+                         ->refToSpaceJacobian(Eigen::Vector3d(quadratureTet.first[qp][0],
+                                                              quadratureTet.first[qp][1],
+                                                              quadratureTet.first[qp][2]))
+                         .determinant());
+      }
+      jacobiDet = 1.0;
+    }
 
-    alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
-    auto lin = init::momentQ<Cfg>::view::create(linData);
-    // cell integral of Q: momentQ(0, J) == \int_{T_ref} Q_J
-    runtime::kernel::momentQCompute krnl;
-    krnl.momentQ = runtime::init::momentQ::view(Variant, linData);
-    krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
-    krnl.execute(Variant);
+    if (nodalMaterialData != nullptr) {
+      // for a material that does not vary, this is what the moments below give
+      std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
+      const auto values =
+          energyQuadrature->energies(nodalMaterialData[cell],
+                                     dofsData[cell],
+                                     dofsAneData != nullptr ? dofsAneData[cell] : nullptr,
+                                     shearModulus,
+                                     jacobians);
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        energyValues[EnergyCountSingle * offset + i] += jacobiDet * values[i];
+      }
+    } else {
+      alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
+      auto lin = init::momentQ<Cfg>::view::create(linData);
+      // cell integral of Q: momentQ(0, J) == \int_{T_ref} Q_J
+      runtime::kernel::momentQCompute krnl;
+      krnl.momentQ = runtime::init::momentQ::view(Variant, linData);
+      krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+      krnl.execute(Variant);
 
-    alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
-    auto quad = init::momentQQ<Cfg>::view::create(quadData);
-    // second moments of Q: momentQQ(I, J) == \int_{T_ref} Q_I Q_J
-    runtime::kernel::momentQQCompute krnl2;
-    krnl2.momentQQ = runtime::init::momentQQ::view(Variant, quadData);
-    krnl2.Q = runtime::init::Q::view(Variant, dofsData[cell]);
-    krnl2.execute(Variant);
+      alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
+      auto quad = init::momentQQ<Cfg>::view::create(quadData);
+      // second moments of Q: momentQQ(I, J) == \int_{T_ref} Q_I Q_J
+      runtime::kernel::momentQQCompute krnl2;
+      krnl2.momentQQ = runtime::init::momentQQ::view(Variant, quadData);
+      krnl2.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+      krnl2.execute(Variant);
 
-    const auto moments = EnergyComputeT::template computeMoments<Cfg>(
-        dofsData[cell], dofsAneData != nullptr ? dofsAneData[cell] : nullptr);
+      const auto moments = EnergyComputeT::template computeMoments<Cfg>(
+          dofsData[cell], dofsAneData != nullptr ? dofsAneData[cell] : nullptr);
 
-    for (size_t sim = 0; sim < SimCount; sim++) {
+      for (size_t sim = 0; sim < SimCount; sim++) {
 
-      const auto linSub = multisim::simtensor<Cfg>(lin, sim);
-      const auto quadSub = multisim::simtensor<Cfg>(quad, sim);
+        const auto linSub = multisim::simtensor<Cfg>(lin, sim);
+        const auto quadSub = multisim::simtensor<Cfg>(quad, sim);
 
-      // assume _constant_ material over a cell (will need adjustments for e.g. #1297)
+        // the material is constant over the cell; one that varies inside it is integrated point
+        // by point above
 
-      const auto localValues = EnergyComputeT::template computeEnergies<Cfg>(
-          material, energyData[cell], linSub, quadSub, moments, sim);
+        const auto localValues = EnergyComputeT::template computeEnergies<Cfg>(
+            material, energyData[cell], linSub, quadSub, moments, sim);
 
-      for (std::size_t i = 0; i < localValues.size(); ++i) {
-        energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];
+        for (std::size_t i = 0; i < localValues.size(); ++i) {
+          energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];
+        }
       }
     }
 
@@ -226,6 +270,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
           init::faceDisplacementSquared<Cfg>::view::create(faceDisplacementSquared.data());
 
       const auto surface = MeshTools::surface(elements[elementId], face, vertices);
+      // the density the boundary condition reads, which is the cell's also where the material
+      // varies inside it
       const auto rho = material.getDensity();
 
       for (size_t sim = 0; sim < SimCount; sim++) {
@@ -376,7 +422,8 @@ void EnergyOutput::computeVolumeEnergies() {
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addVolumeEnergies<Cfg>(layer, elements, vertices, g, simulationCount_, energiesStorage_);
+      addVolumeEnergies<Cfg>(
+          layer, *meshReader_, elements, vertices, g, simulationCount_, energiesStorage_);
     });
   }
 }

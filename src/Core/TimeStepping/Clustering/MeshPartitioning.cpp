@@ -33,7 +33,9 @@ const ClusteringResult& clusterAndPartition(geometry::PUMLReader& reader,
                                          .weightsPerVertex = weightModel.nWeightsPerVertex(),
                                          .imbalance = weightModel.imbalances()[0] - 1.0,
                                          .clusterIds = result.clusterIds.data(),
-                                         .timesteps = result.timesteps.cellTimeStepWidths.data()},
+                                         .timesteps = result.timesteps.cellTimeStepWidths.data(),
+                                         .weightAdjusted = result.timesteps.weightAdjusted.data(),
+                                         .curved = result.timesteps.curved.data()},
       partitioningLib,
       tpwgt);
   return result;

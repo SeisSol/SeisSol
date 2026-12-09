@@ -11,12 +11,6 @@ add_custom_target(build-time-make-directory ALL
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/GeneratedCode/)
 
-if(PREMULTIPLY_FLUX)
-  set(PREMULTIPLY_FLUX_VALUE "--enable_premultiply_flux")
-else()
-  set(PREMULTIPLY_FLUX_VALUE "--disable_premultiply_flux")
-endif()
-
 if (OVERRIDE_VECTORSIZE GREATER 0)
   set(OVERRIDE_VECTORSIZE_PARAM "--vectorsize=${OVERRIDE_VECTORSIZE}")
 else()
@@ -27,6 +21,24 @@ if (OVERRIDE_ALIGNMENT GREATER 0)
   set(OVERRIDE_ALIGNMENT_PARAM "--alignment=${OVERRIDE_ALIGNMENT}")
 else()
   set(OVERRIDE_ALIGNMENT_PARAM "")
+endif()
+
+if (MATERIAL_NODAL)
+  set(MATERIAL_NODAL_PARAM "--material_nodal")
+else()
+  set(MATERIAL_NODAL_PARAM "")
+endif()
+
+if (CURVILINEAR)
+  set(CURVILINEAR_PARAM "--curvilinear")
+else()
+  set(CURVILINEAR_PARAM "")
+endif()
+
+if (MATERIAL_NARROW_DERIVATIVES)
+  set(MATERIAL_NARROW_DERIVATIVES_PARAM "--material_narrow_derivatives")
+else()
+  set(MATERIAL_NARROW_DERIVATIVES_PARAM "")
 endif()
 
 # the unit tests of the kernels, only where they are compiled
@@ -51,9 +63,15 @@ endif()
 # faces is the one of --drQuadRule for all of them
 set(SEISSOL_CONFIGS_JSON "[")
 foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
-  foreach(FIELD TYPES NAMES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+  foreach(FIELD TYPES NAMES MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS
+          FACTORED_STARS)
     list(GET SEISSOL_CONFIG_${FIELD} ${IDX} CONFIG_${FIELD})
   endforeach()
+  if (CONFIG_FACTORED_STARS)
+    set(CONFIG_FACTORED_STAR "true")
+  else()
+    set(CONFIG_FACTORED_STAR "false")
+  endif()
   string(SUBSTRING ${CONFIG_PRECISIONS} 0 1 CONFIG_PRECISION_PREFIX)
   if (IDX GREATER 0)
     string(APPEND SEISSOL_CONFIGS_JSON ",")
@@ -63,7 +81,8 @@ foreach(IDX RANGE ${SEISSOL_CONFIG_LAST})
     "\"equations\": \"${CONFIG_MATERIALS}\", "
     "\"solver\": \"${CONFIG_SOLVERS}\", \"numMechanisms\": ${CONFIG_MECHANISMS}, "
     "\"order\": ${CONFIG_ORDERS}, \"precision\": \"${CONFIG_PRECISION_PREFIX}\", "
-    "\"multipleSimulations\": ${CONFIG_SIMULATIONS}}")
+    "\"multipleSimulations\": ${CONFIG_SIMULATIONS}, "
+    "\"factored_star\": ${CONFIG_FACTORED_STAR}}")
 endforeach()
 string(APPEND SEISSOL_CONFIGS_JSON "\n]\n")
 # written only when its content changes: the code generation depends on it, and a rerun of CMake
@@ -90,6 +109,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate.py"
      "--equations" ${EQUATIONS}
      "--matricesDir" ${CMAKE_CURRENT_SOURCE_DIR}/matrices
+     "--basis" ${BASIS}
      "--outputDir" ${CMAKE_CURRENT_BINARY_DIR}/GeneratedCode
      "--host_arch" ${HOST_ARCH}
      "--device_codegen" ${DEVICE_CODEGEN}
@@ -102,13 +122,17 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--memLayout" ${MEMORY_LAYOUT}
      "--multipleSimulations" ${NUMBER_OF_FUSED_SIMULATIONS}
      "--PlasticityMethod" ${PLASTICITY_METHOD}
+     "--material_points" ${MATERIAL_POINTS}
+     ${MATERIAL_NODAL_PARAM}
+     ${CURVILINEAR_PARAM}
+     ${MATERIAL_NARROW_DERIVATIVES_PARAM}
+     "--material_operator" ${MATERIAL_OPERATOR}
      "--gemm_tools" ${GEMM_TOOLS_LIST}
      "--drQuadRule" ${DR_QUAD_RULE}
      "--executable_libxsmm=${Libxsmm_executable_PROGRAM}"
      "--executable_pspamm=${PSpaMM_PROGRAM}"
      "--solver" ${FIRST_CONFIG_SOLVER}
      "--configs" "${CMAKE_CURRENT_BINARY_DIR}/configs.json"
-     ${PREMULTIPLY_FLUX_VALUE} # boolean flag
      ${OVERRIDE_VECTORSIZE_PARAM}
      ${OVERRIDE_ALIGNMENT_PARAM}
      "--unit_tests" ${UNIT_TESTS_VALUE}

@@ -92,8 +92,8 @@ __global__ void
 
     real stressUpdate[model::plasticity::StressComponents];
     real pstrainUpdate[model::plasticity::StressComponents];
-    const real etaGrowth =
-        model::plasticity::relaxNode(node, cellPlasticity.mufactor, stressUpdate, pstrainUpdate);
+    const real etaGrowth = model::plasticity::relaxNode(
+        node, cellPlasticity.mufactor[linearidx<Cfg>()], stressUpdate, pstrainUpdate);
 
 #pragma unroll
     for (int i = 0; i < model::plasticity::StressComponents; ++i) {
