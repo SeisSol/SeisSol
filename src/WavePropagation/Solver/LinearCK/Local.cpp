@@ -148,7 +148,8 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
                     time,
                     timeStepWidth,
                     this->gravitationalAcceleration_,
-                    this->initConds_);
+                    this->initConds_,
+                    this->boundaryFaces_);
   }
 
   real* dofs = data.template get<LTS::Dofs>();
@@ -208,8 +209,14 @@ void Local<Cfg>::evaluateBatchedTimeDependentBc(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     recording::BatchTable* entry = LocalBoundary<Cfg>::analyticalEntry(dataTable, face);
     if (entry != nullptr) {
-      const auto numElements = boundary_.evaluateAnalyticalStates(
-          face, *entry, layer, time, timeStepWidth, this->initConds_, runtime);
+      const auto numElements = boundary_.evaluateAnalyticalStates(face,
+                                                                  *entry,
+                                                                  layer,
+                                                                  time,
+                                                                  timeStepWidth,
+                                                                  this->initConds_,
+                                                                  this->boundaryFaces_,
+                                                                  runtime);
 
       // as for the other device kernels of the local integral
       auto auxTmpMem = runtime.memoryHandle<real>(

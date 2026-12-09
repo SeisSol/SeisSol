@@ -14,6 +14,7 @@
 #include "Core/TimeStepping/Feature.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <list>
@@ -31,7 +32,8 @@ class TimeMirrorFeature : public solver::Feature {
   TimeMirrorFeature(RunContext& run,
                     initializer::parameters::ITMParameters parameters,
                     initializer::parameters::WavePropagationParameters wavePropagation,
-                    geometry::MeshReader& mesh);
+                    geometry::MeshReader& mesh,
+                    Boundary::Storages& boundaryStorages);
 
   [[nodiscard]] const char* name() const override { return "time mirror"; }
 
@@ -42,6 +44,8 @@ class TimeMirrorFeature : public solver::Feature {
   initializer::parameters::ITMParameters parameters_;
   initializer::parameters::WavePropagationParameters wavePropagation_;
   geometry::MeshReader& mesh_;
+  // the data of the faces of the boundary conditions, which the mirrors set up the cells with again
+  Boundary::Storages& boundaryStorages_;
   // (modules, which neither move nor get copied)
   std::list<InstantaneousTimeMirrorManager> managers_;
 };

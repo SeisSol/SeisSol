@@ -141,7 +141,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
               FaceType::FreeSurfaceGravity) {
         bc.evaluate(face,
                     fsgKernelPrototype_,
-                    data.template get<LTS::BoundaryMapping>()[face],
+                    this->boundaryFaces_.gravity[data.template get<LTS::BoundarySlots>()[face]],
                     data.template get<LTS::FaceDisplacements>()[face],
                     tmp.nodalAvgDisplacements[face].data(),
                     derivativesBuffer,

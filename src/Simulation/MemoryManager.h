@@ -61,7 +61,7 @@ class MemoryManager {
   // the initial conditions of the cells of each configuration, by its id
   std::vector<std::vector<std::unique_ptr<physics::InitialField>>> iniConds_;
 
-  Boundary::Storage boundaryStorage_;
+  Boundary::Storages boundaryStorages_;
 
   SurfaceLTS::Storage surfaceStorage_;
 
@@ -110,7 +110,7 @@ class MemoryManager {
 
   SurfaceLTS::Storage& surfaceStorage() { return surfaceStorage_; }
 
-  Boundary::Storage& boundaryStorage() { return boundaryStorage_; }
+  Boundary::Storages& boundaryStorages() { return boundaryStorages_; }
 
   /// Sets the initial conditions of the cells of the configuration `config`.
   void setInitialConditions(ConfigId config,

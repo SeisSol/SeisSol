@@ -44,7 +44,8 @@ void LocalIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
 
   recordTimeAndVolumeIntegrals();
   // the boundary conditions that the local integral computes
-  kernels::LocalBoundary<Cfg>::recordBatches(layer, dQPtrs_, idofsPtrs_, fluxTargets_, g_);
+  kernels::LocalBoundary<Cfg>::recordBatches(
+      layer, dQPtrs_, idofsPtrs_, fluxTargets_, g_, hostFaces_, deviceFaces_);
   recordFaceTraces();
   recordDisplacements();
 }

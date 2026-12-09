@@ -6,9 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "Boundary.h"
 
-#include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Constants.h"
-#include "Core/Common/Iterator.h"
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -16,57 +14,53 @@
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
-#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
+#include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <string>
 
 namespace seissol::initializer::internal {
 
-void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage) {
-  boundaryStorage.setName("boundary");
-  Boundary::addTo(boundaryStorage);
-  // the faces of the boundary conditions that keep data of their own
-  layoutFaces(
-      storage, boundaryStorage, [](const LTS::Layer& layer, std::size_t cell, std::size_t side) {
-        return boundaryProperties(layer.var<LTS::CellInformation>()[cell].faceTypes[side])
-            .requiresFaceData;
-      });
+// the storages of the faces of the boundary conditions are those of the face types that keep data
+// of their own
+static_assert(std::ranges::all_of(FaceTypes, [](FaceType faceType) {
+  return boundaryProperties(faceType).requiresFaceData ==
+         (Boundary::indexOf(faceType) < Boundary::Types.size());
+}));
 
-  // every face of a cell points to the data of its boundary condition, if it has any; the faces of
-  // a layer have the configuration of the layer
+void initBoundaryStorages(Boundary::Storages& storages, LTS::Storage& storage) {
   const LayerMask ghostMask(Ghost);
-  for (auto [ltsLayer, boundaryLtsLayer] :
-       seissol::common::zip(storage.leaves(ghostMask), boundaryStorage.leaves(ghostMask))) {
-    auto& layer = ltsLayer;
-    auto& boundaryLayer = boundaryLtsLayer;
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      using Cfg = decltype(cfg);
-      auto* boundaryMapping = layer.var<LTS::BoundaryMapping>(Cfg());
-      auto* boundaryMappingDevice = layer.var<LTS::BoundaryMappingDevice>(Cfg());
-      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-          boundaryMapping[cell][side] = CellBoundaryMapping<Cfg>();
-          boundaryMappingDevice[cell][side] = CellBoundaryMapping<Cfg>();
-        }
-      }
+  for (auto& layer : storage.leaves(ghostMask)) {
+    auto* slots = layer.var<LTS::BoundarySlots>();
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      slots[cell].fill(LTS::NoBoundarySlot);
+    }
+  }
 
-      const auto* cellPosition = boundaryLayer.var<Faces::CellPosition>();
-      const auto* faceSide = boundaryLayer.var<Faces::Side>();
-      auto* faceInformation =
-          boundaryLayer.var<Boundary::FaceInformation>(Cfg(), AllocationPlace::Host);
-      // (a build for the host alone keeps no copy of the data on the device)
-      auto* faceInformationDevice =
-          boundaryLayer.var<Boundary::FaceInformation>(Cfg(), AllocationPlace::Device);
-      for (std::size_t face = 0; face < boundaryLayer.size(); ++face) {
-        const auto cell = cellPosition[face].cell;
-        const auto side = faceSide[face];
-        boundaryMapping[cell][side] = CellBoundaryMapping<Cfg>(faceInformation[face]);
-        if (faceInformationDevice != nullptr) {
-          boundaryMappingDevice[cell][side] = CellBoundaryMapping<Cfg>(faceInformationDevice[face]);
-        }
+  for (const auto type : Boundary::Types) {
+    auto& faces = storages.of(type);
+    faces.setName("boundary-" + std::string(faceTypeName(type)));
+    Boundary::addTo(faces, type);
+    // the faces of the type, in the layers of their cells
+    layoutFaces(
+        storage, faces, [type](const LTS::Layer& layer, std::size_t cell, std::size_t side) {
+          return layer.var<LTS::CellInformation>()[cell].faceTypes[side] == type;
+        });
+
+    // every face of the type points to its index among the faces of its layer
+    for (auto& facesLayer : faces.leaves(ghostMask)) {
+      auto& cellLayer = storage.layer(facesLayer.id());
+      auto* slots = cellLayer.var<LTS::BoundarySlots>();
+      const auto* cellPosition = facesLayer.var<Faces::CellPosition>();
+      const auto* faceSide = facesLayer.var<Faces::Side>();
+      for (std::size_t face = 0; face < facesLayer.size(); ++face) {
+        assert(cellPosition[face].color == facesLayer.id());
+        slots[cellPosition[face].cell][faceSide[face]] = static_cast<std::uint32_t>(face);
       }
-    });
+    }
   }
 }
 

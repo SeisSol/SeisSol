@@ -77,6 +77,7 @@ void InstantaneousTimeMirrorManager::init(
     double triggerTime,
     seissol::geometry::MeshReader* meshReader,
     LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages,
     const initializer::ClusterLayout* clusterLayout,
     const std::vector<solver::AbstractTimeCluster*>& clusters) {
 
@@ -99,6 +100,7 @@ void InstantaneousTimeMirrorManager::init(
   this->triggerTime_ = triggerTime;
   this->meshReader_ = meshReader;
   this->ltsStorage_ = &ltsStorage;
+  this->boundaryStorages_ = &boundaryStorages;
   this->clusterLayout_ = clusterLayout;
   this->clusters_ = clusters;
   setSyncInterval(triggerTime);
@@ -123,8 +125,12 @@ void InstantaneousTimeMirrorManager::syncPoint(double currentTime) {
   logInfo() << "Updating CellLocalMatrices";
   // a run with the time mirror has one material per cell (see SeisSolParameters), so the faces
   // carry no flux at their points
-  initializer::initializeCellLocalMatrices(
-      *meshReader_, *ltsStorage_, *clusterLayout_, wavePropagation_, initializer::FaceSamples{});
+  initializer::initializeCellLocalMatrices(*meshReader_,
+                                           *ltsStorage_,
+                                           boundaryStorages_,
+                                           *clusterLayout_,
+                                           wavePropagation_,
+                                           initializer::FaceSamples{});
 
 #ifdef ACL_DEVICE
   void* stream = device::DeviceInstance::instance().api().getDefaultStream();
@@ -219,15 +225,27 @@ void initializeTimeMirrorManagers(double scalingFactor,
                                   double triggerTime,
                                   seissol::geometry::MeshReader* meshReader,
                                   LTS::Storage& ltsStorage,
+                                  Boundary::Storages& boundaryStorages,
                                   InstantaneousTimeMirrorManager& increaseManager,
                                   InstantaneousTimeMirrorManager& decreaseManager,
                                   const initializer::parameters::ITMParameters& itm,
                                   const initializer::ClusterLayout* clusterLayout,
                                   const std::vector<solver::AbstractTimeCluster*>& clusters) {
-  increaseManager.init(scalingFactor, triggerTime, meshReader, ltsStorage, clusterLayout, clusters);
+  increaseManager.init(scalingFactor,
+                       triggerTime,
+                       meshReader,
+                       ltsStorage,
+                       boundaryStorages,
+                       clusterLayout,
+                       clusters);
   const double eps = itm.itmDuration;
 
-  decreaseManager.init(
-      1 / scalingFactor, triggerTime + eps, meshReader, ltsStorage, clusterLayout, clusters);
+  decreaseManager.init(1 / scalingFactor,
+                       triggerTime + eps,
+                       meshReader,
+                       ltsStorage,
+                       boundaryStorages,
+                       clusterLayout,
+                       clusters);
 };
 } // namespace seissol::physics

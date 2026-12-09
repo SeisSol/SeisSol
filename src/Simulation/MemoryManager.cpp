@@ -61,7 +61,7 @@ void MemoryManager::synchronizeTo(AllocationPlace place) {
   defaultStream = device::DeviceInstance::instance().api().getDefaultStream();
 #endif
   ltsStorage_.synchronizeTo(place, defaultStream);
-  boundaryStorage_.synchronizeTo(place, defaultStream);
+  boundaryStorages_.synchronizeTo(place, defaultStream);
   surfaceStorage_.synchronizeTo(place, defaultStream);
   for (auto& feature : seissolInstance_.features()) {
     feature->synchronizeTo(place, defaultStream);

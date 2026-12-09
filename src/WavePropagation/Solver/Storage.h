@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <utility>
 
 /**
@@ -52,8 +53,6 @@ using FaceRealPtrs = std::array<Real<Cfg>*, Cell::NumFaces>;
 // of the configuration of its layer as well.
 template <typename Cfg>
 using FaceDRMappings = std::array<CellDRMapping<Cfg>, Cell::NumFaces>;
-template <typename Cfg>
-using FaceBoundaryMappings = std::array<CellBoundaryMapping<Cfg>, Cell::NumFaces>;
 template <typename Cfg>
 using EnergyDataOf = model::MaterialOf<Cfg>::template EnergyData<Cfg>;
 // (one real where the configuration has no flux buffer, as a variable needs a size)
@@ -85,7 +84,11 @@ struct MaterialData : public initializer::VariantVariable<model::MaterialOf> {};
 struct NodalMaterialData : public initializer::VariantVariable<NodalMaterialArray> {};
 struct Material : public initializer::Variable<CellMaterialData> {};
 struct DRMapping : public initializer::VariantVariable<FaceDRMappings> {};
-struct BoundaryMapping : public initializer::VariantVariable<FaceBoundaryMappings> {};
+/// Where the data of the boundary condition of each face of a cell is, where its face type keeps
+/// any (see Boundary): the index of the face among those of its type in the layer of the same color
+/// of their storage; NoBoundarySlot for the others.
+struct BoundarySlots : public initializer::Variable<std::array<std::uint32_t, Cell::NumFaces>> {};
+inline constexpr std::uint32_t NoBoundarySlot = std::numeric_limits<std::uint32_t>::max();
 struct FaceDisplacements : public initializer::VariantVariable<FaceRealPtrs> {};
 // The traces of the cells on their faces and what they write there for their neighbors (see
 // FaceTraces and FaceBuffers): of the interior in Buffers; of the copy and ghost layers, which MPI
@@ -119,7 +122,6 @@ struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell
 struct FaceDisplacementsDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 struct DRMappingDevice : public initializer::VariantVariable<FaceDRMappings> {};
-struct BoundaryMappingDevice : public initializer::VariantVariable<FaceBoundaryMappings> {};
 
 struct EnergyData : public initializer::VariantVariable<EnergyDataOf> {};
 
@@ -190,8 +192,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<Material>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<DRMapping>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::Constant), true);
-  storage.add<BoundaryMapping>(
-      LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::Constant), true);
+  storage.add<BoundarySlots>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<FaceDisplacements>(LayerMask(Ghost), PagesizeHeap, AllocationMode::HostOnly, true);
 
   // TODO(David): remove/rename "constant" flag (the data is temporary; and copying it for IO is
@@ -219,7 +220,6 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   storage.add<CouplingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<FaceNeighborsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<DRMappingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
-  storage.add<BoundaryMappingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
 
   storage.add<EnergyData>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
   storage.add<Integrals>(integralMask, Alignment, allocationModeWP(AllocationPreset::Dofs));

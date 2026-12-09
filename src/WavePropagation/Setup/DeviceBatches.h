@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SETUP_DEVICEBATCHES_H_
 
 #include "Core/Memory/Descriptor/LTS.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 
 namespace seissol::initializer {
 
@@ -23,10 +24,13 @@ void sizeWavePropagationScratchpads(LTS::Storage& cells);
 /**
  * Records the batches of the local and the neighbor integration of the copy and interior layers of
  * `cells` on a device, each in its configuration, with the gravitational acceleration
- * `gravitationalAcceleration` (of the free surface with gravity); the features record theirs
- * (solver::Feature::recordBatches()).
+ * `gravitationalAcceleration` (of the free surface with gravity) and the data of the faces of the
+ * boundary conditions in `boundaryStorages` (see Boundary; cells without such faces may leave them
+ * out); the features record theirs (solver::Feature::recordBatches()).
  */
-void recordWavePropagation(LTS::Storage& cells, double gravitationalAcceleration);
+void recordWavePropagation(LTS::Storage& cells,
+                           double gravitationalAcceleration,
+                           Boundary::Storages* boundaryStorages);
 
 } // namespace seissol::initializer
 

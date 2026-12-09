@@ -29,6 +29,7 @@
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 
@@ -63,6 +64,9 @@ class WaveCluster : public CellCluster {
     //! the initial conditions of the cells of the configuration `Cfg`
     const std::vector<std::unique_ptr<physics::InitialField>>* initialConditions{nullptr};
     double gravitationalAcceleration{0};
+    //! the data of the faces of the boundary conditions (see Boundary), where the cells have such
+    //! faces
+    Boundary::Storages* boundaryStorages{nullptr};
   };
 
   WaveCluster(unsigned int clusterId,

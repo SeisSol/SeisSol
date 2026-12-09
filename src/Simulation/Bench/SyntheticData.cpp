@@ -605,7 +605,8 @@ void SyntheticData<Cfg>::initDevice() {
   }
 #endif
   if constexpr (isDeviceOn()) {
-    initializer::recordWavePropagation(ltsStorage_, GravitationalAcceleration);
+    // (the synthetic cells have no faces of boundary conditions with data of their own)
+    initializer::recordWavePropagation(ltsStorage_, GravitationalAcceleration, nullptr);
     if (plasticity) {
       kernels::recordPlasticity(ltsStorage_);
     }

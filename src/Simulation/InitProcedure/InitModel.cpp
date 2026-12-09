@@ -371,11 +371,15 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance, const FaceSamples
   }
 
   // the boundary mappings carry the Dirichlet map, which the flux solvers absorb
-  seissol::initializer::initializeBoundaryMappings(
-      meshReader, dirichletConditions, boundaryFiles.fileOfSimulation, memoryManager.ltsStorage());
+  seissol::initializer::initializeBoundaryMappings(meshReader,
+                                                   dirichletConditions,
+                                                   boundaryFiles.fileOfSimulation,
+                                                   memoryManager.ltsStorage(),
+                                                   memoryManager.boundaryStorages());
 
   seissol::initializer::initializeCellLocalMatrices(meshReader,
                                                     memoryManager.ltsStorage(),
+                                                    &memoryManager.boundaryStorages(),
                                                     memoryManager.clusterLayout(),
                                                     seissolParams.wavePropagation,
                                                     faceSamples);
@@ -388,7 +392,8 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance, const FaceSamples
   if constexpr (isDeviceOn()) {
     // the batches of the wave propagation, and those of the features
     recordWavePropagation(memoryManager.ltsStorage(),
-                          seissolParams.wavePropagation.gravitationalAcceleration);
+                          seissolParams.wavePropagation.gravitationalAcceleration,
+                          &memoryManager.boundaryStorages());
     for (auto& feature : seissolInstance.features()) {
       feature->recordBatches(memoryManager.ltsStorage());
     }
@@ -416,7 +421,8 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
 
   auto& mm = seissolInstance.memoryManager();
 
-  internal::initBoundaryStorage(mm.boundaryStorage(), mm.ltsStorage());
+  // (the storages of the faces of the boundary conditions are laid out with the cells, see
+  // initLayout)
   internal::initSurfaceStorage(
       mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator());
 }

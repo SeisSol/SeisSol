@@ -117,34 +117,49 @@ struct CellDRMapping {
   Real<Cfg>* fluxSolver{nullptr};
 };
 
-// The tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with
-// the fused simulations first, which a kernel of libxsmm loads aligned.
+// The data of the faces of the boundary conditions that keep data of their own (see
+// BoundarySetup::requiresFaceData), each in the storage of its face type (see BoundaryStorage.h):
+// what the condition reads while the run steps, and what the setup of the cell reads of it. The
+// tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with the
+// fused simulations first, which a kernel of libxsmm loads aligned.
+
+/// A face of the free surface with gravity: the rotation into the coordinates of the face and back,
+/// which the displacement of the face is kept in, and the constants of its condition (the inverse
+/// of the impedance, the density times the gravitational acceleration, and the density; see
+/// LocalBoundary::recordFreeSurfaceGravity).
 template <typename Cfg>
-struct BoundaryFaceInformation {
-  // nodes is an array of 3d-points in global coordinates.
-  alignas(Alignment)
-      Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
+struct GravitationalFreeSurfaceFace {
   alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
-  alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
-  alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
   Real<Cfg> fsgData[3]{};
 };
 
+/// A face of a Dirichlet condition: the condition as an affine map of the state in the coordinates
+/// of the face, whose map the setup folds into the flux solvers of the cell (see
+/// initializer::initializeCellLocalMatrices) and whose offset the local integral applies.
 template <typename Cfg>
-struct CellBoundaryMapping {
-  Real<Cfg>* nodes{nullptr};
-  Real<Cfg>* dataT{nullptr};
-  Real<Cfg>* dataTinv{nullptr};
-  Real<Cfg>* dirichletOffset{nullptr};
-  Real<Cfg>* dirichletMap{nullptr};
-  Real<Cfg>* fsgData{nullptr};
+struct DirichletFace {
+  alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
+};
 
-  CellBoundaryMapping() = default;
-  explicit CellBoundaryMapping(BoundaryFaceInformation<Cfg>& faceInfo)
-      : nodes(faceInfo.nodes), dataT(faceInfo.dataT), dataTinv(faceInfo.dataTinv),
-        dirichletOffset(faceInfo.dirichletOffset), dirichletMap(faceInfo.dirichletMap),
-        fsgData(faceInfo.fsgData) {}
+/// A face of the analytical boundary: the nodes of the face in global coordinates, at which the
+/// local integral evaluates the state of the boundary at every step.
+template <typename Cfg>
+struct AnalyticalFace {
+  alignas(Alignment)
+      Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
+};
+
+/// The faces of the boundary conditions of a layer of the cells, by the face types that keep data
+/// of their own: where those of each type start in the storage of its faces, in the layer of the
+/// same color, on the host or on the device. A face of a cell is the one at the index the cell
+/// keeps for it (LTS::BoundarySlots).
+template <typename Cfg>
+struct BoundaryFacesOfLayer {
+  GravitationalFreeSurfaceFace<Cfg>* gravity{nullptr};
+  DirichletFace<Cfg>* dirichlet{nullptr};
+  AnalyticalFace<Cfg>* analytical{nullptr};
 };
 
 } // namespace seissol

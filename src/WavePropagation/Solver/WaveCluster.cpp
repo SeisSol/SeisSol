@@ -101,6 +101,14 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
   localKernel_.setGlobalData(globalData_);
   localKernel_.setInitConds(setup.initialConditions);
   localKernel_.setGravitationalAcceleration(gravitationalAcceleration_);
+  if (setup.boundaryStorages != nullptr) {
+    // the faces of the boundary conditions of the layer of the cluster, in the layers of the same
+    // color of their storages
+    const auto boundaryFaces = Boundary::facesOfLayer<Cfg>(
+        *setup.boundaryStorages, clusterData->id(), initializer::AllocationPlace::Host);
+    localKernel_.setBoundaryFaces(boundaryFaces);
+    spacetimeKernel_.setBoundaryFaces(boundaryFaces);
+  }
   neighborKernel_.setGlobalData(globalData_);
   if constexpr (seissol::isDeviceOn()) {
     // the device kernels of the faces between configurations read the constants of both

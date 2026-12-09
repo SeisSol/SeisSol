@@ -123,7 +123,8 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
                     time,
                     timeStepWidth,
                     this->gravitationalAcceleration_,
-                    this->initConds_);
+                    this->initConds_,
+                    this->boundaryFaces_);
   }
 
   kernel::local<Cfg> lKrnl = localKernelPrototype_;
@@ -267,7 +268,7 @@ void Local<Cfg>::evaluateBatchedTimeDependentBc(
     if (boundaryEntry != nullptr) {
       auto& entry = *boundaryEntry;
       const auto numElements = boundary_.evaluateAnalyticalStates(
-          face, entry, layer, time, timeStepWidth, this->initConds_, runtime);
+          face, entry, layer, time, timeStepWidth, this->initConds_, this->boundaryFaces_, runtime);
 
       // The local integral has folded the extended DOFs already, so they take the nodal flux alone,
       // which is folded on its own, as the neighbor integral folds its fluxes; that one sets them

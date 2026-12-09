@@ -126,6 +126,7 @@ template <typename Cfg>
 void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                         const seissol::geometry::MeshReader& meshReader,
                                         LTS::Storage& ltsStorage,
+                                        Boundary::Storages* boundaryStorages,
                                         const ClusterLayout& clusterLayout,
                                         const parameters::WavePropagationParameters& parameters,
                                         const FaceSamples& faceSamples) {
@@ -146,7 +147,13 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
   auto* coupling = layer.var<LTS::Coupling>(Cfg());
   auto* cellInformation = layer.var<LTS::CellInformation>();
   auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-  auto* boundaryMapping = layer.var<LTS::BoundaryMapping>(Cfg());
+  // the maps of the Dirichlet faces, which the flux solvers absorb
+  const auto* boundarySlots = layer.var<LTS::BoundarySlots>();
+  const DirichletFace<Cfg>* dirichletFaces =
+      boundaryStorages != nullptr
+          ? Boundary::facesOfLayer<Cfg>(*boundaryStorages, layer.id(), AllocationPlace::Host)
+                .dirichlet
+          : nullptr;
 
 #pragma omp parallel
   {
@@ -598,8 +605,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           foldKrnl.AminusT =
               runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
           foldKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-          foldKrnl.dirichletMap =
-              runtime::init::dirichletMap::view(Variant, boundaryMapping[cell][side].dirichletMap);
+          if (dirichletFaces == nullptr) {
+            logError() << "A Dirichlet face needs the data of its condition, which this setup of "
+                          "the cells does not have.";
+          }
+          foldKrnl.dirichletMap = runtime::init::dirichletMap::view(
+              Variant, dirichletFaces[boundarySlots[cell][side]].dirichletMap);
           foldKrnl.execute(Variant);
         }
 
@@ -630,6 +641,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
                                  LTS::Storage& ltsStorage,
+                                 Boundary::Storages* boundaryStorages,
                                  const ClusterLayout& clusterLayout,
                                  const parameters::WavePropagationParameters& parameters,
                                  const FaceSamples& faceSamples) {
@@ -665,7 +677,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
         }
       }
       initializeCellLocalMatricesOfLayer<Cfg>(
-          layer, meshReader, ltsStorage, clusterLayout, parameters, faceSamples);
+          layer, meshReader, ltsStorage, boundaryStorages, clusterLayout, parameters, faceSamples);
     });
   }
 }

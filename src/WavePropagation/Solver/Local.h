@@ -16,6 +16,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 
 #include <cassert>
@@ -30,11 +31,16 @@ class LocalKernel : public Kernel<Cfg> {
   protected:
   double gravitationalAcceleration_{9.81};
   const std::vector<std::unique_ptr<physics::InitialField>>* initConds_{nullptr};
+  // the data of the faces of the boundary conditions of the layer the kernel computes, on the host
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
 
   public:
   ~LocalKernel() override = default;
   void setGravitationalAcceleration(double g) { gravitationalAcceleration_ = g; }
   void setInitConds(decltype(initConds_) initConds) { this->initConds_ = initConds; }
+  /// The data of the faces of the boundary conditions of the layer the kernel computes (see
+  /// Boundary), on the host.
+  void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }
 
   physics::InitialField* getInitCond(size_t index) {
     const auto& condition = this->initConds_->at(index);

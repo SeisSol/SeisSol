@@ -329,10 +329,13 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                      ? ScratchpadSharing::PerLayer
                                      : ScratchpadSharing::Shared);
   }
-  initializeCellLocalMatrices(*mesh_, storage_, clusterLayout, wavePropagation, faceSamples);
+  // (the box has no faces of boundary conditions with data of their own)
+  initializeCellLocalMatrices(
+      *mesh_, storage_, nullptr, clusterLayout, wavePropagation, faceSamples);
   if constexpr (isDeviceOn()) {
     // the batches of the cells on the device, and their data there
-    recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration);
+    // (the box has no faces of boundary conditions with data of their own)
+    recordWavePropagation(storage_, wavePropagation.gravitationalAcceleration, nullptr);
     synchronizeTo(AllocationPlace::Device);
   }
 
@@ -345,6 +348,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
       runConfigs.configs(),
       initialConditions_,
       wavePropagation.gravitationalAcceleration,
+      // (the box has no faces of boundary conditions with data of their own)
+      nullptr,
       [](std::size_t /*cells*/) { return isDeviceOn() ? Executor::Device : Executor::Host; });
   timeManager_ =
       std::make_unique<TimeManager>(run_, [this](AllocationPlace place) { synchronizeTo(place); });

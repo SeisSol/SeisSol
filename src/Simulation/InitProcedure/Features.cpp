@@ -85,10 +85,12 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
                                                                  materialSource));
   features.push_back(std::make_unique<sourceterm::SourceTermFeature>(
       parameters.source, seissolInstance.meshReader(), memoryManager.backmap(), settings));
-  features.push_back(std::make_unique<physics::TimeMirrorFeature>(seissolInstance,
-                                                                  parameters.timeMirror,
-                                                                  parameters.wavePropagation,
-                                                                  seissolInstance.meshReader()));
+  features.push_back(
+      std::make_unique<physics::TimeMirrorFeature>(seissolInstance,
+                                                   parameters.timeMirror,
+                                                   parameters.wavePropagation,
+                                                   seissolInstance.meshReader(),
+                                                   memoryManager.boundaryStorages()));
 }
 
 } // namespace seissol::initializer::initprocedure

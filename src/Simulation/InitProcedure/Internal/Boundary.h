@@ -14,7 +14,10 @@
 
 namespace seissol::initializer::internal {
 
-void initBoundaryStorage(Boundary::Storage& boundaryStorage, LTS::Storage& storage);
+/// Lays out the faces of the boundary conditions that keep data of their own in `storages`, a
+/// storage per face type (see Boundary), and points every face of the cells of `storage` to its
+/// face there (LTS::BoundarySlots).
+void initBoundaryStorages(Boundary::Storages& storages, LTS::Storage& storage);
 void initSurfaceStorage(SurfaceLTS::Storage& surfaceStorage,
                         LTS::Storage& storage,
                         solver::FreeSurfaceIntegrator& freeSurfaceIntegrator);

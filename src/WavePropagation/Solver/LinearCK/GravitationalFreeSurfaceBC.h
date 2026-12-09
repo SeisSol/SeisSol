@@ -52,7 +52,7 @@ class GravitationalFreeSurfaceBc {
   template <typename MappingKrnl>
   void evaluate(int8_t faceIdx,
                 MappingKrnl&& fsgKernelBase,
-                const CellBoundaryMapping<Cfg>& boundaryMapping,
+                const GravitationalFreeSurfaceFace<Cfg>& boundaryFace,
                 real* displacementNodalData,
                 real* integratedDisplacementNodalData,
                 const real* derivatives,
@@ -63,13 +63,10 @@ class GravitationalFreeSurfaceBc {
     // share the cell they run in.
     kernel::fsgKernel<Cfg> kernel = std::forward<MappingKrnl>(fsgKernelBase);
 
-    assert(boundaryMapping.dataTinv != nullptr);
-    assert(boundaryMapping.dataT != nullptr);
-
     // the kernel reads the rotation in the layout it was generated for, so it
     // takes the stored values rather than anything a view hands out
-    kernel.T = boundaryMapping.dataT;
-    kernel.Tinv = boundaryMapping.dataTinv;
+    kernel.T = boundaryFace.dataT;
+    kernel.Tinv = boundaryFace.dataTinv;
     kernel.faceDisplacement = displacementNodalData;
     kernel.Iint = integratedDisplacementNodalData;
 

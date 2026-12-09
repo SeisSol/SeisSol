@@ -39,6 +39,7 @@
 #include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -89,6 +90,7 @@ constexpr std::array MomentumComponents{
 /// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
+                       const GravitationalFreeSurfaceFace<Cfg>* gravityFaces,
                        const seissol::geometry::MeshReader& mesh,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
@@ -107,7 +109,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto* cellInformationData = layer.var<LTS::CellInformation>();
   const auto* faceDisplacementsData = layer.var<LTS::FaceDisplacements>(Cfg());
   const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
-  const auto* boundaryMappingData = layer.var<LTS::BoundaryMapping>(Cfg());
+  const auto* boundarySlots = layer.var<LTS::BoundarySlots>();
   const auto* dofsData = layer.var<LTS::Dofs>(Cfg());
   const auto* energyData = layer.var<LTS::EnergyData>(Cfg());
   // only allocated for materials with anelastic variables
@@ -224,7 +226,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
     constexpr auto UIdx = MaterialT::VelocityOffset;
 
-    const auto& boundaryMappings = boundaryMappingData[cell];
     // Compute the gravitational potential energy
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       if (cellInformation.faceTypes[face] != FaceType::FreeSurfaceGravity) {
@@ -233,8 +234,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
       // Displacements are stored in face-aligned coordinate system.
       // We need to rotate it to the global coordinate system.
-      const auto& boundaryMapping = boundaryMappings[face];
-      auto tinv = init::Tinv<Cfg>::view::create(boundaryMapping.dataTinv);
+      const auto& boundaryFace = gravityFaces[boundarySlots[cell][face]];
+      auto tinv = init::Tinv<Cfg>::view::create(boundaryFace.dataTinv);
       alignas(Alignment)
           real rotateDisplacementToFaceNormalData[init::displacementRotationMatrix<Cfg>::Size];
 
@@ -421,11 +422,23 @@ void EnergyOutput::computeVolumeEnergies() {
 
   const auto g = seissolInstance_.parameters().wavePropagation.gravitationalAcceleration;
 
+  // the faces of the free surface with gravity, whose displacements hold energy
+  auto& boundaryStorages = seissolInstance_.memoryManager().boundaryStorages();
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addVolumeEnergies<Cfg>(
-          layer, *meshReader_, elements, vertices, g, simulationCount_, energiesStorage_);
+      const auto* gravityFaces = Boundary::facesOfLayer<Cfg>(boundaryStorages,
+                                                             layer.id(),
+                                                             initializer::AllocationPlace::Host)
+                                     .gravity;
+      addVolumeEnergies<Cfg>(layer,
+                             gravityFaces,
+                             *meshReader_,
+                             elements,
+                             vertices,
+                             g,
+                             simulationCount_,
+                             energiesStorage_);
     });
   }
 }

@@ -21,6 +21,7 @@
 #include "Core/TimeStepping/Layout/MeshLayout.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/InitProcedure/Features.h"
+#include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -180,6 +181,10 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
                                             .scratchpads = scratchpads});
   }
 
+  // the faces of the boundary conditions that keep data of their own, a storage per face type,
+  // before the clusters, which compute with them
+  internal::initBoundaryStorages(memoryManager.boundaryStorages(), ltsStorage);
+
   // pass 4: correct LTS setup, again. Do bucket setup, determine communication datastructures
   logInfo() << "Setting up data exchange and face displacements (buckets)...";
   const auto haloCommunication = bucketsAndCommunication(ltsStorage, meshLayoutCopy);
@@ -199,6 +204,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       seissolParams.runConfigs.configsWithCompanions(),
       memoryManager.initialConditions(),
       seissolParams.wavePropagation.gravitationalAcceleration,
+      &memoryManager.boundaryStorages(),
       [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });
   seissolInstance.timeManager().addClusters(
       clusterLayout, haloCommunication, ltsStorage, cellClusters, faceClusters);

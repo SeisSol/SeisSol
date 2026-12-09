@@ -113,6 +113,11 @@ which the boundary tags of the mesh map onto, see :doc:`boundary-conditions`), a
 - what it needs from the setup, as a specialization of ``BoundarySetup``
   (``WavePropagation/Setup/BoundarySetup.h``): whether it enforces the Godunov flux, needs data at
   its faces, builds a state at the nodes of a face during a step, and holds or passes energy;
+- if it needs data at its faces, the struct of that data (``WavePropagation/Solver/CellData.h``) and
+  a storage of its faces in ``Boundary`` (``WavePropagation/Solver/BoundaryStorage.h``): its type
+  among ``Boundary::Types``, its variable, and its pointer in ``BoundaryFacesOfLayer``. A face of
+  the type then has its index there (``LTS::BoundarySlots``), and the setup fills its data
+  (``WavePropagation/Setup/BoundaryMappings.cpp``);
 - if the local integral computes it, its kernels in ``LocalBoundary``
   (``WavePropagation/Solver/LocalBoundary.h``): on the host, on a device (applying its batches), the
   recording of its batches (``recordBatches``), and its FLOPs; a condition that only changes the

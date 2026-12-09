@@ -18,6 +18,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
 
 #include <cassert>
@@ -32,6 +33,10 @@ class SpacetimeKernel : public Kernel<Cfg> {
   using real = Real<Cfg>;
 
   ~SpacetimeKernel() override = default;
+
+  /// The data of the faces of the boundary conditions of the layer the kernel computes (see
+  /// Boundary), on the host: the free surface with gravity integrates its displacement there.
+  void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }
 
   /**
    * @brief Compute the space-time evolution (a.k.a. "derivatives") from the given DOFs.
@@ -101,6 +106,9 @@ class SpacetimeKernel : public Kernel<Cfg> {
 
   /// The cost of computeFaceDerivatives on one face.
   [[nodiscard]] virtual PerformanceEstimate faceDerivativesMetrics() const = 0;
+
+  protected:
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
 };
 
 } // namespace seissol::kernels

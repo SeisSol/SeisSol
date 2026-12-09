@@ -11,6 +11,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Kernels/BatchRecorders/Recorders.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "WavePropagation/Solver/CellData.h"
 
 #include <cstddef>
 #include <vector>
@@ -23,12 +24,20 @@ class LocalIntegrationRecorder : public AbstractRecorder {
   public:
   using real = Real<Cfg>;
 
-  explicit LocalIntegrationRecorder(double g) : g_(g) {}
+  /// With the gravitational acceleration `g` of the free surface with gravity, and the data of the
+  /// faces of the boundary conditions of the layer it records on the host and on the device (see
+  /// Boundary).
+  LocalIntegrationRecorder(double g,
+                           const BoundaryFacesOfLayer<Cfg>& hostFaces,
+                           const BoundaryFacesOfLayer<Cfg>& deviceFaces)
+      : g_(g), hostFaces_(hostFaces), deviceFaces_(deviceFaces) {}
 
   void record(LTS::Layer& layer) override;
 
   protected:
   double g_{9.81};
+  BoundaryFacesOfLayer<Cfg> hostFaces_;
+  BoundaryFacesOfLayer<Cfg> deviceFaces_;
 
   private:
   void recordTimeAndVolumeIntegrals();
