@@ -63,6 +63,9 @@ if (WITH_GPU)
   endif()
 
   target_link_libraries(seissol-device-lib PRIVATE seissol-common-properties)
+  # the friction laws of the device include the types of the dynamic rupture, and through them the
+  # datatypes of the IO, which include yaml-cpp
+  target_link_libraries(seissol-device-lib PRIVATE seissol-dep-yaml-cpp)
 
   target_compile_options(seissol-device-lib PRIVATE -fPIC)
   target_include_directories(seissol-lib PRIVATE ${DEVICE_INCLUDE_DIRS})
