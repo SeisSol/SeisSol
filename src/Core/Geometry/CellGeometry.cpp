@@ -7,6 +7,7 @@
 
 #include "CellGeometry.h"
 
+#include "Core/Common/Constants.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/IsoparametricTransform.h"
@@ -14,7 +15,7 @@
 #include "Core/Geometry/MeshReader.h"
 
 #include <Eigen/Dense>
-#include <Eigen/SVD>
+#include <Eigen/SVD> // IWYU pragma: keep
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -82,8 +83,10 @@ auto faultFrameAt(const FaceTransform& face,
   const double surfaceJacobian = normal.norm();
   if (dynamic_cast<const AffineFaceTransform*>(&face) != nullptr) {
     // to the bit what a straight-sided mesh has
-    return {
-        toEigen(fault.normal), toEigen(fault.tangent1), toEigen(fault.tangent2), surfaceJacobian};
+    return {.normal = toEigen(fault.normal),
+            .tangent1 = toEigen(fault.tangent1),
+            .tangent2 = toEigen(fault.tangent2),
+            .surfaceJacobian = surfaceJacobian};
   }
   const CellTransform::VectorEigenT unitNormal = normal / surfaceJacobian;
   if (unitNormal.dot(toEigen(fault.normal)) <= 0) {
@@ -93,7 +96,10 @@ auto faultFrameAt(const FaceTransform& face,
   const auto straightTangent = toEigen(fault.tangent1);
   const CellTransform::VectorEigenT tangent1 =
       (straightTangent - straightTangent.dot(unitNormal) * unitNormal).normalized();
-  return {unitNormal, tangent1, unitNormal.cross(tangent1), surfaceJacobian};
+  return {.normal = unitNormal,
+          .tangent1 = tangent1,
+          .tangent2 = unitNormal.cross(tangent1),
+          .surfaceJacobian = surfaceJacobian};
 }
 
 auto isCurved(const CellTransform& transform,
@@ -108,12 +114,9 @@ auto isCurved(const CellTransform& transform,
   const double scale = straight.norm();
   auto points = IsoparametricTransform::latticeNodes(4);
   points.emplace_back(Cell::ReferenceBarycenter.data());
-  for (const auto& point : points) {
-    if ((transform.refToSpaceJacobian(point) - straight).norm() > Tolerance * scale) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(points, [&](const auto& point) {
+    return (transform.refToSpaceJacobian(point) - straight).norm() > Tolerance * scale;
+  });
 }
 
 auto relativeThickness(const CellTransform& transform,

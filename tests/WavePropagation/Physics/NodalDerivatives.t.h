@@ -102,7 +102,7 @@ auto mathMatrix(const ViewT& view, std::size_t rows, std::size_t columns) -> Eig
 
 /// calls `function` with every member index of a family, as a constant
 template <typename F, std::size_t... Ks>
-void forEachMember(F&& function, std::index_sequence<Ks...> /*members*/) {
+void forEachMember(const F& function, std::index_sequence<Ks...> /*members*/) {
   (function(std::integral_constant<std::size_t, Ks>{}), ...);
 }
 
@@ -459,7 +459,7 @@ void varyingMaterial() {
             product.row(point) += derivativeAtPoints[dim].row(point) * operators[point][dim];
           }
         }
-        chain.push_back(projections[k] * product);
+        chain.emplace_back(projections[k] * product);
       }
       return chain;
     };

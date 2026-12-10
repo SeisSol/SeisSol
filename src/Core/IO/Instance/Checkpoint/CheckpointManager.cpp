@@ -9,6 +9,7 @@
 
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/Typedefs.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Datatype/MPIType.h"

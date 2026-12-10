@@ -259,6 +259,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .vertexWeightFreeSurfaceWithGravity = 100,
                                           .faceMap = &faceMap_,
                                           .configCostFactors = {},
+                                          .weightAdjustedCostShares = {},
+                                          .curvedCostShares = {},
                                           .ltsUnsupportedMaterial = {}};
   const auto order = dispatchConfig(
       config, [](auto cfg) { return static_cast<std::size_t>(decltype(cfg)::ConvergenceOrder); });

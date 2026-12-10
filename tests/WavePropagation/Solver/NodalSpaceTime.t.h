@@ -268,15 +268,15 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       }
       // every member of a family has a layout of its own
       const auto addDirection = [&](auto tag) {
-        constexpr std::size_t dim = decltype(tag)::value;
-        const auto stiffness = denseOf(init::kDivMT<Cfg>::template view<dim>::create(
-                                           const_cast<real*>(init::kDivMT<Cfg>::Values[dim])),
+        constexpr std::size_t Dim = decltype(tag)::value;
+        const auto stiffness = denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
+                                           const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
                                        Basis,
                                        Basis);
         const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
         Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
         for (std::size_t point = 0; point < Points; ++point) {
-          const Eigen::MatrixXd star = starOf<Cfg>(sampled[point], gradients[dim]);
+          const Eigen::MatrixXd star = starOf<Cfg>(sampled[point], gradients[Dim]);
           for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
             for (std::size_t step = 0; step < Order; ++step) {
               double value = 0.0;
@@ -336,7 +336,12 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       // block sweep it replaces and it is exact. One that varies leaves what it
       // has not caught up with, and every step of the iteration carries one
       // more factor of how far the samples are from the cell.
-      const double bar = variation > 0.0 ? 1e-4 : (std::is_same_v<real, double> ? 1e-12 : 1e-5);
+      const double bar = [&] {
+        if (variation > 0.0) {
+          return 1e-4;
+        }
+        return std::is_same_v<real, double> ? 1e-12 : 1e-5;
+      }();
       INFO("variation " << variation << ", relative residual " << relative << ", deviation term "
                         << deviationRelative);
       REQUIRE(relative < bar);

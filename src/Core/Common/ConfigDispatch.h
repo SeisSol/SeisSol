@@ -128,7 +128,7 @@ constexpr auto companionOf() {
 /// OperatorVariant): the configuration whose value is that of `Cfg` but for its variant; void where
 /// the build has none.
 template <typename Cfg, OperatorVariant Variant>
-using CompanionOf = typename decltype(internal::companionOf<Cfg, Variant>())::type;
+using CompanionOf = decltype(internal::companionOf<Cfg, Variant>())::type;
 
 /**
  * @brief Calls `function` with the configuration type that `id` stands for.

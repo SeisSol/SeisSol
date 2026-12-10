@@ -884,10 +884,13 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 
       const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
       // a face that may be curved weighs every point with its own surface Jacobian
-      auto surfaceJacobianN = doubledSurfaceAreaN;
-      if constexpr (Curvilinear<Cfg>) {
-        surfaceJacobianN = -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
-      }
+      const auto surfaceJacobianN = [&]() -> Real<Cfg> {
+        if constexpr (Curvilinear<Cfg>) {
+          return -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
+        } else {
+          return doubledSurfaceAreaN;
+        }
+      }();
       const auto weight = timeWeight * spaceWeight * surfaceJacobianN;
       localFrictionalEnergy[index] += weight * (interpolatedTraction12 * interpolatedSlipRate2 +
                                                 interpolatedTraction13 * interpolatedSlipRate3);

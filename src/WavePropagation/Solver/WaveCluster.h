@@ -98,9 +98,6 @@ class WaveCluster : public CellCluster {
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
   void setTime(double time) override;
   void finishPhase() override;
-  /// Before the steps from a synchronization point on: takes the displacements of the faces of the
-  /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
-  void start() override;
 
   /// The work of one prediction of the cells (their local integration), and of one correction (the
   /// contributions of their neighbors, those through the faces of dynamic rupture included), as
@@ -109,6 +106,10 @@ class WaveCluster : public CellCluster {
   [[nodiscard]] PerformanceEstimate correctionEstimate() const;
 
   protected:
+  /// Before the steps from a synchronization point on: takes the displacements of the faces of the
+  /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
+  void start() override;
+
   std::function<void()> hostPrediction(const StepParams& params) override;
   void devicePrediction(const StepParams& params) override;
   void hostCorrection(const StepParams& params) override;

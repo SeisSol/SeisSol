@@ -25,7 +25,7 @@ using namespace seissol::dr;
 TEST_CASE_TEMPLATE("ImpedancesAndEta default zero" * doctest::test_suite("dynamicrupture"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  ImpedancesAndEta<Cfg> imp{};
+  const ImpedancesAndEta<Cfg> imp{};
   for (std::size_t point = 0; point < ImpedancePoints<Cfg>; ++point) {
     CHECK(imp.zp(point) == doctest::Approx(0.0));
     CHECK(imp.zs(point) == doctest::Approx(0.0));

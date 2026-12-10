@@ -16,7 +16,9 @@
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/WaveCluster.h"
 
 #include <cstddef>

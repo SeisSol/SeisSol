@@ -25,6 +25,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/operatorlayout.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
@@ -37,6 +38,8 @@
 #include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -446,7 +449,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           if constexpr (Curvilinear<Cfg>) {
             CurvedCell<Cfg>::setFace(*curvedTransform,
                                      *seissol::geometry::faceTransformOf(meshId, side, meshReader),
-                                     side,
                                      weightAdjusted,
                                      localIntegration[cell].faceRotation[side],
                                      nodeScale);
@@ -456,7 +458,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             nodeScale.fill(fluxScale);
           }
 
-          using FaceMaterialT = typename FaceSamplesOf<Cfg>::MaterialT;
+          using FaceMaterialT = FaceSamplesOf<Cfg>::MaterialT;
           const auto* ownSamples =
               faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side);
           std::array<FaceMaterialT, FluxFaceNodes<Cfg>> ownAtFace{};

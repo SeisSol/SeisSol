@@ -12,6 +12,7 @@
 #include "Core/Common/ConfigValue.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/InitialConditions/Physics/Scenario/Registry.h"
 #include "Features/InitialConditions/Setup/InitialFieldProjection.h"
@@ -81,8 +82,8 @@ std::vector<std::unique_ptr<physics::InitialField>>
 }
 
 /// Whether the scenario takes its medium from the material of a cell, as opposed to stating its own
-/// or not needing one.
-bool builtFromCellMaterial(parameters::InitializationType type) {
+/// or not needing one. (Only a build with a material that varies inside a cell asks.)
+[[maybe_unused]] bool builtFromCellMaterial(parameters::InitializationType type) {
   switch (type) {
   case parameters::InitializationType::Planarwave:
   case parameters::InitializationType::SuperimposedPlanarwave:

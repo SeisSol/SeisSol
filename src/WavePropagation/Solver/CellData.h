@@ -20,6 +20,7 @@
 #include "WavePropagation/Solver/Data.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
+#include <cstddef>
 #include <cstdint>
 
 /**
@@ -27,6 +28,36 @@
  * and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h).
  */
 namespace seissol {
+
+namespace cell_data {
+/// The entries of a row of the inverse Jacobian a cell keeps (LocalIntegrationData::
+/// referenceGradients): one per dimension, at every point of the operator for a curved cell, none
+/// where the cell carries its star matrices assembled.
+template <typename Cfg>
+constexpr std::size_t referenceGradientCount() {
+  if constexpr (!FactoredStar<Cfg>) {
+    return 0;
+  } else if constexpr (Curvilinear<Cfg>) {
+    return Cell::Dim * OperatorPointCount<Cfg>;
+  } else {
+    return Cell::Dim;
+  }
+}
+
+/// The size of the rotation of a face a cell keeps (LocalIntegrationData::faceRotation): one per
+/// point of the face for a curved cell, none where the flux does not read the material at the
+/// points of a face.
+template <typename Cfg>
+constexpr std::size_t faceRotationSize() {
+  if constexpr (!NodalFlux<Cfg>) {
+    return 0;
+  } else if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::TNodes<Cfg>::size();
+  } else {
+    return seissol::tensor::T<Cfg>::size();
+  }
+}
+} // namespace cell_data
 
 // data for the cell local integration
 template <typename Cfg>
@@ -38,9 +69,7 @@ struct alignas(Alignment) LocalIntegrationData {
   // the rows of the inverse Jacobian and the coefficients of the material, where it does not
   // (FactoredStar): the kernels scale the fixed structures of the operator by them. A curved cell
   // has the rows at every point the operator is formed at.
-  Real<Cfg> referenceGradients[3][zeroGuard(
-      FactoredStar<Cfg> ? (Curvilinear<Cfg> ? Cell::Dim * OperatorPointCount<Cfg> : Cell::Dim)
-                        : 0)]{};
+  Real<Cfg> referenceGradients[3][zeroGuard(cell_data::referenceGradientCount<Cfg>())]{};
   // one per coefficient, and where the material varies inside the cell one per sample point of it.
   // The sample index is the faster one, so that a coefficient's samples lie together the way the
   // kernel reads them.
@@ -74,10 +103,8 @@ struct alignas(Alignment) LocalIntegrationData {
   Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
                             [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
                             [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
-  Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)][zeroGuard(
-      NodalFlux<Cfg> ? (Curvilinear<Cfg> ? seissol::tensor::TNodes<Cfg>::size()
-                                         : seissol::tensor::T<Cfg>::size())
-                     : 0)]{};
+  Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                        [zeroGuard(cell_data::faceRotationSize<Cfg>())]{};
 
   // 1 / J at the points the operator is formed at, which the inverse weight of a weight-adjusted
   // cell carries on top of the one of its medium where a cell may be curved (see

@@ -172,12 +172,10 @@ TEST_CASE_TEMPLATE_DEFINE("Coefficient origins" * doctest::test_suite("model"),
                           Cfg,
                           CoefficientOrigins) {
   using MaterialOfConfig = model::MaterialOf<Cfg>;
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
-  auto rng = std::mt19937(20260926);
   const auto parameters = coefficients::attenuationBand();
 
-  const auto check = [&](auto prototype) {
-    using Material = decltype(prototype);
+  const auto check = [&](const auto& prototype) {
+    using Material = std::decay_t<decltype(prototype)>;
     using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, Material>;
     constexpr auto Origins = Setup::CoefficientOrigins;
 
@@ -227,8 +225,8 @@ TEST_CASE_TEMPLATE_DEFINE("Coefficient origins" * doctest::test_suite("model"),
   /// that samples the material inside itself would be sampling a constant.
   /// The relaxation frequencies are the counterpart: they follow the frequency
   /// band alone, which is why they stay one number for the whole domain.
-  const auto checkSource = [&](auto prototype) {
-    using Material = decltype(prototype);
+  const auto checkSource = [&](const auto& prototype) {
+    using Material = std::decay_t<decltype(prototype)>;
     using Setup = seissol::model::MaterialSetup<Material>;
     constexpr std::size_t Mechanisms = std::max<std::size_t>(Material::Mechanisms, 1);
 
@@ -281,11 +279,15 @@ TEST_CASE_TEMPLATE_DEFINE("Coefficient origins" * doctest::test_suite("model"),
     check(coefficients::acoustic(1000.0, 2.25e9));
   } else if constexpr (std::is_same_v<MaterialOfConfig,
                                       model::ViscoElasticMaterial<MaterialOfConfig::Mechanisms>>) {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    auto rng = std::mt19937(20260926);
     check(coefficients::viscoelastic<MaterialOfConfig::Mechanisms>(rng));
     checkSource(coefficients::viscoelastic<MaterialOfConfig::Mechanisms>(rng));
   }
 #ifdef SEISSOL_KERNELS_STP
   if constexpr (std::is_same_v<MaterialOfConfig, model::PoroElasticMaterial>) {
+    // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+    auto rng = std::mt19937(20260926);
     checkSource(coefficients::poroelastic(rng));
   }
 #endif

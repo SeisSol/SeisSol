@@ -78,7 +78,7 @@ class IsoparametricTransform : public CellTransform {
  */
 class IsoparametricFaceTransform : public FaceTransform {
   public:
-  IsoparametricFaceTransform(const IsoparametricTransform& cell, const ReferenceFaceMap& embedding);
+  IsoparametricFaceTransform(IsoparametricTransform cell, ReferenceFaceMap embedding);
 
   [[nodiscard]] auto refToSpace(const FaceVectorT& input) const -> VectorT override;
   [[nodiscard]] auto refToCell(const FaceVectorT& input) const -> VectorT override;

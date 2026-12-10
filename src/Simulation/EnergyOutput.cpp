@@ -40,6 +40,7 @@
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -174,7 +175,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       jacobiDet = 1.0;
     }
 
-    if (nodalMaterialData != nullptr) {
+    if (nodalMaterialData != nullptr && energyQuadrature.has_value()) {
       // for a material that does not vary, this is what the moments below give
       std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
       const auto values =

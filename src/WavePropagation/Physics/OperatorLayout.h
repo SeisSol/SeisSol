@@ -180,22 +180,22 @@ inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtrac
 template <template <typename> class Property>
 constexpr bool anyConfiguration() {
   return []<typename... Cfgs>(std::tuple<Cfgs...>*) {
-    return (Property<Cfgs>::value || ...);
+    return (Property<Cfgs>::Value || ...);
   }(static_cast<std::tuple<SEISSOL_CONFIG_TYPES>*>(nullptr));
 }
 
 namespace operator_layout_detail {
 template <typename Cfg>
 struct IsCurvilinear {
-  static constexpr bool value = OperatorLayout<Cfg>::Curvilinear;
+  static constexpr bool Value = OperatorLayout<Cfg>::Curvilinear;
 };
 template <typename Cfg>
 struct IsNodalMaterial {
-  static constexpr bool value = OperatorLayout<Cfg>::NodalMaterial;
+  static constexpr bool Value = OperatorLayout<Cfg>::NodalMaterial;
 };
 template <typename Cfg>
 struct IsWeightAdjustable {
-  static constexpr bool value = OperatorLayout<Cfg>::WeightAdjustable;
+  static constexpr bool Value = OperatorLayout<Cfg>::WeightAdjustable;
 };
 } // namespace operator_layout_detail
 

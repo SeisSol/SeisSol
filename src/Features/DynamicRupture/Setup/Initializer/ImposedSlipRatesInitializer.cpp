@@ -10,7 +10,6 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
-#include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/DynamicRupture/FaultGeometry.h"

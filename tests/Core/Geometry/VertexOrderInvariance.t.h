@@ -68,6 +68,8 @@ inline std::unique_ptr<seissol::geometry::PUMLReader>
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &FaceMap,
                                 .configCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
   Clustering clustering(config,
                         parameters.runConfigs,

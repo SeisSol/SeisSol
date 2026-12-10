@@ -28,6 +28,7 @@
 #include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cassert>
 #include <cstddef>

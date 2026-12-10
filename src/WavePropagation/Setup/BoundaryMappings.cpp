@@ -9,6 +9,7 @@
 
 #include "BoundaryMappings.h"
 
+#include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
@@ -25,18 +26,15 @@
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
-#include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/DirichletCondition.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
-#include <limits>
 #include <optional>
 #include <utils/logger.h>
 #include <vector>

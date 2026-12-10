@@ -74,6 +74,7 @@ inline auto polynomialMap(std::size_t order, std::mt19937& rng) {
   Eigen::Matrix3d linear;
   linear << 2.0, 0.3, -0.2, 0.1, 1.7, 0.4, -0.3, 0.2, 2.2;
   std::vector<std::array<double, 4>> terms;
+  terms.reserve(3 * order);
   for (std::size_t i = 0; i < 3 * order; ++i) {
     terms.push_back({0.05 * gauss(rng), 0.05 * gauss(rng), 0.05 * gauss(rng), 0.0});
   }
@@ -155,7 +156,7 @@ TEST_CASE("The nodes of gmsh give the map of the cell in any vertex order") {
           const VectorT actual = cell.refToSpace(VectorT(local[1], local[2], local[3]));
           REQUIRE((actual - expected).norm() == AbsApprox(0.0).epsilon(1e-10));
         }
-      } while (std::next_permutation(permutation.begin(), permutation.end()));
+      } while (std::ranges::next_permutation(permutation).found);
     }
   }
 }

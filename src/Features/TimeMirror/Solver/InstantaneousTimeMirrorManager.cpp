@@ -19,6 +19,7 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
 #include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 

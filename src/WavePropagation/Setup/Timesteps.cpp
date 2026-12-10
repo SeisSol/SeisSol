@@ -10,7 +10,9 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/RunConfigs.h"
+#include "Core/Common/Typedefs.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -33,6 +35,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <mpi.h>
@@ -94,8 +97,9 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
     sampleSet = queryGens.size();
     queryGens.push_back(
         std::make_shared<NodalPointGenerator>(cellsOfConfig, materialPoints<Cfg>()));
+    // the points of the faces, where the flux reads the material there
+    faceSet = NodalFlux<Cfg> ? queryGens.size() : NoSet;
     if constexpr (NodalFlux<Cfg>) {
-      faceSet = queryGens.size();
       queryGens.push_back(std::make_shared<FacePointGenerator>(cellsOfConfig, fluxPoints<Cfg>()));
     }
     operatorSets = queryGens.size();

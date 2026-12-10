@@ -9,6 +9,7 @@
 
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Unit.h"
@@ -181,7 +182,8 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
 
   // a face that may be curved weighs every point with its own surface Jacobian, which rides on
-  // the slip there
+  // the slip there (written only there, read by the kernel below)
+  // NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
   if constexpr (Curvilinear<Cfg>) {
     using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];

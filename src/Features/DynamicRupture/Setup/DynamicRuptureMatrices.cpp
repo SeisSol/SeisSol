@@ -33,7 +33,6 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -824,6 +823,40 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
   }
 }
 
+/// The material where the faces of the faults of the configuration `Cfg` need it, asked for there
+/// rather than taken from the samples inside the cells: the two sides of a fault face each see the
+/// material of their own cell at the points of the fault rule. Only where the material varies
+/// inside a cell; none else.
+template <typename Cfg>
+FaultSamples<Cfg> faultSamplesOf(const seissol::geometry::MeshReader& meshReader,
+                                 const MaterialSource& materialSource,
+                                 const data::ModelLoader& loader) {
+  if constexpr (!NodalMaterial<Cfg>) {
+    return {};
+  } else {
+    using MaterialT = seissol::model::MaterialOf<Cfg>;
+    FaultSamples<Cfg> faultSamples;
+    const parameters::SimulationFiles materialFiles(materialSource.files);
+    const auto generator = std::make_shared<FaultSidesGenerator<Cfg>>(meshReader);
+    for (const auto& file : materialFiles.files) {
+      auto& samples = faultSamples.perFile.emplace_back();
+      MaterialParameterDB<MaterialT> parameterDB;
+      parameterDB.setMaterialVector(&samples);
+      parameterDB.evaluate(*loader(file, {"x", "y", "z"}), *generator);
+#pragma omp parallel for schedule(static)
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+        samples[i].initialize(materialSource.wavePropagation);
+      }
+    }
+    // the copy c of the cells holds the simulations from c times the fused ones on
+    for (std::size_t first = 0; first < materialFiles.fileOfSimulation.size();
+         first += Cfg::NumSimulations) {
+      faultSamples.fileOfCopy.push_back(materialFiles.fileOfSimulation[first]);
+    }
+    return faultSamples;
+  }
+}
+
 } // namespace
 
 void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshReader,
@@ -834,7 +867,6 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
                                       const data::ModelLoader& loader) {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
-    using MaterialT = seissol::model::MaterialOf<Cfg>;
     bool hasFaces = false;
     for (const auto& layer : drStorage.leaves(Ghost)) {
       hasFaces =
@@ -844,29 +876,7 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
       return;
     }
 
-    // The material where the faces of the faults need it, asked for there rather than taken from
-    // the samples inside the cells: the two sides of a fault face each see the material of their
-    // own cell at the points of the fault rule. Only where the material varies inside a cell.
-    FaultSamples<Cfg> faultSamples;
-    if constexpr (NodalMaterial<Cfg>) {
-      const parameters::SimulationFiles materialFiles(materialSource.files);
-      const auto generator = std::make_shared<FaultSidesGenerator<Cfg>>(meshReader);
-      for (const auto& file : materialFiles.files) {
-        auto& samples = faultSamples.perFile.emplace_back();
-        MaterialParameterDB<MaterialT> parameterDB;
-        parameterDB.setMaterialVector(&samples);
-        parameterDB.evaluate(*loader(file, {"x", "y", "z"}), *generator);
-#pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < samples.size(); ++i) {
-          samples[i].initialize(materialSource.wavePropagation);
-        }
-      }
-      // the copy c of the cells holds the simulations from c times the fused ones on
-      for (std::size_t first = 0; first < materialFiles.fileOfSimulation.size();
-           first += Cfg::NumSimulations) {
-        faultSamples.fileOfCopy.push_back(materialFiles.fileOfSimulation[first]);
-      }
-    }
+    const auto faultSamples = faultSamplesOf<Cfg>(meshReader, materialSource, loader);
 
     for (auto& layer : drStorage.leaves(Ghost)) {
       if (layer.getIdentifier().config == configIdOf<Cfg>()) {

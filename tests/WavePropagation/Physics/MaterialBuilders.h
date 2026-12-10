@@ -31,10 +31,9 @@
 #include <cstddef>
 #include <random>
 #include <type_traits>
+#include <utility>
 
-namespace seissol::unit_test {
-
-namespace coefficients {
+namespace seissol::unit_test::coefficients {
 
 /// The bar a comparison of values that went through the precision of the configuration `Cfg` can be
 /// held to: the given one where it is double, and one fit for float otherwise.
@@ -233,14 +232,13 @@ void writeSource(ViewT& view, const ScalarsT& scalars) {
     const std::array<double, sizeof...(rest)> arguments{static_cast<double>(rest)...};
     constexpr std::size_t Indices = sizeof...(rest) - 1;
     const double weight = arguments[Indices] * scalars.at(coefficient);
-    if constexpr (Indices == 2) {
-      view(static_cast<std::size_t>(arguments[0]), static_cast<std::size_t>(arguments[1])) +=
-          weight;
-    } else {
-      view(static_cast<std::size_t>(arguments[0]),
-           static_cast<std::size_t>(arguments[1]),
-           static_cast<std::size_t>(arguments[2])) += weight;
-    }
+    // the entry at the indices before the weight, as many as the view of the term has; a call
+    // whose count of arguments depends on the entry, so that a compiler instantiates it only for
+    // the entries the solver has (clang would for both branches of an if constexpr, and the view
+    // of the other count of indices does not compile)
+    [&]<std::size_t... Index>(std::index_sequence<Index...>) {
+      view(static_cast<std::size_t>(arguments[Index])...) += weight;
+    }(std::make_index_sequence<Indices>{});
   });
 }
 
@@ -329,8 +327,6 @@ Eigen::MatrixXd mathMatrix(ViewT view, std::size_t rows, std::size_t columns) {
   return matrix;
 }
 
-} // namespace coefficients
-
-} // namespace seissol::unit_test
+} // namespace seissol::unit_test::coefficients
 
 #endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_MATERIALBUILDERS_H_

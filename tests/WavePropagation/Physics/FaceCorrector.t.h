@@ -332,9 +332,9 @@ void compareAgainstVolumeForm(FaceType faceType) {
                 own.data(), across.data(), localData, face, side, update.data());
           }
 
-          auto viewI = init::I<Cfg>::view::create(dofs.data());
-          auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
-          auto viewQ = init::Q<Cfg>::view::create(update.data());
+          const auto viewI = init::I<Cfg>::view::create(dofs.data());
+          const auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
+          const auto viewQ = init::Q<Cfg>::view::create(update.data());
           // the operator is shared by the simulations a configuration bundles, the field is not,
           // so every one of them has to come back right
           for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
@@ -474,8 +474,8 @@ void compareFoldedBoundary() {
         foldedFlux.execute(face);
       }
 
-      auto viewI = init::I<Cfg>::view::create(dofs.data());
-      auto viewQ = init::Q<Cfg>::view::create(update.data());
+      const auto viewI = init::I<Cfg>::view::create(dofs.data());
+      const auto viewQ = init::Q<Cfg>::view::create(update.data());
       for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
         const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
         const auto got = fieldOf<Cfg>(viewQ, simulation, Written);

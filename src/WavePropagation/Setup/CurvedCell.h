@@ -144,7 +144,7 @@ struct CurvedCell {
   }
 
   /**
-   * The rotation of the face `side` at each of the points its flux is integrated at, into
+   * The rotation of the face `face` at each of the points its flux is integrated at, into
    * `rotation` in the layout the kernels read TNodes in, and the scale its flux takes there: the
    * surface Jacobian, over the Jacobian determinant of the cell unless the cell is weight-adjusted
    * (its weight carries that, see setWeightScale), with the sign of a flux that is subtracted. The
@@ -154,7 +154,6 @@ struct CurvedCell {
   template <typename FaceTransformT>
   static void setFace(const geometry::CellTransform& cell,
                       const FaceTransformT& face,
-                      std::size_t side,
                       bool weightAdjusted,
                       real* rotation,
                       std::array<double, FluxFaceNodes<Cfg>>& fluxScale) {
@@ -205,7 +204,7 @@ struct CurvedCell {
    * point of the face.
    */
   static void setConstantRotation(const real* rotation, real* target) {
-    const auto source = init::T<Cfg>::view::create(const_cast<real*>(rotation));
+    const auto source = init::T<Cfg>::view::create(rotation);
     if constexpr (Curvilinear<Cfg>) {
       auto view = init::TNodes<Cfg>::view::create(target);
       for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {

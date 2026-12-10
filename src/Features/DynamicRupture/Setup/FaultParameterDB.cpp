@@ -148,8 +148,8 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
 
   // every point, with the group of its cell; few enough to be set up at once
   constexpr std::size_t NumPoints = PointsPerSide;
-  auto points = std::make_shared<std::vector<Eigen::Vector3d>>();
-  auto groups = std::make_shared<std::vector<std::int32_t>>();
+  const auto points = std::make_shared<std::vector<Eigen::Vector3d>>();
+  const auto groups = std::make_shared<std::vector<std::int32_t>>();
   points->reserve(2 * NumPoints * fault.size());
   groups->reserve(2 * NumPoints * fault.size());
   const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);

@@ -160,7 +160,7 @@ void applyWeight(Real<Cfg>* buffer, Real<Cfg>* target, const LocalIntegrationDat
 /// Fills `values` with numbers of a standard normal distribution.
 template <typename T>
 void fillRandom(T& values, std::mt19937& rng) {
-  using ValueT = typename T::value_type;
+  using ValueT = T::value_type;
   std::normal_distribution<double> gauss(0.0, 1.0);
   for (auto& value : values) {
     value = static_cast<ValueT>(gauss(rng));

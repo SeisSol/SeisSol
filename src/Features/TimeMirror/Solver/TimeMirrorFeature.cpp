@@ -13,6 +13,7 @@
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 namespace seissol::physics {

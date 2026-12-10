@@ -38,6 +38,7 @@
 #include <iomanip>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -138,7 +139,7 @@ void addPlasticMoment(const LTS::Layer& layer,
     const double mu = material.getMuBar();
     const bool pointwise = nodalMaterialData != nullptr;
     std::array<double, NumQuadraturePointsTet> shearModulus{};
-    if (pointwise) {
+    if (pointwise && energyQuadrature.has_value()) {
       static_assert(writer::EnergyQuadrature<Cfg>::Points == NumQuadraturePointsTet);
       for (std::size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
         shearModulus[qp] = energyQuadrature->materialAt(nodalMaterialData[cell], qp).getMuBar();

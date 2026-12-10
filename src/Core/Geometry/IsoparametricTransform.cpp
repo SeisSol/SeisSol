@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -179,9 +180,9 @@ auto IsoparametricTransform::refToSpaceJacobian(const VectorEigenT& input) const
   return jacobian;
 }
 
-IsoparametricFaceTransform::IsoparametricFaceTransform(const IsoparametricTransform& cell,
-                                                       const ReferenceFaceMap& embedding)
-    : map_(embedding), cell_(cell) {}
+IsoparametricFaceTransform::IsoparametricFaceTransform(IsoparametricTransform cell,
+                                                       ReferenceFaceMap embedding)
+    : map_(std::move(embedding)), cell_(std::move(cell)) {}
 
 auto IsoparametricFaceTransform::refToSpace(const FaceVectorT& input) const -> VectorT {
   return cell_.refToSpace(map_.faceToCell(input));

@@ -8,7 +8,6 @@
 #include "PlasticityFeature.h"
 
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Constants.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -26,7 +25,6 @@
 #include "Features/Plasticity/Solver/PlasticityRecorder.h"
 #include "Features/Plasticity/Solver/PlasticityStage.h"
 #include "Features/Plasticity/Solver/Storage.h"
-#include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"

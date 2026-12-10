@@ -37,12 +37,14 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
   const auto& element = meshReader.getElements()[cell];
   if (element.neighbors[face].hasValue()) {
     const auto& neighbor = meshReader.getElements()[element.neighbors[face].value()];
-    return {true, neighbor.variant, neighbor.materialVaries};
+    return {.exists = true, .variant = neighbor.variant, .materialVaries = neighbor.materialVaries};
   }
   const auto rank = element.neighborRanks[face];
   if (rank != Mpi::mpi.rank()) {
     const auto& ghost = meshReader.getGhostlayerMetadata().at(rank)[element.mpiIndices[face]];
-    return {true, static_cast<std::uint8_t>(ghost.variant), ghost.materialVaries != 0};
+    return {.exists = true,
+            .variant = static_cast<std::uint8_t>(ghost.variant),
+            .materialVaries = ghost.materialVaries != 0};
   }
   return {};
 }

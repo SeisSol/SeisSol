@@ -315,17 +315,13 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      switch (cellInformation[cell].faceTypes[face]) {
-      case FaceType::Regular: {
+      if (cellInformation[cell].faceTypes[face] == FaceType::Regular) {
         const auto neighbor = secondaryInformation[cell].faceNeighbors[face].cell;
         const auto neighborFace = cellInformation[cell].faceRelations[face][0];
         faceNeighbors[cell][face] = bucket + traceOffset(neighbor, neighborFace);
-        break;
-      }
-      default:
+      } else {
         // a face without a neighbor (a free surface of a mesh layer) reads the zero trace
         faceNeighbors[cell][face] = nullptr;
-        break;
       }
     }
   }

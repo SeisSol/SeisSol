@@ -243,7 +243,7 @@ void checkConversion() {
           magnitude[mode] += weights[point] * std::abs(expected * functions[point][mode]);
         }
       }
-      const double scale = std::max(1e-3, *std::max_element(magnitude.begin(), magnitude.end()));
+      const double scale = std::max(1e-3, *std::ranges::max_element(magnitude));
       for (std::size_t mode = 0; mode < Modes<Cfg>; ++mode) {
         CAPTURE(mode);
         CHECK(residual[mode] == doctest::Approx(0.0).epsilon(tolerance).scale(scale));

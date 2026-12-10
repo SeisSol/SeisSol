@@ -36,6 +36,8 @@
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Output/Receiver.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
 #include "WavePropagation/Solver/Solver.h"

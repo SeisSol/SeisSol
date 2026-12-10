@@ -72,9 +72,9 @@ inline Frame randomFrame(std::mt19937& rng) {
   if (frame.determinant() < 0) {
     frame.col(2) *= -1.0;
   }
-  return Frame{{frame(0, 0), frame(1, 0), frame(2, 0)},
-               {frame(0, 1), frame(1, 1), frame(2, 1)},
-               {frame(0, 2), frame(1, 2), frame(2, 2)}};
+  return Frame{.normal = {frame(0, 0), frame(1, 0), frame(2, 0)},
+               .tangent1 = {frame(0, 1), frame(1, 1), frame(2, 1)},
+               .tangent2 = {frame(0, 2), frame(1, 2), frame(2, 2)}};
 }
 
 /// The entries a view stores, as a dense matrix.

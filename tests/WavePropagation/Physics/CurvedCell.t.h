@@ -121,11 +121,11 @@ void straightCell() {
     const seissol::geometry::AffineFaceTransform face(cell,
                                                       seissol::geometry::ReferenceFaceMap(side));
     std::array<double, FluxFaceNodes<Cfg>> scale{};
-    CurvedCell::setFace(cell, face, side, false, pointwise.faceRotation[side], scale);
+    CurvedCell::setFace(cell, face, false, pointwise.faceRotation[side], scale);
     for (const auto value : scale) {
       REQUIRE(value == doctest::Approx(-2.0 * face.area() / cell.determinant()).epsilon(1e-13));
     }
-    CurvedCell::setFace(cell, face, side, true, pointwise.faceRotation[side], scale);
+    CurvedCell::setFace(cell, face, true, pointwise.faceRotation[side], scale);
     for (const auto value : scale) {
       REQUIRE(value == doctest::Approx(-2.0 * face.area()).epsilon(1e-13));
     }
@@ -159,8 +159,8 @@ void curvedFace() {
         cell, seissol::geometry::ReferenceFaceMap(side));
     std::array<double, FluxFaceNodes<Cfg>> scale{};
     std::array<double, FluxFaceNodes<Cfg>> adjustedScale{};
-    CurvedCell::setFace(cell, face, side, true, local.faceRotation[side], adjustedScale);
-    CurvedCell::setFace(cell, face, side, false, local.faceRotation[side], scale);
+    CurvedCell::setFace(cell, face, true, local.faceRotation[side], adjustedScale);
+    CurvedCell::setFace(cell, face, false, local.faceRotation[side], scale);
     auto rotations = init::TNodes<Cfg>::view::create(local.faceRotation[side]);
 
     const VectorT center = cell.refToSpace(VectorT(Cell::ReferenceBarycenter.data()));
@@ -353,7 +353,7 @@ void setupSplitCell(const CellT& cell, const FieldT& materialAt, LocalIntegratio
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     const FaceT face(cell, seissol::geometry::ReferenceFaceMap(side));
     std::array<double, FluxFaceNodes<Cfg>> scale{};
-    CurvedCell::setFace(cell, face, side, true, local.faceRotation[side], scale);
+    CurvedCell::setFace(cell, face, true, local.faceRotation[side], scale);
     for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
       const auto material = materialAt(cell.refToSpace(CurvedCell::faceNode(side, node)));
       std::array<double, FluxCoefficientCount<Cfg>> plus{};
@@ -422,12 +422,11 @@ void requireColumnsClose(const Real<Cfg>* got,
                          const Real<Cfg>* expected,
                          const Real<Cfg>* scaleOf,
                          double tolerance) {
-  using real = Real<Cfg>;
   constexpr std::size_t Columns = tensor::star<Cfg>::Shape[0][1];
   constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
-  auto viewGot = init::Q<Cfg>::view::create(const_cast<real*>(got));
-  auto viewExpected = init::Q<Cfg>::view::create(const_cast<real*>(expected));
-  auto viewScale = init::Q<Cfg>::view::create(const_cast<real*>(scaleOf));
+  auto viewGot = init::Q<Cfg>::view::create(got);
+  auto viewExpected = init::Q<Cfg>::view::create(expected);
+  auto viewScale = init::Q<Cfg>::view::create(scaleOf);
   for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
     auto slicedGot = multisim::simtensor<Cfg>(viewGot, simulation);
     auto slicedExpected = multisim::simtensor<Cfg>(viewExpected, simulation);

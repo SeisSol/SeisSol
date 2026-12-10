@@ -252,7 +252,7 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
     // the jump against the own trace of either side, the trace integrated with the time weights;
     // a side whose cell is curved has its trace subtracted in the velocity alone, of the solid and,
     // in a poroelastic medium, of the fluid
-    auto before = [](int side, size_t q, size_t p) {
+    const auto before = [](int side, size_t q, size_t p) {
       return static_cast<real>(side * (1.0 + q) + 0.01 * p);
     };
     for (const auto& [plusCurved, minusCurved] :

@@ -65,8 +65,8 @@ struct FaceSamples {
   /// The material at the points of the face `side` of the cell at `position`, a cell of the
   /// configuration `Cfg`.
   template <typename Cfg>
-  [[nodiscard]] const typename FaceSamplesOf<Cfg>::MaterialT*
-      atFace(const StoragePosition& position, std::size_t side) const {
+  [[nodiscard]] const FaceSamplesOf<Cfg>::MaterialT* atFace(const StoragePosition& position,
+                                                            std::size_t side) const {
     const auto cell = cellOf.at(position.color).at(position.cell);
     const auto file = fileOf.at(position.color).at(position.cell);
     return &of<Cfg>().flux.at(file).at((cell * Cell::NumFaces + side) * FluxFaceNodes<Cfg>);
