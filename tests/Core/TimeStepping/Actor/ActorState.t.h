@@ -7,14 +7,23 @@
 
 #include <doctest.h>
 
-#include "Core/TimeStepping/ActorState.h"
+#include "Core/Parallel/Runtime/EventPool.h"
+#include "Core/TimeStepping/Actor/ActorState.h"
 
 #include <cmath>
+#include <cstddef>
+#include <deque>
 #include <limits>
 #include <variant>
 
+#ifdef ACL_DEVICE
+#include "Core/Parallel/Runtime/Stream.h"
+
+#include <Device/device.h>
+#endif
+
 namespace seissol::unit_test {
-using namespace seissol::time_stepping;
+using namespace seissol::solver;
 
 // ---------------------------------------------------------------------------
 // actorStateToString
@@ -24,66 +33,6 @@ TEST_CASE("actorStateToString" * doctest::test_suite("solver")) {
   CHECK(actorStateToString(ActorState::Corrected) == "Corrected");
   CHECK(actorStateToString(ActorState::Predicted) == "Predicted");
   CHECK(actorStateToString(ActorState::Synced) == "Synced");
-}
-
-// ---------------------------------------------------------------------------
-// MessageQueue
-// ---------------------------------------------------------------------------
-
-TEST_CASE("MessageQueue basic operations" * doctest::test_suite("solver")) {
-  MessageQueue q;
-
-  SUBCASE("Empty queue") {
-    CHECK_FALSE(q.hasMessages());
-    CHECK(q.size() == 0);
-  }
-
-  SUBCASE("Push and pop prediction message") {
-    AdvancedPredictionTimeMessage msg{1.5, 3};
-    q.push(msg);
-    CHECK(q.hasMessages());
-    CHECK(q.size() == 1);
-
-    Message popped = q.pop();
-    CHECK(std::holds_alternative<AdvancedPredictionTimeMessage>(popped));
-    auto& result = std::get<AdvancedPredictionTimeMessage>(popped);
-    CHECK(result.time == doctest::Approx(1.5));
-    CHECK(result.stepsSinceSync == 3);
-    CHECK_FALSE(q.hasMessages());
-  }
-
-  SUBCASE("Push and pop correction message") {
-    AdvancedCorrectionTimeMessage msg{2.0, 5};
-    q.push(msg);
-
-    Message popped = q.pop();
-    CHECK(std::holds_alternative<AdvancedCorrectionTimeMessage>(popped));
-    auto& result = std::get<AdvancedCorrectionTimeMessage>(popped);
-    CHECK(result.time == doctest::Approx(2.0));
-    CHECK(result.stepsSinceSync == 5);
-  }
-
-  SUBCASE("FIFO ordering") {
-    q.push(AdvancedPredictionTimeMessage{1.0, 1});
-    q.push(AdvancedCorrectionTimeMessage{2.0, 2});
-    q.push(AdvancedPredictionTimeMessage{3.0, 3});
-    CHECK(q.size() == 3);
-
-    auto m1 = q.pop();
-    CHECK(std::holds_alternative<AdvancedPredictionTimeMessage>(m1));
-    CHECK(std::get<AdvancedPredictionTimeMessage>(m1).time == doctest::Approx(1.0));
-
-    auto m2 = q.pop();
-    CHECK(std::holds_alternative<AdvancedCorrectionTimeMessage>(m2));
-    CHECK(std::get<AdvancedCorrectionTimeMessage>(m2).time == doctest::Approx(2.0));
-
-    auto m3 = q.pop();
-    CHECK(std::holds_alternative<AdvancedPredictionTimeMessage>(m3));
-    CHECK(std::get<AdvancedPredictionTimeMessage>(m3).time == doctest::Approx(3.0));
-
-    CHECK(q.size() == 0);
-    CHECK_FALSE(q.hasMessages());
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -192,47 +141,60 @@ TEST_CASE("NeighborCluster construction" * doctest::test_suite("solver")) {
   CHECK(nc.ct.maxTimeStepSize == doctest::Approx(0.1));
   CHECK(nc.ct.timeStepRate == 2);
   CHECK(nc.executor == Executor::Host);
-  CHECK(nc.inbox == nullptr);
-  CHECK(nc.outbox == nullptr);
+  CHECK(nc.progress == nullptr);
+  CHECK(nc.dataReadiness == DataReadiness::AfterPrediction);
 }
 
 // ---------------------------------------------------------------------------
-// DynamicRuptureScheduler
+// ActorEvent
 // ---------------------------------------------------------------------------
 
-TEST_CASE("DynamicRuptureScheduler" * doctest::test_suite("solver")) {
-  SUBCASE("Has DR faces") {
-    const DynamicRuptureScheduler sched(100, 0.01);
-    CHECK(sched.hasDynamicRuptureFaces());
-    CHECK(sched.getOutputTimestep() == doctest::Approx(0.01));
-  }
+TEST_CASE("A published event stays reserved while it is held" * doctest::test_suite("solver")) {
+  int ownedElsewhere = 0;
+  ActorProgress progress;
+  CHECK_FALSE(progress.event());
 
-  SUBCASE("No DR faces") {
-    const DynamicRuptureScheduler sched(0, 0.0);
-    CHECK_FALSE(sched.hasDynamicRuptureFaces());
-  }
+  // an event owned elsewhere only gets passed on
+  progress.publishEvent(ActorEvent(&ownedElsewhere));
+  CHECK(progress.event().get() == &ownedElsewhere);
 
-  SUBCASE("mayComputeInterior starts at -1") {
-    const DynamicRuptureScheduler sched(10, 0.01);
-    // lastCorrectionStepsInterior is initialized to -1
-    CHECK(sched.mayComputeInterior(0));
-    CHECK(sched.mayComputeInterior(1));
+  // An event of a pool is not handed out again while the progress, or a copy of it that someone
+  // keeps for waiting later, refers to it; however many events the pool hands out meanwhile.
+  std::deque<char> events;
+  parallel::runtime::EventPool pool([&]() -> void* { return &events.emplace_back(); },
+                                    [](void* /*event*/) {});
+  progress.publishEvent(ActorEvent(pool.next()));
+  {
+    const auto kept = progress.event();
+    REQUIRE(kept);
+    progress.publishEvent(ActorEvent());
+    for (std::size_t i = 0; i < 3 * parallel::runtime::EventPool::InitialSize; ++i) {
+      const auto event = pool.next();
+      REQUIRE(event.get() != kept.get());
+    }
+    CHECK(pool.size() == parallel::runtime::EventPool::InitialSize);
   }
+  CHECK(pool.referenced() == 0);
 
-  SUBCASE("mayComputeInterior updates") {
-    DynamicRuptureScheduler sched(10, 0.01);
-    sched.setLastCorrectionStepsInterior(5);
-    CHECK_FALSE(sched.mayComputeInterior(5));
-    CHECK_FALSE(sched.mayComputeInterior(4));
-    CHECK(sched.mayComputeInterior(6));
+#ifdef ACL_DEVICE
+  // the same with the events a stream runtime records, on the device of a run
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+  parallel::runtime::StreamRuntime runtime;
+  progress.publishEvent(ActorEvent(runtime.eventRecord()));
+  const auto kept = progress.event();
+  REQUIRE(kept);
+  progress.publishEvent(ActorEvent());
+  for (std::size_t i = 0; i < 3 * parallel::runtime::EventPool::InitialSize; ++i) {
+    const auto event = runtime.eventRecord();
+    REQUIRE(event.get() != kept.get());
   }
+  runtime.wait();
+#endif
 
-  SUBCASE("setLastCorrectionStepsCopy does not affect interior") {
-    DynamicRuptureScheduler sched(10, 0.01);
-    sched.setLastCorrectionStepsCopy(5);
-    // Interior is still at -1
-    CHECK(sched.mayComputeInterior(0));
-  }
+  progress.publishEvent(ActorEvent());
+  CHECK_FALSE(progress.event());
 }
 
 } // namespace seissol::unit_test

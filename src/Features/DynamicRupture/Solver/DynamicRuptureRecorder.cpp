@@ -5,18 +5,18 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "Core/Common/Constants.h"
-#include "Core/Kernels/BatchRecorders/Recorders.h"
+#include "DynamicRuptureRecorder.h"
+
+#include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Core/Memory/Typedefs.h"
-#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
+#include "Features/DynamicRupture/Typedefs.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
-#include <array>
 #include <cstddef>
 #include <vector>
 #include <yateto.h>
@@ -24,69 +24,86 @@
 using namespace seissol::initializer;
 using namespace seissol::recording;
 
-void DynamicRuptureRecorder::record(DynamicRupture::Layer& layer) {
+template <typename Cfg>
+void DynamicRuptureRecorder<Cfg>::record(DynamicRupture::Layer& layer) {
   setUpContext(layer);
   recordSpaceInterpolation();
 }
 
-void DynamicRuptureRecorder::recordSpaceInterpolation() {
+template <typename Cfg>
+void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
   auto* qInterpolatedPlus =
-      currentLayer_->var<DynamicRupture::QInterpolatedPlus>(AllocationPlace::Device);
+      currentLayer_->var<DynamicRupture::QInterpolatedPlus>(Cfg(), AllocationPlace::Device);
   auto* qInterpolatedMinus =
-      currentLayer_->var<DynamicRupture::QInterpolatedMinus>(AllocationPlace::Device);
+      currentLayer_->var<DynamicRupture::QInterpolatedMinus>(Cfg(), AllocationPlace::Device);
+  real* tracesScratch = static_cast<real*>(
+      currentLayer_->var<DynamicRupture::TracesOnDevice>(Cfg(), AllocationPlace::Device));
 
-  real* idofsPlus = static_cast<real*>(
-      currentLayer_->var<DynamicRupture::IdofsPlusOnDevice>(AllocationPlace::Device));
-  real* idofsMinus = static_cast<real*>(
-      currentLayer_->var<DynamicRupture::IdofsMinusOnDevice>(AllocationPlace::Device));
+  DRGodunovData<Cfg>* godunovData =
+      currentLayer_->var<DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
 
-  DRGodunovData* godunovData =
-      currentLayer_->var<DynamicRupture::GodunovData>(AllocationPlace::Device);
-  const DRFaceInformation* faceInfo = currentLayer_->var<DynamicRupture::FaceInformation>();
-
-  real* const* timeDerivativePlus = currentLayer_->var<DynamicRupture::TimeDerivativePlusDevice>();
+  real* const* timeDerivativePlus =
+      currentLayer_->var<DynamicRupture::TimeDerivativePlusDevice>(Cfg());
   real* const* timeDerivativeMinus =
-      currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>();
+      currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
 
   const auto size = currentLayer_->size();
   if (size > 0) {
-    std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count>
-        qInterpolatedMinusPtr {};
-    std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count> idofsMinusPtr {};
-    std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count> tInvTMinusPtr {};
-    std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count>
-        timeDerivativeMinusPtrs {};
+    // Both sides of every face at once: they write their traces in the same parametrisation of
+    // the face, which one kernel reads for either.
+    std::vector<real*> faceDerivativesPtrs;
+    std::vector<real*> tracePtrs;
+    std::vector<real*> qInterpolatedPtrs;
+    std::vector<real*> tInvTPtrs;
+    faceDerivativesPtrs.reserve(2 * size);
+    tracePtrs.reserve(2 * size);
+    qInterpolatedPtrs.reserve(2 * size);
+    tInvTPtrs.reserve(2 * size);
 
-    const size_t idofsSize = tensor::I::size();
+    constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
     for (std::size_t faceId = 0; faceId < size; ++faceId) {
-      const auto plusSide = faceInfo[faceId].plusSide;
-      qInterpolatedMinusPtr[plusSide][0].push_back(&qInterpolatedPlus[faceId][0][0]);
-      idofsMinusPtr[plusSide][0].push_back(&idofsPlus[faceId * idofsSize]);
-      tInvTMinusPtr[plusSide][0].push_back((&godunovData[faceId])->dataTinvT);
-      timeDerivativeMinusPtrs[plusSide][0].push_back(timeDerivativePlus[faceId]);
+      faceDerivativesPtrs.push_back(timeDerivativePlus[faceId]);
+      tracePtrs.push_back(tracesScratch + 2 * faceId * TraceSize);
+      qInterpolatedPtrs.push_back(&qInterpolatedPlus[faceId][0][0]);
+      tInvTPtrs.push_back(godunovData[faceId].dataTinvT);
 
-      const auto minusSide = faceInfo[faceId].minusSide;
-      const auto faceRelation = faceInfo[faceId].faceRelation;
-      qInterpolatedMinusPtr[minusSide][faceRelation].push_back(&qInterpolatedMinus[faceId][0][0]);
-      idofsMinusPtr[minusSide][faceRelation].push_back(&idofsMinus[faceId * idofsSize]);
-      tInvTMinusPtr[minusSide][faceRelation].push_back((&godunovData[faceId])->dataTinvT);
-      timeDerivativeMinusPtrs[minusSide][faceRelation].push_back(timeDerivativeMinus[faceId]);
+      faceDerivativesPtrs.push_back(timeDerivativeMinus[faceId]);
+      tracePtrs.push_back(tracesScratch + (2 * faceId + 1) * TraceSize);
+      qInterpolatedPtrs.push_back(&qInterpolatedMinus[faceId][0][0]);
+      tInvTPtrs.push_back(godunovData[faceId].dataTinvT);
     }
 
-    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      for (std::size_t faceRelation = 0; faceRelation < dr::misc::NumFaceRelations;
-           ++faceRelation) {
-        if (!qInterpolatedMinusPtr[side][faceRelation].empty()) {
-          const ConditionalKey key(*KernelNames::DrSpaceMap, side, faceRelation);
-          (*currentDrTable_)[key].set(inner_keys::Dr::Id::QInterpolatedMinus,
-                                      qInterpolatedMinusPtr[side][faceRelation]);
-          (*currentDrTable_)[key].set(inner_keys::Dr::Id::IdofsMinus,
-                                      idofsMinusPtr[side][faceRelation]);
-          (*currentDrTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTMinusPtr[side][faceRelation]);
-          (*currentDrTable_)[key].set(inner_keys::Dr::Id::DerivativesMinus,
-                                      timeDerivativeMinusPtrs[side][faceRelation]);
-        }
-      }
-    }
+    const ConditionalKey key(*KernelNames::DrSpaceMap);
+    (*currentTable_)[key].set(inner_keys::Dr::Id::FaceDerivatives, faceDerivativesPtrs);
+    (*currentTable_)[key].set(inner_keys::Dr::Id::Trace, tracePtrs);
+    (*currentTable_)[key].set(inner_keys::Dr::Id::QInterpolated, qInterpolatedPtrs);
+    (*currentTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
   }
 }
+
+#define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::DynamicRuptureRecorder<Cfg>;
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
+
+namespace seissol::dr {
+
+void sizeFaceScratchpads(DynamicRupture::Storage& faces) {
+  for (auto& layer : faces.leaves()) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      // the trace of each side at one point in time, two per face
+      constexpr std::size_t TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize * sizeof(Real<Cfg>);
+      layer.setEntrySize<DynamicRupture::TracesOnDevice>(2 * TraceSize * layer.size());
+    });
+  }
+}
+
+void recordFaceBatches(DynamicRupture::Storage& faces) {
+  for (auto& layer : faces.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      recording::DynamicRuptureRecorder<decltype(cfg)>().record(layer);
+    });
+  }
+}
+
+} // namespace seissol::dr

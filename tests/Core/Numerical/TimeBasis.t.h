@@ -9,7 +9,6 @@
 
 #include "Core/Numerical/Functions.h"
 #include "Core/Numerical/TimeBasis.h"
-#include "Kernels/Precision.h"
 #include "TestHelper.h"
 
 namespace seissol::unit_test {

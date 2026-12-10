@@ -11,12 +11,26 @@
 #include "AnisotropicMaterial.t.h"
 #include "Attenuation.t.h"
 #include "AttenuationFit.t.h"
+#include "CoefficientStructure.t.h" // IWYU pragma: keep
 #include "ElasticMaterial.t.h"
+#include "FaceCorrector.t.h" // IWYU pragma: keep
 #include "FaceCoupling.t.h"
 #include "GodunovState.t.h"
 #include "ImpedanceLayout.t.h" // IWYU pragma: keep
+#include "InverseWeight.t.h"   // IWYU pragma: keep
 #include "MaterialConfig.t.h"
 #include "MaterialInvariants.t.h"
-#include "PlaneWaveDispersion.t.h"
+#include "MaterialSampling.t.h" // IWYU pragma: keep
+#include "NodalCorrector.t.h"   // IWYU pragma: keep
+#include "NodalEnergy.t.h"      // IWYU pragma: keep
+// the volume term, the time derivatives and the curved cells of the solvers whose volume kernel
+// forms the field
+#if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+#include "CurvedCell.t.h"       // IWYU pragma: keep
+#include "NodalDerivatives.t.h" // IWYU pragma: keep
+#include "NodalVolume.t.h"      // IWYU pragma: keep
+#endif
+#include "PlaneWaveDispersion.t.h" // IWYU pragma: keep
 #include "Quantities.t.h"
 #include "ViscoAcousticMaterial.t.h"
+#include "WeightAdjusted.t.h" // IWYU pragma: keep

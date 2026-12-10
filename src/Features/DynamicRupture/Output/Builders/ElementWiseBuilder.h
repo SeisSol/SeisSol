@@ -8,14 +8,13 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_ELEMENTWISEBUILDER_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_ELEMENTWISEBUILDER_H_
 
-#include "Core/Common/MultipleSimulations.h"
 #include "Core/Geometry/FaceTransform.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/FaultRefiner/FaultRefiners.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "GeneratedCode/init.h"
 #include "ReceiverBasedOutputBuilder.h"
-#include "Simulation/Parameters/OutputParameters.h"
 
 namespace seissol::dr::output {
 class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
@@ -27,7 +26,8 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
   void build(std::shared_ptr<ReceiverOutputData> elementwiseOutputData) {
     outputData_ = std::move(elementwiseOutputData);
     initReceiverLocations();
-    assignNearestGaussianPoints(outputData_->receivers);
+    assignCopies();
+    assignNearestGaussianPoints();
     assignNearestInternalGaussianPoints();
     assignFusedIndices();
     assignFaultTags();
@@ -60,7 +60,7 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
 
     logInfo() << "Initializing Fault output."
               << "Number of sub-triangles:" << numSubTriangles << "Output order:" << order
-              << "Simulation count:" << multisim::NumSimulations;
+              << "Simulation count:" << numSimulations_;
 
     // get the array of fault faces from the meshReader
     const auto& faultInfo = meshReader_->getFault();
@@ -81,13 +81,13 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
             toExtTriangle(seissol::geometry::AffineFaceTransform::fromMeshCell(
                 elementIdx.value(), faceSideIdx, *meshReader_));
 
-        faultRefiner->refineAndAccumulate({elementwiseParams_.refinement,
-                                           faceIdx,
-                                           faceSideIdx,
-                                           elementIdx.value(),
-                                           &fault,
-                                           order,
-                                           multisim::NumSimulations},
+        faultRefiner->refineAndAccumulate({.refinementLevel = elementwiseParams_.refinement,
+                                           .faultFaceIndex = faceIdx,
+                                           .localFaceSideId = faceSideIdx,
+                                           .elementId = elementIdx.value(),
+                                           .fault = &fault,
+                                           .order = order,
+                                           .simcount = numSimulations_},
                                           std::make_pair(globalFace, referenceTriangle));
       }
     }
@@ -95,9 +95,13 @@ class ElementWiseBuilder : public ReceiverBasedOutputBuilder {
     // retrieve all receivers from a fault face refiner
     outputData_->receivers = faultRefiner->moveAllReceivers();
     faultRefiner.reset(nullptr);
+
+    // the refiner divides the plane face through the vertices, at the same reference coordinates
+    // as the face of the mesh
+    placeOnCurvedFaces(outputData_->receivers);
   }
 
-  inline const static size_t MaxAllowedCacheLevel = 1;
+  constexpr static size_t MaxAllowedCacheLevel = 1;
 
   private:
   seissol::initializer::parameters::ElementwiseFaultParameters elementwiseParams_;

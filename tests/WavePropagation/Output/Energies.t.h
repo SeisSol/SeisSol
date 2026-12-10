@@ -5,7 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#include "Simulation/EnergyOutput.h"
+#include "TestConfigs.h"
+#include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 
@@ -24,9 +26,21 @@ TEST_CASE("EnergiesStorage handles") {
   EnergiesStorage storage;
   storage.setSimcount(1);
 
-  const auto first = storage.addEnergy(EnergyDescriptor{"first", EnergyUnit::Scalar, {}, {}, {}});
-  const auto second = storage.addEnergy(EnergyDescriptor{"second", EnergyUnit::Scalar, {}, {}, {}});
-  const auto third = storage.addEnergy(EnergyDescriptor{"third", EnergyUnit::Scalar, {}, {}, {}});
+  const auto first = storage.addEnergy(EnergyDescriptor{.name = "first",
+                                                        .unit = EnergyUnit::Scalar,
+                                                        .group = {},
+                                                        .groupLabel = {},
+                                                        .shortLabel = {}});
+  const auto second = storage.addEnergy(EnergyDescriptor{.name = "second",
+                                                         .unit = EnergyUnit::Scalar,
+                                                         .group = {},
+                                                         .groupLabel = {},
+                                                         .shortLabel = {}});
+  const auto third = storage.addEnergy(EnergyDescriptor{.name = "third",
+                                                        .unit = EnergyUnit::Scalar,
+                                                        .group = {},
+                                                        .groupLabel = {},
+                                                        .shortLabel = {}});
 
   SUBCASE("handles are consecutive and follow registration order") {
     CHECK(first == 0);
@@ -68,8 +82,13 @@ TEST_CASE("EnergiesStorage multi-simulation indexing") {
   EnergiesStorage storage;
   storage.setSimcount(Simcount);
 
-  const auto alpha = storage.addEnergy(EnergyDescriptor{"alpha", EnergyUnit::Scalar, {}, {}, {}});
-  const auto beta = storage.addEnergy(EnergyDescriptor{"beta", EnergyUnit::Scalar, {}, {}, {}});
+  const auto alpha = storage.addEnergy(EnergyDescriptor{.name = "alpha",
+                                                        .unit = EnergyUnit::Scalar,
+                                                        .group = {},
+                                                        .groupLabel = {},
+                                                        .shortLabel = {}});
+  const auto beta = storage.addEnergy(EnergyDescriptor{
+      .name = "beta", .unit = EnergyUnit::Scalar, .group = {}, .groupLabel = {}, .shortLabel = {}});
 
   for (std::size_t sim = 0; sim < Simcount; ++sim) {
     storage.energy(alpha, sim) = 10.0 + static_cast<double>(sim);
@@ -96,8 +115,10 @@ TEST_CASE("EnergiesStorage multi-simulation indexing") {
   }
 }
 
-TEST_CASE("Energy descriptors of the configured material are well formed") {
-  using Compute = seissol::model::EnergyCompute<seissol::model::MaterialT>;
+TEST_CASE_TEMPLATE_DEFINE("Energy descriptors of the configured material are well formed",
+                          Cfg,
+                          EnergyDescriptorsWellFormed) {
+  using Compute = seissol::model::EnergyCompute<seissol::model::MaterialOf<Cfg>>;
 
   SUBCASE("EnergyCount matches the descriptor list") {
     CHECK(Compute::EnergyCount == Compute::Energies.size());
@@ -158,8 +179,12 @@ TEST_CASE("Energy descriptors of the configured material are well formed") {
   }
 }
 
-TEST_CASE("The stored potential energy is fully accounted for") {
-  using Compute = seissol::model::EnergyCompute<seissol::model::MaterialT>;
+TEST_CASE_TEMPLATE_APPLY(EnergyDescriptorsWellFormed, MaterialConfigs);
+
+TEST_CASE_TEMPLATE_DEFINE("The stored potential energy is fully accounted for",
+                          Cfg,
+                          StoredPotentialEnergyAccountedFor) {
+  using Compute = seissol::model::EnergyCompute<seissol::model::MaterialOf<Cfg>>;
 
   const auto groupOf = [](std::string_view name) -> std::string_view {
     for (const auto& descriptor : Compute::Energies) {
@@ -201,5 +226,7 @@ TEST_CASE("The stored potential energy is fully accounted for") {
     }
   }
 }
+
+TEST_CASE_TEMPLATE_APPLY(StoredPotentialEnergyAccountedFor, MaterialConfigs);
 
 } // namespace seissol::unit_test

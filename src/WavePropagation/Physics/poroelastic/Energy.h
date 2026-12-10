@@ -7,9 +7,9 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_POROELASTIC_ENERGY_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_POROELASTIC_ENERGY_H_
 
+#include "Config.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/pool.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
@@ -52,24 +52,42 @@ struct EnergyCompute<PoroElasticMaterial> {
   /// No anelastic variables. See the viscoelastic specialization for the
   /// non-trivial case; the arguments are accepted uniformly so that
   /// EnergyOutput does not need to branch on the material.
+  template <typename Cfg>
   struct Moments {};
-  static Moments
-      computeMoments(const real* /*dofs*/, const real* /*dofsAne*/, const seissol::Pool& /*pool*/) {
+
+  template <typename Cfg>
+  static Moments<Cfg> computeMoments(const Real<Cfg>* /*dofs*/, const Real<Cfg>* /*dofsAne*/) {
     return {};
   }
 
-  static PoroElasticMaterial::EnergyData initEnergyData(const PoroElasticMaterial& /*material*/) {
+  /// The same, point by point, for a material that varies inside the cell (see the viscoelastic
+  /// one, whose anelastic variables are evaluated there).
+  template <typename Cfg>
+  struct AnelasticAtPoints {};
+  template <typename Cfg>
+  static AnelasticAtPoints<Cfg> evaluateAnelastic(const Real<Cfg>* /*dofsAne*/) {
+    return {};
+  }
+  template <typename Cfg>
+  static Moments<Cfg> pointMoments(const Real<Cfg>* /*dofsAtPoints*/,
+                                   const AnelasticAtPoints<Cfg>& /*anelastic*/,
+                                   std::size_t /*point*/) {
     return {};
   }
 
-  template <typename LinearViewT, typename QuadraticViewT, typename WeightedViewT>
+  template <typename Cfg>
+  static PoroElasticMaterial::EnergyData<Cfg>
+      initEnergyData(const PoroElasticMaterial& /*material*/) {
+    return {};
+  }
+
+  template <typename Cfg, typename LinearViewT, typename QuadraticViewT>
   static std::array<double, EnergyCount>
       computeEnergies(const PoroElasticMaterial& material,
-                      const PoroElasticMaterial::EnergyData& /*data*/,
+                      const PoroElasticMaterial::EnergyData<Cfg>& /*data*/,
                       const LinearViewT& linSub,
                       const QuadraticViewT& quadSub,
-                      const WeightedViewT& /*weightedSub*/,
-                      const Moments& /*moments*/,
+                      const Moments<Cfg>& /*moments*/,
                       std::size_t /*sim*/) {
     std::array<double, EnergyCount> output{};
 
@@ -149,7 +167,7 @@ struct EnergyCompute<PoroElasticMaterial> {
     const auto lambda = material.getLambdaBar();
     const auto mu = material.getMuBar();
     const auto factor = -lambda / (2.0 * mu * (3.0 * lambda + 2.0 * mu));
-    auto computeStressStrain = [&](int i, int j) {
+    const auto computeStressStrain = [&](int i, int j) {
       double stressstrain = 0.0;
       if (i == j) {
         stressstrain += factor * (getStressPair(i, j, 0, 0) + getStressPair(i, j, 1, 1) +

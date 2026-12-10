@@ -23,21 +23,15 @@ from enum import Enum
 from typing import Optional
 
 import numpy as np
+from kernels.output import write_if_changed
 
 
 class QuantityKind(Enum):
     """How a group of quantities transforms under the face rotation."""
 
-    #: One component standing for an isotropic tensor, e.g. a pressure. It is
-    #: rotation invariant, but it carries a normal traction and it enters a
-    #: trace three times over.
     SCALAR = "scalar"
     VECTOR = "vector"
     SYM_TENSOR2 = "sym_tensor2"
-    #: One component that rides along: rotation invariant, no traction, no
-    #: trace. An internal variable of the rheology, or a coefficient the face
-    #: coupling needs to read but not to transform.
-    INVARIANT = "invariant"
 
 
 #: Number of components each kind occupies along the quantity axis.
@@ -45,7 +39,6 @@ EXTENT = {
     QuantityKind.SCALAR: 1,
     QuantityKind.VECTOR: 3,
     QuantityKind.SYM_TENSOR2: 6,
-    QuantityKind.INVARIANT: 1,
 }
 
 #: Component order of a symmetric second-order tensor.
@@ -54,6 +47,11 @@ VOIGT_ORDER = ("xx", "yy", "zz", "xy", "yz", "xz")
 #: Components of a symmetric second-order tensor that carry the traction of a
 #: face whose normal is the local x axis, i.e. sigma_xx, sigma_xy, sigma_xz.
 SYM_TENSOR2_TRACTION = (0, 3, 5)
+
+#: The components that are normal to the two directions in the face, i.e.
+#: sigma_yy and sigma_zz. They carry no traction of that face, but the flux
+#: across it reads them.
+SYM_TENSOR2_TRANSVERSE = (1, 2)
 
 #: Number of rows in the face-local traction and velocity vectors.
 FACE_VECTOR_ROWS = 3
@@ -127,6 +125,24 @@ def total_extent(blocks) -> int:
     return sum(block.extent for block in blocks)
 
 
+def voigt_weights(blocks):
+    """The weights that turn the forward face rotation into its inverse.
+
+    The inverse of the rotation is not its transpose: a symmetric second-order
+    tensor in Voigt form carries its shear components with a factor of two, so
+    ``Tinv[k][q] = w[k] T[q][k] / w[q]`` with w one half on those components and
+    one everywhere else. A vector rotation is orthogonal and a scalar does not
+    rotate at all, so both keep a weight of one.
+    """
+    weights = []
+    for block in blocks:
+        if block.group.kind is QuantityKind.SYM_TENSOR2:
+            weights += [1.0, 1.0, 1.0] + [0.5] * (block.extent - 3)
+        else:
+            weights += [1.0] * block.extent
+    return weights
+
+
 def rotation_spp(blocks):
     """Sparsity of the face rotation matrix: one dense block per group."""
     size = total_extent(blocks)
@@ -150,21 +166,62 @@ def _face_vector_rows(block):
         # An isotropic stress carries a normal traction only, so the shear rows
         # of the face-local vector stay structurally empty.
         return [(0, block.offset)]
-    if kind is QuantityKind.INVARIANT:
-        raise ValueError(
-            "an invariant group carries no traction and no velocity; give the "
-            "group that does the face role"
-        )
     raise ValueError(f"no face vector defined for {kind}")
 
 
+def face_components(block):
+    """The quantities of one block, by the part they play across a face.
+
+    ``normal`` is the component along the face normal, ``shears`` the two that
+    go with the two directions in the face, in that order, and ``transverse``
+    the ones normal to those two directions. A scalar has only a normal
+    component -- an isotropic stress carries no shear -- and a vector has no
+    transverse one.
+    """
+    kind = block.group.kind
+    offset = block.offset
+    if kind is QuantityKind.SYM_TENSOR2:
+        normal, *shears = (offset + c for c in SYM_TENSOR2_TRACTION)
+        transverse = [offset + c for c in SYM_TENSOR2_TRANSVERSE]
+        return offset + SYM_TENSOR2_TRACTION[0], list(shears), transverse
+    if kind is QuantityKind.VECTOR:
+        return offset, [offset + 1, offset + 2], []
+    if kind is QuantityKind.SCALAR:
+        return offset, [], []
+    raise ValueError(f"no face components defined for {kind}")
+
+
+def face_block(blocks, role):
+    """The one block that carries the face-local vector of ``role``."""
+    matching = [block for block in blocks if block.group.role is role]
+    if len(matching) != 1:
+        raise ValueError(
+            f"expected exactly one {role.value} group, got {len(matching)}"
+        )
+    return matching[0]
+
+
+def extra_face_blocks(blocks):
+    """The blocks that append a row of their own to the face-local vectors.
+
+    A layout with any of these couples more across a face than the traction and
+    the velocity of one medium, so what the flux operator is made of there is
+    not what it is made of elsewhere.
+    """
+    return [
+        block
+        for block in blocks
+        if block.group.role in (FaceRole.EXTRA_TRACTION, FaceRole.EXTRA_VELOCITY)
+    ]
+
+
 def _selector(blocks, role, extra_role):
-    main = [block for block in blocks if block.group.role is role]
-    extra = [block for block in blocks if block.group.role is extra_role]
-    if len(main) != 1:
-        raise ValueError(f"expected exactly one {role.value} group, got {len(main)}")
+    main = face_block(blocks, role)
+    extra = [
+        block for block in extra_face_blocks(blocks) if block.group.role is extra_role
+    ]
     selector = np.zeros((FACE_VECTOR_ROWS + len(extra), total_extent(blocks)))
-    for row, quantity in _face_vector_rows(main[0]):
+    for row, quantity in _face_vector_rows(main):
         selector[row, quantity] = 1
     for index, block in enumerate(extra):
         # Only the normal component of an extra group takes part.
@@ -180,6 +237,28 @@ def traction_selector(blocks):
 def velocity_selector(blocks):
     """Maps the quantities onto the face-local velocity vector."""
     return _selector(blocks, FaceRole.VELOCITY, FaceRole.EXTRA_VELOCITY)
+
+
+def moment_tensor_selector(blocks):
+    """Maps a moment tensor onto the stress quantities.
+
+    A stress tensor takes the six entries in Voigt order, a scalar stress
+    (i.e. a pressure) the xx entry only. All other quantities, in particular
+    the memory variables, stay empty.
+    """
+    main = [block for block in blocks if block.group.role is FaceRole.TRACTION]
+    if len(main) != 1:
+        raise ValueError(f"expected exactly one traction group, got {len(main)}")
+    stress = main[0]
+    selector = np.zeros((total_extent(blocks), 3, 3))
+    if stress.group.kind is QuantityKind.SYM_TENSOR2:
+        for component, (p, q) in enumerate(VOIGT_ORDER):
+            selector[stress.offset + component, "xyz".index(p), "xyz".index(q)] = 1
+    elif stress.group.kind is QuantityKind.SCALAR:
+        selector[stress.offset, 0, 0] = 1
+    else:
+        raise ValueError(f"no moment tensor mapping defined for {stress.group.kind}")
+    return selector
 
 
 def role_offset(blocks, role) -> int:
@@ -212,23 +291,25 @@ _CXX_KIND = {
     QuantityKind.SCALAR: "Scalar",
     QuantityKind.VECTOR: "Vector",
     QuantityKind.SYM_TENSOR2: "SymTensor2",
-    QuantityKind.INVARIANT: "Invariant",
 }
 
 
-def emit_header(aderdg, output_dir):
+def emit_header(aderdg, output_dir, key):
     """Writes the layout the codegen used, for the C++ side to check against.
 
     The two sides declare their groups independently -- the codegen cannot read
     C++ and the material headers are not generated. What this file buys is that
     a disagreement becomes a compile error instead of a wrong rotation matrix.
+
+    The layout is that of the configuration `key`, the C++ type the code of the
+    equation is generated for: `seissol::generated::Quantities<key>`.
     """
     import os
 
     def render(name, blocks):
         kinds = ", ".join(f"QuantityKind::{_CXX_KIND[b.group.kind]}" for b in blocks)
         return (
-            f"inline constexpr std::array<QuantityKind, {len(blocks)}> {name}"
+            f"  static constexpr std::array<QuantityKind, {len(blocks)}> {name}"
             "{" + kinds + "};\n"
         )
 
@@ -239,63 +320,28 @@ def emit_header(aderdg, output_dir):
         "",
         '#include "WavePropagation/Physics/Quantities.h"',
         "",
+        '#include "Config.h"',
+        "",
         "#include <array>",
         "#include <cstddef>",
-        "#include <string_view>",
         "",
         "namespace seissol::generated {",
         "",
         "using seissol::model::QuantityKind;",
         "",
+        "template <typename Cfg>",
+        "struct Quantities;",
+        "",
+        "template <>",
+        f"struct Quantities<{key}> {{",
         render("RotationGroupKinds", aderdg.extendedBlocks()),
         render("InverseRotationGroupKinds", aderdg.inverseRotationBlocks()),
-        "/// Groups of the transported quantities, which a ghost rule rotates.",
-        render("TransportRotationGroupKinds", aderdg.transportBlocks()),
-        "/// Source rows the space-time predictor factorises separately.",
-        f"inline constexpr std::size_t StiffSourceRowCount = "
+        "  /// Source rows the space-time predictor factorises separately.",
+        f"  static constexpr std::size_t StiffSourceRowCount = "
         f"{len(aderdg.stiffSourceRows())};",
+        "};",
         "",
-        "/// Where a face finds what it reads, along the quantity axis of the",
-        "/// transported tensor. A fault names these; for a solver whose flux",
-        "/// is linear they are the offsets in the state, as they always were.",
-        f"inline constexpr std::size_t TransportTractionOffset = "
-        f"{role_offset(aderdg.transportBlocks(), FaceRole.TRACTION)};",
-        f"inline constexpr std::size_t TransportVelocityOffset = "
-        f"{role_offset(aderdg.transportBlocks(), FaceRole.VELOCITY)};",
-        "/// Where the strain sits, for a material that writes its rheology in",
-        "/// one. The number of transported quantities where there is none.",
-        f"inline constexpr std::size_t TransportStrainOffset = "
-        f"{aderdg.transportStrainOffset()};",
-        "/// Which column carries the bound a face scales its dissipation with,",
-        "/// or the number of transported quantities where there is none.",
-        f"inline constexpr std::size_t TransportBoundColumn = "
-        f"{aderdg.transportBoundColumn()};",
-        "/// Where the groups of the state that carry no flux begin, for a",
-        "/// solver that transports them anyway. Zero where there are none.",
-        f"inline constexpr std::size_t TransportInternalOffset = "
-        f"{aderdg.transportInternalOffset()};",
-        "",
-        "/// Quantities a cell couples through, which are the ones its",
-        "/// transported tensor shares with its state.",
-        f"inline constexpr std::size_t CoupledQuantities = "
-        f"{aderdg.transportStateExtent()};",
-        "",
-        *(
-            [
-                "/// Material parameters the kernels read per element, in the",
-                "/// order of the tensor that carries them.",
-                "inline constexpr std::array<std::string_view, "
-                f"{len(aderdg.materialParameterNames())}> MaterialParameterNames"
-                "{"
-                + ", ".join(f'"{name}"' for name in aderdg.materialParameterNames())
-                + "};",
-                "",
-            ]
-            if aderdg.materialParameterNames()
-            else []
-        ),
         "} // namespace seissol::generated",
         "",
     ]
-    with open(os.path.join(output_dir, "quantities.h"), "w") as file:
-        file.write("\n".join(lines))
+    write_if_changed(os.path.join(output_dir, "quantities.h"), "\n".join(lines))

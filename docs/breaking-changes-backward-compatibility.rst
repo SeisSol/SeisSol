@@ -13,6 +13,187 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The plastic strain
+~~~~~~~~~~~~~~~~~~
+(since the plastic strain takes the stress that the relaxation releases)
+
+The plastic strain, in the wave field output and in checkpoints, and the accumulated plastic strain
+:math:`\eta` with the plastic moment of the energy output, grow in a time step by the stress that the
+plastic relaxation of the step releases, over :math:`2\mu`. They used to grow by the rate of the
+plastic strain at the start of the relaxation times the time step, which exceeds that by the factor
+:math:`(\Delta t / T_v) / (1 - \exp(-\Delta t / T_v))`: by half a per cent for
+:math:`\Delta t / T_v = 0.01`, by 6 per cent for 0.125 and eightfold for 8; with :math:`T_v = 0`, the
+plastic strain was not a number. :math:`\eta` grows by
+:math:`\sqrt{\tfrac{1}{2} \Delta\epsilon^p_{ij} \Delta\epsilon^p_{ij}}` over all nine components of
+the tensor, as its definition has it (Wollherr et al., 2018), where it used to count each shear
+component once instead of twice: in pure shear, :math:`\eta` and the plastic moment came out
+:math:`1/\sqrt{2}` of what they are now. The stress, and with it the wave field, stays as it was.
+
+The samples of the on-fault receivers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the on-fault receivers sample at fixed times within the time steps)
+
+The on-fault receivers sample at the multiples of the new parameter ``pickdt`` of the
+``Pickpoint`` section, or without it every ``printtimeinterval`` time steps of the finest time
+cluster with fault faces counted from time zero, and at the end of the simulation. A sample takes
+the wave field of its time from the time derivatives of the cells, and the friction state
+interpolated linearly within the time step. Before, the receivers sampled in the time steps of the
+finest cluster with fault faces, counted from the last synchronization point, with the wave field
+of the start of the step and the friction state of its end; a face of a coarser cluster repeated
+the state of its step. After a restart, the first sample carries the time of the checkpoint.
+
+The static frictional work
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the static frictional work takes the traction at the output time)
+
+The static frictional work of the energy output (``static_frictional_work``) takes the traction of
+the cells at the faults at the time of the output, as it takes the slip, and as the elementwise fault
+output does. It used to take the traction at the start of the last time step of each cell. For TPV5
+on a very coarse mesh (19 thousand cells), the values differ by up to 0.2 %.
+
+Unified memory on GPUs
+~~~~~~~~~~~~~~~~~~~~~~
+(since the outputs copy only what they read from the GPU)
+
+``SEISSOL_USM`` and ``SEISSOL_USM_MPI`` are off by default on all systems. They used to be on by
+default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace Blackwell, MI300A,
+APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
+GPU. ``SEISSOL_USM=1`` brings back the former behavior, and running clusters on the host
+(``SEISSOL_DEVICE_HOST_SWITCH``) needs it.
+
+The files of a mesh output in VTKHDF
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a single time series is the default of VTKHDF)
+
+A mesh output written as VTKHDF (with a ``vtkorder``) that is given no grouping
+of its steps writes them all into one file, as a VTKHDF time series
+(``monolith``), instead of one file per step; see :ref:`io_infrastructure`. Setting
+``outputtimeseries = 'snapshot'`` in the ``output`` section brings back a file
+per step for all mesh outputs. An output written as Xdmf writes a file per step
+as before.
+
+The quadrature rule of the dynamic rupture faces
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since Dunavant's rules are the default)
+
+``DR_QUAD_RULE`` defaults to ``dunavant`` instead of ``stroud``. The friction laws are solved at the
+points of Dunavant's rules, 33 instead of 49 per face at order 6, which changes the results of a
+run with dynamic rupture slightly. A build with ``-DDR_QUAD_RULE=stroud`` computes as before.
+
+The names of configurations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the scheme and the fault quadrature rule hold for the whole executable)
+
+A configuration is named ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``,
+e.g. ``elastic-o6-f64`` or ``viscoelastic-m3-o6-f64``, in ``Configuration`` and ``ConfigMap`` of
+the parameter file, in ``SEISSOL_CONFIGURATION``, in ``CONFIGS`` and ``EXTRA_CONFIGS``, and in the
+names of the executables of a single configuration. The scheme that advances a material
+(``SOLVER``) and the quadrature rule of the dynamic rupture faces (``DR_QUAD_RULE``) are chosen for
+the whole executable and are no part of a name any more: ``elastic-linearck-o6-f64-stroud`` is now
+``elastic-o6-f64``, ``viscoelastic-linearckanelastic-m3-o6-f64-stroud`` is
+``viscoelastic-m3-o6-f64``. An executable of a viscoelastic or viscoacoustic configuration is named
+with ``-m`` before its number of mechanisms, ``seissol-viscoelastic-m3-o6-f64`` instead of
+``seissol-viscoelastic-3-o6-f64``. An executable built with ``EXTRA_CONFIGS`` holds several
+configurations and is named ``seissol``, as one built with ``CONFIGS``.
+
+The theoretical speedup of local time stepping
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the machine-readable run summary)
+
+The line "Theoretical speedup to GTS:" of the log gives how many times fewer
+cell updates local time stepping takes than global time stepping (see
+:ref:`cell-updates`). It used to give the ratio of the sums of the cell
+timesteps, which is larger, and for clustered LTS took the wiggle factor into
+account twice. ``-clustering.csv`` has the columns ``timestep`` and
+``updateFactor`` after ``localRank``.
+
+The loop statistics in NetCDF
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the machine-readable run summary)
+
+``LoopStatisticsNetcdfOutput`` in the ``output`` section has no effect any more,
+and a parameter file that sets it gets a warning. The NetCDF file it wrote, with
+every timing sample of every region and rank, is gone; the run summary has the
+time of every region per rank, with its statistics, instead (see
+:ref:`run-summary`).
+
+The run ID in the output
+~~~~~~~~~~~~~~~~~~~~~~~~
+(since the machine-readable run summary)
+
+Every table beside the output (``-clustering.csv``, ``-threadPinning.csv``,
+``-miniSeissol.csv``, ``-flops.csv``, ``-energy.csv`` and ``-analysis.csv``)
+ends in a column ``runId``, and the header of the text files of the receivers
+and fault receivers ends in a line ``# run-id``; see :ref:`env_vars`. A reader
+that takes the columns by name and skips the comment lines of a receiver file
+needs no change.
+
+The rupture and dynamic stress times
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the verification cases on mini meshes)
+
+The rupture time ``RT`` and the dynamic stress time ``DS`` of the fault output are
+the times at which the slip rate exceeds 1 mm/s, and at which the slip reaches
+``d_c`` or the friction coefficient falls to its weakened value, interpolated
+linearly between the time points of the friction solve. They used to be the start
+of the sub-step in which the solver saw the crossing, and so lay on the grid of
+those time points; they are now later by half a sub-step on average. A crossing
+at the first time point of a time step is interpolated from the last one of the
+previous step, so that ``RT`` can now lie before the start of the time step, at
+which a receiver or the fault output may still have shown the point as not
+ruptured. The rupture velocity ``Vr``, which differentiates the rupture time
+across a fault face, no longer jumps when a rounding error moves a crossing past
+a time point. A point that slips from the start of a simulation on still has a
+rupture time of 0.
+
+Checkpoints now also hold the slip rate magnitude, from which the rupture time of
+the first time step after a restart is interpolated; checkpoints written before
+cannot be restored.
+
+The receivers of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the verification cases on mini meshes)
+
+A receiver of a fused run takes a row per sample and simulation, in the text
+files as in the HDF5 tables, and a column ``SimulationIndex`` says which
+simulation a row holds, counted from zero. The text files used to have a column
+per quantity and simulation instead, with the simulation in the name (``v10``,
+``v11``, ... off the fault, ``SRs-1``, ``SRs-2``, ... on it), and the HDF5 table
+of the off-fault receivers had a row per receiver holding all simulations.
+``postprocessing/science/widen_fused_receivers.py`` converts text files to the
+previous layout. The header of an on-fault receiver gives ``P_0``, ``T_s`` and
+``T_d`` in a line each, with a value per simulation.
+
+Without fused simulations, the text files keep their layout, and the on-fault
+receivers have the header of version 1.3 again: the title names the receiver,
+and the initial stress is given as ``P_0``, ``T_s`` and ``T_d`` rather than
+``P_01``, ``T_s1`` and ``T_d1``. The option ``aggregateperrank`` in the
+``Pickpoint`` section, which wrote all on-fault receivers of a rank into one text
+file, is gone; ``format = 'hdf5'`` writes all of them into a single file.
+
+The wave vector of the planar wave
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the verification cases on mini meshes)
+
+``cICType = 'Planarwave'`` takes its wave vector from ``kVec`` in the
+``IniCondition`` section, which only the travelling wave used to read. A
+parameter file that sets ``kVec`` for a planar wave therefore imposes a
+different wave than before. Without ``kVec``, the wave vector is
+:math:`(\pi, \pi, \pi)`, as it always was.
+
+The default plasticity points
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(after 1.3.2, October 2026)
+
+The plastic correction is now computed by default at the points of a fully symmetric quadrature
+rule that lie inside the cell, and projected back onto the basis with that rule
+(``PLASTICITY_METHOD=sq``, see :ref:`build_parameters`), instead of at the nodes of a nodal basis,
+some of which lie on the boundary of the cell (``nb``). Simulations with plasticity therefore give
+different results than before; plasticity parameters given per point (``plasticityPointwise``) are
+read at the new points; and since checkpoints hold the plastic strain at these points, a
+checkpoint written with ``nb`` does not fit a build with ``sq``. Building with
+``-DPLASTICITY_METHOD=nb`` restores the previous behavior.
+
 The fault tag of the elementwise fault output
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the unification of the output modules)
@@ -50,6 +231,10 @@ each quantity as well. Numbers are written in the shortest form that reads back
 as the same value, e.g. ``0.25`` rather than ``2.50000000000000000e-01``. What
 the columns are and what they hold is unchanged. A reader using a CSV parser
 needs no change; one comparing the lines literally does.
+
+``-analysis.csv`` has a column ``simulation_index``, as ``-energy.csv`` has. With
+fused simulations, it holds the errors of every simulation; it held those of the
+last one only.
 
 Output of a restarted run
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -100,6 +285,7 @@ the writer. It is ``wavefieldprojection`` for the wavefield and ``surfaceproject
 surface (see :ref:`wave_field_output` and :ref:`free_surface_output`). The defaults reproduce what
 each output did before -- ``pointwise`` for the wavefield, ``l2`` for the free surface -- so no
 parameter file needs to change; the option exists to make the two comparable when that is wanted.
+
 Free-surface displacement in checkpoints
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the unification of the output modules)
@@ -111,6 +297,16 @@ the partitioning unchanged this affected a few faces at the rank boundaries,
 with a different one most of them. The faces are now identified by the global
 cell id, and a restart reproduces the displacement exactly. Checkpoints written
 before cannot restore it correctly.
+
+Plastic strain in checkpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(after 1.3.2, `#1658 <https://github.com/SeisSol/SeisSol/pull/1658>`_, October 2026)
+
+With plasticity, the checkpoint record ``pstrain`` held the plasticity parameters of the cells
+instead of their plastic strain, so a restarted run continued with the plastic strain and
+:math:`\eta` reset to zero. The record now holds the plastic strain.
+Checkpoints of simulations with plasticity written before this change cannot be restored.
 
 Dynamic rupture checkpoints
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -358,3 +554,19 @@ Tetrahedra with the wrong orientation are now reoriented, instead of stopping Se
 
 Custom memory layout files (see ``MEMORY_LAYOUT`` in :ref:`build_parameters`) describe the neighbor flux
 matrices as ``fPrT(0)`` to ``fPrT(3)``. Entries for ``rT`` and ``fP`` are still accepted, but no longer have an effect.
+
+Face Traces
+~~~~~~~~~~~
+
+(since after 1.3.2, October 2026)
+
+After its predictor, every cell writes the trace of its time integral on each of its faces, and the corrector
+of a face works from the two traces of that face alone, instead of reading the time integrals of the cell and of
+its neighbors. The build options ``PREMULTIPLY_FLUX``, ``DEVICE_COMBINE_LOCAL_FLUX`` and
+``DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS`` are gone, as are the options ``--enable_premultiply_flux`` and
+``--disable_premultiply_flux`` of the code generator.
+
+Custom memory layout files (see ``MEMORY_LAYOUT`` in :ref:`build_parameters`) may still contain entries for
+``rDivM``, ``fMrT``, ``fPrT``, ``rT`` and ``fP``, but no kernel reads these matrices any more.
+
+Results differ from those of earlier versions by round-off.

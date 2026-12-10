@@ -10,4 +10,6 @@ add_library(seissol-data OBJECT
 )
 
 target_link_libraries(seissol-data PUBLIC seissol-common-properties)
+# the parameter files in YAML
+target_link_libraries(seissol-data PUBLIC seissol-dep-yaml-cpp)
 target_link_libraries(seissol-lib PUBLIC seissol-data)

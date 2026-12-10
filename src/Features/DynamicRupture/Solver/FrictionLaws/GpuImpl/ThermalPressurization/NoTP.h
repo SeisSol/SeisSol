@@ -8,22 +8,14 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_THERMALPRESSURIZATION_NOTP_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_FRICTIONLAWS_GPUIMPL_THERMALPRESSURIZATION_NOTP_H_
 
-#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 
 namespace seissol::dr::friction_law::gpu {
-class NoTP {
-  public:
-  static void copyStorageToLocal(FrictionLawData* data, DynamicRupture::Layer& layerData) {}
 
-  SEISSOL_DEVICE static void
-      calcFluidPressure(FrictionLawContext& __restrict ctx, uint32_t timeIndex, bool saveTmpInTP) {}
-
-  SEISSOL_DEVICE static real getFluidPressure(FrictionLawContext& /*unused*/) {
-    return static_cast<real>(0.0);
-  };
-};
+/// the absence of thermal pressurization of the rate-and-state laws, the same on the host and the
+/// device
+template <typename Cfg>
+using NoTP = friction_law::NoTP<Cfg>;
 
 } // namespace seissol::dr::friction_law::gpu
 

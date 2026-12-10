@@ -10,6 +10,7 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITY_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITY_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
@@ -22,27 +23,31 @@
 
 namespace seissol::kernels {
 
+/// The plastic correction of the cells of the configuration `Cfg`.
+template <typename Cfg>
 class Plasticity {
   public:
+  using real = Real<Cfg>;
+
   static constexpr double computeRelaxTime(double tV, double timestep) {
     return (tV > 0.0) ? -std::expm1(-timestep / tV) : 1.0;
   }
 
-  /** Returns 1 if there was plastic yielding otherwise 0.
+  /** Returns 1 if there was plastic yielding otherwise 0. The relaxation of a step of the time
+   * tV turns the stress beyond the yield down by 1 - `oneMinusIntegratingFactor`, see
+   * computeRelaxTime.
    */
   static std::size_t computePlasticity(real oneMinusIntegratingFactor,
-                                       real timeStepWidth,
-                                       real tV,
-                                       const GlobalData* global,
-                                       const seissol::model::PlasticityData* plasticityData,
-                                       real degreesOfFreedom[tensor::Q::size()],
+                                       const GlobalData<Cfg>* global,
+                                       const seissol::model::PlasticityData<Cfg>* plasticityData,
+                                       real degreesOfFreedom[tensor::Q<Cfg>::size()],
                                        real* pstrain);
 
   static void computePlasticityBatched(real timeStepWidth,
                                        real tV,
-                                       const GlobalData* global,
-                                       recording::ConditionalPointersToRealsTable& table,
-                                       seissol::model::PlasticityData* plasticityData,
+                                       const GlobalData<Cfg>* global,
+                                       recording::ConditionalTable& table,
+                                       seissol::model::PlasticityData<Cfg>* plasticityData,
                                        std::size_t* yieldCounter,
                                        unsigned* isAdjustableVector,
                                        seissol::parallel::runtime::StreamRuntime& runtime);

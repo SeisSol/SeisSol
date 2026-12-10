@@ -6,23 +6,27 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/FaceMap.h"
+#include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/PUMLReader.h"
+#include "Core/IO/Easi/EasiContext.h"
+#include "Core/IO/Easi/ReaderBuilder.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/ClusteringCost.h"
+#include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsFactory.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsModels.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
-#include "Simulation/ParameterDB.h"
-#include "Simulation/Parameters/LtsParameters.h"
-#include "Simulation/Parameters/MeshParameters.h"
+#include "Core/TimeStepping/LtsParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
-#include "Simulation/SeisSol.h"
 #include "TestHelper.h"
+#include "WavePropagation/Setup/Timesteps.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -31,9 +35,33 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
+
+/// The time steps of `cells` with the materials of `parameters`, as the run computes them.
+inline seissol::initializer::GlobalTimestep
+    timestepsOf(const seissol::initializer::CellToVertexArray& cells,
+                const seissol::initializer::parameters::SeisSolParameters& parameters) {
+  return seissol::initializer::computeTimesteps(cells,
+                                                parameters.runConfigs,
+                                                parameters.wavePropagation,
+                                                parameters.timeStepping,
+                                                parameters.plasticity.enabled,
+                                                parameters.model.materialFileNames,
+                                                data::modelLoader(data::EasiContext{}));
+}
+
+/// The time steps of the cells with the materials of `parameters`, as the run computes them.
+inline seissol::initializer::TimestepFunction
+    materialTimesteps(const seissol::initializer::parameters::SeisSolParameters& parameters) {
+  return [&parameters](const seissol::initializer::CellToVertexArray& cells) {
+    return timestepsOf(cells, parameters);
+  };
+}
 
 TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
   std::cout.setstate(std::ios_base::failbit);
@@ -41,8 +69,15 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
 
   const auto faceMap = defaultFaceMap();
 
-  const ClusteringConfig config{
-      seissol::initializer::parameters::BoundaryFormat::I32, {2}, 1, 1, 1, &faceMap};
+  const ClusteringConfig config{.rate = {2},
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &faceMap,
+                                .configCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
+                                .ltsUnsupportedMaterial = {}};
 
   const seissol::initializer::parameters::LtsParameters ltsParameters(
       {2},
@@ -58,22 +93,21 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
   seissolParameters.timeStepping.lts = ltsParameters;
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
-  seissolParameters.model.materialFileName = tpath("Testing/material.yaml");
-  seissolParameters.model.useCellHomogenizedMaterial = false;
-  seissolParameters.model.plasticity = false;
-  const utils::Env env("SEISSOL_");
-  seissol::SeisSol seissolInstance(seissolParameters, env);
+  seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+  seissolParameters.wavePropagation.useCellHomogenizedMaterial = false;
+  seissolParameters.plasticity.enabled = false;
 
-  Clustering clustering(config, seissolInstance);
+  Clustering clustering(config,
+                        seissolParameters.runConfigs,
+                        seissolParameters.timeStepping.lts,
+                        materialTimesteps(seissolParameters));
   ExponentialWeights weightModel;
-  const auto pumlReader =
+  auto pumlReader =
       seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
-                                    "Default",
                                     faceMap,
                                     seissol::initializer::parameters::BoundaryFormat::I32,
-                                    seissol::initializer::parameters::TopologyFormat::Geometric,
-                                    &clustering,
-                                    &weightModel);
+                                    seissol::initializer::parameters::TopologyFormat::Geometric);
+  seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
   std::cout.clear();
 
   const auto givenWeights =
@@ -83,6 +117,81 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
                                                           2, 1, 1, 1, 1, 2, 2, 2, 1, 1, 2, 1};
 
   CHECK(givenWeights == expectedWeights);
+}
+
+TEST_CASE("The cost of a cell follows its configuration" * doctest::test_suite("initializer")) {
+  // mesh.h5 has its 24 cells in group 1, and no faces with a weight of their own
+  using namespace seissol::initializer;
+
+  const auto faceMap = defaultFaceMap();
+
+  const auto cellCosts = [&](std::vector<double> configCostFactors,
+                             std::unordered_map<int, ConfigId> groupConfigs) {
+    std::cout.setstate(std::ios_base::failbit);
+    const ClusteringConfig config{.rate = {2},
+                                  .vertexWeightElement = 10,
+                                  .vertexWeightDynamicRupture = 1,
+                                  .vertexWeightFreeSurfaceWithGravity = 1,
+                                  .faceMap = &faceMap,
+                                  .configCostFactors = std::move(configCostFactors),
+                                  .weightAdjustedCostShares = {},
+                                  .curvedCostShares = {},
+                                  .ltsUnsupportedMaterial = {}};
+
+    seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+    seissolParameters.timeStepping.lts = seissol::initializer::parameters::LtsParameters(
+        {2},
+        1.0,
+        0.01,
+        false,
+        100,
+        false,
+        1.0,
+        seissol::initializer::parameters::AutoMergeCostBaseline::MaxWiggleFactor,
+        seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
+    seissolParameters.timeStepping.cfl = 1;
+    seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+    seissolParameters.wavePropagation.useCellHomogenizedMaterial = false;
+    seissolParameters.plasticity.enabled = false;
+    seissolParameters.runConfigs.groupConfigs = std::move(groupConfigs);
+
+    Clustering clustering(config,
+                          seissolParameters.runConfigs,
+                          seissolParameters.timeStepping.lts,
+                          materialTimesteps(seissolParameters));
+    ExponentialWeights weightModel;
+    auto pumlReader =
+        seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
+                                      faceMap,
+                                      seissol::initializer::parameters::BoundaryFormat::I32,
+                                      seissol::initializer::parameters::TopologyFormat::Geometric);
+    seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
+    std::cout.clear();
+    return clustering.result().cellCosts;
+  };
+  const auto allCells = [](std::uint64_t cost) { return std::vector<std::uint64_t>(24, cost); };
+
+  // without factors, every cell has the element weight
+  CHECK(cellCosts({}, {}) == allCells(10));
+
+  // the factor of its configuration scales the element weight of a cell, rounded, but to at least 1
+  std::vector<double> factors(builtConfigCount(), 1.0);
+  factors[0] = 2.5;
+  CHECK(cellCosts(factors, {}) == allCells(25));
+  factors[0] = 1.26;
+  CHECK(cellCosts(factors, {}) == allCells(13));
+  factors[0] = 0.01;
+  CHECK(cellCosts(factors, {}) == allCells(1));
+
+  if (builtConfigCount() > 1) {
+    // a cell has the configuration of its group
+    factors[0] = 1.0;
+    factors[1] = 3.0;
+    CHECK(cellCosts(factors, {}) == allCells(10));
+    CHECK(cellCosts(factors, {{1, 1}}) == allCells(30));
+    CHECK(cellCosts(factors, {{2, 1}}) == allCells(10));
+  }
 }
 
 TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
@@ -97,8 +206,15 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
   using namespace seissol::initializer;
 
   const auto faceMap = defaultFaceMap();
-  const ClusteringConfig config{
-      seissol::initializer::parameters::BoundaryFormat::I32, {2}, 1, 1, 1, &faceMap};
+  const ClusteringConfig config{.rate = {2},
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &faceMap,
+                                .configCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
+                                .ltsUnsupportedMaterial = {}};
 
   for (const bool homogenized : {false, true}) {
     CAPTURE(homogenized);
@@ -117,24 +233,23 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
         seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
     seissolParameters.timeStepping.cfl = 1;
     seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
-    seissolParameters.model.materialFileName = tpath("Testing/material-graded.yaml");
-    seissolParameters.model.useCellHomogenizedMaterial = homogenized;
-    seissolParameters.model.plasticity = false;
-    const utils::Env env("SEISSOL_");
-    seissol::SeisSol seissolInstance(seissolParameters, env);
+    seissolParameters.model.materialFileNames = {tpath("Testing/material-graded.yaml")};
+    seissolParameters.wavePropagation.useCellHomogenizedMaterial = homogenized;
+    seissolParameters.plasticity.enabled = false;
 
-    Clustering clustering(config, seissolInstance);
+    Clustering clustering(config,
+                          seissolParameters.runConfigs,
+                          seissolParameters.timeStepping.lts,
+                          materialTimesteps(seissolParameters));
     ExponentialWeights weightModel;
-    const auto pumlReader =
+    auto pumlReader =
         seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
-                                      "Default",
                                       faceMap,
                                       seissol::initializer::parameters::BoundaryFormat::I32,
-                                      seissol::initializer::parameters::TopologyFormat::Geometric,
-                                      &clustering,
-                                      &weightModel);
+                                      seissol::initializer::parameters::TopologyFormat::Geometric);
+    seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
     const auto recomputed =
-        computeTimesteps(CellToVertexArray::fromMeshReader(pumlReader), seissolParameters);
+        timestepsOf(CellToVertexArray::fromMeshReader(pumlReader), seissolParameters);
     std::cout.clear();
 
     const auto& elements = pumlReader.getElements();
@@ -145,6 +260,76 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
       CHECK(elements[i].timestep == recomputed.cellTimeStepWidths[i]);
     }
   }
+}
+
+TEST_CASE("A cell takes the smallest time step of the materials of the simulations" *
+          doctest::test_suite("initializer")) {
+  // The copies of a cell, which hold the simulations of a run, step together, so that the time
+  // step of a cell has to suit the materials of all simulations of the run.
+  using namespace seissol::initializer;
+
+  const auto faceMap = defaultFaceMap();
+  const ClusteringConfig config{.rate = {2},
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &faceMap,
+                                .configCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
+                                .ltsUnsupportedMaterial = {}};
+
+  const auto timesteps = [&](const std::vector<std::string>& materialFileNames) {
+    seissol::initializer::parameters::SeisSolParameters seissolParameters{};
+    seissolParameters.timeStepping.lts = seissol::initializer::parameters::LtsParameters(
+        {2},
+        1.0,
+        0.01,
+        false,
+        100,
+        false,
+        1.0,
+        seissol::initializer::parameters::AutoMergeCostBaseline::MaxWiggleFactor,
+        seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
+    seissolParameters.timeStepping.cfl = 1;
+    seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+    seissolParameters.model.materialFileNames = materialFileNames;
+    seissolParameters.runConfigs.simulationCount = materialFileNames.size();
+    seissolParameters.plasticity.enabled = false;
+
+    Clustering clustering(config,
+                          seissolParameters.runConfigs,
+                          seissolParameters.timeStepping.lts,
+                          materialTimesteps(seissolParameters));
+    ExponentialWeights weightModel;
+    auto pumlReader =
+        seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
+                                      faceMap,
+                                      seissol::initializer::parameters::BoundaryFormat::I32,
+                                      seissol::initializer::parameters::TopologyFormat::Geometric);
+    seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
+    return timestepsOf(CellToVertexArray::fromMeshReader(pumlReader), seissolParameters)
+        .cellTimeStepWidths;
+  };
+
+  std::cout.setstate(std::ios_base::failbit);
+  const auto layered = timesteps({tpath("Testing/material.yaml")});
+  const auto graded = timesteps({tpath("Testing/material-graded.yaml")});
+  const auto both = timesteps({tpath("Testing/material.yaml"),
+                               tpath("Testing/material-graded.yaml"),
+                               tpath("Testing/material.yaml")});
+  std::cout.clear();
+
+  REQUIRE(graded.size() == layered.size());
+  REQUIRE(both.size() == layered.size());
+  bool materialsDiffer = false;
+  for (std::size_t i = 0; i < layered.size(); ++i) {
+    CAPTURE(i);
+    CHECK(both[i] == std::min(layered[i], graded[i]));
+    materialsDiffer = materialsDiffer || layered[i] != graded[i];
+  }
+  // otherwise, any of them would do
+  CHECK(materialsDiffer);
 }
 
 TEST_CASE("Cost function for LTS" * doctest::test_suite("initializer")) {
@@ -351,8 +536,15 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
 
   const auto faceMap = defaultFaceMap();
 
-  const ClusteringConfig config{
-      seissol::initializer::parameters::BoundaryFormat::I32, rate, 1, 1, 1, &faceMap};
+  const ClusteringConfig config{.rate = rate,
+                                .vertexWeightElement = 1,
+                                .vertexWeightDynamicRupture = 1,
+                                .vertexWeightFreeSurfaceWithGravity = 1,
+                                .faceMap = &faceMap,
+                                .configCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
+                                .ltsUnsupportedMaterial = {}};
 
   const seissol::initializer::parameters::LtsParameters ltsParameters(
       rate,
@@ -369,22 +561,21 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
   seissolParameters.timeStepping.lts = ltsParameters;
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
-  seissolParameters.model.materialFileName = tpath("Testing/material.yaml");
-  seissolParameters.model.useCellHomogenizedMaterial = false;
-  seissolParameters.model.plasticity = false;
-  const utils::Env env("SEISSOL_");
-  seissol::SeisSol seissolInstance(seissolParameters, env);
+  seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
+  seissolParameters.wavePropagation.useCellHomogenizedMaterial = false;
+  seissolParameters.plasticity.enabled = false;
 
-  Clustering clustering(config, seissolInstance);
+  Clustering clustering(config,
+                        seissolParameters.runConfigs,
+                        seissolParameters.timeStepping.lts,
+                        materialTimesteps(seissolParameters));
   ExponentialWeights weightModel;
-  const auto pumlReader =
+  auto pumlReader =
       seissol::geometry::PUMLReader(tpath("Testing/mesh.h5"),
-                                    "Default",
                                     faceMap,
                                     seissol::initializer::parameters::BoundaryFormat::I32,
-                                    seissol::initializer::parameters::TopologyFormat::Geometric,
-                                    &clustering,
-                                    &weightModel);
+                                    seissol::initializer::parameters::TopologyFormat::Geometric);
+  seissol::initializer::clusterAndPartition(pumlReader, clustering, weightModel, "Default");
   std::cout.clear();
 
   const auto wiggle = clustering.result().wiggleFactor;
@@ -398,7 +589,7 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
   for (const auto& element : elements) {
     globalMinTimestep = std::min(globalMinTimestep, element.timestep);
   }
-  MPI_Allreduce(MPI_IN_PLACE, &globalMinTimestep, 1, MPI_DOUBLE, MPI_MIN, seissol::Mpi::mpi.comm());
+  globalMinTimestep = seissol::Mpi::mpi.allreduce(globalMinTimestep, MPI_MIN);
   CHECK(globalMinTimestep > 0.0);
 
   // (1) enforceMaximumDifference() and enforceMaxClusterId() only ever move cells to a

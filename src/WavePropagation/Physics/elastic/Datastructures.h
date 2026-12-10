@@ -10,16 +10,16 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ELASTIC_DATASTRUCTURES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ELASTIC_DATASTRUCTURES_H_
 
-#include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/general/init.h"
+#include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
-#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -34,20 +34,19 @@ struct ElasticMaterial : Material {
   static constexpr std::size_t Mechanisms = 0;
   static constexpr MaterialType Type = MaterialType::Elastic;
   static inline const std::string Text = "elastic";
+  /// The material the Riemann problem at a face of a cell is posed in. Cells of different
+  /// configurations can neighbor each other if their materials pose it in the same one.
+  using RiemannMaterial = ElasticMaterial;
   static inline const std::array<std::string, NumQuantities> Quantities{
       "s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz", "v1", "v2", "v3"};
-  /// The scheme this build advances cells with. The material does not pick
-  /// it; which combinations are allowed is checked when the build is
-  /// configured. It cannot live on the base material, because Config.h
-  /// includes CommonDatastructures.h.
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
 
   static constexpr auto PrimaryGroups = ElasticQuantities;
+  /// The groups of the face rotation as the solver `SolverT` lays out the quantities; every
+  /// solver lays them out alike.
+  template <typename SolverT>
   static constexpr auto RotationGroups = PrimaryGroups;
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups = PrimaryGroups;
-  /// What crosses a face is the state here, so its rotation is the
-  /// state's.
-  static constexpr auto TransportGroups = InverseRotationGroups;
 
   /// Where the velocity components start. Everything reaching for them --
   /// energy output, point sources, initial fields -- goes through this.
@@ -59,12 +58,14 @@ struct ElasticMaterial : Material {
   static constexpr std::size_t Parameters = 2 + Material::Parameters;
 
   static constexpr bool SupportsDR = true;
+  static constexpr bool SupportsPlasticity = true;
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
   using LocalSpecificData = std::monostate;
   using NeighborSpecificData = std::monostate;
 
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   double lambda{};
@@ -84,6 +85,53 @@ struct ElasticMaterial : Material {
       : Material(acoustic.rho), lambda(acoustic.lambda) {}
 
   ~ElasticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The mean density, the harmonic mean
+  /// of the shear modulus, and lambda from it and the mean ratio of Poisson's ratio and Young's
+  /// modulus; a cell of which a part is a fluid (mu = 0) is a fluid as a whole, with the harmonic
+  /// mean of the bulk modulus (the harmonic mean of numbers of which one is zero is zero).
+  static ElasticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const ElasticMaterial&(std::size_t)>& sample) {
+    double muMeanInv = 0.0;
+    double rhoMean = 0.0;
+    double vERatioMean = 0.0;
+    double kMeanInv = 0.0;
+
+    // whether a part of the cell is a fluid, first
+    bool isAcoustic = false;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      isAcoustic |= sample(point).mu == 0.0;
+    }
+
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      // divided by the volume of the reference tetrahedron
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      if (!isAcoustic) {
+        muMeanInv += 1.0 / material.mu * weight;
+      }
+      rhoMean += material.rho * weight;
+      vERatioMean += material.lambda /
+                     (2.0 * material.mu * (3.0 * material.lambda + 2.0 * material.mu)) * weight;
+      kMeanInv += 1.0 / (material.lambda + (2.0 / 3.0) * material.mu) * weight;
+    }
+
+    ElasticMaterial result{};
+    result.rho = rhoMean;
+    if (isAcoustic) {
+      result.lambda = 1.0 / kMeanInv;
+      result.mu = 0.0;
+    } else {
+      const auto muMean = 1.0 / muMeanInv;
+      result.lambda =
+          (4.0 * std::pow(muMean, 2) * vERatioMean) / (1.0 - 6.0 * muMean * vERatioMean);
+      result.mu = muMean;
+    }
+    return result;
+  }
 
   void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const override {
 
@@ -130,6 +178,11 @@ inline const std::unordered_map<std::string, double ElasticMaterial::*>
     ElasticMaterial::ParameterMap{{"rho", &ElasticMaterial::rho},
                                   {"lambda", &ElasticMaterial::lambda},
                                   {"mu", &ElasticMaterial::mu}};
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Elastic, Mechanisms> {
+  using Type = ElasticMaterial;
+};
 
 } // namespace seissol::model
 

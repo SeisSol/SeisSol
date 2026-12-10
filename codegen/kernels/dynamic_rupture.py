@@ -6,12 +6,13 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
-from kernels.common import generate_kernel_name_prefix
+import numpy as np
+from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
-from yateto import Scalar, Tensor, ops, simpleParameterSpace
-from yateto.ast.node import Accumulate
+from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.input import parseJSONMatrixFile
-from yateto.memory import CSCMemoryLayout
+from yateto.memory import CSCMemoryLayout, PatternMemoryLayout
+from yateto.type import AddressingMode
 
 # The face relation index of a dynamic rupture face: 0 selects the plus side, 1 the minus side.
 # The minus side carries the face orientation index of the shared face, which the canonical
@@ -26,22 +27,7 @@ def addKernels(
     drQuadRule,
     targets,
     isOldGpuInterface,
-    skipStateShaped=False,
 ):
-    """Kernels and tensors of the rupture flux.
-
-    What a fault reads of a cell is the transported tensor evaluated at a
-    point in time, rotated into the face frame -- the same kernels for every
-    solver, because the two tensors coincide wherever the flux is linear.
-
-    With `skipStateShaped`, three kernels are left out: the theta of the
-    poroelastic Riemann problem and the two imposed states built from it. They
-    map a fault's result onto the state through matrices shaped by the quantity
-    layout, and no solver calls them -- the path they belong to was rewritten
-    by hand in FrictionSolverCommon.h when the GPU needed it, and these have
-    been generated and unused since. A solver that transports more than its
-    state cannot build them, and nothing misses them.
-    """
 
     clones = dict()
 
@@ -57,10 +43,7 @@ def addKernels(
     # Determine matrices
     # Note: This does only work because the flux does not depend
     # on the mechanisms in the case of viscoelastic attenuation
-    # A face rotates what crosses it, and what crosses it is the transported
-    # tensor. For every solver whose flux is linear that is the state and this
-    # is the rotation it always was.
-    trans_inv_spp_T = aderdg.transportTransformationInvSpp().transpose()
+    trans_inv_spp_T = aderdg.transformation_inv_spp().transpose()
     TinvT = Tensor("TinvT", trans_inv_spp_T.shape, spp=trans_inv_spp_T)
     # The face rotation is block diagonal -- one block per quantity group -- so
     # most of TinvT is structurally zero, and it is stored once per fault face.
@@ -69,13 +52,35 @@ def addKernels(
     # its operands as dense, so it keeps the dense layout.
     if not (isOldGpuInterface and "gpu" in targets):
         TinvT.setMemoryLayout(CSCMemoryLayout)
+
+    # A curved fault face turns its frame along it, so it carries its rotation
+    # at each of its points: into the coordinates of the fault, and back out of
+    # them in the lift. Every point has the pattern of the face, packed by it.
+    curvilinear = getattr(aderdg, "curvilinear", False)
+    TinvTPoints = Tensor(
+        "TinvTPoints",
+        (numPoints,) + tuple(trans_inv_spp_T.shape),
+        spp=np.broadcast_to(
+            trans_inv_spp_T, (numPoints,) + tuple(trans_inv_spp_T.shape)
+        ).copy(),
+    )
+    trans_spp = aderdg.transformation_spp()
+    TPoints = Tensor(
+        "TPoints",
+        (numPoints,) + tuple(trans_spp.shape),
+        spp=np.broadcast_to(trans_spp, (numPoints,) + tuple(trans_spp.shape)).copy(),
+    )
+    if not (isOldGpuInterface and "gpu" in targets):
+        TinvTPoints.setMemoryLayout(PatternMemoryLayout, alignStride=False)
+        TPoints.setMemoryLayout(PatternMemoryLayout, alignStride=False)
+    # the rotation into the coordinates of the fault, contracted with the
+    # values of a side at the points (index k) and its quantities (index q)
+    rotationIntoFault = TinvTPoints["kqp"] if curvilinear else TinvT["qp"]
+
     flux_solver_spp = aderdg.flux_solver_spp()
     fluxSolver = Tensor("fluxSolver", flux_solver_spp.shape, spp=flux_solver_spp)
 
-    # What a fault reads of a cell is what the cell transports, evaluated at a
-    # point in time -- not its state. The two are the same width wherever the
-    # flux is linear.
-    gShape = (numPoints, aderdg.numTransportQuantities())
+    gShape = (numPoints, aderdg.numQuantities())
     QInterpolated = OptionalDimTensor(
         "QInterpolated",
         aderdg.Q.optName(),
@@ -94,14 +99,14 @@ def addKernels(
     generator.add("rotateStress", rotationKernel)
 
     reducedFaceAlignedMatrix = Tensor("reducedFaceAlignedMatrix", (6, 6))
-    if True:
-        generator.add(
-            "rotateInitStress",
-            rotatedStress["k"]
-            <= stressRotationMatrix["ki"]
-            * reducedFaceAlignedMatrix["ij"]
-            * initialStress["j"],
-        )
+    generator.add(
+        "rotateInitStress",
+        rotatedStress["k"]
+        <= stressRotationMatrix["ki"]
+        * reducedFaceAlignedMatrix["ij"]
+        * initialStress["j"],
+        attrs=cold_kernel_attrs(),
+    )
 
     originalQ = OptionalDimTensor(
         "originalQ",
@@ -120,66 +125,57 @@ def addKernels(
         alignStride=True,
     )
     resampleKernel = resampledQ["i"] <= db.resample[aderdg.t("ij")] * originalQ["j"]
-    if True:
-        generator.add("resampleParameter", resampleKernel)
+    generator.add("resampleParameter", resampleKernel)
 
     fluxScale = Scalar("fluxScaleDR")
-    drFluxSolver = aderdg.drFluxSolverStatements(fluxScale, fluxSolver)
     generator.add(
         "rotateFluxMatrix",
-        (
-            drFluxSolver
-            if drFluxSolver
-            else fluxSolver["qp"]
-            <= fluxScale * aderdg.starMatrix(0)["qk"] * aderdg.T["pk"]
-        ),
+        fluxSolver["qp"]
+        <= fluxScale * aderdg.starMatrixSetup(0)["qk"] * aderdg.T["pk"],
+        attrs=cold_kernel_attrs(),
     )
 
     num3DBasisFunctions = aderdg.num3DBasisFunctions()
-
+    numQuantities = aderdg.numQuantities()
     basisFunctionsAtPoint = Tensor("basisFunctionsAtPoint", (num3DBasisFunctions,))
-    # What a receiver reads of a cell is what the cell transports, evaluated
-    # at a point in space and rotated into the face frame -- the same tensor
-    # the interpolation onto a fault's nodes reads, and the same rotation.
-    QAtFacePoint = OptionalDimTensor(
-        "QAtFacePoint",
+    QAtPoint = OptionalDimTensor(
+        "QAtPoint",
         aderdg.Q.optName(),
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
-        (aderdg.numTransportQuantities(),),
+        (numQuantities,),
     )
 
-    if True:
-        generator.add(
-            "evaluateFaceAlignedDOFSAtPoint",
-            QAtFacePoint["p"]
-            <= aderdg.I["lq"] * TinvT["qp"] * basisFunctionsAtPoint["l"],
-        )
+    generator.add(
+        "evaluateFaceAlignedDOFSAtPoint",
+        QAtPoint["q"]
+        <= aderdg.Tinv["qp"] * aderdg.Q["lp"] * basisFunctionsAtPoint["l"],
+        attrs=cold_kernel_attrs(),
+    )
 
-    def interpolateQGenerator(i, h):
-        # The time-evaluated tensor, which is what the caller hands over --
-        # the state was only ever the same thing by coincidence of width.
-        return (
-            QInterpolated["kp"]
-            <= db.V3mTo2n[i, h][aderdg.t("kl")] * aderdg.I["lq"] * TinvT["qp"]
-        )
+    # the same from the trace of a side on the face, at a point of the face
+    faceBasisAtPoint = Tensor("faceBasisAtPoint", (aderdg.num2DBasisFunctions(),))
+    generator.add(
+        "evaluateFaceAlignedTraceAtPoint",
+        QAtPoint["q"]
+        <= aderdg.Tinv["qp"] * aderdg.faceTraceNeighbor["lp"] * faceBasisAtPoint["l"],
+    )
 
-    interpolateQPrefetch = lambda i, h: QInterpolated
-    for target in targets:
-        name_prefix = generate_kernel_name_prefix(target)
-        generator.addFamily(
-            f"{name_prefix}evaluateAndRotateQAtInterpolationPoints",
-            simpleParameterSpace(4, NumFaceRelations),
-            interpolateQGenerator,
-            interpolateQPrefetch if target == "cpu" else None,
-            target=target,
-        )
+    # Either side at the points of the fault, from the traces it writes on the
+    # fault face, both in the parametrisation of the plus side (the minus side
+    # writes its traces reflected, see _configureTraces): one matrix for both
+    # sides and every face of a cell, the face basis at the points of the fault.
+    traceToDR = faultTraceEvaluation(aderdg, db)
+    generator.add(
+        "evaluateAndRotateTraceAtInterpolationPoints",
+        QInterpolated["kp"]
+        <= traceToDR[aderdg.t("km")]
+        * aderdg.faceTraceNeighbor["mq"]
+        * rotationIntoFault,
+        target="cpu",
+    )
 
     steps = aderdg.order
-    extraScalars = [
-        [Scalar(f"extraCoeffDR({i * aderdg.order + p})") for p in range(aderdg.order)]
-        for i in range(aderdg.order)
-    ]
     scalars = [
         [Scalar(f"coeffDR({i * aderdg.order + p})") for p in range(aderdg.order)]
         for i in range(steps)
@@ -196,65 +192,61 @@ def addKernels(
         for i in range(steps)
     ]
 
-    def multiInterpolateQ(i, h):
-        # TODO: tensorize?
-
+    def projectTraces():
+        # all time points of a side at once, from the traces of its time
+        # derivatives (faceTraceAtTime)
         calc = []
         for c in range(steps):
-            # A solver that transports more than its state evaluates two
-            # expansions in two bases, and says how; the sum below is what
-            # that reduces to when there is only the state.
-            fused = aderdg.fusedInterpolationStatements(scalars[c], extraScalars[c])
-            if fused:
-                calc += fused
-                interm = aderdg.I["lq"]
-            else:
-                interm = Accumulate(ops.Add())
+            interm = aderdg.faceTraceAtTime(scalars[c])
 
-                # the same for all equations right now (incl. visco2 and poro)
-                # if not, you'll need to generalize within the equation class(es)
-                for p in range(aderdg.order):
-                    interm = interm + scalars[c][p] * aderdg.dQs[p]["lq"]
-
-                if isOldGpuInterface:
-                    # the "old" GPU implementation (gemmforge/chainforge) needs an
-                    # explicit intermediate
-                    calc += [aderdg.I["lq"] <= interm]
-                    interm = aderdg.I["lq"]
+            if isOldGpuInterface:
+                # the "old" GPU implementation (gemmforge/chainforge) needs an explicit intermediate
+                calc += [aderdg.faceTraceNeighbor["mq"] <= interm]
+                interm = aderdg.faceTraceNeighbor["mq"]
 
             calc += [
-                QDR[c]["kp"] <= db.V3mTo2n[i, h][aderdg.t("kl")] * interm * TinvT["qp"]
+                QDR[c]["kp"] <= traceToDR[aderdg.t("km")] * interm * rotationIntoFault
             ]
         return calc
 
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
-        generator.addFamily(
-            f"{name_prefix}projectToDR",
-            simpleParameterSpace(4, NumFaceRelations),
-            multiInterpolateQ,
-            None,
+        generator.add(
+            f"{name_prefix}projectTracesToDR",
+            projectTraces(),
             target=target,
         )
 
-    nodalFluxGenerator = (
-        lambda i, h: aderdg.extendedQTensor()["kp"]
-        <= aderdg.extendedQTensor()["kp"]
-        + db.V3mTo2nTWDivM[i, h][aderdg.t("kl")]
-        * QInterpolated["lq"]
-        * fluxSolver["qp"]
-    )
-    nodalFluxPrefetch = lambda i, h: aderdg.I
-
+    faultFlux = faultFluxTensors(aderdg, numPoints)
+    if faultFlux is None:
+        nodalFluxGenerator = (
+            lambda i, h: aderdg.extendedQTensor()["kp"]
+            <= aderdg.extendedQTensor()["kp"]
+            + db.V3mTo2nTWDivM[i, h][aderdg.t("kl")]
+            * QInterpolated["lq"]
+            * fluxSolver["qp"]
+        )
+    else:
+        # the rotation back out of the coordinates of the fault, contracted
+        # with the lifted state at the points (index l)
+        rotationOutOfFault = TPoints["lpq"] if curvilinear else aderdg.T["pq"]
+        nodalFluxGenerator = lambda i, h: pointwiseLift(
+            aderdg,
+            faultFlux,
+            QInterpolated,
+            db.V3mTo2nTWDivM[i, h][aderdg.t("kl")],
+            rotationOutOfFault,
+        )
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
-        generator.addFamily(
-            f"{name_prefix}nodalFlux",
-            simpleParameterSpace(4, NumFaceRelations),
-            nodalFluxGenerator,
-            nodalFluxPrefetch if target == "cpu" else None,
-            target=target,
-        )
+        # a device kernel writes each temporary once, see singleDefinitions
+        with aderdg.singleDefinitions(target == "gpu"):
+            generator.addFamily(
+                f"{name_prefix}nodalFlux",
+                simpleParameterSpace(4, NumFaceRelations),
+                nodalFluxGenerator,
+                target=target,
+            )
 
     # Energy output
     # Minus and plus refer to the original implementation of Christian Pelties,
@@ -307,8 +299,11 @@ def addKernels(
         <= QInterpolatedMinus["kq"] * aderdg.tractionMinusMatrix["qp"]
         + QInterpolatedPlus["kq"] * aderdg.tractionPlusMatrix["qp"]
     )
-    if True:
-        generator.add("computeTractionInterpolated", computeTractionInterpolated)
+    generator.add(
+        "computeTractionInterpolated",
+        computeTractionInterpolated,
+        attrs=cold_kernel_attrs(),
+    )
 
     accumulateStaticFrictionalWork = (
         staticFrictionalWork["l"]
@@ -318,8 +313,11 @@ def addKernels(
         * slipInterpolated["kp"]
         * db.quadweights["k"]
     )
-    if True:
-        generator.add("accumulateStaticFrictionalWork", accumulateStaticFrictionalWork)
+    generator.add(
+        "accumulateStaticFrictionalWork",
+        accumulateStaticFrictionalWork,
+        attrs=cold_kernel_attrs(),
+    )
 
     # Dynamic Rupture Precompute
     qPlus = OptionalDimTensor(
@@ -374,9 +372,7 @@ def addKernels(
         + eta["kl"] * zPlus["lm"] * tractionsPlus
         + eta["kl"] * zMinus["lm"] * tractionsMinus
     )
-    if True:
-        if not skipStateShaped:
-            generator.add("computeTheta", computeTheta)
+    generator.add("computeTheta", computeTheta)
 
     mapToVelocitiesSPP = aderdg.mapToVelocities()
     mapToVelocities = Tensor(
@@ -419,45 +415,135 @@ def addKernels(
         )
         + weight * mapToTractions["kl"] * theta["il"]
     )
-    if not skipStateShaped:
-        generator.add("computeImposedStateM", computeImposedStateM)
-        generator.add("computeImposedStateP", computeImposedStateP)
+    generator.add("computeImposedStateM", computeImposedStateM)
+    generator.add("computeImposedStateP", computeImposedStateP)
 
-    # Nothing is generated against transportTinv: TinvT is stored to its
-    # sparsity pattern, and a generated copy cannot write a packed
-    # destination, so the dense rotation is transposed into TinvT through the
-    # view instead. Declared so that the code doing that has a name for it.
-    declared = {db.resample, db.quadpoints, db.quadweights, aderdg.transportTinv()}
-    if skipStateShaped:
-        # Nothing was generated, so nothing pulls these in by use. The code
-        # that reads and writes a fault names them, and it is compiled
-        # whether or not a fault may be built. The two extraction matrices
-        # are named by the test that ties them to the impedance layout, which
-        # is compiled in every build as well.
-        declared |= {
-            extractTractions,
-            extractVelocities,
-            QInterpolated,
-            QInterpolatedPlus,
-            QInterpolatedMinus,
-            QAtFacePoint,
-            *QDR,
-            imposedState,
-            fluxSolver,
-            TinvT,
-            eta,
-            zPlus,
-            zMinus,
-            tractionInterpolated,
-            slipInterpolated,
-            staticFrictionalWork,
-            stressRotationMatrix,
-            initialStress,
-            reducedFaceAlignedMatrix,
-            aderdg.tractionPlusMatrix,
-            aderdg.tractionMinusMatrix,
-        }
-    return declared
+    # the layout of a fault face names both rotations, whichever the kernels use
+    return {
+        db.resample,
+        db.quadpoints,
+        db.quadweights,
+        TinvT,
+        TinvTPoints,
+        TPoints,
+    }
+
+
+def faultTraceEvaluation(aderdg, db):
+    """The face basis at the points of the fault, in the parametrisation of the
+    plus side: what a trace written in it (see _configureTraces) gives there.
+
+    It is what reads the field of a side at those points with the trace taken
+    out, V3mTo2n(i, 0) = W rT(i) for every face i of the plus side, and for the
+    minus side, which writes its traces reflected, V3mTo2n(i, 1) = W R rT(i).
+    Checked here for every face, against the matrices the field is read with.
+    """
+
+    def matrix(tensor):
+        values = np.zeros(tensor.shape())
+        for index, value in tensor.values().items():
+            values[index] = float(value)
+        return values.T if aderdg.transpose(tensor.name()) else values
+
+    def plain(tensor):
+        values = np.zeros(tensor.shape())
+        for index, value in tensor.values().items():
+            values[index] = float(value)
+        return values
+
+    reflection = plain(aderdg.db.M2inv) @ matrix(aderdg.db.fP[0])
+    evaluation = matrix(db.V3mTo2n[0, 0]) @ np.linalg.pinv(matrix(aderdg.db.rT[0]))
+    for face in range(4):
+        trace = matrix(aderdg.db.rT[face])
+        for relation, sideTrace in ((0, trace), (1, reflection @ trace)):
+            expected = matrix(db.V3mTo2n[face, relation])
+            deviation = np.abs(evaluation @ sideTrace - expected).max()
+            if deviation > 1e-10 * max(1.0, np.abs(expected).max()):
+                raise RuntimeError(
+                    "the points of the fault do not read a side through its face "
+                    f"trace (face {face}, relation {relation}: {deviation})"
+                )
+    evaluation[np.abs(evaluation) < 1e-14] = 0.0
+    stored = evaluation.T if aderdg.transpose("traceToDR") else evaluation
+    return Tensor(
+        "traceToDR",
+        stored.shape,
+        spp={
+            index: repr(float(value))
+            for index, value in np.ndenumerate(stored)
+            if value != 0.0
+        },
+        alignStride=aderdg.alignStride("traceToDR"),
+    )
+
+
+def faultFluxTensors(aderdg, numPoints):
+    """The operands of the lift where a fault face carries it per point.
+
+    The lift turns the imposed state of a side, given in the coordinates of the
+    face at its quadrature points, into what that side's cell receives: the
+    coefficient matrix of the fault normal applied to it, rotated back, and
+    projected into the cell. In face coordinates the matrix is the star of the
+    first direction, which is a handful of scalars times fixed entries -- the
+    decomposition the volume operator already reads. So a face carries those
+    scalars at each point, together with its rotation, instead of one matrix
+    per side that the rotation is folded into. Stored as scalars, a material
+    that varies along the face costs a few numbers per point, where a matrix
+    per point would cost the whole operator.
+
+    None where the face keeps the one matrix per side, which is wherever the
+    material does not vary inside a cell.
+    """
+    indices = aderdg.faultFluxCoefficients()
+    if not indices:
+        return None
+    starShape = aderdg.starMatrixSetup(0).shape()
+    structures = []
+    for position, coefficient in enumerate(indices):
+        values = {}
+        for entry in aderdg.solverCoefficientEntries():
+            if entry.dim == 0 and entry.coefficient == coefficient:
+                index = (entry.row, entry.column)
+                values[index] = values.get(index, 0.0) + entry.factor
+        structures.append(
+            Tensor(
+                f"faultFluxStructure({position})",
+                starShape,
+                spp={index: repr(float(value)) for index, value in values.items()},
+                addressing=AddressingMode.IMMEDIATE,
+            )
+        )
+    coefficients = [
+        Tensor(f"faultFluxCoefficients({position})", (numPoints,))
+        for position in range(len(indices))
+    ]
+    product = aderdg.nodalTemporary("faultFluxProduct", (numPoints, starShape[1]))
+    return {
+        "structures": structures,
+        "coefficients": coefficients,
+        "product": product,
+    }
+
+
+def pointwiseLift(aderdg, faultFlux, imposedState, lift, rotation):
+    """The statements of the lift where a face carries its scalars per point:
+    the operator at each point, in face coordinates, then the rotation back
+    -- one for the face, or one per point where the face may be curved -- and
+    the projection into the cell."""
+    product = aderdg.definedOnce(faultFlux["product"])
+    statements = []
+    for position, coefficient in enumerate(faultFlux["coefficients"]):
+        term = (
+            coefficient["l"]
+            * imposedState["lq"]
+            * faultFlux["structures"][position]["qk"]
+        )
+        statements.append(
+            product["lk"] <= (term if position == 0 else product["lk"] + term)
+        )
+    target = aderdg.extendedQTensor()
+    statements.append(target["kp"] <= target["kp"] + lift * product["lq"] * rotation)
+    return statements
 
 
 def addKernelsGeneral(generator):

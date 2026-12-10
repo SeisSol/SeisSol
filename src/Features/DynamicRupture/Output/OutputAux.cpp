@@ -7,26 +7,29 @@
 
 #include "OutputAux.h"
 
+#include "Config.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Iterator.h"
+#include "Core/Common/InputAux.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
-#include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 #include "Geometry.h"
-#include "Kernels/Precision.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -108,17 +111,18 @@ CoordinateT getMidPoint(const CoordinateT& p1, const CoordinateT& p2) {
   return midPoint;
 }
 
-TriangleQuadratureData generateTriangleQuadrature() {
-  TriangleQuadratureData data{};
+template <typename Cfg>
+TriangleQuadratureData<Cfg> generateTriangleQuadrature() {
+  TriangleQuadratureData<Cfg> data{};
 
   // Generate triangle quadrature points and weights (Factory Method)
-  const auto pointsView = init::quadpoints::view::create(init::quadpoints::Values);
-  const auto weightsView = init::quadweights::view::create(init::quadweights::Values);
+  const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
+  const auto weightsView = init::quadweights<Cfg>::view::create(init::quadweights<Cfg>::Values);
 
-  auto* reshapedPoints = unsafe_reshape<2>((data.points).data());
-  for (size_t i = 0; i < seissol::dr::TriangleQuadratureData::Size; ++i) {
-    reshapedPoints[i][0] = seissol::multisim::multisimTranspose(pointsView, i, 0);
-    reshapedPoints[i][1] = seissol::multisim::multisimTranspose(pointsView, i, 1);
+  auto* reshapedPoints = unsafeReshape<2>(data.points.data());
+  for (size_t i = 0; i < seissol::dr::TriangleQuadratureData<Cfg>::Size; ++i) {
+    reshapedPoints[i][0] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 0);
+    reshapedPoints[i][1] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 1);
     data.weights[i] = weightsView(i);
   }
 
@@ -144,22 +148,42 @@ std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
   return std::make_pair(nearestPoint, shortestDistance);
 }
 
-void assignNearestGaussianPoints(Receivers& geoPoints) {
-  auto quadratureData = generateTriangleQuadrature();
-  const double (*trianglePoints2D)[2] = unsafe_reshape<2>(quadratureData.points.data());
+template <typename Cfg>
+void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransform& transform) {
+  static auto quadratureData = generateTriangleQuadrature<Cfg>();
+  const double (*trianglePoints2D)[2] = unsafeReshape<2>(quadratureData.points.data());
 
-  for (auto& geoPoint : geoPoints) {
+  // The distance is the one in space. The reference face maps to the face by an affine map that
+  // is not conformal, and which corner of the face it maps the origin to follows the numbering of
+  // the vertices of the cell (see PUMLReader's canonicalVertexOrder): the point nearest to the
+  // receiver in the reference face would depend on that numbering, even where the points of a
+  // fully symmetric rule are the same in space.
+  const geometry::ReferenceFaceMap faceMap(geoPoint.localFaceSideId.value());
+  const auto target =
+      transform.refToSpace(geometry::CellTransform::VectorEigenT(geoPoint.reference.data()));
 
-    const auto targetPoint2D =
-        geometry::ReferenceFaceMap(geoPoint.localFaceSideId.value())
-            .cellToFace(geometry::CellTransform::VectorEigenT(geoPoint.reference.data()));
-
-    int nearestPoint{-1};
-    double shortestDistance = std::numeric_limits<double>::max();
-    std::tie(nearestPoint, shortestDistance) = getNearestFacePoint(
-        targetPoint2D.data(), trianglePoints2D, seissol::dr::TriangleQuadratureData::Size);
-    geoPoint.nearestGpIndex = nearestPoint;
+  int nearestPoint = -1;
+  double shortestDistance = std::numeric_limits<double>::max();
+  geometry::CellTransform::VectorEigenT nearestPosition;
+  for (std::size_t index = 0; index < seissol::dr::TriangleQuadratureData<Cfg>::Size; ++index) {
+    const auto position =
+        transform.refToSpace(faceMap.faceToCell(geometry::ReferenceFaceMap::FaceVectorT(
+            trianglePoints2D[index][0], trianglePoints2D[index][1])));
+    const double distance = (position - target).norm();
+    // of points that are as near, the one first by its coordinates, which the numbering of the
+    // vertices does not change either
+    const double tolerance = 1e-12 * std::max(distance, shortestDistance);
+    const bool nearer = distance < shortestDistance - tolerance;
+    const bool asNear = !nearer && distance <= shortestDistance + tolerance;
+    if (nearestPoint < 0 || nearer ||
+        (asNear && std::tie(position(0), position(1), position(2)) <
+                       std::tie(nearestPosition(0), nearestPosition(1), nearestPosition(2)))) {
+      nearestPoint = static_cast<int>(index);
+      shortestDistance = std::min(distance, shortestDistance);
+      nearestPosition = position;
+    }
   }
+  geoPoint.nearestGpIndex = nearestPoint;
 }
 
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly) {
@@ -191,6 +215,23 @@ void projectPointToFace(CoordinateT& point,
   }
 }
 
+std::vector<CoordinateT> readPickpoints(const std::string& fileName) {
+  using seissol::initializer::convertStringToMask;
+  using seissol::initializer::FileProcessor;
+
+  auto content = FileProcessor::getFileAsStrings(fileName, "pickpoint/on-fault receiver file");
+  FileProcessor::removeEmptyLines(content);
+
+  std::vector<CoordinateT> points;
+  points.reserve(content.size());
+  for (const auto& line : content) {
+    CoordinateT coords{};
+    convertStringToMask(line, coords);
+    points.push_back(coords);
+  }
+  return points;
+}
+
 double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal) {
@@ -211,7 +252,10 @@ double
   // view the triangle as an intersection of hyperplanes
 
   double sidemin = std::numeric_limits<double>::max();
-  for (auto [i1, i2] : seissol::common::zip(std::vector{0, 1, 2}, std::vector{1, 2, 0})) {
+  // (the sides from point i1 to point i2; an index loop, since it runs for every fault face for
+  // every on-fault receiver)
+  for (std::size_t i1 = 0; i1 < ExtTriangle::size(); ++i1) {
+    const auto i2 = (i1 + 1) % ExtTriangle::size();
     const auto& p1 = face.point(i1);
     const auto& p2 = face.point(i2);
     CoordinateT sidevec{0.0, 0.0, 0.0};
@@ -226,27 +270,86 @@ double
   return sidemin;
 }
 
-PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                                                   const geometry::CellTransform& plusTransform,
-                                                   const geometry::CellTransform& minusTransform) {
+template <typename Cfg>
+PlusMinusBasisFunctions<Cfg>
+    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                               const geometry::CellTransform& plusTransform,
+                               const geometry::CellTransform& minusTransform) {
 
   Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
 
-  auto getBasisFunctions = [&point](const geometry::CellTransform& transform) {
+  const auto getBasisFunctions = [&point](const geometry::CellTransform& transform) {
     const auto referenceCoords = transform.spaceToRef(point);
-    const basisFunction::SampledBasisFunctions<real> sampler(
-        ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
+    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+        Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
     return sampler.data();
   };
 
-  PlusMinusBasisFunctions basisFunctions{};
+  PlusMinusBasisFunctions<Cfg> basisFunctions{};
   basisFunctions.plusSide = getBasisFunctions(plusTransform);
   basisFunctions.minusSide = getBasisFunctions(minusTransform);
 
   return basisFunctions;
 }
 
-real computeTriangleArea(ExtTriangle& triangle) {
+template <typename Cfg>
+BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                       const geometry::CellTransform& plusTransform,
+                                       std::size_t plusSide) {
+  const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
+  return getFaceBasisFunctions<Cfg>(plusTransform.spaceToRef(point), plusSide);
+}
+
+template <typename Cfg>
+PlusMinusBasisFunctions<Cfg>
+    getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                               const geometry::CellTransform::VectorEigenT& minusReference) {
+  const auto getBasisFunctions = [](const geometry::CellTransform::VectorEigenT& referenceCoords) {
+    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+        Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
+    return sampler.data();
+  };
+
+  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  basisFunctions.plusSide = getBasisFunctions(plusReference);
+  basisFunctions.minusSide = getBasisFunctions(minusReference);
+  return basisFunctions;
+}
+
+template <typename Cfg>
+BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
+                                       std::size_t plusSide) {
+  const geometry::ReferenceFaceMap plusFace(plusSide);
+  const auto onFace = plusFace.cellToFace(plusReference);
+  std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
+  basis_function::face::evaluatePolynomials(
+      values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
+  return std::vector<Real<Cfg>>(values.begin(), values.end());
+}
+
+geometry::FaceTransform::FaceVectorT
+    closestPointOnFace(const geometry::FaceTransform& face,
+                       const geometry::FaceTransform::VectorT& point,
+                       const geometry::FaceTransform::FaceVectorT& start) {
+  // converges quadratically where the point is on the face, and linearly, at a rate of its
+  // distance over the radius of curvature, where it is off it
+  constexpr int MaxIterations = 50;
+  constexpr double Tolerance = 1e-14;
+  geometry::FaceTransform::FaceVectorT chi = start;
+  for (int iteration = 0; iteration < MaxIterations; ++iteration) {
+    const auto jacobian = face.refToSpaceJacobian(chi);
+    const geometry::FaceTransform::VectorT residual = point - face.refToSpace(chi);
+    const geometry::FaceTransform::FaceVectorT step =
+        (jacobian.transpose() * jacobian).ldlt().solve(jacobian.transpose() * residual);
+    chi += step;
+    if (step.norm() < Tolerance) {
+      break;
+    }
+  }
+  return chi;
+}
+
+double computeTriangleArea(ExtTriangle& triangle) {
   const auto p0 = Eigen::Vector3d(triangle.point(0).data());
   const auto p1 = Eigen::Vector3d(triangle.point(1).data());
   const auto p2 = Eigen::Vector3d(triangle.point(2).data());
@@ -263,16 +366,39 @@ std::size_t
 }
 
 int faultTagOfCell(const Receivers& receivers,
+                   const std::vector<std::size_t>& order,
                    std::size_t cell,
                    std::size_t pointsPerCell,
                    std::size_t simulationCount) {
-  return receivers[firstReceiverOfCell(cell, pointsPerCell, simulationCount)].faultTag;
+  return receivers[order[firstReceiverOfCell(cell, pointsPerCell, simulationCount)]].faultTag;
 }
 
 std::size_t globalFaceIdOfCell(const Receivers& receivers,
+                               const std::vector<std::size_t>& order,
                                std::size_t cell,
                                std::size_t pointsPerCell,
                                std::size_t simulationCount) {
-  return receivers[firstReceiverOfCell(cell, pointsPerCell, simulationCount)].globalFaultFaceId();
+  return receivers[order[firstReceiverOfCell(cell, pointsPerCell, simulationCount)]]
+      .globalFaultFaceId();
 }
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template TriangleQuadratureData<Cfg> generateTriangleQuadrature<Cfg>();                          \
+  template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint,                               \
+                                                const geometry::CellTransform& transform);         \
+  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+      const CoordinateT& pointCoords,                                                              \
+      const geometry::CellTransform& plusTransform,                                                \
+      const geometry::CellTransform& minusTransform);                                              \
+  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+      const CoordinateT& pointCoords,                                                              \
+      const geometry::CellTransform& plusTransform,                                                \
+      std::size_t plusSide);                                                                       \
+  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+      const geometry::CellTransform::VectorEigenT& plusReference,                                  \
+      const geometry::CellTransform::VectorEigenT& minusReference);                                \
+  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+      const geometry::CellTransform::VectorEigenT& plusReference, std::size_t plusSide);
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
+
 } // namespace seissol::dr

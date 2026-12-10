@@ -8,32 +8,44 @@
 #include "ReceiverBasedOutput.h"
 
 #include "Alignment.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
-#include "Core/Kernels/Common.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
+#include "Core/Parallel/Runtime/HostActor.h"
+#include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "Core/Parallel/Trace.h"
+#include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
-#include "Features/DynamicRupture/Setup/ReadParameters.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
+#include "Features/DynamicRupture/Output/ImposedSlipRates.h"
+#include "Features/DynamicRupture/Output/LinearSlipWeakening.h"
+#include "Features/DynamicRupture/Output/LinearSlipWeakeningBimaterial.h"
+#include "Features/DynamicRupture/Output/NoFault.h"
+#include "Features/DynamicRupture/Output/RateAndState.h"
+#include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/Setup.h"           // IWYU pragma: keep
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -43,25 +55,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
-using namespace seissol::dr::misc::quantity_indices;
+#ifdef ACL_DEVICE
+#include "Core/Parallel/DeviceAux/HostCopyAux.h"
+#endif
 
-namespace {
-/// The stresses of one node as the friction solve reads them. Where the impedance belongs to the
-/// node, they carry it, and the solve takes it from there. A template, so that the base it fills
-/// is looked up once the stresses are put in, and not before: they have that base only where the
-/// impedance belongs to the node.
-template <typename StressesT>
-StressesT stressesOfNode([[maybe_unused]] const seissol::dr::NodalImpedanceT& impedance) {
-  StressesT stresses{};
-  if constexpr (seissol::dr::NodalImpedance) {
-    static_cast<seissol::dr::NodalImpedanceT&>(stresses) = impedance;
-  }
-  return stresses;
-}
-} // namespace
+using namespace seissol::dr::misc::quantity_indices;
 
 namespace seissol::dr::output {
 void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
@@ -72,38 +76,119 @@ void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
   drStorage_ = &userDrStorage;
 }
 
-void ReceiverOutput::getDofs(const real*(&derivatives), std::size_t meshId) {
-  const auto position = wpBackmap_->get(meshId);
+std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
+  return {drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
+          drStorage_->info<DynamicRupture::Mu>().index,
+          drStorage_->info<DynamicRupture::RuptureTime>().index,
+          drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
+          drStorage_->info<DynamicRupture::PeakSlipRate>().index,
+          drStorage_->info<DynamicRupture::DynStressTime>().index,
+          drStorage_->info<DynamicRupture::Slip1>().index,
+          drStorage_->info<DynamicRupture::Slip2>().index};
+}
+
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                                                     std::size_t meshId,
+                                                     std::size_t copy,
+                                                     std::size_t side) {
+  const auto position = wpBackmap_->get(meshId, copy);
   auto& layer = wpStorage_->layer(position.color);
-  // get DOFs from 0th derivatives
-  assert(
-      layer.var<LTS::CellInformation>()[position.cell].ltsSetup.hasBuffer(BufferType::Derivatives));
+  // the traces of the time derivatives the cell writes on the fault face
+  assert(layer.var<LTS::CellInformation>()[position.cell].ltsSetup.faceBuffer(side) ==
+         BufferType::Derivatives);
+  // the cells next to a fault face compute in the configuration of the face
+  assert(layer.getIdentifier().config == configIdOf<Cfg>());
 
-  derivatives = layer.var<LTS::Derivatives>()[position.cell];
+  faceDerivatives = layer.var<LTS::FaceBuffers>(Cfg())[position.cell][side];
 }
 
-const typename model::MaterialT::Solver::LocalData&
-    ReceiverOutput::solverLocalData(std::size_t meshId) {
-  const auto position = wpBackmap_->get(meshId);
-  return wpStorage_->layer(position.color).var<LTS::SolverLocalData>()[position.cell];
-}
-
-void ReceiverOutput::getNeighborDofs(const real*(&derivatives),
-                                     std::size_t meshId,
-                                     std::size_t side) {
-  const auto position = wpBackmap_->get(meshId);
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
+                                                             std::size_t meshId,
+                                                             std::size_t copy,
+                                                             std::size_t side) {
+  const auto position = wpBackmap_->get(meshId, copy);
   auto& layer = wpStorage_->layer(position.color);
 
-  derivatives = layer.var<LTS::FaceNeighbors>()[position.cell][side];
-  assert(derivatives != nullptr);
+  faceDerivatives =
+      static_cast<const Real<Cfg>*>(layer.var<LTS::FaceNeighbors>()[position.cell][side]);
+  assert(faceDerivatives != nullptr);
 }
 
-void ReceiverOutput::calcFaultOutput(
+void ReceiverOutput::gatherFaultOutput(const std::shared_ptr<ReceiverOutputData>& outputData,
+                                       parallel::runtime::StreamRuntime& runtime) {
+  if constexpr (isDeviceOn()) {
+    outputData->deviceDataCollector->gatherToHost(runtime.stream());
+    gatherFaultState(outputData, runtime);
+  }
+}
+
+parallel::runtime::HostActor::Staging
+    ReceiverOutput::gatherForHost(const std::shared_ptr<ReceiverOutputData>& outputData,
+                                  parallel::runtime::StreamRuntime& runtime,
+                                  bool withDerivatives,
+                                  [[maybe_unused]] const double* deviceClock) {
+  const auto staging = outputData->hostQueue->take(runtime);
+  auto* bytes = static_cast<std::uint8_t*>(staging.device);
+#ifdef ACL_DEVICE
+  if (deviceClock != nullptr) {
+    // by a kernel, as the copy engines may be busy with a large copy of another stream
+    kernels::device::aux::hostcopy::copyToHost(
+        bytes, deviceClock, sizeof(double), runtime.stream());
+  }
+#endif
+  if (withDerivatives) {
+    outputData->deviceDataCollector->gatherTo(bytes + outputData->dataOffset, runtime.stream());
+  }
+  if (outputData->deviceVariables != nullptr) {
+    outputData->deviceVariables->gatherTo(bytes + outputData->variablesOffset, runtime.stream());
+  }
+  return staging;
+}
+
+void ReceiverOutput::gatherFaultState(const std::shared_ptr<ReceiverOutputData>& outputData,
+                                      parallel::runtime::StreamRuntime& runtime) {
+  if constexpr (isDeviceOn()) {
+    if (outputData->deviceVariables != nullptr) {
+      outputData->deviceVariables->gatherToHost(runtime.stream());
+    }
+  }
+}
+
+void ReceiverOutput::keepStepStart(const std::shared_ptr<ReceiverOutputData>& outputData) const {
+  const auto& faces = outputData->topology.faces;
+  for (const auto variable : getOutputVariables()) {
+    auto& kept = outputData->stepStart[variable];
+    const auto gathered = outputData->deviceVariableSets.find(variable);
+    for (std::size_t faceId = 0; faceId < faces.size(); ++faceId) {
+      const auto& position = faces[faceId].position;
+      auto& layer = drStorage_->layer(position.color);
+      const auto bytes = drStorage_->info(variable).bytesLayer(layer.getIdentifier());
+      if (kept.faceBytes == 0) {
+        kept.faceBytes = bytes;
+        kept.data.resize(bytes * faces.size());
+      }
+      // the faces of an output share the layout of their variables
+      assert(bytes == kept.faceBytes);
+      const auto* source = gathered != outputData->deviceVariableSets.end()
+                               ? static_cast<const std::uint8_t*>(
+                                     outputData->gatheredVariable(gathered->second, faceId))
+                               : static_cast<const std::uint8_t*>(layer.varUntyped(variable)) +
+                                     bytes * position.cell;
+      std::memcpy(kept.data.data() + kept.faceBytes * faceId, source, bytes);
+    }
+  }
+}
+
+template <typename Derived>
+void ReceiverOutputImpl<Derived>::calcFaultOutput(
     seissol::initializer::parameters::OutputType outputType,
     seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
     const std::shared_ptr<ReceiverOutputData>& outputData,
     parallel::runtime::StreamRuntime& runtime,
-    double stateTime,
     double time,
     double dt,
     double indt) {
@@ -111,149 +196,267 @@ void ReceiverOutput::calcFaultOutput(
   const size_t level = (outputType == seissol::initializer::parameters::OutputType::AtPickpoint)
                            ? outputData->currentCacheLevel
                            : 0;
-  const auto& faultInfos = meshReader_->getFault();
-
-  const auto timeCoeffs = kernels::timePoint(indt, dt);
-  auto integrateCoeffs = kernels::timeIntegrate(0, indt, dt);
-  // the friction solve advances in the sub intervals of the time quadrature; the stored friction
-  // state belongs to the last of them
-  const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT(
-      seissol::quadrature::ShiftedGaussLegendre(ConvergenceOrder, 0, dt).first);
-
-  for (auto& coeff : integrateCoeffs.state) {
-    coeff = -coeff;
-  }
 
   auto& callRuntime =
       outputData->extraRuntime.has_value() ? outputData->extraRuntime.value() : runtime;
+
+  if (isDeviceOn() && outputData->hostQueue != nullptr) {
+    // the host actor takes the samples from a buffer of their own, once the device is done
+    const auto staging = gatherForHost(outputData, runtime);
+    std::vector<std::function<void(std::size_t)>> handlers;
+    forEachConfig([&](auto cfg) {
+      using Cfg = decltype(cfg);
+      if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
+        handlers.push_back(this->template faultOutputHandler<Cfg>(
+            outputType, slipRateOutputType, outputData, level, time, dt, indt));
+      }
+    });
+    outputData->hostQueue->post(runtime, staging, [outputData, handlers](const void* data) {
+      outputData->gathered = data;
+      static const auto TraceName = monitoring::Trace::name("fault receivers");
+      const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
+      for (const auto& handler : handlers) {
+        parallel::runtime::HostRuntime::forEach(outputData->topology.faceCount(), handler);
+      }
+      outputData->gathered = nullptr;
+    });
+    if (outputType == seissol::initializer::parameters::OutputType::AtPickpoint) {
+      outputData->cachedTime[outputData->currentCacheLevel] = time;
+      outputData->currentCacheLevel += 1;
+    }
+    return;
+  }
 
   if constexpr (isDeviceOn()) {
     if (outputData->extraRuntime.has_value()) {
       runtime.eventSync(outputData->extraRuntime->eventRecord());
     }
-    outputData->deviceDataCollector->gatherToHost(runtime.stream());
-    for (auto& [_, dataCollector] : outputData->deviceVariables) {
-      dataCollector->gatherToHost(runtime.stream());
-    }
+    gatherFaultOutput(outputData, runtime);
     if (outputData->extraRuntime.has_value()) {
       outputData->extraRuntime->eventSync(runtime.eventRecord());
     }
   }
 
-  const auto handler = [this,
-                        outputData,
-                        &faultInfos,
-                        outputType,
-                        slipRateOutputType,
-                        level,
-                        timeCoeffs,
-                        integrateCoeffs,
-                        stateTime,
-                        frictionTime](std::size_t faceId) {
-    // What a fault reads of a cell is what the cell transports, and the time
-    // kernel writes that much. Sized by what is written, not by the state.
-    alignas(Alignment) real dofsPlus[tensor::I::size()]{};
-    alignas(Alignment) real dofsMinus[tensor::I::size()]{};
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    // the setup rejects a fault in a material without dynamic rupture, whose quantities hold
+    // none of the stresses the output reads
+    if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
+      static const auto TraceName = monitoring::Trace::name("fault receivers");
+      const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
+      callRuntime.enqueueLoop(
+          outputData->topology.faceCount(),
+          this->template faultOutputHandler<Cfg>(
+              outputType, slipRateOutputType, outputData, level, time, dt, indt));
+    }
+  });
 
-    alignas(Alignment) real faceAlignedValuesPlus[tensor::QAtFacePoint::size()]{};
-    alignas(Alignment) real faceAlignedValuesMinus[tensor::QAtFacePoint::size()]{};
+  if (outputType == seissol::initializer::parameters::OutputType::AtPickpoint) {
+    outputData->cachedTime[outputData->currentCacheLevel] = time;
+    outputData->currentCacheLevel += 1;
+  }
+}
+
+template <typename Derived>
+void ReceiverOutputImpl<Derived>::evaluateFaultOutput(
+    seissol::initializer::parameters::OutputType outputType,
+    seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
+    const std::shared_ptr<ReceiverOutputData>& outputData,
+    double time,
+    double dt,
+    double indt) {
+  const size_t level = (outputType == seissol::initializer::parameters::OutputType::AtPickpoint)
+                           ? outputData->currentCacheLevel
+                           : 0;
+  const auto faces = outputData->topology.faceCount();
+
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
+      const auto handler = this->template faultOutputHandler<Cfg>(
+          outputType, slipRateOutputType, outputData, level, time, dt, indt);
+      static const auto TraceName = monitoring::Trace::name("fault receivers");
+      const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
+      parallel::runtime::HostRuntime::forEach(faces, handler);
+    }
+  });
+
+  if (outputType == seissol::initializer::parameters::OutputType::AtPickpoint) {
+    outputData->cachedTime[outputData->currentCacheLevel] = time;
+    outputData->currentCacheLevel += 1;
+  }
+}
+
+template <typename Derived>
+template <typename Cfg>
+std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler(
+    seissol::initializer::parameters::OutputType outputType,
+    seissol::initializer::parameters::SlipRateOutputType slipRateOutputType,
+    const std::shared_ptr<ReceiverOutputData>& outputData,
+    std::size_t level,
+    double time,
+    double dt,
+    double indt) {
+  using real = Real<Cfg>;
+
+  const auto& faultInfos = meshReader_->getFault();
+
+  // the friction solve advances in the sub intervals of the time quadrature; the stored friction
+  // state belongs to the last of them
+  const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(
+      seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, dt).first);
+
+  const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
+  const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
+
+  return [this,
+          outputData,
+          &faultInfos,
+          outputType,
+          slipRateOutputType,
+          level,
+          timeCoeffs,
+          time,
+          positionInStep,
+          frictionTime](std::size_t faceId) {
+    constexpr auto Variant = configIdOf<Cfg>();
 
     const auto& topology = outputData->topology;
     const auto& outFace = topology.faces[faceId];
+    auto& faceLayer = drStorage_->layer(outFace.position.color);
+    if (faceLayer.getIdentifier().config != Variant) {
+      // the face is output by the pass of its own configuration
+      return;
+    }
+
+    alignas(Alignment) real dofsPlus[tensor::Q<Cfg>::size()]{};
+    alignas(Alignment) real dofsMinus[tensor::Q<Cfg>::size()]{};
+    // the traces of both sides on the face at the time of the output
+    alignas(Alignment) real tracePlus[tensor::faceTraceNeighbor<Cfg>::size()]{};
+    alignas(Alignment) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()]{};
+
+    alignas(Alignment) real faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::size()]{};
+    alignas(Alignment) real faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::size()]{};
+
     const auto faceIndex = outFace.faultFaceIndex;
 
-    LocalInfo local{};
+    LocalInfo<Cfg> local{};
 
-    local.layer = &drStorage_->layer(outFace.position.color);
+    local.layer = &faceLayer;
     local.ltsId = outFace.position.cell;
     local.faceId = faceId;
     local.state = outputData.get();
-    local.time = stateTime;
+    local.time = time;
+    local.positionInStep = positionInStep;
     local.deltaT = frictionTime.deltaT.back();
     local.printWarning = &this->printRSFWarning_;
 
-    local.waveSpeedsPlus = &((local.layer->var<DynamicRupture::WaveSpeedsPlus>())[local.ltsId]);
-    local.waveSpeedsMinus = &((local.layer->var<DynamicRupture::WaveSpeedsMinus>())[local.ltsId]);
+    local.waveSpeedsPlus =
+        &local.layer->template var<DynamicRupture::WaveSpeedsPlus>(Cfg())[local.ltsId];
+    local.waveSpeedsMinus =
+        &local.layer->template var<DynamicRupture::WaveSpeedsMinus>(Cfg())[local.ltsId];
     const auto& faultInfo = faultInfos[faceIndex];
 
-    if (outputType == initializer::parameters::OutputType::Elementwise) {
-      // The corrected degrees of freedom of the two cells, in the layout a
-      // face reads. A copy wherever the two coincide, and where they do not
-      // this is what supplies the quantities that are functions of the state
-      // -- the stress above all -- without running a timestep for them.
-      // Each side with its own material, which is kept for every cell and
-      // not only for the ones this rank integrates -- so a fault across a
-      // rank boundary reads the far side's constitutive law rather than a
-      // stand-in.
-      timeKernel_.stateToTransport(
-          local.layer->var<DynamicRupture::TimeDofsPlus>()[local.ltsId],
-          *local.layer->var<DynamicRupture::SolverLocalDataPlus>()[local.ltsId],
-          dofsPlus);
-      timeKernel_.stateToTransport(
-          local.layer->var<DynamicRupture::TimeDofsMinus>()[local.ltsId],
-          *local.layer->var<DynamicRupture::SolverLocalDataMinus>()[local.ltsId],
-          dofsMinus);
+    const bool elementwise = outputType == initializer::parameters::OutputType::Elementwise;
+    if (elementwise) {
+      std::memcpy(dofsPlus,
+                  local.layer->template var<DynamicRupture::TimeDofsPlus>(Cfg())[local.ltsId],
+                  sizeof(dofsPlus));
+      std::memcpy(dofsMinus,
+                  local.layer->template var<DynamicRupture::TimeDofsMinus>(Cfg())[local.ltsId],
+                  sizeof(dofsMinus));
     } else {
-      // only interpolate for the on-fault receivers
+      // only interpolate for the on-fault receivers, from the traces of the time derivatives both
+      // sides write on the face
       const real* stePlus = nullptr;
       const real* steMinus = nullptr;
 
       if constexpr (isDeviceOn()) {
-        stePlus = outputData->deviceDataCollector->get(outFace.deviceDataPlus);
-        steMinus = outputData->deviceDataCollector->get(outFace.deviceDataMinus);
+        stePlus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataPlus));
+        steMinus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataMinus));
       } else {
-        getDofs(stePlus, faultInfo.element.value());
+        getFaceDerivatives<Cfg>(stePlus, faultInfo.element.value(), outFace.copy, faultInfo.side);
         if (faultInfo.neighborElement.hasValue()) {
-          getDofs(steMinus, faultInfo.neighborElement.value());
+          getFaceDerivatives<Cfg>(
+              steMinus, faultInfo.neighborElement.value(), outFace.copy, faultInfo.neighborSide);
         } else {
-          getNeighborDofs(steMinus, faultInfo.element.value(), faultInfo.side);
+          getNeighborFaceDerivatives<Cfg>(
+              steMinus, faultInfo.element.value(), outFace.copy, faultInfo.side);
         }
       }
 
-      timeKernel_.evaluate(timeCoeffs, stePlus, dofsPlus);
-      timeKernel_.evaluate(timeCoeffs, steMinus, dofsMinus);
+      kernels::Time<Cfg> timeKernel;
+      timeKernel.evaluateTrace(timeCoeffs, stePlus, tracePlus);
+      timeKernel.evaluateTrace(timeCoeffs, steMinus, traceMinus);
     }
 
-    // the rotations and the interpolation frame are properties of the face, so both kernels are
-    // configured once here and only fed with per-point basis functions below
-    const auto& normal = outFace.faultDirections.faceNormal;
-    const auto& tangent1 = outFace.faultDirections.tangent1;
-    const auto& tangent2 = outFace.faultDirections.tangent2;
-    const auto& strike = outFace.faultDirections.strike;
-    const auto& dip = outFace.faultDirections.dip;
-    const auto& jacobiT2d = outFace.jacobianT2d;
-
     const auto sourceCount = stressSourceCount(*drParameters_);
-    const auto* stressSources = local.layer->var<DynamicRupture::StressSourceInFaultCS>();
-    const auto* stressSourceOnset = local.layer->var<DynamicRupture::StressSourceOnset>();
-    const auto* stressSourceRiseTime = local.layer->var<DynamicRupture::StressSourceRiseTime>();
+    const auto* stressSources =
+        local.layer->template var<DynamicRupture::StressSourceInFaultCS>(Cfg());
+    const auto* stressSourceOnset =
+        local.layer->template var<DynamicRupture::StressSourceOnset>(Cfg());
+    const auto* stressSourceRiseTime =
+        local.layer->template var<DynamicRupture::StressSourceRiseTime>(Cfg());
 
-    seissol::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
-    kernel.TinvT = outFace.glbToFaceAlignedData.data();
-
-    seissol::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
-    alignAlongDipAndStrikeKernel.stressRotationMatrix = outFace.stressGlbToDipStrikeAligned.data();
-    alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix = outFace.stressFaceAlignedToGlb.data();
+    runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
+    // both traces are in the parametrisation of the plus side, so one face basis reads both
+    dynamicRupture::kernel::evaluateFaceAlignedTraceAtPoint<Cfg> traceKernel;
+    runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
 
     for (const auto pointId : topology.pointsOf(faceId)) {
       const auto& outPoint = topology.points[pointId];
+      const auto& basisFunctions = std::get<PlusMinusBasisFunctions<Cfg>>(outPoint.basisFunctions);
 
-      kernel.I = dofsPlus;
-      kernel.basisFunctionsAtPoint = outPoint.basisFunctions.plusSide.data();
-      kernel.QAtFacePoint = faceAlignedValuesPlus;
-      kernel.execute();
+      // the rotations and the interpolation frame are the ones of the face, unless the face may be
+      // curved and the point has its own
+      const auto& frame = topology.frameOf(pointId);
+      const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
+      const auto& normal = frame.faultDirections.faceNormal;
+      const auto& tangent1 = frame.faultDirections.tangent1;
+      const auto& tangent2 = frame.faultDirections.tangent2;
+      const auto& strike = frame.faultDirections.strike;
+      const auto& dip = frame.faultDirections.dip;
+      const auto& jacobiT2d = transform.jacobianT2d;
 
-      kernel.I = dofsMinus;
-      kernel.basisFunctionsAtPoint = outPoint.basisFunctions.minusSide.data();
-      kernel.QAtFacePoint = faceAlignedValuesMinus;
-      kernel.execute();
+      kernel.Tinv = runtime::init::Tinv::view(Variant, transform.glbToFaceAlignedData.data());
+      traceKernel.Tinv = transform.glbToFaceAlignedData.data();
+      alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
+          Variant, transform.stressGlbToDipStrikeAligned.data());
+      alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
+          runtime::init::reducedFaceAlignedMatrix::view(Variant,
+                                                        transform.stressFaceAlignedToGlb.data());
+
+      if (elementwise) {
+        kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
+        kernel.basisFunctionsAtPoint =
+            runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
+        kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
+        kernel.execute(Variant);
+
+        kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
+        kernel.basisFunctionsAtPoint =
+            runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
+        kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
+        kernel.execute(Variant);
+      } else {
+        traceKernel.faceBasisAtPoint = basisFunctions.faceBasis.data();
+
+        traceKernel.faceTraceNeighbor = tracePlus;
+        traceKernel.QAtPoint = faceAlignedValuesPlus;
+        traceKernel.execute();
+
+        traceKernel.faceTraceNeighbor = traceMinus;
+        traceKernel.QAtPoint = faceAlignedValuesMinus;
+        traceKernel.execute();
+      }
 
       local.nearestGpIndex = static_cast<int>(outPoint.nearestGpIndex);
       local.nearestInternalGpIndex = static_cast<int>(outPoint.nearestInternalGpIndex);
 
       for (const auto i : topology.receiversOf(pointId)) {
         local.index = i;
-        local.fusedIndex = outputData->receivers[i].simIndex;
+        // the simulation among the fused ones of the copy of the face
+        local.fusedIndex = outputData->receivers[i].simIndex % Cfg::NumSimulations;
 
         assert(outputData->receivers[i].isInside == true &&
                "a receiver is not within any tetrahedron adjacent to a fault");
@@ -261,78 +464,84 @@ void ReceiverOutput::calcFaultOutput(
         local.gpIndex = outputData->receivers[i].gpIndex;
         local.internalGpIndexFused = outputData->receivers[i].internalGpIndexFused;
 
-        local.frictionCoefficient = getCellData<DynamicRupture::Mu>(local)[local.gpIndex];
-        local.stateVariable = this->computeStateVariable(local);
+        local.frictionCoefficient = stateAt<DynamicRupture::Mu>(local, local.gpIndex);
+        local.stateVariable = derived().computeStateVariable(local);
 
-        // the whole tensor, since the total traction output rotates it
-        const auto initialStress = stressAtTime(&stressSources[local.ltsId * sourceCount],
-                                                &stressSourceRiseTime[local.ltsId * sourceCount],
-                                                &stressSourceOnset[local.ltsId * sourceCount],
-                                                sourceCount,
-                                                static_cast<std::uint32_t>(local.gpIndex),
-                                                static_cast<real>(local.time));
-
-        local.iniTraction1 = initialStress[misc::voigt::XY];
-        local.iniTraction2 = initialStress[misc::voigt::XZ];
-        local.iniNormalTraction = initialStress[misc::voigt::XX];
-        local.fluidPressure = this->computeFluidPressure(local);
-
-        for (size_t j = 0;
-             j < tensor::QAtFacePoint::Shape[seissol::multisim::BasisFunctionDimension];
-             ++j) {
-          local.faceAlignedValuesPlus[j] =
-              faceAlignedValuesPlus[j * seissol::multisim::NumSimulations + local.fusedIndex];
-          local.faceAlignedValuesMinus[j] =
-              faceAlignedValuesMinus[j * seissol::multisim::NumSimulations + local.fusedIndex];
+        // the whole tensor, since the total traction output rotates it; read off the quadrature
+        // point, and turned out of the frame there where the point has a frame of its own
+        auto initialStress = stressAtTime<Cfg>(&stressSources[local.ltsId * sourceCount],
+                                               &stressSourceRiseTime[local.ltsId * sourceCount],
+                                               &stressSourceOnset[local.ltsId * sourceCount],
+                                               sourceCount,
+                                               static_cast<std::uint32_t>(local.gpIndex),
+                                               static_cast<real>(local.time));
+        if (outPoint.quadraturePointFrame.has_value()) {
+          initialStress = outPoint.quadraturePointFrame->turn(initialStress);
         }
 
-        this->handleNonConvergence(local);
+        local.iniTraction1 = initialStress[QuantityIndices::XY];
+        local.iniTraction2 = initialStress[QuantityIndices::XZ];
+        local.iniNormalTraction = initialStress[QuantityIndices::XX];
+        local.fluidPressure = derived().computeFluidPressure(local);
+
+        for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>];
+             ++j) {
+          local.faceAlignedValuesPlus[j] =
+              faceAlignedValuesPlus[j * Cfg::NumSimulations + local.fusedIndex];
+          local.faceAlignedValuesMinus[j] =
+              faceAlignedValuesMinus[j * Cfg::NumSimulations + local.fusedIndex];
+        }
+
+        derived().handleNonConvergence(local);
 
         this->computeLocalStresses(local);
-        const real strength = this->computeLocalStrength(local);
-        const real strengthSlope = this->computeLocalStrengthSlope(local);
-        seissol::dr::output::ReceiverOutput::updateLocalTractions(local, strength, strengthSlope);
+        const real strength = derived().computeLocalStrength(local);
+        const real strengthSlope = derived().computeLocalStrengthSlope(local);
+        derived().updateLocalTractions(local, strength, strengthSlope);
 
         std::array<real, 6> updatedStress{};
-        updatedStress[misc::voigt::XX] = local.transientNormalTraction;
-        updatedStress[misc::voigt::YY] = local.faceAlignedStress22;
-        updatedStress[misc::voigt::ZZ] = local.faceAlignedStress33;
-        updatedStress[misc::voigt::XY] = local.updatedTraction1;
-        updatedStress[misc::voigt::YZ] = local.faceAlignedStress23;
-        updatedStress[misc::voigt::XZ] = local.updatedTraction2;
+        updatedStress[QuantityIndices::XX] = local.transientNormalTraction;
+        updatedStress[QuantityIndices::YY] = local.faceAlignedStress22;
+        updatedStress[QuantityIndices::ZZ] = local.faceAlignedStress33;
+        updatedStress[QuantityIndices::XY] = local.updatedTraction1;
+        updatedStress[QuantityIndices::YZ] = local.faceAlignedStress23;
+        updatedStress[QuantityIndices::XZ] = local.updatedTraction2;
 
-        alignAlongDipAndStrikeKernel.initialStress = updatedStress.data();
+        alignAlongDipAndStrikeKernel.initialStress =
+            runtime::init::initialStress::view(Variant, updatedStress.data());
         std::array<real, 6> rotatedUpdatedStress{};
-        alignAlongDipAndStrikeKernel.rotatedStress = rotatedUpdatedStress.data();
-        alignAlongDipAndStrikeKernel.execute();
+        alignAlongDipAndStrikeKernel.rotatedStress =
+            runtime::init::rotatedStress::view(Variant, rotatedUpdatedStress.data());
+        alignAlongDipAndStrikeKernel.execute(Variant);
 
         std::array<real, 6> stress{};
-        stress[misc::voigt::XX] = local.transientNormalTraction;
-        stress[misc::voigt::YY] = local.faceAlignedStress22;
-        stress[misc::voigt::ZZ] = local.faceAlignedStress33;
-        stress[misc::voigt::XY] = local.faceAlignedStress12;
-        stress[misc::voigt::YZ] = local.faceAlignedStress23;
-        stress[misc::voigt::XZ] = local.faceAlignedStress13;
+        stress[QuantityIndices::XX] = local.transientNormalTraction;
+        stress[QuantityIndices::YY] = local.faceAlignedStress22;
+        stress[QuantityIndices::ZZ] = local.faceAlignedStress33;
+        stress[QuantityIndices::XY] = local.faceAlignedStress12;
+        stress[QuantityIndices::YZ] = local.faceAlignedStress23;
+        stress[QuantityIndices::XZ] = local.faceAlignedStress13;
 
-        alignAlongDipAndStrikeKernel.initialStress = stress.data();
+        alignAlongDipAndStrikeKernel.initialStress =
+            runtime::init::initialStress::view(Variant, stress.data());
         std::array<real, 6> rotatedStress{};
-        alignAlongDipAndStrikeKernel.rotatedStress = rotatedStress.data();
-        alignAlongDipAndStrikeKernel.execute();
+        alignAlongDipAndStrikeKernel.rotatedStress =
+            runtime::init::rotatedStress::view(Variant, rotatedStress.data());
+        alignAlongDipAndStrikeKernel.execute(Variant);
 
         switch (slipRateOutputType) {
         case seissol::initializer::parameters::SlipRateOutputType::TractionsAndFailure: {
-          this->computeSlipRate(
+          derived().computeSlipRate(
               local, rotatedUpdatedStress, rotatedStress, tangent1, tangent2, strike, dip);
           break;
         }
         case seissol::initializer::parameters::SlipRateOutputType::VelocityDifference: {
-          seissol::dr::output::ReceiverOutput::computeSlipRate(
-              local, tangent1, tangent2, strike, dip);
+          computeSlipRate(local, tangent1, tangent2, strike, dip);
           break;
         }
         }
 
-        adjustRotatedUpdatedStress(rotatedUpdatedStress, rotatedStress);
+        derived().template adjustRotatedUpdatedStress<Cfg>(rotatedUpdatedStress, rotatedStress);
 
         auto& slipRate = std::get<VariableID::SlipRate>(outputData->vars);
         if (slipRate.isActive) {
@@ -342,8 +551,10 @@ void ReceiverOutput::calcFaultOutput(
 
         auto& transientTractions = std::get<VariableID::TransientTractions>(outputData->vars);
         if (transientTractions.isActive) {
-          transientTractions(DirectionID::Strike, level, i) = rotatedUpdatedStress[misc::voigt::XY];
-          transientTractions(DirectionID::Dip, level, i) = rotatedUpdatedStress[misc::voigt::XZ];
+          transientTractions(DirectionID::Strike, level, i) =
+              rotatedUpdatedStress[QuantityIndices::XY];
+          transientTractions(DirectionID::Dip, level, i) =
+              rotatedUpdatedStress[QuantityIndices::XZ];
           transientTractions(DirectionID::Normal, level, i) =
               local.transientNormalTraction - local.fluidPressure;
         }
@@ -356,8 +567,7 @@ void ReceiverOutput::calcFaultOutput(
 
         auto& ruptureTime = std::get<VariableID::RuptureTime>(outputData->vars);
         if (ruptureTime.isActive) {
-          const auto* rt = getCellData<DynamicRupture::RuptureTime>(local);
-          ruptureTime(level, i) = rt[local.gpIndex];
+          ruptureTime(level, i) = eventAt<DynamicRupture::RuptureTime>(local, local.gpIndex);
         }
 
         auto& normalVelocity = std::get<VariableID::NormalVelocity>(outputData->vars);
@@ -367,28 +577,30 @@ void ReceiverOutput::calcFaultOutput(
 
         auto& accumulatedSlip = std::get<VariableID::AccumulatedSlip>(outputData->vars);
         if (accumulatedSlip.isActive) {
-          const auto* slip = getCellData<DynamicRupture::AccumulatedSlipMagnitude>(local);
-          accumulatedSlip(level, i) = slip[local.gpIndex];
+          accumulatedSlip(level, i) =
+              stateAt<DynamicRupture::AccumulatedSlipMagnitude>(local, local.gpIndex);
         }
 
         auto& totalTractions = std::get<VariableID::TotalTractions>(outputData->vars);
         if (totalTractions.isActive) {
-          std::array<real, tensor::initialStress::size()> unrotatedInitStress{};
-          std::array<real, tensor::rotatedStress::size()> rotatedInitStress{};
+          std::array<real, tensor::initialStress<Cfg>::size()> unrotatedInitStress{};
+          std::array<real, tensor::rotatedStress<Cfg>::size()> rotatedInitStress{};
           for (std::size_t stressVar = 0; stressVar < unrotatedInitStress.size(); ++stressVar) {
             unrotatedInitStress[stressVar] = initialStress[stressVar];
           }
-          alignAlongDipAndStrikeKernel.initialStress = unrotatedInitStress.data();
-          alignAlongDipAndStrikeKernel.rotatedStress = rotatedInitStress.data();
-          alignAlongDipAndStrikeKernel.execute();
+          alignAlongDipAndStrikeKernel.initialStress =
+              runtime::init::initialStress::view(Variant, unrotatedInitStress.data());
+          alignAlongDipAndStrikeKernel.rotatedStress =
+              runtime::init::rotatedStress::view(Variant, rotatedInitStress.data());
+          alignAlongDipAndStrikeKernel.execute(Variant);
 
           totalTractions(DirectionID::Strike, level, i) =
-              rotatedUpdatedStress[misc::voigt::XY] + rotatedInitStress[misc::voigt::XY];
+              rotatedUpdatedStress[QuantityIndices::XY] + rotatedInitStress[QuantityIndices::XY];
           totalTractions(DirectionID::Dip, level, i) =
-              rotatedUpdatedStress[misc::voigt::XZ] + rotatedInitStress[misc::voigt::XZ];
+              rotatedUpdatedStress[QuantityIndices::XZ] + rotatedInitStress[QuantityIndices::XZ];
           totalTractions(DirectionID::Normal, level, i) = local.transientNormalTraction -
                                                           local.fluidPressure +
-                                                          rotatedInitStress[misc::voigt::XX];
+                                                          rotatedInitStress[QuantityIndices::XX];
         }
 
         auto& ruptureVelocity = std::get<VariableID::RuptureVelocity>(outputData->vars);
@@ -398,18 +610,27 @@ void ReceiverOutput::calcFaultOutput(
 
         auto& peakSlipsRate = std::get<VariableID::PeakSlipRate>(outputData->vars);
         if (peakSlipsRate.isActive) {
-          const auto* peakSR = getCellData<DynamicRupture::PeakSlipRate>(local);
-          peakSlipsRate(level, i) = peakSR[local.gpIndex];
+          peakSlipsRate(level, i) = stateAt<DynamicRupture::PeakSlipRate>(local, local.gpIndex);
         }
 
         auto& dynamicStressTime = std::get<VariableID::DynamicStressTime>(outputData->vars);
         if (dynamicStressTime.isActive) {
-          const auto* dynStressTime = getCellData<DynamicRupture::DynStressTime>(local);
-          dynamicStressTime(level, i) = dynStressTime[local.gpIndex];
+          dynamicStressTime(level, i) =
+              eventAt<DynamicRupture::DynStressTime>(local, local.gpIndex);
         }
 
         auto& slipVectors = std::get<VariableID::Slip>(outputData->vars);
-        if (slipVectors.isActive) {
+        if (slipVectors.isActive && outPoint.quadraturePointFrame.has_value()) {
+          // the slip is along the tangents of the quadrature point it is read off
+          const auto& there = outPoint.quadraturePointFrame.value();
+          const auto slip1 = stateAt<DynamicRupture::Slip1>(local, local.gpIndex);
+          const auto slip2 = stateAt<DynamicRupture::Slip2>(local, local.gpIndex);
+          slipVectors(DirectionID::Strike, level, i) =
+              MeshTools::dot(there.tangent1, strike) * slip1 +
+              MeshTools::dot(there.tangent2, strike) * slip2;
+          slipVectors(DirectionID::Dip, level, i) = MeshTools::dot(there.tangent1, dip) * slip1 +
+                                                    MeshTools::dot(there.tangent2, dip) * slip2;
+        } else if (slipVectors.isActive) {
           CoordinateT crossProduct = {0.0, 0.0, 0.0};
           MeshTools::cross(strike, tangent1, crossProduct);
 
@@ -420,96 +641,54 @@ void ReceiverOutput::calcFaultOutput(
           double sin1t = std::sqrt(1.0 - std::min(1.0, cos1t * cos1t));
           sin1t = (scalarProd > 0) ? sin1t : -sin1t;
 
-          const auto* slip1 = getCellData<DynamicRupture::Slip1>(local);
-          const auto* slip2 = getCellData<DynamicRupture::Slip2>(local);
+          const auto slip1 = stateAt<DynamicRupture::Slip1>(local, local.gpIndex);
+          const auto slip2 = stateAt<DynamicRupture::Slip2>(local, local.gpIndex);
 
-          slipVectors(DirectionID::Strike, level, i) =
-              cos1t * slip1[local.gpIndex] - sin1t * slip2[local.gpIndex];
+          slipVectors(DirectionID::Strike, level, i) = cos1t * slip1 - sin1t * slip2;
 
-          slipVectors(DirectionID::Dip, level, i) =
-              sin1t * slip1[local.gpIndex] + cos1t * slip2[local.gpIndex];
+          slipVectors(DirectionID::Dip, level, i) = sin1t * slip1 + cos1t * slip2;
         }
-        this->outputSpecifics(outputData, local, level, i);
+        derived().outputSpecifics(outputData, local, level, i);
       }
     }
   };
-
-  callRuntime.enqueueLoop(outputData->topology.faceCount(), handler);
-
-  if (outputType == seissol::initializer::parameters::OutputType::AtPickpoint) {
-    outputData->cachedTime[outputData->currentCacheLevel] = time;
-    outputData->currentCacheLevel += 1;
-  }
 }
 
-NodalImpedanceT ReceiverOutput::nodalImpedanceAt(const LocalInfo& local) {
-  NodalImpedanceT impedance{};
-  if constexpr (!NodalImpedance) {
-    // Only a material whose moduli follow the state has an impedance per
-    // node; for every other one it belongs to the face, and the callers ask
-    // the face instead of coming here.
-    return impedance;
-  } else {
-    const auto& params = (local.layer->var<DynamicRupture::NodalImpedanceParams>())[local.ltsId];
-    const auto gather = [](const auto& values, real* into) {
-      into[0] = values[QuantityIndices::EXX];
-      into[1] = values[QuantityIndices::EYY];
-      into[2] = values[QuantityIndices::EZZ];
-      into[3] = values[QuantityIndices::EXY];
-      into[4] = values[QuantityIndices::EYZ];
-      into[5] = values[QuantityIndices::EXZ];
-    };
-    real strainPlus[6];
-    real strainMinus[6];
-    gather(local.faceAlignedValuesPlus, strainPlus);
-    gather(local.faceAlignedValuesMinus, strainMinus);
-    nodalAdmittance(params,
-                    local.faceAlignedValuesPlus[QuantityIndices::ALPHA],
-                    local.faceAlignedValuesPlus[QuantityIndices::BREAKAGE],
-                    strainPlus,
-                    local.faceAlignedValuesMinus[QuantityIndices::ALPHA],
-                    local.faceAlignedValuesMinus[QuantityIndices::BREAKAGE],
-                    strainMinus,
-                    impedance.admittance,
-                    impedance.admittanceNeig,
-                    impedance.eta,
-                    impedance.lateralStress);
-    return impedance;
-  }
-}
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
+  using real = Real<Cfg>;
 
-void ReceiverOutput::computeLocalStresses(LocalInfo& local) {
-  auto diff = [&local](int i) {
+  const auto diff = [&local](int i) {
     return local.faceAlignedValuesMinus[i] - local.faceAlignedValuesPlus[i];
   };
 
-  // named positively: the face matrices below are only filled for the materials that go through the
+  // named positively: the matrices below are only filled for the materials that go through the
   // general branch of initializeDynamicRuptureMatrices, and reading them for anything else would
-  // reconstruct the Godunov state from zeros. Where the impedance belongs to the node, the matrices
-  // are formed below instead.
-  if constexpr (model::MaterialT::Type == model::MaterialType::Anisotropic ||
-                model::MaterialT::Type == model::MaterialType::Poroelastic || NodalImpedance) {
-    // Anisotropy and the tangent of a damaged stress couple the fault-normal and the two tangential
-    // directions, poroelasticity adds the fluid pressure as a fourth interface variable. In each
-    // case the Godunov state has to be reconstructed with the full matrix -- exactly as
+  // reconstruct the Godunov state from zeros
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic ||
+                model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+    // Anisotropy couples the fault-normal and the two tangential directions, poroelasticity adds
+    // the fluid pressure as a fourth interface variable. In both cases the Godunov state has to be
+    // reconstructed with the full matrix -- exactly as
     // common::precomputeStressFromQInterpolated does it for the solver:
     //
     //   T*   = eta * (Y+ T+ + Y- T- + (v- - v+))
     //   v*_+ = v+ + Y+ (T* - T+)
     const auto& impedanceMatrices =
-        ((local.layer->var<DynamicRupture::ImpedanceMatrices>())[local.ltsId]);
+        local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
 
     constexpr std::size_t Count =
-        model::MaterialT::Type == model::MaterialType::Poroelastic ? 4 : 3;
-    constexpr auto StressIndices = []() {
+        model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
+    constexpr auto StressIndices = [] {
       if constexpr (Count == 4) {
         return std::array<int, 4>{
-            QuantityIndices::N, QuantityIndices::T1, QuantityIndices::T2, QuantityIndices::FP};
+            QuantityIndices::XX, QuantityIndices::XY, QuantityIndices::XZ, QuantityIndices::FP};
       } else {
-        return std::array<int, 3>{QuantityIndices::N, QuantityIndices::T1, QuantityIndices::T2};
+        return std::array<int, 3>{QuantityIndices::XX, QuantityIndices::XY, QuantityIndices::XZ};
       }
     }();
-    constexpr auto VelocityIndices = []() {
+    constexpr auto VelocityIndices = [] {
       if constexpr (Count == 4) {
         return std::array<int, 4>{
             QuantityIndices::U, QuantityIndices::V, QuantityIndices::W, QuantityIndices::FU};
@@ -518,31 +697,15 @@ void ReceiverOutput::computeLocalStresses(LocalInfo& local) {
       }
     }();
 
-    // Where the moduli follow the state the matrices belong to this point, and
-    // they are formed here the way the friction solve forms them at a node.
-    // Where they belong to the face they were assembled once, and are wider
-    // than three by three wherever the interface carries a fluid column.
-    [[maybe_unused]] NodalImpedanceT nodal{};
-    if constexpr (NodalImpedance) {
-      nodal = nodalImpedanceAt(local);
-    }
-    const auto* __restrict admittance =
-        NodalImpedance ? nodal.admittance : impedanceMatrices.impedance;
-    const auto* __restrict admittanceNeig =
-        NodalImpedance ? nodal.admittanceNeig : impedanceMatrices.impedanceNeig;
-    const auto* __restrict etaMatrix = NodalImpedance ? nodal.eta : impedanceMatrices.eta;
-    const auto* __restrict lateralMap =
-        NodalImpedance ? nodal.lateralStress : impedanceMatrices.lateralStress;
-
     // Y+ T+ and Y- T-; the matrices are dense and column major, so [col * Count + row]
     std::array<real, Count> admittedPlus{};
     std::array<real, Count> admittedMinus{};
     for (std::size_t k = 0; k < Count; ++k) {
       for (std::size_t j = 0; j < Count; ++j) {
-        admittedPlus[j] +=
-            admittance[k * Count + j] * local.faceAlignedValuesPlus[StressIndices[k]];
-        admittedMinus[j] +=
-            admittanceNeig[k * Count + j] * local.faceAlignedValuesMinus[StressIndices[k]];
+        admittedPlus[j] += impedanceMatrices.impedance.at(local.gpIndex)[k * Count + j] *
+                           local.faceAlignedValuesPlus[StressIndices[k]];
+        admittedMinus[j] += impedanceMatrices.impedanceNeig.at(local.gpIndex)[k * Count + j] *
+                            local.faceAlignedValuesMinus[StressIndices[k]];
       }
     }
 
@@ -550,7 +713,7 @@ void ReceiverOutput::computeLocalStresses(LocalInfo& local) {
     for (std::size_t k = 0; k < Count; ++k) {
       const real rhs = diff(VelocityIndices[k]) + admittedPlus[k] + admittedMinus[k];
       for (std::size_t j = 0; j < Count; ++j) {
-        traction[j] += etaMatrix[k * Count + j] * rhs;
+        traction[j] += impedanceMatrices.eta.at(local.gpIndex)[k * Count + j] * rhs;
       }
     }
 
@@ -566,126 +729,95 @@ void ReceiverOutput::computeLocalStresses(LocalInfo& local) {
     real normalVelocity = local.faceAlignedValuesPlus[QuantityIndices::U];
     std::array<real, 3> lateralStress{};
     for (std::size_t k = 0; k < Count; ++k) {
-      normalVelocity += admittance[k * Count + 0] * tractionDiff[k];
+      normalVelocity +=
+          impedanceMatrices.impedance.at(local.gpIndex)[k * Count + 0] * tractionDiff[k];
       for (std::size_t j = 0; j < 3; ++j) {
-        lateralStress[j] += lateralMap[k * 3 + j] * tractionDiff[k];
+        lateralStress[j] +=
+            impedanceMatrices.lateralStress.at(local.gpIndex)[k * 3 + j] * tractionDiff[k];
       }
     }
     local.faultNormalVelocity = normalVelocity;
 
     // the stress components which are not part of the fault-normal Riemann problem
-    local.faceAlignedStress22 =
-        local.faceAlignedValuesPlus[QuantityIndices::SYY] + lateralStress[0];
-    local.faceAlignedStress33 =
-        local.faceAlignedValuesPlus[QuantityIndices::SZZ] + lateralStress[1];
-    local.faceAlignedStress23 =
-        local.faceAlignedValuesPlus[QuantityIndices::SYZ] + lateralStress[2];
+    local.faceAlignedStress22 = local.faceAlignedValuesPlus[QuantityIndices::YY] + lateralStress[0];
+    local.faceAlignedStress33 = local.faceAlignedValuesPlus[QuantityIndices::ZZ] + lateralStress[1];
+    local.faceAlignedStress23 = local.faceAlignedValuesPlus[QuantityIndices::YZ] + lateralStress[2];
   } else {
-    // An isotropic material whose moduli do not follow the state: the
-    // impedance belongs to the face, and these are its four numbers.
-    const auto& impedance = (local.layer->var<DynamicRupture::ImpAndEta>())[local.ltsId];
-    const real normalDivisor = impedance.invZp + impedance.invZpNeig;
-    const real shearDivisor = impedance.invZs + impedance.invZsNeig;
-
-    // The Riemann problem of the face, written with the inverse impedances so
-    // that it is the same expression the precomputation solves.
-    const real etaS = 1.0 / shearDivisor;
-    const real etaP = 1.0 / normalDivisor;
+    const auto& impAndEta =
+        local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
+    const real normalDivisor =
+        1.0 / (impAndEta.zpNeig(local.gpIndex) + impAndEta.zp(local.gpIndex));
+    const real shearDivisor = 1.0 / (impAndEta.zsNeig(local.gpIndex) + impAndEta.zs(local.gpIndex));
 
     local.faceAlignedStress12 =
-        local.faceAlignedValuesPlus[QuantityIndices::T1] +
-        etaS * (impedance.invZs * diff(QuantityIndices::T1) + diff(QuantityIndices::V)) -
-        etaS * impedance.invZs * diff(QuantityIndices::T1) +
-        etaS * (diff(QuantityIndices::T1) * impedance.invZs);
+        local.faceAlignedValuesPlus[QuantityIndices::XY] +
+        ((diff(QuantityIndices::XY) + impAndEta.zsNeig(local.gpIndex) * diff(QuantityIndices::V)) *
+         impAndEta.zs(local.gpIndex)) *
+            shearDivisor;
 
     local.faceAlignedStress13 =
-        local.faceAlignedValuesPlus[QuantityIndices::T2] +
-        etaS * (impedance.invZs * diff(QuantityIndices::T2) + diff(QuantityIndices::W));
+        local.faceAlignedValuesPlus[QuantityIndices::XZ] +
+        ((diff(QuantityIndices::XZ) + impAndEta.zsNeig(local.gpIndex) * diff(QuantityIndices::W)) *
+         impAndEta.zs(local.gpIndex)) *
+            shearDivisor;
 
     local.transientNormalTraction =
-        local.faceAlignedValuesPlus[QuantityIndices::N] +
-        etaP * (impedance.invZp * diff(QuantityIndices::N) + diff(QuantityIndices::U));
+        local.faceAlignedValuesPlus[QuantityIndices::XX] +
+        ((diff(QuantityIndices::XX) + impAndEta.zpNeig(local.gpIndex) * diff(QuantityIndices::U)) *
+         impAndEta.zp(local.gpIndex)) *
+            normalDivisor;
 
     local.faultNormalVelocity =
         local.faceAlignedValuesPlus[QuantityIndices::U] +
-        (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::N]) *
-            impedance.invZp;
+        (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]) *
+            impAndEta.invZp(local.gpIndex);
 
     real missingSigmaValues =
-        (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::N]);
-    missingSigmaValues *= (1.0 - 2.0 * std::pow(local.waveSpeedsPlus->sWaveVelocity /
-                                                    local.waveSpeedsPlus->pWaveVelocity,
-                                                2));
+        (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]);
+    missingSigmaValues *=
+        (1.0 - 2.0 * std::pow(local.waveSpeedsPlus->sWaveVelocity(local.gpIndex) /
+                                  local.waveSpeedsPlus->pWaveVelocity(local.gpIndex),
+                              2));
 
     local.faceAlignedStress22 =
-        local.faceAlignedValuesPlus[QuantityIndices::SYY] + missingSigmaValues;
+        local.faceAlignedValuesPlus[QuantityIndices::YY] + missingSigmaValues;
     local.faceAlignedStress33 =
-        local.faceAlignedValuesPlus[QuantityIndices::SZZ] + missingSigmaValues;
-    local.faceAlignedStress23 = local.faceAlignedValuesPlus[QuantityIndices::SYZ];
+        local.faceAlignedValuesPlus[QuantityIndices::ZZ] + missingSigmaValues;
+    local.faceAlignedStress23 = local.faceAlignedValuesPlus[QuantityIndices::YZ];
   }
 }
 
-void ReceiverOutput::updateLocalTractions(LocalInfo& local, real strength, real strengthSlope) {
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
+                                                       Real<Cfg> strength,
+                                                       Real<Cfg> strengthSlope) {
   const auto component1 = local.iniTraction1 + local.faceAlignedStress12;
   const auto component2 = local.iniTraction2 + local.faceAlignedStress13;
   const auto tracEla = misc::magnitude(component1, component2);
 
-  if constexpr (CoupledImpedance) {
-    // the very solve the friction laws run, so the reconstruction cannot drift away from it: where
-    // the impedance couples the modes of a face the slip is not parallel to the trial traction, and
-    // the strength follows the fault-normal traction, which follows the slip rate
-    const auto& impAndEta = ((local.layer->var<DynamicRupture::ImpAndEta>())[local.ltsId]);
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    // the very solve the friction laws run, so the reconstruction cannot drift away from it: with
+    // an anisotropic impedance the slip is not parallel to the trial traction, and the strength
+    // follows the fault-normal traction, which follows the slip rate
+    const auto& impAndEta =
+        local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
     const auto& impedanceMatrices =
-        ((local.layer->var<DynamicRupture::ImpedanceMatrices>())[local.ltsId]);
+        local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
 
-    // Where the impedance belongs to the node it is formed here, as computeLocalStresses formed it,
-    // and the solve reads it from the stresses of the node, as on the device.
-    [[maybe_unused]] NodalImpedanceT nodal{};
-    if constexpr (NodalImpedance) {
-      nodal = nodalImpedanceAt(local);
-    }
-    const auto faultStresses = stressesOfNode<FaultStresses<Executor::Device>>(nodal);
+    friction_law::common::SlipRateSolution<Cfg> solution{};
+    friction_law::common::solveSlipRate<Cfg>(impAndEta,
+                                             impedanceMatrices,
+                                             local.gpIndex,
+                                             component1,
+                                             component2,
+                                             tracEla,
+                                             strength,
+                                             strengthSlope,
+                                             solution);
 
-    const auto solution = friction_law::common::solveSlipRate(impAndEta,
-                                                              impedanceMatrices,
-                                                              faultStresses,
-                                                              0,
-                                                              component1,
-                                                              component2,
-                                                              tracEla,
-                                                              strength,
-                                                              strengthSlope);
-
-    local.slipRateTangent1 = solution.slipRate * solution.direction1;
-    local.slipRateTangent2 = solution.slipRate * solution.direction2;
-
-    const auto [tractionUpdate1, tractionUpdate2] =
-        friction_law::common::matmulEta(impAndEta,
-                                        impedanceMatrices,
-                                        faultStresses,
-                                        0,
-                                        local.slipRateTangent1,
-                                        local.slipRateTangent2);
-    const auto normalUpdate = friction_law::common::matmulEtaNormal(impAndEta,
-                                                                    impedanceMatrices,
-                                                                    faultStresses,
-                                                                    0,
-                                                                    local.slipRateTangent1,
-                                                                    local.slipRateTangent2);
-
-    local.updatedTraction1 = local.faceAlignedStress12 - tractionUpdate1;
-    local.updatedTraction2 = local.faceAlignedStress13 - tractionUpdate2;
-    local.transientNormalTraction -= normalUpdate;
-
-    // computeLocalStresses maps the traction of the Riemann problem to the velocity of the Godunov
-    // state through the first row of Y+. The friction solve moves that traction, and with a coupled
-    // admittance the two shear components move the fault-normal velocity as well.
-    constexpr std::size_t Count = tensor::Zplus::Shape[0];
-    const auto* __restrict admittance =
-        NodalImpedance ? nodal.admittance : impedanceMatrices.impedance;
-    local.faultNormalVelocity -= admittance[0 * Count + 0] * normalUpdate +
-                                 admittance[1 * Count + 0] * tractionUpdate1 +
-                                 admittance[2 * Count + 0] * tractionUpdate2;
+    applySlipRate(
+        local, solution.slipRate * solution.direction1, solution.slipRate * solution.direction2);
   } else {
     if (tracEla > std::abs(strength)) {
       local.updatedTraction1 =
@@ -703,86 +835,135 @@ void ReceiverOutput::updateLocalTractions(LocalInfo& local, real strength, real 
   }
 }
 
-void ReceiverOutput::projectOntoStrikeAndDip(LocalInfo& local,
-                                             real alongTangent1,
-                                             real alongTangent2,
-                                             const std::array<double, 3>& tangent1,
-                                             const std::array<double, 3>& tangent2,
-                                             const std::array<double, 3>& strike,
-                                             const std::array<double, 3>& dip) {
-  local.slipRateStrike = static_cast<real>(0.0);
-  local.slipRateDip = static_cast<real>(0.0);
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::applySlipRate(LocalInfo<Cfg>& local,
+                                                Real<Cfg> slipRate1,
+                                                Real<Cfg> slipRate2) {
+  const auto& impAndEta = local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
+  const auto& impedanceMatrices =
+      local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
+
+  local.slipRateTangent1 = slipRate1;
+  local.slipRateTangent2 = slipRate2;
+
+  const auto [tractionUpdate1, tractionUpdate2] = friction_law::common::matmulEta<Cfg>(
+      impAndEta, impedanceMatrices, local.gpIndex, slipRate1, slipRate2);
+  const auto normalUpdate = friction_law::common::matmulEtaNormal<Cfg>(
+      impAndEta, impedanceMatrices, local.gpIndex, slipRate1, slipRate2);
+
+  local.updatedTraction1 = local.faceAlignedStress12 - tractionUpdate1;
+  local.updatedTraction2 = local.faceAlignedStress13 - tractionUpdate2;
+  local.transientNormalTraction -= normalUpdate;
+
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    // computeLocalStresses maps the traction of the Riemann problem to the velocity of the Godunov
+    // state through the first row of Y+. The slip moves that traction, and with an anisotropic
+    // admittance the two shear components move the fault-normal velocity as well.
+    constexpr std::size_t Count = tensor::Zplus<Cfg>::Shape[0];
+    local.faultNormalVelocity -=
+        impedanceMatrices.impedance.at(local.gpIndex)[0 * Count + 0] * normalUpdate +
+        impedanceMatrices.impedance.at(local.gpIndex)[1 * Count + 0] * tractionUpdate1 +
+        impedanceMatrices.impedance.at(local.gpIndex)[2 * Count + 0] * tractionUpdate2;
+  }
+}
+
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::projectOntoStrikeAndDip(LocalInfo<Cfg>& local,
+                                                          Real<Cfg> alongTangent1,
+                                                          Real<Cfg> alongTangent2,
+                                                          const std::array<double, 3>& tangent1,
+                                                          const std::array<double, 3>& tangent2,
+                                                          const std::array<double, 3>& strike,
+                                                          const std::array<double, 3>& dip) {
+  local.slipRateStrike = static_cast<Real<Cfg>>(0.0);
+  local.slipRateDip = static_cast<Real<Cfg>>(0.0);
 
   for (size_t i = 0; i < 3; ++i) {
-    const real component = alongTangent1 * tangent1[i] + alongTangent2 * tangent2[i];
+    const Real<Cfg> component = alongTangent1 * tangent1[i] + alongTangent2 * tangent2[i];
     local.slipRateStrike += component * strike[i];
     local.slipRateDip += component * dip[i];
   }
 }
 
-void ReceiverOutput::computeSlipRate(
-    LocalInfo& local,
-    [[maybe_unused]] const std::array<real, 6>& rotatedUpdatedStress,
-    [[maybe_unused]] const std::array<real, 6>& rotatedStress,
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::computeSlipRate(
+    LocalInfo<Cfg>& local,
+    [[maybe_unused]] const std::array<Real<Cfg>, 6>& rotatedUpdatedStress,
+    [[maybe_unused]] const std::array<Real<Cfg>, 6>& rotatedStress,
     [[maybe_unused]] const std::array<double, 3>& tangent1,
     [[maybe_unused]] const std::array<double, 3>& tangent2,
     [[maybe_unused]] const std::array<double, 3>& strike,
     [[maybe_unused]] const std::array<double, 3>& dip) {
 
-  if constexpr (CoupledImpedance) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     // updateLocalTractions resolves the slip direction along with the magnitude, so all that is
     // left is the rotation onto strike and dip. Recovering the slip rate from the traction
     // difference instead would have to invert the full eta, fault-normal row included, since the
-    // shear slip also changes the normal traction -- and in the frame of the face, which the
-    // rotated stresses have left.
+    // shear slip also changes the normal traction.
     projectOntoStrikeAndDip(
         local, local.slipRateTangent1, local.slipRateTangent2, tangent1, tangent2, strike, dip);
   } else {
     // the shear block of eta is a multiple of the identity for every material with an isotropic
-    // frame -- poroelasticity included, where the fluid column does not reach the shear rows --
-    // so a scalar is exact and the order of scaling and rotation does not matter
-    const auto invEtaS = (local.layer->var<DynamicRupture::ImpAndEta>())[local.ltsId].invEtaS;
+    // frame -- poroelasticity included, where the fluid column does not reach the shear rows -- so
+    // a scalar is exact and the order of scaling and rotation does not matter
+    const auto& impAndEta =
+        local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
     local.slipRateStrike =
-        -invEtaS * (rotatedUpdatedStress[misc::voigt::XY] - rotatedStress[misc::voigt::XY]);
+        -impAndEta.invEtaS(local.gpIndex) *
+        (rotatedUpdatedStress[QuantityIndices::XY] - rotatedStress[QuantityIndices::XY]);
     local.slipRateDip =
-        -invEtaS * (rotatedUpdatedStress[misc::voigt::XZ] - rotatedStress[misc::voigt::XZ]);
+        -impAndEta.invEtaS(local.gpIndex) *
+        (rotatedUpdatedStress[QuantityIndices::XZ] - rotatedStress[QuantityIndices::XZ]);
   }
 }
 
-void ReceiverOutput::computeSlipRate(LocalInfo& local,
-                                     const std::array<double, 3>& tangent1,
-                                     const std::array<double, 3>& tangent2,
-                                     const std::array<double, 3>& strike,
-                                     const std::array<double, 3>& dip) {
-  local.slipRateStrike = static_cast<real>(0.0);
-  local.slipRateDip = static_cast<real>(0.0);
+template <typename Derived>
+template <typename Cfg>
+void ReceiverOutputImpl<Derived>::computeSlipRate(LocalInfo<Cfg>& local,
+                                                  const std::array<double, 3>& tangent1,
+                                                  const std::array<double, 3>& tangent2,
+                                                  const std::array<double, 3>& strike,
+                                                  const std::array<double, 3>& dip) {
+  local.slipRateStrike = static_cast<Real<Cfg>>(0.0);
+  local.slipRateDip = static_cast<Real<Cfg>>(0.0);
 
   for (size_t i = 0; i < 3; ++i) {
-    const real factorMinus = (local.faceAlignedValuesMinus[QuantityIndices::V] * tangent1[i] +
-                              local.faceAlignedValuesMinus[QuantityIndices::W] * tangent2[i]);
+    const Real<Cfg> factorMinus = (local.faceAlignedValuesMinus[QuantityIndices::V] * tangent1[i] +
+                                   local.faceAlignedValuesMinus[QuantityIndices::W] * tangent2[i]);
 
-    const real factorPlus = (local.faceAlignedValuesPlus[QuantityIndices::V] * tangent1[i] +
-                             local.faceAlignedValuesPlus[QuantityIndices::W] * tangent2[i]);
+    const Real<Cfg> factorPlus = (local.faceAlignedValuesPlus[QuantityIndices::V] * tangent1[i] +
+                                  local.faceAlignedValuesPlus[QuantityIndices::W] * tangent2[i]);
 
     local.slipRateStrike += (factorMinus - factorPlus) * strike[i];
     local.slipRateDip += (factorMinus - factorPlus) * dip[i];
   }
 }
 
-real ReceiverOutput::computeRuptureVelocity(const Eigen::Matrix<real, 2, 2>& jacobiT2d,
-                                            const LocalInfo& local) {
-  const auto* ruptureTime = getCellData<DynamicRupture::RuptureTime>(local);
+template <typename Derived>
+template <typename Cfg>
+Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
+    const Eigen::Matrix<Real<Cfg>, 2, 2>& jacobiT2d, const LocalInfo<Cfg>& local) {
+  using real = Real<Cfg>;
+  // the rupture times of the points of the face, where the rupture reached them by the time of the
+  // output
+  const auto ruptureTime = [&](std::size_t point) {
+    return eventAt<DynamicRupture::RuptureTime>(local,
+                                                point * Cfg::NumSimulations + local.fusedIndex);
+  };
   real ruptureVelocity = 0.0;
 
   bool needsUpdate{true};
-  for (size_t point = 0; point < misc::NumBoundaryGaussPoints; ++point) {
-    if (ruptureTime[point * multisim::NumSimulations + local.fusedIndex] == 0.0) {
+  for (size_t point = 0; point < misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+    if (ruptureTime(point) == 0.0) {
       needsUpdate = false;
     }
   }
 
   if (needsUpdate) {
-    constexpr int NumPoly = ConvergenceOrder - 1;
+    constexpr int NumPoly = Cfg::ConvergenceOrder - 1;
     constexpr int NumDegFr2d = (NumPoly + 1) * (NumPoly + 2) / 2;
     std::array<double, NumDegFr2d> projectedRT{};
     projectedRT.fill(0.0);
@@ -790,35 +971,42 @@ real ReceiverOutput::computeRuptureVelocity(const Eigen::Matrix<real, 2, 2>& jac
     std::array<double, static_cast<std::size_t>(2 * NumDegFr2d)> phiAtPoint{};
     phiAtPoint.fill(0.0);
 
-    const auto chiTau2dPoints = init::quadpoints::view::create(init::quadpoints::Values);
-    const auto weights = init::quadweights::view::create(init::quadweights::Values);
+    const auto chiTau2dPoints = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
+    const auto weights = init::quadweights<Cfg>::view::create(init::quadweights<Cfg>::Values);
 
-    const auto* rt = getCellData<DynamicRupture::RuptureTime>(local);
-    for (size_t jBndGP = 0; jBndGP < misc::NumBoundaryGaussPoints; ++jBndGP) {
-      const real chi = seissol::multisim::multisimTranspose(chiTau2dPoints, jBndGP, 0);
-      const real tau = seissol::multisim::multisimTranspose(chiTau2dPoints, jBndGP, 1);
+    for (size_t jBndGP = 0; jBndGP < misc::NumBoundaryGaussPoints<Cfg>; ++jBndGP) {
+      const real chi = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 0);
+      const real tau = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 1);
 
-      basisFunction::tri_dubiner::evaluatePolynomials(phiAtPoint.data(), chi, tau, NumPoly);
+      basis_function::face::evaluatePolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
-      for (size_t d = 0; d < NumDegFr2d; ++d) {
-        projectedRT[d] += weights(jBndGP) *
-                          rt[jBndGP * multisim::NumSimulations + local.fusedIndex] * phiAtPoint[d];
+      for (size_t d = 0; std::cmp_less(d, NumDegFr2d); ++d) {
+        projectedRT[d] += weights(jBndGP) * ruptureTime(jBndGP) * phiAtPoint[d];
       }
     }
-    const auto m2inv = seissol::init::M2inv::view::create(seissol::init::M2inv::Values);
-    for (size_t d = 0; d < NumDegFr2d; ++d) {
-      projectedRT[d] *= m2inv(d, d);
+    // the integrals against the face basis, times the inverse of its mass matrix, which is not
+    // diagonal in every basis
+    const auto m2inv = seissol::init::M2inv<Cfg>::view::create(seissol::init::M2inv<Cfg>::Values);
+    const auto integrals = projectedRT;
+    for (size_t d = 0; std::cmp_less(d, NumDegFr2d); ++d) {
+      double projected = 0.0;
+      for (size_t e = 0; std::cmp_less(e, NumDegFr2d); ++e) {
+        if (m2inv.isInRange(d, e)) {
+          projected += m2inv(d, e) * integrals[e];
+        }
+      }
+      projectedRT[d] = projected;
     }
 
     const real chi =
-        seissol::multisim::multisimTranspose(chiTau2dPoints, local.nearestInternalGpIndex, 0);
+        seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 0);
     const real tau =
-        seissol::multisim::multisimTranspose(chiTau2dPoints, local.nearestInternalGpIndex, 1);
-    basisFunction::tri_dubiner::evaluateGradPolynomials(phiAtPoint.data(), chi, tau, NumPoly);
+        seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 1);
+    basis_function::face::evaluateGradPolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
     real dTdChi{0.0};
     real dTdTau{0.0};
-    for (size_t d = 0; d < NumDegFr2d; ++d) {
+    for (size_t d = 0; std::cmp_less(d, NumDegFr2d); ++d) {
       dTdChi += projectedRT[d] * phiAtPoint[2 * d];
       dTdTau += projectedRT[d] * phiAtPoint[2 * d + 1];
     }
@@ -832,15 +1020,11 @@ real ReceiverOutput::computeRuptureVelocity(const Eigen::Matrix<real, 2, 2>& jac
   return ruptureVelocity;
 }
 
-std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
-  return {drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
-          drStorage_->info<DynamicRupture::Mu>().index,
-          drStorage_->info<DynamicRupture::RuptureTime>().index,
-          drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
-          drStorage_->info<DynamicRupture::PeakSlipRate>().index,
-          drStorage_->info<DynamicRupture::DynStressTime>().index,
-          drStorage_->info<DynamicRupture::Slip1>().index,
-          drStorage_->info<DynamicRupture::Slip2>().index};
-}
+template class ReceiverOutputImpl<ImposedSlipRates>;
+template class ReceiverOutputImpl<LinearSlipWeakening>;
+template class ReceiverOutputImpl<LinearSlipWeakeningBimaterial>;
+template class ReceiverOutputImpl<NoFault>;
+template class ReceiverOutputImpl<RateAndState>;
+template class ReceiverOutputImpl<RateAndStateThermalPressurization>;
 
 } // namespace seissol::dr::output

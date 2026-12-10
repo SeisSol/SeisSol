@@ -36,8 +36,8 @@ class OptionalDimTensor(Tensor):
             spp,
             memoryLayoutClass,
             alignStride,
-            temporary=temporary,
             datatype=datatype,
+            temporary=temporary,
         )
 
     def hasOptDim(self):

@@ -8,9 +8,12 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Numerical/TimeBasis.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/TimeCoefficients.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/TimeCoefficients.h"
 
 #include <cstddef>
 #include <variant>
@@ -18,58 +21,51 @@
 
 namespace seissol::kernels::solver::linearck {
 
+template <typename Cfg>
 struct LinearLocalData;
 
+template <typename Cfg>
 class Spacetime;
+template <typename Cfg>
 class Time;
+template <typename Cfg>
 class Local;
+template <typename Cfg>
 class Neighbor;
 
+/// The solver as a configuration `Cfg` runs it, with the kernels of `Cfg`.
+template <typename Cfg>
 struct Solver {
-  using SpacetimeKernelT = Spacetime;
-  using TimeKernelT = Time;
-  using LocalKernelT = Local;
-  using NeighborKernelT = Neighbor;
+  using SpacetimeKernelT = Spacetime<Cfg>;
+  using TimeKernelT = Time<Cfg>;
+  using LocalKernelT = Local<Cfg>;
+  using NeighborKernelT = Neighbor<Cfg>;
 
-  /// The bases of every expansion this solver keeps. It transports only its
-  /// state, so there is one.
-  template <typename RealT>
-  using TimeBasis = seissol::numerical::
-      CompoundTimeBasis<TimeCoefficients, TimeQuadrature, seissol::numerical::MonomialBasis<RealT>>;
+  /// The time basis the cells expand their state in (the monomial basis of the Cauchy-Kovalevskaya
+  /// kernels), and the coefficients its operations take (see StateTimeBasis).
+  using TimeBasis = StateTimeBasis<seissol::numerical::MonomialBasis<Real<Cfg>>,
+                                   Real<Cfg>,
+                                   Cfg::ConvergenceOrder>;
 
-  /// Whether the face flux solvers are built from the flux itself rather than
-  /// from a Godunov state. A Godunov state is a state, so the solver it
-  /// builds maps the state onto itself; a solver that transports more than
-  /// the state cannot use one, and assembles the flux of the face normal
-  /// instead.
-  /// Whether a cell has to keep the integrals it handed its neighbours.
-  ///
-  /// A face flux that is scaled with the larger of the two sides' wave speeds
-  /// has to be formed where both sides are, which is the neighbouring
-  /// integration -- and there a cell's own integrals are not passed in. They
-  /// cannot be rebuilt from its derivatives either, because what it
-  /// transports is not an expansion of its state alone. So the cell keeps
-  /// them, whatever the cluster relations of its faces would otherwise ask
-  /// for: that includes a cell whose faces are all boundaries, which would
-  /// have no buffer at all.
-  static constexpr bool RequiresOwnIntegrals = false;
-
-  /// Whether the predictor has to sample its flux over the step instead of
-  /// integrating it in closed form. A solver that samples is handed the rule to
-  /// sample with; forming one for a solver that does not would cost a little
-  /// per step and answer nothing.
-  static constexpr bool RequiresTimeQuadrature = false;
-
-  static constexpr bool FluxSolverFromTable = false;
-
+  /// Every face type. Where the flux reads the material at the points of a face, the map a
+  /// condition folds into the flux matrix of the face is applied apart (appliesFoldApart).
   static constexpr FaceTypeSupport implementsFaceType(FaceType /*faceType*/) {
     return faceTypeSupported();
   }
 
-  static constexpr std::size_t IntegralsSize = tensor::I::size();
-  static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ>();
+  /// The memory variables of a material with relaxation share the quantity axis with its other
+  /// quantities.
+  static constexpr bool FusedMechanisms = true;
 
-  using LocalData = LinearLocalData;
+  static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
+  static constexpr std::size_t DerivativesSize = yateto::computeFamilySize<tensor::dQ<Cfg>>();
+  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
+  /// derivatives (see kernels::writeFaceTraces).
+  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace<Cfg>>();
+  static constexpr std::size_t FaceDerivativesSize =
+      yateto::computeFamilySize<tensor::faceDerivatives<Cfg>>();
+
+  using LocalData = LinearLocalData<Cfg>;
   using NeighborData = std::monostate;
 };
 

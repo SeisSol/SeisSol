@@ -7,137 +7,194 @@
 
 #include "InitModel.h"
 
-#include "Config.h"
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
-#include "Core/Common/MultipleSimulations.h"
-#include "Core/Common/Real.h"
-#include "Core/Kernels/Common.h"
+#include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/PointGenerators.h"
+#include "Core/Geometry/QueryGenerator.h"
+#include "Core/IO/Easi/EasiContext.h"
+#include "Core/IO/Easi/ReaderBuilder.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Monitoring/RunSummary.h"
 #include "Core/Monitoring/Stopwatch.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Features/DynamicRupture/Setup/DynamicRuptureMatrices.h"
-#include "Features/Plasticity/Physics/Plasticity.h"
-#include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
-#include "Simulation/Estimator.h"
 #include "Simulation/InitProcedure/Internal/Boundary.h"
+#include "Simulation/InitProcedure/Internal/ConfigBoundaryCheck.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
-#include "Simulation/InitProcedure/Internal/Recording.h"
-#include "Simulation/InitProcedure/Internal/Scratchpads.h"
 #include "Simulation/MemoryManager.h"
-#include "Simulation/ParameterDB.h"
 #include "Simulation/Parameters/ModelParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Physics/Energy.h"
+#include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
+#include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/BoundaryMappings.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
+#include "WavePropagation/Setup/DeviceBatches.h"
+#include "WavePropagation/Setup/DirichletCondition.h"
+#include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <array>
-#include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <utils/env.h>
 #include <utils/logger.h>
-#include <utils/stringutils.h>
 #include <vector>
 
 namespace seissol::initializer::initprocedure {
 
 namespace {
 
-using MaterialT = seissol::model::MaterialT;
-using Plasticity = seissol::model::Plasticity;
+// The material of the cell at `position`, which holds it in its own configuration. A function of
+// its own rather than part of the body of the loop over the cells: with the lambda in an OpenMP
+// loop, NVHPC 24.9 runs it wrongly with several threads.
+model::Material* materialAt(LTS::Storage& storage, const StoragePosition& position) {
+  model::Material* material = nullptr;
+  const auto config = storage.layer(position.color).getIdentifier().config;
+  dispatchConfig(config,
+                 [&](auto cfg) { material = &storage.lookup<LTS::MaterialData>(cfg, position); });
+  return material;
+}
 
 template <typename T>
 std::vector<T> queryDB(const std::shared_ptr<seissol::initializer::QueryGenerator>& queryGen,
-                       const std::string& fileName) {
+                       const std::string& fileName,
+                       const seissol::data::EasiContext& easi) {
   std::vector<T> vectorDB;
   seissol::initializer::MaterialParameterDB<T> parameterDB;
   parameterDB.setMaterialVector(&vectorDB);
-  parameterDB.evaluateModel(fileName, *queryGen);
+  parameterDB.evaluate(*seissol::data::buildReader(fileName, {"x", "y", "z"}, easi), *queryGen);
   return vectorDB;
 }
 
-void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
+/// Sets the materials of the cells of the configuration `Cfg`. The cells of the mesh are given by
+/// `ctv`, the ghost cells following the inner ones from `ghostOffset` on; `cells` are the ones of
+/// the configuration, in increasing order. The material file is queried for them only, since
+/// another material need not be defined in the groups of the other cells. Where the run samples
+/// the material inside the cells, it sets those samples as well (LTS::NodalMaterialData), and where
+/// the faces carry their flux at their points (NodalFlux), it queries the material there into
+/// `faceSamples`.
+template <typename Cfg>
+void initializeCellMaterialOfConfig(
+    seissol::SeisSol& seissolInstance,
+    const seissol::initializer::CellToVertexArray& ctv,
+    const std::vector<std::size_t>& cells,
+    std::size_t ghostOffset,
+    const std::unordered_map<int, std::vector<unsigned>>& ghostIdxMap,
+    FaceSamples& faceSamples) {
+  using MaterialT = seissol::model::MaterialOf<Cfg>;
   const auto& seissolParams = seissolInstance.parameters();
   const auto& meshReader = seissolInstance.meshReader();
   initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
 
-  // unpack ghost layer (merely a re-ordering operation, since the CellToVertexArray right now
-  // requires an vector there)
-  std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
-  std::vector<int> ghostGroups;
-  std::unordered_map<int, std::vector<unsigned>> ghostIdxMap;
-  for (const auto& neighbor : meshReader.getGhostlayerMetadata()) {
-    ghostIdxMap[neighbor.first].reserve(neighbor.second.size());
-    for (const auto& metadata : neighbor.second) {
-      ghostIdxMap[neighbor.first].push_back(ghostVertices.size());
-      auto& vertices = ghostVertices.emplace_back();
-      for (size_t i = 0; i < Cell::NumVertices; ++i) {
-        for (size_t j = 0; j < Cell::Dim; ++j) {
-          vertices[i][j] = metadata.vertices[i][j];
-        }
-      }
-      ghostGroups.push_back(metadata.group);
+  // the position of a cell of the mesh among the queried ones
+  const bool allCells = cells.size() == ctv.size;
+  const auto ctvOfConfig =
+      allCells ? ctv : seissol::initializer::CellToVertexArray::subset(ctv, cells);
+  std::vector<std::size_t> positions;
+  if (!allCells) {
+    positions.resize(ctv.size);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+      positions[cells[i]] = i;
     }
   }
+  const auto position = [&](std::size_t cell) { return allCells ? cell : positions[cell]; };
 
-  // just a helper function for better readability
-  const auto getBestQueryGenerator = [&](const seissol::initializer::CellToVertexArray& ctvArray) {
-    return seissol::initializer::getBestQueryGenerator(
-        seissolParams.model.useCellHomogenizedMaterial, ctvArray);
+  // The material of every simulation, from each of their files once; a copy of the cells takes the
+  // one of the simulations it holds, which all name the same file.
+  const parameters::SimulationFiles materialFiles(seissolParams.model.materialFileNames);
+  const auto& simulationSettings = memoryManager.simulationSettings();
+  const auto materialOfCopy = [&](std::size_t copy) {
+    return materialFiles.fileOfSimulation[copy * simulationSettings.fusedCount];
   };
+  const auto queryGen = seissol::initializer::getBestQueryGenerator<MaterialT>(
+      seissolParams.wavePropagation.useCellHomogenizedMaterial, ctvOfConfig, Cfg::ConvergenceOrder);
+  std::vector<std::vector<MaterialT>> materialsDB;
+  materialsDB.reserve(materialFiles.files.size());
+  for (const auto& materialFile : materialFiles.files) {
+    materialsDB.push_back(queryDB<MaterialT>(queryGen, materialFile, seissolInstance.easi()));
+  }
 
-  // material retrieval for copy+interior layers
-  const auto ctvInner = seissol::initializer::CellToVertexArray::fromMeshReader(meshReader);
-  const auto ctvGhost =
-      seissol::initializer::CellToVertexArray::fromVectors(ghostVertices, ghostGroups);
-  const auto ctv = seissol::initializer::CellToVertexArray::join({ctvInner, ctvGhost});
-  const auto ghostOffset = ctvInner.size;
-
-  const auto queryGen = getBestQueryGenerator(ctv);
-  auto materialsDB = queryDB<MaterialT>(queryGen, seissolParams.model.materialFileName);
-
-  // plasticity (if needed)
-
-  const auto plasticityPointwise = seissolParams.model.plasticityPointwise;
-
-  std::array<std::vector<Plasticity>, seissol::multisim::NumSimulations> plasticityDB;
-
-  if (seissolParams.model.plasticity) {
-
-    // plasticity information is only needed on all interior+copy cells.
-    for (size_t i = 0; i < seissol::multisim::NumSimulations; i++) {
-      plasticityDB[i] =
-          queryDB<Plasticity>(std::make_shared<PlasticityPointGenerator>(ctv, plasticityPointwise),
-                              seissolParams.model.plasticityFileNames[i]);
+  // A second sample set, at the points inside the cells the material is sampled at. The
+  // homogenized material a cell carries is an effective medium and not the mean of these, so the
+  // two are asked for separately rather than derived from one another.
+  std::vector<std::vector<MaterialT>> nodalMaterialsDB;
+  if (seissolParams.wavePropagation.materialNodal) {
+    const auto nodalQueryGen = std::make_shared<seissol::initializer::NodalPointGenerator>(
+        ctvOfConfig, seissol::initializer::materialPoints<Cfg>());
+    for (const auto& materialFile : materialFiles.files) {
+      nodalMaterialsDB.push_back(
+          queryDB<MaterialT>(nodalQueryGen, materialFile, seissolInstance.easi()));
     }
   }
 
-#pragma omp parallel for schedule(static)
-  for (size_t i = 0; i < materialsDB.size(); ++i) {
-    auto& cellMat = materialsDB[i];
-    cellMat.initialize(seissolParams.model);
+  // The material where the faces need it, asked for there rather than taken from the samples
+  // inside the cells: the flux of a face is integrated at points of its own, and the two cells
+  // sharing a face each see the material of their own side there.
+  if constexpr (NodalFlux<Cfg>) {
+    const auto faceQueryGen = std::make_shared<seissol::initializer::FacePointGenerator>(
+        ctvOfConfig, seissol::initializer::fluxPoints<Cfg>());
+    for (const auto& materialFile : materialFiles.files) {
+      faceSamples.of<Cfg>().flux.push_back(
+          queryDB<MaterialT>(faceQueryGen, materialFile, seissolInstance.easi()));
+    }
   }
+
+  const auto initializeAll = [&](std::vector<std::vector<MaterialT>>& sets) {
+    for (auto& materials : sets) {
+#pragma omp parallel for schedule(static)
+      for (size_t i = 0; i < materials.size(); ++i) {
+        materials[i].initialize(seissolParams.wavePropagation);
+      }
+    }
+  };
+  initializeAll(materialsDB);
+  initializeAll(nodalMaterialsDB);
+  if constexpr (NodalFlux<Cfg>) {
+    initializeAll(faceSamples.of<Cfg>().flux);
+  }
+  // the samples of the cell `queried` among the queried ones with the material file `file`
+  const auto samplesOf = [&](std::size_t file, std::size_t queried) {
+    return &nodalMaterialsDB[file][queried * LTS::MaterialNodes<Cfg>];
+  };
 
   logDebug() << "Setting cell materials in the storage (for interior and copy layers).";
 
   for (auto& layer : memoryManager.ltsStorage().leaves()) {
-    auto* cellInformation = layer.var<LTS::CellInformation>();
-    auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-    auto* materialDataArray = layer.var<LTS::MaterialData>();
+    if (layer.getIdentifier().config != configIdOf<Cfg>()) {
+      continue;
+    }
+
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    auto* materialDataArray = layer.var<LTS::MaterialData>(Cfg());
+    auto* nodalMaterialArray =
+        nodalMaterialsDB.empty() ? nullptr : layer.var<LTS::NodalMaterialData>(Cfg());
+    auto& cellOf = faceSamples.cellOf.at(layer.id());
+    auto& fileOf = faceSamples.fileOf.at(layer.id());
+    cellOf.resize(layer.size());
+    fileOf.resize(layer.size());
 
     if (layer.getIdentifier().halo == HaloType::Ghost) {
 
@@ -147,21 +204,32 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
         const auto meshId = localSecondaryInformation.meshId;
         const auto& linear = meshReader.linearGhostlayer()[meshId];
 
-        // explicitly use polymorphic pointer arithmetic here
-        // NOLINTNEXTLINE
+        // the layer holds materials of exactly this type
+        // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
         auto& materialData = materialDataArray[cell];
 
         const auto neighborRank = linear.rank;
         const auto neighborRankIdx = linear.inRankIndices[0];
         const auto materialGhostIdx = ghostIdxMap.at(neighborRank)[neighborRankIdx];
-        const auto& localMaterial = materialsDB[materialGhostIdx + ghostOffset];
+        const auto file = materialOfCopy(localSecondaryInformation.copyId);
+        const auto queried = position(materialGhostIdx + ghostOffset);
+        const auto& localMaterial = materialsDB[file][queried];
         initAssign(materialData, localMaterial);
+        cellOf[cell] = queried;
+        fileOf[cell] = file;
+
+        if (nodalMaterialArray != nullptr) {
+          // the samples of a ghost cell, for a fault face whose other side is on another rank; they
+          // come from the same query, which covers the ghost cells already
+          const auto* sampled = samplesOf(file, queried);
+          for (std::size_t node = 0; node < LTS::MaterialNodes<Cfg>; ++node) {
+            initAssign(nodalMaterialArray[cell][node], sampled[node]);
+          }
+        }
       }
     } else {
       auto* materialArray = layer.var<LTS::Material>();
-      auto* plasticityArray =
-          seissolParams.model.plasticity ? layer.var<LTS::Plasticity>() : nullptr;
-      auto* energyDataArray = layer.var<LTS::EnergyData>();
+      auto* energyDataArray = layer.var<LTS::EnergyData>(Cfg());
 
 #pragma omp parallel for schedule(static)
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -169,143 +237,166 @@ void initializeCellMaterial(seissol::SeisSol& seissolInstance) {
         const auto& localSecondaryInformation = secondaryInformation[cell];
         const auto meshId = localSecondaryInformation.meshId;
         auto& material = materialArray[cell];
-        const auto& localMaterial = materialsDB[meshId];
+        const auto file = materialOfCopy(localSecondaryInformation.copyId);
+        const auto queried = position(meshId);
+        const auto& localMaterial = materialsDB[file][queried];
         const auto& localCellInformation = cellInformation[cell];
+        cellOf[cell] = queried;
+        fileOf[cell] = file;
 
-        // explicitly use polymorphic pointer arithmetic here
-        // NOLINTNEXTLINE
+        if (nodalMaterialArray != nullptr) {
+          const auto* sampled = samplesOf(file, queried);
+          for (std::size_t node = 0; node < LTS::MaterialNodes<Cfg>; ++node) {
+            initAssign(nodalMaterialArray[cell][node], sampled[node]);
+          }
+        }
+
+        // the layer holds materials of exactly this type
+        // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
         auto& materialData = materialDataArray[cell];
         initAssign(materialData, localMaterial);
         material.local = &materialData;
 
-        energyDataArray[cell] = model::EnergyCompute<MaterialT>::initEnergyData(materialData);
+        energyDataArray[cell] =
+            model::EnergyCompute<MaterialT>::template initEnergyData<Cfg>(materialData);
 
         for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
           if (isInternalFaceType(localCellInformation.faceTypes[side])) {
             // use the neighbor face material info in case that we are not at a boundary
-            const auto& globalNeighborIndex = localSecondaryInformation.faceNeighbors[side];
-
-            auto* materialNeighbor =
-                &memoryManager.ltsStorage().lookup<LTS::MaterialData>(globalNeighborIndex);
-            material.neighbor[side] = materialNeighbor;
+            material.neighbor[side] = materialAt(memoryManager.ltsStorage(),
+                                                 localSecondaryInformation.faceNeighbors[side]);
           } else {
             // otherwise, use the material from the own cell
             material.neighbor[side] = material.local;
           }
-        }
-
-        // if enabled, set up the plasticity as well
-        if (seissolParams.model.plasticity) {
-          auto& plasticity = plasticityArray[cell];
-          assert(plasticityDB.size() == seissol::multisim::NumSimulations &&
-                 "Plasticity database size mismatch with number of simulations");
-          std::array<const Plasticity*, seissol::multisim::NumSimulations> localPlasticity{};
-          for (size_t i = 0; i < seissol::multisim::NumSimulations; ++i) {
-            const auto pointsPerCell = plasticityPointwise ? model::PlasticityData::PointCount : 1;
-            localPlasticity[i] = &plasticityDB[i][static_cast<std::size_t>(meshId) * pointsPerCell];
-          }
-          initAssign(
-              plasticity,
-              seissol::model::PlasticityData(localPlasticity, material.local, plasticityPointwise));
         }
       }
     }
   }
 }
 
-void initializeCellMatrices(seissol::SeisSol& seissolInstance) {
+FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
+  const auto& meshReader = seissolInstance.meshReader();
+  initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
+  FaceSamples faceSamples;
+  const auto layerCount = memoryManager.ltsStorage().getColorMap().size();
+  faceSamples.cellOf.resize(layerCount);
+  faceSamples.fileOf.resize(layerCount);
+
+  // unpack ghost layer (merely a re-ordering operation, since the CellToVertexArray right now
+  // requires an vector there)
+  std::vector<std::array<std::array<double, Cell::Dim>, Cell::NumVertices>> ghostVertices;
+  std::vector<int> ghostGroups;
+  std::vector<std::uint8_t> ghostVariants;
+  // where the cells may be curved, the ghost cells are, so that a face across ranks is sampled
+  // where it is from both sides
+  std::vector<std::vector<CoordinateT>> ghostNodes;
+  std::unordered_map<int, std::vector<unsigned>> ghostIdxMap;
+  for (const auto& neighbor : meshReader.getGhostlayerMetadata()) {
+    ghostIdxMap[neighbor.first].reserve(neighbor.second.size());
+    for (std::size_t index = 0; index < neighbor.second.size(); ++index) {
+      const auto& metadata = neighbor.second[index];
+      ghostIdxMap[neighbor.first].push_back(ghostVertices.size());
+      auto& vertices = ghostVertices.emplace_back();
+      for (size_t i = 0; i < Cell::NumVertices; ++i) {
+        for (size_t j = 0; j < Cell::Dim; ++j) {
+          vertices[i][j] = metadata.vertices[i][j];
+        }
+      }
+      ghostGroups.push_back(metadata.group);
+      ghostVariants.push_back(static_cast<std::uint8_t>(metadata.variant));
+      if (meshReader.geometryOrder() > 1) {
+        ghostNodes.emplace_back(meshReader.ghostCellNodes(neighbor.first, index));
+      }
+    }
+  }
+
+  // material retrieval for copy+interior layers
+  const auto ctvInner = seissol::initializer::CellToVertexArray::fromMeshReader(meshReader);
+  const auto ctvGhost = seissol::initializer::CellToVertexArray::fromVectors(
+      ghostVertices, ghostGroups, meshReader.geometryOrder(), ghostNodes);
+  const auto ctv = seissol::initializer::CellToVertexArray::join({ctvInner, ctvGhost});
+  const auto ghostOffset = ctvInner.size;
+
+  // every configuration that some cells compute in sets the materials of its cells, which are
+  // the ones of its mesh groups
+  const auto& runConfigs = seissolInstance.parameters().runConfigs;
+  // the configuration of every cell, the ghost cells after the others: the one of its mesh group,
+  // or a companion of it (Element::variant)
+  std::vector<ConfigId> cellConfigs(ctv.size);
+  for (std::size_t cell = 0; cell < ghostOffset; ++cell) {
+    const auto& element = meshReader.getElements()[cell];
+    cellConfigs[cell] = runConfigs.configOfCell(element.group, element.variant);
+  }
+  for (std::size_t ghost = 0; ghost < ghostVariants.size(); ++ghost) {
+    cellConfigs[ghostOffset + ghost] =
+        runConfigs.configOfCell(ghostGroups[ghost], ghostVariants[ghost]);
+  }
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    bool hasCells = false;
+    for (const auto& layer : memoryManager.ltsStorage().leaves()) {
+      hasCells =
+          hasCells || (layer.getIdentifier().config == configIdOf<Cfg>() && layer.size() > 0);
+    }
+    if (hasCells) {
+      std::vector<std::size_t> cells;
+      for (std::size_t cell = 0; cell < ctv.size; ++cell) {
+        if (cellConfigs[cell] == configIdOf<Cfg>()) {
+          cells.push_back(cell);
+        }
+      }
+      initializeCellMaterialOfConfig<Cfg>(
+          seissolInstance, ctv, cells, ghostOffset, ghostIdxMap, faceSamples);
+    }
+  });
+  return faceSamples;
+}
+
+void initializeCellMatrices(seissol::SeisSol& seissolInstance, const FaceSamples& faceSamples) {
   const auto& seissolParams = seissolInstance.parameters();
 
   // \todo Move this to some common initialization place
-  auto& meshReader = seissolInstance.meshReader();
+  const auto& meshReader = seissolInstance.meshReader();
   auto& memoryManager = seissolInstance.memoryManager();
 
-  std::optional<DirichletCondition> dirichletCondition;
-  if (seissolParams.model.hasBoundaryFile) {
-    dirichletCondition = DirichletCondition(seissolParams.model.boundaryFileName);
+  // the Dirichlet conditions of the simulations of the run, from each of their files once
+  const parameters::SimulationFiles boundaryFiles(seissolParams.model.boundaryFileNames);
+  std::vector<std::optional<DirichletCondition>> dirichletConditions(boundaryFiles.files.size());
+  for (std::size_t i = 0; i < boundaryFiles.files.size(); ++i) {
+    if (!boundaryFiles.files[i].empty()) {
+      dirichletConditions[i] = DirichletCondition(seissol::data::buildReader(
+          boundaryFiles.files[i], {"x", "y", "z"}, seissolInstance.easi()));
+    }
   }
 
   // the boundary mappings carry the Dirichlet map, which the flux solvers absorb
-  seissol::initializer::initializeBoundaryMappings(
-      meshReader, dirichletCondition, memoryManager.ltsStorage());
+  seissol::initializer::initializeBoundaryMappings(meshReader,
+                                                   dirichletConditions,
+                                                   boundaryFiles.fileOfSimulation,
+                                                   memoryManager.ltsStorage(),
+                                                   memoryManager.boundaryStorages());
 
-  seissol::initializer::initializeCellLocalMatrices(
-      meshReader, memoryManager.ltsStorage(), memoryManager.clusterLayout(), seissolParams.model);
+  seissol::initializer::initializeCellLocalMatrices(meshReader,
+                                                    memoryManager.ltsStorage(),
+                                                    &memoryManager.boundaryStorages(),
+                                                    memoryManager.clusterLayout(),
+                                                    seissolParams.wavePropagation,
+                                                    faceSamples);
 
-  // the same conversion for the cells this rank does not integrate, which a
-  // fault reads the far side of
-  seissol::initializer::initializeGhostSolverLocalData(memoryManager.ltsStorage());
-
-  if (seissolParams.drParameters.etaDamp != 1.0) {
-    logWarning() << "The \"eta damp\" (=" << seissolParams.drParameters.etaDamp
-                 << ") has been enabled in the timeframe [0,"
-                 << seissolParams.drParameters.etaDampEnd
-                 << ") to mitigate quasi-divergent solutions in the "
-                    "friction law. The results may not conform to the existing benchmarks (which "
-                    "are (mostly) computed with \"eta damp\" = 1).";
+  // what the features take from the model, e.g. the matrices of the faces of the faults
+  for (auto& feature : seissolInstance.features()) {
+    feature->initModel(meshReader, memoryManager.ltsStorage(), memoryManager.backmap());
   }
 
-  seissol::initializer::initializeDynamicRuptureMatrices(
-      meshReader, memoryManager.ltsStorage(), memoryManager.backmap(), memoryManager.drStorage());
-
-  memoryManager.initFrictionData();
-
-  internal::setupRecorders(memoryManager.ltsStorage(),
-                           memoryManager.drStorage(),
-                           seissolParams.model.plasticity,
-                           seissolInstance.gravitationSetup().acceleration);
-
-  auto itmParameters = seissolInstance.parameters().model.itmParameters;
-
-  if (itmParameters.itmEnabled) {
-    auto& timeMirrorManagers = seissolInstance.getTimeMirrorManagers();
-    const double scalingFactor = itmParameters.itmVelocityScalingFactor;
-    const double startingTime = itmParameters.itmStartingTime;
-
-    auto& ltsStorage = memoryManager.ltsStorage();
-    const auto* clusterLayout = &seissolInstance.timeManager().getClusterLayout();
-
-    // fixed to one inversion (if you want more, add a loop here)
-    auto& increaseManager = timeMirrorManagers.emplace_back(seissolInstance);
-    auto& decreaseManager = timeMirrorManagers.emplace_back(seissolInstance);
-
-    initializeTimeMirrorManagers(scalingFactor,
-                                 startingTime,
-                                 &meshReader,
-                                 ltsStorage,
-                                 increaseManager,
-                                 decreaseManager,
-                                 seissolInstance,
-                                 clusterLayout);
-  }
-}
-
-void hostDeviceCoexecution(seissol::SeisSol& seissolInstance) {
   if constexpr (isDeviceOn()) {
-    logInfo() << "Determine Host-Device switchpoint";
-
-    const auto hdswitch = seissolInstance.env().get<std::string>("DEVICE_HOST_SWITCH", "none");
-    bool hdenabled = false;
-    if (hdswitch == "none") {
-      hdenabled = false;
-      logInfo() << "No host-device switching. Everything runs on the GPU.";
-    } else if (hdswitch == "auto") {
-      hdenabled = true;
-      logInfo() << "Automatic host-device switchpoint detection.";
-      const auto hdswitchInt = solver::hostDeviceSwitch();
-      seissolInstance.setExecutionPlaceCutoff(hdswitchInt);
-    } else {
-      hdenabled = true;
-      const auto hdswitchInt = utils::StringUtils::parse<int>(hdswitch);
-      logInfo() << "Manual host-device cutoff set to" << hdswitchInt << ".";
-      seissolInstance.setExecutionPlaceCutoff(hdswitchInt);
-    }
-
-    const bool usmDefault = useUSM();
-
-    if (!usmDefault && hdenabled) {
-      logWarning() << "Using the host-device execution on non-USM systems is not fully supported "
-                      "yet. Expect incorrect results.";
+    // the batches of the wave propagation, and those of the features
+    recordWavePropagation(memoryManager.ltsStorage(),
+                          seissolParams.wavePropagation.gravitationalAcceleration,
+                          &memoryManager.boundaryStorages(),
+                          &memoryManager.surfaceStorage());
+    for (auto& feature : seissolInstance.features()) {
+      feature->recordBatches(memoryManager.ltsStorage());
     }
   }
 }
@@ -319,14 +410,20 @@ void initializeMemoryLayout(seissol::SeisSol& seissolInstance) {
 
     auto& ltsStorage = seissolInstance.memoryManager().ltsStorage();
 
-    seissol::initializer::internal::deriveRequiredScratchpadMemoryForWp(
-        seissolInstance.parameters().model.plasticity, ltsStorage);
-    ltsStorage.allocateScratchPads();
+    sizeWavePropagationScratchpads(ltsStorage);
+    for (auto& feature : seissolInstance.features()) {
+      feature->sizeScratchpads(ltsStorage);
+    }
+    ltsStorage.allocateScratchPads(useScratchpadPerLayer(seissolInstance.env()) ||
+                                           useConcurrentClusters(seissolInstance.env())
+                                       ? initializer::ScratchpadSharing::PerLayer
+                                       : initializer::ScratchpadSharing::Shared);
   }
 
   auto& mm = seissolInstance.memoryManager();
 
-  internal::initBoundaryStorage(mm.boundaryStorage(), mm.ltsStorage());
+  // (the storages of the faces of the boundary conditions are laid out with the cells, see
+  // initLayout)
   internal::initSurfaceStorage(
       mm.surfaceStorage(), mm.ltsStorage(), seissolInstance.freeSurfaceIntegrator());
 }
@@ -339,32 +436,59 @@ void initModel(seissol::SeisSol& seissolInstance) {
   logInfo() << "Begin init model.";
 
   // Call the pre mesh initialization hook
-  seissol::Modules::callHook<ModuleHook::PreModel>();
+  seissolInstance.modules().callHook<ModuleHook::PreModel>();
 
   seissol::Stopwatch watch;
   watch.start();
 
   // these four methods need to be called in this order.
   logInfo() << "Model info:";
-  logInfo() << "Material:" << MaterialT::Text.c_str();
-  logInfo() << "Order:" << ConvergenceOrder;
-  logInfo() << "Precision:"
-            << (Config::Precision == RealType::F32 ? "single (f32)" : "double (f64)");
-  logInfo() << "Number of simulations: " << Config::NumSimulations;
-  logInfo() << "Plasticity:" << (seissolInstance.parameters().model.plasticity ? "on" : "off");
-  logInfo() << "Flux:" << parameters::fluxToString(seissolInstance.parameters().model.flux).c_str();
+  const auto& runConfigs = seissolInstance.parameters().runConfigs;
+  const auto chosen = runConfigs.configs();
+  const auto configs = runConfigs.configsWithCompanions();
+  if (configs.size() == 1) {
+    logInfo() << "Configuration:" << configName(configValue(runConfigs.config)).c_str();
+  } else {
+    // numbered as in the output
+    const std::map<int, ConfigId> groupConfigs(runConfigs.groupConfigs.begin(),
+                                               runConfigs.groupConfigs.end());
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
+      std::string groups = i == 0 ? "the mesh groups without one of their own" : "the mesh groups";
+      for (const auto& [group, config] : groupConfigs) {
+        if (config == chosen[i]) {
+          groups += " " + std::to_string(group);
+        }
+      }
+      logInfo() << "Configuration" << i << ":" << configName(configValue(chosen[i])).c_str()
+                << "for" << groups.c_str();
+    }
+    // the companions, for the cells that need their operator (see closeVariants)
+    for (std::size_t i = chosen.size(); i < configs.size(); ++i) {
+      std::string of;
+      for (std::size_t j = 0; j < chosen.size(); ++j) {
+        if (baseConfig(chosen[j]) == baseConfig(configs[i])) {
+          of += (of.empty() ? "" : ", ") + std::to_string(j);
+        }
+      }
+      logInfo() << "Configuration" << i << ":" << configName(configValue(configs[i])).c_str()
+                << "for the cells of configuration" << of.c_str() << "that need its operator";
+    }
+  }
+  logInfo() << "Plasticity:" << (seissolInstance.parameters().plasticity.enabled ? "on" : "off");
+  logInfo() << "Flux:"
+            << parameters::fluxToString(seissolInstance.parameters().wavePropagation.flux).c_str();
   logInfo() << "Flux near fault:"
-            << parameters::fluxToString(seissolInstance.parameters().model.fluxNearFault).c_str();
+            << parameters::fluxToString(seissolInstance.parameters().wavePropagation.fluxNearFault)
+                   .c_str();
 
   internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
                                  seissolInstance.parameters().initialization.type);
+  internal::checkConfigBoundaries(seissolInstance.memoryManager().ltsStorage());
 
   // init cell materials (needs LTS, to place the material in; this part was translated from
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
-  initializeCellMaterial(seissolInstance);
-
-  hostDeviceCoexecution(seissolInstance);
+  const auto faceSamples = initializeCellMaterial(seissolInstance);
 
   // init memory layout (needs cell material values to initialize e.g. displacements correctly)
   logInfo() << "Initialize Memory layout.";
@@ -372,13 +496,14 @@ void initModel(seissol::SeisSol& seissolInstance) {
 
   // init cell matrices
   logInfo() << "Initialize cell-local matrices.";
-  initializeCellMatrices(seissolInstance);
+  initializeCellMatrices(seissolInstance, faceSamples);
 
-  watch.pause();
-  watch.printTime("Model initialized in:");
+  auto& summary = seissolInstance.runSummary();
+  summary.setRankValue("initModel", watch.pause());
+  summary["time"]["init"]["model"] = monitoring::toJson(watch.printTime("Model initialized in:"));
 
   // Call the post mesh initialization hook
-  seissol::Modules::callHook<ModuleHook::PostModel>();
+  seissolInstance.modules().callHook<ModuleHook::PostModel>();
 
   logInfo() << "End init model.";
 }

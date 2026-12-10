@@ -7,12 +7,14 @@
 
 #include "Features/Plasticity/Solver/DeviceAux/PlasticityAux.h"
 
+#include "Config.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
-#include <cmath>
 #include <cstddef>
 
 #ifdef __HIP__
@@ -25,155 +27,135 @@ using StreamT = cudaStream_t;
 
 namespace seissol::kernels::device::aux::plasticity {
 
-template <typename Tensor>
-__forceinline__ __device__ __host__ constexpr size_t leadDim() {
-  if constexpr (multisim::MultisimEnabled) {
-    return (Tensor::Stop[1] - Tensor::Start[1]) * (Tensor::Stop[0] - Tensor::Start[0]);
-  } else {
-    return Tensor::Stop[0] - Tensor::Start[0];
-  }
-}
-
-static constexpr auto getblock(int size) {
-  if constexpr (multisim::MultisimEnabled) {
-    return dim3(multisim::NumSimulations, size);
+template <typename Cfg>
+constexpr auto getblock(int size) {
+  if constexpr (Cfg::NumSimulations > 1) {
+    return dim3(Cfg::NumSimulations, size);
   } else {
     return dim3(size);
   }
 }
 
+template <typename Cfg>
 __forceinline__ __device__ auto linearidx() {
-  if constexpr (multisim::MultisimEnabled) {
-    return threadIdx.y * multisim::NumSimulations + threadIdx.x;
+  if constexpr (Cfg::NumSimulations > 1) {
+    return threadIdx.y * Cfg::NumSimulations + threadIdx.x;
   } else {
     return threadIdx.x;
   }
 }
 
-__forceinline__ __device__ auto simidx() {
-  if constexpr (multisim::MultisimEnabled) {
-    return threadIdx.x;
-  } else {
-    return 0;
-  }
-}
-
+template <typename Cfg>
 __global__ void
-    kernel_plasticityNonlinear(real** __restrict nodalStressTensors,
-                               real** __restrict pstrainPtr,
+    kernel_plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
+                               Real<Cfg>** __restrict pstrainPtr,
                                unsigned* __restrict isAdjustableVector,
                                std::size_t* __restrict yieldCounter,
-                               const seissol::model::PlasticityData* __restrict plasticity,
-                               real oneMinusIntegratingFactor,
-                               real tV,
-                               real timeStepWidth) {
+                               const seissol::model::PlasticityData<Cfg>* __restrict plasticity,
+                               const unsigned* __restrict cellIndices,
+                               Real<Cfg> oneMinusIntegratingFactor) {
+
+  using real = Real<Cfg>;
+
   real* __restrict qStressNodal = nodalStressTensors[blockIdx.x];
-  real localStresses[NumStressComponents];
+  const seissol::model::PlasticityData<Cfg>& cellPlasticity = plasticity[cellIndices[blockIdx.x]];
 
-  constexpr auto ElementTensorsColumn = leadDim<init::QStressNodal>();
+  // the yield criterion at the node of this thread (see model::plasticity::yieldOfNode)
+  constexpr auto ElementTensorsColumn = multisim::linearDim<Cfg, init::QStressNodal<Cfg>>();
+  real localStresses[model::plasticity::StressComponents];
 #pragma unroll
-  for (int i = 0; i < NumStressComponents; ++i) {
-    localStresses[i] = qStressNodal[linearidx() + ElementTensorsColumn * i];
+  for (int i = 0; i < model::plasticity::StressComponents; ++i) {
+    localStresses[i] = qStressNodal[linearidx<Cfg>() + ElementTensorsColumn * i];
   }
+  const auto node = model::plasticity::yieldOfNode(
+      localStresses,
+      cellPlasticity.cohesionTimesCosAngularFriction[linearidx<Cfg>()],
+      cellPlasticity.sinAngularFriction[linearidx<Cfg>()],
+      oneMinusIntegratingFactor);
 
-  // 1. Compute the mean stress for each node
-  const real meanStress =
-      (localStresses[0] + localStresses[1] + localStresses[2]) / static_cast<real>(3);
-
-// 2. Compute deviatoric stress tensor
-#pragma unroll
-  for (int i = 0; i < 3; ++i) {
-    localStresses[i] -= meanStress;
-  }
-
-  // 3. Compute the second invariant for each node
-  real tau = static_cast<real>(0.5) *
-             (localStresses[0] * localStresses[0] + localStresses[1] * localStresses[1] +
-              localStresses[2] * localStresses[2]);
-  tau += (localStresses[3] * localStresses[3] + localStresses[4] * localStresses[4] +
-          localStresses[5] * localStresses[5]);
-  tau = std::sqrt(tau);
-
-  // 4. Compute the plasticity criteria
-  const real cohesionTimesCosAngularFriction =
-      plasticity[blockIdx.x].cohesionTimesCosAngularFriction[linearidx()];
-  const real sinAngularFriction = plasticity[blockIdx.x].sinAngularFriction[linearidx()];
-  const real taulim = std::max(static_cast<real>(0.0),
-                               cohesionTimesCosAngularFriction - meanStress * sinAngularFriction);
-
+  // the cell is adjusted where one of its nodes yields
   __shared__ bool isAdjusted;
-  if (linearidx() == 0) {
+  if (linearidx<Cfg>() == 0) {
     isAdjusted = false;
   }
   __syncthreads();
-
-  // 5. Compute the yield factor
-  real yieldfactor{};
-  if (tau > taulim) {
+  if (node.yields) {
     isAdjusted = true;
-    yieldfactor = ((taulim / tau) - static_cast<real>(1.0)) * oneMinusIntegratingFactor;
   }
-
-  // 6. Adjust deviatoric stress tensor if a node within a node exceeds the elasticity region
   __syncthreads();
-  if (isAdjusted) {
-    const real factor = plasticity[blockIdx.x].mufactor / (tV * oneMinusIntegratingFactor);
 
-    real* __restrict eta = pstrainPtr[blockIdx.x] + tensor::QStressNodal::size();
+  // the relaxation of the node (see model::plasticity::relaxNode); the nodal stresses hold the
+  // update of the stress afterwards
+  if (isAdjusted) {
+    real* __restrict eta = pstrainPtr[blockIdx.x] + tensor::QStressNodal<Cfg>::size();
     real* __restrict localPstrain = pstrainPtr[blockIdx.x];
 
-    real dudtUpdate = 0;
+    real stressUpdate[model::plasticity::StressComponents];
+    real pstrainUpdate[model::plasticity::StressComponents];
+    const real etaGrowth = model::plasticity::relaxNode(
+        node, cellPlasticity.mufactor[linearidx<Cfg>()], stressUpdate, pstrainUpdate);
 
 #pragma unroll
-    for (int i = 0; i < NumStressComponents; ++i) {
-      const int q = linearidx() + ElementTensorsColumn * i;
-
-      const auto updatedStressNodal = localStresses[i] * yieldfactor;
-
-      const real nodeDuDtPstrain = -factor * updatedStressNodal;
-
-      localPstrain[q] += timeStepWidth * nodeDuDtPstrain;
-      qStressNodal[q] = updatedStressNodal;
-
-      dudtUpdate += nodeDuDtPstrain * nodeDuDtPstrain;
+    for (int i = 0; i < model::plasticity::StressComponents; ++i) {
+      const int q = linearidx<Cfg>() + ElementTensorsColumn * i;
+      localPstrain[q] += pstrainUpdate[i];
+      qStressNodal[q] = stressUpdate[i];
     }
 
-    eta[linearidx()] += timeStepWidth * std::sqrt(static_cast<real>(0.5) * dudtUpdate);
-
-    // update the FLOPs that we've been here
-    // (there's no atomicAdd for unsigned long / sometimes size_t, so take one of the other ones)
-    static_assert(sizeof(unsigned long long) == sizeof(std::size_t));
-    atomicAdd(reinterpret_cast<unsigned long long*>(yieldCounter), 1);
+    eta[linearidx<Cfg>()] += etaGrowth;
   }
-  if (linearidx() == 0) {
+  if (linearidx<Cfg>() == 0) {
     isAdjustableVector[blockIdx.x] = isAdjusted;
+    if (isAdjusted) {
+      // count the cell for the FLOPs of the yield, once, as the CPU does
+      // (there's no atomicAdd for unsigned long / sometimes size_t, so take one of the other ones)
+      static_assert(sizeof(unsigned long long) == sizeof(std::size_t));
+      atomicAdd(reinterpret_cast<unsigned long long*>(yieldCounter), 1);
+    }
   }
 }
 
-void plasticityNonlinear(real** __restrict nodalStressTensors,
-                         real** __restrict pstrainPtr,
+template <typename Cfg>
+void plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
+                         Real<Cfg>** __restrict pstrainPtr,
                          unsigned* __restrict isAdjustableVector,
                          std::size_t* __restrict yieldCounter,
-                         const seissol::model::PlasticityData* __restrict plasticity,
-                         real oneMinusIntegratingFactor,
-                         real tV,
-                         real timeStepWidth,
+                         const seissol::model::PlasticityData<Cfg>* __restrict plasticity,
+                         const unsigned* __restrict cellIndices,
+                         Real<Cfg> oneMinusIntegratingFactor,
                          size_t numElements,
                          void* streamPtr) {
-  // use Stop/Start to include padding (and possibly avoid masked warps/wavefronts)
-  constexpr unsigned NumNodes = init::QStressNodal::Stop[multisim::BasisFunctionDimension] -
-                                init::QStressNodal::Start[multisim::BasisFunctionDimension];
-  const auto block = getblock(NumNodes);
-  const dim3 grid(numElements, 1, 1);
-  auto stream = reinterpret_cast<StreamT>(streamPtr);
-  kernel_plasticityNonlinear<<<grid, block, 0, stream>>>(nodalStressTensors,
-                                                         pstrainPtr,
-                                                         isAdjustableVector,
-                                                         yieldCounter,
-                                                         plasticity,
-                                                         oneMinusIntegratingFactor,
-                                                         tV,
-                                                         timeStepWidth);
+  // a material without the stresses of a solid has nothing that yields; the kernel, which reads the
+  // six stresses, is not even compiled for it
+  if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+    // use Stop/Start to include padding (and possibly avoid masked warps/wavefronts)
+    constexpr unsigned NumNodes = init::QStressNodal<Cfg>::Stop[multisim::BasisDim<Cfg>] -
+                                  init::QStressNodal<Cfg>::Start[multisim::BasisDim<Cfg>];
+    const auto block = getblock<Cfg>(NumNodes);
+    const dim3 grid(numElements, 1, 1);
+    auto stream = reinterpret_cast<StreamT>(streamPtr);
+    kernel_plasticityNonlinear<<<grid, block, 0, stream>>>(nodalStressTensors,
+                                                           pstrainPtr,
+                                                           isAdjustableVector,
+                                                           yieldCounter,
+                                                           plasticity,
+                                                           cellIndices,
+                                                           oneMinusIntegratingFactor);
+  }
 }
+
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template void plasticityNonlinear<Cfg>(                                                          \
+      Real<Cfg> * * __restrict nodalStressTensors,                                                 \
+      Real<Cfg> * * __restrict pstrainPtr,                                                         \
+      unsigned* __restrict isAdjustableVector,                                                     \
+      std::size_t* __restrict yieldCounter,                                                        \
+      const seissol::model::PlasticityData<Cfg>* __restrict plasticity,                            \
+      const unsigned* __restrict cellIndices,                                                      \
+      Real<Cfg> oneMinusIntegratingFactor,                                                         \
+      size_t numElements,                                                                          \
+      void* streamPtr);
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
 
 } // namespace seissol::kernels::device::aux::plasticity

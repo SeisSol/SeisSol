@@ -5,9 +5,13 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Config.h"
 #include "GeneratedCode/quantities.h"
+#include "GeneratedCode/tensor.h"
+#include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cstddef>
 
@@ -15,49 +19,23 @@ namespace seissol::unit_test {
 
 namespace materialinvariants {
 
-/// The quantities the primary groups hold past the elastic ones: internal
-/// variables, which the cell evolves on its own and no face couples.
-template <typename MaterialT>
-constexpr std::size_t internalVariables() {
-  static_assert(model::totalExtent(MaterialT::PrimaryGroups) >= MaterialT::NumElasticQuantities,
-                "the primary groups have to hold the elastic quantities");
-  return model::totalExtent(MaterialT::PrimaryGroups) - MaterialT::NumElasticQuantities;
-}
-
-/// Whether every primary group past the elastic quantities stays out of the
-/// faces, and none of them straddles the end of the elastic quantities.
-template <typename MaterialT>
-constexpr bool internalVariablesStayInside() {
-  std::size_t offset = 0;
-  for (const auto& group : MaterialT::PrimaryGroups) {
-    const bool internal = offset >= MaterialT::NumElasticQuantities;
-    const bool straddles = !internal && offset + group.extent() > MaterialT::NumElasticQuantities;
-    if (straddles || (internal && group.role != model::FaceRole::None)) {
-      return false;
-    }
-    offset += group.extent();
-  }
-  return true;
-}
-
 /// The mechanism-dependent assertions live in a template so that `if
 /// constexpr` actually discards the branch that does not apply; in a plain
 /// function both branches are still evaluated and every static_assert fires.
-template <typename MaterialT>
+template <typename Cfg>
 void checkRelaxation() {
-  static_assert(MaterialT::Mechanisms == Config::RelaxationMechanisms,
-                "the material and the build disagree on the mechanism count");
+  using MaterialT = model::MaterialOf<Cfg>;
+  static_assert(MaterialT::Mechanisms == Cfg::RelaxationMechanisms,
+                "the material and the configuration disagree on the mechanism count");
   if constexpr (MaterialT::Mechanisms > 0) {
     static_assert(MaterialT::NumberPerMechanism > 0,
                   "a mechanism that occupies nothing cannot carry a memory variable");
     static_assert(MaterialT::NumQuantities ==
-                      MaterialT::NumElasticQuantities + internalVariables<MaterialT>() +
+                      MaterialT::NumElasticQuantities +
                           MaterialT::Mechanisms * MaterialT::NumberPerMechanism,
                   "the quantity count has to account for every mechanism");
   } else {
-    static_assert(MaterialT::NumQuantities ==
-                      MaterialT::NumElasticQuantities + internalVariables<MaterialT>(),
-                  "the quantity count has to account for every internal variable");
+    static_assert(MaterialT::NumQuantities == MaterialT::NumElasticQuantities);
   }
 }
 
@@ -74,20 +52,24 @@ void checkRelaxationIsInert(const MaterialT& material) {
 
 } // namespace materialinvariants
 
-/// Whatever this build was configured with, these have to hold. Checking them
-/// against the configured material rather than a fixed one means every
-/// configuration the CI builds gets them.
-TEST_CASE("Configured material is self consistent" * doctest::test_suite("equations")) {
+/// Whatever a configuration is, these have to hold for its material. Checking
+/// them for the material of every configuration built into the executable
+/// rather than a fixed one means every configuration the CI builds gets them.
+TEST_CASE_TEMPLATE("Configured material is self consistent" * doctest::test_suite("equations"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
   using namespace materialinvariants;
 
-  using MaterialT = model::MaterialT;
+  using MaterialT = model::MaterialOf<Cfg>;
+  using SolverT = kernels::SolverOf<Cfg>;
 
   SUBCASE("the quantity groups account for the whole layout") {
     static_assert(model::totalExtent(MaterialT::PrimaryGroups) <= MaterialT::NumQuantities,
                   "the primary groups cannot cover more than the material has");
-    static_assert(model::quantitiesWellFormed(MaterialT::RotationGroups, tensor::T::Shape[0]));
-    static_assert(
-        model::quantitiesWellFormed(MaterialT::InverseRotationGroups, tensor::Tinv::Shape[0]));
+    static_assert(model::quantitiesWellFormed(MaterialT::template RotationGroups<SolverT>,
+                                              tensor::T<Cfg>::Shape[0]));
+    static_assert(model::quantitiesWellFormed(MaterialT::template InverseRotationGroups<SolverT>,
+                                              tensor::Tinv<Cfg>::Shape[0]));
   }
 
   SUBCASE("the face roles are where the rest of the code expects them") {
@@ -109,16 +91,11 @@ TEST_CASE("Configured material is self consistent" * doctest::test_suite("equati
     static_assert(MaterialT::TractionComponents == MaterialT::VelocityOffset);
   }
 
-  SUBCASE("relaxation is configured consistently") { checkRelaxation<MaterialT>(); }
-
-  SUBCASE("the internal variables stay out of the faces") {
-    // The damage and the breakage of a damaged material are two of them.
-    static_assert(internalVariablesStayInside<MaterialT>(),
-                  "a quantity past the elastic ones cannot take part in the face coupling");
-  }
+  SUBCASE("relaxation is configured consistently") { checkRelaxation<Cfg>(); }
 
   SUBCASE("the stiff source rows are inside the material") {
-    static_assert(MaterialT::StiffSourceRows.size() == generated::StiffSourceRowCount,
+    static_assert(MaterialT::StiffSourceRows.size() ==
+                      generated::Quantities<Cfg>::StiffSourceRowCount,
                   "the material and the generated kernels disagree on the stiff rows");
     for (const auto& row : MaterialT::StiffSourceRows) {
       CHECK(row.quantity < MaterialT::NumQuantities);

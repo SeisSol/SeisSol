@@ -10,23 +10,105 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_COMMONDATASTRUCTURES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_COMMONDATASTRUCTURES_H_
 
-#include "Simulation/Parameters/ModelParameters.h"
+#include "Core/Common/MaterialType.h" // IWYU pragma: export
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace seissol::model {
-enum class MaterialType {
-  Solid,
-  Acoustic,
-  Elastic,
-  Viscoelastic,
-  Viscoacoustic,
-  Anisotropic,
-  Poroelastic,
-  Damage
+
+/// One entry of a flux operator, as a scalar of the face times a constant
+/// factor. A face that carries these gives
+///
+///     AplusT(row, column) = sum_a coefficients[a] * factor
+///
+/// over the entries carrying that row and column.
+struct FluxCoefficientEntry {
+  std::size_t coefficient;
+  std::size_t row;
+  std::size_t column;
+  double factor;
+};
+
+/// Where a flux scalar is read off a computed operator. The scalars are not
+/// linear in either material -- the Riemann solver is not -- so they are taken
+/// from the operator rather than assembled from material parameters.
+struct FluxCoefficientSource {
+  std::size_t row;
+  std::size_t column;
+};
+
+/// Where a scalar coefficient of the operator gets its value, which is what
+/// decides whether a cell has to carry it.
+enum class CoefficientOrigin : std::uint8_t {
+  /// Read off the material. It varies from cell to cell, and within a cell
+  /// wherever the material is sampled at the nodal points.
+  Material,
+  /// One number for the whole domain, fixed once the run is set up. The
+  /// relaxation frequencies are the case: they follow the frequency band and
+  /// nothing else, so no material parameter moves them.
+  Global,
+};
+
+/// One entry of a transposed coefficient matrix, written as a scalar
+/// coefficient of the material times a constant factor. A material that
+/// declares these gives
+///
+///     A_dim(row, column) = sum_a coefficients[a] * factor
+///
+/// over the entries carrying that dim, row and column, so that the geometry
+/// and the material can be folded into the matrix separately.
+struct CoefficientEntry {
+  std::size_t coefficient;
+  std::size_t dim;
+  std::size_t row;
+  std::size_t column;
+  double factor;
+};
+
+/// One entry of the inverse weight of a medium, in the same coefficients. The coefficient matrix
+/// of every direction is the inverse weight times one without material, A_d = W^-1 B_d -- for an
+/// elastic medium W^-1 = diag(C, 1/rho) -- so a material that declares these gives
+///
+///     W^-1(column, row) = sum_a coefficients[a] * factor
+///
+/// and the matrices of B_d from the same entries as A_d, with the coefficients it states for that
+/// (getUnweightedCoefficients). Row and column are given as the transposed coefficient matrices
+/// have them, the quantity read first: the transposed operator is B_d^T W^-T. The weight of an
+/// isotropic medium is symmetric, the one of an anisotropic medium is not.
+struct WeightEntry {
+  std::size_t coefficient;
+  std::size_t row;
+  std::size_t column;
+  double factor;
+};
+
+/// The same for a source term, which has no direction. One relaxation
+/// mechanism contributes the whole table, so the mechanism is not an index
+/// here either: a caller walks the table once per mechanism with that
+/// mechanism's coefficients.
+/// One entry of a relaxation mechanism's coupling block, with the column
+/// given relative to that mechanism's block. It carries no coefficient index:
+/// the whole block is weighted by one scalar, and which one that is -- the
+/// relaxation frequency, or nothing at all -- is the solver's decision.
+struct AnelasticCoefficientEntry {
+  std::size_t dim;
+  std::size_t row;
+  std::size_t columnOffset;
+  double factor;
+};
+
+struct SourceCoefficientEntry {
+  std::size_t coefficient;
+  std::size_t row;
+  std::size_t column;
+  double factor;
 };
 
 // the local solvers. CK is the default for elastic, acoustic etc.
@@ -51,6 +133,12 @@ struct StiffSourceRow {
   std::size_t target;
 };
 
+/// The material of the kind `Type` with `Mechanisms` relaxation mechanisms (where it has any); each
+/// material declares itself as its kind next to its datastructure
+/// (WavePropagation/Physics/<material>/Datastructures.h).
+template <MaterialType Type, std::size_t Mechanisms>
+struct MaterialTypeSelector;
+
 struct Material {
   static constexpr std::size_t NumQuantities = 0;      // ?
   static constexpr std::size_t NumberPerMechanism = 0; // ?
@@ -59,11 +147,15 @@ struct Material {
 
   static constexpr std::size_t VelocityOffset = 0;
   static constexpr std::size_t TractionComponents = 0;
+  /// the quantities of the tractions and the velocities of the Riemann problem at a free surface
+  /// of a solid (see getTransposedFreeSurfaceGodunovState()), one wave per traction
+  static constexpr std::array<int, 3> FreeSurfaceTractions{0, 3, 5};
+  static constexpr std::array<int, 3> FreeSurfaceVelocities{6, 7, 8};
   static constexpr std::size_t Mechanisms = 0;                // ?
   static constexpr MaterialType Type = MaterialType::Solid;   // ?
   static constexpr LocalSolver Solver = LocalSolver::Unknown; // ?
-  static inline const std::string Text = "material";
-  static inline const std::array<std::string, NumQuantities> Quantities = {};
+  static const inline std::string Text = "material";
+  static const inline std::array<std::string, NumQuantities> Quantities = {};
   static constexpr std::size_t Parameters = 1; // rho
 
   virtual ~Material() = default;
@@ -73,7 +165,7 @@ struct Material {
   explicit Material(double rho) : rho(rho) {}
   explicit Material(const std::vector<double>& data) : rho(data.at(0)) {}
 
-  virtual void initialize(const initializer::parameters::ModelParameters& parameters) {}
+  virtual void initialize(const initializer::parameters::WavePropagationParameters& parameters) {}
 
   [[nodiscard]] virtual double getMaxWaveSpeed() const = 0;
   [[nodiscard]] virtual double getPWaveSpeed() const = 0;
@@ -122,5 +214,15 @@ struct IsotropicWaveSpeeds {
   double sWaveVelocity;
 };
 } // namespace seissol::model
+
+namespace seissol {
+
+/// the materials of a cell and of its neighbors across its faces
+struct CellMaterialData {
+  seissol::model::Material* local{};
+  seissol::model::Material* neighbor[4]{};
+};
+
+} // namespace seissol
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_COMMONDATASTRUCTURES_H_

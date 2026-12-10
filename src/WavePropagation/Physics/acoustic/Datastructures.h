@@ -11,16 +11,17 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_DATASTRUCTURES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_DATASTRUCTURES_H_
 
-#include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/general/init.h"
+#include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
-#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -33,22 +34,21 @@ struct AcousticMaterial : public Material {
   static constexpr std::size_t Mechanisms = 0;
   static constexpr MaterialType Type = MaterialType::Acoustic;
   static inline const std::string Text = "acoustic";
+  /// The material the Riemann problem at a face of a cell is posed in. Cells of different
+  /// configurations can neighbor each other if their materials pose it in the same one.
+  using RiemannMaterial = AcousticMaterial;
   // The stress-velocity formulation of the elastic model is reused.
   // By definition, the normal stress and pressure are negatives of each other.
   static inline const std::array<std::string, NumQuantities> Quantities = {
       "pprime", "v1", "v2", "v3"};
-  /// The scheme this build advances cells with. The material does not pick
-  /// it; which combinations are allowed is checked when the build is
-  /// configured. It cannot live on the base material, because Config.h
-  /// includes CommonDatastructures.h.
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
 
   static constexpr auto PrimaryGroups = AcousticQuantities;
+  /// The groups of the face rotation as the solver `SolverT` lays out the quantities; every
+  /// solver lays them out alike.
+  template <typename SolverT>
   static constexpr auto RotationGroups = PrimaryGroups;
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups = PrimaryGroups;
-  /// What crosses a face is the state here, so its rotation is the
-  /// state's.
-  static constexpr auto TransportGroups = InverseRotationGroups;
 
   /// Where the velocity components start. Everything reaching for them --
   /// energy output, point sources, initial fields -- goes through this.
@@ -60,12 +60,14 @@ struct AcousticMaterial : public Material {
   static constexpr std::size_t Parameters = 1 + Material::Parameters;
 
   static constexpr bool SupportsDR = false;
+  static constexpr bool SupportsPlasticity = false;
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
   using LocalSpecificData = std::monostate;
   using NeighborSpecificData = std::monostate;
 
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   double lambda{};
@@ -81,6 +83,29 @@ struct AcousticMaterial : public Material {
       : Material(materialValues), lambda(materialValues.at(1)) {}
 
   ~AcousticMaterial() override = default;
+
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell: `sample(i)` at the point i, of the weight `weights[i]` (on the reference tetrahedron,
+  /// whose volume is 1/6). The mean density, and the harmonic
+  /// mean of the bulk modulus.
+  static AcousticMaterial
+      averaged(const std::vector<double>& weights,
+               const std::function<const AcousticMaterial&(std::size_t)>& sample) {
+    double rhoMean = 0.0;
+    double kMeanInv = 0.0;
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      // divided by the volume of the reference tetrahedron
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      rhoMean += material.rho * weight;
+      kMeanInv += 1.0 / material.lambda * weight;
+    }
+
+    AcousticMaterial result{};
+    result.rho = rhoMean;
+    result.lambda = 1.0 / kMeanInv;
+    return result;
+  }
 
   void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const override {
     // We reuse the stiffness tensor of the elastic model.
@@ -117,6 +142,11 @@ inline const std::unordered_map<std::string, double AcousticMaterial::*>
         {"rho", &AcousticMaterial::rho},
         {"lambda", &AcousticMaterial::lambda},
     };
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Acoustic, Mechanisms> {
+  using Type = AcousticMaterial;
+};
 
 } // namespace seissol::model
 

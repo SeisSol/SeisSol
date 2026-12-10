@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_RECEIVERBASEDOUTPUTBUILDER_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_RECEIVERBASEDOUTPUTBUILDER_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/InputAux.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -18,7 +19,6 @@
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/Common.h"
 
 #include <memory>
@@ -36,6 +36,12 @@ class ReceiverBasedOutputBuilder {
 
   void setVariableList(const std::vector<std::size_t>& variables);
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* faceToLtsMap);
+  /// The simulations of the run, of which the faces fuse `fusedSimulations` each; there is a
+  /// receiver for each simulation.
+  void setSimulationCount(std::size_t numSimulations, std::size_t fusedSimulations) {
+    numSimulations_ = numSimulations;
+    fusedSimulations_ = fusedSimulations;
+  }
 
   protected:
   virtual void initTimeCaching() = 0;
@@ -47,9 +53,26 @@ class ReceiverBasedOutputBuilder {
   void initRotationMatrices();
   void initOutputVariables(std::array<bool, std::tuple_size_v<DrVarsT>>& outputMask);
   void initJacobian2dMatrices();
+  void assignNearestGaussianPoints();
   void assignNearestInternalGaussianPoints();
   void assignFaultTags();
   void assignFusedIndices();
+
+  /// The configuration a fault face computes in.
+  [[nodiscard]] ConfigId configOfFace(std::size_t faultFaceIndex) const;
+
+  /// The copy of the fault faces which holds the simulation of a receiver.
+  void assignCopies();
+
+  /// whether the faces of the mesh may be curved, which the output then follows
+  [[nodiscard]] bool curvedFaces() const;
+
+  /**
+   * Moves receivers, given by their coordinates in the reference cell of their plus side, onto the
+   * faces of the mesh, together with the triangles they are written on, where the faces may be
+   * curved. Where the faces are plane, they are on them already.
+   */
+  void placeOnCurvedFaces(Receivers& receivers) const;
 
   const seissol::geometry::MeshReader* meshReader_{nullptr};
   LTS::Storage* wpStorage_{nullptr};
@@ -58,6 +81,8 @@ class ReceiverBasedOutputBuilder {
   std::shared_ptr<ReceiverOutputData> outputData_;
   std::vector<std::size_t> variables_;
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
+  std::size_t numSimulations_{1};
+  std::size_t fusedSimulations_{1};
   int localRank_{-1};
 };
 } // namespace seissol::dr::output

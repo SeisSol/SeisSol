@@ -28,6 +28,8 @@ The checkpoint writing is configured as any other output writer, i.e. you will h
    checkpoint = 1
    checkpointinterval = 0.4
 
+A run writes checkpoints as soon as it gives ``checkpointinterval``; ``checkpoint = 0`` switches them off nonetheless, and without ``checkpointinterval``, a run writes none.
+
 Thus, the checkpoint writer is also influenced by the ASYNC parameters.
 
 The checkpoint writer will, in essence, dump the current simulation data into an Hdf5 file, without altering it.
@@ -73,5 +75,5 @@ For the friction laws, the following is the case:
 Note however, that the following restrictions apply.
 
 * the convergence order of the new simulation needs to be identical (this may be subject to change)
-* the number of simulations needs to match between runs
+* the number of simulations (``SimCount``) and the number of them that a cell fuses need to match between runs; the checkpoint states both, and SeisSol refuses to restart from one that holds other numbers
 * the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general)

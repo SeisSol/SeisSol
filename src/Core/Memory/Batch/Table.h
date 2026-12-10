@@ -12,9 +12,10 @@
 #include "Core/Memory/MemoryAllocator.h"
 #include "EncodedConstants.h"
 
-#include <array>
+#include <cassert>
 #include <memory>
 #include <string>
+#include <typeinfo>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -34,7 +35,8 @@ class GenericTableEntry {
     return deviceArray_.data();
   }
 
-  std::vector<Type> getHostData() { return hostVector_; }
+  // a reference also for non-const entries: e.g. a host function enqueued on a stream still reads
+  // the data after its caller has returned
   [[nodiscard]] const std::vector<Type>& getHostData() const { return hostVector_; }
 
   size_t getSize() { return hostVector_.size(); }
@@ -44,29 +46,51 @@ class GenericTableEntry {
   memory::MemkindArray<Type> deviceArray_;
 };
 
-template <typename KeyType>
-struct GenericTable {
-  using VariableIdType = typename KeyType::Id;
-  using DataType = typename KeyType::DataType;
-
+/// The variables of a batch (see BatchVariable). A layer records its batches in its configuration,
+/// so a variable holds what that configuration holds, e.g. pointers to its reals: `set` takes the
+/// type of the entries from the vector, and `get` names it again.
+class BatchTable {
   public:
-  GenericTable() = default;
-
-  void set(VariableIdType id, std::vector<DataType>& data) {
-    content_[*id] = std::make_shared<GenericTableEntry<DataType>>(data);
+  template <typename Tag, typename DataType>
+  void set(BatchVariable<Tag> /*variable*/, std::vector<DataType>& data) {
+    const auto id = BatchVariable<Tag>::id();
+    if (id >= content_.size()) {
+      content_.resize(id + 1);
+      types_.resize(id + 1, nullptr);
+    }
+    content_[id] = std::make_shared<GenericTableEntry<DataType>>(data);
+    types_[id] = &typeid(DataType);
   }
 
-  auto get(VariableIdType id) { return content_.at(*id).get(); }
+  /// The entries of `variable`; null if the batch has none.
+  template <typename DataType, typename Tag>
+  GenericTableEntry<DataType>* get(BatchVariable<Tag> /*variable*/) {
+    const auto id = BatchVariable<Tag>::id();
+    if (id >= content_.size()) {
+      return nullptr;
+    }
+    assert((types_[id] == nullptr || *types_[id] == typeid(DataType)) &&
+           "a batch variable is read as another type than it was recorded as");
+    return static_cast<GenericTableEntry<DataType>*>(content_[id].get());
+  }
 
-  [[nodiscard]] auto get(VariableIdType id) const { return content_.at(*id).get(); }
+  /// The entries of `variable`; null if the batch has none.
+  template <typename DataType, typename Tag>
+  [[nodiscard]] const GenericTableEntry<DataType>* get(BatchVariable<Tag> /*variable*/) const {
+    const auto id = BatchVariable<Tag>::id();
+    if (id >= content_.size()) {
+      return nullptr;
+    }
+    assert((types_[id] == nullptr || *types_[id] == typeid(DataType)) &&
+           "a batch variable is read as another type than it was recorded as");
+    return static_cast<const GenericTableEntry<DataType>*>(content_[id].get());
+  }
 
   private:
-  std::array<std::shared_ptr<GenericTableEntry<DataType>>, *VariableIdType::Count> content_{};
+  // by the id of the variable
+  std::vector<std::shared_ptr<void>> content_;
+  std::vector<const std::type_info*> types_;
 };
-
-using PointersToRealsTable = GenericTable<inner_keys::Wp>;
-using DrPointersToRealsTable = GenericTable<inner_keys::Dr>;
-using IndicesTable = GenericTable<inner_keys::Indices>;
 
 } // namespace seissol::recording
 

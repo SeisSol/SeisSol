@@ -10,27 +10,12 @@
 
 // IWYU pragma: begin_exports
 
-// Gather all Setup Headers here
-#ifdef SEISSOL_KERNELS_LINEARCK
-#include "WavePropagation/Solver/LinearCK/Setup.h"
-#endif
-#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
-#include "WavePropagation/Solver/LinearCKAnelastic/Setup.h"
-#endif
-#ifdef SEISSOL_KERNELS_NONLINEARCK
-#include "Kernels/NonLinearCK/Setup.h"
-#endif
-#ifdef SEISSOL_KERNELS_STP
-#include "WavePropagation/Solver/STP/Setup.h"
-#endif
+// the setup of the solvers of the build, as the build gathers it (src/configprint.cmake)
+#include "SolverSetup.h"
 
-#include "WavePropagation/Physics/acoustic/Setup.h"
-#include "WavePropagation/Physics/anisotropic/Setup.h"
-#include "WavePropagation/Physics/damage/Model/Setup.h"
-#include "WavePropagation/Physics/elastic/Setup.h"
-#include "WavePropagation/Physics/poroelastic/Setup.h"
-#include "WavePropagation/Physics/viscoacoustic/Setup.h"
-#include "WavePropagation/Physics/viscoelastic/Setup.h"
+// the setup of every material, as the build gathers it from the materials of SeisSol
+// (src/configprint.cmake)
+#include "MaterialSetup.h"
 
 // IWYU pragma: end_exports
 

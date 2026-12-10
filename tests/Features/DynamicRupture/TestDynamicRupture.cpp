@@ -14,10 +14,11 @@
 #include "Output/OutputAux.t.h"
 #include "Output/PickpointSampling.t.h"
 #include "Output/Variables.t.h"
-#include "Physics/Dual.t.h"
-#include "Physics/RateAndStateCommon.t.h"
-#include "Physics/TPCommon.t.h"
+#include "Physics/Dual.t.h"               // IWYU pragma: keep
+#include "Physics/RateAndStateCommon.t.h" // IWYU pragma: keep
+#include "Physics/TPCommon.t.h"           // IWYU pragma: keep
 #include "Setup/AnisotropicImpedance.t.h" // IWYU pragma: keep
+#include "Setup/FaultFlux.t.h"            // IWYU pragma: keep
 #include "Setup/PoroelasticImpedance.t.h" // IWYU pragma: keep
 #include "Setup/ReadParameters.t.h"
 #include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep

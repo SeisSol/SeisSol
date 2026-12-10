@@ -7,13 +7,21 @@
 #ifndef SEISSOL_SRC_CORE_COMMON_TYPEDEFS_H_
 #define SEISSOL_SRC_CORE_COMMON_TYPEDEFS_H_
 
+// the schemes that advance a cell in time (SolverType) and their names, which the build generates
+// from the solvers of SeisSol (SEISSOL_SOLVERS in cmake/confignames.cmake)
+#include "SolverTypes.h" // IWYU pragma: export
+
 namespace seissol {
 
 enum class DRQuadRuleType { Stroud, Dunavant, WitherdenVincent };
 
-/// The scheme that advances a cell in time. Which one a material may use is
-/// decided at configure time, not here.
-enum class SolverType { LinearCK, LinearCKAnelastic, NonLinearCK, STP };
+/// The basis of the polynomials of a cell and of a face (BASIS), with the matrices SeisSol/matrices
+/// writes for it. A checkpoint stores the value, so a basis keeps its number.
+enum class BasisType { Dubiner = 0, DubinerNormalized = 1, Bernstein = 2 };
+
+/// The variant of a configuration: its base, or a companion of it whose material varies inside a
+/// cell (Nodal), or whose cells may be curved as well (Curved); see cmake/configs.cmake.
+enum class OperatorVariant { Standard = 0, Nodal = 1, Curved = 2 };
 
 enum class BuildType { Cpu, Gpu };
 

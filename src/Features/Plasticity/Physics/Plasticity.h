@@ -10,11 +10,13 @@
 
 #include "Alignment.h"
 #include "Core/Common/MultipleSimulations.h"
+#include "Core/Common/Real.h"
+#include "Features/Plasticity/Physics/PlasticityQuantities.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -22,35 +24,42 @@
 namespace seissol::model {
 
 // plasticity information per cell
+template <typename Cfg>
 struct PlasticityData {
-  static constexpr auto PointCount = tensor::vNodes::Shape[0];
+  static constexpr auto PointCount = tensor::vNodes<Cfg>::Shape[0];
 
   // initial loading (stress tensor)
-  alignas(Alignment) real initialLoading[tensor::initialLoading::size()]{};
-  alignas(Alignment) real cohesionTimesCosAngularFriction[tensor::meanStress::size()]{};
-  alignas(Alignment) real sinAngularFriction[tensor::meanStress::size()]{};
+  alignas(Alignment) Real<Cfg> initialLoading[tensor::initialLoading<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> cohesionTimesCosAngularFriction[tensor::meanStress<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> sinAngularFriction[tensor::meanStress<Cfg>::size()]{};
 
-  // depends only on the material (i.e. only relevant for #1297 or multi-fused-material)
-  real mufactor{};
+  // the one quantity here that comes from the material rather than from the plasticity
+  // parameters, and so the one that varies within a cell once the material does: 1 / (2 mubar) at
+  // every node
+  alignas(Alignment) Real<Cfg> mufactor[tensor::meanStress<Cfg>::size()]{};
 
-  PlasticityData(const std::array<const Plasticity*, seissol::multisim::NumSimulations>& plasticity,
-                 const Material* material,
+  /// The plasticity of a cell with the parameters `plasticity` of its fused simulations (at its
+  /// nodes, or one for the cell unless `pointwise`) and the shear modulus `muBar` of its material
+  /// at its nodes.
+  PlasticityData(const std::array<const Plasticity*, Cfg::NumSimulations>& plasticity,
+                 const std::array<double, PointCount>& muBar,
                  bool pointwise) {
-    auto initialLoadingV = init::initialLoading::view::create(initialLoading);
+    auto initialLoadingV = init::initialLoading<Cfg>::view::create(initialLoading);
     initialLoadingV.setZero();
 
     auto cohesionTimesCosAngularFrictionV =
-        init::meanStress::view::create(cohesionTimesCosAngularFriction);
+        init::meanStress<Cfg>::view::create(cohesionTimesCosAngularFriction);
     cohesionTimesCosAngularFrictionV.setZero();
 
-    auto sinAngularFrictionV = init::meanStress::view::create(sinAngularFriction);
+    auto sinAngularFrictionV = init::meanStress<Cfg>::view::create(sinAngularFriction);
     sinAngularFrictionV.setZero();
 
-    for (std::size_t s = 0; s < multisim::NumSimulations; ++s) {
-      auto initialLoadingVS = multisim::simtensor(initialLoadingV, s);
+    using Multisim = multisim::MultisimHelperWrapper<Cfg>;
+    for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+      auto initialLoadingVS = Multisim::simtensor(initialLoadingV, s);
       auto cohesionTimesCosAngularFrictionVS =
-          multisim::simtensor(cohesionTimesCosAngularFrictionV, s);
-      auto sinAngularFrictionVS = multisim::simtensor(sinAngularFrictionV, s);
+          Multisim::simtensor(cohesionTimesCosAngularFrictionV, s);
+      auto sinAngularFrictionVS = Multisim::simtensor(sinAngularFrictionV, s);
 
       for (std::size_t i = 0; i < PointCount; ++i) {
         const auto ii = pointwise ? i : 0;
@@ -69,16 +78,21 @@ struct PlasticityData {
       }
     }
 
-    const auto mubar = material->getMuBar();
-    mufactor = 1.0 / (2.0 * mubar);
+    auto mufactorV = init::meanStress<Cfg>::view::create(mufactor);
+    mufactorV.setZero();
+    for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+      auto mufactorVS = Multisim::simtensor(mufactorV, s);
+      for (std::size_t i = 0; i < PointCount; ++i) {
+        mufactorVS(i) = 1.0 / (2.0 * muBar[i]);
+      }
+    }
   }
 
-  static constexpr std::size_t NumQuantities = 7;
+  static constexpr std::size_t NumQuantities = PlasticityQuantityCount;
   static constexpr std::size_t NumberPerMechanism = 0;
   static constexpr std::size_t Parameters = 9;
   static const inline std::string Text = "plasticity";
-  static inline const std::array<std::string, NumQuantities> Quantities = {
-      "ep_xx", "ep_yy", "ep_zz", "ep_xy", "ep_yz", "ep_xz", "eta"};
+  static const inline std::array<std::string, NumQuantities> Quantities = PlasticityQuantities;
 };
 
 } // namespace seissol::model

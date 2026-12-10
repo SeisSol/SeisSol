@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_VARIANTS_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SETUP_VARIANTS_H_
+
+namespace seissol::geometry {
+class MeshReader;
+} // namespace seissol::geometry
+
+namespace seissol::initializer {
+
+/**
+ * The variants the cells of the partitioned mesh compute in (Element::variant, see
+ * OperatorVariant), from what each needs itself, which was decided with its time step:
+ *
+ * - a cell next to one whose material varies inside it takes at least the nodal variant: the flux
+ *   of their common face is formed at the points of the face on both sides, from the material of
+ *   both sides there, and only a nodal cell forms it so; where its own material does not vary, its
+ *   samples agree, and the face it shares with a cell of the base forms the flux the base forms;
+ * - the two sides of a fault face take the higher of their variants, since a face of a fault lies
+ *   between cells of one configuration.
+ *
+ * Exchanges the variants with the neighbouring ranks as it goes (the ghost metadata of the mesh),
+ * and leaves the ghost cells with their final ones.
+ */
+void closeVariants(geometry::MeshReader& meshReader);
+
+} // namespace seissol::initializer
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SETUP_VARIANTS_H_

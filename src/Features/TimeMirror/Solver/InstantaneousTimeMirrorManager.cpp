@@ -7,15 +7,21 @@
 
 #include "InstantaneousTimeMirrorManager.h"
 
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Modules/Module.h"
 #include "Core/Modules/Modules.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Simulation/Parameters/ModelParameters.h"
-#include "Simulation/SeisSol.h"
+#include "Features/TimeMirror/ITMParameters.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/CellLocalMatrices.h"
+#include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/Storage.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <cstddef>
 #include <utils/logger.h>
@@ -59,25 +65,34 @@ void checkSupported(const model::Material& material,
 }
 } // namespace
 
-InstantaneousTimeMirrorManager::InstantaneousTimeMirrorManager(seissol::SeisSol& seissolInstance)
-    : seissolInstance_(seissolInstance) {}
+InstantaneousTimeMirrorManager::InstantaneousTimeMirrorManager(
+    RunContext& run,
+    initializer::parameters::ITMParameters itm,
+    initializer::parameters::WavePropagationParameters wavePropagation)
+    : run_(run), itm_(itm), wavePropagation_(wavePropagation) {}
 
 InstantaneousTimeMirrorManager::~InstantaneousTimeMirrorManager() = default;
 
-void InstantaneousTimeMirrorManager::init(double velocityScalingFactor,
-                                          double triggerTime,
-                                          seissol::geometry::MeshReader* meshReader,
-                                          LTS::Storage& ltsStorage,
-                                          const initializer::ClusterLayout* clusterLayout) {
+void InstantaneousTimeMirrorManager::init(
+    double velocityScalingFactor,
+    double triggerTime,
+    seissol::geometry::MeshReader* meshReader,
+    LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages,
+    const initializer::ClusterLayout* clusterLayout,
+    const std::vector<solver::AbstractTimeCluster*>& clusters) {
 
-  const auto itmParameters = seissolInstance_.parameters().model.itmParameters;
+  const auto& itmParameters = itm_;
   const auto reflectionType = itmParameters.itmReflectionType;
 
   // check over all cells (cheap; though it can be reduced to at most one per layer)
   for (auto& layer : ltsStorage.leaves()) {
-    for (std::size_t i = 0; i < layer.size(); ++i) {
-      checkSupported(layer.cellRef(i).get<LTS::MaterialData>(), reflectionType);
-    }
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      const auto* materials = layer.var<LTS::MaterialData>(cfg);
+      for (std::size_t i = 0; i < layer.size(); ++i) {
+        checkSupported(materials[i], reflectionType);
+      }
+    });
   }
 
   isEnabled_ = true; // This is to sync just before and after the ITM. This does not toggle the ITM.
@@ -86,9 +101,11 @@ void InstantaneousTimeMirrorManager::init(double velocityScalingFactor,
   this->triggerTime_ = triggerTime;
   this->meshReader_ = meshReader;
   this->ltsStorage_ = &ltsStorage;
+  this->boundaryStorages_ = &boundaryStorages;
   this->clusterLayout_ = clusterLayout;
+  this->clusters_ = clusters;
   setSyncInterval(triggerTime);
-  Modules::registerHook(*this, ModuleHook::SynchronizationPoint);
+  run_.modules().registerHook(*this, ModuleHook::SynchronizationPoint);
 }
 
 void InstantaneousTimeMirrorManager::syncPoint(double currentTime) {
@@ -107,8 +124,14 @@ void InstantaneousTimeMirrorManager::syncPoint(double currentTime) {
   updateVelocities();
 
   logInfo() << "Updating CellLocalMatrices";
-  initializer::initializeCellLocalMatrices(
-      *meshReader_, *ltsStorage_, *clusterLayout_, seissolInstance_.parameters().model);
+  // a run with the time mirror has one material per cell (see SeisSolParameters), so the faces
+  // carry no flux at their points
+  initializer::initializeCellLocalMatrices(*meshReader_,
+                                           *ltsStorage_,
+                                           boundaryStorages_,
+                                           *clusterLayout_,
+                                           wavePropagation_,
+                                           initializer::FaceSamples{});
 
 #ifdef ACL_DEVICE
   void* stream = device::DeviceInstance::instance().api().getDefaultStream();
@@ -127,7 +150,7 @@ void InstantaneousTimeMirrorManager::syncPoint(double currentTime) {
 }
 
 void InstantaneousTimeMirrorManager::updateVelocities() {
-  const auto itmParameters = seissolInstance_.parameters().model.itmParameters;
+  const auto& itmParameters = itm_;
   const auto reflectionType = itmParameters.itmReflectionType;
 
   const auto updateMaterial = [&](model::Material& material) {
@@ -166,17 +189,19 @@ void InstantaneousTimeMirrorManager::updateVelocities() {
   };
 
   for (auto& layer : ltsStorage_->leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      auto* materials = layer.var<LTS::MaterialData>(cfg);
 
 #pragma omp parallel for schedule(static)
-    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      auto& material = layer.cellRef(cell).get<LTS::MaterialData>();
-      updateMaterial(material);
-    }
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        updateMaterial(materials[cell]);
+      }
+    });
   }
 }
 
 void InstantaneousTimeMirrorManager::updateTimeSteps() {
-  const auto itmParameters = seissolInstance_.parameters().model.itmParameters;
+  const auto& itmParameters = itm_;
   const auto reflectionType = itmParameters.itmReflectionType;
 
   const double timeStepScaling =
@@ -197,23 +222,31 @@ void InstantaneousTimeMirrorManager::scaleClusterTimes(double scalingFactor) {
   }
 }
 
-void InstantaneousTimeMirrorManager::setClusterVector(
-    const std::vector<seissol::time_stepping::AbstractTimeCluster*>& clusters) {
-  this->clusters_ = clusters;
-}
-
 void initializeTimeMirrorManagers(double scalingFactor,
                                   double triggerTime,
                                   seissol::geometry::MeshReader* meshReader,
                                   LTS::Storage& ltsStorage,
+                                  Boundary::Storages& boundaryStorages,
                                   InstantaneousTimeMirrorManager& increaseManager,
                                   InstantaneousTimeMirrorManager& decreaseManager,
-                                  seissol::SeisSol& seissolInstance,
-                                  const initializer::ClusterLayout* clusterLayout) {
-  increaseManager.init(scalingFactor, triggerTime, meshReader, ltsStorage, clusterLayout);
-  auto itmParameters = seissolInstance.parameters().model.itmParameters;
-  const double eps = itmParameters.itmDuration;
+                                  const initializer::parameters::ITMParameters& itm,
+                                  const initializer::ClusterLayout* clusterLayout,
+                                  const std::vector<solver::AbstractTimeCluster*>& clusters) {
+  increaseManager.init(scalingFactor,
+                       triggerTime,
+                       meshReader,
+                       ltsStorage,
+                       boundaryStorages,
+                       clusterLayout,
+                       clusters);
+  const double eps = itm.itmDuration;
 
-  decreaseManager.init(1 / scalingFactor, triggerTime + eps, meshReader, ltsStorage, clusterLayout);
+  decreaseManager.init(1 / scalingFactor,
+                       triggerTime + eps,
+                       meshReader,
+                       ltsStorage,
+                       boundaryStorages,
+                       clusterLayout,
+                       clusters);
 };
 } // namespace seissol::physics

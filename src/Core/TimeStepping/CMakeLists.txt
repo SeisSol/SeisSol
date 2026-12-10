@@ -6,10 +6,10 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 add_library(seissol-timestepping OBJECT
-    AbstractGhostTimeCluster.cpp
-    AbstractTimeCluster.cpp
+    Actor/AbstractTimeCluster.cpp
+    Actor/ActorState.cpp
     Actor/ActorStateStatistics.cpp
-    ActorState.cpp
+    Actor/StepParams.cpp
     Clustering/ClusterHistogram.cpp
     Clustering/ClusterLadder.cpp
     Clustering/ClusterSmoother.cpp
@@ -20,18 +20,35 @@ add_library(seissol-timestepping OBJECT
     Clustering/GridLadderSearch.cpp
     Clustering/LadderOptimizer.cpp
     Clustering/LatticeDpSearch.cpp
+    Clustering/MeshPartitioning.cpp
     Clustering/TimestepHistogram.cpp
+    Clustering/VertexWeights/MeasuredWeights.cpp
     Clustering/VertexWeights/VertexWeightModel.cpp
     Clustering/VertexWeights/WeightsModels.cpp
-    CommunicationManager.cpp
-    DirectGhostTimeCluster.cpp
-    GhostTimeClusterWithCopy.cpp
+    Compute/CellCluster.cpp
+    Compute/ClusterClock.cpp
+    Compute/ComputeCluster.cpp
+    Compute/FaceCluster.cpp
+    Halo/CommunicationManager.cpp
+    Halo/GhostCluster.cpp
+    Halo/HaloCheck.cpp
+    Halo/Mpi/MpiHaloTransport.cpp
+    Halo/Mpi/StagedMpiHaloTransport.cpp
+    Halo/TaskHaloTransport.cpp
+    HaloTransportFactory.cpp
+    Layout/CellLayout.cpp
     Layout/ClusterLayout.cpp
     Layout/GlobalTimestep.cpp
     Layout/Halo.cpp
-    TimeCluster.cpp
+    Layout/LtsSetup.cpp
+    Layout/MeshLayout.cpp
+    LtsParameters.cpp
+    Plan/SuperStepRecorder.cpp
+    Plan/TimeSteppingPlan.cpp
     TimeManager.cpp
 )
 
 target_link_libraries(seissol-timestepping PUBLIC seissol-common-properties)
+# the clustering of the cells of a mesh of PUML, and the costs measured before in HDF5
+target_link_libraries(seissol-timestepping PUBLIC seissol-dep-puml seissol-dep-hdf5)
 target_link_libraries(seissol-lib PUBLIC seissol-timestepping)

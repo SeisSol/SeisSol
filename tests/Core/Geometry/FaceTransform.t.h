@@ -57,7 +57,7 @@ inline auto samplePointsOnReferenceFace(std::mt19937& rng, int count) -> std::ve
 
 TEST_CASE("Reference face map" * doctest::test_suite("geometry")) {
   constexpr double Epsilon = 1e-14;
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 rng(20260928);
   const auto points = samplePointsOnReferenceFace(rng, 200);
 
@@ -97,7 +97,7 @@ TEST_CASE("Reference face map" * doctest::test_suite("geometry")) {
       const AffineFaceTransform face(cellTransform, ReferenceFaceMap(side));
       const auto corners = face.vertices();
       for (std::size_t vertex = 0; vertex < Face::NumVertices; ++vertex) {
-        const auto expected = cellVertices[MeshTools::FACE2NODES[side][vertex]];
+        const auto& expected = cellVertices[MeshTools::FACE2NODES[side][vertex]];
         REQUIRE((corners[vertex] - expected).norm() == AbsApprox(0.0).epsilon(Epsilon));
       }
     }
@@ -106,7 +106,7 @@ TEST_CASE("Reference face map" * doctest::test_suite("geometry")) {
 
 TEST_CASE("Affine face transform" * doctest::test_suite("geometry")) {
   constexpr double Epsilon = 1e-12;
-  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 rng(20260929);
 
   // a well-shaped tetrahedron, so that the geometric quantities below are not dominated by
@@ -166,6 +166,21 @@ TEST_CASE("Affine face transform" * doctest::test_suite("geometry")) {
       REQUIRE(basis[0].dot(basis[2]) == AbsApprox(0.0).epsilon(Epsilon));
       REQUIRE(basis[1].dot(basis[2]) == AbsApprox(0.0).epsilon(Epsilon));
       REQUIRE((basis[0].cross(basis[1]) - basis[2]).norm() == AbsApprox(0.0).epsilon(Epsilon));
+    }
+  }
+
+  SUBCASE("Its face-aligned basis is the same at every point of the face") {
+    const auto points = samplePointsOnReferenceFace(rng, 20);
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      const AffineFaceTransform face(cell, ReferenceFaceMap(side));
+      const auto basis = face.faceAlignedBasis();
+      for (const auto& point : points) {
+        const auto atPoint = face.faceAlignedBasis(point);
+        for (std::size_t i = 0; i < Cell::Dim; ++i) {
+          REQUIRE((atPoint[i] - basis[i]).norm() ==
+                  AbsApprox(0.0).epsilon(Epsilon * (1.0 + basis[i].norm())));
+        }
+      }
     }
   }
 

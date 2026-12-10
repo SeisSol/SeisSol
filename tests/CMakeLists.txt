@@ -29,6 +29,13 @@ configure_file(
     ${CMAKE_CURRENT_BINARY_DIR}/Testing/mesh-offgrid-permuted.h5
     COPYONLY
 )
+foreach(highOrderMesh cube2-o2-permuted.h5 cube2-o3.h5 cube2-o2-straight.h5)
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/Core/Geometry/${highOrderMesh}
+        ${CMAKE_CURRENT_BINARY_DIR}/Testing/${highOrderMesh}
+        COPYONLY
+    )
+endforeach()
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/TimeStepping/Clustering/material.yaml
     ${CMAKE_CURRENT_BINARY_DIR}/Testing/material.yaml
@@ -80,6 +87,25 @@ target_include_directories(seissol-test-base INTERFACE ${CMAKE_CURRENT_SOURCE_DI
 target_include_directories(seissol-test-base INTERFACE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(seissol-test-base INTERFACE YATETO_TESTING_NO_FLOP_COUNTER)
 
+# Each layer links on its own: an executable of all its objects and those of the layers below it
+# (and those of the generated code), which may leave no symbol undefined, shows that none of them
+# uses a layer above or beside it: the core no wave propagation, feature or composition; the wave
+# propagation no feature or composition; a feature no other feature and no composition.
+# scripts/ci/layering.py checks the includes.
+get_property(SEISSOL_CORE_TARGETS GLOBAL PROPERTY SEISSOL_CORE_TARGETS)
+add_executable(seissol-core-link LayerLink.cpp)
+target_link_libraries(seissol-core-link PRIVATE
+    ${SEISSOL_CORE_TARGETS} seissol-kernel-lib seissol-common-properties)
+add_executable(seissol-wavepropagation-link LayerLink.cpp)
+target_link_libraries(seissol-wavepropagation-link PRIVATE
+    ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-kernel-lib seissol-common-properties)
+foreach(feature dynamicrupture initialconditions plasticity sourceterm timemirror)
+  add_executable(seissol-${feature}-link LayerLink.cpp)
+  target_link_libraries(seissol-${feature}-link PRIVATE
+      ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-${feature} seissol-kernel-lib
+      seissol-common-properties)
+endforeach()
+
 # =============================================================================
 # Helper function: add a per-module test executable
 # =============================================================================
@@ -112,7 +138,7 @@ function(seissol_add_test_module NAME)
     if (NOT NEW_BINARY_NAMING)
         set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "SeisSol_test_${NAME}_${EXE_NAME_PREFIX}")
     else()
-        set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "testseissol-${NAME}-${NAME_SUFFIX}")
+        set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "testseissol-${NAME}${NAME_SUFFIX}")
     endif()
 endfunction()
 
@@ -122,17 +148,23 @@ endfunction()
 # =============================================================================
 #
 # Usage:
-#   seissol_add_mpi_test_module(<n> <ranks> <source1> [<source2> ...])
+#   seissol_add_mpi_test_module(<n> <ranks> <source1> [<source2> ...] [LIBRARIES <target> ...])
 #
 # Like seissol_add_test_module, but both discovery and execution run under
-# mpirun -n <ranks>.  doctest_discover_tests tolerates the duplicate stdout
-# from multiple ranks during --list-test-cases.
+# mpirun -n <ranks>; LIBRARIES replace seissol-test-base, which links all of SeisSol (the objects
+# of an OBJECT library only go into a target that links it itself).  Only rank 0 lists the tests (see TestMain.cpp), so that
+# each is registered once rather than once per rank, and a test takes a core
+# per rank, so that CTest starts no more of them at a time than there are cores.
 #
 function(seissol_add_mpi_test_module NAME RANKS)
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "" "LIBRARIES")
+    if (NOT ARG_LIBRARIES)
+        set(ARG_LIBRARIES seissol-test-base)
+    endif()
     set(TARGET_NAME "seissol-test-${NAME}")
 
-    add_executable(${TARGET_NAME} ${ARGN} TestMain.cpp)
-    target_link_libraries(${TARGET_NAME} PRIVATE seissol-test-base)
+    add_executable(${TARGET_NAME} ${ARG_UNPARSED_ARGUMENTS} TestMain.cpp)
+    target_link_libraries(${TARGET_NAME} PRIVATE ${ARG_LIBRARIES})
 
     # use the MPI command; append the rank count
     separate_arguments(_CMD_LIST NATIVE_COMMAND ${TESTING_COMMAND_MPI})
@@ -144,19 +176,24 @@ function(seissol_add_mpi_test_module NAME RANKS)
         doctest_discover_tests(${TARGET_NAME}
             ADD_LABELS 1
             TEST_PREFIX "${NAME}/"
+            PROPERTIES PROCESSORS ${RANKS}
         )
     endif()
 
     if (NOT NEW_BINARY_NAMING)
         set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "SeisSol_test_${NAME}_${EXE_NAME_PREFIX}")
     else()
-        set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "testseissol-${NAME}-${NAME_SUFFIX}")
+        set_target_properties(${TARGET_NAME} PROPERTIES OUTPUT_NAME "testseissol-${NAME}${NAME_SUFFIX}")
     endif()
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Per-module test targets
+# Per-layer test targets
 # ---------------------------------------------------------------------------
+#
+# The tests mirror src/: a folder of the tests holds those of the folder of src/ of the same path,
+# and its file Test<Folder>.cpp gathers them (scripts/ci/restructure_tests.py ordered them so).
+# Each layer is one test executable.
 
 seissol_add_test_module(core
     Core/Common/TestCommon.cpp
@@ -187,6 +224,15 @@ seissol_add_test_module(features
 seissol_add_test_module(simulation
     Simulation/TestSimulation.cpp
 )
+
+# =============================================================================
+# Multi-rank MPI test targets
+# =============================================================================
+#
+# These tests are executed via  mpirun -n <N>  and exercise MPI collectives,
+# parallel statistics, and cross-rank data redistribution; the files Test<Folder>MPI.cpp gather
+# them.
+
 seissol_add_mpi_test_module(core-mpi 4
     Core/Geometry/TestGeometryMPI.cpp
     Core/IO/TestIOMPI.cpp
@@ -195,19 +241,19 @@ seissol_add_mpi_test_module(core-mpi 4
     Core/TimeStepping/TestTimeSteppingMPI.cpp
 )
 
-if (NETCDF)
-    seissol_add_test_module(reader      Reader/ReaderTest.cpp)
-endif()
+# SeisSol as an engine (see Engine/Engine.t.h): a simulation of the core and the wave propagation
+# alone, which links nothing above them (as seissol-wavepropagation-link), on two ranks.
+add_library(seissol-test-engine-base INTERFACE)
+target_link_libraries(seissol-test-engine-base INTERFACE seissol-external)
+target_include_directories(seissol-test-engine-base INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(seissol-test-engine-base INTERFACE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(seissol-test-engine-base INTERFACE YATETO_TESTING_NO_FLOP_COUNTER)
 
-# =============================================================================
-# Multi-rank MPI test targets (WS2)
-# =============================================================================
-#
-# These tests are executed via  mpirun -n <N>  and exercise MPI collectives,
-# parallel statistics, and cross-rank data redistribution.
-
-
-
+seissol_add_mpi_test_module(engine 2
+    Engine/TestEngine.cpp
+    LIBRARIES ${SEISSOL_CORE_TARGETS} seissol-wavepropagation seissol-kernel-lib
+        seissol-common-properties seissol-test-engine-base
+)
 
 # =============================================================================
 # Handle TESTING_GENERATED kernel sources
@@ -220,9 +266,19 @@ endif()
 if (TESTING_GENERATED)
     set(_GENERATED_KERNEL_TARGETS seissol-test-wavepropagation)
 
+    # A generated test compares a kernel of the library with a reference the test computes itself,
+    # which needs little optimization to run fast; with -O1, the tests compile several times as
+    # fast as with -O3.
+    set_source_files_properties(${SEISSOL_CODEGEN_TESTS} PROPERTIES
+        COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-O1>")
+    if (WARNINGS_AS_ERRORS)
+        # what the generated code looks like is up to yateto
+        set_property(SOURCE ${SEISSOL_CODEGEN_TESTS} APPEND PROPERTY COMPILE_OPTIONS -Wno-error)
+    endif()
+
     foreach(_TGT IN LISTS _GENERATED_KERNEL_TARGETS)
         if (WITH_GPU)
-            make_device_hostapi_lib(${_TGT}-device ${SEISSOL_CODEGEN_TESTS})
+            make_device_hostapi_lib(${_TGT}-device "${SEISSOL_CODEGEN_TESTS}")
             target_link_libraries(${_TGT}-device PRIVATE seissol-kernel-lib)
             target_link_libraries(${_TGT}-device PRIVATE seissol-external)
             target_include_directories(${_TGT}-device PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -233,7 +289,7 @@ if (TESTING_GENERATED)
             if (NOT NEW_BINARY_NAMING)
                 set_target_properties(${_TGT}-device PROPERTIES OUTPUT_NAME "SeisSol_testdevice_${EXE_NAME_PREFIX}")
             else()
-                set_target_properties(${_TGT}-device PROPERTIES OUTPUT_NAME "testdeviceseissol-${NAME_SUFFIX}")
+                set_target_properties(${_TGT}-device PROPERTIES OUTPUT_NAME "testdeviceseissol${NAME_SUFFIX}")
             endif()
         else()
             target_sources(${_TGT} PRIVATE ${SEISSOL_CODEGEN_TESTS})

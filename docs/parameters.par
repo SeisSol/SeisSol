@@ -8,8 +8,16 @@
 ! A sample SeisSol parameter file, with all options explained.
 
 &equations
+!configuration the cells compute in, by name, as the build lists them (e.g. elastic-o4-f64); the first one built if not given
+!Configuration = 'elastic-o4-f64'
+!mesh groups whose cells compute in another configuration: "groups:configuration" entries, separated by ";", the groups separated by ","
+!ConfigMap = '2,3:viscoelastic-m3-o4-f64; 4:elastic-o5-f64'
+!number of simulations to run; with a configuration that fuses N simulations, ceil(SimCount/N) copies of the cells hold them. The N of the configuration if not given
+!SimCount = 8
 !yaml file defining spatial dependance of material properties
 MaterialFileName = '33_layered_constant.yaml'
+!MaterialFileName<i>: the material of the simulation i >= 1 of the run (counted from 0), the one of MaterialFileName if not given; the simulations fused into a cell share their material, so only a copy of the cells (see SimCount) can take another one
+!MaterialFileName8 = '33_layered_soft.yaml'
 !1: Compute average materials for each cell, 0: sample material values at element barycenters
 UseCellHomogenizedMaterial = 1
 !off-fault plasticity parameters (disabled iff Plasticity=0)
@@ -17,8 +25,10 @@ Plasticity=0
 !comma-separated list of groups for which plasticity is disabled, even if we enable it globally
 plasticitydisabledgroups=''
 Tv=0.05
-!yaml file defining spatial dependance of properties necessary for plasticity. MaterialFileName is taken for plasticity if this is not provided
+!yaml file defining spatial dependance of properties necessary for plasticity. MaterialFileName is taken for plasticity if this is not provided; PlasticityFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes PlasticityFileName if not given, and its material file if neither is
 PlasticityFileName = ''
+!yaml file defining the Dirichlet boundary condition, needed if the mesh has Dirichlet faces; BoundaryFileName<i> for the simulation i >= 1 of the run (counted from 0), which takes BoundaryFileName if not given; the simulations fused into a cell can differ in the constant terms of their conditions only
+!BoundaryFileName = 'boundary.yaml'
 !Attenuation parameters (ignored if not compiled with attenuation)
 FreqCentral=0.5
 FreqRatio=100
@@ -32,6 +42,18 @@ ITMReflectionType = 1 ! 1 reflects both waves, 2 reflects both waves with consta
 
 numflux = 'godunov' ! The numerical flux. Values: 'godunov', 'rusanov'
 numfluxnearfault = 'godunov' ! The numerical flux for faces of cells adjacent to the fault (on cells which have at least one DR face), excluding the DR faces themselves. Values: 'godunov', 'rusanov'
+!Whether the material is sampled at points inside every cell as well; a build that forms the operator
+!there (MATERIAL_NODAL=ON) needs it and takes it by default. Without MATERIAL_NODAL, the samples go
+!into the time step, the plasticity and the material output only.
+!materialnodal = 0
+!Where the material varies inside a cell (MATERIAL_NODAL=ON): a cell whose impedances spread by more
+!than this ratio lifts its fluxes without the material and applies it afterwards, with a shorter time
+!step (see "Material jumps inside a cell"); 0 adjusts no cell.
+weightadjustedratio = 2
+!... and where its impedances, less their projection onto the polynomials of one degree below the
+!cell's, still spread by more than this ratio, which a material that varies smoothly does not and a
+!jump does; 1 adjusts every cell whose impedances spread by more than weightadjustedratio.
+weightadjustedjumpratio = 2
 /
 
 &IniCondition
@@ -40,20 +62,22 @@ cICType = 'Zero'                  ! Initial Condition
 !Possible values are
 !Zero        All zero - the standard case to work with point source or dynamic rupture
 !Planarwave  A planar wave for convergence tests, needs periodic boundary conditions
+!SuperimposedPlanarwave Three superimposed planar waves for convergence tests, needs periodic boundary conditions
 !Travelling  A planar wave travelling wave (one period of a plane wave), needs more parameters to be specified
 !AcousticTravellingwithITM A travelling acoustic wave with ITM
 !Scholte     A Scholte wave to test elastic-acoustic coupling
 !Snell       Snells law to test elastic-acoustic coupling
-!Ocean       An uncoupled ocean test case for acoustic equations
+!Ocean_0, Ocean_1, Ocean_2 An uncoupled ocean test case for acoustic equations (three modes)
+!PressureInjection A Gaussian perturbation of the fluid pressure (poroelastic materials only)
 !easi        Use an easi file for the input condition
 
-!The following parameters are only needed for the travelling wave IC:
+!The following parameters are only needed for the travelling wave IC (kVec optionally also for the planar wave IC):
 origin = 0 0 0.5             ! Origin of the wave
-kVec = 6.283 0 0             ! Gives direction of wave propagation, the wavelength of the travelling wave is 2*pi / norm(kVec)
+kVec = 6.283 0 0             ! Gives direction of wave propagation, the wavelength is 2*pi / norm(kVec)
 k = 6.283 ! Wave number to be used for the travelling acoustic wave with ITM test case. Not to be used in other scenarios
 ampField = 2 0 0 0 0 0 0 1 0 ! Amplification of the different wave modes
 
-filename = ''  ! file name for the easi initial condition file
+filename = ''  ! file name for the easi initial condition file; filename<i> for the simulation i >= 1 of the run (counted from 0), which takes filename if not given
 hastime = 1    ! indicates the required support of a time dimension in the easi file. Requires easi 1.5.0 or higher.
 
 avoidic = 0    ! 1 iff use the IC only for analytical boundary conditions
@@ -89,6 +113,12 @@ rsslipratetolerance = 1e-8 ! relative tolerance on the slip rate Newton-Raphson 
 rsstatetolerance = 1e-8 ! relative tolerance on the slip rate of the outer iteration,
                         ! i.e. the loop stops at |dV| < rsstatetolerance * V. Values below
                         ! the machine epsilon of the build precision are raised to a few ulp.
+tp_gridpoints = 60 ! points on the logarithmic wavenumber grid the thermal pressurization is
+                   ! integrated on. The wavenumber per point is fixed, so the count decides how far
+                   ! into the diffusive tail the integration reaches: the smallest resolved
+                   ! wavenumber is 10 * exp(-0.3 * (tp_gridpoints - 1)). A run restarted from a
+                   ! checkpoint has to keep the value it was written with; the checkpoint records
+                   ! it, and loading one of another value stops with an error.
 /
 
 !see: https://seissol.readthedocs.io/en/latest/fault-output.html
@@ -103,7 +133,8 @@ vtkorder = -1 ! positive values enable the high-order VTKHDF format for the elem
 
 ! parameterize ascii fault file outputs
 &Pickpoint
-printtimeinterval = 1       ! Timestep output frequency. Each ((timestep % printtimeinterval) == 0) is outputted.
+pickdt = 0.005              ! Time between two samples (optional)
+printtimeinterval = 1       ! Without pickdt: a sample every printtimeinterval time steps of the finest cluster with fault faces
 OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1  ! turn on and off fault outputs
 PPFileName = 'tpv33_faultreceivers.dat'
 outputinterval = 1.0 ! Write-out interval for the on-fault receivers.
@@ -121,7 +152,7 @@ samplechunk = 0 ! (hdf5 only) as receiversamplechunk in the output section
 MeshFile = 'tpv33_gmsh'         ! Name of mesh file
 pumlboundaryformat = 'auto'      ! the boundary data type for PUML files ('auto', 'i32', 'i64', 'i32x4')
 pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'geometric', 'identify-face', 'identify-vertex')
-meshgenerator = 'PUML'          ! Name of meshgenerator (Netcdf or PUML)
+meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
 PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
 facemapfile = '' ! filename name of the face tag file
 /
@@ -135,6 +166,12 @@ LtsWeightTypeId = 1                  ! 0=exponential, 1=exponential-balanced, 2=
 vertexWeightElement = 100 ! Base vertex weight for each element used as input to ParMETIS
 vertexWeightDynamicRupture = 200 ! Weight that's added for each DR face to element vertex weight
 vertexWeightFreeSurfaceWithGravity = 300 ! Weight that's added for each free surface with gravity face to element vertex weight
+vertexWeightFile = '' ! (optional) Partitions by the costs of the cells measured in an earlier run of the same mesh and
+! clustering (see VertexWeightOutput in &Output) instead of the weights above; the weights still sum to what they would.
+vertexWeightCycles = 0 ! (optional) Short runs before the actual one, in the same process: each measures what the cells
+! cost (as VertexWeightOutput does) and the next one is partitioned by it; the actual run by the costs of the last one.
+! They write no outputs but the run summary (under <outdir>/<outname>-cycle<n>), and start from the beginning.
+vertexWeightCycleSteps = 20 ! (optional) How long each of these runs is, in time steps of the largest time cluster.
 
 ! Wiggle factor settings:
 ! Wiggle factor adjusts time step size by a small factor. This can lead to a slightly better clustering.
@@ -150,7 +187,11 @@ LtsAutoMergeCostBaseline = 'bestWiggleFactor' ! Baseline used for auto merging c
 /
 
 &Output
-OutputFile = '../output_tpv33/tpv33'
+! OutputFile = '../output_tpv33/tpv33' ! deprecated; same as outdir/outname below
+outdir = '../output_tpv33' ! the output directory
+outname = 'tpv33' ! the output file prefix (within the output directory)
+outsimdir = 0 ! whether each run writes into a directory of its own within `outdir`, named <outname>-<run ID>
+
 WavefieldOutput = 1                  ! disable/enable wavefield output (right now, format=6 needs to be set as well)
 Format = 6                           ! Format (10= no output, 6=hdf5 output)
 !             |stress     |vel
@@ -166,6 +207,7 @@ wavefieldvtkorder = -1 ! positive values enable the VTKHDF high-order output for
 
 wavefieldcomputerotation = 0 ! compute rotation for the volume output
 wavefieldcomputestrain = 0 ! compute strain for the volume output
+materialoutput = 0 ! write the parameters of the material as well: where it is sampled inside the cells (materialnodal), as they vary inside a cell, otherwise as the value of the cell
 
 wavefieldprojection = 'pointwise' ! how the solution is transferred onto the output points:
 ! 'pointwise' evaluates it there, 'l2' projects onto the output space (conservative per subcell)
@@ -173,7 +215,8 @@ wavefieldprojection = 'pointwise' ! how the solution is transferred onto the out
 wavefieldtimeseries = 'snapshot' ! overrides outputtimeseries for the wavefield output
 
 ! off-fault receivers
-ReceiverOutput = 1                   ! Enable/disable off-fault receiver output
+ReceiverOutput = 1                   ! Enable/disable off-fault receiver output; on by default
+! where RFileName is given
 ReceiverFormat = 'csv'               ! Format of receiver output: 'csv' (default) or 'hdf5'
 RFileName = 'tpv33_receivers.dat'    ! Record Points in extra file
 pickdt = 0.005                       ! Pickpoint Sampling
@@ -202,19 +245,25 @@ surfaceprojection = 'l2' ! as wavefieldprojection, for the free-surface output
 surfacetimeseries = 'snapshot' ! overrides outputtimeseries for the free-surface output
 
 !Checkpointing
-Checkpoint = 1                       ! enable/disable checkpointing
+Checkpoint = 1                       ! enable/disable checkpointing; on by default where
+! checkPointInterval is given
 checkPointInterval = 6
 
 xdmfWriterBackend = 'posix' ! (optional) The backend used in fault, wavefield,
 ! and free-surface output. The HDF5 backend is only supported when SeisSol is compiled with
 ! HDF5 support.
 
-outputtimeseries = 'snapshot' ! how the steps of a mesh output are distributed over files:
+hdfcompress = 0 ! the deflate level (1 to 9) of the fault, wavefield and free-surface output, with
+! the shuffle filter of HDF5 before it; 0 (the default) writes them uncompressed. Only the HDF5
+! backend compresses.
+
+outputtimeseries = 'monolith' ! how the steps of a mesh output are distributed over files:
 ! 'snapshot' writes one self-contained file per step, 'incremental' keeps the geometry in a file
 ! of its own that the snapshots link to, and 'monolith' writes a single VTKHDF time series for the
 ! whole run. Only VTKHDF can do more than 'snapshot', so this needs a vtkorder on the output in
-! question. Can be set per output with wavefieldtimeseries, surfacetimeseries, and timeseries in
-! the elementwise section.
+! question. Without it, an output written as VTKHDF is 'monolith', one written as Xdmf 'snapshot'.
+! Can be set per output with wavefieldtimeseries, surfacetimeseries, and timeseries in the
+! elementwise section.
 
 EnergyOutput = 1 ! Computation of energy, written in csv file
 EnergyTerminalOutput = 1 ! Write energy to standard output
@@ -225,7 +274,13 @@ FaultEnergiesFromAcrossFaultVelocities = 0 ! 1: (less accurate but kept for back
                                            ! based on slip rate interpolated from velocities differences across the fault
                                            ! 0: (default) computed from slipRate1 and slipRate2 from the friction law
 
-LoopStatisticsNetcdfOutput = 0 ! Writes detailed loop statistics. Warning: Produces terabytes of data!
+EpochInterval = 0 ! (optional) Ends a simulation epoch at least every this much simulated time, with
+! a synchronization point that writes nothing; the log and the run summary report the progress and
+! the performance of every epoch. 0 (the default) leaves that to the outputs.
+VertexWeightOutput = 0 ! (optional) 1: measures what each cell costs in the run (the time of the loops of its
+! cluster on its rank, shared over its cells, plus that of its fault faces) and writes it to
+! <outdir>/<outname>-vertexweights.h5 at the end, for a later run to partition by (vertexWeightFile in &Discretization).
+! It needs timed loops: not within recorded super-timesteps.
 /
 
 &AbortCriteria

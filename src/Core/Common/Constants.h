@@ -9,14 +9,11 @@
 #define SEISSOL_SRC_CORE_COMMON_CONSTANTS_H_
 
 #include "Alignment.h"
-#include "Config.h"
 
 #include <array>
 #include <cstddef>
 
 namespace seissol {
-// TODO: remove these, once properly templated
-constexpr std::size_t ConvergenceOrder = Config::ConvergenceOrder;
 
 struct Cell {
   static constexpr std::size_t NumFaces = 4;
@@ -39,6 +36,9 @@ struct Face {
   /// the barycenter of the reference face, in face coordinates
   static constexpr std::array<double, Dim> ReferenceBarycenter{1.0 / (Dim + 1), 1.0 / (Dim + 1)};
 };
+
+/// a point or a direction in space
+using CoordinateT = std::array<double, Cell::Dim>;
 
 constexpr auto zeroGuard(std::size_t x) -> std::size_t { return x == 0 ? 1 : x; }
 } // namespace seissol

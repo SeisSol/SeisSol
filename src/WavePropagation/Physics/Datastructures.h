@@ -9,62 +9,23 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DATASTRUCTURES_H_
 
 #include "Config.h"
-#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/CommonDatastructures.h" // IWYU pragma: export
 
 // IWYU pragma: begin_exports
 
-// Gather all datastructure Headers here
-#include "WavePropagation/Physics/acoustic/Datastructures.h"
-#include "WavePropagation/Physics/anisotropic/Datastructures.h"
+// the datastructures of every material, with the kind of material each is (MaterialTypeSelector),
+// as the build gathers them from the materials of SeisSol (src/configprint.cmake)
+#include "MaterialDatastructures.h"
 #include "WavePropagation/Physics/anisotropic/IntegrationData.h"
-#include "WavePropagation/Physics/damage/Model/Datastructures.h"
-#include "WavePropagation/Physics/elastic/Datastructures.h"
-#include "WavePropagation/Physics/poroelastic/Datastructures.h"
-#include "WavePropagation/Physics/viscoacoustic/Datastructures.h"
-#include "WavePropagation/Physics/viscoelastic/Datastructures.h"
 
 // IWYU pragma: end_exports
 
+#include <cstddef>
+
 namespace seissol::model {
-template <MaterialType Type>
-struct MaterialTypeSelector;
-
-template <>
-struct MaterialTypeSelector<MaterialType::Elastic> {
-  using Type = ElasticMaterial;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Anisotropic> {
-  using Type = AnisotropicMaterial;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Viscoelastic> {
-  using Type = ViscoElasticMaterial<Config::RelaxationMechanisms>;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Viscoacoustic> {
-  using Type = ViscoAcousticMaterial<Config::RelaxationMechanisms>;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Acoustic> {
-  using Type = AcousticMaterial;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Damage> {
-  using Type = DamageMaterial;
-};
-
-template <>
-struct MaterialTypeSelector<MaterialType::Poroelastic> {
-  using Type = PoroElasticMaterial;
-};
-
-using MaterialT = MaterialTypeSelector<Config::MaterialType>::Type;
+/// The material a configuration computes with.
+template <typename Cfg>
+using MaterialOf = MaterialTypeSelector<Cfg::MaterialType, Cfg::RelaxationMechanisms>::Type;
 
 } // namespace seissol::model
 

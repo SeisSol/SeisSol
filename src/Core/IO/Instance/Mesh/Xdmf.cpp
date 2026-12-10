@@ -8,8 +8,6 @@
 #include "Xdmf.h"
 
 #include "Core/IO/Datatype/Datatype.h"
-#include "Core/IO/Datatype/Inference.h"
-#include "Core/IO/Datatype/MPIType.h"
 #include "Core/IO/Instance/Geometry/Typedefs.h"
 #include "Core/IO/Instance/Mesh/VtkHdf.h"
 #include "Core/IO/Instance/Metadata/Xml.h"
@@ -23,6 +21,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mpi.h>
@@ -31,7 +30,6 @@
 #include <string>
 #include <utility>
 #include <utils/logger.h>
-#include <utils/stringutils.h>
 #include <vector>
 
 namespace seissol::io::instance::mesh {
@@ -117,8 +115,8 @@ struct XdmfDataset {
       dimensionStream << " 1";
     }
     // dimensions
-    for (std::size_t i = 0; i < dimensions.size(); ++i) {
-      dimensionStream << " " << dimensions[i];
+    for (const auto dimension : dimensions) {
+      dimensionStream << " " << dimension;
     }
     hyperslab->addAttribute(XmlAttribute::create("ItemType", "HyperSlab"))
         .addAttribute(XmlAttribute::create("Dimensions", std::to_string(dimensions[1])));
@@ -164,36 +162,22 @@ struct XdmfGrid {
 };
 
 struct XdmfMeta {
-  XmlFile getxml() {
+  //! The file, holding @p grids as the steps of the time series.
+  static XmlFile document(const std::vector<std::shared_ptr<XmlEntry>>& grids) {
 
-    auto root = std::make_shared<XmlNode>("Xdmf");
+    const auto root = std::make_shared<XmlNode>("Xdmf");
     root->addAttribute(XmlAttribute::create("Version", "2.0"));
 
-    auto root2 = std::make_shared<XmlNode>("Domain");
+    const auto root2 = std::make_shared<XmlNode>("Domain");
     root->addNode(root2);
 
-    auto root3 = std::make_shared<XmlNode>("Grid");
+    const auto root3 = std::make_shared<XmlNode>("Grid");
     root3->addAttribute(XmlAttribute::create("Name", "TimeSeries"))
         .addAttribute(XmlAttribute::create("GridType", "Collection"))
         .addAttribute(XmlAttribute::create("CollectionType", "Temporal"));
     root2->addNode(root3);
 
-    for (const auto& entry : entries) {
-      auto grid = std::make_shared<XmlNode>("Grid");
-      grid->addAttribute(XmlAttribute::create("Name", entry.name))
-          .addAttribute(XmlAttribute::create("GridType", "Uniform"));
-
-      // add the time node here already
-      auto gridTime = std::make_shared<XmlNode>("Time");
-      gridTime->addAttribute(XmlAttribute::create("Value", metadata::formatExact(entry.time)));
-      grid->addNode(gridTime);
-
-      for (const auto& datasetEntry : entriesConst) {
-        grid->addNode(datasetEntry.makeNode());
-      }
-      for (const auto& datasetEntry : entry.datasets) {
-        grid->addNode(datasetEntry.makeNode());
-      }
+    for (const auto& grid : grids) {
       root3->addNode(grid);
     }
 
@@ -203,7 +187,25 @@ struct XdmfMeta {
     return file;
   }
 
-  std::vector<XdmfGrid> entries;
+  [[nodiscard]] std::shared_ptr<XmlEntry> grid(const XdmfGrid& entry) const {
+    auto grid = std::make_shared<XmlNode>("Grid");
+    grid->addAttribute(XmlAttribute::create("Name", entry.name))
+        .addAttribute(XmlAttribute::create("GridType", "Uniform"));
+
+    // add the time node here already
+    const auto gridTime = std::make_shared<XmlNode>("Time");
+    gridTime->addAttribute(XmlAttribute::create("Value", metadata::formatExact(entry.time)));
+    grid->addNode(gridTime);
+
+    for (const auto& datasetEntry : entriesConst) {
+      grid->addNode(datasetEntry.makeNode());
+    }
+    for (const auto& datasetEntry : entry.datasets) {
+      grid->addNode(datasetEntry.makeNode());
+    }
+    return grid;
+  }
+
   std::vector<XdmfDataset> entriesConst;
 };
 
@@ -218,33 +220,15 @@ XdmfWriter::XdmfWriter(const std::string& name,
                        std::optional<VertexMap> vertexMap)
     : name_(name), type_(geometry::xdmfType(shape, targetDegree)), binary_(binary),
       compress_(compress), localElementCount_(localElementCount),
-      globalElementCount_(localElementCount),
+      globalElementCount_(seissol::Mpi::mpi.allreduce(localElementCount, MPI_SUM)),
+      elementOffset_(seissol::Mpi::mpi.scan(localElementCount, MPI_SUM, false)),
       pointsPerElement_(
           geometry::numPoints(std::max(targetDegree, static_cast<std::size_t>(1)), shape)) {
-  MPI_Exscan(&localElementCount,
-             &elementOffset_,
-             1,
-             datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-             MPI_SUM,
-             seissol::Mpi::mpi.comm());
-  MPI_Allreduce(&localElementCount,
-                &globalElementCount_,
-                1,
-                datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-                MPI_SUM,
-                seissol::Mpi::mpi.comm());
   localPointCount_ =
       vertexMap.has_value() ? vertexMap->localPointCount : localElementCount * pointsPerElement_;
   if (vertexMap.has_value()) {
-    // shared points, so how many this rank has is no longer a multiple of the cell count.
-    // MPI_Exscan leaves the result untouched on rank 0, so it has to start at zero.
-    pointOffset_ = 0;
-    MPI_Exscan(&localPointCount_,
-               &pointOffset_,
-               1,
-               datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-               MPI_SUM,
-               seissol::Mpi::mpi.comm());
+    // shared points, so how many this rank has is no longer a multiple of the cell count
+    pointOffset_ = seissol::Mpi::mpi.scan(localPointCount_, MPI_SUM, false);
     pointSourceCount_ = localPointCount_;
     pointsPerSource_ = 1;
   } else {
@@ -305,14 +289,7 @@ void XdmfWriter::addData(const std::string& name,
   const auto binary{this->binary_};
   const auto compress{this->compress_};
 
-  std::size_t globalCount = localCount;
-
-  MPI_Allreduce(&localCount,
-                &globalCount,
-                1,
-                datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-                MPI_SUM,
-                seissol::Mpi::mpi.comm());
+  const std::size_t globalCount = seissol::Mpi::mpi.allreduce(localCount, MPI_SUM);
 
   const auto alignment = writer::file::outputAlignment();
 
@@ -323,8 +300,8 @@ void XdmfWriter::addData(const std::string& name,
     result.datatype = data->datatype();
     result.format = binary ? "Binary" : "HDF";
 
-    const auto filenameParts = utils::StringUtils::split(preFilename, '/');
-    const auto& filename = filenameParts.back();
+    // (the separators of the platform are understood here; e.g. also backslashes on Windows)
+    const auto filename = std::filesystem::path(preFilename).filename().string();
 
     // for both binary and HDF5: append to the same dataset (add a dummy dimension)
 
@@ -373,8 +350,10 @@ void XdmfWriter::addHook(const std::function<void(std::size_t, double)>& hook) {
 std::function<writer::Writer(const std::string&, std::size_t, double)> XdmfWriter::makeWriter() {
   logInfo() << "Adding Xdmf writer" << name_;
   const auto self = *this;
+  // a step adds its grid to the file, rather than writing all of them anew
+  auto file = GrowingXmlFile(XdmfMeta::document);
   return
-      [self, meta = XdmfMeta(), firstCounter = std::optional<std::size_t>()](
+      [self, meta = XdmfMeta(), file, firstCounter = std::optional<std::size_t>()](
           const std::string& prefix, std::size_t counter, double time) mutable -> writer::Writer {
         for (const auto& hook : self.hooks_) {
           hook(counter, time);
@@ -408,9 +387,8 @@ std::function<writer::Writer(const std::string&, std::size_t, double)> XdmfWrite
           writer.addInstruction(invoked.instruction);
           grid.datasets.emplace_back(invoked);
         }
-        meta.entries.emplace_back(grid);
 
-        writer.addInstructions(meta.getxml().instructions(filenameMeta));
+        writer.addInstructions(file.add(filenameMeta, {meta.grid(grid)}));
         return writer;
       };
 }

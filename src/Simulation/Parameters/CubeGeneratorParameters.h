@@ -12,26 +12,28 @@
 
 namespace seissol::initializer::parameters {
 
+/**
+ * The box that the cube generator meshes (meshgenerator = cubegenerator, see
+ * geometry::readBoxMesh()): the boundary tags at the lower and the upper end of each axis (6 at
+ * both ends makes an axis periodic), the cubes along each axis (each cut into six tetrahedra), the
+ * extent of the box, and its center.
+ */
 struct CubeGeneratorParameters {
-  unsigned int cubeMinX{};
-  unsigned int cubeMaxX{};
-  unsigned int cubeMinY{};
-  unsigned int cubeMaxY{};
-  unsigned int cubeMinZ{};
-  unsigned int cubeMaxZ{};
-  unsigned int cubeX{};
-  unsigned int cubeY{};
-  unsigned int cubeZ{};
-  unsigned int cubePx{};
-  unsigned int cubePy{};
-  unsigned int cubePz{};
-  double cubeS{};
-  double cubeSx{};
-  double cubeSy{};
-  double cubeSz{};
-  double cubeTx{};
-  double cubeTy{};
-  double cubeTz{};
+  unsigned int cubeMinX{6};
+  unsigned int cubeMaxX{6};
+  unsigned int cubeMinY{6};
+  unsigned int cubeMaxY{6};
+  unsigned int cubeMinZ{6};
+  unsigned int cubeMaxZ{6};
+  unsigned int cubeX{2};
+  unsigned int cubeY{2};
+  unsigned int cubeZ{2};
+  double cubeSx{100};
+  double cubeSy{100};
+  double cubeSz{100};
+  double cubeTx{0};
+  double cubeTy{0};
+  double cubeTz{0};
 };
 
 CubeGeneratorParameters readCubeGeneratorParameters(ParameterReader* baseReader);

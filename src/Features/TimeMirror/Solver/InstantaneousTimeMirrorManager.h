@@ -13,17 +13,18 @@
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Modules/Module.h"
-#include "Core/TimeStepping/AbstractGhostTimeCluster.h"
-#include "Core/TimeStepping/AbstractTimeCluster.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
+#include "Core/TimeStepping/Compute/CellCluster.h"
+#include "Core/TimeStepping/Halo/GhostCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Core/TimeStepping/TimeCluster.h"
-#include "Simulation/Parameters/ModelParameters.h"
+#include "Features/TimeMirror/ITMParameters.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <vector>
 
-namespace seissol {
-class SeisSol;
-namespace physics {
+namespace seissol::physics {
 
 bool isAnisotropicReflectionTypeSupported(
     seissol::initializer::parameters::ReflectionType reflectionType);
@@ -34,19 +35,26 @@ double
 
 class InstantaneousTimeMirrorManager : public Module {
 
-  seissol::SeisSol& seissolInstance_;
+  RunContext& run_;
+  initializer::parameters::ITMParameters itm_;
+  initializer::parameters::WavePropagationParameters wavePropagation_;
   bool isEnabled_{false};
   double velocityScalingFactor_{1.0};
   double triggerTime_{};
 
   seissol::geometry::MeshReader* meshReader_{nullptr};
   LTS::Storage* ltsStorage_{nullptr};
+  // the data of the faces of the boundary conditions, which the setup of the cells reads again
+  Boundary::Storages* boundaryStorages_{nullptr};
   const initializer::ClusterLayout* clusterLayout_{nullptr};
 
-  std::vector<seissol::time_stepping::AbstractTimeCluster*> clusters_;
+  std::vector<seissol::solver::AbstractTimeCluster*> clusters_;
 
   public:
-  explicit InstantaneousTimeMirrorManager(seissol::SeisSol& seissolInstance);
+  InstantaneousTimeMirrorManager(
+      RunContext& run,
+      initializer::parameters::ITMParameters itm,
+      initializer::parameters::WavePropagationParameters wavePropagation);
   ~InstantaneousTimeMirrorManager() override;
 
   // delete all other constructors due to it being a module.
@@ -56,13 +64,15 @@ class InstantaneousTimeMirrorManager : public Module {
   InstantaneousTimeMirrorManager(InstantaneousTimeMirrorManager&&) = delete;
   auto operator=(InstantaneousTimeMirrorManager&&) = delete;
 
+  /// Mirrors at the time `triggerTime`, by the factor `velocityScalingFactor`; scales the time
+  /// steps of the clusters `clusters` (all clusters of the time manager, also the ghost clusters).
   void init(double velocityScalingFactor,
             double triggerTime,
             seissol::geometry::MeshReader* meshReader,
             LTS::Storage& ltsStorage,
-            const initializer::ClusterLayout* clusterLayout);
-
-  void setClusterVector(const std::vector<seissol::time_stepping::AbstractTimeCluster*>& clusters);
+            Boundary::Storages& boundaryStorages,
+            const initializer::ClusterLayout* clusterLayout,
+            const std::vector<seissol::solver::AbstractTimeCluster*>& clusters);
 
   void syncPoint(double currentTime) override;
 
@@ -72,15 +82,17 @@ class InstantaneousTimeMirrorManager : public Module {
   void updateTimeSteps();
 };
 
-void initializeTimeMirrorManagers(double scalingFactor,
-                                  double triggerTime,
-                                  seissol::geometry::MeshReader* meshReader,
-                                  LTS::Storage& ltsStorage,
-                                  InstantaneousTimeMirrorManager& increaseManager,
-                                  InstantaneousTimeMirrorManager& decreaseManager,
-                                  seissol::SeisSol& seissolInstance,
-                                  const initializer::ClusterLayout* clusterLayout);
-} // namespace physics
-} // namespace seissol
+void initializeTimeMirrorManagers(
+    double scalingFactor,
+    double triggerTime,
+    seissol::geometry::MeshReader* meshReader,
+    LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages,
+    InstantaneousTimeMirrorManager& increaseManager,
+    InstantaneousTimeMirrorManager& decreaseManager,
+    const initializer::parameters::ITMParameters& itm,
+    const initializer::ClusterLayout* clusterLayout,
+    const std::vector<seissol::solver::AbstractTimeCluster*>& clusters);
+} // namespace seissol::physics
 
 #endif // SEISSOL_SRC_FEATURES_TIMEMIRROR_SOLVER_INSTANTANEOUSTIMEMIRRORMANAGER_H_

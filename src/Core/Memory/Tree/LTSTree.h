@@ -10,7 +10,8 @@
 #define SEISSOL_SRC_CORE_MEMORY_TREE_LTSTREE_H_
 
 #include "Backmap.h"
-#include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Common/Literals.h"
 #include "Core/Common/Unit.h"
@@ -19,12 +20,25 @@
 #include "Core/Memory/Tree/Colormap.h"
 #include "Layer.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <type_traits>
 #include <utility>
 #include <utils/logger.h>
+#include <vector>
 
 namespace seissol::initializer {
+
+/**
+ * How the layers of a storage share their scratchpads.
+ */
+enum class ScratchpadSharing {
+  /// All layers use the same scratchpads; no two layers may be updated concurrently.
+  Shared,
+  /// Each layer has scratchpads of its own.
+  PerLayer
+};
 
 /*
 Assigns the given value to the target object, initializing the memory in the process.
@@ -67,21 +81,30 @@ void initAssign(T& target, const T& value) {
   into different chunks called "layers" for historic reasons. Each layer is associated to a color
   (cf. LTSColorMap) which identifies e.g. the halo type and the LTS cluster ID it belongs to.
 
-  The VarmapT is either GenericVarmap or SpecificVarmap.
+  The variables are identified by their types; a storage holds those added to it (see add()), so
+  that every part of the program can add its own.
 
   NOTE: currently hard-coded to the LTSColorMap type. If someone would need it, you could generalize
   that to arbitrary color maps or orderings. (we don't need that anywhere right now (late 2025))
  */
-template <typename VarmapT = GenericVarmap>
 class Storage {
   private:
   std::vector<DualMemoryContainer> memoryContainer_;
   std::vector<MemoryInfo> memoryInfo_;
 
+  /// Scratchpads of the slots beyond the first one, indexed as [slot - 1][variable].
+  std::vector<std::vector<DualMemoryContainer>> scratchpadSlots_;
+
   seissol::memory::ManagedAllocator allocator_;
   std::string name_;
 
-  VarmapT varmap_;
+  SlotMap slots_;
+
+  // whether the layers are set up (see fixate()); variables can only be added before
+  bool fixated_{false};
+
+  // whether the variables that change keep snapshots (see setSnapshots())
+  bool snapshots_{false};
 
   template <typename TraitT>
   void addInternal(std::size_t index,
@@ -103,29 +126,25 @@ class Storage {
     if constexpr (std::is_same_v<typename TraitT::Type, void>) {
       m.bytes = 0;
       m.bytesLayer = [count](const LayerIdentifier& identifier) {
-        return std::visit(
-            [&](auto type) {
-              using SelfT = typename TraitT::template VariantType<decltype(type)>;
-              if constexpr (!std::is_same_v<void, SelfT>) {
-                return sizeof(SelfT) * count;
-              }
-              return 0_UZ;
-            },
-            identifier.config);
+        return dispatchConfig(identifier.config, [&](auto config) {
+          using SelfT = TraitT::template VariantType<decltype(config)>;
+          if constexpr (!std::is_same_v<void, SelfT>) {
+            return sizeof(SelfT) * count;
+          }
+          return 0_UZ;
+        });
       };
       m.alignmentLayer = [](const LayerIdentifier& identifier) {
-        return std::visit(
-            [&](auto type) {
-              using SelfT = typename TraitT::template VariantType<decltype(type)>;
-              if constexpr (!std::is_same_v<void, SelfT>) {
-                return alignof(SelfT);
-              }
-              return alignof(std::max_align_t);
-            },
-            identifier.config);
+        return dispatchConfig(identifier.config, [&](auto config) {
+          using SelfT = TraitT::template VariantType<decltype(config)>;
+          if constexpr (!std::is_same_v<void, SelfT>) {
+            return alignof(SelfT);
+          }
+          return alignof(std::max_align_t);
+        });
       };
     } else {
-      using SelfT = typename TraitT::Type;
+      using SelfT = TraitT::Type;
       m.bytes = sizeof(SelfT) * count;
       m.bytesLayer = [count](const LayerIdentifier& /*identifier*/) {
         return sizeof(SelfT) * count;
@@ -147,20 +166,43 @@ class Storage {
 
   std::optional<LTSColorMap> map_;
 
-  std::vector<Layer<VarmapT>> layers_;
+  std::vector<Layer> layers_;
 
   public:
-  Storage() { memoryInfo_.resize(VarmapT::MinSize); }
+  Storage() = default;
 
   ~Storage() = default;
 
-  [[nodiscard]] const LTSColorMap& getColorMap() const { return map_.value(); }
+  [[nodiscard]] const LTSColorMap& getColorMap() const {
+    if (!map_.has_value()) {
+      logError() << "The color map of the storage was used before it was set.";
+    }
+    return *map_;
+  }
+
+  /// The configurations of the layers, each once, by increasing id. Every rank has the same
+  /// layers, so they are the same on every rank.
+  [[nodiscard]] std::vector<ConfigId> configs() const {
+    std::vector<ConfigId> configs;
+    configs.reserve(getColorMap().size());
+    for (std::size_t color = 0; color < getColorMap().size(); ++color) {
+      configs.push_back(getColorMap().argument(color).config);
+    }
+    std::ranges::sort(configs);
+    configs.erase(std::ranges::unique(configs).begin(), configs.end());
+    return configs;
+  }
 
   void setName(const std::string& name) { this->name_ = name; }
 
   void synchronizeTo(AllocationPlace place, void* stream) {
-    for (auto& container : memoryContainer_) {
+    for (const auto& container : memoryContainer_) {
       container.synchronizeTo(place, stream);
+    }
+    for (const auto& slot : scratchpadSlots_) {
+      for (const auto& container : slot) {
+        container.synchronizeTo(place, stream);
+      }
     }
   }
 
@@ -177,19 +219,20 @@ class Storage {
     memoryContainer_.resize(memoryInfo_.size());
     std::size_t id = 0;
     for (auto& leaf : this->leaves()) {
-      leaf.fixPointers(id, memoryInfo_, varmap_);
+      leaf.fixPointers(id, memoryInfo_, slots_);
       ++id;
     }
+    fixated_ = true;
   }
 
-  Layer<VarmapT>& layer(std::size_t index) { return layers_.at(index); }
+  Layer& layer(std::size_t index) { return layers_.at(index); }
 
-  [[nodiscard]] const Layer<VarmapT>& layer(std::size_t index) const { return layers_.at(index); }
+  [[nodiscard]] const Layer& layer(std::size_t index) const { return layers_.at(index); }
 
-  Layer<VarmapT>& layer(const LayerIdentifier& id) { return layer(map_.value().colorId(id)); }
+  Layer& layer(const LayerIdentifier& id) { return layer(getColorMap().colorId(id)); }
 
-  [[nodiscard]] const Layer<VarmapT>& layer(const LayerIdentifier& id) const {
-    return layer(map_.value().colorId(id));
+  [[nodiscard]] const Layer& layer(const LayerIdentifier& id) const {
+    return layer(getColorMap().colorId(id));
   }
 
   void* varUntyped(std::size_t index, AllocationPlace place = AllocationPlace::Host) {
@@ -198,49 +241,55 @@ class Storage {
     return memoryContainer_[index].get(place);
   }
 
-  template <typename HandleT>
-  typename HandleT::Type* var(const HandleT& handle,
-                              AllocationPlace place = AllocationPlace::Host) {
-    return static_cast<typename HandleT::Type*>(varUntyped(varmap_.index(handle), place));
+  template <typename StorageT>
+  StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) {
+    const auto index = slots_.slot<StorageT>();
+    assert(memoryContainer_.size() > index);
+    return static_cast<StorageT::Type*>(memoryContainer_[index].get(place));
   }
 
   template <typename StorageT>
-  typename StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) {
-    const auto index = varmap_.template index<StorageT>();
+  const StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) const {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::Type*>(memoryContainer_[index].get(place));
-  }
-
-  template <typename HandleT>
-  const typename HandleT::Type* var(const HandleT& handle,
-                                    AllocationPlace place = AllocationPlace::Host) const {
-    return static_cast<typename HandleT::Type*>(varUntyped(varmap_.index(handle), place));
-  }
-
-  template <typename StorageT>
-  const typename StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) const {
-    const auto index = varmap_.template index<StorageT>();
-    assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::Type*>(memoryContainer_[index].get(place));
+    return static_cast<StorageT::Type*>(memoryContainer_[index].get(place));
   }
 
   template <typename StorageT>
   void varSynchronizeTo(AllocationPlace place, void* stream) {
-    const auto index = varmap_.template index<StorageT>();
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
     memoryContainer_[index].synchronizeTo(place, stream);
   }
 
+  /// Adds the memory of the variable (or bucket) `StorageT` (cf. HostData).
   template <typename StorageT>
-  [[nodiscard]] const MemoryInfo& info() const {
-    const auto index = varmap_.template index<StorageT>();
-    assert(memoryInfo_.size() > index);
-    return memoryInfo_[index];
+  void varContainers(std::vector<const DualMemoryContainer*>& containers) const {
+    const auto index = slots_.slot<StorageT>();
+    assert(memoryContainer_.size() > index);
+    containers.push_back(&memoryContainer_[index]);
   }
 
-  template <typename HandleT>
-  [[nodiscard]] const MemoryInfo& info(const HandleT& handle) const {
-    const auto index = varmap_.index(handle);
+  /// Adds the memory of all variables (not of the buckets and scratchpads) (cf. HostData).
+  void variableContainers(std::vector<const DualMemoryContainer*>& containers) const {
+    for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
+      if (memoryInfo_[var].type == MemoryType::Variable) {
+        containers.push_back(&memoryContainer_[var]);
+      }
+    }
+  }
+
+  /**
+   * Whether the variables that change keep snapshots for the host, which reads them while the
+   * device goes on (see DualMemoryContainer::snapshot); before allocateVariables().
+   */
+  void setSnapshots(bool snapshots) { snapshots_ = snapshots; }
+
+  [[nodiscard]] bool snapshots() const { return snapshots_; }
+
+  template <typename StorageT>
+  [[nodiscard]] const MemoryInfo& info() const {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryInfo_.size() > index);
     return memoryInfo_[index];
   }
@@ -250,17 +299,11 @@ class Storage {
     return memoryInfo_[index];
   }
 
+  /// The cell at `position`, seen as a cell of the configuration `Cfg`.
+  template <typename Cfg>
   auto lookupRef(const StoragePosition& position, AllocationPlace place = AllocationPlace::Host) {
     assert(position != StoragePosition::NullPosition);
-    return layer(position.color).cellRef(position.cell, place);
-  }
-
-  template <typename HandleT>
-  auto& lookup(const HandleT& handle,
-               const StoragePosition& position,
-               AllocationPlace place = AllocationPlace::Host) {
-    assert(position != StoragePosition::NullPosition);
-    return layer(position.color).var(handle, place)[position.cell];
+    return layer(position.color).template cellRef<Cfg>(position.cell, place);
   }
 
   template <typename StorageT>
@@ -269,19 +312,28 @@ class Storage {
     return layer(position.color).template var<StorageT>(place)[position.cell];
   }
 
-  template <typename HandleT>
-  const auto& lookup(const HandleT& handle,
-                     const StoragePosition& position,
-                     AllocationPlace place = AllocationPlace::Host) const {
-    assert(position != StoragePosition::NullPosition);
-    return layer(position.color).var(handle, place)[position.cell];
-  }
-
   template <typename StorageT>
   const auto& lookup(const StoragePosition& position,
                      AllocationPlace place = AllocationPlace::Host) const {
     assert(position != StoragePosition::NullPosition);
     return layer(position.color).template var<StorageT>(place)[position.cell];
+  }
+
+  /// The value of a variable at `position`, as the configuration `Cfg` holds it.
+  template <typename StorageT, typename Cfg>
+  auto& lookup(const Cfg& config,
+               const StoragePosition& position,
+               AllocationPlace place = AllocationPlace::Host) {
+    assert(position != StoragePosition::NullPosition);
+    return layer(position.color).template var<StorageT>(config, place)[position.cell];
+  }
+
+  template <typename StorageT, typename Cfg>
+  const auto& lookup(const Cfg& config,
+                     const StoragePosition& position,
+                     AllocationPlace place = AllocationPlace::Host) const {
+    assert(position != StoragePosition::NullPosition);
+    return layer(position.color).template var<StorageT>(config, place)[position.cell];
   }
 
   [[nodiscard]] std::size_t getNumberOfVariables() const { return memoryInfo_.size(); }
@@ -292,19 +344,18 @@ class Storage {
            AllocationMode allocMode,
            bool constant = false,
            std::size_t count = 1) {
-    const auto index = varmap_.template add<StorageT>();
+    if (fixated_) {
+      logError() << "A variable was added to the storage" << name_
+                 << "after its layers were set up; add all variables before (see fixate()).";
+    }
+    const auto index = slots_.add<StorageT>();
     addInternal<StorageT>(index, mask, alignment, allocMode, constant, count);
   }
 
-  template <typename HandleT>
-  void add(HandleT& handle,
-           LayerMask mask,
-           size_t alignment,
-           AllocationMode allocMode,
-           bool constant = false,
-           std::size_t count = 1) {
-    const auto index = varmap_.add(handle);
-    addInternal<HandleT>(index, mask, alignment, allocMode, constant, count);
+  /// Whether the variable (bucket, scratchpad) `StorageT` was added.
+  template <typename StorageT>
+  [[nodiscard]] bool has() const {
+    return slots_.has<StorageT>();
   }
 
   void allocateVariables() {
@@ -324,6 +375,7 @@ class Storage {
       logInfo() << "Storage" << name_ << "; variables:" << UnitByte.formatPrefix(totalSize).c_str();
     }
 
+    std::size_t snapshotSize = 0;
     for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
       if (memoryInfo_[var].type == MemoryType::Variable) {
         memoryContainer_[var].allocate(allocator_,
@@ -331,10 +383,20 @@ class Storage {
                                        memoryInfo_[var].alignment,
                                        memoryInfo_[var].allocMode);
         memoryContainer_[var].constant = memoryInfo_[var].constant;
+        if (snapshots_) {
+          memoryContainer_[var].allocateSnapshot(allocator_, memoryInfo_[var].alignment);
+          if (memoryContainer_[var].snapshot != nullptr) {
+            snapshotSize += memoryInfo_[var].size;
+          }
+        }
       }
     }
+    if (!name_.empty() && snapshotSize > 0) {
+      logInfo() << "Storage" << name_
+                << "; snapshots of the variables:" << UnitByte.formatPrefix(snapshotSize).c_str();
+    }
 
-    std::fill(sizes.begin(), sizes.end(), 0);
+    std::ranges::fill(sizes, 0);
     for (auto& leaf : this->leaves()) {
       leaf.setMemoryRegionsForVariables(memoryContainer_, sizes);
       leaf.addVariableSizes(sizes);
@@ -367,47 +429,96 @@ class Storage {
       }
     }
 
-    std::fill(sizes.begin(), sizes.end(), 0);
+    std::ranges::fill(sizes, 0);
     for (auto& leaf : this->leaves()) {
       leaf.setMemoryRegionsForBuckets(memoryContainer_, sizes);
       leaf.addBucketSizes(sizes);
     }
+    touchDevice(MemoryType::Bucket);
   }
 
-  // Walks through all leaves, computes the maximum amount of memory for each scratchpad entity,
-  // allocates all scratchpads based on evaluated max. scratchpad sizes, and, finally,
-  // redistributes scratchpads to all leaves.
+  // Allocates the scratchpads and distributes them to the leaves.
   //
-  // Note, all scratchpad entities are shared between leaves.
-  // Do not update leaves in parallel inside of the same MPI rank while using GPUs.
-  void allocateScratchPads() {
-    std::vector<std::size_t> sizes(memoryInfo_.size());
-    for (auto& leaf : this->leaves()) {
-      leaf.findMaxScratchpadSizes(sizes);
+  // The leaves are grouped into slots: the leaves of a slot share their scratchpads, which are
+  // therefore as large as the largest demand in the slot. Leaves of the same slot must not be
+  // updated concurrently; leaves of different slots may.
+  void allocateScratchPads(ScratchpadSharing sharing = ScratchpadSharing::Shared) {
+    const auto varCount = memoryInfo_.size();
+
+    std::vector<std::size_t> slotOfLeaf;
+    std::vector<std::vector<std::size_t>> leafSizes;
+    std::size_t sizeShared = 0;
+    std::size_t sizePerLayer = 0;
+    {
+      std::vector<std::size_t> sizesShared(varCount);
+      for (auto& leaf : this->leaves()) {
+        auto& sizes = leafSizes.emplace_back(varCount);
+        leaf.findMaxScratchpadSizes(sizes);
+        leaf.findMaxScratchpadSizes(sizesShared);
+        slotOfLeaf.push_back(sharing == ScratchpadSharing::Shared ? 0 : slotOfLeaf.size());
+        for (std::size_t var = 0; var < varCount; ++var) {
+          if (memoryInfo_[var].type == MemoryType::Scratchpad) {
+            sizePerLayer += sizes[var];
+          }
+        }
+      }
+      for (std::size_t var = 0; var < varCount; ++var) {
+        if (memoryInfo_[var].type == MemoryType::Scratchpad) {
+          sizeShared += sizesShared[var];
+        }
+      }
+    }
+
+    const auto slotCount =
+        slotOfLeaf.empty() ? std::size_t{1} : *std::ranges::max_element(slotOfLeaf) + 1;
+
+    std::vector<std::vector<std::size_t>> slotSizes(slotCount, std::vector<std::size_t>(varCount));
+    for (std::size_t leaf = 0; leaf < leafSizes.size(); ++leaf) {
+      auto& sizes = slotSizes[slotOfLeaf[leaf]];
+      for (std::size_t var = 0; var < varCount; ++var) {
+        sizes[var] = std::max(sizes[var], leafSizes[leaf][var]);
+      }
     }
 
     std::size_t totalSize = 0;
-    for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
+    for (std::size_t var = 0; var < varCount; ++var) {
       if (memoryInfo_[var].type == MemoryType::Scratchpad) {
-        memoryInfo_[var].size = sizes[var];
-        totalSize += sizes[var];
+        memoryInfo_[var].size = slotSizes[0][var];
+        for (const auto& sizes : slotSizes) {
+          totalSize += sizes[var];
+        }
       }
     }
     if (!name_.empty()) {
       logInfo() << "Storage" << name_
-                << "; scratchpads:" << UnitByte.formatPrefix(totalSize).c_str();
+                << "; scratchpads:" << UnitByte.formatPrefix(totalSize).c_str()
+                << "(shared by all layers:" << UnitByte.formatPrefix(sizeShared).c_str()
+                << "; one per layer:" << UnitByte.formatPrefix(sizePerLayer).c_str() << ")";
     }
 
-    for (size_t id = 0; id < memoryInfo_.size(); ++id) {
-      if (memoryInfo_[id].type == MemoryType::Scratchpad) {
-        memoryContainer_[id].allocate(
-            allocator_, memoryInfo_[id].size, memoryInfo_[id].alignment, memoryInfo_[id].allocMode);
+    scratchpadSlots_.assign(slotCount - 1, std::vector<DualMemoryContainer>(varCount));
+    const auto slotContainers = [&](std::size_t slot) -> std::vector<DualMemoryContainer>& {
+      return slot == 0 ? memoryContainer_ : scratchpadSlots_[slot - 1];
+    };
+
+    for (std::size_t slot = 0; slot < slotCount; ++slot) {
+      auto& containers = slotContainers(slot);
+      for (std::size_t var = 0; var < varCount; ++var) {
+        if (memoryInfo_[var].type == MemoryType::Scratchpad) {
+          containers[var].allocate(allocator_,
+                                   slotSizes[slot][var],
+                                   memoryInfo_[var].alignment,
+                                   memoryInfo_[var].allocMode);
+        }
       }
     }
 
+    std::size_t leafIndex = 0;
     for (auto& leaf : this->leaves()) {
-      leaf.setMemoryRegionsForScratchpads(memoryContainer_);
+      leaf.setMemoryRegionsForScratchpads(slotContainers(slotOfLeaf[leafIndex]));
+      ++leafIndex;
     }
+    touchDevice(MemoryType::Scratchpad);
   }
 
   void touchVariables() {
@@ -418,6 +529,46 @@ class Storage {
         leaf.touchVariables();
       }
     }
+    touchDevice(MemoryType::Variable);
+  }
+
+  /**
+   * Writes zeros into the device parts of the variables, buckets or scratchpads by copies (see
+   * DualMemoryContainer::touchDevice()); the variables with touchVariables(), the buckets and
+   * scratchpads once they are allocated.
+   */
+  void touchDevice(MemoryType type) {
+#ifdef ACL_DEVICE
+    std::vector<const DualMemoryContainer*> containers;
+    for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
+      if (memoryInfo_[var].type == type) {
+        containers.push_back(&memoryContainer_[var]);
+        for (const auto& slot : scratchpadSlots_) {
+          containers.push_back(&slot[var]);
+        }
+      }
+    }
+    // nothing to write (and no device to ask for the zeros) without device memory
+    std::size_t largest = 0;
+    for (const auto* container : containers) {
+      if (container->ownDevicePart()) {
+        largest = std::max(largest, container->allocationSize);
+      }
+    }
+    if (largest == 0) {
+      return;
+    }
+    constexpr std::size_t MaxZeros = 64UL * 1024 * 1024;
+    const auto zerosSize = std::min(largest, MaxZeros);
+    auto& api = device::DeviceInstance::instance().api();
+    void* zeros = api.allocPinnedMem(zerosSize);
+    std::memset(zeros, 0, zerosSize);
+    for (const auto* container : containers) {
+      container->touchDevice(zeros, zerosSize, api.getDefaultStream());
+    }
+    api.syncDefaultStreamWithHost();
+    api.freePinnedMem(zeros);
+#endif
   }
 
   [[nodiscard]] size_t getMaxClusterSize(LayerMask mask = LayerMask()) const {
@@ -433,18 +584,19 @@ class Storage {
   // : leaves())`
   class IteratorWrapper {
 private:
-    Storage<VarmapT>& node_;
-    std::function<bool(const Layer<VarmapT>&)> filter_;
+    Storage& node_;
+    std::function<bool(const Layer&)> filter_;
 
 public:
-    IteratorWrapper(Storage<VarmapT>& node, std::function<bool(const Layer<VarmapT>&)> filter)
+    IteratorWrapper(Storage& node, std::function<bool(const Layer&)> filter)
         : node_(node), filter_(std::move(filter)) {}
 
-    auto begin() {
+    // (the types are named, as the storage uses them before the end of its definition)
+    common::FilteredIterator<std::vector<Layer>::iterator> begin() {
       return common::FilteredIterator(node_.layers_.begin(), node_.layers_.end(), filter_);
     }
 
-    auto end() {
+    common::FilteredIterator<std::vector<Layer>::iterator> end() {
       return common::FilteredIterator(node_.layers_.end(), node_.layers_.end(), filter_);
     }
   };
@@ -453,19 +605,18 @@ public:
   // (auto x : leaves())`
   class IteratorWrapperConst {
 private:
-    const Storage<VarmapT>& node_;
-    std::function<bool(const Layer<VarmapT>&)> filter_;
+    const Storage& node_;
+    std::function<bool(const Layer&)> filter_;
 
 public:
-    IteratorWrapperConst(const Storage<VarmapT>& node,
-                         std::function<bool(const Layer<VarmapT>&)> filter)
+    IteratorWrapperConst(const Storage& node, std::function<bool(const Layer&)> filter)
         : node_(node), filter_(std::move(filter)) {}
 
-    [[nodiscard]] auto begin() const {
+    [[nodiscard]] common::FilteredIterator<std::vector<Layer>::const_iterator> begin() const {
       return common::FilteredIterator(node_.layers_.begin(), node_.layers_.end(), filter_);
     }
 
-    [[nodiscard]] auto end() const {
+    [[nodiscard]] common::FilteredIterator<std::vector<Layer>::const_iterator> end() const {
       return common::FilteredIterator(node_.layers_.end(), node_.layers_.end(), filter_);
     }
   };
@@ -489,13 +640,13 @@ public:
   }
 
   IteratorWrapper leaves(LayerMask mask = LayerMask()) {
-    return filter([mask](const Layer<VarmapT>& layer) {
+    return filter([mask](const Layer& layer) {
       return !mask.test(static_cast<int>(layer.getIdentifier().halo));
     });
   }
 
   [[nodiscard]] IteratorWrapperConst leaves(LayerMask mask = LayerMask()) const {
-    return filter([mask](const Layer<VarmapT>& layer) {
+    return filter([mask](const Layer& layer) {
       return !mask.test(static_cast<int>(layer.getIdentifier().halo));
     });
   }

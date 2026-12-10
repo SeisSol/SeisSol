@@ -9,31 +9,32 @@
 #ifndef SEISSOL_SRC_FEATURES_INITIALCONDITIONS_SETUP_INITIALFIELDPROJECTION_H_
 #define SEISSOL_SRC_FEATURES_INITIALCONDITIONS_SETUP_INITIALFIELDPROJECTION_H_
 
+#include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/MeshReader.h"
+#include "Core/IO/Easi/EasiContext.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
-#include "Simulation/MemoryManager.h"
 #include "WavePropagation/Physics/InitialField.h"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace seissol::initializer {
-void projectInitialField(const std::vector<std::unique_ptr<physics::InitialField>>& iniFields,
-                         const GlobalData& globalData,
-                         const seissol::geometry::MeshReader& meshReader,
-                         LTS::Storage& storage);
+/// Projects the initial conditions `iniFields`, given for the cells of each configuration by its
+/// id, onto the cells of `storage`.
+void projectInitialField(
+    const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& iniFields,
+    const seissol::geometry::MeshReader& meshReader,
+    LTS::Storage& storage);
 
-std::vector<double> projectEasiFields(const std::vector<std::string>& iniFields,
-                                      double time,
-                                      const seissol::geometry::MeshReader& meshReader,
-                                      bool needsTime);
-
-void projectEasiInitialField(const std::vector<std::string>& iniFields,
-                             const GlobalData& globalData,
+/// Projects the easi fields `iniFields`, given for every simulation of the run, onto the cells of
+/// `storage`; each file is sampled once.
+void projectEasiInitialField(const parameters::SimulationFiles& iniFields,
                              const seissol::geometry::MeshReader& meshReader,
                              LTS::Storage& storage,
-                             bool needsTime);
+                             bool needsTime,
+                             const data::EasiContext& easi);
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_FEATURES_INITIALCONDITIONS_SETUP_INITIALFIELDPROJECTION_H_

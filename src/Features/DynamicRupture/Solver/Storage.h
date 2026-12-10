@@ -9,17 +9,21 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_STORAGE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_STORAGE_H_
 
+#include "Alignment.h"
+#include "Core/Common/Real.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
-#include "Core/Kernels/Common.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/Helper.h"
+#include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
-#include "Features/DynamicRupture/Setup/ReadParameters.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Solver/FaultFluxLayout.h"
 
 namespace seissol {
 
@@ -28,8 +32,10 @@ inline auto allocationModeDR() {
   if constexpr (!isDeviceOn()) {
     return AllocationMode::HostOnly;
   } else {
-    const auto modeMaybeCompress = useDeviceL2Compress() ? AllocationMode::HostDeviceCompress
-                                                         : AllocationMode::HostDeviceSplit;
+    // pinned on the host, so that the copies of the data for the outputs do not block (see
+    // HostSnapshot)
+    const auto modeMaybeCompress = useDeviceL2Compress() ? AllocationMode::HostDeviceCompressPinned
+                                                         : AllocationMode::HostDeviceSplitPinned;
     return useUSM() ? AllocationMode::HostDeviceUnified : modeMaybeCompress;
   }
 }
@@ -45,84 +51,93 @@ struct DynamicRupture {
       : stressSourceCount(dr::stressSourceCount(*parameters)) {}
 
   virtual ~DynamicRupture() = default;
-  struct TimeDofsPlus : public initializer::Variable<real*> {};
-  /// What the solver needs of the material of either side, for whoever turns
-  /// a state into what a face reads. Resolved where the degrees of freedom
-  /// are, because that is where both sides of a face are known.
-  struct SolverLocalDataPlus
-      : public initializer::Variable<const typename model::MaterialT::Solver::LocalData*> {};
-  struct SolverLocalDataMinus
-      : public initializer::Variable<const typename model::MaterialT::Solver::LocalData*> {};
-  struct TimeDofsMinus : public initializer::Variable<real*> {};
-  struct TimeDerivativePlus : public initializer::Variable<real*> {};
-  struct TimeDerivativeMinus : public initializer::Variable<real*> {};
-  struct TimeDerivativePlusDevice : public initializer::Variable<real*> {};
-  struct TimeDerivativeMinusDevice : public initializer::Variable<real*> {};
-  struct ImposedStatePlus : public initializer::Variable<real[tensor::QInterpolated::size()]> {};
-  struct ImposedStateMinus : public initializer::Variable<real[tensor::QInterpolated::size()]> {};
-  struct GodunovData : public initializer::Variable<DRGodunovData> {};
-  struct FluxSolverPlus : public initializer::Variable<real[tensor::fluxSolver::size()]> {};
-  struct FluxSolverMinus : public initializer::Variable<real[tensor::fluxSolver::size()]> {};
-  struct FaceInformation : public initializer::Variable<DRFaceInformation> {};
-  struct WaveSpeedsPlus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
-  struct WaveSpeedsMinus : public initializer::Variable<model::IsotropicWaveSpeeds> {};
-  struct DREnergyOutputVar : public initializer::Variable<DREnergyOutput> {};
 
-  struct ImpAndEta : public initializer::Variable<seissol::dr::ImpedancesAndEta> {};
-  struct ImpedanceMatrices : public initializer::Variable<seissol::dr::ImpedanceMatrices> {};
-  struct NodalImpedanceParams
-      : public initializer::Variable<seissol::dr::NodalImpedanceParameters> {};
+  // The data of a fault face are held in the reals and the layout of the configuration of its
+  // layer.
+  template <typename Cfg>
+  using RealPtr = Real<Cfg>*;
+  template <typename Cfg>
+  using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using PointStresses = Real<Cfg>[6][dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using QInterpolatedArray = Real<Cfg>[tensor::QInterpolated<Cfg>::size()];
+  template <typename Cfg>
+  using QInterpolatedTimeArray =
+      Real<Cfg>[Cfg::ConvergenceOrder][tensor::QInterpolated<Cfg>::size()];
+  /// the lift of a side (see kernels::FaultFluxLayout)
+  template <typename Cfg>
+  using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
+
+  struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
+  /// the traces of the time derivatives of a side on the face, in the parametrisation of the plus
+  /// side (LTS::FaceBuffers)
+  struct TimeDerivativePlus : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDerivativeMinus : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDerivativePlusDevice : public initializer::VariantVariable<RealPtr> {};
+  struct TimeDerivativeMinusDevice : public initializer::VariantVariable<RealPtr> {};
+  struct ImposedStatePlus : public initializer::VariantVariable<QInterpolatedArray> {};
+  struct ImposedStateMinus : public initializer::VariantVariable<QInterpolatedArray> {};
+  struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
+  struct FluxSolverPlus : public initializer::VariantVariable<FluxSolverArray> {};
+  struct FluxSolverMinus : public initializer::VariantVariable<FluxSolverArray> {};
+  struct FaceInformation : public initializer::Variable<DRFaceInformation> {};
+  struct WaveSpeedsPlus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
+  struct WaveSpeedsMinus : public initializer::VariantVariable<seissol::dr::WaveSpeeds> {};
+  struct DREnergyOutputVar : public initializer::VariantVariable<DREnergyOutput> {};
+
+  struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
+  struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
   // size padded for vectorization
   // CS = coordinate system
   /// the stress of every source of this face, the initial state first; see dr::stressSourceCount
-  struct StressSourceInFaultCS : public initializer::Variable<real[6][dr::misc::NumPaddedPoints]> {
-  };
+  struct StressSourceInFaultCS : public initializer::VariantVariable<PointStresses> {};
   // will be always zero, if not using poroelasticity
-  struct StressSourcePressure : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct StressSourcePressure : public initializer::VariantVariable<PointReals> {};
   /// the onset of every source of this face, per point; see dr::stressSourceCount
-  struct StressSourceOnset : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct StressSourceOnset : public initializer::VariantVariable<PointReals> {};
   /// the rise time of every source of this face, per point; see dr::stressSourceCount
-  struct StressSourceRiseTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Mu : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct AccumulatedSlipMagnitude : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {
-  };
+  struct StressSourceRiseTime : public initializer::VariantVariable<PointReals> {};
+  struct Mu : public initializer::VariantVariable<PointReals> {};
+  struct AccumulatedSlipMagnitude : public initializer::VariantVariable<PointReals> {};
   // slip at given fault node along local direction 1
-  struct Slip1 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct Slip1 : public initializer::VariantVariable<PointReals> {};
   // slip at given fault node along local direction 2
-  struct Slip2 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct SlipRateMagnitude : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct Slip2 : public initializer::VariantVariable<PointReals> {};
+  struct SlipRateMagnitude : public initializer::VariantVariable<PointReals> {};
   // slip rate at given fault node along local direction 1
-  struct SlipRate1 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct SlipRate1 : public initializer::VariantVariable<PointReals> {};
   // slip rate at given fault node along local direction 2
-  struct SlipRate2 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RuptureTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct DynStressTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RuptureTimePending : public initializer::Variable<bool[dr::misc::NumPaddedPoints]> {};
-  struct DynStressTimePending : public initializer::Variable<bool[dr::misc::NumPaddedPoints]> {};
-  struct PeakSlipRate : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Traction1 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Traction2 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct QInterpolatedPlus
-      : public initializer::Variable<real[ConvergenceOrder][tensor::QInterpolated::size()]> {};
-  struct QInterpolatedMinus
-      : public initializer::Variable<real[ConvergenceOrder][tensor::QInterpolated::size()]> {};
+  struct SlipRate2 : public initializer::VariantVariable<PointReals> {};
+  struct RuptureTime : public initializer::VariantVariable<PointReals> {};
+  struct DynStressTime : public initializer::VariantVariable<PointReals> {};
+  struct RuptureTimePending : public initializer::VariantVariable<PointFlags> {};
+  struct DynStressTimePending : public initializer::VariantVariable<PointFlags> {};
+  struct PeakSlipRate : public initializer::VariantVariable<PointReals> {};
+  struct Traction1 : public initializer::VariantVariable<PointReals> {};
+  struct Traction2 : public initializer::VariantVariable<PointReals> {};
+  struct QInterpolatedPlus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
+  struct QInterpolatedMinus : public initializer::VariantVariable<QInterpolatedTimeArray> {};
 
-  struct IdofsPlusOnDevice : public initializer::Scratchpad<real> {};
-  struct IdofsMinusOnDevice : public initializer::Scratchpad<real> {};
+  /// where the trace of each side at one point in time is formed on the device, by a kernel that
+  /// needs it apart: two per face
+  struct TracesOnDevice : public initializer::VariantScratchpad<Real> {};
 
-  struct DynrupVarmap : public initializer::GenericVarmap {};
-
-  using Storage = initializer::Storage<DynrupVarmap>;
-  using Layer = initializer::Layer<DynrupVarmap>;
-  using Ref = initializer::Layer<DynrupVarmap>::CellRef;
+  using Storage = initializer::Storage;
+  using Layer = initializer::Layer;
+  template <typename Cfg>
+  using Ref = initializer::CellRef<Cfg>;
   using Backmap = initializer::StorageBackmap<1>;
 
   virtual void addTo(Storage& storage) {
     using namespace seissol::initializer;
     const auto mask = LayerMask(Ghost);
+    // a face of a fault is the face of its plus side (see Faces)
+    Faces::addTo(storage);
     storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<SolverLocalDataPlus>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<SolverLocalDataMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
@@ -138,9 +153,6 @@ struct DynamicRupture {
     storage.add<WaveSpeedsMinus>(mask, Alignment, allocationModeDR(), true);
     storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
     storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
-    if constexpr (seissol::dr::NodalImpedance) {
-      storage.add<NodalImpedanceParams>(mask, Alignment, allocationModeDR(), true);
-    }
     storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
     storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
@@ -168,8 +180,7 @@ struct DynamicRupture {
     storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
 
     if constexpr (isDeviceOn()) {
-      storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
-      storage.add<IdofsMinusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+      storage.add<TracesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
     }
   }
 
@@ -178,6 +189,8 @@ struct DynamicRupture {
     manager.registerData<Mu>("mu", storage);
     manager.registerData<SlipRate1>("slipRate1", storage);
     manager.registerData<SlipRate2>("slipRate2", storage);
+    // the slip rate the rupture time of the first sub-step after a restart is interpolated from
+    manager.registerData<SlipRateMagnitude>("slipRateMagnitude", storage);
     manager.registerData<AccumulatedSlipMagnitude>("accumulatedSlipMagnitude", storage);
     manager.registerData<Slip1>("slip1", storage);
     manager.registerData<Slip2>("slip2", storage);
@@ -191,11 +204,11 @@ struct DynamicRupture {
 };
 
 struct LTSLinearSlipWeakening : public DynamicRupture {
-  struct DC : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct MuS : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct MuD : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Cohesion : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct ForcedRuptureTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct DC : public initializer::VariantVariable<PointReals> {};
+  struct MuS : public initializer::VariantVariable<PointReals> {};
+  struct MuD : public initializer::VariantVariable<PointReals> {};
+  struct Cohesion : public initializer::VariantVariable<PointReals> {};
+  struct ForcedRuptureTime : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSLinearSlipWeakening(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
@@ -212,7 +225,7 @@ struct LTSLinearSlipWeakening : public DynamicRupture {
 };
 
 struct LTSLinearSlipWeakeningBimaterial : public LTSLinearSlipWeakening {
-  struct RegularizedStrength : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct RegularizedStrength : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSLinearSlipWeakeningBimaterial(const initializer::parameters::DRParameters* parameters)
       : LTSLinearSlipWeakening(parameters) {}
@@ -231,14 +244,14 @@ struct LTSLinearSlipWeakeningBimaterial : public LTSLinearSlipWeakening {
 };
 
 struct LTSRateAndState : public DynamicRupture {
-  struct RsA : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RsSl0 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct StateVariable : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RsF0 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RsMuW : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct RsB : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct ConvergenceInner : public initializer::Variable<bool[dr::misc::NumPaddedPoints]> {};
-  struct ConvergenceOuter : public initializer::Variable<bool[dr::misc::NumPaddedPoints]> {};
+  struct RsA : public initializer::VariantVariable<PointReals> {};
+  struct RsSl0 : public initializer::VariantVariable<PointReals> {};
+  struct StateVariable : public initializer::VariantVariable<PointReals> {};
+  struct RsF0 : public initializer::VariantVariable<PointReals> {};
+  struct RsMuW : public initializer::VariantVariable<PointReals> {};
+  struct RsB : public initializer::VariantVariable<PointReals> {};
+  struct ConvergenceInner : public initializer::VariantVariable<PointFlags> {};
+  struct ConvergenceOuter : public initializer::VariantVariable<PointFlags> {};
 
   explicit LTSRateAndState(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
@@ -266,7 +279,7 @@ struct LTSRateAndState : public DynamicRupture {
 };
 
 struct LTSRateAndStateFastVelocityWeakening : public LTSRateAndState {
-  struct RsSrW : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct RsSrW : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSRateAndStateFastVelocityWeakening(
       const initializer::parameters::DRParameters* parameters)
@@ -280,21 +293,32 @@ struct LTSRateAndStateFastVelocityWeakening : public LTSRateAndState {
 };
 
 struct LTSThermalPressurization {
-  struct Temperature : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Pressure : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct Theta : public initializer::Variable<
-                     real[seissol::dr::misc::NumTpGridPoints][dr::misc::NumPaddedPoints]> {};
-  struct Sigma : public initializer::Variable<
-                     real[seissol::dr::misc::NumTpGridPoints][dr::misc::NumPaddedPoints]> {};
-  struct HalfWidthShearZone : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct HydraulicDiffusivity : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  public:
+  LTSThermalPressurization() = default;
+  explicit LTSThermalPressurization(const initializer::parameters::DRParameters* parameters)
+      : tpGridPointCount(parameters->tpGridPoints) {}
 
-  void addTo(DynamicRupture::Storage& storage) {
+  /// the wavenumber grid the pressurization is integrated on; see dr::misc::DefaultTpGridPoints
+  std::size_t tpGridPointCount{dr::misc::DefaultTpGridPoints};
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  struct Temperature : public initializer::VariantVariable<PointReals> {};
+  struct Pressure : public initializer::VariantVariable<PointReals> {};
+  /// one spectral coefficient of a face, per point; the grid points share one array, indexed by
+  /// ltsFace * tpGridPointCount + tpGridPoint
+  struct Theta : public initializer::VariantVariable<PointReals> {};
+  struct Sigma : public initializer::VariantVariable<PointReals> {};
+  struct HalfWidthShearZone : public initializer::VariantVariable<PointReals> {};
+  struct HydraulicDiffusivity : public initializer::VariantVariable<PointReals> {};
+
+  void addTo(DynamicRupture::Storage& storage) const {
     const auto mask = initializer::LayerMask(Ghost);
     storage.add<Temperature>(mask, Alignment, allocationModeDR());
     storage.add<Pressure>(mask, Alignment, allocationModeDR());
-    storage.add<Theta>(mask, Alignment, allocationModeDR());
-    storage.add<Sigma>(mask, Alignment, allocationModeDR());
+    storage.add<Theta>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
+    storage.add<Sigma>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
     storage.add<HalfWidthShearZone>(mask, Alignment, allocationModeDR(), true);
     storage.add<HydraulicDiffusivity>(mask, Alignment, allocationModeDR(), true);
   }
@@ -312,7 +336,7 @@ struct LTSRateAndStateThermalPressurization : public LTSRateAndState,
                                               public LTSThermalPressurization {
   explicit LTSRateAndStateThermalPressurization(
       const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndState(parameters) {}
+      : LTSRateAndState(parameters), LTSThermalPressurization(parameters) {}
 
   void addTo(Storage& storage) override {
     LTSRateAndState::addTo(storage);
@@ -331,7 +355,7 @@ struct LTSRateAndStateThermalPressurizationFastVelocityWeakening
       public LTSThermalPressurization {
   explicit LTSRateAndStateThermalPressurizationFastVelocityWeakening(
       const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndStateFastVelocityWeakening(parameters) {}
+      : LTSRateAndStateFastVelocityWeakening(parameters), LTSThermalPressurization(parameters) {}
 
   void addTo(Storage& storage) override {
     LTSRateAndStateFastVelocityWeakening::addTo(storage);
@@ -346,9 +370,9 @@ struct LTSRateAndStateThermalPressurizationFastVelocityWeakening
 };
 
 struct LTSImposedSlipRates : public DynamicRupture {
-  struct ImposedSlipDirection1 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct ImposedSlipDirection2 : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct OnsetTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct ImposedSlipDirection1 : public initializer::VariantVariable<PointReals> {};
+  struct ImposedSlipDirection2 : public initializer::VariantVariable<PointReals> {};
+  struct OnsetTime : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSImposedSlipRates(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
@@ -363,8 +387,8 @@ struct LTSImposedSlipRates : public DynamicRupture {
 };
 
 struct LTSImposedSlipRatesYoffe : public LTSImposedSlipRates {
-  struct TauS : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
-  struct TauR : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct TauS : public initializer::VariantVariable<PointReals> {};
+  struct TauR : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSImposedSlipRatesYoffe(const initializer::parameters::DRParameters* parameters)
       : LTSImposedSlipRates(parameters) {}
@@ -378,7 +402,7 @@ struct LTSImposedSlipRatesYoffe : public LTSImposedSlipRates {
 };
 
 struct LTSImposedSlipRatesGaussian : public LTSImposedSlipRates {
-  struct RiseTime : public initializer::Variable<real[dr::misc::NumPaddedPoints]> {};
+  struct RiseTime : public initializer::VariantVariable<PointReals> {};
 
   explicit LTSImposedSlipRatesGaussian(const initializer::parameters::DRParameters* parameters)
       : LTSImposedSlipRates(parameters) {}

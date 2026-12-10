@@ -8,28 +8,35 @@
 #include "AnalysisWriter.h"
 
 #include "Alignment.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/PreProcessorMacros.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/RunId.h"
+#include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/IO/Instance/Point/Csv.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/OpenMP.h"
-#include "Features/InitialConditions/Setup/InitialFieldProjection.h"
-#include "Features/InitialConditions/Setup/ReadParameters.h"
+#include "Features/InitialConditions/EasiFields.h"
+#include "Features/InitialConditions/InitializationParameters.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "Simulation/SeisSol.h"
-#include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/InitialField.h" // IWYU pragma: keep
+#include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
 #include <array>
@@ -39,57 +46,137 @@
 #include <cstdint>
 #include <mpi.h>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
 namespace seissol::writer {
 
-void AnalysisWriter::printAnalysis(double simulationTime) {
-  const auto& mpi = seissol::Mpi::mpi;
+bool AnalysisWriter::analyses() const {
+  const auto initialConditionType = initialization_.type;
+  return isEnabled_ &&
+         initialConditionType != seissol::initializer::parameters::InitializationType::Zero &&
+         initialConditionType != seissol::initializer::parameters::InitializationType::Travelling &&
+         initialConditionType !=
+             seissol::initializer::parameters::InitializationType::PressureInjection;
+}
 
-  const auto initialConditionType = seissolInstance_.parameters().initialization.type;
-  if (initialConditionType == seissol::initializer::parameters::InitializationType::Zero ||
-      initialConditionType == seissol::initializer::parameters::InitializationType::Travelling ||
-      initialConditionType ==
-          seissol::initializer::parameters::InitializationType::PressureInjection) {
+initializer::HostData AnalysisWriter::hostData() const {
+  initializer::HostData data;
+  if (analyses()) {
+    data.add<LTS::Dofs>(*storage_);
+  }
+  return data;
+}
+
+void AnalysisWriter::printAnalysis(double simulationTime) {
+  if (!analyses()) {
     return;
   }
 
+  const auto initialConditionType = initialization_.type;
   logInfo() << "Print analysis for initial conditions" << static_cast<int>(initialConditionType)
             << " at time " << simulationTime;
 
-  const auto& iniFields = seissolInstance_.memoryManager().initialConditions();
+  // every configuration of the run is compared on its own cells, in its quantities, together with
+  // the cells of its companions (see OperatorVariant), which hold their degrees of freedom alike
+  const auto groups = groupedByBase(storage_->configs());
+  for (const auto& group : groups) {
+    dispatchConfig(group.front(), [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      if (groups.size() == 1) {
+        printAnalysisOf<Cfg>(simulationTime, group, "", fileNamePrefix_ + "-analysis.csv");
+      } else {
+        const auto name = configName(configValue(group.front()));
+        printAnalysisOf<Cfg>(simulationTime,
+                             group,
+                             " (configuration " + name + ")",
+                             fileNamePrefix_ + "-analysis-" + name + ".csv");
+      }
+    });
+  }
+}
 
-  const auto& ltsStorage = seissolInstance_.memoryManager().ltsStorage();
-  const auto* globalData = seissolInstance_.memoryManager().globalData().onHost;
+template <typename Cfg>
+void AnalysisWriter::printAnalysisOf(double simulationTime,
+                                     const std::vector<ConfigId>& group,
+                                     const std::string& configLabel,
+                                     const std::string& fileName) {
+  using real = Real<Cfg>;
+  const auto& mpi = seissol::Mpi::mpi;
+  const auto initialConditionType = initialization_.type;
+
+  // the cells of the configurations of the group, which they read as the first one of it does
+  std::vector<const LTS::Layer*> layers;
+  for (const auto& layer : storage_->leaves(Ghost)) {
+    const auto config = layer.getIdentifier().config;
+    if (std::ranges::find(group, config) != group.end()) {
+      dispatchConfig(config, [&](auto layerCfg) {
+        if (tensor::Q<decltype(layerCfg)>::size() != tensor::Q<Cfg>::size()) {
+          logError() << "The configurations" << configName(configValue(config)).c_str() << "and"
+                     << configName(configValue(configIdOf<Cfg>())).c_str()
+                     << "hold the degrees of freedom of a cell differently.";
+        }
+      });
+      layers.push_back(&layer);
+    }
+  }
+
+  const auto& iniFields = initialConditions_->at(configIdOf<Cfg>());
+
+  constexpr auto Variant = configIdOf<Cfg>();
 
   const std::vector<Vertex>& vertices = meshReader_->getVertices();
   const std::vector<Element>& elements = meshReader_->getElements();
 
   constexpr auto NumQuantities =
-      tensor::Q::Shape[sizeof(tensor::Q::Shape) / sizeof(tensor::Q::Shape[0]) - 1];
+      tensor::Q<Cfg>::Shape[sizeof(tensor::Q<Cfg>::Shape) / sizeof(tensor::Q<Cfg>::Shape[0]) - 1];
 
   // Initialize quadrature nodes and weights.
   // TODO(Lukas) Increase quadrature order later.
-  constexpr auto QuadPolyDegree = ConvergenceOrder + 1;
+  constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
   constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
 
+  // the easi solution of every simulation, from each of their files once
+  const initializer::parameters::SimulationFiles easiFields(initialization_.filenames);
   std::vector<double> data;
 
   if (initialConditionType == seissol::initializer::parameters::InitializationType::Easi) {
-    data = initializer::projectEasiFields({seissolInstance_.parameters().initialization.filename},
-                                          simulationTime,
-                                          *meshReader_,
-                                          seissolInstance_.parameters().initialization.hasTime);
+    data = initializer::projectEasiFields<Cfg>(
+        easiFields.files, simulationTime, *meshReader_, initialization_.hasTime, run_.easi());
   }
 
   const auto rule = seissol::quadrature::simplexRule<3>(QuadPolyDegree);
   const auto& quadraturePoints = rule.first;
   const auto& quadratureWeights = rule.second;
 
-  for (unsigned sim = 0; sim < multisim::NumSimulations; ++sim) {
-    logInfo() << "Analysis for simulation" << sim << ": absolute, relative";
+  // the errors of all simulations, gathered on rank 0 as they are printed; "LInf_rel" is the
+  // longest norm name
+  seissol::io::instance::point::Csv table("analysis");
+  table.addColumn<std::int32_t>("variable");
+  table.addColumn<std::uint64_t>("simulation_index");
+  table.addTextColumn("norm", 8);
+  table.addColumn<double>("error");
+  table.addTextColumn("runId", RunIdLength);
+  const auto addObservation = [&table, &runId = run_.runId()](std::size_t variable,
+                                                              std::size_t sim,
+                                                              const std::string& norm,
+                                                              double error) {
+    table.addCell<std::int32_t>(static_cast<std::int32_t>(variable));
+    table.addCell<std::uint64_t>(sim);
+    table.addText(norm);
+    table.addCell<double>(error);
+    table.addText(runId);
+  };
+
+  const auto simulationCount = simulationCount_;
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
+    logInfo() << "Analysis for simulation" << sim << configLabel.c_str() << ": absolute, relative";
     logInfo() << "--------------------------";
+
+    // the copy of the cells which holds the simulation, and the fused simulation there
+    const auto copy = sim / Cfg::NumSimulations;
+    const auto fused = sim % Cfg::NumSimulations;
 
     using ErrorArrayT = std::array<double, NumQuantities>;
     using MeshIdArrayT = std::array<unsigned int, NumQuantities>;
@@ -118,10 +205,10 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
     // cells that are duplicates.
     std::vector<std::array<double, 3>> quadraturePointsXyz(NumQuadPoints);
 
-    for (const auto& layer : ltsStorage.leaves(Ghost)) {
-      const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-      const auto* materialData = layer.var<LTS::Material>();
-      const auto* dofsData = layer.var<LTS::Dofs>();
+    for (const auto& layer : layers) {
+      const auto* secondaryInformation = layer->var<LTS::SecondaryInformation>();
+      const auto* materialData = layer->var<LTS::Material>();
+      const auto* dofsData = layer->var<LTS::Dofs>(Cfg());
 
 #if !NVHPC_AVOID_OMP
       // Note: Adding default(none) leads error when using gcc-8
@@ -129,10 +216,11 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
                                     vertices,                                                      \
                                     iniFields,                                                     \
                                     quadraturePoints,                                              \
-                                    globalData,                                                    \
                                     errsLInfLocal,                                                 \
                                     simulationTime,                                                \
                                     sim,                                                           \
+                                    copy,                                                          \
+                                    fused,                                                         \
                                     quadratureWeights,                                             \
                                     elemsLInfLocal,                                                \
                                     errsL2Local,                                                   \
@@ -141,31 +229,31 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
                                     analyticalsL2Local,                                            \
                                     analyticalsLInfLocal) firstprivate(quadraturePointsXyz)
 #endif
-      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        if (secondaryInformation[cell].duplicate > 0) {
-          // skip duplicate cells
+      for (std::size_t cell = 0; cell < layer->size(); ++cell) {
+        if (secondaryInformation[cell].duplicate > 0 || secondaryInformation[cell].copyId != copy) {
+          // skip duplicate cells, and the copies which hold other simulations
           continue;
         }
         const auto meshId = secondaryInformation[cell].meshId;
         const int curThreadId = OpenMP::threadId();
 
-        alignas(Alignment) real numericalSolutionData[tensor::dofsQP::size()]{};
+        alignas(Alignment) real numericalSolutionData[tensor::dofsQP<Cfg>::size()]{};
         alignas(Alignment) real analyticalSolutionData[NumQuadPoints * NumQuantities]{};
 
-        auto numericalSolution = init::dofsQP::view::create(numericalSolutionData);
+        auto numericalSolution = init::dofsQP<Cfg>::view::create(numericalSolutionData);
         auto analyticalSolution = yateto::DenseTensorView<2, real>(analyticalSolutionData,
                                                                    {NumQuadPoints, NumQuantities});
 
-        // Needed to weight the integral.
+        // Needed to weight the integral. A curved cell weighs every point with the Jacobian
+        // determinant there.
         const auto volume = MeshTools::volume(elements[meshId], vertices);
         const auto jacobiDet = 6 * volume;
+        const auto transform = seissol::geometry::cellTransformOf(meshId, *meshReader_);
+        const bool curved = meshReader_->geometryOrder() > 1;
 
         if (initialConditionType != seissol::initializer::parameters::InitializationType::Easi) {
           // Compute global position of quadrature points.
-          const auto transform =
-              seissol::geometry::AffineTransform::fromMeshCell(meshId, *meshReader_);
-
-          transform.refToSpace(
+          transform->refToSpace(
               quadraturePoints.data(), quadraturePointsXyz.data(), quadraturePoints.size());
 
           // Evaluate analytical solution at quad. nodes
@@ -176,25 +264,35 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
                                                       material,
                                                       analyticalSolution);
         } else {
+          // by element, point, quantity and field, as projectEasiFields gives them
+          const auto fieldCount = easiFields.files.size();
+          const auto field = easiFields.fileOfSimulation[sim];
           for (std::size_t i = 0; i < NumQuadPoints; ++i) {
             for (std::size_t j = 0; j < NumQuantities; ++j) {
-              analyticalSolution(i, j) =
-                  data.at(meshId * NumQuadPoints * NumQuantities + NumQuantities * i + j);
+              analyticalSolution(i, j) = data.at(
+                  (meshId * NumQuadPoints * NumQuantities + NumQuantities * i + j) * fieldCount +
+                  field);
             }
           }
         }
 
         // Evaluate numerical solution at quad. nodes
-        kernel::evalAtQP krnl;
-        krnl.bindGlobals(*globalData);
-        krnl.dofsQP = numericalSolutionData;
-        krnl.Q = dofsData[cell];
-        krnl.execute();
+        runtime::kernel::evalAtQP krnl;
+        krnl.dofsQP = runtime::init::dofsQP::view(Variant, numericalSolutionData);
+        krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+        krnl.execute(Variant);
 
-        const auto numSub = seissol::multisim::simtensor(numericalSolution, sim);
+        const auto numSub = seissol::multisim::simtensor<Cfg>(numericalSolution, fused);
 
         for (size_t i = 0; i < NumQuadPoints; ++i) {
-          const auto curWeight = jacobiDet * quadratureWeights[i];
+          const auto curWeight =
+              (curved ? std::abs(
+                            transform
+                                ->refToSpaceJacobian(seissol::geometry::CellTransform::VectorEigenT(
+                                    quadraturePoints[i].data()))
+                                .determinant())
+                      : jacobiDet) *
+              quadratureWeights[i];
           for (size_t v = 0; v < NumQuantities; ++v) {
             const double curError = std::abs(numSub(i, v) - analyticalSolution(i, v));
             const double curAnalytical = std::abs(analyticalSolution(i, v));
@@ -237,103 +335,66 @@ void AnalysisWriter::printAnalysis(double simulationTime) {
 
     const auto& comm = mpi.comm();
 
-    // Reduce error over all MPI ranks.
-    auto errL1MPI = ErrorArrayT{0.0};
-    auto errL2MPI = ErrorArrayT{0.0};
-    auto analyticalL1MPI = ErrorArrayT{0.0};
-    auto analyticalL2MPI = ErrorArrayT{0.0};
+    // Reduce error over all MPI ranks (on rank 0).
+    auto errL1MPI = errL1Local;
+    auto errL2MPI = errL2Local;
+    auto analyticalL1MPI = analyticalL1Local;
+    auto analyticalL2MPI = analyticalL2Local;
+    mpi.reduceContainer(errL1MPI, MPI_SUM, 0, comm);
+    mpi.reduceContainer(errL2MPI, MPI_SUM, 0, comm);
+    mpi.reduceContainer(analyticalL1MPI, MPI_SUM, 0, comm);
+    mpi.reduceContainer(analyticalL2MPI, MPI_SUM, 0, comm);
 
-    MPI_Reduce(errL1Local.data(), errL1MPI.data(), errL1Local.size(), MPI_DOUBLE, MPI_SUM, 0, comm);
-    MPI_Reduce(errL2Local.data(), errL2MPI.data(), errL2Local.size(), MPI_DOUBLE, MPI_SUM, 0, comm);
-    MPI_Reduce(analyticalL1Local.data(),
-               analyticalL1MPI.data(),
-               analyticalL1Local.size(),
-               MPI_DOUBLE,
-               MPI_SUM,
-               0,
-               comm);
-    MPI_Reduce(analyticalL2Local.data(),
-               analyticalL2MPI.data(),
-               analyticalL2Local.size(),
-               MPI_DOUBLE,
-               MPI_SUM,
-               0,
-               comm);
-
-    // Find maximum element and its location.
-    auto errLInfSend = std::array<Data, errLInfLocal.size()>{};
-    auto errLInfRecv = std::array<Data, errLInfLocal.size()>{};
+    // Find maximum element and its location: the error and its rank.
+    auto errLInfRecv = std::array<std::pair<double, int>, errLInfLocal.size()>{};
     for (size_t i = 0; i < errLInfLocal.size(); ++i) {
-      errLInfSend[i] = Data{errLInfLocal[i], mpi.rank()};
+      errLInfRecv[i] = {errLInfLocal[i], mpi.rank()};
     }
-    MPI_Allreduce(errLInfSend.data(),
-                  errLInfRecv.data(),
-                  errLInfSend.size(),
-                  MPI_DOUBLE_INT,
-                  MPI_MAXLOC,
-                  comm);
+    mpi.allreduceContainer(errLInfRecv, MPI_MAXLOC, comm);
 
-    auto analyticalLInfMPI = ErrorArrayT{0.0};
-    MPI_Reduce(analyticalLInfLocal.data(),
-               analyticalLInfMPI.data(),
-               analyticalLInfLocal.size(),
-               MPI_DOUBLE,
-               MPI_MAX,
-               0,
-               comm);
-
-    // the errors, gathered on rank 0 as they are printed; "LInf_rel" is the longest norm name
-    seissol::io::instance::point::Csv table("analysis");
-    table.addColumn<std::int32_t>("variable");
-    table.addTextColumn("norm", 8);
-    table.addColumn<double>("error");
-    const auto addObservation =
-        [&table](std::size_t variable, const std::string& norm, double error) {
-          table.addCell<std::int32_t>(static_cast<std::int32_t>(variable));
-          table.addText(norm);
-          table.addCell<double>(error);
-        };
+    auto analyticalLInfMPI = analyticalLInfLocal;
+    mpi.reduceContainer(analyticalLInfMPI, MPI_MAX, 0, comm);
 
     for (std::size_t i = 0; i < NumQuantities; ++i) {
       CoordinateT centerSend{};
       MeshTools::center(elements[elemLInfLocal[i]], vertices, centerSend);
 
-      if (mpi.rank() == errLInfRecv[i].rank && errLInfRecv[i].rank != 0) {
+      if (mpi.rank() == errLInfRecv[i].second && errLInfRecv[i].second != 0) {
         MPI_Send(centerSend.data(), 3, MPI_DOUBLE, 0, i, comm);
       }
 
       if (mpi.rank() == 0) {
         CoordinateT centerRecv{};
-        if (errLInfRecv[i].rank == 0) {
+        if (errLInfRecv[i].second == 0) {
           std::copy_n(centerSend.begin(), 3, centerRecv.begin());
         } else {
           MPI_Recv(
-              centerRecv.data(), 3, MPI_DOUBLE, errLInfRecv[i].rank, i, comm, MPI_STATUS_IGNORE);
+              centerRecv.data(), 3, MPI_DOUBLE, errLInfRecv[i].second, i, comm, MPI_STATUS_IGNORE);
         }
 
         const auto errL1 = errL1MPI[i];
         const auto errL2 = std::sqrt(errL2MPI[i]);
-        const auto errLInf = errLInfRecv[i].val;
+        const auto errLInf = errLInfRecv[i].first;
         const auto errL1Rel = errL1 / analyticalL1MPI[i];
         const auto errL2Rel = std::sqrt(errL2MPI[i] / analyticalL2MPI[i]);
         const auto errLInfRel = errLInf / analyticalLInfMPI[i];
         logInfo() << "L1  , var[" << i << "] =\t" << errL1 << "\t" << errL1Rel;
         logInfo() << "L2  , var[" << i << "] =\t" << errL2 << "\t" << errL2Rel;
         logInfo() << "LInf, var[" << i << "] =\t" << errLInf << "\t" << errLInfRel << "at rank "
-                  << errLInfRecv[i].rank << "\tat [" << centerRecv[0] << ",\t" << centerRecv[1]
+                  << errLInfRecv[i].second << "\tat [" << centerRecv[0] << ",\t" << centerRecv[1]
                   << ",\t" << centerRecv[2] << "\t]";
-        addObservation(i, "L1", errL1);
-        addObservation(i, "L2", errL2);
-        addObservation(i, "LInf", errLInf);
-        addObservation(i, "L1_rel", errL1Rel);
-        addObservation(i, "L2_rel", errL2Rel);
-        addObservation(i, "LInf_rel", errLInfRel);
+        addObservation(i, sim, "L1", errL1);
+        addObservation(i, sim, "L2", errL2);
+        addObservation(i, sim, "LInf", errLInf);
+        addObservation(i, sim, "L1_rel", errL1Rel);
+        addObservation(i, sim, "L2_rel", errL2Rel);
+        addObservation(i, sim, "LInf_rel", errLInfRel);
       }
     }
+  }
 
-    if (mpi.rank() == 0) {
-      table.writeFile(fileName_);
-    }
+  if (mpi.rank() == 0) {
+    table.writeFile(fileName);
   }
 }
 } // namespace seissol::writer

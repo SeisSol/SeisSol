@@ -7,30 +7,28 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_STP_DATA_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_STP_DATA_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
-#include "GeneratedCode/quantities.h"
-#include "Kernels/Precision.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <cstddef>
-
-namespace seissol::tensor {
-struct ET;
-struct Zinv;
-} // namespace seissol::tensor
 
 namespace seissol::kernels::solver::stp {
 // TODO: remove zeroGuard when only initialized where relevant
 
+template <typename Cfg>
 struct STPLocalData {
-  real sourceMatrix[zeroGuard(kernels::size<tensor::ET>())]{};
+  Real<Cfg> sourceMatrix[zeroGuard(kernels::size<tensor::ET<Cfg>>())]{};
 
   /// One entry per stiff source row, in the order the material declares them.
-  // NOLINTNEXTLINE
-  real G[zeroGuard(generated::StiffSourceRowCount)]{};
+  // named like the tensor of the generated kernels that it feeds
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  Real<Cfg> G[zeroGuard(model::MaterialOf<Cfg>::StiffSourceRows.size())]{};
 
-  // currently hard-coded to poroelasticity
-  // NOLINTNEXTLINE
-  real Zinv[zeroGuard(kernels::familySize<tensor::Zinv>())]{};
+  // currently hard-coded to poroelasticity; named like the tensor it holds
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  Real<Cfg> Zinv[zeroGuard(kernels::familySize<tensor::Zinv<Cfg>>())]{};
 
   // preferrably double; will be compared closely against the "default" timestep width almost all
   // the time

@@ -8,12 +8,15 @@
 #ifndef SEISSOL_SRC_CORE_IO_INSTANCE_CHECKPOINT_CHECKPOINTMANAGER_H_
 #define SEISSOL_SRC_CORE_IO_INSTANCE_CHECKPOINT_CHECKPOINTMANAGER_H_
 
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 
+#include <cstddef>
 #include <map>
 #include <string>
 #include <utils/logger.h>
@@ -42,48 +45,45 @@ struct CheckpointTree {
 
 class CheckpointManager {
   public:
-  template <typename VarmapT>
+  /// The configuration of the data to checkpoint, the one of the run: the datasets hold its reals,
+  /// and its order is stored with them.
+  void setConfig(ConfigId config) { config_ = config; }
+
+  /// The simulations of the run, and the ones a cell fuses: they decide which copy of a cell or
+  /// face a data point is, and so a checkpoint restarts the simulations it was written with only.
+  void setSimulations(std::size_t simulationCount, std::size_t fusedCount) {
+    simulationCount_ = simulationCount;
+    fusedCount_ = fusedCount;
+  }
+
   void registerTree(const std::string& name,
-                    initializer::Storage<VarmapT>& storage,
+                    initializer::Storage& storage,
                     const std::vector<std::size_t>& ids) {
     dataRegistry_[&storage].name = name;
     dataRegistry_[&storage].cells = storage.size(Ghost);
     dataRegistry_[&storage].ids = ids;
   }
 
-  template <typename HandleT, typename VarmapT>
-  void registerData(const std::string& name,
-                    initializer::Storage<VarmapT>& storage,
-                    const HandleT& var) {
-    if (storage.info(var).mask != initializer::LayerMask(Ghost)) {
+  template <typename StorageT>
+  void registerData(const std::string& name, initializer::Storage& storage) {
+    const auto& info = storage.template info<StorageT>();
+    if (info.mask != initializer::LayerMask(Ghost)) {
       logError() << "Invalid layer mask for a checkpointing variable (i.e.: NYI).";
     }
-    dataRegistry_[&storage].variables.emplace_back(
-        CheckpointVariable{name,
-                           storage.var(var),
-                           datatype::inferDatatype<typename HandleT::Type>(),
-                           datatype::inferDatatype<typename HandleT::Type>(),
-                           {},
-                           {}});
+    // The values of all layers go into one dataset, of the type the configuration holds them in.
+    // A variable added with a count holds that many values for every cell, one after the other
+    // (see Storage::add), and the dataset holds them as one value per cell all the same.
+    dispatchConfig(config_, [&](auto cfg) {
+      using ValueT = initializer::StorageType<StorageT, decltype(cfg)>;
+      const auto datatype = perCellDatatype(datatype::inferDatatype<ValueT>(), info.count);
+      dataRegistry_[&storage].variables.emplace_back(
+          CheckpointVariable{name, storage.template var<StorageT>(), datatype, datatype, {}, {}});
+    });
   }
 
-  template <typename StorageT, typename VarmapT>
-  void registerData(const std::string& name, initializer::Storage<VarmapT>& storage) {
-    if (storage.template info<StorageT>().mask != initializer::LayerMask(Ghost)) {
-      logError() << "Invalid layer mask for a checkpointing variable (i.e.: NYI).";
-    }
-    dataRegistry_[&storage].variables.emplace_back(
-        CheckpointVariable{name,
-                           storage.template var<StorageT>(),
-                           datatype::inferDatatype<typename StorageT::Type>(),
-                           datatype::inferDatatype<typename StorageT::Type>(),
-                           {},
-                           {}});
-  }
-
-  template <typename S, typename T, typename VarmapT>
+  template <typename S, typename T>
   void registerTransformedData(const std::string& name,
-                               initializer::Storage<VarmapT>& storage,
+                               initializer::Storage& storage,
                                initializer::Variable<T> var,
                                const std::function<void(void*, const void*)>& pack,
                                const std::function<void(void*, const void*)>& unpack) {
@@ -98,9 +98,9 @@ class CheckpointManager {
                                                                       unpack});
   }
 
-  template <std::size_t Pad, std::size_t Nopad, typename T, std::size_t Npad, typename VarmapT>
+  template <std::size_t Pad, std::size_t Nopad, typename T, std::size_t Npad>
   void registerPaddedData(const std::string& name,
-                          initializer::Storage<VarmapT>& storage,
+                          initializer::Storage& storage,
                           initializer::Variable<T[Npad]> var) {
     constexpr std::size_t Lines = (Npad / Pad);
     constexpr std::size_t Nnopad = Lines * Nopad;
@@ -138,7 +138,15 @@ class CheckpointManager {
   double loadCheckpoint(const std::string& file);
 
   private:
+  /// The type of what a cell holds of a variable: `count` values of `type`, as one array whose
+  /// leading extent is that count, so that a checkpoint records how many values a cell holds.
+  static std::shared_ptr<datatype::Datatype>
+      perCellDatatype(const std::shared_ptr<datatype::Datatype>& type, std::size_t count);
+
   std::map<void*, CheckpointTree> dataRegistry_;
+  ConfigId config_{};
+  std::size_t simulationCount_{1};
+  std::size_t fusedCount_{1};
 };
 
 } // namespace seissol::io::instance::checkpoint

@@ -10,36 +10,52 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_NEIGHBOR_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCKANELASTIC_NEIGHBOR_H_
 
+#include "Core/Common/Real.h"
 #include "GeneratedCode/kernel.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Neighbor.h"
+#include "WavePropagation/Solver/WeightAdjustment.h"
+
+#ifdef ACL_DEVICE
+#include <Device/device.h>
+#endif
 
 namespace seissol::kernels::solver::linearckanelastic {
-class Neighbor : public NeighborKernel {
+template <typename Cfg>
+class Neighbor : public NeighborKernel<Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& global) override;
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
 
   void computeNeighborsIntegral(
-      LTS::Ref& data,
-      const std::array<real*, Cell::NumFaces>& timeIntegrated,
-      const std::array<real*, Cell::NumFaces>& faceNeighborsPrefetch) override;
+      LTS::Ref<Cfg>& data,
+      const std::array<const real*, Cell::NumFaces>& neighborTraces,
+      const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
 
-  void computeBatchedNeighborsIntegral(recording::ConditionalPointersToRealsTable& table,
+  void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                        seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
-              const std::array<std::array<uint8_t, 2>, Cell::NumFaces>& neighboringIndices,
-              const std::array<CellDRMapping, Cell::NumFaces>& cellDrMapping) const override;
+              const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
+
+  [[nodiscard]] PerformanceEstimate weightAdjustMetrics() const override {
+    return decltype(weightAdjustment_)::metrics();
+  }
 
   protected:
-  kernel::neighborFluxExt nfKrnlPrototype_;
-  kernel::neighbor nKrnlPrototype_;
-  dynamicRupture::kernel::nodalFlux drKrnlPrototype_;
+  kernel::faceCorrector<Cfg> correctorKrnlPrototype_;
+  kernel::neighbor<Cfg> nKrnlPrototype_;
+  dynamicRupture::kernel::nodalFlux<Cfg> drKrnlPrototype_;
+  WeightAdjustmentT<Cfg> weightAdjustment_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_neighborFluxExt deviceNfKrnlPrototype_;
-  kernel::gpu_neighbor deviceNKrnlPrototype_;
-  dynamicRupture::kernel::gpu_nodalFlux deviceDrKrnlPrototype_;
+  // the correctors of the four faces of a cell at once, with the side of each face as data
+  kernel::gpu_faceCorrectors<Cfg> deviceCorrectorsKrnlPrototype_;
+  kernel::gpu_neighbor<Cfg> deviceNKrnlPrototype_;
+  dynamicRupture::kernel::gpu_nodalFlux<Cfg> deviceDrKrnlPrototype_;
+  device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };
 } // namespace seissol::kernels::solver::linearckanelastic

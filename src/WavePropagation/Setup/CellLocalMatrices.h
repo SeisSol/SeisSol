@@ -12,19 +12,25 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Simulation/Parameters/ModelParameters.h"
+#include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 namespace seissol::initializer {
 
 /**
  * Computes the star matrices A*, B*, and C*, and solves the Riemann problems at the interfaces.
  **/
-void initializeGhostSolverLocalData(LTS::Storage& ltsStorage);
-
+/// The operators of the cells of `ltsStorage`; where the faces carry their flux at their points
+/// (NodalFlux), from the material there, `faceSamples`. The flux solvers of a Dirichlet face take
+/// the map of its condition from `boundaryStorages` (see Boundary), which only cells without such
+/// faces may leave out.
 void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader,
                                  LTS::Storage& ltsStorage,
+                                 Boundary::Storages* boundaryStorages,
                                  const ClusterLayout& clusterLayout,
-                                 const parameters::ModelParameters& modelParameters);
+                                 const parameters::WavePropagationParameters& parameters,
+                                 const FaceSamples& faceSamples);
 
 } // namespace seissol::initializer
 

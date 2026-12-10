@@ -11,13 +11,13 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_TIME_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_TIME_H_
 
+#include "Core/Common/Real.h"
 #include "Core/Kernels/Kernel.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "GeneratedCode/tensor.h"
-#include "Kernels/TimeCoefficients.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cassert>
 #include <cstddef>
@@ -25,8 +25,13 @@
 
 namespace seissol::kernels {
 
-class TimeKernel : public Kernel {
+template <typename Cfg>
+class TimeKernel : public Kernel<Cfg> {
   public:
+  using real = Real<Cfg>;
+  /// what an operation in time takes, as the solver of `Cfg` says (see TimeCoefficients)
+  using Coefficients = TimeCoefficients<Cfg>;
+
   ~TimeKernel() override = default;
 
   /**
@@ -34,50 +39,42 @@ class TimeKernel : public Kernel {
 
     Can be used for both point evaluation, derivative computation, and integration.
 
-    Is best used in conjunction with the results from a TimeBasis class function.
+    Takes the coefficients of the operation from the time basis of the solver (timeBasis<Cfg>()).
 
     @param coeffs The time basis coefficients.
     @param timeDerivatives A pointer to the input space-time data.
     @param timeEvaluated A pointer to the returned time-evaluated data.
   */
-  virtual void evaluate(const TimeCoefficients& coeffs,
-                        const real* timeDerivatives,
-                        real* timeEvaluated) = 0;
+  virtual void
+      evaluate(const Coefficients& coeffs, const real* timeDerivatives, real* timeEvaluated) = 0;
 
   /**
-    @brief Evaluates a given space-time representation in time.
-
-    Cf. the comments to `evaluate`.
+    @brief Evaluates the traces of a space-time representation on a face in time, as `evaluate`
+    does in the volume, with the same coefficients.
 
     @param coeffs The time basis coefficients.
-    @param timeDerivatives A batch pointer to the input space-time data.
-    @param timeEvaluated A batch pointer to the returned time-evaluated data.
-    @param numElements The number of elements to process (indicates the number of elements in
-    timeDerivatives and timeEvaluated)
+    @param faceDerivatives A pointer to the traces (SpacetimeKernel::computeFaceDerivatives).
+    @param faceTrace A pointer to the returned time-evaluated trace.
+  */
+  virtual void
+      evaluateTrace(const Coefficients& coeffs, const real* faceDerivatives, real* faceTrace) = 0;
+
+  /**
+    @brief Evaluates the traces of space-time representations on faces in time.
+
+    Cf. the comments to `evaluateTrace`.
+
+    @param coeffs The time basis coefficients.
+    @param faceDerivatives A batch pointer to the traces.
+    @param faceTraces A batch pointer to the returned time-evaluated traces.
+    @param numElements The number of traces to evaluate.
     @param runtime The stream to place the operations on.
   */
-  virtual void evaluateBatched(const TimeCoefficients& coeffs,
-                               const real** timeDerivatives,
-                               real** timeIntegratedDofs,
-                               std::size_t numElements,
-                               seissol::parallel::runtime::StreamRuntime& runtime) = 0;
-  /**
-    @brief What a cell transports, at one instant, from its state at that
-    instant.
-
-    Not a timestep: nothing marches and nothing is integrated. A copy where
-    the two layouts coincide; where they do not, this is the only place a
-    reader can get the quantities that are functions of the state rather than
-    part of it.
-
-    @param dofs The state of the cell.
-    @param local The cell's local integration data, which carries whatever the
-    constitutive law needs per cell.
-    @param transported A pointer to the returned transported tensor.
-  */
-  virtual void stateToTransport(const real* dofs,
-                                const typename seissol::model::MaterialT::Solver::LocalData& local,
-                                real* transported) = 0;
+  virtual void evaluateTraceBatched(const Coefficients& coeffs,
+                                    const real** faceDerivatives,
+                                    real** faceTraces,
+                                    std::size_t numElements,
+                                    seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;
 };

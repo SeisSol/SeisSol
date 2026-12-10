@@ -7,25 +7,37 @@
 
 #include "InitMesh.h"
 
+#include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
+#include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/MeshDefinition.h"
+#include "Core/Geometry/MeshParameters.h"
+#include "Core/Monitoring/RunSummary.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
+#include "Core/TimeStepping/Clustering/MeshPartitioning.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
 #include "Simulation/Estimator.h"
-#include "Simulation/Parameters/MeshParameters.h"
+#include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/Timesteps.h"
+#include "WavePropagation/Setup/Variants.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
-#include <math.h>
+#include <memory>
 #include <mpi.h>
 #include <optional>
+#include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
 #include <vector>
 #ifdef USE_HDF
+#include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/PUMLReader.h"
 
 #include <hdf5.h>
@@ -36,6 +48,7 @@
 #include "Core/Monitoring/Stopwatch.h"
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/TimeStepping/Clustering/VertexWeights/MeasuredWeights.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/WeightsFactory.h"
 #include "Simulation/SeisSol.h"
 
@@ -56,7 +69,7 @@ TT _checkH5Err(TT&& status, const char* file, int line) {
 void postMeshread(seissol::geometry::MeshReader& meshReader,
                   const Eigen::Vector3d& displacement,
                   const Eigen::Matrix3d& scalingMatrix,
-                  seissol::SeisSol& seissolInstance) {
+                  const seissol::SeisSol& seissolInstance) {
   logInfo() << "The mesh has been read. Starting post processing.";
 
   if (meshReader.getElements().empty()) {
@@ -66,10 +79,27 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
   meshReader.displaceMesh(displacement);
   meshReader.scaleMesh(scalingMatrix);
 
-  meshReader.computeTimestepIfNecessary(seissolInstance);
+  // a reader that does not cluster the cells while it reads them leaves their time steps to here
+  if (!meshReader.inlineTimestepCompute()) {
+    const auto& parameters = seissolInstance.parameters();
+    const auto timesteps = seissol::initializer::computeTimesteps(
+        seissol::initializer::CellToVertexArray::fromMeshReader(meshReader),
+        parameters.runConfigs,
+        parameters.wavePropagation,
+        parameters.timeStepping,
+        parameters.plasticity.enabled,
+        parameters.model.materialFileNames,
+        seissolInstance.modelLoader());
+    meshReader.setTimesteps(timesteps.cellTimeStepWidths,
+                            timesteps.weightAdjusted,
+                            timesteps.curved,
+                            timesteps.variants);
+  }
 
   logInfo() << "Exchanging ghostlayer metadata.";
   meshReader.exchangeGhostlayerMetadata();
+  // the companions the cells compute in, once their neighbours are known
+  seissol::initializer::closeVariants(meshReader);
 
   meshReader.linearizeGhostlayer();
 
@@ -88,53 +118,38 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
   logInfo() << "Check the mesh for geometric errors.";
   meshReader.verifyMeshOrientation();
 
-  double maxPointValue[3]{-INFINITY, -INFINITY, -INFINITY};
-  double minPointValue[3]{INFINITY, INFINITY, INFINITY};
+  std::array<double, 3> maxPointValue{-INFINITY, -INFINITY, -INFINITY};
+  std::array<double, 3> minPointValue{INFINITY, INFINITY, INFINITY};
 
   const auto vertexCount = meshReader.getVertices().size();
 
-#pragma omp parallel for reduction(min : minPointValue[ : 3]) reduction(max : maxPointValue[ : 3])
+  auto* maxPointValuePtr = maxPointValue.data();
+  auto* minPointValuePtr = minPointValue.data();
+
+#pragma omp parallel for reduction(min : minPointValuePtr[ : 3])                                   \
+    reduction(max : maxPointValuePtr[ : 3])
   for (std::size_t i = 0; i < vertexCount; ++i) {
     const auto& vertex = meshReader.getVertices()[i];
     for (int j = 0; j < 3; ++j) {
-      maxPointValue[j] = std::max(maxPointValue[j], vertex.coords[j]);
-      minPointValue[j] = std::min(minPointValue[j], vertex.coords[j]);
+      maxPointValuePtr[j] = std::max(maxPointValuePtr[j], vertex.coords[j]);
+      minPointValuePtr[j] = std::min(minPointValuePtr[j], vertex.coords[j]);
     }
   }
 
-  MPI_Allreduce(MPI_IN_PLACE, maxPointValue, 3, MPI_DOUBLE, MPI_MAX, seissol::Mpi::mpi.comm());
-  MPI_Allreduce(MPI_IN_PLACE, minPointValue, 3, MPI_DOUBLE, MPI_MIN, seissol::Mpi::mpi.comm());
+  seissol::Mpi::mpi.allreduceContainer(maxPointValue, MPI_MAX);
+  seissol::Mpi::mpi.allreduceContainer(minPointValue, MPI_MIN);
 
   logInfo() << "Smallest bounding box around the mesh: <" << minPointValue[0] << minPointValue[1]
             << minPointValue[2] << "> to <" << maxPointValue[0] << maxPointValue[1]
             << maxPointValue[2] << ">";
 }
 
-void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
-                  seissol::SeisSol& seissolInstance) {
 #ifdef USE_HDF
-  double nodeWeight = 1.0;
-
-  if (seissolInstance.env().get<bool>("MINISEISSOL", true)) {
-    if (seissol::Mpi::mpi.size() > 1) {
-      logInfo() << "Running mini SeisSol to determine node weights.";
-      auto elapsedTime = seissol::solver::miniSeisSol();
-      nodeWeight = 1.0 / elapsedTime;
-
-      const auto summary = seissol::statistics::parallelSummary(nodeWeight);
-      logInfo() << "Node weights: mean =" << summary.mean << " std =" << summary.std
-                << " min =" << summary.min << " median =" << summary.median
-                << " max =" << summary.max;
-
-      // written in initIO, once the output directory exists
-      seissolInstance.miniSeisSolWriter().record(elapsedTime, nodeWeight);
-    } else {
-      logInfo() << "Skipping mini SeisSol (SeisSol is used with a single rank only).";
-    }
-  } else {
-    logInfo() << "Skipping mini SeisSol (disabled).";
-  }
-
+/// The reader of the PUML mesh file of the run, with the face map `faceMap`, which has to outlive
+/// it.
+std::unique_ptr<seissol::geometry::PUMLReader>
+    readPumlFile(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
+                 const seissol::FaceMap& faceMap) {
   logInfo() << "Reading PUML mesh";
 
   auto boundaryFormat = seissolParams.mesh.pumlBoundaryFormat;
@@ -149,106 +164,10 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     const hid_t dataFile =
         _eh(H5Fopen(seissolParams.mesh.meshFileName.c_str(), H5F_ACC_RDONLY, plistId));
 
-    const auto checkAttribute = [&](const std::string& name) {
-      const hid_t existenceTest = _eh(H5Aexists(dataFile, name.c_str()));
-      if (existenceTest > 0) {
-        hid_t boundaryAttribute = _eh(H5Aopen(dataFile, name.c_str(), H5P_DEFAULT));
-
-        hid_t boundaryAttributeType = _eh(H5Aget_type(boundaryAttribute));
-
-        const auto format = [&]() {
-          if (_eh(H5Tis_variable_str(boundaryAttributeType))) {
-            char* formatRaw = nullptr;
-            _eh(H5Aread(
-                boundaryAttribute, boundaryAttributeType, reinterpret_cast<void*>(&formatRaw)));
-            auto format = std::string(formatRaw);
-            _eh(H5free_memory(formatRaw));
-            return format;
-          } else {
-            auto length = H5Tget_size(boundaryAttributeType);
-            std::vector<char> data(length);
-            _eh(H5Aread(boundaryAttribute, boundaryAttributeType, data.data()));
-            std::size_t actualLength = length;
-            for (std::size_t i = 0; i < length; ++i) {
-              if (data[i] == '\0') {
-                actualLength = i;
-                break;
-              }
-            }
-            return std::string(data.begin(), data.begin() + actualLength);
-          }
-        }();
-        _eh(H5Aclose(boundaryAttribute));
-        _eh(H5Tclose(boundaryAttributeType));
-
-        return std::optional<std::string>(format);
-      }
-      return std::optional<std::string>();
-    };
-
     if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
-      const auto boundaryFormatStr = checkAttribute("boundary-format");
-
-      if (boundaryFormatStr.has_value()) {
-        logInfo() << "Boundary format given in PUML file.";
-
-        if (boundaryFormatStr.value() == "i32x4") {
-          boundaryFormat = seissol::initializer::parameters::BoundaryFormat::I32x4;
-        } else if (boundaryFormatStr.value() == "i64") {
-          boundaryFormat = seissol::initializer::parameters::BoundaryFormat::I64;
-        } else if (boundaryFormatStr.value() == "i32") {
-          boundaryFormat = seissol::initializer::parameters::BoundaryFormat::I32;
-        } else {
-          logError() << "Unkown boundary format given in PUML file:" << boundaryFormatStr.value();
-        }
-      } else {
-        logInfo() << "Boundary format not given in PUML file; inferring from array shape.";
-        const hid_t boundaryDataset = _eh(H5Dopen2(dataFile, "boundary", H5P_DEFAULT));
-        const hid_t boundarySpace = _eh(H5Dget_space(boundaryDataset));
-        auto boundaryTypeRank = _eh(H5Sget_simple_extent_ndims(boundarySpace));
-
-        _eh(H5Sclose(boundarySpace));
-        _eh(H5Dclose(boundaryDataset));
-
-        // avoid checking the type size here
-        if (boundaryTypeRank == 2) {
-          boundaryFormat = seissol::initializer::parameters::BoundaryFormat::I32x4;
-        } else if (boundaryTypeRank == 1) {
-          boundaryFormat = seissol::initializer::parameters::BoundaryFormat::I32;
-        } else {
-          logError() << "Unknown boundary format of rank" << boundaryTypeRank;
-        }
-      }
+      boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
     }
-
-    const auto topologyFormatStr = checkAttribute("topology-format");
-
-    if (topologyFormatStr.has_value()) {
-      logInfo() << "Topology format given in PUML file.";
-
-      if (topologyFormatStr.value() == "geometric") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
-      } else if (topologyFormatStr.value() == "identify-face") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
-      } else if (topologyFormatStr.value() == "identify-vertex") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
-      } else {
-        logError() << "Unkown topology format given in PUML file:" << topologyFormatStr.value();
-      }
-    } else {
-      logInfo() << "Topology format not given in PUML file; inferring from data present.";
-
-      const hid_t vertexIdentifyTest = _eh(H5Aexists(dataFile, "identify"));
-      const hid_t cellIdentifyTest = _eh(H5Aexists(dataFile, "topology"));
-
-      if (vertexIdentifyTest > 0) {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
-      } else if (cellIdentifyTest > 0) {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
-      } else {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
-      }
-    }
+    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
 
     _eh(H5Fclose(dataFile));
     _eh(H5Pclose(plistId));
@@ -274,51 +193,170 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     logInfo() << "Using vertex identification for topology.";
   }
 
+  return std::make_unique<seissol::geometry::PUMLReader>(
+      seissolParams.mesh.meshFileName, faceMap, boundaryFormat, topologyFormat);
+}
+
+/// The boundary tag of the cube generator for a periodic axis, on both of its ends.
+constexpr unsigned int PeriodicCubeTag = 6;
+
+/**
+ * The reader of the box of the cube generator of the run (see geometry::readBoxMesh()), with the
+ * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
+ * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
+ * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic.
+ */
+std::unique_ptr<seissol::geometry::PUMLReader>
+    generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
+                 const seissol::FaceMap& faceMap) {
+  const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
+                                                                 {cube.cubeMinY, cube.cubeMaxY},
+                                                                 {cube.cubeMinZ, cube.cubeMaxZ}}};
+  const std::array<double, Cell::Dim> extent{cube.cubeSx, cube.cubeSy, cube.cubeSz};
+  const std::array<double, Cell::Dim> center{cube.cubeTx, cube.cubeTy, cube.cubeTz};
+
+  seissol::geometry::BoxMeshSpec spec;
+  spec.cubes = {cube.cubeX, cube.cubeY, cube.cubeZ};
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    const bool lower = tags[d][0] == PeriodicCubeTag;
+    const bool upper = tags[d][1] == PeriodicCubeTag;
+    if (lower != upper) {
+      logError() << "The cube generator makes an axis periodic with the boundary tag 6 at both of"
+                 << "its ends; axis" << d << "has it at one end only.";
+    }
+    spec.periodic[d] = lower;
+    spec.boundaryTags[d] = {tags[d][0], tags[d][1]};
+    spec.extent[d] = extent[d];
+    spec.origin[d] = center[d] - extent[d] / 2;
+  }
+  logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
+            << spec.cubes[2] << "cubes (the cube generator).";
+  return seissol::geometry::readBoxMesh(spec, faceMap);
+}
+#endif // defined(USE_HDF)
+
+void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
+                  seissol::SeisSol& seissolInstance) {
+#ifdef USE_HDF
+  double nodeWeight = 1.0;
+
+  const bool miniSeisSolEnabled = seissolInstance.env().get<bool>("MINISEISSOL", true);
+  // Costs measured in a run before hold the speed of the ranks they were measured on already; the
+  // speed of the ranks would count twice.
+  const bool byMeasuredCosts = seissolInstance.measuredCosts() != nullptr ||
+                               !seissolParams.timeStepping.vertexWeight.measuredCosts.empty();
+  if (miniSeisSolEnabled && byMeasuredCosts) {
+    logInfo() << "Skipping mini SeisSol for the node weights (the partition goes by the costs "
+                 "measured in a run before).";
+  } else if (miniSeisSolEnabled) {
+    if (seissol::Mpi::mpi.size() > 1) {
+      logInfo() << "Running mini SeisSol to determine node weights.";
+      const auto elapsedTime = seissol::solver::miniSeisSol(seissolParams.runConfigs.config);
+      nodeWeight = 1.0 / elapsedTime;
+
+      const auto summary = seissol::statistics::parallelSummary(nodeWeight);
+      logInfo() << "Node weights: mean =" << summary.mean << " std =" << summary.std
+                << " min =" << summary.min << " median =" << summary.median
+                << " max =" << summary.max;
+
+      // written in initIO, with the rest of the output
+      seissolInstance.miniSeisSolWriter().record(elapsedTime, nodeWeight);
+    } else {
+      logInfo() << "Skipping mini SeisSol (SeisSol is used with a single rank only).";
+    }
+  } else {
+    logInfo() << "Skipping mini SeisSol (disabled).";
+  }
+
+  // In a run with several configurations, a cell costs according to its configuration; the
+  // companions of a configuration count as configurations of their own (see OperatorVariant).
+  // Measuring that only matters with several ranks; a single one gets by with the estimate for the
+  // clustering.
+  const auto configs = seissolParams.runConfigs.configsWithCompanions();
+  std::vector<double> configCostFactors;
+  if (configs.size() > 1) {
+    const bool measure = miniSeisSolEnabled && seissol::Mpi::mpi.size() > 1;
+    configCostFactors =
+        seissol::solver::configCostFactors(configs, seissolParams.runConfigs.config, measure);
+  }
+
   seissol::Stopwatch watch;
   watch.start();
 
-  const auto faceMap = [&]() {
+  const auto faceMap = [&] {
     const auto faceMapFile = seissolParams.mesh.faceMapFile;
     if (faceMapFile.has_value()) {
-      const auto yamlNode = YAML::Load(faceMapFile.value());
-      return parseFaceMap(yamlNode);
+      return readFaceMap(faceMapFile.value());
     } else {
       return defaultFaceMap();
     }
   }();
 
   const seissol::initializer::ClusteringConfig config{
-      boundaryFormat,
-      seissolParams.timeStepping.lts.getRate(),
-      seissolParams.timeStepping.vertexWeight.weightElement,
-      seissolParams.timeStepping.vertexWeight.weightDynamicRupture,
-      seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
-      &faceMap};
+      .rate = seissolParams.timeStepping.lts.getRate(),
+      .vertexWeightElement = seissolParams.timeStepping.vertexWeight.weightElement,
+      .vertexWeightDynamicRupture = seissolParams.timeStepping.vertexWeight.weightDynamicRupture,
+      .vertexWeightFreeSurfaceWithGravity =
+          seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
+      .faceMap = &faceMap,
+      .configCostFactors = std::move(configCostFactors),
+      .weightAdjustedCostShares = AnyWeightAdjustable
+                                      ? seissol::solver::weightAdjustedCostShares(configs)
+                                      : std::vector<double>{},
+      .curvedCostShares =
+          AnyCurvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
+      .ltsUnsupportedMaterial =
+          seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 
-  seissol::initializer::Clustering clustering(config, seissolInstance);
-  auto weightModel = seissol::initializer::getVertexWeightModel(
-      seissolParams.timeStepping.lts.getLtsWeightsType());
-  auto* meshReader = new seissol::geometry::PUMLReader(seissolParams.mesh.meshFileName,
-                                                       seissolParams.mesh.partitioningLib,
-                                                       faceMap,
-                                                       boundaryFormat,
-                                                       topologyFormat,
-                                                       &clustering,
-                                                       weightModel.get(),
-                                                       nodeWeight);
-  seissolInstance.setMeshReader(meshReader);
+  seissol::initializer::Clustering clustering(
+      config,
+      seissolParams.runConfigs,
+      seissolParams.timeStepping.lts,
+      [&seissolParams, models = seissolInstance.modelLoader()](
+          const seissol::initializer::CellToVertexArray& cells) {
+        return seissol::initializer::computeTimesteps(cells,
+                                                      seissolParams.runConfigs,
+                                                      seissolParams.wavePropagation,
+                                                      seissolParams.timeStepping,
+                                                      seissolParams.plasticity.enabled,
+                                                      seissolParams.model.materialFileNames,
+                                                      models);
+      });
+  // the costs measured in a run before, if there are any, in place of the model: those of the run
+  // before in this process, or else those of a file
+  const auto& measuredCosts = seissolParams.timeStepping.vertexWeight.measuredCosts;
+  std::unique_ptr<seissol::initializer::VertexWeightModel> weightModel;
+  if (seissolInstance.measuredCosts() != nullptr) {
+    weightModel =
+        std::make_unique<seissol::initializer::MeasuredWeights>(*seissolInstance.measuredCosts());
+  } else if (!measuredCosts.empty()) {
+    weightModel = std::make_unique<seissol::initializer::MeasuredWeights>(measuredCosts);
+  } else {
+    weightModel = seissol::initializer::getVertexWeightModel(
+        seissolParams.timeStepping.lts.getLtsWeightsType());
+  }
+  // the reader reads the mesh (or generates the cube); then the clustering and the weights of its
+  // cells decide how it gets partitioned
+  auto meshReader =
+      seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
+          ? generateCube(seissolParams.cubeGenerator, faceMap)
+          : readPumlFile(seissolParams, faceMap);
+  seissol::initializer::clusterAndPartition(
+      *meshReader, clustering, *weightModel, seissolParams.mesh.partitioningLib, nodeWeight);
+  seissolInstance.setMeshReader(std::move(meshReader));
   seissolInstance.setTimestepScale(clustering.result().wiggleFactor);
   seissolInstance.setEffectiveClusterRates(clustering.result().ratios);
 
-  watch.pause();
-  watch.printTime("PUML mesh read in:");
+  auto& summary = seissolInstance.runSummary();
+  summary.setRankValue("initMeshRead", watch.pause());
+  summary["time"]["init"]["meshRead"] = monitoring::toJson(watch.printTime("PUML mesh read in:"));
 
 #else  // defined(USE_HDF)
   logError() << "Tried to load a PUML mesh. However, PUML needs SeisSol to be linked against HDF5.";
 #endif // defined(USE_HDF)
 }
 
-size_t getNumOutgoingEdges(seissol::geometry::MeshReader& meshReader) {
+size_t getNumOutgoingEdges(const seissol::geometry::MeshReader& meshReader) {
   const auto& mpiNeighbors = meshReader.getMPINeighbors();
   size_t numEdges{0};
   for (const auto& [_, neighborInfo] : mpiNeighbors) {
@@ -327,17 +365,6 @@ size_t getNumOutgoingEdges(seissol::geometry::MeshReader& meshReader) {
     numEdges += neighborInfo.elements.size();
   }
   return numEdges;
-}
-
-void readCubeGenerator(const seissol::initializer::parameters::SeisSolParameters& /*seissolParams*/,
-                       seissol::SeisSol& /*seissolInstance*/) {
-  // unpack seissolParams
-  // const auto cubeParameters = seissolParams.cubeGenerator;
-
-  // seissolInstance.setMeshReader();
-  // TODO: re-code and re-enable
-
-  logError() << "The cube generator is (currently) not supported.";
 }
 
 } // namespace
@@ -351,7 +378,7 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   logInfo() << "Begin init mesh.";
 
   // Call the pre mesh initialization hook
-  seissol::Modules::callHook<ModuleHook::PreMesh>();
+  seissolInstance.modules().callHook<ModuleHook::PreMesh>();
 
   const auto meshFormat = seissolParams.mesh.meshFormat;
 
@@ -361,12 +388,9 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   watch.start();
 
   switch (meshFormat) {
-  case seissol::initializer::parameters::MeshFormat::PUML: {
-    readMeshPUML(seissolParams, seissolInstance);
-    break;
-  }
+  case seissol::initializer::parameters::MeshFormat::PUML:
   case seissol::initializer::parameters::MeshFormat::CubeGenerator: {
-    readCubeGenerator(seissolParams, seissolInstance);
+    readMeshPUML(seissolParams, seissolInstance);
     break;
   }
   default:
@@ -377,15 +401,16 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   postMeshread(
       meshReader, seissolParams.mesh.displacement, seissolParams.mesh.scaling, seissolInstance);
 
-  watch.pause();
-  watch.printTime("Mesh initialized in:");
+  auto& summary = seissolInstance.runSummary();
+  summary.setRankValue("initMesh", watch.pause());
+  summary["time"]["init"]["mesh"] = monitoring::toJson(watch.printTime("Mesh initialized in:"));
 
   // Call the post mesh initialization hook
-  seissol::Modules::callHook<ModuleHook::PostMesh>();
+  seissolInstance.modules().callHook<ModuleHook::PostMesh>();
 
   logInfo() << "End init mesh.";
 
-  if ((seissolParams.mesh.showEdgeCutStatistics) && (commSize > 1)) {
+  if (seissolParams.mesh.showEdgeCutStatistics && (commSize > 1)) {
     logInfo() << "Computing edge cut.";
     const auto numEdges = getNumOutgoingEdges(meshReader);
     const auto summary = statistics::parallelSummary(static_cast<double>(numEdges));

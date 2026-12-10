@@ -14,7 +14,6 @@
 #include "Core/TimeStepping/Clustering/ClusterSmoother.h"
 #include "Core/TimeStepping/Clustering/TimestepHistogram.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
-#include "Simulation/Parameters/MeshParameters.h"
 
 #include <cstdint>
 #include <functional>
@@ -29,7 +28,7 @@ class ClusteringEvaluator {
   /// duplicating a per-cell array costs more setup memory than the class is worth. Both must
   /// outlive the evaluator.
   ClusteringEvaluator(const geometry::PumlMesh& mesh,
-                      parameters::BoundaryFormat boundaryFormat,
+                      const geometry::PumlCellArrays& arrays,
                       const FaceMap& faceMap,
                       const GlobalTimestep& timesteps,
                       const std::vector<std::uint64_t>& cellCosts,

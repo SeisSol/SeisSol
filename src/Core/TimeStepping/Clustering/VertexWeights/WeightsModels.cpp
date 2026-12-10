@@ -8,7 +8,6 @@
 #include "WeightsModels.h"
 
 #include "Core/TimeStepping/Clustering/ClusteringCost.h"
-#include "GeneratedCode/init.h"
 
 #include <cassert>
 #include <cstddef>

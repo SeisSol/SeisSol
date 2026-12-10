@@ -13,7 +13,6 @@
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Kernels/Precision.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 
 #include <memory>

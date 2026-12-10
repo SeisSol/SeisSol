@@ -11,7 +11,7 @@ add_library(seissol-numerical OBJECT
     ODEVector.cpp
     Projection.cpp
     Statistics.cpp
-    Transformation.cpp
+    SymmetricTetrahedronRule.cpp
 )
 
 target_link_libraries(seissol-numerical PUBLIC seissol-common-properties)

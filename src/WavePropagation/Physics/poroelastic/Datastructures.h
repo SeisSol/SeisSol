@@ -11,12 +11,13 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
-#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace seissol::model {
@@ -27,7 +28,13 @@ struct PoroElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t NumberPerMechanism = 0;
   static constexpr std::size_t Mechanisms = 0;
   static constexpr MaterialType Type = MaterialType::Poroelastic;
+  // the pressure of the fluid and its velocities take part in the Riemann problem at a free surface
+  static constexpr std::array<int, 4> FreeSurfaceTractions{0, 3, 5, 9};
+  static constexpr std::array<int, 6> FreeSurfaceVelocities{6, 7, 8, 10, 11, 12};
   static inline const std::string Text = "poroelastic";
+  /// The material the Riemann problem at a face of a cell is posed in; the fluid takes part in
+  /// it, unlike in the elastic material this one derives from.
+  using RiemannMaterial = PoroElasticMaterial;
   static inline const std::array<std::string, NumQuantities> Quantities{"s_xx",
                                                                         "s_yy",
                                                                         "s_zz",
@@ -41,23 +48,20 @@ struct PoroElasticMaterial : public ElasticMaterial {
                                                                         "v1_f",
                                                                         "v2_f",
                                                                         "v3_f"};
-  /// The scheme this build advances cells with. The material does not pick
-  /// it; which combinations are allowed is checked when the build is
-  /// configured. It cannot live on the base material, because Config.h
-  /// includes CommonDatastructures.h.
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
 
   static constexpr auto PrimaryGroups =
       detail::concat(ElasticQuantities, PoroelasticExtraQuantities);
+  /// The groups of the face rotation as the solver `SolverT` lays out the quantities; every
+  /// solver lays them out alike.
+  template <typename SolverT>
   static constexpr auto RotationGroups = PrimaryGroups;
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups = PrimaryGroups;
-  /// What crosses a face is the state here, so its rotation is the
-  /// state's.
-  static constexpr auto TransportGroups = InverseRotationGroups;
 
   /// The fluid velocities relax against the solid ones through Biot drag.
-  static constexpr std::array StiffSourceRows{
-      StiffSourceRow{10, 6}, StiffSourceRow{11, 7}, StiffSourceRow{12, 8}};
+  static constexpr std::array StiffSourceRows{StiffSourceRow{.quantity = 10, .target = 6},
+                                              StiffSourceRow{.quantity = 11, .target = 7},
+                                              StiffSourceRow{.quantity = 12, .target = 8}};
 
   /// Where the velocity components start. Everything reaching for them --
   /// energy output, point sources, initial fields -- goes through this.
@@ -69,12 +73,14 @@ struct PoroElasticMaterial : public ElasticMaterial {
   static constexpr std::size_t Parameters = ElasticMaterial::Parameters + 7;
 
   static constexpr bool SupportsDR = true;
+  static constexpr bool SupportsPlasticity = true;
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
   using LocalSpecificData = std::monostate;
   using NeighborSpecificData = std::monostate;
 
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   double bulkSolid{};
@@ -84,8 +90,15 @@ struct PoroElasticMaterial : public ElasticMaterial {
   double bulkFluid{};
   double rhoFluid{};
   double viscosity{};
+  /// The hydraulic conductance [m / (Pa s)] of the boundary of the region of the mesh that the
+  /// cell is in, towards other regions: the normal filtration velocity through a face of the
+  /// boundary is the conductance times the jump of the pore pressure across it. Zero seals the
+  /// boundary; unbounded, the pore pressure is continuous across it (see sideConductance).
+  double interfaceConductance{std::numeric_limits<double>::infinity()};
 
   static const std::unordered_map<std::string, double PoroElasticMaterial::*> ParameterMap;
+  /// The parameters that a material file may leave out, at their defaults then.
+  static const std::unordered_map<std::string, double PoroElasticMaterial::*> OptionalParameterMap;
 
   PoroElasticMaterial() = default;
 
@@ -132,6 +145,16 @@ inline const std::unordered_map<std::string, double PoroElasticMaterial::*>
         {"rho_fluid", &PoroElasticMaterial::rhoFluid},
         {"viscosity", &PoroElasticMaterial::viscosity},
     };
+
+inline const std::unordered_map<std::string, double PoroElasticMaterial::*>
+    PoroElasticMaterial::OptionalParameterMap{
+        {"interface_conductance", &PoroElasticMaterial::interfaceConductance},
+    };
+
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Poroelastic, Mechanisms> {
+  using Type = PoroElasticMaterial;
+};
 
 } // namespace seissol::model
 

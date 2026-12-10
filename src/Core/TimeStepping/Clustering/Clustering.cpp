@@ -8,7 +8,10 @@
 #include "Core/TimeStepping/Clustering/Clustering.h"
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/RunConfigs.h"
+#include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 #include "Core/TimeStepping/Clustering/ClusterSmoother.h"
@@ -18,13 +21,13 @@
 #include "Core/TimeStepping/Clustering/LadderSearch.h"
 #include "Core/TimeStepping/Clustering/LatticeDpSearch.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
-#include "Simulation/ParameterDB.h"
-#include "Simulation/Parameters/LtsParameters.h"
-#include "Simulation/SeisSol.h"
-#include "WavePropagation/Physics/Datastructures.h"
+#include "Core/TimeStepping/LtsParameters.h"
 
 #include <PUML/Downward.h>
+#include <PUML/Types.h>
 #include <algorithm>
+#include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -35,20 +38,28 @@
 
 namespace seissol::initializer {
 
-Clustering::Clustering(const ClusteringConfig& config, seissol::SeisSol& seissolInstance)
-    : seissolInstance_(seissolInstance), rate_(config.rate),
-      vertexWeightElement_(config.vertexWeightElement),
+Clustering::Clustering(const ClusteringConfig& config,
+                       parameters::RunConfigs runConfigs,
+                       parameters::LtsParameters lts,
+                       TimestepFunction timesteps)
+    : runConfigs_(std::move(runConfigs)), lts_(std::move(lts)), timesteps_(std::move(timesteps)),
+      rate_(config.rate), vertexWeightElement_(config.vertexWeightElement),
       vertexWeightDynamicRupture_(config.vertexWeightDynamicRupture),
       vertexWeightFreeSurfaceWithGravity_(config.vertexWeightFreeSurfaceWithGravity),
-      boundaryFormat_(config.boundaryFormat), faceMap_(config.faceMap) {}
+      faceMap_(config.faceMap), configCostFactors_(config.configCostFactors),
+      weightAdjustedCostShares_(config.weightAdjustedCostShares),
+      curvedCostShares_(config.curvedCostShares),
+      ltsUnsupportedMaterial_(config.ltsUnsupportedMaterial) {}
 
 const ClusteringResult&
     Clustering::compute(const seissol::geometry::PumlMesh& meshTopology,
+                        const seissol::geometry::PumlCellArrays& topologyArrays,
                         const seissol::geometry::PumlMesh& meshGeometry,
+                        const seissol::geometry::PumlCellArrays& geometryArrays,
                         const std::vector<seissol::geometry::VertexOrder>& vertexOrders) {
   bool continueComputation = true;
-  if (!model::MaterialT::SupportsLTS) {
-    logInfo() << "The material" << model::MaterialT::Text
+  if (!ltsUnsupportedMaterial_.empty()) {
+    logInfo() << "The material" << ltsUnsupportedMaterial_
               << "does not support LTS. Switching to GTS.";
     continueComputation = false;
   }
@@ -59,11 +70,11 @@ const ClusteringResult&
 
   logInfo() << "Computing LTS weights.";
 
-  auto details = computeTimesteps(CellToVertexArray::fromPUML(meshGeometry, vertexOrders),
-                                  seissolInstance_.parameters());
-  auto cellCosts = computeCostsPerTimestep(meshTopology);
+  auto details =
+      timesteps_(CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders));
+  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, details);
 
-  const auto& ltsParameters = seissolInstance_.parameters().timeStepping.lts;
+  const auto& ltsParameters = lts_;
   // getMaxNumberOfClusters() is validated to be positive, so the decrement cannot wrap
   auto maxClusterIdToEnforce = static_cast<std::size_t>(ltsParameters.getMaxNumberOfClusters()) - 1;
 
@@ -75,7 +86,7 @@ const ClusteringResult&
   // Scoped: the evaluator borrows `details` and `cellCosts`, which are moved into the result
   // once it is gone.
   ClusteringEvaluator evaluator(meshTopology,
-                                boundaryFormat_,
+                                topologyArrays,
                                 *faceMap_,
                                 details,
                                 cellCosts,
@@ -104,14 +115,15 @@ const ClusteringResult&
       autoMergeBaseline = seissol::initializer::parameters::AutoMergeCostBaseline::MaxWiggleFactor;
     }
 
-    const SearchConstraints constraints{ltsParameters.getWiggleFactorMinimum(),
-                                        ltsParameters.getWiggleFactorStepsize(),
-                                        maxClusterIdToEnforce,
-                                        ltsParameters.isAutoMergeUsed(),
-                                        ltsParameters.getAllowedPerformanceLossRatioAutoMerge(),
-                                        autoMergeBaseline,
-                                        ltsParameters.getClusterCostModel(),
-                                        ltsParameters.getMaxRate()};
+    const SearchConstraints constraints{
+        .minWiggleFactor = ltsParameters.getWiggleFactorMinimum(),
+        .wiggleFactorStepsize = ltsParameters.getWiggleFactorStepsize(),
+        .maxClusterId = maxClusterIdToEnforce,
+        .autoMerge = ltsParameters.isAutoMergeUsed(),
+        .allowedPerformanceLossRatio = ltsParameters.getAllowedPerformanceLossRatioAutoMerge(),
+        .autoMergeBaseline = autoMergeBaseline,
+        .costModel = ltsParameters.getClusterCostModel(),
+        .maxRatio = ltsParameters.getMaxRate()};
 
     std::unique_ptr<LadderSearch> search;
     if (usesLatticeSearch) {
@@ -150,36 +162,72 @@ const ClusteringResult&
             << " reductions)";
   logInfo() << "Cluster rates:" << effectiveRates;
 
-  result_ = ClusteringResult{std::move(clusterIds),
-                             std::move(effectiveRates),
-                             wiggleFactor,
-                             std::move(cellCosts),
-                             std::move(details)};
+  result_ = ClusteringResult{.clusterIds = std::move(clusterIds),
+                             .ratios = std::move(effectiveRates),
+                             .wiggleFactor = wiggleFactor,
+                             .cellCosts = std::move(cellCosts),
+                             .timesteps = std::move(details)};
   return result_;
 }
 
 std::vector<std::uint64_t>
-    Clustering::computeCostsPerTimestep(const seissol::geometry::PumlMesh& mesh) const {
+    Clustering::computeCostsPerTimestep(const seissol::geometry::PumlMesh& mesh,
+                                        const seissol::geometry::PumlCellArrays& arrays,
+                                        const GlobalTimestep& timesteps) const {
   const auto& cells = mesh.cells();
 
+  // the weight of a cell of each configuration
+  std::vector<std::uint64_t> elementWeights(builtConfigCount(), vertexWeightElement_);
+  for (std::size_t config = 0; config < configCostFactors_.size(); ++config) {
+    const auto weight =
+        std::llround(static_cast<double>(vertexWeightElement_) * configCostFactors_[config]);
+    elementWeights[config] = static_cast<std::uint64_t>(std::max<long long>(1, weight));
+  }
+  // and what a weight-adjusted cell of it adds, in proportion to that
+  std::vector<std::uint64_t> weightAdjustedWeights(builtConfigCount(), 0);
+  for (std::size_t config = 0; config < weightAdjustedCostShares_.size(); ++config) {
+    weightAdjustedWeights[config] = static_cast<std::uint64_t>(std::llround(
+        static_cast<double>(elementWeights[config]) * weightAdjustedCostShares_[config]));
+  }
+  assert(timesteps.weightAdjusted.empty() || timesteps.weightAdjusted.size() == cells.size());
+  // and what a curved cell adds besides
+  std::vector<std::uint64_t> curvedWeights(builtConfigCount(), 0);
+  for (std::size_t config = 0; config < curvedCostShares_.size(); ++config) {
+    curvedWeights[config] = static_cast<std::uint64_t>(
+        std::llround(static_cast<double>(elementWeights[config]) * curvedCostShares_[config]));
+  }
+  assert(timesteps.curved.empty() || timesteps.curved.size() == cells.size());
+
+  const auto& runConfigs = runConfigs_;
   std::vector<std::uint64_t> cellCosts(cells.size());
-  const void* boundaryCond = mesh.cellData(1);
+  const auto groups = mesh.data(arrays.group);
+  const auto boundaryTags = seissol::geometry::boundaryTagsOf(mesh, arrays);
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
     std::uint64_t dynamicRupture = 0;
     std::uint64_t freeSurfaceWithGravity = 0;
 
-    unsigned int faceids[Cell::NumFaces];
+    PUML::LocalId faceids[Cell::NumFaces];
     PUML::Downward::faces(mesh, cells[cell], faceids);
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      const auto faceType = decodeFaceType(boundaryCond, cell, face, boundaryFormat_, *faceMap_);
+      const auto faceType = decodeFaceType(boundaryTags, cell, face, *faceMap_);
       dynamicRupture += (faceType == FaceType::DynamicRupture) ? 1 : 0;
       freeSurfaceWithGravity += (faceType == FaceType::FreeSurfaceGravity) ? 1 : 0;
     }
 
     const auto costDynamicRupture = vertexWeightDynamicRupture_ * dynamicRupture;
     const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
-    cellCosts[cell] = vertexWeightElement_ + costDynamicRupture + costDisplacement;
+    // the configuration the cell computes in: a companion of the one of its group where it needs
+    // one itself (its neighbours may ask for more once the mesh is partitioned)
+    const auto config = runConfigs.configOfCell(
+        groups[cell], timesteps.variants.empty() ? 0 : (timesteps.variants[cell] & 3U));
+    const auto costElement = elementWeights[config];
+    const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
+                                ? weightAdjustedWeights[config]
+                                : 0;
+    const auto costCurved =
+        !timesteps.curved.empty() && timesteps.curved[cell] != 0 ? curvedWeights[config] : 0;
+    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement + costWeight + costCurved;
   }
   return cellCosts;
 }

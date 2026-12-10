@@ -7,4 +7,4 @@
 
 #include <doctest.h>
 
-#include "FailureReportMpi.t.h"
+#include "FailureReportMpi.t.h" // IWYU pragma: keep

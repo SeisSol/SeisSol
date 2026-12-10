@@ -13,179 +13,39 @@
 
 #include "Alignment.h"
 #include "CellLocalInformation.h"
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
-#include "Core/IO/Datatype/Datatype.h"
-#include "Core/IO/Datatype/Inference.h"
-#include "Features/DynamicRupture/Misc.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Solver/Data.h"
 
-#include <Eigen/Dense>
-#include <complex>
 #include <cstddef>
-#include <vector>
 
 namespace seissol {
 
 namespace kernels {
-constexpr std::size_t NumSpaceQuadraturePoints = (ConvergenceOrder + 1) * (ConvergenceOrder + 1);
+template <typename Cfg>
+constexpr std::size_t NumSpaceQuadraturePoints =
+    (Cfg::ConvergenceOrder + 1) * (Cfg::ConvergenceOrder + 1);
 } // namespace kernels
 
 /**
- * The generated constant matrices, as one table of pointers into the pool.
+ * The generated constant matrices of the configuration `Cfg`, as one table of pointers into the
+ * pool of its generator.
  *
- * There are two of these: one built on the image in this binary, one on a
- * copy of it in device memory. Which entries a table holds is decided by the
- * code generator, so adding a matrix no longer means touching this file.
+ * There are two of these per configuration: one built on the image in this binary, one on a
+ * copy of it in device memory. Which entries a table holds is decided by the code generator.
  **/
-using GlobalData = seissol::Pool;
+template <typename Cfg>
+using GlobalData = seissol::Pool<Cfg>;
 
+/// The global data of the configuration `Cfg` on the host and, in a GPU build, on the device.
+template <typename Cfg>
 struct CompoundGlobalData {
-  GlobalData* onHost{nullptr};
-  GlobalData* onDevice{nullptr};
-};
-
-// data for the cell local integration
-struct alignas(Alignment) LocalIntegrationData {
-  // star matrices
-  real starMatrices[3][seissol::tensor::star::size(0)]{};
-
-  // flux solver for element local contribution
-  real nApNm1[4][seissol::tensor::AplusT::size()]{};
-
-  // solver-specific data
-  seissol::model::MaterialT::Solver::LocalData specific;
-};
-
-// data for the neighboring boundary integration
-struct alignas(Alignment) NeighboringIntegrationData {
-  // flux solver for the contribution of the neighboring elements
-  real nAmNm1[4][seissol::tensor::AminusT::size()]{};
-
-  /// The second half of the dissipation, for a solver that scales each wave
-  /// family with its own speed. Zero, and read by nobody, where one bound
-  /// scales every mode.
-  real nAmNm1Shear[4][seissol::tensor::AminusT::size()]{};
-
-  // solver-specific data
-  seissol::model::MaterialT::Solver::NeighborData specific;
-};
-
-// material constants per cell
-struct CellMaterialData {
-  seissol::model::Material* local{};
-  seissol::model::Material* neighbor[4]{};
-};
-
-struct DRFaceInformation {
-  std::size_t meshFace{};
-  std::uint8_t plusSide{};
-  std::uint8_t minusSide{};
-  std::uint8_t faceRelation{};
-  bool plusSideOnThisRank{};
-};
-
-struct DRGodunovData {
-  real dataTinvT[seissol::tensor::TinvT::size()]{};
-  real tractionPlusMatrix[seissol::tensor::tractionPlusMatrix::size()]{};
-  real tractionMinusMatrix[seissol::tensor::tractionMinusMatrix::size()]{};
-  // When integrating quantities over the fault
-  // we need to integrate over each physical element.
-  // The integration is effectively done in the reference element, and the scaling factor of
-  // the transformation, the surface Jacobian (e.g. |n^e(\chi)| in eq. (35) of Uphoff et al. (2023))
-  // is incorporated. This explains the factor 2 (doubledSurfaceArea)
-  //
-  // Uphoff, C., May, D. A., & Gabriel, A. A. (2023). A discontinuous Galerkin method for
-  // sequences of earthquakes and aseismic slip on multiple faults using unstructured curvilinear
-  // grids. Geophysical Journal International, 233(1), 586-626.
-  double doubledSurfaceArea{};
-};
-
-struct DREnergyOutput {
-  real slip[seissol::tensor::slipInterpolated::size()]{};
-  real accumulatedSlip[seissol::dr::misc::NumPaddedPoints]{};
-  real frictionalEnergy[seissol::dr::misc::NumPaddedPoints]{};
-  real timeSinceSlipRateBelowThreshold[seissol::dr::misc::NumPaddedPoints]{};
-
-  static std::vector<seissol::io::datatype::StructDatatype::MemberInfo> datatypeLayout() {
-    return {
-        seissol::io::datatype::StructDatatype::MemberInfo{
-            "slip",
-            offsetof(DREnergyOutput, slip),
-            seissol::io::datatype::inferDatatype<decltype(slip)>()},
-        seissol::io::datatype::StructDatatype::MemberInfo{
-            "accumulatedSlip",
-            offsetof(DREnergyOutput, accumulatedSlip),
-            seissol::io::datatype::inferDatatype<decltype(accumulatedSlip)>()},
-        seissol::io::datatype::StructDatatype::MemberInfo{
-            "frictionalEnergy",
-            offsetof(DREnergyOutput, frictionalEnergy),
-            seissol::io::datatype::inferDatatype<decltype(frictionalEnergy)>()},
-        seissol::io::datatype::StructDatatype::MemberInfo{
-            "timeSinceSlipRateBelowThreshold",
-            offsetof(DREnergyOutput, timeSinceSlipRateBelowThreshold),
-            seissol::io::datatype::inferDatatype<decltype(timeSinceSlipRateBelowThreshold)>()},
-    };
-  }
-};
-
-struct CellDRMapping {
-  std::int8_t side{};
-  std::int8_t faceRelation{};
-  real* godunov{nullptr};
-  real* fluxSolver{nullptr};
-};
-
-struct BoundaryFaceInformation {
-  // nodes is an array of 3d-points in global coordinates.
-  real nodes[seissol::nodal::tensor::nodes2D::Shape[multisim::BasisFunctionDimension] * 3]{};
-  real dataT[seissol::tensor::T::size()]{};
-  real dataTinv[seissol::tensor::Tinv::size()]{};
-  real dirichletOffset[seissol::tensor::dirichletOffset::size()]{};
-  real dirichletMap[seissol::tensor::dirichletMap::size()]{};
-  real fsgData[3]{};
-};
-
-struct CellBoundaryMapping {
-  real* nodes{nullptr};
-  real* dataT{nullptr};
-  real* dataTinv{nullptr};
-  real* dirichletOffset{nullptr};
-  real* dirichletMap{nullptr};
-  real* fsgData{nullptr};
-
-  CellBoundaryMapping() = default;
-  explicit CellBoundaryMapping(BoundaryFaceInformation& faceInfo)
-      : nodes(faceInfo.nodes), dataT(faceInfo.dataT), dataTinv(faceInfo.dataTinv),
-        dirichletOffset(faceInfo.dirichletOffset), dirichletMap(faceInfo.dirichletMap),
-        fsgData(faceInfo.fsgData) {}
-};
-
-struct GravitationSetup {
-  double acceleration = 9.81; // m/s
-};
-
-struct TravellingWaveParameters {
-  Eigen::Vector3d origin;
-  Eigen::Vector3d kVec;
-  std::vector<int> varField;
-  std::vector<std::complex<double>> ampField;
-};
-
-struct AcousticTravellingWaveParametersITM {
-  double k{};
-  double itmStartingTime{};
-  double itmDuration{};
-  double itmVelocityScalingFactor{};
-};
-
-struct PressureInjectionParameters {
-  std::array<double, 3> origin{};
-  double magnitude{};
-  double width{};
+  GlobalData<Cfg>* onHost{nullptr};
+  GlobalData<Cfg>* onDevice{nullptr};
 };
 
 } // namespace seissol

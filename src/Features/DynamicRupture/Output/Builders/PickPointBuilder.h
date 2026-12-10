@@ -8,17 +8,21 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_PICKPOINTBUILDER_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_BUILDERS_PICKPOINTBUILDER_H_
 
-#include "Core/Common/InputAux.h"
 #include "Core/Common/Iterator.h"
+#include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/PointMapper.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
+#include "Features/DynamicRupture/Output/FaultOutputParameters.h"
+#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "ReceiverBasedOutputBuilder.h"
-#include "Simulation/Parameters/OutputParameters.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -45,7 +49,7 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
       outputData_ = singleClusterOutputData;
       outputData_->extraRuntime.emplace(0);
 
-      assignNearestGaussianPoints(outputData_->receivers);
+      assignNearestGaussianPoints();
       assignNearestInternalGaussianPoints();
       assignFusedIndices();
       assignFaultTags();
@@ -65,22 +69,11 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
   protected:
   void readCoordsFromFile() {
-    using seissol::initializer::convertStringToMask;
-    using seissol::initializer::FileProcessor;
-
     if (!pickpointParams_.pickpointFileName.has_value()) {
       logError() << "Pickpoint/on-fault receiver file requested, but not given in the parameters.";
     }
 
-    auto content = FileProcessor::getFileAsStrings(pickpointParams_.pickpointFileName.value(),
-                                                   "pickpoint/on-fault receiver file");
-    FileProcessor::removeEmptyLines(content);
-
-    // iterate line by line and initialize DrRecordPoints
-    for (const auto& line : content) {
-      std::array<double, 3> coords{};
-      convertStringToMask(line, coords);
-
+    for (const auto& coords : readPickpoints(pickpointParams_.pickpointFileName.value())) {
       Receiver point{};
       for (std::size_t i = 0; i < coords.size(); ++i) {
         point.global[i] = coords[i];
@@ -99,10 +92,15 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
     std::vector<short> contained(potentialReceivers_.size());
 
+    // the OpenMP region takes the receivers through a reference: as a member of this class, which
+    // holds an optional (in pickpointParams_), they make NVHPC (24.9, 26.9) fail internally in
+    // C++20 mode ("size of unknown type") where the file also constructs the class
+    auto& potentialReceivers = potentialReceivers_;
+
 #pragma omp parallel for schedule(static)
     for (size_t receiverIdx = 0; receiverIdx < numReceivers; ++receiverIdx) {
       try {
-        auto& receiver = potentialReceivers_[receiverIdx];
+        auto& receiver = potentialReceivers[receiverIdx];
 
         const auto closest = findClosestFaultIndex(receiver.global);
 
@@ -114,6 +112,7 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
           const auto faceTransform = seissol::geometry::AffineFaceTransform::fromMeshCell(
               faultItem.element.value(), faultItem.side, *meshReader_);
+          const Eigen::Vector3d given(receiver.global.data());
           receiver.globalTriangle = toExtTriangle(faceTransform);
           projectPointToFace(receiver.global, receiver.globalTriangle, faultItem.normal);
 
@@ -130,7 +129,21 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
           const auto point = seissol::geometry::AffineTransform::fromMeshCell(
                                  faultItem.element.value(), *meshReader_)
                                  .spaceToRef(Eigen::Vector3d(receiver.global.data()));
-          std::copy(point.begin(), point.end(), receiver.reference.begin());
+          std::ranges::copy(point, receiver.reference.begin());
+
+          if (curvedFaces()) {
+            // the point of the curved face nearest to the one given, found from the one of the
+            // plane face through its vertices
+            const auto curved = seissol::geometry::faceTransformOf(
+                faultItem.element.value(), faultItem.side, *meshReader_);
+            const auto start =
+                seissol::geometry::ReferenceFaceMap(faultItem.side).cellToFace(point);
+            const auto chi = closestPointOnFace(*curved, given, start);
+            const auto onFace = curved->refToSpace(chi);
+            const auto reference = curved->refToCell(chi);
+            std::copy_n(onFace.data(), Cell::Dim, receiver.global.begin());
+            std::copy_n(reference.data(), Cell::Dim, receiver.reference.begin());
+          }
         }
       } catch (const std::exception& error) {
         logError() << "An error occurred while trying to find an on-fault receiver point:"
@@ -139,13 +152,15 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     }
 
     reportFoundReceivers(contained);
-    for (auto& receiver : potentialReceivers_) {
+    for (const auto& receiver : potentialReceivers_) {
       if (receiver.isInside) {
-        for (std::size_t i = 0; i < seissol::multisim::NumSimulations; ++i) {
+        for (std::size_t i = 0; i < numSimulations_; ++i) {
           auto singleReceiver = receiver;
           singleReceiver.simIndex = i;
+          singleReceiver.copy = i / fusedSimulations_;
 
-          const auto layerId = faceToLtsMap_->get(receiver.faultFaceIndex.value()).color;
+          const auto layerId =
+              faceToLtsMap_->get(receiver.faultFaceIndex.value(), singleReceiver.copy).color;
           if (outputDataPerCluster[layerId] == nullptr) {
             outputDataPerCluster[layerId] = std::make_shared<ReceiverOutputData>();
           }
@@ -168,7 +183,8 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
         const auto insideQuantifier = isInsideFace(point, face, faultItem.normal);
 
         if (insideQuantifier > -1e-12) {
-          const auto distance = getDistanceFromPointToFace(point, face, faultItem.normal);
+          // (the distance has the sign of the side of the face the point is on)
+          const auto distance = std::abs(getDistanceFromPointToFace(point, face, faultItem.normal));
           if (minDistance > distance) {
             minDistance = distance;
             closest = faceIdx;
@@ -191,11 +207,8 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
   void reportFoundReceivers(std::vector<short>& localContainVector) {
     const auto size = localContainVector.size();
-    std::vector<short> globalContainVector(size);
-
-    MPI_Comm comm = Mpi::mpi.comm();
-    MPI_Reduce(
-        localContainVector.data(), globalContainVector.data(), size, MPI_SHORT, MPI_SUM, 0, comm);
+    auto globalContainVector = localContainVector;
+    Mpi::mpi.reduceContainer(globalContainVector, MPI_SUM, 0);
 
     if (localRank_ == 0) {
       bool allReceiversFound{true};

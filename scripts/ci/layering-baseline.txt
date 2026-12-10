@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+#
+# The include rule breaks that scripts/ci/layering.py tolerates (rule, includer, included;
+# paths in the target layout). Only ever shrinks: run scripts/ci/layering.py --update after
+# removing rule breaks.

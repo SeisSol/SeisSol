@@ -6,16 +6,19 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 // SPDX-FileContributor: Alexander Breuer
+// SPDX-FileContributor: Carsten Uphoff
 // SPDX-FileContributor: Alexander Heinecke (Intel Corp.)
 
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_TIME_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_TIME_H_
 
 #include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
-#include "Kernels/TimeCoefficients.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Spacetime.h"
 #include "WavePropagation/Solver/Time.h"
 
@@ -25,53 +28,74 @@
 
 namespace seissol::kernels::solver::linearck {
 
-class Spacetime : public SpacetimeKernel {
+template <typename Cfg>
+class Spacetime : public SpacetimeKernel<Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& global) override;
-  void computeAder(const TimeStepCoefficients& coeffs,
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
+  void computeAder(const StepCoefficients<Cfg>& coeffs,
                    double timeStepWidth,
-                   LTS::Ref& data,
-                   LocalTmp& tmp,
+                   LTS::Ref<Cfg>& data,
+                   LocalTmp<Cfg>& tmp,
                    real* timeIntegrated,
-                   real* timeDerivativesOrSTP = nullptr,
-                   bool updateDisplacement = false) override;
-  void computeBatchedAder(const TimeStepCoefficients& coeffs,
+                   real* timeDerivativesOrSTP,
+                   bool updateDisplacement) override;
+  void computeBatchedAder(const StepCoefficients<Cfg>& coeffs,
                           double timeStepWidth,
                           LTS::Layer& layer,
-                          LocalTmp& tmp,
-                          recording::ConditionalPointersToRealsTable& dataTable,
+                          LocalTmp<Cfg>& tmp,
+                          recording::ConditionalTable& dataTable,
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 
+  void computeFaceDerivatives(const real* timeDerivativesOrSTP,
+                              std::size_t face,
+                              std::size_t side,
+                              real* faceDerivatives) override;
+  void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
+
   [[nodiscard]] PerformanceEstimate metrics() const override;
+  [[nodiscard]] PerformanceEstimate faceDerivativesMetrics() const override;
 
   protected:
-  kernel::derivative krnlPrototype_;
+  kernel::derivative<Cfg> krnlPrototype_;
+  kernel::faceDerivatives<Cfg> faceDerivativesKrnlPrototype_;
 
-  kernel::fsgKernel fsgKernelPrototype_;
+  kernel::fsgKernel<Cfg> fsgKernelPrototype_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_derivative deviceKrnlPrototype_;
-  kernel::gpu_fsgKernel deviceFsgKernelPrototype_;
+  kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
+  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
+  kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };
 
-class Time : public TimeKernel {
+template <typename Cfg>
+class Time : public TimeKernel<Cfg> {
   public:
-  void setGlobalData(const CompoundGlobalData& global) override;
-  void evaluate(const TimeCoefficients& coeffs,
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
+  void evaluate(const TimeCoefficients<Cfg>& coeffs,
                 const real* timeDerivatives,
-                real timeEvaluated[tensor::I::size()]) override;
-  void evaluateBatched(const TimeCoefficients& coeffs,
-                       const real** timeDerivatives,
-                       real** timeIntegratedDofs,
-                       std::size_t numElements,
-                       seissol::parallel::runtime::StreamRuntime& runtime) override;
-  void stateToTransport(const real* dofs,
-                        const typename seissol::model::MaterialT::Solver::LocalData& local,
-                        real* transported) override;
+                real timeEvaluated[tensor::I<Cfg>::size()]) override;
+  void evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
+                     const real* faceDerivatives,
+                     real* faceTrace) override;
+  void evaluateTraceBatched(const TimeCoefficients<Cfg>& coeffs,
+                            const real** faceDerivatives,
+                            real** faceTraces,
+                            std::size_t numElements,
+                            seissol::parallel::runtime::StreamRuntime& runtime) override;
   [[nodiscard]] PerformanceEstimate metrics() const override;
+
+  private:
+  // the Taylor sum of the derivatives, with the global matrices it reads bound (the elevations
+  // of the degrees where the derivatives are kept in the bases of their degrees)
+  kernel::derivativeTaylorExpansion<Cfg> evaluateKrnlPrototype_;
 };
 
 } // namespace seissol::kernels::solver::linearck

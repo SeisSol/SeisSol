@@ -9,25 +9,30 @@
 #ifndef SEISSOL_SRC_CORE_MEMORY_TREE_LAYER_H_
 #define SEISSOL_SRC_CORE_MEMORY_TREE_LAYER_H_
 
+#include "Core/Common/TypeId.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Tree/Colormap.h"
 
+#include <algorithm>
+#include <array>
 #include <bitset>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <type_traits>
-#include <typeindex>
+#include <typeinfo>
 #include <utils/logger.h>
-#include <variant>
 #include <vector>
 
 // TODO: remove the following
 
-// NOLINTBEGIN (-cppcoreguidelines-use-enum-class)
+// the bits of a layer mask, used unqualified throughout
+// NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
 enum LayerType { Ghost = (1U << 0U), Copy = (1U << 1U), Interior = (1U << 2U), NumLayers = 3U };
-// NOLINTEND (-cppcoreguidelines-use-enum-class)
 
 namespace seissol::initializer {
 using LayerMask = std::bitset<NumLayers>;
@@ -50,6 +55,14 @@ enum class AllocationPlace { Host, Device };
 struct DualMemoryContainer {
   void* host{nullptr};
   void* device{nullptr};
+  /**
+   * A copy of the device part as of the last synchronization point (see takeSnapshot()), for the
+   * host to read while the device goes on, if the container keeps one (see allocateSnapshot()):
+   * with separate parts, memory on the device, which gets copied to the host part later (see
+   * snapshotToHost()); with unified memory, the host part itself, which is then apart from the
+   * device part.
+   */
+  void* snapshot{nullptr};
   AllocationMode allocationMode{AllocationMode::HostOnly};
   std::size_t allocationSize{};
   std::size_t allocationAlignment{};
@@ -120,12 +133,79 @@ struct DualMemoryContainer {
     allocationSize = size;
   }
 
+  /// Whether host and device keep separate memory, which synchronizeTo() copies between.
+  [[nodiscard]] bool separateParts() const {
+    return allocationMode == AllocationMode::HostDeviceSplit ||
+           allocationMode == AllocationMode::HostDeviceSplitPinned ||
+           allocationMode == AllocationMode::HostDeviceCompress ||
+           allocationMode == AllocationMode::HostDeviceCompressPinned || unifiedSnapshot();
+  }
+
+  /// Whether synchronizeTo(AllocationPlace::Host) copies the device part to the host part.
+  [[nodiscard]] bool copiesToHost() const { return separateParts() && !constant; }
+
+  /**
+   * Allocates a snapshot (see `snapshot`) for data that changes, where the device can copy to the
+   * host part without blocking: with separate parts, if the host part is pinned; with unified
+   * memory, as a host part of its own, which the host then reads instead of the device part.
+   */
+  void allocateSnapshot(seissol::memory::ManagedAllocator& allocator, std::size_t alignment) {
+    if (constant || allocationSize == 0 || snapshot != nullptr) {
+      return;
+    }
+    if (allocationMode == AllocationMode::HostDeviceSplitPinned ||
+        allocationMode == AllocationMode::HostDeviceCompressPinned) {
+      snapshot = allocator.allocateMemory(
+          allocationSize, alignment, seissol::memory::Memkind::DeviceGlobalMemory);
+    }
+    if (allocationMode == AllocationMode::HostDeviceUnified) {
+      host = allocator.allocateMemory(
+          allocationSize, alignment, seissol::memory::Memkind::DeviceUnifiedMemory);
+      snapshot = host;
+    }
+  }
+
+  /// Copies the device part to the snapshot, on the stream; nothing without one.
+  void takeSnapshot([[maybe_unused]] void* stream) const {
+#ifdef ACL_DEVICE
+    if (snapshot != nullptr) {
+      device::DeviceInstance::instance().api().copyBetweenAsync(
+          snapshot, device, allocationSize, stream);
+    }
+#endif
+  }
+
+  /// Whether the snapshot still has to be copied to the host part (see snapshotToHost()).
+  [[nodiscard]] bool snapshotApartFromHost() const {
+    return snapshot != nullptr && snapshot != host;
+  }
+
+  /// Copies the snapshot to the host part, on the stream, where they are apart.
+  void snapshotToHost([[maybe_unused]] void* stream) const {
+#ifdef ACL_DEVICE
+    if (snapshotApartFromHost()) {
+      device::DeviceInstance::instance().api().copyFromAsync(
+          host, snapshot, allocationSize, stream);
+    }
+#endif
+  }
+
   void synchronizeTo(AllocationPlace place, void* stream) const {
 #ifdef ACL_DEVICE
-    if (allocationMode == AllocationMode::HostDeviceSplit ||
-        allocationMode == AllocationMode::HostDeviceSplitPinned ||
-        allocationMode == AllocationMode::HostDeviceCompress ||
-        allocationMode == AllocationMode::HostDeviceCompressPinned) {
+    if (unifiedSnapshot()) {
+      // both parts are unified memory (see allocateSnapshot())
+      if (place == AllocationPlace::Host) {
+        if (!constant) {
+          device::DeviceInstance::instance().api().copyBetweenAsync(
+              host, device, allocationSize, stream);
+        }
+      } else {
+        device::DeviceInstance::instance().api().copyBetweenAsync(
+            device, host, allocationSize, stream);
+      }
+      return;
+    }
+    if (separateParts()) {
       if (place == AllocationPlace::Host) {
         // do not copy back constant data (we ignore the other direction for now)
         if (!constant) {
@@ -149,9 +229,41 @@ struct DualMemoryContainer {
 #endif
   }
 
+  /// Whether the device part is device memory of its own, which touchDevice() writes.
+  [[nodiscard]] bool ownDevicePart() const {
+    const bool deviceMemory = allocationMode == AllocationMode::HostDeviceSplit ||
+                              allocationMode == AllocationMode::HostDeviceSplitPinned ||
+                              allocationMode == AllocationMode::HostDeviceCompress ||
+                              allocationMode == AllocationMode::HostDeviceCompressPinned ||
+                              allocationMode == AllocationMode::DeviceOnly ||
+                              allocationMode == AllocationMode::DeviceOnlyCompress;
+    return deviceMemory && device != nullptr;
+  }
+
+  /**
+   * Writes zeros into the device part by copies, as touchVariables() writes the host part, so that
+   * the copy engines write it first (as compressible memory needs it on some devices, e.g. sm_80
+   * and sm_86). `zeros` is a host buffer of `zerosSize` zero bytes that the device can read.
+   */
+  void touchDevice(const void* zeros, std::size_t zerosSize, void* stream) const {
+#ifdef ACL_DEVICE
+    if (!ownDevicePart()) {
+      return;
+    }
+    for (std::size_t offset = 0; offset < allocationSize; offset += zerosSize) {
+      device::DeviceInstance::instance().api().copyToAsync(
+          static_cast<char*>(device) + offset,
+          zeros,
+          std::min(zerosSize, allocationSize - offset),
+          stream);
+    }
+#endif
+  }
+
   void offsetFrom(const DualMemoryContainer& container, std::size_t offset, std::size_t size) {
     host = nullptr;
     device = nullptr;
+    snapshot = nullptr;
 
     allocationMode = container.allocationMode;
     allocationSize = size;
@@ -161,30 +273,50 @@ struct DualMemoryContainer {
     if (container.device != nullptr) {
       device = reinterpret_cast<char*>(container.device) + offset;
     }
+    if (container.snapshot != nullptr) {
+      snapshot = reinterpret_cast<char*>(container.snapshot) + offset;
+    }
+  }
+
+  private:
+  /// Unified memory with a snapshot as a host part of its own (see allocateSnapshot()).
+  [[nodiscard]] bool unifiedSnapshot() const {
+    return allocationMode == AllocationMode::HostDeviceUnified && snapshot != nullptr;
   }
 };
 
 enum class MemoryType { Variable, Bucket, Scratchpad };
 
-struct MemoryHandle {
-  std::shared_ptr<int> handle{std::make_shared<int>()};
-
-  [[nodiscard]] int* pointer() const { return handle.get(); }
-
-  MemoryHandle() = default;
-};
-
-struct VariableDescriptor : public MemoryHandle {
+struct VariableDescriptor {
   static constexpr MemoryType Storage = MemoryType::Variable;
 };
 
-struct BucketDescriptor : public MemoryHandle {
+struct BucketDescriptor {
   static constexpr MemoryType Storage = MemoryType::Bucket;
 };
 
-struct ScratchpadDescriptor : public MemoryHandle {
+struct ScratchpadDescriptor {
   static constexpr MemoryType Storage = MemoryType::Scratchpad;
 };
+
+/**
+  The type a variable holds per cell in a configuration: the one it names for every configuration,
+  or, where it names none (`void`), the one it names for that configuration.
+ */
+template <typename StorageT, typename Cfg, typename = void>
+struct StorageTypeOf {
+  using Type = StorageT::Type;
+};
+
+template <typename StorageT, typename Cfg>
+struct StorageTypeOf<StorageT,
+                     Cfg,
+                     std::enable_if_t<std::is_same_v<typename StorageT::Type, void>>> {
+  using Type = StorageT::template VariantType<Cfg>;
+};
+
+template <typename StorageT, typename Cfg>
+using StorageType = StorageTypeOf<StorageT, Cfg>::Type;
 
 template <typename T>
 struct Variable : public VariableDescriptor {
@@ -204,9 +336,25 @@ struct Bucket : public BucketDescriptor {
   using Type = T;
 };
 
+template <template <typename> typename TT>
+struct VariantBucket : public BucketDescriptor {
+  using Type = void;
+
+  template <typename T>
+  using VariantType = TT<T>;
+};
+
 template <typename T>
 struct Scratchpad : public ScratchpadDescriptor {
   using Type = T;
+};
+
+template <template <typename> typename TT>
+struct VariantScratchpad : public ScratchpadDescriptor {
+  using Type = void;
+
+  template <typename T>
+  using VariantType = TT<T>;
 };
 
 using FilterFunction = std::function<bool(const LayerIdentifier&)>;
@@ -237,99 +385,150 @@ bool layerFilter(const LayerIdentifier& filter) {
 }
 
 /**
-  A generic Varmap which does not have any type restrictions.
-  Slower in access than a SpecificVarmap, but it doesn't require any pre-defined type lists to work.
+  Where a storage keeps its variables, buckets and scratchpads: the slot of each, an index into the
+  tables of the storage and of its layers, by the id of its type (see TypeId). A storage gets its
+  variables at run time (see Storage::add), so that every part of the program can add its own.
  */
-struct GenericVarmap {
-  std::unordered_map<std::type_index, std::size_t> typemap;
-  std::unordered_map<int*, std::size_t> handlemap;
-  std::size_t count = 0;
-
-  template <typename T>
+class SlotMap {
+  public:
+  /// The slot of `StorageT`, a new one if it has none yet.
+  template <typename StorageT>
   std::size_t add() {
-    const auto idx = count;
-    typemap[std::type_index(typeid(T))] = idx;
-    ++count;
-    return idx;
+    const auto id = TypeId<TypeDomain::Storage, StorageT>;
+    if (id >= slots_.size()) {
+      slots_.resize(id + 1, NoSlot);
+    }
+    if (slots_[id] == NoSlot) {
+      slots_[id] = static_cast<std::uint32_t>(ids_.size());
+      ids_.push_back(id);
+    }
+    return slots_[id];
   }
 
-  template <typename T>
-  std::size_t add(T& handle) {
-    const auto idx = count;
-    handlemap[handle.pointer()] = idx;
-    ++count;
-    return idx;
+  /// Whether `StorageT` has a slot.
+  template <typename StorageT>
+  [[nodiscard]] bool has() const {
+    const auto id = TypeId<TypeDomain::Storage, StorageT>;
+    return id < slots_.size() && slots_[id] != NoSlot;
   }
 
-  template <typename T>
-  [[nodiscard]] std::size_t index() const {
-    return typemap.at(std::type_index(typeid(T)));
+  /// The slot of `StorageT`, which has to have one.
+  template <typename StorageT>
+  [[nodiscard]] std::size_t slot() const {
+    if (!has<StorageT>()) [[unlikely]] {
+      missing(typeid(StorageT));
+    }
+    return slots_[TypeId<TypeDomain::Storage, StorageT>];
   }
 
-  template <typename T>
-  [[nodiscard]] std::size_t index(T& handle) const {
-    return handlemap.at(handle.pointer());
+  /// The id of the type in the slot `slot` (see TypeId).
+  [[nodiscard]] std::uint32_t idOf(std::size_t slot) const { return ids_.at(slot); }
+
+  /// The number of slots.
+  [[nodiscard]] std::size_t size() const { return ids_.size(); }
+
+  private:
+  [[noreturn]] static void missing(const std::type_info& type) {
+    logError() << "The storage has no slot for" << type.name()
+               << "; it has to be added (see Storage::add) before it is used.";
   }
 
-  static constexpr std::size_t MinSize = 0;
+  static constexpr std::uint32_t NoSlot = std::numeric_limits<std::uint32_t>::max();
 
-  [[nodiscard]] std::vector<void*> pointerContainer() const { return std::vector<void*>(count); }
-
-  using PointerContainerT = std::vector<void*>;
+  // by the id of the type
+  std::vector<std::uint32_t> slots_;
+  // by the slot
+  std::vector<std::uint32_t> ids_;
 };
 
 /**
-  A Varmap with a type list. It is faster in accessing, but needs all types pre-registered (leading
-  to usually veeeeery long type lists; try to subclass to avoid the error messages being too long).
-  */
-template <typename... Types>
-struct SpecificVarmap {
-  template <typename T, typename Thead, typename... Ttail>
-  [[nodiscard]] std::size_t constexpr innerIndex(std::size_t value = 0) const {
-    if constexpr (std::is_same_v<T, Thead>) {
-      return value;
-    } else if constexpr (sizeof...(Ttail) == 0) {
-      static_assert(sizeof(T) == 0, "Type not found.");
-      return std::numeric_limits<std::size_t>::max();
-    } else {
-      return innerIndex<T, Ttail...>(value + 1);
-    }
+  The variables of a layer as one place (the host or the device) sees them (see Layer::view()):
+  where the first cell of each is, and how many bytes a cell takes, by the id of its type (see
+  TypeId). What the layer does not hold - filtered variables, buckets, scratchpads, the variables of
+  other storages - is a null pointer for every cell.
+
+  A copy can put single variables elsewhere (see relocate()), e.g. those of a cell gathered from the
+  device.
+ */
+class LayerView {
+  public:
+  /// The variable `StorageT` of the cell `cell`.
+  template <typename StorageT>
+  [[nodiscard]] void* address(std::size_t cell) const {
+    const auto id = TypeId<TypeDomain::Storage, StorageT>;
+    assert(id < variables_.size());
+    const auto& variable = variables_[id];
+    return variable.base + variable.bytes * cell;
   }
 
-  template <typename T>
-  std::size_t add() {
-    return index<T>();
+  /// Puts the variable `StorageT` of every cell at `address`.
+  template <typename StorageT>
+  void relocate(void* address) {
+    const auto id = TypeId<TypeDomain::Storage, StorageT>;
+    assert(id < variables_.size());
+    variables_[id] = Variable{.base = static_cast<char*>(address), .bytes = 0};
   }
 
-  template <typename T>
-  std::size_t add(T& handle) {
-    return index(handle);
+  private:
+  friend class Layer;
+
+  struct Variable {
+    char* base{nullptr};
+    std::size_t bytes{0};
+  };
+
+  // by the id of the type: a table over the variables of all storages, so that a variable is found
+  // with a single lookup
+  std::vector<Variable> variables_;
+};
+
+/**
+  The variables of a cell, for passing fewer arguments (equivalent to the `LocalData` /
+  `NeighborData` in older SeisSol). It holds no more than the variables of its layer as one place
+  sees them (see LayerView) and the cell: a variable is found when it is asked for, so that making a
+  reference costs nothing.
+
+  The reference is to a cell of a configuration `Cfg`: a variable that holds a type per
+  configuration is seen as the one of `Cfg`.
+
+  Example: if you have a registered type Tx, then the following are equivalent:
+
+  const auto& data = layer.var<Tx>(Cfg(), AllocationPlace::Device)[123];
+
+  to:
+
+  const auto ref = layer.cellRef<Cfg>(123, AllocationPlace::Device);
+  const auto& data = ref.get<Tx>();
+ */
+template <typename Cfg>
+class CellRef {
+  public:
+  CellRef(const LayerView& view, std::size_t cell) : view_(&view), cell_(cell) {}
+
+  template <typename StorageT>
+  StorageType<StorageT, Cfg>& get() {
+    return *static_cast<StorageType<StorageT, Cfg>*>(view_->template address<StorageT>(cell_));
   }
 
-  template <typename T>
-  [[nodiscard]] std::size_t index() const {
-    return innerIndex<T, Types...>();
+  template <typename StorageT>
+  [[nodiscard]] const StorageType<StorageT, Cfg>& get() const {
+    return *static_cast<const StorageType<StorageT, Cfg>*>(
+        view_->template address<StorageT>(cell_));
   }
 
-  template <typename T>
-  [[nodiscard]] std::size_t index(T& /*handle*/) const {
-    static_assert(sizeof(T) == 0, "Type not found.");
-    return 0;
-  }
+  /// The view of the layer of the cell, e.g. to derive another one (see LayerView::relocate()).
+  [[nodiscard]] const LayerView& view() const { return *view_; }
 
-  static constexpr std::size_t MinSize = sizeof...(Types);
+  [[nodiscard]] std::size_t cell() const { return cell_; }
 
-  using PointerContainerT = std::array<void*, MinSize>;
-
-  [[nodiscard]] std::array<void*, MinSize> pointerContainer() const {
-    return std::array<void*, MinSize>();
-  }
+  private:
+  const LayerView* view_;
+  std::size_t cell_;
 };
 
 /**
   A layer (i.e. contiguous array of data) in a Storage structure.
  */
-template <typename VarmapT = GenericVarmap>
 class Layer {
   private:
   LayerIdentifier identifier_;
@@ -339,15 +538,37 @@ class Layer {
 
   std::size_t posId_{0};
 
-  VarmapT varmap_;
+  SlotMap slots_;
+
+  // the variables as the host and as the device see them (see view())
+  std::array<LayerView, 2> views_;
 
 #ifdef ACL_DEVICE
   std::unordered_map<GraphKey, device::DeviceGraphHandle, GraphKeyHash> computeGraphHandles_;
 #endif
 
-  recording::ConditionalPointersToRealsTable conditionalPointersToRealsTable_;
-  recording::DrConditionalPointersToRealsTable drConditionalPointersToRealsTable_;
-  recording::ConditionalIndicesTable conditionalIndicesTable_;
+  recording::ConditionalTable conditionalTable_;
+
+  static std::size_t placeIndex(AllocationPlace place) {
+    return place == AllocationPlace::Host ? 0 : 1;
+  }
+
+  /// Finds the variables anew for the views, once their memory is known.
+  void updateViews() {
+    const auto ids = typeCount(TypeDomain::Storage);
+    for (const auto place : {AllocationPlace::Host, AllocationPlace::Device}) {
+      auto& variables = views_[placeIndex(place)].variables_;
+      variables.assign(ids, LayerView::Variable{});
+      for (std::size_t slot = 0; slot < memoryInfo_.size(); ++slot) {
+        const auto& info = memoryInfo_[slot];
+        auto* base = static_cast<char*>(memoryContainer_[slot].get(place));
+        if (info.type == MemoryType::Variable && info.initialized && !info.filtered &&
+            base != nullptr) {
+          variables[slots_.idOf(slot)] = LayerView::Variable{.base = base, .bytes = info.bytes};
+        }
+      }
+    }
+  }
 
   public:
   Layer() = default;
@@ -355,94 +576,19 @@ class Layer {
 
   [[nodiscard]] std::size_t id() const { return posId_; }
 
-  /**
-    Contains references to a specific cell for all stored internal data.
-    Useful e.g. for passing less arguments.
+  /// The variables of the layer as `place` sees them.
+  [[nodiscard]] const LayerView& view(AllocationPlace place = AllocationPlace::Host) const {
+    return views_[placeIndex(place)];
+  }
 
-    (equivalent to the `LocalData` / `NeighborData` in older SeisSol)
-
-    Example: if you have a registered type Tx, then the following are equivalent:
-
-    const auto& data = layer.var<Tx>(AllocationPlace::Device)[123];
-
-    to:
-
-    const auto ref = layer.cellRef(123, AllocationPlace::Device);
-    const auto& data = ref.get<Tx>();
-   */
-  class CellRef {
-public:
-    CellRef(std::size_t id,
-            const VarmapT& varmap,
-            Layer& layer,
-            AllocationPlace place = AllocationPlace::Host)
-        : pointers_(varmap.pointerContainer()) {
-      for (std::size_t i = 0; i < layer.memoryInfo_.size(); ++i) {
-        if (layer.memoryInfo_[i].type == MemoryType::Variable && !layer.memoryInfo_[i].filtered &&
-            layer.memoryInfo_[i].initialized) {
-          pointers_[i] = reinterpret_cast<void*>(
-              reinterpret_cast<char*>(layer.memoryContainer_[i].get(place)) +
-              layer.memoryInfo_[i].bytes * id);
-        } else {
-          pointers_[i] = nullptr;
-        }
-      }
-    }
-
-    template <typename HandleT>
-    typename HandleT::Type& get(const HandleT& handle) {
-      return *reinterpret_cast<typename HandleT::Type*>(pointers_[varmap_.index(handle)]);
-    }
-
-    template <typename HandleT>
-    [[nodiscard]] const typename HandleT::Type& get(const HandleT& handle) const {
-      return *reinterpret_cast<const typename HandleT::Type*>(pointers_[varmap_.index(handle)]);
-    }
-
-    template <typename StorageT>
-    typename StorageT::Type& get() {
-      return *reinterpret_cast<typename StorageT::Type*>(
-          pointers_[varmap_.template index<StorageT>()]);
-    }
-
-    template <typename StorageT>
-    [[nodiscard]] const typename StorageT::Type& get() const {
-      return *reinterpret_cast<const typename StorageT::Type*>(
-          pointers_[varmap_.template index<StorageT>()]);
-    }
-
-    template <typename HandleT>
-    void setPointer(const HandleT& handle, typename HandleT::Type* value) {
-      pointers_[varmap_.index(handle)] = reinterpret_cast<void*>(value);
-    }
-
-    template <typename HandleT>
-    typename HandleT::Type* getPointer(const HandleT& handle) {
-      return reinterpret_cast<typename HandleT::Type*>(pointers_[varmap_.index(handle)]);
-    }
-
-    template <typename StorageT>
-    void setPointer(typename StorageT::Type* value) {
-      pointers_[varmap_.template index<StorageT>()] = reinterpret_cast<void*>(value);
-    }
-
-    template <typename StorageT>
-    typename StorageT::Type* getPointer() {
-      return reinterpret_cast<typename StorageT::Type*>(
-          pointers_[varmap_.template index<StorageT>()]);
-    }
-
-private:
-    VarmapT varmap_;
-    typename VarmapT::PointerContainerT pointers_;
-  };
-
-  CellRef cellRef(std::size_t id, AllocationPlace place = AllocationPlace::Host) {
-    return CellRef(id, varmap_, *this, place);
+  /// The cell `id`, as a cell of the configuration `Cfg` (see CellRef).
+  template <typename Cfg>
+  CellRef<Cfg> cellRef(std::size_t id, AllocationPlace place = AllocationPlace::Host) {
+    return CellRef<Cfg>(view(place), id);
   }
 
   void synchronizeTo(AllocationPlace place, void* stream) {
-    for (auto& container : memoryContainer_) {
+    for (const auto& container : memoryContainer_) {
       container.synchronizeTo(place, stream);
     }
   }
@@ -454,86 +600,43 @@ private:
   }
 
   template <typename StorageT>
-  typename StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) {
-    const auto index = varmap_.template index<StorageT>();
+  StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::Type*>(memoryContainer_[index].get(place));
+    return static_cast<StorageT::Type*>(memoryContainer_[index].get(place));
   }
 
+  /// The values of a variable as the configuration `ConfigT` holds them.
   template <typename StorageT, typename ConfigT>
-  typename StorageT::template VariantType<ConfigT>*
-      var(const ConfigT& /*...*/, AllocationPlace place = AllocationPlace::Host) {
-    const auto index = varmap_.template index<StorageT>();
+  StorageType<StorageT, ConfigT>* var(const ConfigT& /*config*/,
+                                      AllocationPlace place = AllocationPlace::Host)
+    requires(!std::is_same_v<ConfigT, AllocationPlace>)
+  {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::template VariantType<ConfigT>*>(
-        memoryContainer_[index].get(place));
+    return static_cast<StorageType<StorageT, ConfigT>*>(memoryContainer_[index].get(place));
   }
 
   template <typename StorageT>
-  [[nodiscard]] const typename StorageT::Type*
-      var(AllocationPlace place = AllocationPlace::Host) const {
-    const auto index = varmap_.template index<StorageT>();
+  [[nodiscard]] const StorageT::Type* var(AllocationPlace place = AllocationPlace::Host) const {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::Type*>(memoryContainer_[index].get(place));
+    return static_cast<StorageT::Type*>(memoryContainer_[index].get(place));
   }
 
   template <typename StorageT, typename ConfigT>
-  [[nodiscard]] const typename StorageT::template VariantType<ConfigT>*
-      var(const ConfigT& /*...*/, AllocationPlace place = AllocationPlace::Host) const {
-    const auto index = varmap_.template index<StorageT>();
+  [[nodiscard]] const StorageType<StorageT, ConfigT>*
+      var(const ConfigT& /*config*/, AllocationPlace place = AllocationPlace::Host) const
+    requires(!std::is_same_v<ConfigT, AllocationPlace>)
+  {
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
-    return static_cast<typename StorageT::template VariantType<ConfigT>*>(
-        memoryContainer_[index].get(place));
+    return static_cast<StorageType<StorageT, ConfigT>*>(memoryContainer_[index].get(place));
   }
 
   template <typename StorageT>
   void varSynchronizeTo(AllocationPlace place, void* stream) {
-    const auto index = varmap_.template index<StorageT>();
-    assert(memoryContainer_.size() > index);
-    memoryContainer_[index].synchronizeTo(place, stream);
-  }
-
-  template <typename HandleT>
-  typename HandleT::Type* var(const HandleT& handle,
-                              AllocationPlace place = AllocationPlace::Host) {
-    const auto index = varmap_.index(handle);
-    assert(memoryContainer_.size() > index);
-    return static_cast<typename HandleT::Type*>(memoryContainer_[index].get(place));
-  }
-
-  template <typename HandleT, typename ConfigT>
-  typename HandleT::template VariantType<ConfigT>*
-      var(const HandleT& handle,
-          const ConfigT& /*...*/,
-          AllocationPlace place = AllocationPlace::Host) {
-    const auto index = varmap_.index(handle);
-    assert(memoryContainer_.size() > index);
-    return static_cast<typename HandleT::template VariantType<ConfigT>*>(
-        memoryContainer_[index].get(place));
-  }
-
-  template <typename HandleT>
-  [[nodiscard]] const typename HandleT::Type*
-      var(const HandleT& handle, AllocationPlace place = AllocationPlace::Host) const {
-    const auto index = varmap_.index(handle);
-    assert(memoryContainer_.size() > index);
-    return static_cast<typename HandleT::Type*>(memoryContainer_[index].get(place));
-  }
-
-  template <typename HandleT, typename ConfigT>
-  [[nodiscard]] const typename HandleT::template VariantType<ConfigT>*
-      var(const HandleT& handle,
-          const ConfigT& /*...*/,
-          AllocationPlace place = AllocationPlace::Host) const {
-    const auto index = varmap_.index(handle);
-    assert(memoryContainer_.size() > index);
-    return static_cast<typename HandleT::template VariantType<ConfigT>*>(
-        memoryContainer_[index].get(place));
-  }
-
-  template <typename HandleT>
-  void varSynchronizeTo(const HandleT& handle, AllocationPlace place, void* stream) {
-    const auto index = varmap_.index(handle);
+    const auto index = slots_.slot<StorageT>();
     assert(memoryContainer_.size() > index);
     memoryContainer_[index].synchronizeTo(place, stream);
   }
@@ -551,7 +654,7 @@ private:
 
   void setNumberOfCells(std::size_t numberOfCells) { numCells_ = numberOfCells; }
 
-  void fixPointers(std::size_t id, const std::vector<MemoryInfo>& info, const VarmapT& varmap) {
+  void fixPointers(std::size_t id, const std::vector<MemoryInfo>& info, const SlotMap& slots) {
     posId_ = id;
     const auto count = info.size();
     memoryContainer_.resize(count);
@@ -570,28 +673,13 @@ private:
         }
       }
     }
-    this->varmap_ = varmap;
-  }
-
-  template <typename HandleT>
-  void setEntrySize(const HandleT& handle, size_t size) {
-    const auto index = varmap_.index(handle);
-    assert(memoryInfo_.size() > index);
-    static_assert(HandleT::Storage == MemoryType::Bucket ||
-                  HandleT::Storage == MemoryType::Scratchpad);
-    memoryInfo_[index].size = size;
-  }
-
-  template <typename HandleT>
-  size_t getEntrySize(const HandleT& handle) {
-    const auto index = varmap_.index(handle);
-    assert(memoryInfo_.size() > index);
-    return memoryInfo_[index].size;
+    slots_ = slots;
+    updateViews();
   }
 
   template <typename StorageT>
   void setEntrySize(size_t size) {
-    const auto index = varmap_.template index<StorageT>();
+    const auto index = slots_.slot<StorageT>();
     assert(memoryInfo_.size() > index);
     static_assert(StorageT::Storage == MemoryType::Bucket ||
                   StorageT::Storage == MemoryType::Scratchpad);
@@ -600,7 +688,7 @@ private:
 
   template <typename StorageT>
   size_t getEntrySize() {
-    const auto index = varmap_.template index<StorageT>();
+    const auto index = slots_.slot<StorageT>();
     assert(memoryInfo_.size() > index);
     return memoryInfo_[index].size;
   }
@@ -637,6 +725,7 @@ private:
             memory[var], offsets[var], numCells_ * memoryInfo_[var].bytes);
       }
     }
+    updateViews();
   }
 
   void setMemoryRegionsForBuckets(const std::vector<DualMemoryContainer>& memory,
@@ -675,52 +764,25 @@ private:
     }
   }
 
-  template <typename F>
-  void wrap(F&& function) {
-    std::visit(std::forward<F>(function), identifier_.config);
-  }
+  /// The batches recorded for the layer, by their keys (see recording::ConditionalKey).
+  recording::ConditionalTable& getConditionalTable() { return conditionalTable_; }
 
-  template <typename InnerKeyType>
-  auto& getConditionalTable() {
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Wp>) {
-      return conditionalPointersToRealsTable_;
-    }
-
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Dr>) {
-      return drConditionalPointersToRealsTable_;
-    }
-
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Indices>) {
-      return conditionalIndicesTable_;
-    }
-  }
-
-  template <typename InnerKeyType>
-  const auto& getConditionalTable() const {
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Wp>) {
-      return conditionalPointersToRealsTable_;
-    }
-
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Dr>) {
-      return drConditionalPointersToRealsTable_;
-    }
-
-    if constexpr (std::is_same_v<InnerKeyType, recording::inner_keys::Indices>) {
-      return conditionalIndicesTable_;
-    }
+  [[nodiscard]] const recording::ConditionalTable& getConditionalTable() const {
+    return conditionalTable_;
   }
 
 #ifdef ACL_DEVICE
   device::DeviceGraphHandle getDeviceComputeGraphHandle(GraphKey graphKey) {
-    if (computeGraphHandles_.find(graphKey) != computeGraphHandles_.end()) {
+    if (computeGraphHandles_.contains(graphKey)) {
       return computeGraphHandles_[graphKey];
     } else {
       return device::DeviceGraphHandle();
     }
   }
 
-  void updateDeviceComputeGraphHandle(GraphKey graphKey, device::DeviceGraphHandle graphHandle) {
-    assert(computeGraphHandles_.find(graphKey) == computeGraphHandles_.end() &&
+  void updateDeviceComputeGraphHandle(GraphKey graphKey,
+                                      const device::DeviceGraphHandle& graphHandle) {
+    assert(!computeGraphHandles_.contains(graphKey) &&
            "an entry of hash table must be empty on write");
     if (graphHandle.isInitialized()) {
       computeGraphHandles_[graphKey] = graphHandle;

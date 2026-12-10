@@ -8,65 +8,46 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_STP_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Numerical/TimeBasis.h"
-#include "Kernels/TimeCoefficients.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/TimeCoefficients.h"
 
 #include <cstddef>
 #include <variant>
 
 namespace seissol::kernels::solver::linearck {
+template <typename Cfg>
 class Local;
+template <typename Cfg>
 class Neighbor;
 } // namespace seissol::kernels::solver::linearck
 
-namespace seissol::tensor {
-struct spaceTimePredictor;
-} // namespace seissol::tensor
-
 namespace seissol::kernels::solver::stp {
 
+template <typename Cfg>
 class Spacetime;
+template <typename Cfg>
 class Time;
 
+template <typename Cfg>
 struct STPLocalData;
 
+/// The solver as a configuration `Cfg` runs it, with the kernels of `Cfg`.
+template <typename Cfg>
 struct Solver {
-  using SpacetimeKernelT = Spacetime;
-  using TimeKernelT = Time;
-  using LocalKernelT = linearck::Local;
-  using NeighborKernelT = linearck::Neighbor;
+  using SpacetimeKernelT = Spacetime<Cfg>;
+  using TimeKernelT = Time<Cfg>;
+  using LocalKernelT = linearck::Local<Cfg>;
+  using NeighborKernelT = linearck::Neighbor<Cfg>;
 
-  /// The bases of every expansion this solver keeps. It transports only its
-  /// state, so there is one.
-  template <typename RealT>
-  using TimeBasis = seissol::numerical::
-      CompoundTimeBasis<TimeCoefficients, TimeQuadrature, seissol::numerical::LegendreBasis<RealT>>;
-
-  /// Whether the face flux solvers are built from the flux itself rather than
-  /// from a Godunov state. A Godunov state is a state, so the solver it
-  /// builds maps the state onto itself; a solver that transports more than
-  /// the state cannot use one, and assembles the flux of the face normal
-  /// instead.
-  /// Whether a cell has to keep the integrals it handed its neighbours.
-  ///
-  /// A face flux that is scaled with the larger of the two sides' wave speeds
-  /// has to be formed where both sides are, which is the neighbouring
-  /// integration -- and there a cell's own integrals are not passed in. They
-  /// cannot be rebuilt from its derivatives either, because what it
-  /// transports is not an expansion of its state alone. So the cell keeps
-  /// them, whatever the cluster relations of its faces would otherwise ask
-  /// for: that includes a cell whose faces are all boundaries, which would
-  /// have no buffer at all.
-  static constexpr bool RequiresOwnIntegrals = false;
-
-  /// Whether the predictor has to sample its flux over the step instead of
-  /// integrating it in closed form. A solver that samples is handed the rule to
-  /// sample with; forming one for a solver that does not would cost a little
-  /// per step and answer nothing.
-  static constexpr bool RequiresTimeQuadrature = false;
-
-  static constexpr bool FluxSolverFromTable = false;
+  /// The time basis the cells expand their state in (the Legendre basis of the space-time
+  /// predictor), and the coefficients its operations take (see StateTimeBasis).
+  using TimeBasis = StateTimeBasis<seissol::numerical::LegendreBasis<Real<Cfg>>,
+                                   Real<Cfg>,
+                                   Cfg::ConvergenceOrder>;
 
   static constexpr FaceTypeSupport implementsFaceType(FaceType faceType) {
     if (faceType == FaceType::FreeSurfaceGravity) {
@@ -77,10 +58,18 @@ struct Solver {
     return faceTypeSupported();
   }
 
-  static constexpr std::size_t IntegralsSize = tensor::I::size();
-  static constexpr std::size_t DerivativesSize = kernels::size<tensor::spaceTimePredictor>();
+  /// Only the linear Cauchy-Kovalevskaya solver puts memory variables on the quantity axis.
+  static constexpr bool FusedMechanisms = false;
 
-  using LocalData = STPLocalData;
+  static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
+  static constexpr std::size_t DerivativesSize = kernels::size<tensor::spaceTimePredictor<Cfg>>();
+  /// What a cell writes on a face: the trace of its time integral, and the traces of its time
+  /// derivatives (see kernels::writeFaceTraces).
+  static constexpr std::size_t FaceTraceSize = kernels::size<tensor::faceTrace<Cfg>>();
+  static constexpr std::size_t FaceDerivativesSize =
+      kernels::familySize<tensor::faceDerivatives<Cfg>>();
+
+  using LocalData = STPLocalData<Cfg>;
   using NeighborData = std::monostate;
 };
 

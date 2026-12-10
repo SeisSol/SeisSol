@@ -6,7 +6,6 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 #include "Core/Geometry/CellTransform.h"
-#include "Kernels/Precision.h"
 
 #include <Eigen/Dense>
 #include <array>
@@ -18,9 +17,9 @@ namespace seissol::unit_test {
 TEST_CASE("Test mapping a cell barycenter to reference coordinates" *
           doctest::test_suite("numerical")) {
   // We do all tests in double precision
-  constexpr real Epsilon = 10 * std::numeric_limits<double>::epsilon();
+  constexpr double Epsilon = 10 * std::numeric_limits<double>::epsilon();
 
-  // NOLINTNEXTLINE (-cert-dcl59-cpp)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 rnggen(9);
   std::uniform_real_distribution<> rngdist(0.0, 1.0);
 

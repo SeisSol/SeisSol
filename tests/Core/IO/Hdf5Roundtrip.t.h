@@ -10,15 +10,14 @@
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
 #include "Core/Parallel/MPI.h"
+#include "TestHelper.h"
 
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <hdf5.h>
 #include <mpi.h>
-#include <stdlib.h>
 #include <string>
-#include <unistd.h>
+#include <system_error>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -26,14 +25,16 @@ using namespace seissol::io;
 
 // Helper RAII for temp HDF5 files
 struct TempHdf5File {
-  static inline char tpl[] = "/tmp/seissoltestXXXXXX";
   std::string path;
   std::string dir;
-  TempHdf5File() : dir(mkdtemp(tpl)) {
+  TempHdf5File() : dir(createTemporaryDirectory("seissoltest")) {
     // Create a unique temp file name per rank
-    path = std::filesystem::path(dir) / "testfile.h5";
+    path = (std::filesystem::path(dir) / "testfile.h5").string();
   }
-  ~TempHdf5File() { (void)std::remove(path.c_str()); }
+  ~TempHdf5File() {
+    std::error_code error;
+    std::filesystem::remove_all(dir, error);
+  }
   auto operator=(const TempHdf5File&) = delete;
   auto operator=(TempHdf5File&&) = delete;
   TempHdf5File(const TempHdf5File&) = delete;

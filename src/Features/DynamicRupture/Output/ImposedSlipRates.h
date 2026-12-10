@@ -8,20 +8,39 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_IMPOSEDSLIPRATES_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_IMPOSEDSLIPRATES_H_
 
+#include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
+#include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
-class ImposedSlipRates : public ReceiverOutput {
-  protected:
-  real computeLocalStrength(LocalInfo& /*local*/) override { return 0.0; }
+class ImposedSlipRates : public ReceiverOutputImpl<ImposedSlipRates> {
+  public:
+  template <typename Cfg>
+  Real<Cfg> computeLocalStrength(LocalInfo<Cfg>& /*local*/) {
+    return 0.0;
+  }
 
-  void adjustRotatedUpdatedStress(std::array<real, 6>& rotatedUpdatedStress,
-                                  const std::array<real, 6>& rotatedStress) override {
+  /// The tractions that the imposed slip rate leaves, which no strength sets. Where the impedance
+  /// couples the normal and the shear directions, they include the fault-normal traction.
+  template <typename Cfg>
+  void updateLocalTractions(LocalInfo<Cfg>& local,
+                            Real<Cfg> /*strength*/,
+                            Real<Cfg> /*strengthSlope*/) {
+    applySlipRate(local,
+                  stateAt<DynamicRupture::SlipRate1>(local, local.gpIndex),
+                  stateAt<DynamicRupture::SlipRate2>(local, local.gpIndex));
+  }
+
+  template <typename Cfg>
+  void adjustRotatedUpdatedStress(std::array<Real<Cfg>, 6>& rotatedUpdatedStress,
+                                  const std::array<Real<Cfg>, 6>& rotatedStress) {
     // we plot the Stress from Godunov state, because we want
     // to see the traction change from the imposed slip distribution
-    rotatedUpdatedStress[misc::voigt::XY] = rotatedStress[misc::voigt::XY];
-    rotatedUpdatedStress[misc::voigt::XZ] = rotatedStress[misc::voigt::XZ];
-  };
+    using namespace misc::quantity_indices;
+
+    rotatedUpdatedStress[QuantityIndices::XY] = rotatedStress[QuantityIndices::XY];
+    rotatedUpdatedStress[QuantityIndices::XZ] = rotatedStress[QuantityIndices::XZ];
+  }
 };
 } // namespace seissol::dr::output
 

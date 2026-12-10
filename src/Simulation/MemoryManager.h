@@ -11,16 +11,17 @@
 #ifndef SEISSOL_SRC_SIMULATION_MEMORYMANAGER_H_
 #define SEISSOL_SRC_SIMULATION_MEMORYMANAGER_H_
 
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/InputAux.h"
+#include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
+#include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
-#include "Features/DynamicRupture/Setup/Factory.h"
-#include "Features/DynamicRupture/Solver/Storage.h"
-#include "Simulation/ParameterDB.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
@@ -28,10 +29,10 @@
 
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
-#include <yaml-cpp/yaml.h>
 
 namespace seissol {
 class SeisSol;
@@ -50,30 +51,23 @@ class MemoryManager {
   /*
    * Cross-cluster
    */
-  //! global data
-  GlobalData globalDataOnHost_;
-  GlobalData globalDataOnDevice_;
+  //! global data of every configuration
+  GlobalDataStore globalData_;
 
   //! Memory organization storage
   LTS::Storage ltsStorage_;
   LTS::Backmap backmap_;
 
-  std::vector<std::unique_ptr<physics::InitialField>> iniConds_;
+  // the initial conditions of the cells of each configuration, by its id
+  std::vector<std::vector<std::unique_ptr<physics::InitialField>>> iniConds_;
 
-  DynamicRupture::Backmap drBackmap_;
-
-  DynamicRupture::Storage drStorage_;
-  std::unique_ptr<DynamicRupture> dynRup_ = nullptr;
-  std::unique_ptr<dr::initializer::BaseDRInitializer> drInitializer_ = nullptr;
-  std::unique_ptr<dr::friction_law::FrictionSolver> frictionLaw_ = nullptr;
-  std::unique_ptr<dr::friction_law::FrictionSolver> frictionLawDevice_ = nullptr;
-  std::unique_ptr<dr::output::OutputManager> faultOutputManager_ = nullptr;
-
-  Boundary::Storage boundaryStorage_;
+  Boundary::Storages boundaryStorages_;
 
   SurfaceLTS::Storage surfaceStorage_;
 
   std::optional<ClusterLayout> layout_;
+
+  std::optional<SimulationSettings> simulationSettings_;
 
   public:
   /**
@@ -87,51 +81,61 @@ class MemoryManager {
   void initialize();
 
   /**
-   * Gets the global data on both host and device.
+   * Gets the global data of the configuration `Cfg` on both host and device.
    **/
-  CompoundGlobalData globalData() {
-    CompoundGlobalData global{};
-    global.onHost = &globalDataOnHost_;
-    global.onDevice = nullptr;
-    if constexpr (seissol::isDeviceOn()) {
-      global.onDevice = &globalDataOnDevice_;
-    }
-    return global;
+  template <typename Cfg>
+  CompoundGlobalData<Cfg> globalData() {
+    return globalData_.get<Cfg>();
   }
+
+  /// The global data of all configurations.
+  GlobalDataStore& globalDataStore() { return globalData_; }
 
   void setClusterLayout(const ClusterLayout& extLayout) { layout_.emplace(extLayout); }
 
   ClusterLayout& clusterLayout() { return layout_.value(); }
 
+  void setSimulationSettings(const SimulationSettings& settings) {
+    simulationSettings_.emplace(settings);
+  }
+
+  /// The settings of the simulations, as the cells are laid out for them.
+  [[nodiscard]] const SimulationSettings& simulationSettings() const {
+    return simulationSettings_.value();
+  }
+
   LTS::Storage& ltsStorage() { return ltsStorage_; }
 
   LTS::Backmap& backmap() { return backmap_; }
 
-  DynamicRupture::Storage& drStorage() { return drStorage_; }
-
-  DynamicRupture::Backmap& drBackmap() { return drBackmap_; }
-
-  DynamicRupture& drDescriptor() { return *dynRup_; }
-
   SurfaceLTS::Storage& surfaceStorage() { return surfaceStorage_; }
 
-  Boundary::Storage& boundaryStorage() { return boundaryStorage_; }
+  Boundary::Storages& boundaryStorages() { return boundaryStorages_; }
 
-  void setInitialConditions(std::vector<std::unique_ptr<physics::InitialField>>&& iniConds) {
-    iniConds_ = std::move(iniConds);
+  /// Sets the initial conditions of the cells of the configuration `config`.
+  void setInitialConditions(ConfigId config,
+                            std::vector<std::unique_ptr<physics::InitialField>>&& iniConds) {
+    iniConds_.at(config) = std::move(iniConds);
   }
 
-  const std::vector<std::unique_ptr<physics::InitialField>>& initialConditions() {
+  /// The initial conditions of the cells of the configuration `config`; the reference stays valid.
+  const std::vector<std::unique_ptr<physics::InitialField>>& initialConditions(ConfigId config) {
+    return iniConds_.at(config);
+  }
+
+  /// The initial conditions of the cells of every configuration, by its id.
+  const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions() {
     return iniConds_;
   }
 
-  dr::friction_law::FrictionSolver* frictionLaw() { return frictionLaw_.get(); }
-  dr::friction_law::FrictionSolver* frictionLawDevice() { return frictionLawDevice_.get(); }
-  seissol::dr::output::OutputManager* faultOutputManager() { return faultOutputManager_.get(); }
-
-  void initializeFrictionLaw();
-  void initFrictionData();
+  /// Copies the data of the storages of the cells and their faces, and those of the features, to
+  /// `place` (the device, or the host).
   void synchronizeTo(seissol::initializer::AllocationPlace place);
+
+  /**
+   * Copies the given variables to the host, and waits for that; all variables of all storages for
+   * everything.
+   */
 };
 } // namespace initializer
 } // namespace seissol

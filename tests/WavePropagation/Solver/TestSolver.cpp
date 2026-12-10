@@ -15,5 +15,6 @@
 #endif // SEISSOL_KERNELS_LINEARCKANELASTIC
 
 #ifdef SEISSOL_KERNELS_STP
+#include "NodalSpaceTime.t.h" // IWYU pragma: keep
 #include "STP.t.h"
 #endif // SEISSOL_KERNELS_STP

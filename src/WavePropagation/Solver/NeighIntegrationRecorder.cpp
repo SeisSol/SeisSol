@@ -5,325 +5,353 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "NeighIntegrationRecorder.h"
+
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
-#include "Core/Kernels/BatchRecorders/Recorders.h"
+#include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/tensor.h"
-#include "Kernels/Precision.h"
-#include "WavePropagation/Solver/Solver.h"
+#include "SolverRecording.h"
+#include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/SolverBatches.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <type_traits>
 #include <utils/logger.h>
 #include <vector>
 #include <yateto.h>
 
-// NOLINTBEGIN (-misc-const-correctness)
-
-namespace seissol::tensor {
-struct Qext;
-}
-
 using namespace seissol::initializer;
+using namespace seissol::recording;
 
-namespace seissol::recording {
-
-namespace {
-/// The face kinds without a neighbour that a ghost rule can be folded into,
-/// in the order the tables below index them by.
-constexpr std::array<FaceType, 2> BoundaryFaceKinds{FaceType::FreeSurface, FaceType::Outflow};
-
-constexpr std::array<FaceKinds, 2> BoundaryFaceKeys{FaceKinds::FreeSurface, FaceKinds::Outflow};
-
-std::size_t boundaryKindIndex(FaceType faceType) {
-  for (std::size_t i = 0; i < BoundaryFaceKinds.size(); ++i) {
-    if (BoundaryFaceKinds[i] == faceType) {
-      return i;
-    }
-  }
-  logError() << "Not a boundary face kind with a ghost rule:" << static_cast<int>(faceType);
-  return 0;
-}
-} // namespace
-
-void NeighIntegrationRecorder::record(LTS::Layer& layer) {
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
   setUpContext(layer);
-  idofsAddressRegistry_.clear();
 
-  recordDofsTimeEvaluation();
-  recordNeighborFluxIntegrals();
+  recordNeighborTraces();
+  recordConfigBoundaryBatches();
+  recordFaceCorrectors();
+  recordDynamicRuptureFluxes();
 }
 
-void NeighIntegrationRecorder::recordDofsTimeEvaluation() {
-  auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
-  real* integratedDofsScratch =
-      static_cast<real*>(currentLayer_->var<LTS::IntegratedDofsScratch>(AllocationPlace::Device));
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordNeighborTraces() {
+  const auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  real* tracesScratch = static_cast<real*>(
+      currentLayer_->var<LTS::IntegratedDofsScratch>(Cfg(), AllocationPlace::Device));
+  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   const auto size = currentLayer_->size();
-  if (size > 0) {
-    std::vector<real*> ltsIDofsPtrs{};
-    std::vector<real*> ltsDerivativesPtrs{};
-    std::vector<real*> gtsDerivativesPtrs{};
-    std::vector<real*> gtsIDofsPtrs{};
+  neighborTraces_.assign(size, {});
+  coupledTraces_.assign(size, {});
 
-    for (std::size_t cell = 0; cell < size; ++cell) {
-      auto dataHost = currentLayer_->cellRef(cell, AllocationPlace::Host);
+  // A neighbor that writes the traces of its time derivatives on a face takes a larger time step
+  // (see LtsSetup); they are evaluated over the part of it the cell takes, into the scratch memory
+  // of the layer.
+  std::vector<real*> derivativesPtrs;
+  std::vector<real*> tracePtrs;
+  std::size_t evaluated = 0;
 
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        real* neighborBuffer = faceNeighborsDevice[cell][face];
-
-        // check whether a neighbor element idofs has not been counted twice
-        if ((idofsAddressRegistry_.find(neighborBuffer) == idofsAddressRegistry_.end())) {
-
-          // maybe, because of BCs, a pointer can be a nullptr, i.e. skip it
-          if (neighborBuffer != nullptr) {
-            if (dataHost.get<LTS::CellInformation>().faceTypes[face] == FaceType::Regular) {
-
-              const bool isNeighbProvidesDerivatives =
-                  dataHost.get<LTS::CellInformation>().ltsSetup.neighborBuffer(face) ==
-                  BufferType::Derivatives;
-
-              if (isNeighbProvidesDerivatives) {
-                real* nextTempIDofsPtr = &integratedDofsScratch[integratedDofsAddressCounter_];
-
-                const bool isGtsNeighbor =
-                    dataHost.get<LTS::CellInformation>().ltsSetup.neighborGTSRelation(face);
-                if (isGtsNeighbor) {
-
-                  // might effectively not occur anymore; but we keep it anyways (for now)
-                  // (formerly, this was due to AccumulatedIntegrals and StepIntegrals not being
-                  // allowed to coexist; so we used Derivatives instead)
-
-                  idofsAddressRegistry_[neighborBuffer] = nextTempIDofsPtr;
-                  gtsIDofsPtrs.push_back(nextTempIDofsPtr);
-                  gtsDerivativesPtrs.push_back(neighborBuffer);
-
-                } else {
-                  idofsAddressRegistry_[neighborBuffer] = nextTempIDofsPtr;
-                  ltsIDofsPtrs.push_back(nextTempIDofsPtr);
-                  ltsDerivativesPtrs.push_back(neighborBuffer);
-                }
-                integratedDofsAddressCounter_ += kernels::Solver::IntegralsSize;
-              } else {
-                idofsAddressRegistry_[neighborBuffer] = neighborBuffer;
-              }
-            }
-          }
-        }
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    const auto& ltsSetup = cellInformation[cell].ltsSetup;
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      auto* neighborBuffer = static_cast<real*>(faceNeighborsDevice[cell][face]);
+      if (cellInformation[cell].faceTypes[face] != FaceType::Regular) {
+        neighborTraces_[cell][face] = zeroTrace;
+      } else if (!kernels::traceCompatible(configIdOf<Cfg>(),
+                                           cellInformation[cell].neighborConfigIds[face])) {
+        // a neighbor of another configuration, converted (see kernels::ConfigBoundary)
+        assert(neighborBuffer != nullptr);
+        recordConfigBoundaryFace(cell, face);
+      } else if (ltsSetup.neighborBuffer(face) != BufferType::Derivatives) {
+        // the neighbor wrote the trace over the time step of the cell
+        neighborTraces_[cell][face] = neighborBuffer;
+      } else {
+        assert(!ltsSetup.neighborGTSRelation(face));
+        real* trace = tracesScratch + evaluated * kernels::SolverOf<Cfg>::FaceTraceSize;
+        ++evaluated;
+        neighborTraces_[cell][face] = trace;
+        derivativesPtrs.push_back(neighborBuffer);
+        tracePtrs.push_back(trace);
       }
     }
+  }
 
-    if (!gtsIDofsPtrs.empty()) {
-      const ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithGtsDerivatives);
-      checkKey(key);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, gtsDerivativesPtrs);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, gtsIDofsPtrs);
+  if (!tracePtrs.empty()) {
+    const ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
+    checkKey(key);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, derivativesPtrs);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, tracePtrs);
+  }
+}
+
+template <typename Cfg>
+void* NeighIntegrationRecorder<Cfg>::allocateConfigBoundaryScratch(std::size_t bytes) {
+  auto* scratch = static_cast<std::uint8_t*>(
+      currentLayer_->var<LTS::ConfigBoundaryScratch>(AllocationPlace::Device));
+  void* region = scratch + configBoundaryScratchCounter_;
+  configBoundaryScratchCounter_ += kernels::configboundary::alignScratch(bytes);
+  return region;
+}
+
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, std::size_t face) {
+  const auto& cellInformation = currentLayer_->var<LTS::CellInformation>()[cell];
+  void* neighborBuffer = currentLayer_->var<LTS::FaceNeighborsDevice>()[cell][face];
+  const auto neighborConfig = cellInformation.neighborConfigIds[face];
+  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+
+  dispatchConfig(neighborConfig, [&](auto neighborCfg) {
+    using NeighborCfg = decltype(neighborCfg);
+    if constexpr (!std::is_same_v<NeighborCfg, Cfg> &&
+                  kernels::DeviceConvertible<Cfg, NeighborCfg>) {
+      // the neighbor in the canonical form, once per neighbor face
+      auto found = canonicalRegistry_.find(neighborBuffer);
+      if (found == canonicalRegistry_.end()) {
+        auto& batches = configBoundaryBatches_.at(neighborConfig);
+        void* trace = neighborBuffer;
+        if (cellInformation.ltsSetup.neighborBuffer(face) == BufferType::Derivatives) {
+          // the trace of the neighbor over the interval of the cell, in its configuration, first
+          trace = allocateConfigBoundaryScratch(kernels::SolverOf<NeighborCfg>::FaceTraceSize *
+                                                sizeof(Real<NeighborCfg>));
+          batches.derivatives.push_back(neighborBuffer);
+          batches.traces.push_back(trace);
+        }
+        static_assert(std::is_same_v<kernels::CanonicalReal<NeighborCfg>, Canonical>);
+        auto* canonical = static_cast<Canonical*>(allocateConfigBoundaryScratch(
+            tensor::canonicalTrace<NeighborCfg>::size() * sizeof(Canonical)));
+        batches.toCanonical.push_back(trace);
+        batches.canonical.push_back(canonical);
+        found = canonicalRegistry_.emplace(neighborBuffer, canonical).first;
+      }
+
+      // converted into the configuration of the layer
+      auto* converted = static_cast<real*>(
+          allocateConfigBoundaryScratch(kernels::SolverOf<Cfg>::FaceTraceSize * sizeof(real)));
+      if constexpr (kernels::FamilyConvertible<Cfg, NeighborCfg>) {
+        fromCanonical_.push_back(found->second);
+        converted_.push_back(converted);
+        neighborTraces_[cell][face] = converted;
+      } else {
+        constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
+        fromCoupledCanonical_.at(Family).push_back(found->second);
+        coupledConverted_.at(Family).push_back(converted);
+        auto* coupling = currentLayer_->var<LTS::CouplingDevice>(Cfg())[cell][face];
+        assert(coupling != nullptr);
+        coupling_.at(Family).push_back(coupling);
+        // the corrector applies the flux of the cell alone to the converted trace, and the jump of
+        // the cell's own trace against zero (see kernels::applyFaceCorrectors)
+        neighborTraces_[cell][face] = zeroTrace;
+        coupledTraces_[cell][face] = converted;
+      }
+    } else {
+      logError() << "The faces between the configurations"
+                 << configName(configValue(neighborConfig)) << "and"
+                 << configName(configValue(configIdOf<Cfg>())) << "cannot be computed on GPUs.";
     }
+  });
+}
 
-    if (!ltsIDofsPtrs.empty()) {
-      const ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryBatches() {
+  for (ConfigId neighborConfig = 0; neighborConfig < configBoundaryBatches_.size();
+       ++neighborConfig) {
+    auto& batches = configBoundaryBatches_[neighborConfig];
+    if (batches.toCanonical.empty()) {
+      continue;
+    }
+    dispatchConfig(neighborConfig, [&](auto neighborCfg) {
+      using NeighborReal = Real<decltype(neighborCfg)>;
+      const auto typed = [](const std::vector<void*>& pointers) {
+        std::vector<NeighborReal*> result(pointers.size());
+        std::transform(pointers.begin(), pointers.end(), result.begin(), [](void* pointer) {
+          return static_cast<NeighborReal*>(pointer);
+        });
+        return result;
+      };
+
+      if (!batches.traces.empty()) {
+        const auto key = kernels::configboundary::timeKey(neighborConfig);
+        checkKey(key);
+        auto derivatives = typed(batches.derivatives);
+        auto traces = typed(batches.traces);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, derivatives);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, traces);
+      }
+
+      const auto key = kernels::configboundary::toCanonicalKey(neighborConfig);
       checkKey(key);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, ltsDerivativesPtrs);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, ltsIDofsPtrs);
+      auto traces = typed(batches.toCanonical);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, traces);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::CanonicalTrace, batches.canonical);
+    });
+  }
+
+  if (!converted_.empty()) {
+    const auto key = kernels::configboundary::fromCanonicalKey();
+    checkKey(key);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::CanonicalTrace, fromCanonical_);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, converted_);
+  }
+  for (std::size_t family = 0; family < model::FamilyCount; ++family) {
+    if (!coupledConverted_[family].empty()) {
+      const auto key = kernels::configboundary::fromCoupledCanonicalKey(family);
+      checkKey(key);
+      auto& entry = (*currentTable_)[key];
+      entry.set(inner_keys::Wp::Id::CanonicalTrace, fromCoupledCanonical_[family]);
+      entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, coupledConverted_[family]);
+      entry.set(inner_keys::Wp::Id::Coupling, coupling_[family]);
     }
   }
 }
 
-void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
-  auto* faceNeighborsDevice = currentLayer_->var<LTS::FaceNeighborsDevice>();
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
+  auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+  real* sideOperators = currentLayer_->var<LTS::TraceSideOperators>(Cfg(), AllocationPlace::Device);
+  constexpr auto SideOperatorSize = kernels::traceSideOperatorsSize<Cfg>() / 2;
 
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularPeriodicDofs {};
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularPeriodicIDofs {};
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularPeriodicAminusT {};
-  // The cell's own integrals. A linear flux never read them here; one that is
-  // scaled with the larger of the two sides' wave speeds does, because one of
-  // the two sides is this cell.
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularPeriodicIntegrals {};
-  // Both halves of a face are formed here, so both matrices of its pair are
-  // read: the constant half sits with the cell's own integration data.
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularPeriodicAplusT {};
+  const auto size = currentLayer_->size();
+  if (size == 0) {
+    return;
+  }
 
+  // the four faces of every cell, face after face, each with the operator of the side the cell is
+  // on there (CellLocalInformation::traceSides): the kernel that applies the correctors of the four
+  // at once reads them so (kernels::applyFaceCorrectorsBatched). A face that takes no corrector
+  // (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns into
+  // nothing.
+  std::vector<real*> tracePtrs(Cell::NumFaces * size);
+  std::vector<real*> neighborTracePtrs(Cell::NumFaces * size);
+  std::vector<real*> sidePtrs(Cell::NumFaces * size);
+  // what the faces lift into, see fluxTargetOf, and where a cell keeps the operators of its faces
+  std::vector<real*> fluxTargetPtrs(size);
+  std::vector<real*> localPtrs(size);
+  // the cells with a face towards a neighbor of another family: the same once more, with the
+  // converted trace of the neighbor as the own one of that face and zeros elsewhere, against the
+  // operator of the side of the neighbor (see kernels::applyFaceCorrectors)
+  std::vector<std::size_t> coupledCells;
+
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
+    fluxTargetPtrs[cell] = fluxTargetOf<Cfg>(*currentLayer_, cell);
+    localPtrs[cell] = reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>());
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      const auto index = face * size + cell;
+      sidePtrs[index] = sideOperators + cellInformation[cell].traceSides[face] * SideOperatorSize;
+      if (appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face])) {
+        tracePtrs[index] = faceTraces[cell][face];
+        neighborTracePtrs[index] = neighborTraces_[cell][face];
+      } else {
+        tracePtrs[index] = zeroTrace;
+        neighborTracePtrs[index] = zeroTrace;
+      }
+    }
+    if (std::ranges::any_of(coupledTraces_[cell],
+                            [](const real* trace) { return trace != nullptr; })) {
+      coupledCells.push_back(cell);
+    }
+  }
+
+  const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None);
+  checkKey(key);
+  (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+  (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
+  (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, sidePtrs);
+  (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs);
+  (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
+
+  if (!coupledCells.empty()) {
+    const auto coupledSize = coupledCells.size();
+    std::vector<real*> coupledTracePtrs(Cell::NumFaces * coupledSize);
+    std::vector<real*> coupledZeroPtrs(Cell::NumFaces * coupledSize, zeroTrace);
+    std::vector<real*> coupledSidePtrs(Cell::NumFaces * coupledSize);
+    std::vector<real*> coupledTargetPtrs(coupledSize);
+    std::vector<real*> neighborPtrs(coupledSize);
+    for (std::size_t i = 0; i < coupledSize; ++i) {
+      const auto cell = coupledCells[i];
+      auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
+      coupledTargetPtrs[i] = fluxTargetPtrs[cell];
+      neighborPtrs[i] = reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>());
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        const auto index = face * coupledSize + i;
+        coupledTracePtrs[index] =
+            coupledTraces_[cell][face] != nullptr ? coupledTraces_[cell][face] : zeroTrace;
+        coupledSidePtrs[index] = sidePtrs[face * size + cell];
+      }
+    }
+    const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
+    checkKey(coupledKey);
+    auto& entry = (*currentTable_)[coupledKey];
+    entry.set(inner_keys::Wp::Id::FaceTrace, coupledTracePtrs);
+    entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, coupledZeroPtrs);
+    entry.set(inner_keys::Wp::Id::TraceSide, coupledSidePtrs);
+    entry.set(inner_keys::Wp::Id::FluxTarget, coupledTargetPtrs);
+    entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs);
+  }
+}
+
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordDynamicRuptureFluxes() {
+  std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drFluxTargets {};
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drDofs {};
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drGodunov {};
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drFluxSolver {};
 
-  // A face without a neighbour. It has only the half the cell applies itself,
-  // and no face relation to apply it under -- the ghost rule is folded into
-  // its pair of matrices, so the kind of the face is all that is left of it.
-  std::array<std::array<std::vector<real*>, *FaceId::Count>, BoundaryFaceKinds.size()>
-      boundaryDofs{};
-  std::array<std::array<std::vector<real*>, *FaceId::Count>, BoundaryFaceKinds.size()>
-      boundaryIntegrals{};
-  std::array<std::array<std::vector<real*>, *FaceId::Count>, BoundaryFaceKinds.size()>
-      boundaryAplusT{};
-  std::array<std::array<std::vector<real*>, *FaceId::Count>, BoundaryFaceKinds.size()>
-      boundaryAminusT{};
+  const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>(Cfg());
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
 
-  std::array<std::vector<real*>[*FaceRelations::Count], *FaceId::Count> regularDofsExt {};
-  std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drDofsExt {};
-
-  const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>();
-
-  // The cell's own integrals, which is the buffer its predictor wrote --
-  // not the copy of the state the integrated-quantities output keeps, which
-  // is as wide as the state and is not allocated unless that output is on.
-  real* const* stepIntegrals = currentLayer_->var<LTS::StepIntegralsDevice>();
-
-  auto* dofsExt = currentLayer_->var<LTS::DofsExtScratch>(AllocationPlace::Device);
+  // what the solver of the configuration takes beyond that, per face in a vector: a
+  // value-initialized std::array of the batches (`{}`) makes NVHPC 24.9 fail with an internal error
+  // in lower_dynamic_init, and one without an initializer is uninitialized for clang-tidy
+  using SolverBatch = SolverBatchesOf<Cfg>::Flux;
+  std::vector<std::array<SolverBatch, *DrFaceRelations::Count>> drSolverBatches(*FaceId::Count);
 
   const auto size = currentLayer_->size();
   for (std::size_t cell = 0; cell < size; ++cell) {
-    auto data = currentLayer_->cellRef(cell, AllocationPlace::Device);
-    auto dataHost = currentLayer_->cellRef(cell, AllocationPlace::Host);
+    auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
 
     for (std::size_t face = 0; face < Cell::NumFaces; face++) {
-      switch (dataHost.get<LTS::CellInformation>().faceTypes[face]) {
-      case FaceType::Regular: {
-        // compute face type relation
-
-        real* neighborBufferPtr = faceNeighborsDevice[cell][face];
-        // maybe, because of BCs, a pointer can be a nullptr, i.e. skip it
-        if (neighborBufferPtr != nullptr) {
-          const auto faceRelation =
-              dataHost.get<LTS::CellInformation>().faceRelations[face][0] + 4 * face;
-
-          assert((*FaceRelations::Count) > faceRelation &&
-                 "incorrect face relation count has been detected");
-
-          regularPeriodicDofs[face][faceRelation].push_back(
-              static_cast<real*>(data.get<LTS::Dofs>()));
-          regularPeriodicIDofs[face][faceRelation].push_back(
-              idofsAddressRegistry_[neighborBufferPtr]);
-          if constexpr (Config::Solver == SolverType::NonLinearCK) {
-            regularPeriodicIntegrals[face][faceRelation].push_back(stepIntegrals[cell]);
-            regularPeriodicAplusT[face][faceRelation].push_back(
-                reinterpret_cast<real*>(&data.get<LTS::LocalIntegration>()));
-          }
-          regularPeriodicAminusT[face][faceRelation].push_back(
-              reinterpret_cast<real*>(&data.get<LTS::NeighboringIntegration>()));
-          if constexpr (Config::Solver == SolverType::LinearCKAnelastic) {
-            regularDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
-                                                         kernels::size<tensor::Qext>() * cell);
-          }
-        }
-        break;
-      }
-      case FaceType::DynamicRupture: {
+      if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
         const std::size_t faceRelation =
             drMappingDevice[cell][face].side + 4 * drMappingDevice[cell][face].faceRelation;
         assert((*DrFaceRelations::Count) > faceRelation &&
                "incorrect face relation count in dyn. rupture has been detected");
-        assert(drMappingDevice[cell][face].side == face &&
+        assert(drMappingDevice[cell][face].side == static_cast<std::int8_t>(face) &&
                "the batched neighbor integral only visits the side of the face itself");
-        drDofs[face][faceRelation].push_back(static_cast<real*>(data.get<LTS::Dofs>()));
+        drDofs[face][faceRelation].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+        drFluxTargets[face][faceRelation].push_back(fluxTargetOf<Cfg>(*currentLayer_, cell));
         drGodunov[face][faceRelation].push_back(drMappingDevice[cell][face].godunov);
         drFluxSolver[face][faceRelation].push_back(drMappingDevice[cell][face].fluxSolver);
-        if constexpr (Config::Solver == SolverType::LinearCKAnelastic) {
-          drDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
-                                                  kernels::size<tensor::Qext>() * cell);
-        }
-        break;
-      }
-      case FaceType::FreeSurface:
-        [[fallthrough]];
-      case FaceType::Outflow: {
-        // Do not need to compute anything in the neighboring macro-kernel
-        // for most boundary conditions
-        if constexpr (Config::Solver == SolverType::NonLinearCK) {
-          // Except here: such a face has a half of its own, applied with the
-          // pair its ghost rule was folded into, and there is no far state --
-          // its own stands in. It is recorded under the kind of the face
-          // rather than with the regular ones, because the key of a regular
-          // face carries a face relation and runs both halves.
-          const auto kind = boundaryKindIndex(dataHost.get<LTS::CellInformation>().faceTypes[face]);
-          boundaryDofs[kind][face].push_back(static_cast<real*>(data.get<LTS::Dofs>()));
-          boundaryIntegrals[kind][face].push_back(stepIntegrals[cell]);
-          boundaryAplusT[kind][face].push_back(
-              reinterpret_cast<real*>(&data.get<LTS::LocalIntegration>()));
-          boundaryAminusT[kind][face].push_back(
-              reinterpret_cast<real*>(&data.get<LTS::NeighboringIntegration>()));
-        }
-        break;
-      }
-      case FaceType::Analytical:
-        [[fallthrough]];
-      case FaceType::FreeSurfaceGravity:
-        [[fallthrough]];
-      case FaceType::Dirichlet: {
-        // Do not need to compute anything in the neighboring macro-kernel
-        // for most boundary conditions
-        if constexpr (Config::Solver == SolverType::NonLinearCK) {
-          // These three have no ghost rule in this solver; the setup of the
-          // cell-local matrices says so first, and this is the same refusal.
-          logError() << "The nonlinear solver has no ghost rule for face type"
-                     << static_cast<int>(dataHost.get<LTS::CellInformation>().faceTypes[face])
-                     << "yet.";
-        }
-        break;
-      }
-      default: {
-        logError() << "unknown boundary condition type: "
-                   << static_cast<int>(dataHost.get<LTS::CellInformation>().faceTypes[face]);
-      }
+        drSolverBatches[face][faceRelation].add(*currentLayer_, cell);
       }
     }
   }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // regular and periodic
-    for (size_t faceRelation = 0; faceRelation < (*FaceRelations::Count); ++faceRelation) {
-      if (!regularPeriodicDofs[face][faceRelation].empty()) {
-        const ConditionalKey key(
-            *KernelNames::NeighborFlux, *FaceKinds::Regular, face, faceRelation);
-        checkKey(key);
-
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs,
-                                  regularPeriodicIDofs[face][faceRelation]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs,
-                                  regularPeriodicDofs[face][faceRelation]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData,
-                                  regularPeriodicAminusT[face][faceRelation]);
-        if constexpr (Config::Solver == SolverType::NonLinearCK) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::Integrals,
-                                    regularPeriodicIntegrals[face][faceRelation]);
-          (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData,
-                                    regularPeriodicAplusT[face][faceRelation]);
-        }
-        if constexpr (Config::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt,
-                                    regularDofsExt[face][faceRelation]);
-        }
-      }
-    }
-
-    // faces without a neighbour, one key per kind: only the cell's own half
-    // of the flux runs for them, so they carry no face relation
-    if constexpr (Config::Solver == SolverType::NonLinearCK) {
-      for (std::size_t kind = 0; kind < BoundaryFaceKinds.size(); ++kind) {
-        if (boundaryDofs[kind][face].empty()) {
-          continue;
-        }
-        const ConditionalKey key(
-            *KernelNames::NeighborFlux, *BoundaryFaceKeys[kind], face, *FaceRelations::Any);
-        checkKey(key);
-
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, boundaryDofs[kind][face]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Integrals, boundaryIntegrals[kind][face]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, boundaryIntegrals[kind][face]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData,
-                                  boundaryAplusT[kind][face]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData,
-                                  boundaryAminusT[kind][face]);
-      }
-    }
-
-    // dynamic rupture
     for (std::size_t faceRelation = 0; faceRelation < (*DrFaceRelations::Count); ++faceRelation) {
       if (!drDofs[face][faceRelation].empty()) {
         const ConditionalKey key(
@@ -331,16 +359,16 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
         checkKey(key);
 
         (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, drDofs[face][faceRelation]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget,
+                                  drFluxTargets[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::Godunov, drGodunov[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FluxSolver, drFluxSolver[face][faceRelation]);
-        if constexpr (Config::Solver == SolverType::LinearCKAnelastic) {
-          (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, drDofsExt[face][faceRelation]);
-        }
+        drSolverBatches[face][faceRelation].setTo((*currentTable_)[key]);
       }
     }
   }
 }
 
-} // namespace seissol::recording
-
-// NOLINTEND (-misc-const-correctness)
+#define SEISSOL_INSTANTIATE(Cfg) template class seissol::recording::NeighIntegrationRecorder<Cfg>;
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE

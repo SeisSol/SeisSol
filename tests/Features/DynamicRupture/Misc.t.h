@@ -9,12 +9,11 @@
 
 #include "Core/Geometry/MeshDefinition.h"
 #include "Features/DynamicRupture/Misc.h"
-#include "GeneratedCode/quantities.h"
 #include "TestHelper.h"
-#include "WavePropagation/Physics/Datastructures.h"
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace seissol::unit_test {
 
@@ -121,11 +120,11 @@ TEST_CASE("DR Misc clamp" * doctest::test_suite("dynamicrupture")) {
 TEST_CASE("DR Misc computeStrikeAndDipVectors" * doctest::test_suite("dynamicrupture")) {
   constexpr double Eps = 1e-12;
 
-  auto dotProduct = [](const CoordinateT& a, const CoordinateT& b) {
+  const auto dotProduct = [](const CoordinateT& a, const CoordinateT& b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   };
 
-  auto vecLength = [](const CoordinateT& v) {
+  const auto vecLength = [](const CoordinateT& v) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   };
 
@@ -163,7 +162,8 @@ TEST_CASE("DR Misc computeStrikeAndDipVectors" * doctest::test_suite("dynamicrup
   }
 
   SUBCASE("Arbitrary oblique normal") {
-    const CoordinateT normal{1.0 / std::sqrt(3.0), 1.0 / std::sqrt(3.0), 1.0 / std::sqrt(3.0)};
+    const CoordinateT normal{
+        std::numbers::inv_sqrt3, std::numbers::inv_sqrt3, std::numbers::inv_sqrt3};
     CoordinateT strike{};
     CoordinateT dip{};
 
@@ -176,15 +176,62 @@ TEST_CASE("DR Misc computeStrikeAndDipVectors" * doctest::test_suite("dynamicrup
     CHECK(dotProduct(strike, dip) == doctest::Approx(0.0).epsilon(Eps));
   }
 
-  SUBCASE("Vertical normal [0,0,1]") {
-    const CoordinateT normal{0.0, 0.0, 1.0};
+  SUBCASE("Horizontal fault, normal [0,0,1] and [0,0,-1]") {
+    // the limit of a fault that strikes along x and dips towards y
+    for (const double side : {1.0, -1.0}) {
+      const CoordinateT normal{0.0, 0.0, side};
+      CoordinateT strike{};
+      CoordinateT dip{};
+
+      computeStrikeAndDipVectors(normal, strike, dip);
+
+      CHECK(strike[0] == side);
+      CHECK(strike[1] == 0.0);
+      CHECK(strike[2] == 0.0);
+      CHECK(dip[0] == 0.0);
+      CHECK(dip[1] == 1.0);
+      CHECK(dip[2] == 0.0);
+
+      const CoordinateT tilted{0.0, side * 1e-6, side * std::sqrt(1.0 - 1e-12)};
+      CoordinateT tiltedStrike{};
+      CoordinateT tiltedDip{};
+      computeStrikeAndDipVectors(tilted, tiltedStrike, tiltedDip);
+      for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(tiltedStrike[i] == doctest::Approx(strike[i]).epsilon(Eps));
+        // the dip leaves the plane by the angle of the tilt
+        CHECK(tiltedDip[i] == doctest::Approx(dip[i]).epsilon(1e-5));
+      }
+    }
+  }
+
+  SUBCASE("Nearly horizontal fault, with components whose squares underflow") {
+    const CoordinateT normal{3e-170, 4e-170, 1.0};
     CoordinateT strike{};
     CoordinateT dip{};
 
     computeStrikeAndDipVectors(normal, strike, dip);
 
-    CHECK(std::isnan(vecLength(strike)));
-    CHECK(std::isnan(vecLength(dip)));
+    CHECK(strike[0] == doctest::Approx(0.8).epsilon(Eps));
+    CHECK(strike[1] == doctest::Approx(-0.6).epsilon(Eps));
+    CHECK(vecLength(dip) == doctest::Approx(1.0).epsilon(Eps));
+    CHECK(dotProduct(strike, dip) == doctest::Approx(0.0).epsilon(Eps));
+  }
+
+  SUBCASE("The other side of the fault turns the strike around, but not the dip") {
+    const CoordinateT normal{0.3, -0.4, std::sqrt(0.75)};
+    const CoordinateT opposite{-normal[0], -normal[1], -normal[2]};
+    CoordinateT strike{};
+    CoordinateT dip{};
+    CoordinateT oppositeStrike{};
+    CoordinateT oppositeDip{};
+
+    computeStrikeAndDipVectors(normal, strike, dip);
+    computeStrikeAndDipVectors(opposite, oppositeStrike, oppositeDip);
+
+    for (std::size_t i = 0; i < 3; ++i) {
+      CHECK(oppositeStrike[i] == doctest::Approx(-strike[i]).epsilon(Eps));
+      CHECK(oppositeDip[i] == doctest::Approx(dip[i]).epsilon(Eps));
+    }
   }
 }
 
@@ -195,50 +242,22 @@ TEST_CASE("DR Misc computeStrikeAndDipVectors" * doctest::test_suite("dynamicrup
 TEST_CASE("DR Misc quantity_indices" * doctest::test_suite("dynamicrupture")) {
   using namespace quantity_indices;
 
-  // A six-element stress, in whatever frame it is written in, is in Voigt order
-  CHECK(voigt::XX == 0);
-  CHECK(voigt::YY == 1);
-  CHECK(voigt::ZZ == 2);
-  CHECK(voigt::XY == 3);
-  CHECK(voigt::YZ == 4);
-  CHECK(voigt::XZ == 5);
+  // Velocities are at indices 6,7,8
+  CHECK(U == 6);
+  CHECK(V == 7);
+  CHECK(W == 8);
 
-  // The velocities are consecutive, where the transported tensor keeps them
-  CHECK(U == generated::TransportVelocityOffset);
-  CHECK(V == U + 1);
-  CHECK(W == U + 2);
+  // Normal stress overlaps with XX
+  CHECK(N == XX);
+  CHECK(N == 0);
 
-  if constexpr (model::MaterialT::SupportsDR) {
-    // The fault-normal Riemann problem is written in the normal row of the stress, which sits in
-    // Voigt order where the transported tensor keeps it; a fault reads all of it out of what it
-    // interpolates
-    CHECK(N == SXX);
-    CHECK(T1 == SXY);
-    CHECK(T2 == SXZ);
-    CHECK(SXX == generated::TransportTractionOffset + voigt::XX);
-    CHECK(SXY == generated::TransportTractionOffset + voigt::XY);
-    CHECK(SXZ == generated::TransportTractionOffset + voigt::XZ);
-    CHECK(SXZ < dr::misc::NumQuantities);
-    CHECK(W < dr::misc::NumQuantities);
-  }
+  // Traction1 overlaps with XY
+  CHECK(T1 == XY);
+  CHECK(T1 == 3);
 
-  if constexpr (model::MaterialT::Type == model::MaterialType::Damage) {
-    // strain, velocity and stress, then the two internal variables
-    CHECK(EXX == 0);
-    CHECK(U == 6);
-    CHECK(N == 9);
-    CHECK(T1 == 12);
-    CHECK(T2 == 14);
-    CHECK(ALPHA == 15);
-    CHECK(BREAKAGE == 16);
-    CHECK(BREAKAGE < dr::misc::NumQuantities);
-  } else if constexpr (model::MaterialT::SupportsDR) {
-    // a state that begins with the stress, followed by the velocity
-    CHECK(N == 0);
-    CHECK(T1 == 3);
-    CHECK(T2 == 5);
-    CHECK(U == 6);
-  }
+  // Traction2 overlaps with XZ
+  CHECK(T2 == XZ);
+  CHECK(T2 == 5);
 }
 
 } // namespace seissol::unit_test

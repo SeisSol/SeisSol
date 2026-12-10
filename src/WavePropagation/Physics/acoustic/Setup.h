@@ -11,18 +11,44 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_SETUP_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ACOUSTIC_SETUP_H_
 
-#include "Core/Kernels/Common.h"
 #include "Core/Numerical/Eigenvalues.h"
 #include "Core/Numerical/Transformation.h"
+#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/acoustic/Datastructures.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace seissol::model {
 using Matrix44 = Eigen::Matrix<double, 4, 4>;
 
 template <>
 struct MaterialSetup<AcousticMaterial> : public MaterialSetupDefaults<AcousticMaterial> {
+  /// lambda and 1/rho.
+  static constexpr std::size_t NumCoefficients = generated::AcousticNumCoefficients;
+
+  static std::array<double, NumCoefficients> getCoefficients(const AcousticMaterial& material) {
+    return {material.lambda, 1.0 / material.rho};
+  }
+
+  static constexpr auto CoefficientEntries = generated::AcousticCoefficientEntries;
+
+  /// W^-1 = diag(lambda, 1/rho, 1/rho, 1/rho).
+  static constexpr auto WeightEntries = generated::AcousticWeightEntries;
+
+  /// The coefficients of the operator without material, A_d = W^-1 B_d: the rate of the
+  /// compression is the divergence of the velocity, the momentum rate the gradient of the
+  /// pressure.
+  static std::array<double, NumCoefficients>
+      getUnweightedCoefficients(const AcousticMaterial& /*material*/) {
+    std::array<double, NumCoefficients> coefficients{};
+    std::ranges::copy(generated::AcousticUnweightedCoefficients, coefficients.begin());
+    return coefficients;
+  }
+
   static constexpr FaceTypeSupport supportsFaceType(FaceType /*faceType*/) {
     // The free surface with gravity is formulated for exactly this material: one pressure,
     // no shear waves, impedance sqrt(K rho).

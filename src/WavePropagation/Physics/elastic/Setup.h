@@ -10,18 +10,57 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ELASTIC_SETUP_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ELASTIC_SETUP_H_
 
-#include "Core/Kernels/Common.h"
 #include "Core/Numerical/Eigenvalues.h"
 #include "Core/Numerical/Transformation.h"
+#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/elastic/Datastructures.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace seissol::model {
 using Matrix99 = Eigen::Matrix<double, 9, 9>;
 
 template <>
 struct MaterialSetup<ElasticMaterial> : public MaterialSetupDefaults<ElasticMaterial> {
+  /// lambda + 2 mu, lambda, mu, 1/rho, and the 1/rho that couples the shear
+  /// stresses. The latter is a coefficient of its own because it vanishes for
+  /// acoustic material while the first 1/rho does not, which keeps the
+  /// acoustic case inside the coefficients instead of inside the structure.
+  static constexpr std::size_t NumCoefficients = generated::ElasticNumCoefficients;
+
+  static std::array<double, NumCoefficients> getCoefficients(const ElasticMaterial& material) {
+    const auto rhoInv = 1.0 / material.rho;
+    return {material.lambda + 2.0 * material.mu,
+            material.lambda,
+            material.mu,
+            rhoInv,
+            testIfAcoustic(material.mu) ? 0.0 : rhoInv};
+  }
+
+  static constexpr auto CoefficientEntries = generated::ElasticCoefficientEntries;
+
+  /// W^-1 = diag(C, 1/rho), C on the strain with its tensor components, so 2 mu on the shear
+  /// diagonal: the strain then turns with a face as the stress does.
+  static constexpr auto WeightEntries = generated::ElasticWeightEntries;
+
+  /// The coefficients of the operator without material, A_d = W^-1 B_d: the rate of the strain is
+  /// the symmetric part of the velocity gradient and the rate of the momentum the divergence of the
+  /// stress. The shear stresses do not reach the velocity where the medium carries no shear, as in
+  /// getCoefficients, so that A = W^-1 B holds for a fluid as well.
+  static std::array<double, NumCoefficients>
+      getUnweightedCoefficients(const ElasticMaterial& material) {
+    std::array<double, NumCoefficients> coefficients{};
+    std::ranges::copy(generated::ElasticUnweightedCoefficients, coefficients.begin());
+    if (testIfAcoustic(material.mu)) {
+      coefficients[4] = 0.0;
+    }
+    return coefficients;
+  }
+
   static constexpr FaceTypeSupport supportsFaceType(FaceType faceType) {
     if (faceType == FaceType::FreeSurfaceGravity) {
       // the surface elevation ODE closes wherever the cell carries no shear, which is decided
@@ -117,7 +156,7 @@ struct MaterialSetup<ElasticMaterial> : public MaterialSetupDefaults<ElasticMate
       matR(0, 0) = local.lambda;
       matR(1, 0) = local.lambda;
       matR(2, 0) = local.lambda;
-      matR(6, 0) = std::sqrt((local.lambda) / local.rho);
+      matR(6, 0) = std::sqrt(local.lambda / local.rho);
 
       // scale for better condition number of matR
       matR(3, 1) = local.lambda;
@@ -163,9 +202,9 @@ struct MaterialSetup<ElasticMaterial> : public MaterialSetupDefaults<ElasticMate
     }
 
     if (faceType == FaceType::FreeSurface) {
-      const MaterialType materialtype =
-          testIfAcoustic(local.mu) ? MaterialType::Acoustic : MaterialType::Elastic;
-      getTransposedFreeSurfaceGodunovState(materialtype, qGodLocal, qGodNeighbor, matR);
+      // a cell without shear modulus is a fluid
+      getTransposedFreeSurfaceGodunovState<ElasticMaterial>(
+          testIfAcoustic(local.mu), qGodLocal, qGodNeighbor, matR);
     } else {
       // chi selects the waves travelling away from the local cell; everything else (the incoming
       // waves and the non-propagating null-space modes) belongs to the local subsystem. Since the

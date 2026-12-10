@@ -16,19 +16,11 @@
 
 // IWYU pragma: begin_exports
 
-// Gather all Energy headers here.
-// Note: these specializations are keyed on the *material*, not on the solver
-// variant. The guards are only needed where the header
-// pulls in generated tensors that exist for that build alone.
-#include "WavePropagation/Physics/acoustic/Energy.h"
-#include "WavePropagation/Physics/anisotropic/Energy.h"
-#include "WavePropagation/Physics/damage/Model/Energy.h"
-#include "WavePropagation/Physics/elastic/Energy.h"
-#include "WavePropagation/Physics/poroelastic/Energy.h"
-#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
-#include "WavePropagation/Physics/viscoacoustic/Energy.h"
-#include "WavePropagation/Physics/viscoelastic/Energy.h"
-#endif
+// the energies of every material, as the build gathers them from the materials of SeisSol
+// (src/configprint.cmake). Note: these specializations are keyed on the *material*, not on the
+// solver variant. A header that needs generated tensors of one solver chooses by the solver of the
+// configuration itself.
+#include "MaterialEnergy.h"
 
 // IWYU pragma: end_exports
 

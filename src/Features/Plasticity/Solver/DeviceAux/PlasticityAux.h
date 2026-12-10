@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_DEVICEAUX_PLASTICITYAUX_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_DEVICEAUX_PLASTICITYAUX_H_
 
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -15,16 +16,17 @@
 #include <stddef.h>
 
 namespace seissol::kernels::device::aux::plasticity {
-constexpr static int NumStressComponents = model::MaterialT::TractionComponents;
-
-void plasticityNonlinear(real** __restrict nodalStressTensors,
-                         real** __restrict pstrainPtr,
+/// The plastic correction of the nodes of the cells of a batch, one node per thread (see
+/// model::plasticity::yieldOfNode and relaxNode): the nodal stresses hold their update afterwards,
+/// isAdjustableVector marks the cells in which a node yields, and yieldCounter counts them.
+template <typename Cfg>
+void plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
+                         Real<Cfg>** __restrict pstrainPtr,
                          unsigned* __restrict isAdjustableVector,
                          std::size_t* __restrict yieldCounter,
-                         const seissol::model::PlasticityData* __restrict plasticity,
-                         real oneMinusIntegratingFactor,
-                         real tV,
-                         real timeStepWidth,
+                         const seissol::model::PlasticityData<Cfg>* __restrict plasticity,
+                         const unsigned* __restrict cellIndices,
+                         Real<Cfg> oneMinusIntegratingFactor,
                          size_t numElements,
                          void* streamPtr);
 } // namespace seissol::kernels::device::aux::plasticity

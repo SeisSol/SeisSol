@@ -12,17 +12,13 @@
 
 #include "Alignment.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Typedefs.h"
+#include "Core/Common/TensorTraits.h" // IWYU pragma: export
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
-#include "Kernels/Precision.h"
 
 #include <algorithm>
 #include <cassert>
-#include <type_traits>
 #include <utility>
-
-// TODO: once we use C++20, remove the SFINAE usage.
 
 /**
  * Generate the following functions (needs a macro, since it's qualifier dependent)
@@ -40,13 +36,9 @@
 #define GENERATE_HAS_MEMBER(NAME)                                                                  \
   namespace {                                                                                      \
   using namespace seissol::kernels;                                                                \
-  template <typename T, typename = void>                                                           \
-  struct has_##NAME {                                                                              \
-    static constexpr bool value = false;                                                           \
-  };                                                                                               \
   template <typename T>                                                                            \
-  struct has_##NAME<T, decltype(std::declval<T>().NAME, void())> {                                 \
-    static constexpr bool value = true;                                                            \
+  struct has_##NAME {                                                                              \
+    static constexpr bool value = requires { std::declval<T>().NAME; };                            \
   };                                                                                               \
   template <typename T, typename PtrT>                                                             \
   void set_##NAME(T& kernel, PtrT&& ptr) {                                                         \
@@ -80,15 +72,14 @@
   }                                                                                                \
   } // namespace
 
-namespace seissol {
-namespace kernels {
+namespace seissol::kernels {
 /**
  * Gets the number of basis functions for the given convergence order.
  *
  * @param convergenceOrder convergence order.
  * @return number of basis funcitons.
  **/
-constexpr std::size_t getNumberOfBasisFunctions(std::size_t convergenceOrder = ConvergenceOrder) {
+constexpr std::size_t getNumberOfBasisFunctions(std::size_t convergenceOrder) {
   return convergenceOrder * (convergenceOrder + 1) * (convergenceOrder + 2) / 6;
 }
 
@@ -98,12 +89,12 @@ constexpr std::size_t getNumberOfBasisFunctions(std::size_t convergenceOrder = C
  * @param alignment alignment in bytes.
  * @return aligned number of reals.
  **/
-template <typename RealT = real>
+template <typename RealT>
 constexpr std::size_t getNumberOfAlignedReals(std::size_t numberOfReals,
                                               std::size_t alignment = Vectorsize) {
   // in principle, we could simplify this formula by substituting alignment = alignment /
-  // sizeof(real). However, this will cause errors, if alignment is not dividable by sizeof(real)
-  // which could happen e.g. if alignment < sizeof(real), or if we have real == long double (if
+  // sizeof(RealT). However, this will cause errors, if alignment is not dividable by sizeof(RealT)
+  // which could happen e.g. if alignment < sizeof(RealT), or if we have RealT == long double (if
   // there is ever such a use case, and if the alignment then still makes much sense).
   return (numberOfReals * sizeof(RealT) +
           (alignment - (numberOfReals * sizeof(RealT)) % alignment) % alignment) /
@@ -117,100 +108,15 @@ constexpr std::size_t getNumberOfAlignedReals(std::size_t numberOfReals,
  * @param alignment alignment in bytes.
  * @return aligned number of basis functions.
  **/
-template <typename RealT = real>
-constexpr std::size_t
-    getNumberOfAlignedBasisFunctions(std::size_t convergenceOrder = ConvergenceOrder,
-                                     std::size_t alignment = Vectorsize) {
+template <typename RealT>
+constexpr std::size_t getNumberOfAlignedBasisFunctions(std::size_t convergenceOrder,
+                                                       std::size_t alignment = Vectorsize) {
   // return (numberOfBasisFunctions(O) * REAL_BYTES + (ALIGNMENT - (numberOfBasisFunctions(O) *
   // REAL_BYTES) % ALIGNMENT) % ALIGNMENT) / REAL_BYTES
   const auto numberOfBasisFunctions = getNumberOfBasisFunctions(convergenceOrder);
   return getNumberOfAlignedReals<RealT>(numberOfBasisFunctions, alignment);
 }
 
-/**
-  Helper for HasSizeInternal (to allow an arbitrary number of parameters)
- */
-template <typename T, typename... Ts>
-using HasSizeExists = decltype(std::declval<T>().size(std::declval<Ts>()...), void());
-
-/**
-  Helper for HasSizeInternal (to allow an arbitrary number of parameters)
- */
-template <typename T, typename... Ts>
-using HasSizeSizeT = decltype(std::declval<T>().size(std::declval<Ts>()...));
-
-/**
-  Helper struct for HasSize (interface wrapper).
- */
-template <typename T, typename Void, typename... Ts>
-struct HasSizeHelper {
-  static constexpr bool Value = false;
-  using Type = std::size_t;
-};
-
-template <typename T, typename... Ts>
-struct HasSizeHelper<T, HasSizeExists<T, Ts...>, Ts...> {
-  static constexpr bool Value = true;
-  using Type = HasSizeSizeT<T, Ts...>;
-};
-
-/**
- * Check if a type has a .size(...) member.
- */
-template <typename T, typename... Args>
-struct HasSize {
-  using Helper = HasSizeHelper<T, void, Args...>;
-
-  static constexpr bool Value = Helper::Value;
-  using Type = typename Helper::Type;
-};
-
-/**
- * returns T::size() if T has size function and 0 otherwise.
- */
-template <class T, typename... Args>
-constexpr auto size(Args... args) -> typename HasSize<T, Args...>::Type {
-  if constexpr (HasSize<T, Args...>::Value) {
-    return T::size(args...);
-  } else {
-    return static_cast<typename HasSize<T, Args...>::Type>(0);
-  }
-}
-
-template <typename T, typename = void>
-struct IsFamilyInternal {
-  static constexpr bool Value = false;
-};
-
-// A generated family is recognised by its Size array, which is what yateto
-// reads to add the members up. Its Container is a class template, so naming it
-// without arguments never matched and every family measured as empty.
-template <typename T>
-struct IsFamilyInternal<T, std::void_t<decltype(T::Size)>> {
-  static constexpr bool Value = true;
-};
-
-template <class T>
-constexpr auto familyMembers() -> std::size_t {
-  if constexpr (IsFamilyInternal<T>::Value) {
-    return yateto::numFamilyMembers<T>();
-  } else {
-    return static_cast<std::size_t>(0);
-  }
-}
-
-template <class T>
-constexpr auto familySize(std::size_t alignedReals = 1) -> std::size_t {
-  if constexpr (IsFamilyInternal<T>::Value) {
-    return yateto::computeFamilySize<T>(alignedReals);
-  } else {
-    return static_cast<std::size_t>(0);
-  }
-}
-
-} // namespace kernels
-
-constexpr bool isDeviceOn() { return HardwareSupport == BuildType::Gpu; }
-} // namespace seissol
+} // namespace seissol::kernels
 
 #endif // SEISSOL_SRC_CORE_KERNELS_COMMON_H_
