@@ -445,11 +445,14 @@ void FaultEnergies::computeEnergies(writer::EnergiesStorage& energies, bool /*vo
   for (const auto& layer : faults_.leaves()) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addFaultEnergies<Cfg>(layer,
-                            globalData_.onHost<Cfg>(),
-                            simulationCount_,
-                            energies,
-                            minTimeSinceSlipRateBelowThreshold_);
+      // (a material without faults has no fault face, see initializeDynamicRuptureMatrices)
+      if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
+        addFaultEnergies<Cfg>(layer,
+                              globalData_.onHost<Cfg>(),
+                              simulationCount_,
+                              energies,
+                              minTimeSinceSlipRateBelowThreshold_);
+      }
     });
   }
 }

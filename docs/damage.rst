@@ -1,0 +1,450 @@
+..
+  SPDX-FileCopyrightText: 2026 SeisSol Group
+
+  SPDX-License-Identifier: BSD-3-Clause
+  SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+
+  SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+.. _damage:
+
+Damaged material
+================
+
+What it is for
+--------------
+
+An elastic material carries a wave and is unchanged by it. A damaged material
+is changed: the same strain that carries the wave also breaks the rock it
+travels through, the broken rock is softer, and the softer rock carries the
+next wave differently. The continuum damage-breakage rheology describes that
+feedback with two internal variables and a stress that depends on them.
+
+The rheology is not SeisSol's. The damage variable, the strain invariant ratio
+the model measures loading by, and the modulus :math:`\gamma_R` that couples the
+two are due to Lyakhovsky, Ben-Zion and Agnon (1997, *JGR*, "Distributed damage,
+faulting, and friction"); the breakage variable, the granular branch and the
+transition between the two come from Lyakhovsky and Ben-Zion (2014, *Pure and
+Applied Geophysics*, "A continuum damage-breakage faulting model and
+solid-granular transitions"). What is described here is how those equations are
+discretized, what the implementation covers, and where it stops.
+
+It is meant for what happens *around* a fault rather than on it -- the
+off-fault damage zone, the softening of the medium during rupture, and the
+question of how much of an earthquake's energy goes into breaking rock instead
+of radiating away. On a fault itself, the friction laws of :doc:`dynamic
+rupture <dynamic-rupture>` describe the same physics in a different way; the two
+can be run together, with the friction law reading a traction the constitutive
+relation forms (see `What is supported`_).
+
+Quantities
+----------
+
+The model is written in strain rather than stress, and it adds two scalars, so
+a cell carries eleven quantities:
+
++-------------------------+---------------------+------------------------------------------------+
+| Quantity                | Count               | Meaning                                        |
++=========================+=====================+================================================+
+| :math:`\epsilon_{ij}`   | 6                   | strain, in Voigt order                         |
++-------------------------+---------------------+------------------------------------------------+
+| :math:`v_i`             | 3                   | particle velocity                              |
++-------------------------+---------------------+------------------------------------------------+
+| :math:`\alpha`          | 1                   | damage, between 0 and 1                        |
++-------------------------+---------------------+------------------------------------------------+
+| :math:`B`               | 1                   | breakage, between 0 and 1                      |
++-------------------------+---------------------+------------------------------------------------+
+
+Strain rather than stress is not a presentational choice. The stress of this
+material is a nonlinear function of the state, so it cannot *be* the state: it
+has to be evaluated, and the state has to be what it is evaluated from.
+:math:`\alpha` measures how much the solid has been damaged, and
+:math:`B` how much of it has lost its solid character altogether and
+behaves granularly.
+
+The equations
+-------------
+
+Write :math:`I_1 = \mathrm{tr}\,\epsilon`, :math:`I_2 = \epsilon : \epsilon`
+and :math:`\xi = I_1 / \sqrt{I_2}`. The last is the *strain invariant ratio*
+and it is what the model measures the kind of loading by: it is negative in
+compression, positive in extension, and bounded by
+:math:`\pm\sqrt{3}`.
+
+The stress is a blend of a solid and a granular branch, weighted by the
+breakage:
+
+.. math::
+
+   \sigma = (1 - B)\left[
+       \left(\lambda_0 I_1 - \gamma_R \alpha \sqrt{I_2}\right)\mathbf{1}
+       + \left(2\mu_0 - 2\gamma_R \xi_0 \alpha - \gamma_R \alpha \xi\right)\epsilon
+     \right]
+     + B\left[
+       \left(a_1 \sqrt{I_2} + 2a_2 I_1 + 3a_3 \xi I_1\right)\mathbf{1}
+       + \left(2a_0 + a_1 \xi - a_3 \xi^3\right)\epsilon
+     \right]
+
+Both branches are gradients of a free energy rather than constitutive laws
+written down directly: the solid one of the energy of Lyakhovsky, Ben-Zion and
+Agnon (1997), the granular one of :math:`F = P(\xi)\,I_2` with
+:math:`P` the cubic in the invariant ratio whose coefficients are
+:math:`a_0 \dots a_3`. That is why the factors the :math:`a_i` carry above are
+not the ones the polynomial carries -- they are what differentiating puts there.
+
+At :math:`\alpha = 0` and :math:`B = 0` the first branch is Hooke's law with
+the Lamé parameters :math:`\lambda_0` and :math:`\mu_0`, which is the check
+the implementation is verified against. At :math:`B = 1` with
+:math:`a_1 = a_3 = 0` the second is Hooke's law too, with :math:`2\mu = 2a_0`
+and :math:`\lambda = 2a_2`, which is the other check. As :math:`\alpha` grows, the shear
+modulus degrades through :math:`\gamma_R`, and the coupling term
+:math:`\gamma_R \alpha \sqrt{I_2}` makes the stress depend on the *kind* of
+loading and not only on its size.
+
+The internal variables follow rate equations. Damage grows where the loading
+exceeds the onset ratio :math:`-\xi_0` and heals where it does not, at rates
+:math:`C_d` and :math:`C_h`, until a point has no damage left; breakage grows
+out of damage once :math:`\alpha` approaches a critical value
+:math:`\alpha_{cr}`, with :math:`\beta_\alpha` setting how sharp that
+transition is. With the drive :math:`D = \gamma_R (1 - B)\, I_2\, (\xi + \xi_0)`,
+
+.. math::
+
+   \partial_t \alpha =
+   \begin{cases}
+     C_d\, D & \text{where it grows,} \\
+     C_h \min(D, 0) & \text{elsewhere, where } \alpha > 0, \\
+     0 & \text{otherwise,}
+   \end{cases}
+   \qquad
+   \partial_t B =
+   \begin{cases}
+     C_B\, D \,/\, \left(1 + e^{(\alpha_{cr} - \alpha)/\beta_\alpha}\right)
+       & \text{where it grows,} \\
+     0 & \text{otherwise,}
+   \end{cases}
+
+and a point grows where :math:`\xi + \xi_0 > 0` while the mean damage of its
+cell is below :math:`\alpha_{cr}` and its mean breakage below one. Both are
+sources rather than fluxes: they do not propagate, they are made where the
+strain is. :math:`\gamma_R` is part of the drive, which is why the three rates
+:math:`C_d`, :math:`C_h` and :math:`C_B` are given per pascal and second.
+
+The onset enters as :math:`\xi + \xi_0`, so ``xi0`` is the onset ratio
+negated. In the notation of Lyakhovsky, Ben-Zion and Agnon (1997) the onset
+ratio is negative; their :math:`-0.8` is ``xi0 = 0.8`` here. With a positive
+``xi0`` the damage softens the shear modulus of the solid branch,
+:math:`2\mu_0 - \gamma_R \alpha (2\xi_0 + \xi)`, wherever
+:math:`\xi > -2\xi_0`.
+
+The damage saturates at that critical value rather than at one. One is where
+the variable runs out of room; the critical damage is where the solid branch
+stops describing anything, and it is the smaller of the two. Past it the
+tangent of the stress need no longer be positive, and a medium there carries no
+waves -- a uniform state then grows roundoff at a rate that does not depend on
+the timestep, because what it has lost is well-posedness rather than accuracy.
+For a mild :math:`\gamma_R` the critical damage is one and the two bounds
+coincide.
+
+The critical damage depends on the direction of the strain alone:
+
+.. math::
+
+   \alpha_{cr} = \min\left(\alpha_1,\ \frac{2\mu_0}{\gamma_R (\xi + 2\xi_0)},\ 1\right),
+
+where the second is the damage at which the shear modulus of the solid branch
+vanishes, and :math:`\alpha_1` is the smaller root of
+
+.. math::
+
+   g^2 \left(3\xi^2 - 3 + 6\xi_0\xi + 4\xi_0^2\right) \alpha^2
+   - g \left((8 + 6\ell)\,\xi_0 + \ell\,\xi^3 + 6\xi\right) \alpha
+   + 4 + 6\ell = 0,
+   \qquad g = \gamma_R / \mu_0,\quad \ell = \lambda_0 / \mu_0,
+
+the damage at which the energy of the solid branch stops being convex in the
+plane of :math:`\mathbf{1}` and :math:`\epsilon` -- its Hessian there has the
+determinant :math:`\mu_0^2 (3 - \xi^2)` times the left-hand side. A candidate
+that is not positive stands in as one.
+
+Momentum and the strain rate are as usual --
+:math:`\rho \partial_t v = \nabla \cdot \sigma` and
+:math:`\partial_t \epsilon = \tfrac{1}{2}(\nabla v + \nabla v^{T})` -- so
+what makes the system nonlinear is entirely the constitutive relation and the
+two sources.
+
+Material parameters
+-------------------
+
+Per cell, from the :ref:`easi <easi>` material file:
+
++------------------------------------------+---------------------+------------------------+-------------------------+
+| Parameter                                | SeisSol name        | Abbreviation           | Unit                    |
++==========================================+=====================+========================+=========================+
+| Density                                  | ``rho``             | :math:`\rho`           | :math:`kg \cdot m^{-3}` |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| :math:`1^{st}` Lamé parameter, undamaged | ``lambda0``         | :math:`\lambda_0`      | :math:`Pa`              |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| :math:`2^{nd}` Lamé parameter, undamaged | ``mu0``             | :math:`\mu_0`          | :math:`Pa`              |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| Damage modulus                           | ``gammaR``          | :math:`\gamma_R`       | :math:`Pa`              |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| Negated onset strain invariant ratio     | ``xi0``             | :math:`\xi_0`          |                         |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| Damage rate                              | ``Cd``              | :math:`C_d`            | :math:`Pa^{-1}s^{-1}`   |
++------------------------------------------+---------------------+------------------------+-------------------------+
+| Initial strain                           | ``eps_xx0`` ...     | :math:`\epsilon^0_{ij}`|                         |
+|                                          | ``eps_xz0``         |                        |                         |
++------------------------------------------+---------------------+------------------------+-------------------------+
+
+The initial strain is the background state the constitutive relation is
+evaluated at: the cell's strain is added to it before the stress is formed, so
+the simulated strain is a perturbation of a pre-stressed medium. The six
+components are named in Voigt order, as elsewhere.
+
+Per model, from the ``[equations]`` section of the :ref:`parameter file
+<parameter-file>`:
+
++------------------------------------------+---------------------+------------------------+------------------+
+| Parameter                                | SeisSol name        | Abbreviation           | Default          |
++==========================================+=====================+========================+==================+
+| Breakage rate                            | ``breakagerate``    | :math:`C_B`            | :math:`0`        |
++------------------------------------------+---------------------+------------------------+------------------+
+| Healing rate                             | ``healingrate``     | :math:`C_h`            | :math:`0`        |
++------------------------------------------+---------------------+------------------------+------------------+
+| Width of the damage-breakage transition  | ``betaalpha``       | :math:`\beta_\alpha`   | :math:`1`        |
++------------------------------------------+---------------------+------------------------+------------------+
+| Granular branch coefficients             | ``ab0`` ... ``ab3`` | :math:`a_0 \dots a_3`  | :math:`0`        |
++------------------------------------------+---------------------+------------------------+------------------+
+
+The defaults reproduce a run with damage but without breakage or healing,
+which is the configuration the model is usually first compared against. Such a
+run has a definite end: the damage grows to the critical damage of the cell's
+strain direction and stops there, because there is no breakage to take over.
+
+``betaalpha`` divides and must be positive; the two rates must not be
+negative. A positive breakage rate with every granular coefficient at zero is
+warned about: a cell that has broken all the way then has no moduli at all, so
+it carries no stress and no waves, and nothing later in a run says so. All
+three are checked when the parameter file is read.
+
+How it is solved
+----------------
+
+The material is built with the ``nonlinearck`` solver, which differs from the
+linear ADER-DG scheme in three ways a user may notice.
+
+**The stress is evaluated, not transported as a state variable.** Within a
+timestep the predictor samples the cell at a set of time nodes, evaluates the
+constitutive relation and the two sources at each of them, and integrates. The
+time rule includes both endpoints of the step, so the internal variables march
+from the start of the step to its end without a gap.
+
+**In space, the build decides where.** At every time node the step reads the
+state at the points of a quadrature rule of the tetrahedron, evaluates the
+constitutive relation and the two sources there, and projects the result back
+onto the basis with the weights of the rule; the stress of an instant, which
+the fault output and the energy output ask a cell for, is formed the same way.
+Both rules ``DAMAGE_POINTS`` offers are fully symmetric, with positive weights
+and every point inside the cell. ``DAMAGE_POINTS=sq3``, the default, integrates
+the product of three basis functions exactly: degree :math:`3(N-1)` for a
+scheme of order :math:`N`, and at least :math:`2N+1`, with 59 points at order 4
+and 213 at order 6. The source of the damage is of second order in the strain,
+which against a basis function is degree :math:`3(N-1)`, so its quadratic part
+projects exactly. ``DAMAGE_POINTS=sq`` integrates the product of two basis
+functions exactly, degree :math:`2(N-1)`, with 24 and 79 points; it projects
+exactly where the stress is linear in the state -- in the elastic limit -- and
+the mean of the source over the cell, but not its higher modes. Measured at
+order 4 with the plane wave of SeisSol through a periodic cube of :math:`n^3`
+hexahedra cut into six tetrahedra each (two shear waves, the damage growing
+wherever the rock is strained, up to 0.16 within the run), against ``sq3`` at
+:math:`n = 16`: the strains and the velocities at four receivers are as
+accurate with either rule, the damage there two to three times as accurate with
+``sq3`` (1.2 against 2.6 percent at :math:`n = 8`, 0.29 against 0.87 percent at
+:math:`n = 12`). A run with ``sq`` takes two thirds of the time of one with
+``sq3``. The initial state and the error norms are computed at the points of
+the conical-product rule either way.
+
+**A cell hands its neighbors more than its state.** What crosses a face is
+the integrated state, the integrated stress, and two scalars from which the
+dissipation of the numerical flux is scaled. The stress of a cell is a
+question about that cell's material and its damage, so the cell answers it --
+a neighbor never rebuilds it.
+
+**The numerical flux carries a state-dependent speed.** Both a Rusanov and a
+Godunov flux are available, as for any other material, and the dissipation of
+either is scaled by the larger of the two sides' wave speeds. Those speeds
+follow the damage: a softened cell carries slower waves and gets a smaller
+correction. The speed is accumulated over the step rather than taken at an
+instant, so it is well defined for a neighbor reading a part of the step.
+
+The compressional speed is a bound on the fastest wave the tangent of the
+stress carries, and not the speed of its isotropic part alone. In a direction
+:math:`e` along an eigenvector of the strain direction :math:`n`, with
+:math:`a = e \cdot n e`, the acoustic tensor has the eigenvalue
+
+.. math::
+
+   \rho c^2 = \lambda + 2\mu + X \left(2a - \xi a^2\right),
+
+and twice :math:`\mu`, with :math:`\lambda` and :math:`\mu` the isotropic pair
+of the blended tangent and :math:`X` the weight of its mixed group,
+:math:`-\gamma_R \alpha` on the solid branch. Over the strain directions of one
+ratio :math:`\xi` the fastest wave is one of these. The bound takes the largest
+of the first over the values :math:`a` can have for that ratio,
+:math:`[(\xi - r)/3, (\xi + r)/3]` with :math:`r = \sqrt{2(3 - \xi^2)}`, and
+never less than :math:`\mu`. For an undamaged solid :math:`X` is zero and the
+bound is the isotropic pair; for a shear strain at a damage of one half and
+:math:`\gamma_R = \mu_0`, the isotropic pair alone is about a quarter below the
+fastest :math:`\rho c^2`.
+
+The Godunov flux dissipates with the absolute value of the flux Jacobian of the
+face normal. For a system whose state is a strain that is
+
+.. math::
+
+   |A| = \mathrm{diag}\!\left(S\,\Gamma^{-1/2}\,T,\ \Gamma^{1/2}\right),
+
+with :math:`\Gamma` the acoustic tensor of the face normal, :math:`T` the map
+from a strain to the traction it carries over the density, and :math:`S` the
+lift of a vector back onto a strain. Written that way the strain rows read the
+*transported stress* rather than the cell's own strain, so no material crosses
+a face here either, and the form is positive semi-definite for the energy of
+the system whatever pair of speeds it is given -- which is what keeps it sound
+once the damage has made the tangent anisotropic.
+
+The timestep is bounded by the stiffest state the cell can reach, over both
+branches of the constitutive law and over :math:`\alpha \in [0, 1]`. A run does
+not have to be restarted when a cell softens, and a granular branch stiffer
+than the solid one is accounted for rather than run past.
+
+What is supported
+-----------------
+
++-------------------------------------------+--------------------------------------------------+
+| Boundary conditions                       | regular, periodic, outflow, free surface         |
++-------------------------------------------+--------------------------------------------------+
+| Local time stepping                       | yes, and as accurate as for a linear material    |
++-------------------------------------------+--------------------------------------------------+
+| GPU                                       | not yet: the device paths of the solver follow   |
++-------------------------------------------+--------------------------------------------------+
+| Single precision                          | yes, on the host                                 |
++-------------------------------------------+--------------------------------------------------+
+| Dynamic rupture                           | not yet: a fault face of a damaged cell stops    |
+|                                           | the run; it follows, through a nodal matrix      |
+|                                           | impedance                                        |
++-------------------------------------------+--------------------------------------------------+
+| Plasticity                                | no -- the rheology already carries the           |
+|                                           | inelastic part                                   |
++-------------------------------------------+--------------------------------------------------+
+| Energy output                             | momenta, kinetic energy, the energy the strain   |
+|                                           | would store undamaged, mean damage and breakage; |
+|                                           | the free energy and the energy the damage        |
+|                                           | released follow                                  |
++-------------------------------------------+--------------------------------------------------+
+| Receivers, wavefield and surface output   | as for any other material                        |
++-------------------------------------------+--------------------------------------------------+
+| Other configurations in the build         | needed: a build has a configuration of a linear  |
+|                                           | solver besides the damaged ones (e.g.            |
+|                                           | ``CONFIGS=elastic-o4-f64;damage-o4-f64``); a     |
+|                                           | face between a damaged cell and a cell of        |
+|                                           | another material stops the run                   |
++-------------------------------------------+--------------------------------------------------+
+
+Three of those entries deserve their reason; those on the faults and on the stored energy
+describe what these will do once they are there.
+
+*Dynamic rupture* needs a mechanical traction at the fault, and here the
+traction is derived from the state rather than being part of it: the
+constitutive relation is evaluated on the fault's quadrature points and the
+friction laws read the result. The impedance a node scales its Riemann problem
+with is a matrix and not four scalars, because the tangent of this stress is not
+isotropic -- the normal mode couples to the shear modes and the two shear modes
+to each other -- and it belongs to a point and an instant rather than to the
+face. It is formed from the tangent of the blended stress, with the damage and
+the breakage of the node. The friction laws and the fault output solve with that
+same matrix, as they do on an anisotropic face: the slip need not run along the
+traction that drives it, and it moves the normal traction as it goes. The
+frictional work in the energy output weighs the tractions of the two sides with
+it as well. In the elastic limit the matrix is the isotropic one of the face,
+and the rupture reproduces the linear elastic one on the same mesh and with the
+same clustering to better than 0.2 percent in rupture time, peak slip rate and
+final slip.
+
+A scenario that states the fault background twice will count it twice. The
+friction law compares the fault file's initial stress plus the interpolated
+traction against the strength, and an initial strain in the material already
+contributes to the second of those. Either the fault file or the material may
+carry the background, not both.
+
+*Local time stepping* works by reconstructing a part of a neighbor's step.
+For the state that is the usual Taylor sum; for the stress it is a second
+expansion, projected onto a Legendre basis in time and stored alongside. What
+that reconstruction costs is the same as for a linear material: on a graded
+periodic box the difference between a run with global time stepping and one at
+a cluster ratio of two agrees with the linear solver's own difference to within
+ten percent, and both fall at first order in the timestep. The second expansion
+is therefore not what limits it -- the clustered scheme is, for either
+material.
+
+*The stored energy* is taken of what a cell transports. Both branches of the
+free energy are homogeneous of degree two in the strain, so the free energy is
+half the stress contracted with the total strain,
+:math:`F = \tfrac12 \int \sigma : (\epsilon + \epsilon^0)`, and with the stress
+the cell transports that is exact in the basis of the element. What the same
+strain would store undamaged is
+:math:`U_0 = \int \tfrac{\lambda_0}{2} I_1^2 + \mu_0 I_2`, and
+:math:`U_0 - F` is what the damage has released. Of that, the onset part
+:math:`\gamma_R \xi_0 \int \alpha I_2` is integrated with the damage as a
+weight, through a trilinear moment of the basis, so it is exact and not a cell
+mean. The rest is the root part: :math:`\gamma_R \int \alpha I_1 \sqrt{I_2}`
+where there is no breakage, and where there is, also whatever the granular
+branch makes of the difference. The columns are ``damage_kinetic_energy``,
+``damage_free_energy``, ``damage_undamaged_energy``,
+``damage_released_energy``, ``damage_released_onset_energy`` and
+``damage_released_root_energy``, beside the momenta, ``mean_damage`` and
+``mean_breakage``.
+
+Numerical notes
+---------------
+
+At :math:`I_2 = 0` -- an undeformed cell -- the ratio :math:`\xi` is
+:math:`0/0`. The implementation puts a floor under :math:`I_2` that is tied to
+the working precision, and sets :math:`\xi` to zero below it. An undamaged,
+undeformed cell therefore behaves exactly elastically rather than producing a
+NaN, which matters because it is the initial state of most runs.
+
+The strain invariant ratio is bounded by :math:`\pm\sqrt{3}` for any strain,
+and the wave-speed bound the timestep uses is taken over that range, over
+:math:`\alpha \in [0, 1]`, and over both branches of the constitutive law. If a
+run reports a strain invariant ratio outside those bounds, the state has left
+the model's range of validity, not merely its range of accuracy.
+
+The bound is a bound on the tangent, and a tangent is not always positive. The
+critical damage the growth saturates at caps against the damage at which the
+effective shear modulus vanishes, which keeps that modulus positive; the
+compressional family can reach zero earlier for a strain direction that cap does
+not look at. At :math:`\gamma_R = 6\times 10^{10}` and :math:`\xi = 0` it does so
+at :math:`\alpha \approx 0.46`, above the critical damage that binds there. A
+uniform state that will not stay uniform, at a rate independent of the timestep,
+is what leaving that range looks like from the outside.
+
+Single precision holds the moduli, of order :math:`10^{10}`, and their squares,
+but not their cubes. Two places would form those in the moduli themselves: the
+quadratic whose smaller root is the critical damage, with a discriminant of
+order :math:`10^{44}`, and the admittance of a fault node, whose invariants
+reach the product of three eigenvalues of :math:`\rho` times a modulus, of
+order :math:`10^{42}`. Both are computed relative to a modulus instead -- the
+quadratic in :math:`\gamma_R / \mu_0` and :math:`\lambda_0 / \mu_0`, the
+admittance on the matrix divided by the mean of its eigenvalues -- which leaves
+every root where it is and keeps every intermediate of order one in either
+precision.
+
+With that, single precision agrees with double to single precision: the five
+uniform scenarios to the digits single precision carries, the plane wave down
+to a floor of about :math:`10^{-6}` relative, which it reaches at six cells per
+direction, and TPV5 in its elastic limit, with dynamic rupture and local time
+stepping, in the tractions to better than :math:`10^{-5}` relative and in the
+rupture times exactly. That holds for the GPU as it does for the host. (Measured on the
+branch the port of the damaged material comes from; on this version, the host and the runs
+without faults are what there is.)

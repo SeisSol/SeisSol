@@ -9,6 +9,7 @@
 
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -262,6 +263,40 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                     "Rusanov flux applies to the other cells only.";
   }
 
+  // the parameters of the damage-breakage rheology that belong to the model (see DamageParameters)
+  const bool isDamaged = std::ranges::any_of(runConfigs.configs(), [](ConfigId config) {
+    return configValue(config).materialType == model::MaterialType::Damage;
+  });
+  DamageParameters damage{};
+  damage.breakageRate = reader->readWithDefault("breakagerate", defaults.damage.breakageRate);
+  damage.healingRate = reader->readWithDefault("healingrate", defaults.damage.healingRate);
+  damage.betaAlpha = reader->readWithDefault("betaalpha", defaults.damage.betaAlpha);
+  for (std::size_t i = 0; i < damage.granular.size(); ++i) {
+    damage.granular[i] =
+        reader->readWithDefault("ab" + std::to_string(i), defaults.damage.granular[i]);
+  }
+  if (isDamaged) {
+    if (damage.betaAlpha <= 0.0) {
+      logError() << "The betaAlpha parameter is the width of the step from damage to"
+                 << "breakage and divides; it must be positive.";
+    }
+    if (damage.breakageRate < 0.0 || damage.healingRate < 0.0) {
+      logError() << "The breakage and healing rates must not be negative.";
+    }
+    const bool noGranularBranch =
+        std::ranges::all_of(damage.granular, [](double value) { return value == 0.0; });
+    if (damage.breakageRate > 0.0 && noGranularBranch) {
+      // A cell that has broken all the way then has no moduli at all: its stress is identically
+      // zero, so it carries no waves, and a face that scales its dissipation with a bound formed
+      // from those moduli scales it with zero. Nothing about that is caught later -- a run of it
+      // looks like a uniform state that will not stay uniform.
+      logWarning() << "Breakage is switched on, but every coefficient of the granular branch"
+                   << "is zero. A fully broken cell then has no stress and no wave speed;"
+                   << "set ab0 to mu0 and ab2 to lambda0 / 2 for a branch that carries the"
+                   << "same waves as the solid one.";
+    }
+  }
+
   return WavePropagationParameters{.flux = flux,
                                    .fluxNearFault = fluxNearFault,
                                    .freqCentral = freqCentral,
@@ -270,7 +305,8 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                                    .materialNodal = materialNodal,
                                    .weightAdjustedRatio = weightAdjustedRatio,
                                    .weightAdjustedJumpRatio = weightAdjustedJumpRatio,
-                                   .gravitationalAcceleration = gravitationalAcceleration};
+                                   .gravitationalAcceleration = gravitationalAcceleration,
+                                   .damage = damage};
 }
 
 } // namespace seissol::initializer::parameters

@@ -74,7 +74,8 @@ namespace facecorrectortest {
 /// extended quantities, and its decomposition is a separate table; the comparison here is for the
 /// field.
 template <typename Cfg>
-struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
+struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
+                                           Cfg::Solver != SolverType::NonLinearCK> {};
 
 /// The boundary conditions whose operator the flux itself carries, besides a face with a
 /// neighbour. Gravity and Dirichlet fold the map of their ghost state into the operator of the

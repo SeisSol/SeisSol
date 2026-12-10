@@ -876,12 +876,18 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
       return;
     }
 
-    const auto faultSamples = faultSamplesOf<Cfg>(meshReader, materialSource, loader);
+    if constexpr (!seissol::model::MaterialOf<Cfg>::SupportsDR) {
+      logError() << "The Dynamic Rupture mechanism does not work with the given material yet. "
+                    "(built with:"
+                 << seissol::model::MaterialOf<Cfg>::Text << ")";
+    } else {
+      const auto faultSamples = faultSamplesOf<Cfg>(meshReader, materialSource, loader);
 
-    for (auto& layer : drStorage.leaves(Ghost)) {
-      if (layer.getIdentifier().config == configIdOf<Cfg>()) {
-        initializeDynamicRuptureMatricesOfLayer<Cfg>(
-            layer, meshReader, ltsStorage, backmap, faultSamples);
+      for (auto& layer : drStorage.leaves(Ghost)) {
+        if (layer.getIdentifier().config == configIdOf<Cfg>()) {
+          initializeDynamicRuptureMatricesOfLayer<Cfg>(
+              layer, meshReader, ltsStorage, backmap, faultSamples);
+        }
       }
     }
   });

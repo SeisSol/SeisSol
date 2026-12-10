@@ -9,6 +9,7 @@
 
 #include "WavePropagation/Solver/LinearCK/Data.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Data.h"
+#include "WavePropagation/Solver/NonLinearCK/Data.h"
 #include "WavePropagation/Solver/STP/Data.h"
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_DATA_H_

@@ -145,6 +145,7 @@ def main():
     cmdLineParser.add_argument("--vectorsize", default=0, type=int)
     cmdLineParser.add_argument("--alignment", default=0, type=int)
     cmdLineParser.add_argument("--memLayout")
+    cmdLineParser.add_argument("--damage_points", type=str, choices=["sq3", "sq"])
     cmdLineParser.add_argument("--multipleSimulations", type=int)
     cmdLineParser.add_argument("--PlasticityMethod")
     cmdLineParser.add_argument(
@@ -171,7 +172,9 @@ def main():
     cmdLineParser.add_argument("--executable_libxsmm", default="")
     cmdLineParser.add_argument("--executable_pspamm", default="")
     cmdLineParser.add_argument(
-        "--solver", type=str, choices=["linearck", "linearckanelastic", "stp"]
+        "--solver",
+        type=str,
+        choices=["linearck", "linearckanelastic", "nonlinearck", "stp"],
     )
 
     # "dry run" parameter for use directly in CMake (before building)
@@ -431,6 +434,20 @@ def main():
         "traceSide",
         "volumeFused",
         "w",
+        # only the solver whose flux is nonlinear in its state (NonLinearCK):
+        # what it transports beyond its state, its material as the kernels
+        # read it, and the pair of the flux of a face
+        "energyWeight",
+        "epsInit",
+        "faceTraceAccumulated",
+        "fluxConstant",
+        "fluxDissipation",
+        "fluxDissipationShear",
+        "materialParameters",
+        "momentQQweighted",
+        "sourceI",
+        "transport",
+        "transportDer",
     ]
 
     unitTests = (
@@ -518,6 +535,10 @@ def main():
         adg.addNeighbor(generator, targets)
         adg.addTime(generator, targets)
         adg.addTraces(generator, targets)
+        adg.addTransport(generator, targets)
+        adg.addStateToTransport(generator, targets)
+        adg.addTransportToState(generator, targets)
+        adg.addAccumulate(generator, targets)
         adg.add_include_tensors(include_tensors)
 
         kernels.vtkproject.addKernels(
@@ -530,6 +551,18 @@ def main():
         kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
 
         # Common kernels
+        #
+        # The three modules below contract the time-integrated quantities with
+        # tensors shaped by the quantity layout -- the nodal boundary
+        # projection, the face displacement, and the rupture flux. Where a
+        # solver transports more than the state, those shapes disagree, and the
+        # kernels have to be rebuilt against the transport layout before they
+        # can be emitted again.
+        # The rupture flux is the one of the three that cannot simply be left
+        # out: the code that reads and writes a fault names its tensors, and
+        # it is compiled whether or not the configured material may have a
+        # fault at all. So where the layouts disagree the tensors are declared
+        # and nothing is generated against them.
         include_tensors.update(
             kernels.dynamic_rupture.addKernels(
                 NamespacedGenerator(generator, namespace="dynamicRupture"),
@@ -538,6 +571,7 @@ def main():
                 args.drQuadRule,
                 targets,
                 isOldGpuInterface,
+                skipStateShaped=not adg.transportMatchesQuantities(),
             )
         )
 
@@ -562,6 +596,9 @@ def main():
             include_tensors,
         )
 
+        # As with the rupture flux: the tensors are named by code that is
+        # compiled whatever the material, so they are declared even where
+        # nothing can be generated against them.
         kernels.nodalbc.addKernels(
             generator,
             adg,
@@ -569,6 +606,7 @@ def main():
             args.matricesDir,
             args,
             targets,
+            skipTransportKernels=not adg.transportMatchesQuantities(),
         )
         kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
@@ -740,6 +778,20 @@ def main():
                 "gpu_weightAdjust",
                 "splitVolume",
                 "ownTraction",
+                # only the solver whose flux is nonlinear in its state
+                # (NonLinearCK), and the weighted moment only where the basis
+                # has the trilinear mass form
+                "accumulateFaceTrace",
+                "carriedTaylorExpansion",
+                "damageCellIntegral",
+                "damageStep",
+                "damageTransport",
+                "momentQQweightedCompute",
+                "gpu_accumulateFaceTrace",
+                "gpu_carriedTaylorExpansion",
+                "gpu_damageCellIntegral",
+                "gpu_damageStep",
+                "gpu_damageTransport",
             ],
             precompiled=[exchange["summary"] for exchange in exchanges],
         )

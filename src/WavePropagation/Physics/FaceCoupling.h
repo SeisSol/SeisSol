@@ -100,9 +100,11 @@ double sideConductance(const MaterialT& material, bool regionBoundary) {
     return 0;
   } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, AcousticMaterial>) {
     return Unbounded;
-  } else {
-    static_assert(std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>);
+  } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>) {
     return regionBoundary ? material.interfaceConductance : Unbounded;
+  } else {
+    // a material in a family of its own (familyIndex: NoFamily) meets no other at a face
+    return Unbounded;
   }
 }
 

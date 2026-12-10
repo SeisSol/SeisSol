@@ -28,11 +28,12 @@ class AnisotropicADERDG(ElasticADERDG):
 
     def tractionMatrixSpp(self):
         # b = eta * Y is dense for an anisotropic impedance, so every traction row carries all
-        # three columns
-        tractionMatrixSpp = np.zeros((self.numQuantities(), 3))
+        # three columns. The pattern's shape is the layout's; only the rows it fills are this
+        # material's.
+        pattern = np.zeros_like(self.extractTractions().T[:, :3])
         for row in (0, 3, 5):
-            tractionMatrixSpp[row, :] = 1
-        return tractionMatrixSpp
+            pattern[row, :] = 1
+        return pattern
 
 
 def kernel_class(**kwargs):

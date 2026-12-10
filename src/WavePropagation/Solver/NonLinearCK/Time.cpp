@@ -1,0 +1,320 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "WavePropagation/Solver/NonLinearCK/Time.h"
+
+#include "Alignment.h"
+#include "Config.h"
+#include "Core/Common/Marker.h"
+#include "Core/Common/Real.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
+#include "Core/Parallel/Runtime/Stream.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/NonLinearCK/Solver.h"
+#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Storage.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <utils/logger.h>
+#include <yateto.h>
+#include <yateto/InitTools.h>
+
+namespace seissol::kernels::solver::nonlinearck {
+
+namespace {
+/// Below this, the second strain invariant is taken for zero. It guards a square root and a
+/// division, so it is tied to the working precision and not to the material: the square of the
+/// machine epsilon is far below any strain a simulation resolves and far above where a reciprocal
+/// stops being finite.
+template <typename RealT>
+constexpr RealT invariantFloor() {
+  return std::numeric_limits<RealT>::epsilon() * std::numeric_limits<RealT>::epsilon();
+}
+
+/// How many time nodes the step kernel was generated for. Its table of evaluation coefficients is
+/// indexed (node, coefficient), so the stride from one coefficient to the next is the number of
+/// nodes.
+template <typename Cfg>
+constexpr std::size_t stepNodes() {
+  return tensor::evaluate<Cfg>::index(0, 1);
+}
+
+} // namespace
+
+template <typename Cfg>
+void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
+  static_assert(stepNodes<Cfg>() == Cfg::ConvergenceOrder + 1,
+                "The step samples with a rule that has the ends of the step among its nodes, which "
+                "is one node more than the order. The generated kernel was built for a different "
+                "number, and writing the rule into it would write past its tables.");
+  transportPrototype_.bindGlobals(*global.onHost);
+  derivativePrototype_.bindGlobals(*global.onHost);
+  stepPrototype_.bindGlobals(*global.onHost);
+  faceDerivativesPrototype_.bindGlobals(*global.onHost);
+}
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
+                                 double timeStepWidth,
+                                 LTS::Ref<Cfg>& data,
+                                 LocalTmp<Cfg>& tmp,
+                                 real* timeIntegrated,
+                                 real* timeDerivatives,
+                                 bool /*updateDisplacement*/) {
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(timeIntegrated) % Alignment == 0);
+  assert(timeDerivatives == nullptr ||
+         reinterpret_cast<uintptr_t>(timeDerivatives) % Alignment == 0);
+  const auto& quadrature = coeffs.quadrature;
+  assert(quadrature.nodes.size() == stepNodes<Cfg>());
+
+  alignas(PagesizeStack) real temporaryBuffer[Solver<Cfg>::DerivativesSize];
+  auto* derivativesBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
+
+  // The recursion reads the state where the cell keeps it, so the slot the expansion reserves for
+  // its zeroth coefficient stays empty here. Whoever reads the expansion back reaches that slot
+  // like any other -- so the state goes there, as the linear solver puts it there.
+  if (timeDerivatives != nullptr) {
+    std::copy_n(data.template get<LTS::Dofs>(), tensor::dQ<Cfg>::size(0), derivativesBuffer);
+  }
+
+  const auto& localIntegration = data.template get<LTS::LocalIntegration>();
+  const auto& local = localIntegration.specific;
+
+  // What the recursion transports by, at the cell mean of this step. The geometry it is built from
+  // is what the cell keeps.
+  kernel::damageTransport<Cfg> assemble = transportPrototype_;
+  assemble.Q = data.template get<LTS::Dofs>();
+  assemble.epsInit = local.epsInit;
+  assemble.materialParameters = local.parameters;
+  assemble.invariantFloor = invariantFloor<real>();
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+    assemble.star(i) = localIntegration.starMatrices[i];
+    assemble.transport(i) = tmp.transport[i];
+  }
+  assemble.execute();
+
+  // The expansion of the state, and with it the columns of the transported tensor that the state
+  // couples through.
+  kernel::derivative<Cfg> derivative = derivativePrototype_;
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
+    derivative.transport(i) = tmp.transport[i];
+  }
+  derivative.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
+  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+    derivative.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+  }
+  derivative.I = timeIntegrated;
+  for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
+    derivative.power(der) = coeffs.integral.state[der];
+  }
+  derivative.execute();
+
+  // Everything nonlinear, in one kernel. Where it samples is a question about the step rather
+  // than about this cell, so the rule comes with the step (CompoundStep): the nodes, their
+  // weights, and the coefficients that evaluate the expansions at each of them.
+  kernel::damageStep<Cfg> step = stepPrototype_;
+  step.dQ(0) = data.template get<LTS::Dofs>();
+  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+    step.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+  }
+  for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
+    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+      step.evaluate(q, i) = quadrature.coefficients[q].state[i];
+    }
+    step.weight(q) = quadrature.weights[q];
+  }
+  // How far the internal variables have traveled by each node follows from where the nodes are,
+  // which the kernel knows; how wide the step those nodes span is, it does not.
+  step.stepWidth = timeStepWidth;
+
+  step.I = timeIntegrated;
+  step.sourceI = tmp.sourceIntegral;
+  step.epsInit = local.epsInit;
+
+  // The expansion of what the cell carries beyond its state sits behind the expansion of the
+  // state, in the same buffer: both are what a neighbour on a coarser cluster reads (through the
+  // traces of computeFaceDerivatives), and both are written here.
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
+    step.transportDer(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+                           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
+  }
+
+  step.materialParameters = local.parameters;
+  step.invariantFloor = invariantFloor<real>();
+  step.execute();
+}
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeBatchedAder(
+    SEISSOL_GPU_PARAM const StepCoefficients<Cfg>& coeffs,
+    SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM LTS::Layer& layer,
+    SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
+    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM bool updateDisplacement,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+  logError() << "The predictor of a damaged material has no device path on the face traces yet.";
+}
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
+                                            std::size_t face,
+                                            std::size_t side,
+                                            real* faceDerivatives) {
+  kernel::faceDerivatives<Cfg> krnl = faceDerivativesPrototype_;
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+    krnl.dQ(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+  }
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
+    krnl.transportDer(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+                           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
+  }
+  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
+  krnl.execute(face, side);
+}
+
+template <typename Cfg>
+void Spacetime<Cfg>::computeBatchedFaceDerivatives(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+  logError() << "The predictor of a damaged material has no device path on the face traces yet.";
+}
+
+template <typename Cfg>
+PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
+  // both sides of a face cost the same
+  return PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(0, 0);
+}
+
+template <typename Cfg>
+PerformanceEstimate Spacetime<Cfg>::metrics() const {
+  auto estimate = PerformanceEstimate::fromKernel<kernel::derivative<Cfg>>();
+  estimate += PerformanceEstimate::fromKernel<kernel::damageStep<Cfg>>();
+  estimate += PerformanceEstimate::fromKernel<kernel::damageTransport<Cfg>>();
+
+  std::uint64_t reals = 0;
+  // the state in, the transported tensor and the source integral out
+  reals += tensor::Q<Cfg>::size() + tensor::I<Cfg>::size() + tensor::sourceI<Cfg>::size();
+  // the geometry of the cell, and the two expansions -- the state's from its first derivative on,
+  // because its zeroth is the state and is counted above, and the one the cell carries beyond it,
+  // which the step writes in full
+  reals += yateto::computeFamilySize<tensor::star<Cfg>>();
+  reals += yateto::computeFamilySize<tensor::dQ<Cfg>>(1);
+  reals += yateto::computeFamilySize<tensor::transportDer<Cfg>>();
+
+  estimate.bytes = reals * sizeof(real);
+  return estimate;
+}
+
+template <typename Cfg>
+void Time<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
+
+template <typename Cfg>
+void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
+                         const real* timeDerivatives,
+                         real timeEvaluated[tensor::I<Cfg>::size()]) {
+  assert((reinterpret_cast<uintptr_t>(timeDerivatives)) % Alignment == 0);
+  assert((reinterpret_cast<uintptr_t>(timeEvaluated)) % Alignment == 0);
+
+  // The columns the transported tensor shares with the state: the Taylor sum the linear solver
+  // evaluates, over its own expansion and its own basis.
+  kernel::derivativeTaylorExpansion<Cfg> krnl;
+  krnl.I = timeEvaluated;
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+    krnl.dQ(i) = timeDerivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+    krnl.power(i) = coeffs.state[i];
+  }
+  krnl.execute();
+
+  // And the columns that are not: out of the expansion projected for them, with the coefficients
+  // of the basis it was projected into. Reconstructing them rather than rebuilding the stress is
+  // the point -- the stress of a cell is a question about that cell's material.
+  kernel::carriedTaylorExpansion<Cfg> carried;
+  carried.I = timeEvaluated;
+  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
+    carried.transportDer(i) = timeDerivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+                              yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
+    carried.extraPower(i) = coeffs.extra[i];
+  }
+  carried.execute();
+}
+
+template <typename Cfg>
+void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
+                              const real* faceDerivatives,
+                              real* faceTrace) {
+  kernel::faceDerivativesAtTime<Cfg> krnl;
+  krnl.faceTraceNeighbor = faceTrace;
+  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
+  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+    krnl.power(i) = coeffs.state[i];
+    krnl.extraPower(i) = coeffs.extra[i];
+  }
+  krnl.execute();
+}
+
+template <typename Cfg>
+void Time<Cfg>::evaluateTraceBatched(
+    SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& coeffs,
+    SEISSOL_GPU_PARAM const real** faceDerivatives,
+    SEISSOL_GPU_PARAM real** faceTraces,
+    SEISSOL_GPU_PARAM std::size_t numElements,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+  logError() << "The predictor of a damaged material has no device path on the face traces yet.";
+}
+
+template <typename Cfg>
+PerformanceEstimate Time<Cfg>::metrics() const {
+  return PerformanceEstimate::fromKernel<kernel::derivativeTaylorExpansion<Cfg>>();
+}
+
+template <typename Cfg>
+void Time<Cfg>::stateToTransport(const real* dofs,
+                                 const NonLinearLocalData<Cfg>& local,
+                                 real* transported) {
+  assert(reinterpret_cast<uintptr_t>(dofs) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(transported) % Alignment == 0);
+
+  kernel::stateToTransport<Cfg> krnl;
+  krnl.bindGlobals(seissol::Pool<Cfg>::host());
+  krnl.Q = dofs;
+  krnl.I = transported;
+  krnl.epsInit = local.epsInit;
+  krnl.materialParameters = local.parameters;
+  krnl.invariantFloor = invariantFloor<real>();
+  krnl.execute();
+}
+
+template <typename Cfg>
+void Solver<Cfg>::accumulateFaceTrace(Real<Cfg>* buffer, const Real<Cfg>* trace) {
+  kernel::accumulateFaceTrace<Cfg> krnl;
+  krnl.faceTraceAccumulated = buffer;
+  krnl.faceTrace = trace;
+  krnl.execute();
+}
+
+#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
+  template class Spacetime<Cfg>;                                                                   \
+  template class Time<Cfg>;                                                                        \
+  template void Solver<Cfg>::accumulateFaceTrace(Real<Cfg>*, const Real<Cfg>*);
+SEISSOL_FOR_EACH_CONFIG_NONLINEARCK(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
+
+} // namespace seissol::kernels::solver::nonlinearck

@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "WavePropagation/Solver/NonLinearCK/Neighbor.h"
+
+#include "Alignment.h"
+#include "Config.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Marker.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
+#include "Core/Parallel/Runtime/Stream.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/NonLinearCK/Solver.h"
+#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/Storage.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <utils/logger.h>
+#include <yateto.h>
+
+namespace seissol::kernels::solver::nonlinearck {
+
+template <typename Cfg>
+void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
+  correctorPrototype_.bindGlobals(*global.onHost);
+  drPrototype_.bindGlobals(*global.onHost);
+}
+
+template <typename Cfg>
+void Neighbor<Cfg>::computeNeighborsIntegral(
+    LTS::Ref<Cfg>& data,
+    const std::array<const real*, Cell::NumFaces>& neighborTraces,
+    const std::array<const real*, Cell::NumFaces>* coupledTraces) {
+  // the cells of a damaged material neighbor only cells of their own family (see
+  // kernels.configboundary in the generator): there is nothing to convert
+  assert(coupledTraces == nullptr ||
+         std::ranges::all_of(*coupledTraces, [](const real* trace) { return trace == nullptr; }));
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
+
+  const auto& cellInformation = data.template get<LTS::CellInformation>();
+  const auto& cellDrMapping = data.template get<LTS::DRMapping>();
+  const auto& localIntegration = data.template get<LTS::LocalIntegration>();
+  const auto& neighboringIntegration = data.template get<LTS::NeighboringIntegration>();
+
+  // added to the DOFs once, for the reason given in LinearCK's Local::computeIntegral
+  alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
+
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
+      // What crosses a rupture face is not a state, so the pair of a regular face is zero here and
+      // running it would buy nothing. What does cross is the flux the friction law imposed, and
+      // this is where it is lifted from the points of the face back onto the cell.
+      assert(reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov) % Alignment == 0);
+      dynamicRupture::kernel::nodalFlux<Cfg> drKrnl = drPrototype_;
+      kernels::bindFaultFluxOperands<Cfg>(drKrnl, cellDrMapping[face].fluxSolver);
+      drKrnl.QInterpolated = cellDrMapping[face].godunov;
+      drKrnl.Q = update;
+      drKrnl.execute(cellDrMapping[face].side, cellDrMapping[face].faceRelation);
+      continue;
+    }
+
+    // The flux of the face, from the two traces: a face without a neighbour reads a trace of zeros
+    // there (LTS::ZeroFaceTrace), so that its own pair, into which its ghost rule is folded, is all
+    // it applies, scaled with its own bound.
+    kernel::faceCorrector<Cfg> krnl = correctorPrototype_;
+    krnl.Q = update;
+    krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
+    krnl.faceTraceNeighbor = neighborTraces[face];
+    krnl.fluxConstant = localIntegration.nApNm1[face];
+    krnl.fluxDissipation = neighboringIntegration.nAmNm1[face];
+    krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
+    krnl.execute(face, cellInformation.traceSides[face]);
+  }
+
+  real* dofs = data.template get<LTS::Dofs>();
+#pragma omp simd
+  for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
+    dofs[i] += update[i];
+  }
+}
+
+template <typename Cfg>
+void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+  logError() << "The neighbor integral of a damaged material has no device path on the face "
+                "traces yet.";
+}
+
+template <typename Cfg>
+std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
+    const std::array<FaceType, Cell::NumFaces>& faceTypes,
+    const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const {
+  PerformanceEstimate estimate;
+  PerformanceEstimate drEstimate;
+  std::uint64_t reals = 2 * tensor::Q<Cfg>::size();
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    if (faceTypes[face] == FaceType::DynamicRupture) {
+      drEstimate += PerformanceEstimate::fromKernel<dynamicRupture::kernel::nodalFlux<Cfg>>(
+          cellDrMapping[face].side, cellDrMapping[face].faceRelation);
+      continue;
+    }
+    estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face, 0);
+    // the two traces and the pair of the face, in two parts
+    reals += 2 * Solver<Cfg>::FaceTraceSize + 3 * tensor::AplusT<Cfg>::size();
+  }
+  estimate.bytes = reals * sizeof(real);
+  return {estimate, drEstimate};
+}
+
+#define SEISSOL_INSTANTIATE(Cfg) template class Neighbor<Cfg>;
+SEISSOL_FOR_EACH_CONFIG_NONLINEARCK(SEISSOL_INSTANTIATE)
+#undef SEISSOL_INSTANTIATE
+
+} // namespace seissol::kernels::solver::nonlinearck

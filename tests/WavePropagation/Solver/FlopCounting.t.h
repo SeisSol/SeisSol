@@ -151,9 +151,9 @@ TEST_CASE_TEMPLATE("Neighbor metrics all Regular" * doctest::test_suite("kernel"
   SUBCASE("Hardware >= nonzero") { CHECK(metric.hardwareFlop >= metric.nonzeroFlop); }
 }
 
-TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),
+                          Cfg,
+                          NeighborMetricsDR) {
   const kernels::Neighbor<Cfg> neighbor;
 
   std::array<FaceType, Cell::NumFaces> faceTypes{};
@@ -189,6 +189,7 @@ TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kerne
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(NeighborMetricsDR, DynamicRuptureConfigs);
 
 // ---------------------------------------------------------------------------
 // Cross-kernel consistency

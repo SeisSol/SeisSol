@@ -442,32 +442,36 @@ void weightAdjustedSameWhereConstant() {
 
 } // namespace faultflux
 
-TEST_CASE_TEMPLATE("The lift of a fault face is the flux of its normal" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("The lift of a fault face is the flux of its normal" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          FaultLiftNormalFlux) {
   faultflux::liftIsNormalFlux<Cfg>();
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftNormalFlux, DynamicRuptureConfigs);
 
-TEST_CASE_TEMPLATE("Pointwise fault lift against the matrix form" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Pointwise fault lift against the matrix form" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          FaultLiftPointwise) {
   // a face carries its lift per point only in a build of one configuration (NodalFaultFlux)
   if constexpr (NodalFaultFlux<Cfg>) {
     faultflux::pointwiseAgainstMatrix<Cfg>();
   }
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftPointwise, DynamicRuptureConfigs);
 
-TEST_CASE_TEMPLATE("A weight-adjusted fault side lifts what a plain one does where the material "
-                   "does not vary" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE(
+    "A weight-adjusted fault side lifts what a plain one does where the material "
+    "does not vary" *
+        doctest::test_suite("dynamicrupture"),
+    Cfg,
+    FaultLiftWeightAdjusted) {
   if constexpr (WeightAdjustable<Cfg> && NodalFaultFlux<Cfg>) {
     faultflux::weightAdjustedSameWhereConstant<Cfg>();
   }
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftWeightAdjusted, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

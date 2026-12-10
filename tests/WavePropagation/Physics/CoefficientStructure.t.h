@@ -300,7 +300,9 @@ TEST_CASE_TEMPLATE_APPLY(CoefficientOrigins, MaterialConfigs);
 /// entries. This holds that, including where one side is acoustic and where
 /// there is no other side at all. The table of these scalars is the one of the first
 /// configuration.
-TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Flux decomposition" * doctest::test_suite("model"),
+                          Cfg,
+                          FluxDecomposition) {
   using real = Real<Cfg>;
   if (seissol::generated::OperatorTables<Cfg>::FluxNumCoefficients == 0) {
     // The operator of a face is not these scalars for every layout: one that
@@ -425,6 +427,7 @@ TEST_CASE_TEMPLATE("Flux decomposition" * doctest::test_suite("model"), Cfg, SEI
   SUBCASE("free surface") { check(false, false, seissol::FaceType::FreeSurface); }
   SUBCASE("free surface, acoustic") { check(true, true, seissol::FaceType::FreeSurface); }
 }
+TEST_CASE_TEMPLATE_APPLY(FluxDecomposition, LinearConfigs);
 
 /// The two cells sharing a face parametrise it differently, and the generated
 /// fP carries the map between the two in the modal basis with a mass factor.
@@ -493,9 +496,9 @@ TEST_CASE_TEMPLATE("Face orientation renumbering" * doctest::test_suite("model")
 /// -- one block per relaxation mechanism, wherever that solver puts it -- so a
 /// block placed at the wrong offset, or a relaxation frequency counted twice,
 /// shows up here.
-TEST_CASE_TEMPLATE("Source assembly from coefficients" * doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Source assembly from coefficients" * doctest::test_suite("model"),
+                          Cfg,
+                          SourceAssembly) {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
   using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, Material>;
@@ -527,6 +530,7 @@ TEST_CASE_TEMPLATE("Source assembly from coefficients" * doctest::test_suite("mo
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(SourceAssembly, LinearConfigs);
 
 TEST_CASE_TEMPLATE_DEFINE("Star assembly from coefficients" * doctest::test_suite("model"),
                           Cfg,

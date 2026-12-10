@@ -38,6 +38,7 @@
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
 #include "WavePropagation/Solver/Solver.h"
@@ -341,10 +342,7 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
               if (resetBuffers) {
                 std::memcpy(buffer, trace, TraceSize * sizeof(real));
               } else {
-#pragma omp simd
-                for (std::size_t dof = 0; dof < TraceSize; ++dof) {
-                  buffer[dof] += trace[dof];
-                }
+                kernels::accumulateFaceTrace<Cfg>(buffer, trace);
               }
             }
           }

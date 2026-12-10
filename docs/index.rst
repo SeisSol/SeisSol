@@ -129,6 +129,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   strong-scaling
   attenuation
   physical-models
+  damage
   scaling
   known-issues
   breaking-changes-backward-compatibility

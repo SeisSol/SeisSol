@@ -180,6 +180,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   alignas(Alignment) real timeEvaluated[tensor::Q<Cfg>::size()]{};
+  // what the predictor and the time kernel reconstruct: the state, or what a cell transports where
+  // that is more (kernels::TransportsMoreThanState)
+  alignas(Alignment) real timeTransported[SolverOf<Cfg>::IntegralsSize]{};
   alignas(Alignment) real timeEvaluatedAtPoint[tensor::QAtPoint<Cfg>::size()]{};
   alignas(Alignment)
       real timeEvaluatedDerivativesAtPoint[tensor::QDerivativeAtPoint<Cfg>::size()]{};
@@ -251,7 +254,7 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
                                  timeStepWidth,
                                  tmpReceiverData,
                                  tmp,
-                                 timeEvaluated, // useless but the interface requires it
+                                 timeTransported, // useless but the interface requires it
                                  timeDerivatives,
                                  /*updateDisplacement=*/false);
 
@@ -259,7 +262,16 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
     for (std::size_t step = 0; step < samplingSteps; ++step) {
       const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStepWidth);
 
-      timeKernel_.evaluate(coeffs, timeDerivatives, timeEvaluated);
+      if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+        // the state, read back out of what the cell transports
+        timeKernel_.evaluate(coeffs, timeDerivatives, timeTransported);
+        kernel::transportToState<Cfg> toState;
+        toState.I = timeTransported;
+        toState.Q = timeEvaluated;
+        toState.execute();
+      } else {
+        timeKernel_.evaluate(coeffs, timeDerivatives, timeEvaluated);
+      }
 
       for (std::size_t j = 0; j < receiverCell.receiverIds.size(); ++j) {
         const auto receiverId = receiverCell.receiverIds[j];
