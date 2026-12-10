@@ -90,6 +90,10 @@ RIEMANN_MATERIAL = {
     "viscoacoustic": "acoustic",
     "anisotropic": "elastic",
     "poroelastic": "poroelastic",
+    # a damaged solid hands its neighbours what it transports (its strain, its
+    # velocity and the stress it evaluates), not the quantities of an elastic
+    # Riemann problem: a family of its own, coupled to none of the others
+    "damage": "damage",
 }
 
 #: The families, by the materials whose quantities their Riemann problems have:
@@ -174,7 +178,9 @@ def plans(config_args):
         coupled = {
             other: orders[(other, simulations)]
             for other in FAMILIES
-            if other != material and (other, simulations) in orders
+            if material in FAMILIES
+            and other != material
+            and (other, simulations) in orders
         }
         with_family = counts.get((material, simulations), 0) > 1
         result.append(

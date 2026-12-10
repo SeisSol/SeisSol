@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_NEIGHBOR_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_NEIGHBOR_H_
+
+#include "Core/Common/Real.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
+#include "GeneratedCode/kernel.h"
+#include "WavePropagation/Solver/Neighbor.h"
+
+namespace seissol::kernels::solver::nonlinearck {
+
+/// The corrector of every face of a damaged cell: the flux of the face, formed from the cell's own
+/// trace of what it transports and the one its neighbour wrote there (a trace of zeros where there
+/// is no neighbour, whose ghost rule the pair of the face carries), and the flux a fault imposes
+/// on its faces.
+template <typename Cfg>
+class Neighbor : public NeighborKernel<Cfg> {
+  public:
+  using real = Real<Cfg>;
+
+  void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
+  void computeNeighborsIntegral(
+      LTS::Ref<Cfg>& data,
+      const std::array<const real*, Cell::NumFaces>& neighborTraces,
+      const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
+
+  void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
+                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+
+  [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
+      metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
+              const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
+
+  private:
+  kernel::faceCorrector<Cfg> correctorPrototype_;
+  dynamicRupture::kernel::nodalFlux<Cfg> drPrototype_;
+};
+
+} // namespace seissol::kernels::solver::nonlinearck
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_NEIGHBOR_H_

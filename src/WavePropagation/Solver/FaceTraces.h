@@ -22,6 +22,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -56,6 +57,22 @@ void writeFaceTraces(const KernelT& prototype,
 /// face, at `faceDerivatives`: one trace per derivative, each with the modes it reaches, one after
 /// the other (SpacetimeKernel::computeFaceDerivatives); for a predictor without derivatives, its
 /// one trace.
+/// Adds the trace `trace` of a step to the trace `buffer` a neighbor with a larger time step reads
+/// (BufferType::AccumulatedIntegrals): a sum, unless the solver of the configuration `Cfg` folds a
+/// trace into it otherwise (a nonlinear solver keeps the bounds of its waves as a maximum), which
+/// it says with a function of its own.
+template <typename Cfg>
+void accumulateFaceTrace(Real<Cfg>* buffer, const Real<Cfg>* trace) {
+  if constexpr (requires { SolverOf<Cfg>::accumulateFaceTrace(buffer, trace); }) {
+    SolverOf<Cfg>::accumulateFaceTrace(buffer, trace);
+  } else {
+#pragma omp simd
+    for (std::size_t dof = 0; dof < SolverOf<Cfg>::FaceTraceSize; ++dof) {
+      buffer[dof] += trace[dof];
+    }
+  }
+}
+
 template <typename Cfg, typename KernelT, typename PtrT>
 void bindFaceDerivatives(KernelT& krnl, PtrT* faceDerivatives) {
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::faceDerivatives<Cfg>>(); ++i) {

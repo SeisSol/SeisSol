@@ -57,6 +57,9 @@ struct PoroElasticMaterial : public ElasticMaterial {
   static constexpr auto RotationGroups = PrimaryGroups;
   template <typename SolverT>
   static constexpr auto InverseRotationGroups = PrimaryGroups;
+  /// What crosses a face is the state here, so its rotation is the
+  /// state's.
+  static constexpr auto TransportGroups = PrimaryGroups;
 
   /// The fluid velocities relax against the solid ones through Biot drag.
   static constexpr std::array StiffSourceRows{StiffSourceRow{.quantity = 10, .target = 6},

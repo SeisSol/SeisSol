@@ -119,6 +119,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--order" ${ORDER}
      "--numMechanisms" ${NUMBER_OF_MECHANISMS}
      "--memLayout" ${MEMORY_LAYOUT}
+     "--damage_points" ${DAMAGE_POINTS}
      "--multipleSimulations" ${NUMBER_OF_FUSED_SIMULATIONS}
      "--PlasticityMethod" ${PLASTICITY_METHOD}
      "--material_points" ${MATERIAL_POINTS}

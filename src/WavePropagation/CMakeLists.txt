@@ -63,6 +63,14 @@ if ("stp" IN_LIST SEISSOL_SOLVERS_USED)
     )
   target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_STP)
 endif()
+if ("nonlinearck" IN_LIST SEISSOL_SOLVERS_USED)
+  target_sources(seissol-wavepropagation PRIVATE
+    Solver/NonLinearCK/Local.cpp
+    Solver/NonLinearCK/Neighbor.cpp
+    Solver/NonLinearCK/Time.cpp
+    )
+  target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_KERNELS_NONLINEARCK)
+endif()
 
 target_link_libraries(seissol-wavepropagation PUBLIC seissol-common-properties)
 # the wave propagation uses the core

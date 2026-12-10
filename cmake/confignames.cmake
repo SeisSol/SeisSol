@@ -16,15 +16,16 @@
 # has its folder in src/WavePropagation/Physics, named so, with its Datastructures.h, Energy.h and
 # Setup.h, which the build gathers (src/configprint.cmake), and its kind of material (MaterialType)
 # is named so as well, capitalized.
-set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic viscoacoustic)
+set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic viscoacoustic damage)
 
 # The solvers that advance the cells of a configuration in time (SOLVER), by their names in the
 # build. A solver has its folder in src/WavePropagation/Solver, named after its kind of solver
 # (SolverType, SEISSOL_SOLVER_TYPE_<solver>), with its Solver.h (seissol::kernels::solver::<solver>
 # ::Solver), its Setup.h and maybe a Storage.h, which the build gathers (src/configprint.cmake).
-set(SEISSOL_SOLVERS linearck linearckanelastic stp)
+set(SEISSOL_SOLVERS linearck linearckanelastic stp nonlinearck)
 set(SEISSOL_SOLVER_TYPE_linearck LinearCK)
 set(SEISSOL_SOLVER_TYPE_linearckanelastic LinearCKAnelastic)
+set(SEISSOL_SOLVER_TYPE_nonlinearck NonLinearCK)
 set(SEISSOL_SOLVER_TYPE_stp STP)
 
 # The solvers each material can be built with, the one it takes by default first.
@@ -34,6 +35,7 @@ set(SOLVERS_anisotropic   linearck)
 set(SOLVERS_poroelastic   stp)
 set(SOLVERS_viscoelastic  linearckanelastic linearck)
 set(SOLVERS_viscoacoustic linearckanelastic linearck)
+set(SOLVERS_damage        nonlinearck)
 
 # The named sets: SEISSOL_CONFIG_SETS lists their names, SEISSOL_CONFIG_SET_<name> the
 # configurations of each.

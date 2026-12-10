@@ -72,6 +72,7 @@ foreach(_base RANGE ${_base_last})
 endforeach()
 set(_curved_skipped)
 set(_nodal_skipped)
+set(_nodal_unsupported)
 foreach(_base RANGE ${_base_last})
   foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
     list(GET SEISSOL_CONFIG_${FIELD} ${_base} _base_${FIELD})
@@ -85,6 +86,10 @@ foreach(_base RANGE ${_base_last})
       # points, and tensorforge asks for more shared memory for it than a block has (144 KiB
       # against 99 KiB on sm_120, order 6, double precision)
       list(APPEND _nodal_skipped ${_base_name})
+    elseif (_base_solver STREQUAL "nonlinearck")
+      # the operator of a damaged material follows its state, at the points its step samples, from
+      # the material of the cell; a material that varies inside the cell is not done for it
+      list(APPEND _nodal_unsupported ${_base_name})
     else()
       list(APPEND _variants nodal)
     endif()
@@ -108,9 +113,33 @@ foreach(_base RANGE ${_base_last})
     list(APPEND SEISSOL_CONFIG_BASES ${_base})
   endforeach()
 endforeach()
+# a build of damaged configurations alone does not compile yet: the code every configuration runs
+# names kernels of the linear solvers that the nonlinear one has none of
+set(_linear_bases 0)
+foreach(_base RANGE ${_base_last})
+  list(GET SEISSOL_CONFIG_MATERIALS ${_base} _material)
+  seissol_solver_of(_solver ${_material})
+  if (NOT _solver STREQUAL "nonlinearck")
+    math(EXPR _linear_bases "${_linear_bases} + 1")
+  elseif (WITH_GPU)
+    # the nonlinear solver has no device paths yet
+    message(FATAL_ERROR "The damaged configurations run on the host only for now; leave them out "
+      "of a build for a GPU (see docs/damage.rst).")
+  endif()
+endforeach()
+if (_linear_bases EQUAL 0)
+  message(FATAL_ERROR "A build with damaged configurations needs a configuration of a linear "
+    "solver besides them for now, e.g. CONFIGS=elastic-o4-f64;damage-o4-f64 (see docs/damage.rst).")
+endif()
+
 if (_nodal_skipped)
   message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
     "${_nodal_skipped}: the space-time predictor at the samples does not fit into a block of a GPU.")
+endif()
+if (_nodal_unsupported)
+  message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
+    "${_nodal_unsupported}: the operator of a damaged material follows its state, from the "
+    "material of the cell.")
 endif()
 if (_curved_skipped)
   list(LENGTH _curved_skipped _curved_skipped_count)

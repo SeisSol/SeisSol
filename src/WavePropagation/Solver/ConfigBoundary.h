@@ -72,7 +72,8 @@ constexpr std::size_t FamilyOf = model::familyIndex<model::MaterialOf<Cfg>>();
 /// The conversion of Convertible between configurations of different families.
 template <typename Cfg, typename NeighborCfg>
 constexpr bool CoupledConvertible =
-    FamilyOf<Cfg> != FamilyOf<NeighborCfg> &&
+    FamilyOf<Cfg> != FamilyOf<NeighborCfg> && FamilyOf<Cfg> != model::NoFamily &&
+    FamilyOf<NeighborCfg> != model::NoFamily &&
     generated::ConfigBoundaryKernels<Cfg>::CoupledHost[FamilyOf<NeighborCfg>] &&
     generated::ConfigBoundaryKernels<NeighborCfg>::ToCanonicalHost &&
     Cfg::NumSimulations == NeighborCfg::NumSimulations;

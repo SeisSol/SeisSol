@@ -132,7 +132,8 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     // (a box has no material for them, see solver::BoxSimulation)
-    if constexpr (model::MaterialOf<Cfg>::Type != model::MaterialType::Poroelastic) {
+    if constexpr (model::MaterialOf<Cfg>::Type != model::MaterialType::Poroelastic &&
+                  model::MaterialOf<Cfg>::Type != model::MaterialType::Damage) {
       const auto config = configIdOf<Cfg>();
       CAPTURE(config);
       // twice in the same process: nothing of the first simulation may stay behind

@@ -5,47 +5,52 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_KERNELS_NONLINEARCK_SETUP_H_
-#define SEISSOL_SRC_KERNELS_NONLINEARCK_SETUP_H_
-
-// IWYU pragma: begin_exports
-
-#include "Kernels/NonLinearCK/Local.h"
-#include "Kernels/NonLinearCK/Neighbor.h"
-#include "Kernels/NonLinearCK/Time.h"
-
-// IWYU pragma: end_exports
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SETUP_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SETUP_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/quantities.h"
-#include "Kernels/NonLinearCK/Solver.h"
+#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Solver/NonLinearCK/Data.h"
+#include "WavePropagation/Solver/NonLinearCK/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <utils/logger.h>
 
 namespace seissol::model {
-
-/// What a dissipation matrix is written through.
-// (note: the nullptr cast is needed to differentiate const vs non-const view)
-using ProjectorView = decltype(init::fluxDissipation::view::create(static_cast<real*>(nullptr)));
 
 /**
  * The initial strain is a material parameter that the kernels read as a
  * tensor, so it is converted once, here, rather than at every timestep: the
  * material holds it in double and the kernels work in the solver's precision.
  */
-template <typename MaterialT>
-struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
-    : public SolverSetupDefaults<kernels::solver::nonlinearck::Solver, MaterialT> {
-  static void initializeSpecificLocalData(const MaterialT& material,
-                                          double /*timeStepWidth*/,
-                                          typename MaterialT::Solver::LocalData* localData) {
-    auto epsInit = init::epsInit::view::create(localData->epsInit);
+template <typename Cfg, typename MaterialT>
+struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
+    : public SolverSetupDefaults<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT> {
+  using real = Real<Cfg>;
+  /// What a dissipation matrix is written through.
+  // (note: the nullptr cast is needed to differentiate const vs non-const view)
+  using ProjectorView =
+      decltype(init::fluxDissipation<Cfg>::view::create(static_cast<real*>(nullptr)));
+
+  static void initializeSpecificLocalData(
+      const MaterialT& material,
+      double /*timeStepWidth*/,
+      kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
+    auto epsInit = init::epsInit<Cfg>::view::create(localData->epsInit);
     epsInit.setZero();
     epsInit(0) = material.epsInitXX;
     epsInit(1) = material.epsInitYY;
@@ -60,8 +65,9 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
     // drift apart: a parameter in the wrong slot would be a different
     // material, silently.
     const auto set = [&](std::string_view name, double value) {
-      for (std::size_t i = 0; i < generated::MaterialParameterNames.size(); ++i) {
-        if (generated::MaterialParameterNames[i] == name) {
+      const auto& names = generated::Quantities<Cfg>::MaterialParameterNames;
+      for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i] == name) {
           localData->parameters[i] = static_cast<real>(value);
           return;
         }
@@ -141,10 +147,10 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
                                      const MaterialT& material,
                                      ProjectorView& pressure,
                                      ProjectorView& shear) {
-    real rotationData[tensor::ghostMap::size()]{};
-    real inverseData[tensor::ghostMap::size()]{};
-    auto rotation = init::ghostMap::view::create(rotationData);
-    auto inverse = init::ghostMap::view::create(inverseData);
+    real rotationData[tensor::ghostMap<Cfg>::size()]{};
+    real inverseData[tensor::ghostMap<Cfg>::size()]{};
+    auto rotation = init::ghostMap<Cfg>::view::create(rotationData);
+    auto inverse = init::ghostMap<Cfg>::view::create(inverseData);
     rotation.setZero();
     inverse.setZero();
     model::detail::writeRotationBlocks<false>(
@@ -168,13 +174,13 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
 
     // Voigt order, so the normal component of a face frame is 0 and the two
     // shear components naming it are 3 and 5.
-    const std::array<FamilyEntry, 2> Pressure{
+    const std::array<FamilyEntry, 2> pressureFamily{
         {{StrainRow + 0, StressColumn + 0, 1.0 / (lambda + 2.0 * mu)},
          {VelocityRow + 0, VelocityColumn + 0, 1.0}}};
-    const std::array<FamilyEntry, 4> Shear{{{StrainRow + 3, StressColumn + 3, 0.5 / mu},
-                                            {StrainRow + 5, StressColumn + 5, 0.5 / mu},
-                                            {VelocityRow + 1, VelocityColumn + 1, 1.0},
-                                            {VelocityRow + 2, VelocityColumn + 2, 1.0}}};
+    const std::array<FamilyEntry, 4> shearFamily{{{StrainRow + 3, StressColumn + 3, 0.5 / mu},
+                                                  {StrainRow + 5, StressColumn + 5, 0.5 / mu},
+                                                  {VelocityRow + 1, VelocityColumn + 1, 1.0},
+                                                  {VelocityRow + 2, VelocityColumn + 2, 1.0}}};
 
     // Per pair of groups rather than over the block: a rotation mixes the rows
     // of a group among themselves and no further, so the conjugation is zero
@@ -202,10 +208,11 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
         }
       }
     };
-    conjugate(Pressure, StrainRow, StrainExtent, StressColumn, StrainExtent, pressure);
-    conjugate(Pressure, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, pressure);
-    conjugate(Shear, StrainRow, StrainExtent, StressColumn, StrainExtent, shear);
-    conjugate(Shear, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, shear);
+    conjugate(pressureFamily, StrainRow, StrainExtent, StressColumn, StrainExtent, pressure);
+    conjugate(
+        pressureFamily, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, pressure);
+    conjugate(shearFamily, StrainRow, StrainExtent, StressColumn, StrainExtent, shear);
+    conjugate(shearFamily, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, shear);
   }
 
   static void assembleTabulatedFaceFlux(FaceType faceType,
@@ -220,7 +227,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
                                         real* aMinusT,
                                         real* aMinusTShear,
                                         bool upwind) {
-    static_assert(tensor::fluxConstant::size() == tensor::AplusT::size(),
+    static_assert(tensor::fluxConstant<Cfg>::size() == tensor::AplusT<Cfg>::size(),
                   "The constant half of the flux solver is stored in the slot of the "
                   "solver it is half of.");
 
@@ -248,7 +255,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
                  << static_cast<int>(faceType) << "yet.";
     }
 
-    kernel::damageFluxSolver fluxSolver;
+    kernel::damageFluxSolver<Cfg> fluxSolver;
     // Scale with |S_side|/|J|, negated because the flux matrices are
     // subtracted -- as the linear path does a few lines further down.
     // An outflow face applies its own half twice, since the ghost
@@ -258,7 +265,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
     fluxSolver.rhoInv = 1.0 / materialLocal.rho;
     fluxSolver.faceNormal = normalData;
     fluxSolver.fluxConstant = aPlusT;
-    fluxSolver.bindGlobals(Pool::host());
+    fluxSolver.bindGlobals(seissol::Pool<Cfg>::host());
     fluxSolver.execute();
 
     // The dissipation of a face with a neighbour is the identity on
@@ -271,8 +278,8 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
     // bound scales every mode -- and the first bound is the larger of the
     // two, so that is Rusanov. The two projectors mean each family is scaled
     // with its own speed, and the modes that do not propagate with neither.
-    auto dissipation = init::fluxDissipation::view::create(aMinusT);
-    auto shear = init::fluxDissipation::view::create(aMinusTShear);
+    auto dissipation = init::fluxDissipation<Cfg>::view::create(aMinusT);
+    auto shear = init::fluxDissipation<Cfg>::view::create(aMinusTShear);
     dissipation.setZero();
     shear.setZero();
     if (!outflow && !rupture) {
@@ -280,7 +287,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
         writeUpwindDissipation(
             normal, tangent1, tangent2, 0.5 * faceScale, materialLocal, dissipation, shear);
       } else {
-        for (std::size_t row = 0; row < generated::CoupledQuantities; ++row) {
+        for (std::size_t row = 0; row < generated::Quantities<Cfg>::CoupledQuantities; ++row) {
           dissipation(row, row) = 0.5 * faceScale;
         }
       }
@@ -297,21 +304,21 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
       // so the map is the rotation there, the signs, and the rotation
       // back. It is folded into the pair here, which is why a free
       // surface costs a regular face's arithmetic afterwards.
-      real toGlobalData[tensor::ghostMap::size()]{};
-      real toFaceData[tensor::ghostMap::size()]{};
-      auto toGlobal = init::ghostMap::view::create(toGlobalData);
-      auto toFace = init::ghostMap::view::create(toFaceData);
+      real toGlobalData[tensor::ghostMap<Cfg>::size()]{};
+      real toFaceData[tensor::ghostMap<Cfg>::size()]{};
+      auto toGlobal = init::ghostMap<Cfg>::view::create(toGlobalData);
+      auto toFace = init::ghostMap<Cfg>::view::create(toFaceData);
       toGlobal.setZero();
       toFace.setZero();
       model::detail::writeRotationBlocks<false>(
-          model::MaterialT::TransportGroups, normal, tangent1, tangent2, toGlobal);
+          MaterialT::TransportGroups, normal, tangent1, tangent2, toGlobal);
       model::detail::writeRotationBlocks<true>(
-          model::MaterialT::TransportGroups, normal, tangent1, tangent2, toFace);
+          MaterialT::TransportGroups, normal, tangent1, tangent2, toFace);
 
-      std::array<real, tensor::ghostMap::Shape[0]> mirror{};
+      std::array<real, tensor::ghostMap<Cfg>::Shape[0]> mirror{};
       mirror.fill(1.0);
       std::size_t offset = 0;
-      for (const auto& group : model::MaterialT::TransportGroups) {
+      for (const auto& group : MaterialT::TransportGroups) {
         if (group.kind == model::QuantityKind::SymTensor2) {
           for (const auto component : model::SymTensor2Traction) {
             mirror[offset + component] = -1.0;
@@ -320,21 +327,21 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
         offset += group.extent();
       }
 
-      real ghostData[tensor::ghostMap::size()]{};
-      auto ghost = init::ghostMap::view::create(ghostData);
+      real ghostData[tensor::ghostMap<Cfg>::size()]{};
+      auto ghost = init::ghostMap<Cfg>::view::create(ghostData);
       ghost.setZero();
-      for (std::size_t row = 0; row < tensor::ghostMap::Shape[0]; ++row) {
-        for (std::size_t column = 0; column < tensor::ghostMap::Shape[1]; ++column) {
+      for (std::size_t row = 0; row < tensor::ghostMap<Cfg>::Shape[0]; ++row) {
+        for (std::size_t column = 0; column < tensor::ghostMap<Cfg>::Shape[1]; ++column) {
           real sum = 0.0;
-          for (std::size_t k = 0; k < tensor::ghostMap::Shape[0]; ++k) {
+          for (std::size_t k = 0; k < tensor::ghostMap<Cfg>::Shape[0]; ++k) {
             sum += toGlobal(row, k) * mirror[k] * toFace(k, column);
           }
           ghost(row, column) = sum;
         }
       }
 
-      real foldedData[tensor::fluxFolded::size()]{};
-      kernel::damageFluxGhost fold;
+      real foldedData[tensor::fluxFolded<Cfg>::size()]{};
+      kernel::damageFluxGhost<Cfg> fold;
       fold.ghostMap = ghostData;
       fold.fluxFolded = foldedData;
       // Every matrix the two halves are assembled from, with the sign the
@@ -349,7 +356,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
         fold.ghostSign = sign;
         fold.fluxSource = slot;
         fold.execute();
-        std::copy_n(foldedData, tensor::fluxFolded::size(), slot);
+        std::copy_n(foldedData, tensor::fluxFolded<Cfg>::size(), slot);
       }
     }
   }
@@ -367,19 +374,19 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver, MaterialT>
   template <typename KernelT>
   static void bindFaultTimeCoefficient(KernelT& krnl,
                                        std::size_t index,
-                                       const kernels::TimeCoefficients& coeffs,
+                                       const kernels::TimeCoefficients<Cfg>& coeffs,
                                        std::size_t power) {
     krnl.coeffDR(index) = coeffs.state[power];
     krnl.extraCoeffDR(index) = coeffs.extra[power];
   }
 
-  static void
-      initializeSpecificNeighborData(const MaterialT& material,
-                                     typename MaterialT::Solver::NeighborData* neighborData) {
+  static void initializeSpecificNeighborData(
+      const MaterialT& material,
+      kernels::solver::nonlinearck::NonLinearNeighborData<Cfg>* neighborData) {
     neighborData->maxWaveSpeedBound.fill(static_cast<real>(material.getMaxWaveSpeed()));
   }
 };
 
 } // namespace seissol::model
 
-#endif // SEISSOL_SRC_KERNELS_NONLINEARCK_SETUP_H_
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SETUP_H_

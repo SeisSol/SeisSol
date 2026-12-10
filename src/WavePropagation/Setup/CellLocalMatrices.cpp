@@ -42,6 +42,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -59,6 +60,31 @@
 namespace seissol::initializer {
 
 namespace {
+
+/// Whether the solver of the configuration `Cfg` builds the flux solvers of a face from a table of
+/// its own rather than from a Godunov state (see SolverSetup::assembleTabulatedFaceFlux).
+/// Whether the material of the configuration `Cfg` keeps the geometry of a cell in place of its
+/// star matrices, from which its solver assembles the operator per step (see
+/// MaterialSetup::fillStarMatrices).
+template <typename Cfg>
+constexpr bool starFromGeometry() {
+  using MaterialT = model::MaterialOf<Cfg>;
+  return requires(const MaterialT& material,
+                  const std::array<double, Cell::Dim>& gradient,
+                  LocalIntegrationData<Cfg>& data) {
+    seissol::model::MaterialSetup<MaterialT>::fillStarMatrices(
+        material, gradient, gradient, gradient, data.starMatrices);
+  };
+}
+
+template <typename Cfg>
+constexpr bool fluxSolverFromTable() {
+  if constexpr (requires { kernels::SolverOf<Cfg>::FluxSolverFromTable; }) {
+    return kernels::SolverOf<Cfg>::FluxSolverFromTable;
+  } else {
+    return false;
+  }
+}
 
 template <typename Cfg>
 void setStarMatrix(const Real<Cfg>* matAT,
@@ -160,15 +186,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
 #pragma omp parallel
   {
-    real matATData[tensor::star<Cfg>::size(0)]{};
-    real matATtildeData[tensor::star<Cfg>::size(0)]{};
-    real matBTData[tensor::star<Cfg>::size(1)]{};
-    real matCTData[tensor::star<Cfg>::size(2)]{};
-    auto matAT = init::star<Cfg>::template view<0>::create(matATData);
     // matAT with elastic parameters in local coordinate system, used for flux kernel
-    auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
-    auto matBT = init::star<Cfg>::template view<0>::create(matBTData);
-    auto matCT = init::star<Cfg>::template view<0>::create(matCTData);
+    real matATtildeData[tensor::star<Cfg>::size(0)]{};
 
     real matTData[seissol::tensor::T<Cfg>::size()]{};
     real matTinvData[seissol::tensor::Tinv<Cfg>::size()]{};
@@ -262,7 +281,18 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             localIntegration[cell].materialCoefficients[i][0] = coefficients[i];
           }
         }
+      } else if constexpr (starFromGeometry<Cfg>()) {
+        // the operator of a cell whose material follows its state is assembled per step, from the
+        // rows of the Jacobian that the cell keeps in place of its star matrices
+        seissol::model::MaterialSetup<model::MaterialOf<Cfg>>::fillStarMatrices(
+            materialLocal, gradXi, gradEta, gradZeta, localIntegration[cell].starMatrices);
       } else {
+        real matATData[tensor::star<Cfg>::size(0)]{};
+        real matBTData[tensor::star<Cfg>::size(1)]{};
+        real matCTData[tensor::star<Cfg>::size(2)]{};
+        auto matAT = init::star<Cfg>::template view<0>::create(matATData);
+        auto matBT = init::star<Cfg>::template view<0>::create(matBTData);
+        auto matCT = init::star<Cfg>::template view<0>::create(matCTData);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 0, matAT);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 1, matBT);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 2, matCT);
@@ -286,6 +316,52 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         MeshTools::normalize(normal, normal);
         MeshTools::normalize(tangent1, tangent1);
         MeshTools::normalize(tangent2, tangent2);
+
+        const auto isSpecialBC = [&](std::int8_t side) {
+          const auto hasDRFace = [](const CellLocalInformation& ci) {
+            bool hasAtLeastOneDRFace = false;
+            for (size_t i = 0; i < Cell::NumFaces; ++i) {
+              if (ci.faceTypes[i] == FaceType::DynamicRupture) {
+                hasAtLeastOneDRFace = true;
+              }
+            }
+            return hasAtLeastOneDRFace;
+          };
+          const bool thisCellHasAtLeastOneDRFace = hasDRFace(cellInformation[cell]);
+          const auto& neighborID = secondaryInformation[cell].faceNeighbors[side];
+          const bool neighborBehindSideHasAtLeastOneDRFace =
+              neighborID != StoragePosition::NullPosition &&
+              hasDRFace(ltsStorage.lookup<LTS::CellInformation>(neighborID));
+          const bool adjacentDRFaceExists =
+              thisCellHasAtLeastOneDRFace || neighborBehindSideHasAtLeastOneDRFace;
+          return (cellInformation[cell].faceTypes[side] == FaceType::Regular) &&
+                 adjacentDRFaceExists;
+        };
+
+        // check if we're on a face that has an adjacent cell with DR face
+        const auto fluxDefault = isSpecialBC(side) ? parameters.fluxNearFault : parameters.flux;
+
+        // A solver whose cells transport more than their state builds the pair of matrices of a
+        // face from the flux of the face normal, as there is no Godunov state of what it
+        // transports (SolverSetup::assembleTabulatedFaceFlux): the constant half into the local
+        // flux solver, the dissipation of the two wave families into the neighboring one and into
+        // the data of the solver; an upwind flux where the run asks for Godunov's.
+        if constexpr (fluxSolverFromTable<Cfg>()) {
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+              assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
+                                        side,
+                                        surface,
+                                        volume,
+                                        normal,
+                                        tangent1,
+                                        tangent2,
+                                        materialLocal,
+                                        localIntegration[cell].nApNm1[side],
+                                        neighboringIntegration[cell].nAmNm1[side],
+                                        neighboringIntegration[cell].specific.nAmNm1Shear[side],
+                                        fluxDefault == parameters::NumericalFlux::Godunov);
+          continue;
+        }
 
         // Defines a rotation matrix for computing material properties in face-local coordinates
         // for anisotropy. It has no effect for isotropic materials.
@@ -367,10 +443,15 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 nLocalData, materialLocal, neighborMaterial, faceType, qGodLocal, qGodNeighbor);
           }
         });
-        liftedCoefficientMatrix<Cfg>(
-            seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
-            weightAdjusted,
-            matATtilde);
+        // (a solver with a table of its own for the flux solvers of a face does not get here, see
+        // above; its star matrices are no coefficient matrix to lift)
+        if constexpr (!fluxSolverFromTable<Cfg>()) {
+          auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
+          liftedCoefficientMatrix<Cfg>(
+              seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
+              weightAdjusted,
+              matATtilde);
+        }
 
         // Calculate transposed T and Tinv instead
         seissol::model::getFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, matT, matTinv);
@@ -378,27 +459,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // Scale with |S_side|/|J| and multiply with -1 as the flux matrices
         // must be subtracted.
         const double fluxScale = -2.0 * surface / (6.0 * volume);
-
-        const auto isSpecialBC = [&](std::int8_t side) {
-          const auto hasDRFace = [](const CellLocalInformation& ci) {
-            bool hasAtLeastOneDRFace = false;
-            for (size_t i = 0; i < Cell::NumFaces; ++i) {
-              if (ci.faceTypes[i] == FaceType::DynamicRupture) {
-                hasAtLeastOneDRFace = true;
-              }
-            }
-            return hasAtLeastOneDRFace;
-          };
-          const bool thisCellHasAtLeastOneDRFace = hasDRFace(cellInformation[cell]);
-          const auto& neighborID = secondaryInformation[cell].faceNeighbors[side];
-          const bool neighborBehindSideHasAtLeastOneDRFace =
-              neighborID != StoragePosition::NullPosition &&
-              hasDRFace(ltsStorage.lookup<LTS::CellInformation>(neighborID));
-          const bool adjacentDRFaceExists =
-              thisCellHasAtLeastOneDRFace || neighborBehindSideHasAtLeastOneDRFace;
-          return (cellInformation[cell].faceTypes[side] == FaceType::Regular) &&
-                 adjacentDRFaceExists;
-        };
 
         const auto wavespeedLocal = materialLocal.getMaxWaveSpeed();
         const auto wavespeedNeighbor = material[cell].neighbor[side]->getMaxWaveSpeed();
@@ -425,9 +485,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             rusanovMinusView(i, i) = -wavespeed * 0.5;
           }
         }
-
-        // check if we're on a face that has an adjacent cell with DR face
-        const auto fluxDefault = isSpecialBC(side) ? parameters.fluxNearFault : parameters.flux;
 
         const auto enforceGodunovBc =
             boundaryProperties(cellInformation[cell].faceTypes[side]).enforcesGodunovFlux;

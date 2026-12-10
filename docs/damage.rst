@@ -326,23 +326,33 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Local time stepping                       | yes, and as accurate as for a linear material    |
 +-------------------------------------------+--------------------------------------------------+
-| GPU                                       | yes, with the same boundaries, dynamic rupture   |
-|                                           | and local time stepping as on the host           |
+| GPU                                       | not yet: the device paths of the solver follow   |
 +-------------------------------------------+--------------------------------------------------+
-| Single precision                          | yes, on the host and on the GPU                  |
+| Single precision                          | yes, on the host                                 |
 +-------------------------------------------+--------------------------------------------------+
-| Dynamic rupture                           | yes, through a nodal matrix impedance            |
+| Dynamic rupture                           | not yet: a fault face of a damaged cell stops    |
+|                                           | the run; it follows, through a nodal matrix      |
+|                                           | impedance                                        |
 +-------------------------------------------+--------------------------------------------------+
 | Plasticity                                | no -- the rheology already carries the           |
 |                                           | inelastic part                                   |
 +-------------------------------------------+--------------------------------------------------+
-| Energy output                             | momenta, kinetic and free energy, the energy the |
-|                                           | damage released, mean damage and breakage        |
+| Energy output                             | momenta, kinetic energy, the energy the strain   |
+|                                           | would store undamaged, mean damage and breakage; |
+|                                           | the free energy and the energy the damage        |
+|                                           | released follow                                  |
 +-------------------------------------------+--------------------------------------------------+
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
+| Other configurations in the build         | needed: a build has a configuration of a linear  |
+|                                           | solver besides the damaged ones (e.g.            |
+|                                           | ``CONFIGS=elastic-o4-f64;damage-o4-f64``); a     |
+|                                           | face between a damaged cell and a cell of        |
+|                                           | another material stops the run                   |
++-------------------------------------------+--------------------------------------------------+
 
-Three of those entries deserve their reason.
+Three of those entries deserve their reason; those on the faults and on the stored energy
+describe what these will do once they are there.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -435,4 +445,6 @@ uniform scenarios to the digits single precision carries, the plane wave down
 to a floor of about :math:`10^{-6}` relative, which it reaches at six cells per
 direction, and TPV5 in its elastic limit, with dynamic rupture and local time
 stepping, in the tractions to better than :math:`10^{-5}` relative and in the
-rupture times exactly. That holds for the GPU as it does for the host.
+rupture times exactly. That holds for the GPU as it does for the host. (Measured on the
+branch the port of the damaged material comes from; on this version, the host and the runs
+without faults are what there is.)

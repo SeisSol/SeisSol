@@ -17,12 +17,18 @@ namespace seissol::model {
 
 /// How a group of quantities transforms under the face rotation.
 enum class QuantityKind : std::uint8_t {
-  /// One rotation invariant component, e.g. a pressure.
+  /// One component standing for an isotropic tensor, e.g. a pressure. It is
+  /// rotation invariant, but it carries a normal traction and it enters a
+  /// trace three times over.
   Scalar,
   /// Three components transforming as a first-order tensor.
   Vector,
   /// Six components in Voigt order (xx, yy, zz, xy, yz, xz).
   SymTensor2,
+  /// One component that rides along: rotation invariant, no traction, no
+  /// trace. An internal variable of the rheology, or a coefficient the face
+  /// coupling needs to read but not to transform.
+  Invariant,
 };
 
 constexpr std::size_t extentOf(QuantityKind kind) {
@@ -33,6 +39,8 @@ constexpr std::size_t extentOf(QuantityKind kind) {
     return 3;
   case QuantityKind::SymTensor2:
     return 6;
+  case QuantityKind::Invariant:
+    return 1;
   }
   return 0;
 }
@@ -128,6 +136,12 @@ constexpr std::size_t roleOffset(const std::array<QuantityGroup, N>& groups, Fac
   return totalExtent(groups);
 }
 
+/// Components of a symmetric second-order tensor in Voigt order that carry the
+/// traction of a face whose normal is the local x axis: sigma_xx, sigma_xy,
+/// sigma_xz. Negating exactly these in the face-local frame is what turns a
+/// state into its mirror across a free surface.
+inline constexpr std::array<std::size_t, 3> SymTensor2Traction{0, 3, 5};
+
 /// Weight of a component of `kind` in the trace of the tensor it represents.
 ///
 /// A scalar stands for an isotropic tensor, so its one component enters the
@@ -190,6 +204,33 @@ inline constexpr std::array AcousticQuantities{
 inline constexpr std::array ElasticQuantities{
     QuantityGroup{.name = "s", .kind = QuantityKind::SymTensor2, .role = FaceRole::Traction},
     QuantityGroup{.name = "v", .kind = QuantityKind::Vector, .role = FaceRole::Velocity},
+};
+
+/// A strain-velocity material with two internal variables. The strain carries
+/// the traction role because it rotates like one; that the mechanical traction
+/// is derived from it rather than stored is a distinction the face machinery
+/// does not yet draw.
+/// What a cell with a damaged material hands its neighbours: the quantities
+/// they couple through, the stress it integrated, the two internal variables
+/// -- because the moduli a wave sees at a face follow them -- and the two
+/// scalars the dissipation is scaled from. The stress carries the traction role here,
+/// because it is the mechanical traction and it is present rather than
+/// derived -- which is what the strain stands in for in the state.
+inline constexpr std::array DamageTransportQuantities{
+    QuantityGroup{.name = "eps", .kind = QuantityKind::SymTensor2},
+    QuantityGroup{.name = "v", .kind = QuantityKind::Vector, .role = FaceRole::Velocity},
+    QuantityGroup{.name = "sigma", .kind = QuantityKind::SymTensor2, .role = FaceRole::Traction},
+    QuantityGroup{.name = "alpha", .kind = QuantityKind::Invariant},
+    QuantityGroup{.name = "breakage", .kind = QuantityKind::Invariant},
+    QuantityGroup{.name = "waveIntegral", .kind = QuantityKind::Invariant},
+    QuantityGroup{.name = "interval", .kind = QuantityKind::Invariant},
+};
+
+inline constexpr std::array DamageQuantities{
+    QuantityGroup{.name = "eps", .kind = QuantityKind::SymTensor2, .role = FaceRole::Traction},
+    QuantityGroup{.name = "v", .kind = QuantityKind::Vector, .role = FaceRole::Velocity},
+    QuantityGroup{.name = "alpha", .kind = QuantityKind::Invariant},
+    QuantityGroup{.name = "breakage", .kind = QuantityKind::Invariant},
 };
 
 inline constexpr std::array PoroelasticExtraQuantities{

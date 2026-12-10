@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_WAVEPROPAGATIONPARAMETERS_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_WAVEPROPAGATIONPARAMETERS_H_
 
+#include <array>
 #include <string>
 
 namespace seissol::initializer::parameters {
@@ -23,6 +24,22 @@ inline std::string fluxToString(NumericalFlux flux) {
   }
   return "(unknown flux)";
 }
+
+/// The parameters of the damage-breakage rheology that belong to the model rather than to a point
+/// of the mesh, so they come from the parameter file ([equations]) and not from easi (see
+/// docs/damage.rst). The defaults are a run with damage but without breakage or healing, the
+/// configuration the model is usually compared against first: the damage then grows to the
+/// critical damage of the strain direction of a cell and stops there, where the solid branch stops
+/// describing anything and there is no breakage to take over.
+struct DamageParameters {
+  double breakageRate{0.0};
+  double healingRate{0.0};
+  /// Width of the smoothed step from damage to breakage. It divides, so it must not be zero even
+  /// where breakage is switched off.
+  double betaAlpha{1.0};
+  /// Coefficients of the granular branch, aB0 to aB3.
+  std::array<double, 4> granular{};
+};
 
 struct WavePropagationParameters {
   NumericalFlux flux{NumericalFlux::Godunov};
@@ -48,6 +65,8 @@ struct WavePropagationParameters {
   double weightAdjustedJumpRatio{2.0};
   // of the free surface with gravity
   double gravitationalAcceleration{9.81};
+  // of a damaged material (read only for runs with one)
+  DamageParameters damage;
 };
 
 } // namespace seissol::initializer::parameters

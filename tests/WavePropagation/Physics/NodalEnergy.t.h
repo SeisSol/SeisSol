@@ -137,9 +137,10 @@ std::array<double, Quadrature<Cfg>::Count> fromMoments(const model::MaterialOf<C
 
 } // namespace nodalenergy
 
-TEST_CASE_TEMPLATE("Nodal energies of a material that does not vary" * doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Nodal energies of a material that does not vary" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          NodalEnergiesConstant) {
   using namespace nodalenergy;
   using Material = model::MaterialOf<Cfg>;
 
@@ -167,11 +168,12 @@ TEST_CASE_TEMPLATE("Nodal energies of a material that does not vary" * doctest::
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(NodalEnergiesConstant, LinearConfigs);
 
-TEST_CASE_TEMPLATE("Nodal energies read the material where they integrate" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Nodal energies read the material where they integrate" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          NodalEnergiesVarying) {
   using namespace nodalenergy;
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
@@ -265,6 +267,7 @@ TEST_CASE_TEMPLATE("Nodal energies read the material where they integrate" *
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(NodalEnergiesVarying, LinearConfigs);
 
 } // namespace seissol::unit_test
 

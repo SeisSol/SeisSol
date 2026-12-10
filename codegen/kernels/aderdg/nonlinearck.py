@@ -19,7 +19,7 @@ from dataclasses import replace
 
 import numpy as np
 import yateto.functions as yf
-from kernels.common import generate_kernel_name_prefix
+from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
     FaceRole,
@@ -269,10 +269,12 @@ class NonLinearCK(ADERDGBase):
         generator.add(
             "projectIniCond",
             self.Q["kp"] <= self.db.projectQP[self.t("kl")] * iniCond["lp"],
+            attrs=cold_kernel_attrs(),
         )
         generator.add(
             "evalAtQP",
             dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            attrs=cold_kernel_attrs(),
         )
 
         self.addStepTensors()
@@ -658,19 +660,23 @@ class NonLinearCK(ADERDGBase):
         fluxScale = Scalar("fluxScale")
         normal = Tensor("faceNormal", (3,))
 
-        # Selectors for the two scalars a transported tensor carries. A wave
+        # The bounds of the two wave families, read off a face trace: a bound
+        # is one number per cell (transportSpp), so its trace is the constant
+        # mode of the face, scaled by what the trace makes of the constant mode
+        # of the cell; the reflected trace of the other side keeps it. A wave
         # speed is a property of an element, and a scalar argument is uniform
-        # over a batch, so the speed of a face is read out of the tensors and
+        # over a batch, so the speed of a face is read out of the traces and
         # formed inside the kernel that needs it.
-        shape = (self.num3DBasisFunctions(), self.numTransportQuantities())
+        traceShape = (self.num2DBasisFunctions(), self.numTransportQuantities())
+        constantTrace = self.nodeMatrix(self.db.rT[0])[0, 0]
 
         def pick(name):
-            values = np.zeros(shape)
-            values[0, self.transportGroupSlice(name)[0]] = 1.0
+            values = np.zeros(traceShape)
+            values[0, self.transportGroupSlice(name)[0]] = 1.0 / constantTrace
             return values
 
-        self.pickWave = Tensor("pickWaveIntegral", shape, pick("waveIntegral"))
-        self.pickShear = Tensor("pickShearIntegral", shape, pick("shearIntegral"))
+        self.pickWave = Tensor("pickWaveTrace", traceShape, pick("waveIntegral"))
+        self.pickShear = Tensor("pickShearTrace", traceShape, pick("shearIntegral"))
 
         # Both halves of the pair are per cell and face. The dissipation is
         # the identity on the coupled quantities for a face with a neighbour,
@@ -720,10 +726,10 @@ class NonLinearCK(ADERDGBase):
             self.fluxSolverStatements(fluxScale, normal),
             target=target,
         )
-        # The pair is assembled inside each half rather than between them: a
-        # matrix that crosses a kernel boundary is a matrix the batched path
-        # has to hold per element, and building it twice costs a hundred flops
-        # against the thousands the half itself costs.
+        # The pair is assembled inside the corrector of a face rather than
+        # stored: a matrix that crosses a kernel boundary is a matrix the
+        # batched path has to hold per element, and building it costs a
+        # hundred flops against the thousands the corrector itself costs.
         # Temporaries of their own rather than the declared pair: the pair is
         # what a cell stores per face, and the C++ sizes those arrays with it,
         # so it is a tensor even though no kernel takes it as an argument.
@@ -740,50 +746,19 @@ class NonLinearCK(ADERDGBase):
             temporary=True,
         )
 
-        def dissipation(own, other):
-            # The larger of the two sides' bounds, per wave family, on the
-            # matrix that family is scaled with. Read out of the tensors
-            # rather than passed in: a scalar argument is uniform over a batch
-            # and a wave speed is not.
-            def speed(selector):
-                bound = lambda tensor: tensor["kc"] * selector["kc"]
-                return yf.sqrt(yf.maximum(bound(own), bound(other)))
+    def dissipation(self, own, other):
+        """The dissipation of a face: the larger of the two sides' bounds, per
+        wave family, on the matrix that family is scaled with. Read out of the
+        two traces rather than passed in: a scalar argument is uniform over a
+        batch and a wave speed is not."""
 
-            return (
-                speed(self.pickWave) * self.fluxDissipation["qp"]
-                + speed(self.pickShear) * self.fluxDissipationShear["qp"]
-            )
+        def speed(selector):
+            bound = lambda trace: trace["mc"] * selector["mc"]
+            return yf.sqrt(yf.maximum(bound(own), bound(other)))
 
-        generator.addFamily(
-            f"{prefix}damageLocalFlux",
-            simpleParameterSpace(4),
-            lambda i: [
-                self.fluxPlus["qp"]
-                <= self.fluxConstant["qp"] + dissipation(self.I, self.INeighbor),
-                self.Q["kp"]
-                <= self.Q["kp"]
-                + self.db.rDivM[i][self.t("km")]
-                * self.db.fMrT[i][self.t("ml")]
-                * self.I["lq"]
-                * self.fluxPlus["qp"],
-            ],
-            target=target,
-        )
-        generator.addFamily(
-            f"{prefix}damageNeighborFlux",
-            simpleParameterSpace(3, 4, 4),
-            lambda h, j, i: [
-                self.fluxMinus["qp"]
-                <= self.fluxConstant["qp"] - dissipation(self.I, self.INeighbor),
-                self.Q["kp"]
-                <= self.Q["kp"]
-                + self.db.rDivM[i][self.t("km")]
-                * self.db.fP[h][self.t("mn")]
-                * self.db.rT[j][self.t("nl")]
-                * self.INeighbor["lq"]
-                * self.fluxMinus["qp"],
-            ],
-            target=target,
+        return (
+            speed(self.pickWave) * self.fluxDissipation["qp"]
+            + speed(self.pickShear) * self.fluxDissipationShear["qp"]
         )
 
     def addTransportToState(self, generator, targets):
@@ -1032,6 +1007,201 @@ class NonLinearCK(ADERDGBase):
                 target=target,
             )
             self.addStep(generator, target, name_prefix)
+
+    # The face traces (see ADERDGBase._configureTraces). A cell writes the
+    # trace of what it transports on each of its faces, and the corrector of a
+    # face forms the flux of the face from the cell's own trace and the one its
+    # neighbour wrote there: the pair of the face (addFluxSolver), its
+    # dissipation scaled with the larger of the two sides' bounds, applied to
+    # the two traces and lifted into the cell. The volume term stays in the
+    # weak form (damageCellIntegral), so the corrector applies the whole flux
+    # of the face, not the flux less the normal flux of the cell's own trace.
+    # A face without a neighbour reads a trace of zeros as the neighbour's: its
+    # ghost rule is folded into its pair, and the larger of its own bound and
+    # zero is its own. A fault face takes no corrector; the fault lifts the
+    # flux it imposes (the nodal flux of the dynamic rupture).
+
+    def fusesFaces(self, target):
+        """The four faces of a cell in one kernel, with the side of each as
+        data, are not written for the corrector of this solver; its device
+        kernels take one face at a time."""
+        return False
+
+    def traceCorrector(
+        self,
+        face,
+        side,
+        ownTrace=None,
+        neighborTrace=None,
+        sideOperator=None,
+        operands=None,
+    ):
+        """What the corrector of one face adds to the state: the pair of the
+        face applied to the two traces, in the parametrisation of side 0 of
+        the face, lifted into the cell from the side it is on."""
+        if sideOperator is not None:
+            raise ValueError("the corrector of this solver takes one face at a time")
+        own = self.faceTrace if ownTrace is None else ownTrace
+        neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
+        plus = self.definedOnce(self.fluxPlus)
+        minus = self.definedOnce(self.fluxMinus)
+        product = self.definedOnce(self.traceProduct)
+        target = self.extendedQTensor()
+        return [
+            plus["qp"] <= self.fluxConstant["qp"] + self.dissipation(own, neighbor),
+            minus["qp"] <= self.fluxConstant["qp"] - self.dissipation(own, neighbor),
+            product["mp"] <= own["mq"] * plus["qp"] + neighbor["mq"] * minus["qp"],
+            target["kp"]
+            <= target["kp"] + self.traceLift[face, side][self.t("km")] * product["mp"],
+        ]
+
+    def faceDerivativeTraces(self):
+        """What a cell writes on a face whose neighbour evaluates it over an
+        interval of its own: the traces of the time derivatives of its state,
+        in the columns the transported tensor shares with the state; the
+        traces of the coefficients of the expansion of what it carries beyond
+        its state, in theirs; and the trace of the bounds of the step, which
+        an interval inside the step reads unscaled (see carriedTaylorExpansion).
+        All as wide as the transported tensor, each with the columns it fills,
+        so that their sum over an interval is one expression
+        (faceTraceAtTime)."""
+        if not hasattr(self, "_faceDerivatives"):
+            modes = self.num2DBasisFunctions()
+            total = self.numTransportQuantities()
+            shared = self.transportStateExtent()
+            bound = self.transportBoundColumn()
+            last = bound + self.transportBoundCount()
+
+            def columns(name, start, stop, rows=modes):
+                pattern = np.zeros((modes, total), dtype=bool)
+                pattern[:rows, start:stop] = True
+                return OptionalDimTensor(
+                    name,
+                    self.Q.optName(),
+                    self.Q.optSize(),
+                    self.Q.optPos(),
+                    (modes, total),
+                    spp=pattern,
+                )
+
+            members = [
+                columns(f"faceDerivatives({k})", 0, shared) for k in range(self.order)
+            ]
+            members += [
+                columns(f"faceDerivatives({self.order + k})", shared, bound)
+                for k in range(self.order)
+            ]
+            # the bounds are one number per cell, the constant mode of the face
+            members.append(
+                columns(f"faceDerivatives({2 * self.order})", bound, last, 1)
+            )
+            if last < total:
+                raise ValueError(
+                    "the bounds are the last columns of the transported tensor"
+                )
+            self._faceDerivatives = members
+        return self._faceDerivatives
+
+    def faceDerivativeStatements(self, face, side, sideOperator=None):
+        """The traces of faceDerivativeTraces on one face."""
+        if sideOperator is not None:
+            raise ValueError("the traces of this solver are written one face at a time")
+        shared = self.transportStateExtent()
+        bound = self.transportBoundColumn()
+        last = bound + self.transportBoundCount()
+        derBound = bound - shared
+        derLast = last - shared
+        matrix = self.traceMatrix[face, side][self.t("ml")]
+        traces = self.faceDerivativeTraces()
+        statements = []
+        for k, derivative in enumerate(self.dQs):
+            statements.append(
+                traces[k]["mq"].subslice("q", 0, shared)
+                <= matrix * derivative["lq"].subslice("q", 0, shared)
+            )
+        for k, carried in enumerate(self.transportDer):
+            statements.append(
+                traces[self.order + k]["mq"].subslice("q", shared, bound)
+                <= matrix * carried["lq"].subslice("q", 0, derBound)
+            )
+        statements.append(
+            traces[2 * self.order]["mq"].subslice("q", bound, last)
+            <= matrix * self.transportDer[0]["lq"].subslice("q", derBound, derLast)
+        )
+        return statements
+
+    def faceTraceAtTime(self, coefficients, extraCoefficients=None):
+        """The trace of what the cell transports over an interval, from the
+        traces of faceDerivativeTraces: the state with the scalars of its
+        basis, what it carries beyond it with those of the other one
+        (`extraCoefficients`), and the bounds as they are."""
+        if extraCoefficients is None:
+            raise ValueError("this solver evaluates two expansions in two bases")
+        traces = self.faceDerivativeTraces()
+        expansion = traces[2 * self.order]["mq"]
+        for k in range(self.order):
+            expansion = expansion + coefficients[k] * traces[k]["mq"]
+            expansion = expansion + extraCoefficients[k] * traces[self.order + k]["mq"]
+        return expansion
+
+    def faceDerivativesAtTimeStatements(self):
+        """The trace over an interval into the trace a corrector reads as the
+        neighbour's, with the scalars power(k) of the state's basis and
+        extraPower(k) of the other one."""
+        powers = [Scalar(f"power({k})") for k in range(self.order)]
+        extraPowers = [Scalar(f"extraPower({k})") for k in range(self.order)]
+        return [
+            self.faceTraceNeighbor["mq"] <= self.faceTraceAtTime(powers, extraPowers)
+        ]
+
+    def accumulateTraceStatements(self, accumulated, trace):
+        """How the trace of one step folds into what a coarser neighbour reads:
+        a sum, except for the bounds, which are a maximum (see
+        accumulateStatements)."""
+        bound = self.transportBoundColumn()
+        last = bound + self.transportBoundCount()
+        total = self.numTransportQuantities()
+        statements = []
+        if bound > 0:
+            statements.append(
+                accumulated["mc"].subslice("c", 0, bound)
+                <= accumulated["mc"].subslice("c", 0, bound)
+                + trace["mc"].subslice("c", 0, bound)
+            )
+        statements.append(
+            accumulated["mc"].subslice("c", bound, last)
+            <= yf.maximum(
+                accumulated["mc"].subslice("c", bound, last),
+                trace["mc"].subslice("c", bound, last),
+            )
+        )
+        if last < total:
+            statements.append(
+                accumulated["mc"].subslice("c", last, total)
+                <= accumulated["mc"].subslice("c", last, total)
+                + trace["mc"].subslice("c", last, total)
+            )
+        return statements
+
+    def addTraces(self, generator, targets):
+        """The kernels of the face traces of the base, and the accumulation of
+        the trace of a step into the buffer of a coarser neighbour
+        (accumulateFaceTrace), which is not a plain sum here."""
+        super().addTraces(generator, targets)
+        accumulated = OptionalDimTensor(
+            "faceTraceAccumulated",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.num2DBasisFunctions(), self.numTransportQuantities()),
+        )
+        for target in targets:
+            prefix = generate_kernel_name_prefix(target)
+            generator.add(
+                f"{prefix}accumulateFaceTrace",
+                self.accumulateTraceStatements(accumulated, self.faceTrace),
+                target=target,
+            )
 
     def add_include_tensors(self, include_tensors):
         super().add_include_tensors(include_tensors)

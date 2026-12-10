@@ -17,6 +17,20 @@
     viscosity:       0.0
     Qp:              1
     Qs:              1
+# the damaged material, in its elastic limit: the moduli of the solid above, and no damage
+[lambda0, mu0, gammaR, xi0, Cd, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !ConstantMap
+  map:
+    lambda0:         1.e10
+    mu0:             1.e10
+    gammaR:          0.0
+    xi0:             0.8
+    Cd:              0.0
+    eps_xx0:         0.0
+    eps_yy0:         0.0
+    eps_zz0:         0.0
+    eps_xy0:         0.0
+    eps_yz0:         0.0
+    eps_xz0:         0.0
 [rho, mu, lambda]: !Any
   components:
     - !AxisAlignedCuboidalDomainFilter

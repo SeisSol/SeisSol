@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_DATA_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_DATA_H_
+
+#include "Alignment.h"
+#include "Core/Common/Constants.h"
+#include "Core/Common/Real.h"
+#include "Core/Kernels/Common.h"
+#include "GeneratedCode/tensor.h"
+
+#include <array>
+
+namespace seissol::kernels::solver::nonlinearck {
+
+/// What the nonlinear kernels need about a cell beyond its material.
+template <typename Cfg>
+struct NonLinearLocalData {
+  /// Strain the cell carries before the first timestep, in the precision the kernels work in. The
+  /// material holds it as parameters; the step kernel reads it once per time node and adds it to
+  /// every strain it forms.
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> epsInit[zeroGuard(kernels::size<tensor::epsInit<Cfg>>())]{};
+
+  /// Largest wave speed the material can ever reach, from alpha in [0, 1] and the invariant ratio
+  /// in [-sqrt(3), sqrt(3)].
+  Real<Cfg> maxWaveSpeedBound{};
+
+  /// The material as the kernels read it: in the precision they work in, converted once rather
+  /// than per timestep, and in one array rather than as arguments -- a kernel argument that is a
+  /// scalar is uniform over a batch, and a material is not. Which entry is which parameter is the
+  /// codegen's order (generated::Quantities<Cfg>::MaterialParameterNames).
+  // NOLINTNEXTLINE
+  alignas(Alignment)
+      Real<Cfg> parameters[zeroGuard(kernels::size<tensor::materialParameters<Cfg>>())]{};
+};
+
+/// The same, for the far side of each of the four faces, and the second half of the dissipation of
+/// a face: the matrix the shear family is scaled with (the first one, of the compressional family,
+/// is NeighboringIntegrationData::nAmNm1).
+template <typename Cfg>
+struct NonLinearNeighborData {
+  std::array<Real<Cfg>, Cell::NumFaces> maxWaveSpeedBound{};
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> nAmNm1Shear[Cell::NumFaces][zeroGuard(
+      kernels::size<tensor::fluxDissipationShear<Cfg>>())]{};
+};
+
+} // namespace seissol::kernels::solver::nonlinearck
+
+#endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_DATA_H_

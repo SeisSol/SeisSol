@@ -29,9 +29,16 @@ from kernels.output import write_if_changed
 class QuantityKind(Enum):
     """How a group of quantities transforms under the face rotation."""
 
+    #: One component standing for an isotropic tensor, e.g. a pressure. It is
+    #: rotation invariant, but it carries a normal traction and it enters a
+    #: trace three times over.
     SCALAR = "scalar"
     VECTOR = "vector"
     SYM_TENSOR2 = "sym_tensor2"
+    #: One component that rides along: rotation invariant, no traction, no
+    #: trace. An internal variable of the rheology, or a coefficient the face
+    #: coupling needs to read but not to transform.
+    INVARIANT = "invariant"
 
 
 #: Number of components each kind occupies along the quantity axis.
@@ -39,6 +46,7 @@ EXTENT = {
     QuantityKind.SCALAR: 1,
     QuantityKind.VECTOR: 3,
     QuantityKind.SYM_TENSOR2: 6,
+    QuantityKind.INVARIANT: 1,
 }
 
 #: Component order of a symmetric second-order tensor.
@@ -166,6 +174,11 @@ def _face_vector_rows(block):
         # An isotropic stress carries a normal traction only, so the shear rows
         # of the face-local vector stay structurally empty.
         return [(0, block.offset)]
+    if kind is QuantityKind.INVARIANT:
+        raise ValueError(
+            "an invariant group carries no traction and no velocity; give the "
+            "group that does the face role"
+        )
     raise ValueError(f"no face vector defined for {kind}")
 
 
@@ -291,6 +304,7 @@ _CXX_KIND = {
     QuantityKind.SCALAR: "Scalar",
     QuantityKind.VECTOR: "Vector",
     QuantityKind.SYM_TENSOR2: "SymTensor2",
+    QuantityKind.INVARIANT: "Invariant",
 }
 
 
@@ -324,6 +338,7 @@ def emit_header(aderdg, output_dir, key):
         "",
         "#include <array>",
         "#include <cstddef>",
+        "#include <string_view>",
         "",
         "namespace seissol::generated {",
         "",
@@ -336,9 +351,47 @@ def emit_header(aderdg, output_dir, key):
         f"struct Quantities<{key}> {{",
         render("RotationGroupKinds", aderdg.extendedBlocks()),
         render("InverseRotationGroupKinds", aderdg.inverseRotationBlocks()),
+        "  /// Groups of the transported quantities, which a ghost rule rotates.",
+        render("TransportRotationGroupKinds", aderdg.transportBlocks()),
         "  /// Source rows the space-time predictor factorises separately.",
         f"  static constexpr std::size_t StiffSourceRowCount = "
         f"{len(aderdg.stiffSourceRows())};",
+        "  /// Where a face finds what it reads, along the quantity axis of the",
+        "  /// transported tensor. A fault names these; for a solver whose flux",
+        "  /// is linear they are the offsets in the state, as they always were.",
+        f"  static constexpr std::size_t TransportTractionOffset = "
+        f"{role_offset(aderdg.transportBlocks(), FaceRole.TRACTION)};",
+        f"  static constexpr std::size_t TransportVelocityOffset = "
+        f"{role_offset(aderdg.transportBlocks(), FaceRole.VELOCITY)};",
+        "  /// Where the strain sits, for a material that writes its rheology in",
+        "  /// one. The number of transported quantities where there is none.",
+        f"  static constexpr std::size_t TransportStrainOffset = "
+        f"{aderdg.transportStrainOffset()};",
+        "  /// Which column carries the bound a face scales its dissipation with,",
+        "  /// or the number of transported quantities where there is none.",
+        f"  static constexpr std::size_t TransportBoundColumn = "
+        f"{aderdg.transportBoundColumn()};",
+        "  /// Where the groups of the state that carry no flux begin, for a",
+        "  /// solver that transports them anyway. Zero where there are none.",
+        f"  static constexpr std::size_t TransportInternalOffset = "
+        f"{aderdg.transportInternalOffset()};",
+        "  /// Quantities a cell couples through, which are the ones its",
+        "  /// transported tensor shares with its state.",
+        f"  static constexpr std::size_t CoupledQuantities = "
+        f"{aderdg.transportStateExtent()};",
+        *(
+            [
+                "  /// Material parameters the kernels read per element, in the",
+                "  /// order of the tensor that carries them.",
+                "  static constexpr std::array<std::string_view, "
+                f"{len(aderdg.materialParameterNames())}> MaterialParameterNames"
+                "{"
+                + ", ".join(f'"{name}"' for name in aderdg.materialParameterNames())
+                + "};",
+            ]
+            if aderdg.materialParameterNames()
+            else []
+        ),
         "};",
         "",
         "} // namespace seissol::generated",

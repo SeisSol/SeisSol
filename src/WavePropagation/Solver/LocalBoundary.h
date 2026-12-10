@@ -32,6 +32,7 @@
 #include <cassert>
 #include <cstddef>
 #include <memory>
+#include <type_traits>
 #include <utils/logger.h>
 #include <vector>
 #include <yateto.h>
@@ -52,6 +53,12 @@
 #endif
 
 namespace seissol::kernels {
+
+/// Whether the configuration `Cfg` has the kernels of the boundary conditions the local integral
+/// computes: a solver whose flux is nonlinear in its state has none of them (see the face types
+/// it implements), and the code generator leaves them out of its configurations.
+template <typename Cfg>
+constexpr bool HasLocalBoundary = !std::is_void_v<kernel::fsgFlux<Cfg>>;
 
 /**
  * The boundary conditions that the local integral of a cell computes: the free surface with

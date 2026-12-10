@@ -8,8 +8,10 @@
 #define SEISSOL_SRC_CORE_NUMERICAL_TIMEBASIS_H_
 
 #include "Functions.h"
+#include "Quadrature.h"
 
 #include <cstddef>
+#include <utility>
 #include <vector>
 namespace seissol::numerical {
 
@@ -20,24 +22,96 @@ derivatives.
 template <typename RealT>
 class TimeBasis {
   public:
+  explicit TimeBasis(std::size_t order) : order_(order) {}
   virtual ~TimeBasis() = default;
+
+  [[nodiscard]] std::size_t order() const { return order_; }
+
   [[nodiscard]] virtual std::vector<RealT> derivative(double position, double timestep) const = 0;
   [[nodiscard]] virtual std::vector<RealT> point(double position, double timestep) const = 0;
   [[nodiscard]] virtual std::vector<RealT>
       integrate(double start, double end, double timestep) const = 0;
 
   /*
-    Provides a vector of multiple point evaluations.
+    Nodes and weights of a quadrature rule over one timestep, as (nodes,
+    weights). Gauss-Legendre with as many nodes as the basis has functions,
+    which integrates a polynomial of degree 2n-1 exactly.
+
+    A solver whose flux is nonlinear in the state cannot integrate it in
+    closed form and samples it instead. Where it samples is a question about
+    the timestep rather than about the basis, so the rule lives here and not in
+    the kernel that happens to need it first; the coefficients that read an
+    expansion at its nodes are paired with it one level up.
   */
-  [[nodiscard]] std::vector<RealT> collocate(const std::vector<double>& points,
-                                             double timestep) const {
-    std::vector<RealT> data;
-    for (const auto& point : points) {
-      const auto local = this->point(point, timestep);
-      data.insert(data.end(), local.begin(), local.end());
+  [[nodiscard]] std::pair<std::vector<double>, std::vector<double>>
+      quadrature(double timestep) const {
+    std::vector<double> reference(order_);
+    std::vector<double> referenceWeights(order_);
+    seissol::quadrature::gaussJacobi(
+        reference.data(), referenceWeights.data(), static_cast<unsigned>(order_), 0, 0);
+
+    // The rule comes back over [-1, 1] and in descending order. Time runs
+    // forwards here: a predictor that carries an internal variable from one
+    // node to the next needs them that way round.
+    std::vector<double> nodes(order_);
+    std::vector<double> weights(order_);
+    for (std::size_t i = 0; i < order_; ++i) {
+      const std::size_t source = order_ - 1 - i;
+      nodes[i] = 0.5 * (reference[source] + 1.0) * timestep;
+      weights[i] = 0.5 * referenceWeights[source] * timestep;
     }
-    return data;
+    return {nodes, weights};
   }
+
+  /*
+    The same, with the ends of the timestep among the nodes: Gauss-Lobatto
+    with one node more than the basis has functions.
+
+    A rule whose nodes are all interior leaves the interval from the start of
+    the step to its first node unsampled, which a predictor carrying an
+    internal variable across the nodes cannot account for. Lobatto has the
+    ends, so the chain of nodes covers the step without a gap and the first
+    node is the state itself.
+
+    n Lobatto nodes integrate a polynomial of degree 2n-3 exactly, so n =
+    order + 1 matches what order Gauss-Legendre nodes do -- the endpoints cost
+    one node, not accuracy.
+  */
+  [[nodiscard]] std::pair<std::vector<double>, std::vector<double>>
+      quadratureWithEndpoints(double timestep) const {
+    const std::size_t points = order_ + 1;
+    std::vector<double> nodes(points);
+    std::vector<double> weights(points);
+
+    // The interior nodes are the roots of the derivative of the Legendre
+    // polynomial of degree points-1, which are the Gauss-Jacobi nodes for
+    // a = b = 1; the weights follow from that polynomial at the nodes.
+    if (points > 2) {
+      std::vector<double> interior(points - 2);
+      std::vector<double> unused(points - 2);
+      seissol::quadrature::gaussJacobi(
+          interior.data(), unused.data(), static_cast<unsigned>(points - 2), 1, 1);
+      for (std::size_t i = 0; i < points - 2; ++i) {
+        nodes[i + 1] = interior[points - 3 - i];
+      }
+    }
+    nodes[0] = -1.0;
+    nodes[points - 1] = 1.0;
+
+    const double scale = 2.0 / static_cast<double>(points * (points - 1));
+    for (std::size_t i = 0; i < points; ++i) {
+      const double legendre =
+          seissol::functions::jacobiP(static_cast<unsigned>(points - 1), 0, 0, nodes[i]);
+      weights[i] = scale / (legendre * legendre);
+      // map [-1, 1] onto the timestep, keeping the order
+      weights[i] *= 0.5 * timestep;
+      nodes[i] = 0.5 * (nodes[i] + 1.0) * timestep;
+    }
+    return {nodes, weights};
+  }
+
+  private:
+  std::size_t order_;
 };
 
 /*
@@ -52,7 +126,7 @@ template <typename RealT>
 class MonomialBasis : public TimeBasis<RealT> {
   public:
   ~MonomialBasis() override = default;
-  explicit MonomialBasis(std::size_t order) : order_(order) {}
+  explicit MonomialBasis(std::size_t order) : TimeBasis<RealT>(order), order_(order) {}
 
   [[nodiscard]] std::vector<RealT> derivative(double position, double /*timestep*/) const override {
     std::vector<RealT> coeffs(order_);
@@ -105,7 +179,7 @@ template <typename RealT>
 class LegendreBasis : public TimeBasis<RealT> {
   public:
   ~LegendreBasis() override = default;
-  explicit LegendreBasis(std::size_t order) : order_(order) {}
+  explicit LegendreBasis(std::size_t order) : TimeBasis<RealT>(order), order_(order) {}
 
   [[nodiscard]] std::vector<RealT> derivative(double position, double timestep) const override {
     const double tau = position / timestep;

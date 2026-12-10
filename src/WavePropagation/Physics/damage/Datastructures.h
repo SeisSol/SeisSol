@@ -5,18 +5,20 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_DATASTRUCTURES_H_
-#define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_DATASTRUCTURES_H_
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_DATASTRUCTURES_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_DATASTRUCTURES_H_
 
-#include "Kernels/NonLinearCK/Data.h"
+#include "GeneratedCode/general/init.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
-#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
+#include <numbers>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -37,7 +39,9 @@ namespace seissol::model {
 /// of a point in the mesh, and come from the parameter file.
 struct DamageMaterial : public Material {
   static constexpr std::size_t NumQuantities = 11;
-  static constexpr std::size_t NumElasticQuantities = 9;
+  /// all of them: the internal variables are quantities of the cell, not memory variables of a
+  /// relaxation mechanism
+  static constexpr std::size_t NumElasticQuantities = NumQuantities;
   static constexpr std::size_t NumberPerMechanism = 0;
   static constexpr std::size_t Mechanisms = 0;
   static constexpr MaterialType Type = MaterialType::Damage;
@@ -54,11 +58,17 @@ struct DamageMaterial : public Material {
                                                                            "alpha",
                                                                            "breakage"};
 
-  using Solver = kernels::SolverSelector<Config::Solver>::Type;
+  /// The material the Riemann problem at a face of a cell is posed in. A damaged cell hands its
+  /// neighbours what it transports -- its strain, its velocity and the stress it evaluates -- not
+  /// the quantities of an elastic Riemann problem, so it is a family of its own.
+  using RiemannMaterial = DamageMaterial;
 
   static constexpr auto PrimaryGroups = DamageQuantities;
   static constexpr auto TransportGroups = DamageTransportQuantities;
+  /// The groups of the face rotation as the solver `SolverT` lays out the quantities.
+  template <typename SolverT>
   static constexpr auto RotationGroups = PrimaryGroups;
+  template <typename SolverT>
   static constexpr auto InverseRotationGroups = PrimaryGroups;
 
   static constexpr std::size_t VelocityOffset = roleOffset(PrimaryGroups, FaceRole::Velocity);
@@ -70,8 +80,9 @@ struct DamageMaterial : public Material {
 
   /// A fault reads the traction out of what a cell transports rather than out
   /// of its state, and the impedance it scales with is formed at the node from
-  /// the state that is there.
-  static constexpr bool SupportsDR = true;
+  /// the state that is there. (Not on the port yet: the faults of a damaged
+  /// material follow with the dynamic rupture of the branch.)
+  static constexpr bool SupportsDR = false;
   // What a cell transports beyond its state is projected into an expansion of
   // its own, so a neighbour on a coarser cluster reconstructs a subinterval of
   // the stress from that -- rather than rebuilding the stress out of this
@@ -81,9 +92,13 @@ struct DamageMaterial : public Material {
   static constexpr bool SupportsLTS = true;
   static constexpr bool SupportsEnergy = true;
 
-  using LocalSpecificData = kernels::solver::nonlinearck::NonLinearLocalData;
-  using NeighborSpecificData = kernels::solver::nonlinearck::NonLinearNeighborData;
+  /// Plasticity: no -- the rheology already carries the inelastic part.
+  static constexpr bool SupportsPlasticity = false;
 
+  using LocalSpecificData = std::monostate;
+  using NeighborSpecificData = std::monostate;
+
+  template <typename Cfg>
   using EnergyData = std::monostate;
 
   /// Undamaged Lame parameters. The effective ones are not stored: they depend
@@ -204,7 +219,7 @@ struct DamageMaterial : public Material {
   /// With aB1 = aB3 = 0 the mixed group is zero and this is 2 aB0 + 2 aB2, the
   /// isotropic pair of a granular branch that has one.
   [[nodiscard]] double granularStiffness() const {
-    constexpr double RatioLimit = 1.7320508075688772; // sqrt(3)
+    constexpr double RatioLimit = std::numbers::sqrt3;
     constexpr std::size_t Samples = 257;
     double stiffest = 0.0;
     for (std::size_t sample = 0; sample < Samples; ++sample) {
@@ -242,8 +257,54 @@ struct DamageMaterial : public Material {
 
   ~DamageMaterial() override = default;
 
-  void initialize(const initializer::parameters::ModelParameters& parameters) override {
-    const auto& damage = parameters.damageParameters;
+  /// The material of a cell from the samples of its material at the quadrature points of the
+  /// cell (see ElasticMaterial::averaged): the undamaged Lame parameters as an elastic material
+  /// averages them, the rest arithmetically.
+  static DamageMaterial averaged(const std::vector<double>& weights,
+                                 const std::function<const DamageMaterial&(std::size_t)>& sample) {
+    DamageMaterial result = sample(0);
+    double muMeanInv = 0.0;
+    double vERatioMean = 0.0;
+    result.rho = 0.0;
+    for (double DamageMaterial::* const member : {&DamageMaterial::gammaR,
+                                                  &DamageMaterial::xi0,
+                                                  &DamageMaterial::damageRate,
+                                                  &DamageMaterial::epsInitXX,
+                                                  &DamageMaterial::epsInitYY,
+                                                  &DamageMaterial::epsInitZZ,
+                                                  &DamageMaterial::epsInitXY,
+                                                  &DamageMaterial::epsInitYZ,
+                                                  &DamageMaterial::epsInitXZ}) {
+      result.*member = 0.0;
+    }
+    for (std::size_t point = 0; point < weights.size(); ++point) {
+      // divided by the volume of the reference tetrahedron
+      const double weight = 6.0 * weights[point];
+      const auto& material = sample(point);
+      muMeanInv += 1.0 / material.mu0 * weight;
+      vERatioMean += material.lambda0 /
+                     (2.0 * material.mu0 * (3.0 * material.lambda0 + 2.0 * material.mu0)) * weight;
+      result.rho += material.rho * weight;
+      for (double DamageMaterial::* const member : {&DamageMaterial::gammaR,
+                                                    &DamageMaterial::xi0,
+                                                    &DamageMaterial::damageRate,
+                                                    &DamageMaterial::epsInitXX,
+                                                    &DamageMaterial::epsInitYY,
+                                                    &DamageMaterial::epsInitZZ,
+                                                    &DamageMaterial::epsInitXY,
+                                                    &DamageMaterial::epsInitYZ,
+                                                    &DamageMaterial::epsInitXZ}) {
+        result.*member += material.*member * weight;
+      }
+    }
+    const auto muMean = 1.0 / muMeanInv;
+    result.lambda0 = (4.0 * muMean * muMean * vERatioMean) / (1.0 - 6.0 * muMean * vERatioMean);
+    result.mu0 = muMean;
+    return result;
+  }
+
+  void initialize(const initializer::parameters::WavePropagationParameters& parameters) override {
+    const auto& damage = parameters.damage;
     breakageRate = damage.breakageRate;
     healingRate = damage.healingRate;
     betaAlpha = damage.betaAlpha;
@@ -268,6 +329,11 @@ inline const std::unordered_map<std::string, double DamageMaterial::*> DamageMat
     {"eps_xz0", &DamageMaterial::epsInitXZ},
 };
 
+template <std::size_t Mechanisms>
+struct MaterialTypeSelector<MaterialType::Damage, Mechanisms> {
+  using Type = DamageMaterial;
+};
+
 } // namespace seissol::model
 
-#endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_DATASTRUCTURES_H_
+#endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_DATASTRUCTURES_H_

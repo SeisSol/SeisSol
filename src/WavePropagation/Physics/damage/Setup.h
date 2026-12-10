@@ -5,11 +5,13 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-#ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_SETUP_H_
-#define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_SETUP_H_
+#ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_SETUP_H_
+#define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_SETUP_H_
 
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
 #include "WavePropagation/Physics/Common.h"
-#include "WavePropagation/Physics/damage/Model/Datastructures.h"
+#include "WavePropagation/Physics/damage/Datastructures.h"
 
 #include <array>
 #include <cstddef>
@@ -27,7 +29,7 @@ namespace seissol::model {
 /// kernel assembles once per step from the tangent at the cell mean.
 template <typename T>
 void getTransposedCoefficientMatrix(
-    const DamageMaterial& material, unsigned dim, double lambdaEff, double muEff, T& matM) {
+    const DamageMaterial& material, std::size_t dim, double lambdaEff, double muEff, T& matM) {
   matM.setZero();
 
   const double rhoInv = 1.0 / material.rho;
@@ -68,39 +70,30 @@ template <>
 struct MaterialSetup<DamageMaterial> : public MaterialSetupDefaults<DamageMaterial> {
   template <typename T>
   static void
-      getTransposedCoefficientMatrix(const DamageMaterial& material, unsigned dim, T& matM) {
+      getTransposedCoefficientMatrix(const DamageMaterial& material, std::size_t dim, T& matM) {
     seissol::model::getTransposedCoefficientMatrix(
         material, dim, material.lambda0, material.mu0, matM);
   }
 
-  /// A flux Jacobian of this material is as wide as its state; what a cell
-  /// keeps under the name of the transported operator is the geometry, which
-  /// is three numbers.
-  ///
-  /// The tensor that holds it is generated only for the solver that assembles
-  /// its operator per step. Every build compiles every material's setup, so
-  /// where that tensor does not exist this falls back to the default -- which
-  /// nothing then reads, because nothing in such a build is this material.
-#ifdef SEISSOL_KERNELS_NONLINEARCK
-  using CoefficientView = init::transport::view<0>;
-  static constexpr std::size_t CoefficientSize = tensor::transport::size(0);
-#endif
-
-  /// The Jacobian of the element, one row per reference direction.
+  /// The Jacobian of the element, one row per reference direction, as the star matrices of a
+  /// cell (see initializer::initializeCellLocalMatrices).
   ///
   /// The operator this material transports by follows the state, so what a
   /// cell keeps is the geometry it was meshed with; the operator itself is
   /// assembled from it once per step, together with the tangent of the stress
   /// at the cell mean.
+  template <typename RealT, std::size_t Size>
   static void fillStarMatrices(const DamageMaterial& /*material*/,
-                               const double gradXi[3],
-                               const double gradEta[3],
-                               const double gradZeta[3],
-                               real starMatrices[3][tensor::star::size(0)]) {
-    const double* const gradients[3] = {gradXi, gradEta, gradZeta};
-    for (std::size_t reference = 0; reference < 3; ++reference) {
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        starMatrices[reference][axis] = static_cast<real>(gradients[reference][axis]);
+                               const std::array<double, Cell::Dim>& gradXi,
+                               const std::array<double, Cell::Dim>& gradEta,
+                               const std::array<double, Cell::Dim>& gradZeta,
+                               RealT (&starMatrices)[Cell::Dim][Size]) {
+    static_assert(Size >= Cell::Dim, "the star matrices hold a row of the Jacobian each");
+    const std::array<const std::array<double, Cell::Dim>*, Cell::Dim> gradients{
+        &gradXi, &gradEta, &gradZeta};
+    for (std::size_t reference = 0; reference < Cell::Dim; ++reference) {
+      for (std::size_t axis = 0; axis < Cell::Dim; ++axis) {
+        starMatrices[reference][axis] = static_cast<RealT>((*gradients[reference])[axis]);
       }
     }
   }
@@ -128,4 +121,4 @@ struct MaterialSetup<DamageMaterial> : public MaterialSetupDefaults<DamageMateri
 
 } // namespace seissol::model
 
-#endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_MODEL_SETUP_H_
+#endif // SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_DAMAGE_SETUP_H_
