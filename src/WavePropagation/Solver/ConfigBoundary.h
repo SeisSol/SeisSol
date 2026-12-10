@@ -23,6 +23,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <any>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -222,8 +223,8 @@ class ConfigBoundary {
   private:
   struct Neighbor {
     // the coefficients of the time basis of the neighbor for the sub-interval of a larger time step
-    // of the neighbor (LTS)
-    std::vector<double> subtimeCoeffs;
+    // of the neighbor (LTS): its TimeCoefficients<NeighborCfg>, what its time kernel takes
+    std::any subtimeCoeffs;
   };
 
   /// Evaluates what the neighbor of the configuration `NeighborCfg` wrote on the face `face`

@@ -34,7 +34,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
-#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <algorithm>
 #include <cassert>
@@ -187,7 +187,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
                                                        timeDerivativeMinus[face],
                                                        qInterpolatedPlus[face],
                                                        qInterpolatedMinus[face],
-                                                       pointsCollocate.data());
+                                                       pointsCollocate);
         }
       });
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -254,7 +254,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
         layerData,
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
-              table, pointsCollocate.data(), streamRuntime_);
+              table, pointsCollocate, streamRuntime_);
           if (frictionOnDevice) {
             solver->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
           }

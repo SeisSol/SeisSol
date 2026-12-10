@@ -30,7 +30,7 @@
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
-#include <algorithm>
+#include <any>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -244,10 +244,9 @@ void ConfigBoundary<Cfg>::setIntervals(double timestep,
     if (neighbors_[config].has_value()) {
       dispatchConfig(config, [&](auto neighborCfg) {
         using NeighborCfg = decltype(neighborCfg);
-        const auto timeBasis = typename SolverOf<NeighborCfg>::template TimeBasis<double>(
-            NeighborCfg::ConvergenceOrder);
-        neighbors_[config]->subtimeCoeffs =
-            timeBasis.integrate(subTimeStart, timestep + subTimeStart, neighborTimestep);
+        // in the time basis of the solver of the neighbor, as what its time kernel takes
+        neighbors_[config]->subtimeCoeffs = timeBasis<NeighborCfg>().integrate(
+            subTimeStart, timestep + subTimeStart, neighborTimestep);
       });
     }
   }
@@ -319,15 +318,10 @@ void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellI
       // the neighbor takes a larger time step: the traces of its time derivatives, evaluated over
       // the part of it the cell takes, as in TimeCommon, in the time basis of the neighbor
       assert(!cellInformation.ltsSetup.neighborGTSRelation(face));
-      const auto& coeffs = neighbor.subtimeCoeffs;
-      std::array<NeighborReal, NeighborCfg::ConvergenceOrder> neighborCoeffs{};
-      assert(coeffs.size() == neighborCoeffs.size());
-      std::transform(coeffs.begin(), coeffs.end(), neighborCoeffs.begin(), [](double coeff) {
-        return static_cast<NeighborReal>(coeff);
-      });
+      const auto& coeffs =
+          std::any_cast<const TimeCoefficients<NeighborCfg>&>(neighbor.subtimeCoeffs);
       Time<NeighborCfg> time;
-      time.evaluateTrace(
-          neighborCoeffs.data(), static_cast<const NeighborReal*>(faceNeighbor), buffer);
+      time.evaluateTrace(coeffs, static_cast<const NeighborReal*>(faceNeighbor), buffer);
       trace = buffer;
     }
     convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling);
@@ -430,16 +424,12 @@ void ConfigBoundary<Cfg>::computeBatchedCanonical(
     const ConditionalKey key = configboundary::timeKey(configIdOf<NeighborCfg>());
     if (table.contains(key)) {
       auto& entry = table.at(key);
-      const auto& coeffs = neighbor.subtimeCoeffs;
-      std::array<NeighborReal, NeighborCfg::ConvergenceOrder> neighborCoeffs{};
-      assert(coeffs.size() == neighborCoeffs.size());
-      std::transform(coeffs.begin(), coeffs.end(), neighborCoeffs.begin(), [](double coeff) {
-        return static_cast<NeighborReal>(coeff);
-      });
+      const auto& coeffs =
+          std::any_cast<const TimeCoefficients<NeighborCfg>&>(neighbor.subtimeCoeffs);
       auto* derivatives = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceBuffer);
       auto* traces = entry.get<NeighborReal*>(inner_keys::Wp::Id::FaceTrace);
       Time<NeighborCfg> time;
-      time.evaluateTraceBatched(neighborCoeffs.data(),
+      time.evaluateTraceBatched(coeffs,
                                 const_cast<const NeighborReal**>(derivatives->getDeviceDataPtr()),
                                 traces->getDeviceDataPtr(),
                                 traces->getSize(),

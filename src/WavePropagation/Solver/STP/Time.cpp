@@ -23,6 +23,7 @@
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/STP/Setup.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -127,7 +128,7 @@ void Spacetime<Cfg>::executeSTP(
 }
 
 template <typename Cfg>
-void Spacetime<Cfg>::computeAder(const real* /*coeffs*/,
+void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& /*coeffs*/,
                                  double timeStepWidth,
                                  LTS::Ref<Cfg>& data,
                                  LocalTmp<Cfg>& tmp,
@@ -217,7 +218,7 @@ PerformanceEstimate Spacetime<Cfg>::metrics() const {
 
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
-    const real* /*coeffs*/,
+    const StepCoefficients<Cfg>& /*coeffs*/,
     SEISSOL_GPU_PARAM double timeStepWidth,
     SEISSOL_GPU_PARAM LTS::Layer& layer,
     LocalTmp<Cfg>& /*tmp*/,
@@ -319,28 +320,32 @@ void Spacetime<Cfg>::computeBatchedAder(
 }
 
 template <typename Cfg>
-void Time<Cfg>::evaluate(const real* coeffs, const real* timeDerivatives, real* timeEvaluated) {
+void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
+                         const real* timeDerivatives,
+                         real* timeEvaluated) {
   kernel::evaluateDOFSAtTimeSTP<Cfg> krnl;
   krnl.spaceTimePredictor = timeDerivatives;
   krnl.QAtTimeSTP = timeEvaluated;
-  krnl.timeBasisFunctionsAtPoint = coeffs;
+  krnl.timeBasisFunctionsAtPoint = coeffs.data();
   krnl.execute();
 }
 
 template <typename Cfg>
-void Time<Cfg>::evaluateTrace(const real* coeffs, const real* faceDerivatives, real* faceTrace) {
+void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
+                              const real* faceDerivatives,
+                              real* faceTrace) {
   kernel::faceDerivativesAtTime<Cfg> krnl;
   krnl.faceTraceNeighbor = faceTrace;
   kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
   for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs[i];
+    krnl.power(i) = coeffs.state[i];
   }
   krnl.execute();
 }
 
 template <typename Cfg>
 void Time<Cfg>::evaluateTraceBatched(
-    SEISSOL_GPU_PARAM const real* coeffs,
+    SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& coeffs,
     SEISSOL_GPU_PARAM const real** faceDerivatives,
     SEISSOL_GPU_PARAM real** faceTraces,
     SEISSOL_GPU_PARAM std::size_t numElements,
@@ -353,7 +358,7 @@ void Time<Cfg>::evaluateTraceBatched(
   krnl.faceTraceNeighbor = faceTraces;
   kernels::bindFaceDerivativesBatched<Cfg>(krnl, faceDerivatives);
   for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs[i];
+    krnl.power(i) = coeffs.state[i];
   }
   krnl.streamPtr = runtime.stream();
   krnl.execute();

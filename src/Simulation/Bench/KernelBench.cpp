@@ -249,7 +249,7 @@ template <typename Cfg>
 void KernelBench<Cfg>::runAder() {
   LTS::Layer& layer = data_.cells();
 
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
 #pragma omp parallel
   {
@@ -261,7 +261,7 @@ void KernelBench<Cfg>::runAder() {
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
-      spacetimeKernel_.computeAder(integrationCoeffs.data(),
+      spacetimeKernel_.computeAder(integrationCoeffs,
                                    Timestep,
                                    local,
                                    tmp,
@@ -297,7 +297,7 @@ template <typename Cfg>
 void KernelBench<Cfg>::runLocal() {
   LTS::Layer& layer = data_.cells();
 
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
 #pragma omp parallel
   {
@@ -309,7 +309,7 @@ void KernelBench<Cfg>::runLocal() {
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); cell++) {
       auto local = layer.cellRef<Cfg>(cell);
-      spacetimeKernel_.computeAder(integrationCoeffs.data(),
+      spacetimeKernel_.computeAder(integrationCoeffs,
                                    Timestep,
                                    local,
                                    tmp,
@@ -350,7 +350,7 @@ void KernelBench<Cfg>::runNeighbor() {
 
       kernels::TimeCommon<Cfg>::computeNeighborTraces(timeKernel_,
                                                       cellInformation[cell],
-                                                      timeCoeffs.data(),
+                                                      timeCoeffs,
                                                       faceNeighbors[cell],
                                                       zeroTrace,
                                                       traceBuffers,
@@ -387,7 +387,7 @@ void KernelBench<Cfg>::runGodunovDR() {
                                            timeDerivativeMinus[face],
                                            qInterpolatedPlus,
                                            qInterpolatedMinus,
-                                           coeffsCollocate.data());
+                                           coeffsCollocate);
     }
   }
 }
@@ -432,12 +432,12 @@ void KernelBench<Cfg>::runAderDevice() {
   LTS::Layer& layer = data_.cells();
   auto& dataTable = layer.getConditionalTable();
   kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
   const auto key = initializer::GraphKey(ComputeGraphType::AccumulatedVelocities, Timestep, false);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
   });
 #endif
 }
@@ -461,12 +461,12 @@ void KernelBench<Cfg>::runLocalDevice() {
   LTS::Layer& layer = data_.cells();
   auto& dataTable = layer.getConditionalTable();
   kernels::LocalTmp<Cfg> tmp(GravitationalAcceleration);
-  const auto integrationCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
+  const auto integrationCoeffs = kernels::timeBasis<Cfg>().step(Timestep);
 
   const auto key = initializer::GraphKey(ComputeGraphType::AccumulatedVelocities, Timestep, true);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
     spacetimeKernel_.computeBatchedAder(
-        integrationCoeffs.data(), Timestep, layer, tmp, dataTable, false, runtime);
+        integrationCoeffs, Timestep, layer, tmp, dataTable, false, runtime);
     localKernel_.computeBatchedIntegral(dataTable, Timestep, runtime);
   });
 #endif
@@ -480,7 +480,7 @@ void KernelBench<Cfg>::runNeighborDevice() {
   const auto timeCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
 
   kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
-      timeKernel_, timeCoeffs.data(), dataTable, runtime_);
+      timeKernel_, timeCoeffs, dataTable, runtime_);
 
   const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
@@ -500,7 +500,7 @@ void KernelBench<Cfg>::runGodunovDRDevice() {
 
   const auto key = initializer::GraphKey(ComputeGraphType::DynamicRuptureInterface, 0.0);
   runtime_.runGraph(key, faces, [&](auto& runtime) {
-    dynRupKernel_.batchedSpaceTimeInterpolation(dataTable, coeffsCollocate.data(), runtime);
+    dynRupKernel_.batchedSpaceTimeInterpolation(dataTable, coeffsCollocate, runtime);
   });
 #endif
 }

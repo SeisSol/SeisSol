@@ -17,6 +17,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cassert>
 #include <cstddef>
@@ -28,6 +29,8 @@ template <typename Cfg>
 class TimeKernel : public Kernel<Cfg> {
   public:
   using real = Real<Cfg>;
+  /// what an operation in time takes, as the solver of `Cfg` says (see TimeCoefficients)
+  using Coefficients = TimeCoefficients<Cfg>;
 
   ~TimeKernel() override = default;
 
@@ -36,13 +39,14 @@ class TimeKernel : public Kernel<Cfg> {
 
     Can be used for both point evaluation, derivative computation, and integration.
 
-    Is best used in conjunction with the results from a TimeBasis class function.
+    Takes the coefficients of the operation from the time basis of the solver (timeBasis<Cfg>()).
 
     @param coeffs The time basis coefficients.
     @param timeDerivatives A pointer to the input space-time data.
     @param timeEvaluated A pointer to the returned time-evaluated data.
   */
-  virtual void evaluate(const real* coeffs, const real* timeDerivatives, real* timeEvaluated) = 0;
+  virtual void
+      evaluate(const Coefficients& coeffs, const real* timeDerivatives, real* timeEvaluated) = 0;
 
   /**
     @brief Evaluates the traces of a space-time representation on a face in time, as `evaluate`
@@ -52,7 +56,8 @@ class TimeKernel : public Kernel<Cfg> {
     @param faceDerivatives A pointer to the traces (SpacetimeKernel::computeFaceDerivatives).
     @param faceTrace A pointer to the returned time-evaluated trace.
   */
-  virtual void evaluateTrace(const real* coeffs, const real* faceDerivatives, real* faceTrace) = 0;
+  virtual void
+      evaluateTrace(const Coefficients& coeffs, const real* faceDerivatives, real* faceTrace) = 0;
 
   /**
     @brief Evaluates the traces of space-time representations on faces in time.
@@ -65,7 +70,7 @@ class TimeKernel : public Kernel<Cfg> {
     @param numElements The number of traces to evaluate.
     @param runtime The stream to place the operations on.
   */
-  virtual void evaluateTraceBatched(const real* coeffs,
+  virtual void evaluateTraceBatched(const Coefficients& coeffs,
                                     const real** faceDerivatives,
                                     real** faceTraces,
                                     std::size_t numElements,

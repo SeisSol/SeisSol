@@ -17,6 +17,9 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+
+#include <vector>
 
 namespace seissol::kernels {
 
@@ -43,6 +46,8 @@ class DynamicRupture : public Kernel<Cfg> {
 
   /// @param timeDerivativePlus the traces of the time derivatives of the plus side on the face
   /// @param timeDerivativeMinus the same for the minus side
+  /// @param coeffs the coefficients of the evaluations at the points in time of the friction law
+  /// (one per point, see TimeBasis::collocate)
   void spaceTimeInterpolation(
       const DRGodunovData<Cfg>* godunovData,
       const real* timeDerivativePlus,
@@ -50,10 +55,10 @@ class DynamicRupture : public Kernel<Cfg> {
       real qInterpolatedPlus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
       real qInterpolatedMinus[dr::misc::TimeSteps<Cfg>]
                              [seissol::tensor::QInterpolated<Cfg>::size()],
-      const real* coeffs);
+      const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs);
 
   void batchedSpaceTimeInterpolation(recording::ConditionalTable& table,
-                                     const real* coeffs,
+                                     const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs,
                                      seissol::parallel::runtime::StreamRuntime& runtime);
 
   /// what one fault face takes

@@ -275,7 +275,8 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
   const auto startTime = params.time;
   const auto resetBuffers = params.resetBuffers;
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+  // what the predictor of the step takes (StepCoefficients)
+  const auto integrationCoeffs = timeBasis.step(timeStepWidth);
 
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
 
@@ -296,7 +297,7 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
           // the time derivatives are kept where a face takes their traces
           const bool writesDerivatives = ltsSetup.hasBuffer(BufferType::Derivatives);
 
-          spacetimeKernel_.computeAder(integrationCoeffs.data(),
+          spacetimeKernel_.computeAder(integrationCoeffs,
                                        timeStepWidth,
                                        data,
                                        rangeTmp,
@@ -370,7 +371,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
+  // what the predictor of the step takes (StepCoefficients)
+  const auto integrationCoeffs = timeBasis.step(timeStepWidth);
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
@@ -379,13 +381,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        spacetimeKernel_.computeBatchedAder(integrationCoeffs.data(),
-                                            timeStepWidth,
-                                            *clusterData_,
-                                            tmp,
-                                            dataTable,
-                                            true,
-                                            streamRuntime);
+        spacetimeKernel_.computeBatchedAder(
+            integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
         localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
 
@@ -477,7 +474,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
       params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborTimeStepSize);
 
   seissol::kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
-      timeKernel_, subtimeCoeffs.data(), table, streamRuntime_);
+      timeKernel_, subtimeCoeffs, table, streamRuntime_);
   if (!configBoundary_.empty()) {
     configBoundary_.setIntervals(timeStepWidth, params.subTimeStart, params.neighborTimeStepSize);
     configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
@@ -676,7 +673,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
       seissol::kernels::TimeCommon<Cfg>::computeNeighborTraces(
           timeKernel_,
           data.template get<LTS::CellInformation>(),
-          subtimeCoeffs.data(),
+          subtimeCoeffs,
           faceNeighbors[cell],
           zeroTrace,
           traceBuffers,

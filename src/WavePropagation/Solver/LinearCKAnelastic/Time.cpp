@@ -26,6 +26,7 @@
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -69,7 +70,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
 }
 
 template <typename Cfg>
-void Spacetime<Cfg>::computeAder(const real* coeffs,
+void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
                                  double timeStepWidth,
                                  LTS::Ref<Cfg>& data,
                                  LocalTmp<Cfg>& tmp,
@@ -142,7 +143,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
 
   // powers in the taylor-series expansion
   for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-    krnl.power(der) = coeffs[der];
+    krnl.power(der) = coeffs.state[der];
   }
 
   krnl.execute();
@@ -164,7 +165,7 @@ void Spacetime<Cfg>::computeAder(const real* coeffs,
                     this->boundaryFaces_.displacements[surfaceSlot],
                     tmp.nodalAvgDisplacements[face].data(),
                     derivativesBuffer,
-                    coeffs,
+                    coeffs.data(),
                     timeStepWidth,
                     data.template get<LTS::Material>());
       }
@@ -241,7 +242,7 @@ PerformanceEstimate Spacetime<Cfg>::metrics() const {
 }
 
 template <typename Cfg>
-void Time<Cfg>::evaluate(const real* coeffs,
+void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
                          const real* timeDerivativesOrSTP,
                          real timeEvaluated[tensor::I<Cfg>::size()]) {
   /*
@@ -259,18 +260,20 @@ void Time<Cfg>::evaluate(const real* coeffs,
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
     krnl.dQ(i) = der;
     der += tensor::dQ<Cfg>::size(i);
-    krnl.power(i) = coeffs[i];
+    krnl.power(i) = coeffs.state[i];
   }
   krnl.execute();
 }
 
 template <typename Cfg>
-void Time<Cfg>::evaluateTrace(const real* coeffs, const real* faceDerivatives, real* faceTrace) {
+void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
+                              const real* faceDerivatives,
+                              real* faceTrace) {
   kernel::faceDerivativesAtTime<Cfg> krnl;
   krnl.faceTraceNeighbor = faceTrace;
   kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
   for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs[i];
+    krnl.power(i) = coeffs.state[i];
   }
   krnl.execute();
 }
@@ -282,7 +285,7 @@ PerformanceEstimate Time<Cfg>::metrics() const {
 
 template <typename Cfg>
 void Time<Cfg>::evaluateTraceBatched(
-    SEISSOL_GPU_PARAM const real* coeffs,
+    SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& coeffs,
     SEISSOL_GPU_PARAM const real** faceDerivatives,
     SEISSOL_GPU_PARAM real** faceTraces,
     SEISSOL_GPU_PARAM std::size_t numElements,
@@ -295,7 +298,7 @@ void Time<Cfg>::evaluateTraceBatched(
   krnl.faceTraceNeighbor = faceTraces;
   kernels::bindFaceDerivativesBatched<Cfg>(krnl, faceDerivatives);
   for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs[i];
+    krnl.power(i) = coeffs.state[i];
   }
   krnl.streamPtr = runtime.stream();
   krnl.execute();
@@ -306,7 +309,7 @@ void Time<Cfg>::evaluateTraceBatched(
 
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedAder(
-    SEISSOL_GPU_PARAM const real* coeffs,
+    SEISSOL_GPU_PARAM const StepCoefficients<Cfg>& coeffs,
     SEISSOL_GPU_PARAM double timeStepWidth,
     LTS::Layer& /*layer*/,
     SEISSOL_GPU_PARAM LocalTmp<Cfg>& tmp,
@@ -373,7 +376,7 @@ void Spacetime<Cfg>::computeBatchedAder(
 
     for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
       // update scalar for this derivative
-      krnl.power(der) = coeffs[der];
+      krnl.power(der) = coeffs.state[der];
     }
 
     krnl.streamPtr = runtime.stream();

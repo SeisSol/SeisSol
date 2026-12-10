@@ -18,6 +18,23 @@ namespace seissol::kernels {
 template <typename Cfg>
 using SolverOf = SolverSelector<Cfg::Solver, Cfg>::Type;
 
+/// The time basis the solver of the configuration `Cfg` expands in, and what its operations take:
+/// the coefficients of an integration over an interval, an evaluation at a point or a derivative
+/// there (TimeCoefficients), and what the predictor of a step takes (StepCoefficients). A solver
+/// whose state is all it expands in time takes one coefficient per function of the basis for both
+/// (see StateTimeBasis).
+template <typename Cfg>
+using TimeBasis = SolverOf<Cfg>::TimeBasis;
+template <typename Cfg>
+using TimeCoefficients = TimeBasis<Cfg>::Coefficients;
+template <typename Cfg>
+using StepCoefficients = TimeBasis<Cfg>::Step;
+
+template <typename Cfg>
+TimeBasis<Cfg> timeBasis() {
+  return TimeBasis<Cfg>();
+}
+
 } // namespace seissol::kernels
 
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVERSELECTOR_H_

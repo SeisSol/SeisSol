@@ -16,6 +16,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 namespace seissol::kernels {
 /// The time integration of the neighbors of a cell of the configuration `Cfg`.
@@ -44,7 +45,7 @@ struct TimeCommon {
    **/
   static void computeNeighborTraces(Time<Cfg>& time,
                                     const CellLocalInformation& cellInformation,
-                                    const real* subtimeCoeffs,
+                                    const TimeCoefficients<Cfg>& subtimeCoeffs,
                                     const std::array<void*, Cell::NumFaces>& faceNeighbors,
                                     const real* zeroTrace,
                                     const std::array<real*, Cell::NumFaces>& traceBuffers,
@@ -55,7 +56,7 @@ struct TimeCommon {
    * recording::NeighIntegrationRecorder); the others the corrector reads where they are.
    **/
   static void computeBatchedNeighborTraces(Time<Cfg>& time,
-                                           const real* subtimeCoeffs,
+                                           const TimeCoefficients<Cfg>& subtimeCoeffs,
                                            recording::ConditionalTable& table,
                                            seissol::parallel::runtime::StreamRuntime& runtime);
 

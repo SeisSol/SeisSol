@@ -246,8 +246,8 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
       tmpReceiverData = LTS::Ref<Cfg>(gatheredView, tmpReceiverData.cell());
     }
 
-    const auto integrationCoeffs = timeBasis.integrate(0, timeStepWidth, timeStepWidth);
-    spacetimeKernel_.computeAder(integrationCoeffs.data(),
+    const auto integrationCoeffs = timeBasis.step(timeStepWidth);
+    spacetimeKernel_.computeAder(integrationCoeffs,
                                  timeStepWidth,
                                  tmpReceiverData,
                                  tmp,
@@ -259,7 +259,7 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
     for (std::size_t step = 0; step < samplingSteps; ++step) {
       const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStepWidth);
 
-      timeKernel_.evaluate(coeffs.data(), timeDerivatives, timeEvaluated);
+      timeKernel_.evaluate(coeffs, timeDerivatives, timeEvaluated);
 
       for (std::size_t j = 0; j < receiverCell.receiverIds.size(); ++j) {
         const auto receiverId = receiverCell.receiverIds[j];

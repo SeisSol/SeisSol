@@ -8,18 +8,16 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LINEARCK_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
+#include "Core/Numerical/TimeBasis.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/TimeCoefficients.h"
 
 #include <cstddef>
 #include <variant>
 #include <yateto/InitTools.h>
-
-namespace seissol::numerical {
-template <typename>
-class MonomialBasis;
-} // namespace seissol::numerical
 
 namespace seissol::kernels::solver::linearck {
 
@@ -43,8 +41,11 @@ struct Solver {
   using LocalKernelT = Local<Cfg>;
   using NeighborKernelT = Neighbor<Cfg>;
 
-  template <typename RealT>
-  using TimeBasis = seissol::numerical::MonomialBasis<RealT>;
+  /// The time basis the cells expand their state in (the monomial basis of the Cauchy-Kovalevskaya
+  /// kernels), and the coefficients its operations take (see StateTimeBasis).
+  using TimeBasis = StateTimeBasis<seissol::numerical::MonomialBasis<Real<Cfg>>,
+                                   Real<Cfg>,
+                                   Cfg::ConvergenceOrder>;
 
   /// Every face type. Where the flux reads the material at the points of a face, the map a
   /// condition folds into the flux matrix of the face is applied apart (appliesFoldApart).

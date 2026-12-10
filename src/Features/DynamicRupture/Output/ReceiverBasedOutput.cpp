@@ -44,6 +44,7 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/Setup.h"           // IWYU pragma: keep
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
@@ -385,8 +386,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       }
 
       kernels::Time<Cfg> timeKernel;
-      timeKernel.evaluateTrace(timeCoeffs.data(), stePlus, tracePlus);
-      timeKernel.evaluateTrace(timeCoeffs.data(), steMinus, traceMinus);
+      timeKernel.evaluateTrace(timeCoeffs, stePlus, tracePlus);
+      timeKernel.evaluateTrace(timeCoeffs, steMinus, traceMinus);
     }
 
     const auto sourceCount = stressSourceCount(*drParameters_);

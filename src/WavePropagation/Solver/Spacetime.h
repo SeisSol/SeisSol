@@ -20,6 +20,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cassert>
 #include <limits>
@@ -31,6 +32,8 @@ template <typename Cfg>
 class SpacetimeKernel : public Kernel<Cfg> {
   public:
   using real = Real<Cfg>;
+  /// what the predictor of a step takes, as the solver of `Cfg` says (see StepCoefficients)
+  using Step = StepCoefficients<Cfg>;
 
   ~SpacetimeKernel() override = default;
 
@@ -47,7 +50,8 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * for computing the space-time evolution may vary (e.g. CK vs STP); see the respective subfolder
    * names for more infos.
    *
-   * @param coeffs The time basis coefficients used for the integrated integration.
+   * @param coeffs What the predictor of a step takes (StepCoefficients: for the solvers that expand
+   * their state alone, the coefficients of the integral over the step).
    * @param timeStepWidth The size of the current timestep
    * @param data Cell data reference object (contains references to all stored data arrays for that
    * cell)
@@ -57,7 +61,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * @param timeDerivativesOrSTP Output: space-time evoluion.
    * @param updateDisplacement Update the face displacement (needed for elastic-acoustic)
    */
-  virtual void computeAder(const real* coeffs,
+  virtual void computeAder(const Step& coeffs,
                            double timeStepWidth,
                            LTS::Ref<Cfg>& data,
                            LocalTmp<Cfg>& tmp,
@@ -71,7 +75,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * the field, or to the extended field where a solver keeps one. The device has no volume kernel,
    * so LocalKernel::computeBatchedIntegral starts from there.
    */
-  virtual void computeBatchedAder(const real* coeffs,
+  virtual void computeBatchedAder(const Step& coeffs,
                                   double timeStepWidth,
                                   LTS::Layer& layer,
                                   LocalTmp<Cfg>& tmp,

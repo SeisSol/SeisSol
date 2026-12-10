@@ -20,6 +20,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <array>
 #include <cassert>
@@ -44,7 +45,7 @@ template <typename Cfg>
 void TimeCommon<Cfg>::computeNeighborTraces(
     Time<Cfg>& time,
     const CellLocalInformation& cellInformation,
-    const real* subtimeCoeffs,
+    const TimeCoefficients<Cfg>& subtimeCoeffs,
     const std::array<void*, Cell::NumFaces>& faceNeighbors,
     const real* zeroTrace,
     const std::array<real*, Cell::NumFaces>& traceBuffers,
@@ -75,7 +76,7 @@ void TimeCommon<Cfg>::computeNeighborTraces(
 template <typename Cfg>
 void TimeCommon<Cfg>::computeBatchedNeighborTraces(
     SEISSOL_GPU_PARAM Time<Cfg>& time,
-    SEISSOL_GPU_PARAM const real* subtimeCoeffs,
+    SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& subtimeCoeffs,
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE

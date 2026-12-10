@@ -8,17 +8,15 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_STP_SOLVER_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Numerical/TimeBasis.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/TimeCoefficients.h"
 
 #include <cstddef>
 #include <variant>
-
-namespace seissol::numerical {
-template <typename>
-class LegendreBasis;
-} // namespace seissol::numerical
 
 namespace seissol::kernels::solver::linearck {
 template <typename Cfg>
@@ -45,8 +43,11 @@ struct Solver {
   using LocalKernelT = linearck::Local<Cfg>;
   using NeighborKernelT = linearck::Neighbor<Cfg>;
 
-  template <typename RealT>
-  using TimeBasis = seissol::numerical::LegendreBasis<RealT>;
+  /// The time basis the cells expand their state in (the Legendre basis of the space-time
+  /// predictor), and the coefficients its operations take (see StateTimeBasis).
+  using TimeBasis = StateTimeBasis<seissol::numerical::LegendreBasis<Real<Cfg>>,
+                                   Real<Cfg>,
+                                   Cfg::ConvergenceOrder>;
 
   static constexpr FaceTypeSupport implementsFaceType(FaceType faceType) {
     if (faceType == FaceType::FreeSurfaceGravity) {

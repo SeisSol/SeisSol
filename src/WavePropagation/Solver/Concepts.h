@@ -82,7 +82,9 @@ concept SolverC =
     requires {
       typename T::LocalData;
       typename T::NeighborData;
-      typename T::template TimeBasis<Real<Cfg>>;
+      typename T::TimeBasis;
+      typename T::TimeBasis::Coefficients;
+      typename T::TimeBasis::Step;
       { T::FusedMechanisms } -> std::same_as<const bool&>;
       { T::IntegralsSize } -> std::same_as<const std::size_t&>;
       { T::DerivativesSize } -> std::same_as<const std::size_t&>;

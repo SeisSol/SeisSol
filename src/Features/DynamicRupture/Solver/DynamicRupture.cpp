@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <vector>
 #include <yateto.h>
 #include <yateto/InitTools.h>
 
@@ -70,7 +71,7 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
     const real* timeDerivativeMinus,
     real qInterpolatedPlus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
     real qInterpolatedMinus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
-    const real* coeffs) {
+    const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs) {
   // The lift of the fault into a cell is indexed by the side and the face relation. Relation 0
   // addresses the plus side, relation 1 the minus side at a zero face orientation index, which the
   // canonical vertex numbering guarantees on every interior face.
@@ -91,10 +92,8 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl = krnlPrototype_;
   kernels::bindFaultRotation<Cfg>(krnl, godunovData->dataTinvT);
   for (std::size_t timeInterval = 0; timeInterval < dr::misc::TimeSteps<Cfg>; ++timeInterval) {
-    timeKernel_.evaluateTrace(
-        &coeffs[timeInterval * Cfg::ConvergenceOrder], timeDerivativePlus, tracePlus);
-    timeKernel_.evaluateTrace(
-        &coeffs[timeInterval * Cfg::ConvergenceOrder], timeDerivativeMinus, traceMinus);
+    timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativePlus, tracePlus);
+    timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativeMinus, traceMinus);
 
     krnl.QInterpolated = &qInterpolatedPlus[timeInterval][0];
     krnl.faceTraceNeighbor = tracePlus;
@@ -109,7 +108,7 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
 template <typename Cfg>
 void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM const real* coeffs,
+    SEISSOL_GPU_PARAM const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
@@ -142,7 +141,7 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 
     for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
       for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
-        krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s * Cfg::ConvergenceOrder + p];
+        krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
       }
     }
 
