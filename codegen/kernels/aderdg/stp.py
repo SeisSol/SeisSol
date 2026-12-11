@@ -132,12 +132,14 @@ class STP(LinearCK):
             self.sideStatement(trace, sideOperator, gathered, "mqt"),
         ]
 
-    def faceTraceAtTime(self, coefficients):
+    def faceTraceAtTime(self, coefficients, extraCoefficients=None):
         """The trace over an interval or at an instant, one scalar of
         `coefficients` per function of the time basis, the coefficients the
         predictor is evaluated with in the volume (evaluateDOFSAtTimeSTP). A
         function is picked out of the trace by a unit vector, which keeps the
-        coefficients scalars on every target."""
+        coefficients scalars on every target. `extraCoefficients`, those of a
+        second expansion, only a solver that transports more than its state
+        reads (see ADERDGBase.faceTraceAtTime)."""
         (trace,) = self.faceDerivativeTraces()
         if not hasattr(self, "_timeBasisUnits"):
             self._timeBasisUnits = [
