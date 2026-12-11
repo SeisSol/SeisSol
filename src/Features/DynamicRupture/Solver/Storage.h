@@ -24,6 +24,9 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
+#include "WavePropagation/Solver/Solver.h"
+
+#include <type_traits>
 
 namespace seissol {
 
@@ -70,9 +73,21 @@ struct DynamicRupture {
   /// the lift of a side (see kernels::FaultFluxLayout)
   template <typename Cfg>
   using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
+  /// what the solver of a side keeps of the material of its cell (SolverOf<Cfg>::LocalData), where
+  /// a cell transports more than its state (kernels::TransportsMoreThanState); nothing elsewhere
+  struct NoSideLocalData {};
+  template <typename Cfg>
+  using SideLocalData = std::conditional_t<kernels::TransportsMoreThanState<Cfg>,
+                                           typename kernels::SolverOf<Cfg>::LocalData,
+                                           NoSideLocalData>;
 
   struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
   struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
+  /// what the solver of either side keeps of the material of its cell, where the elementwise output
+  /// forms what the cell transports from its state with it (see SideLocalData); kept for both
+  /// sides, so that a fault across a rank boundary reads the material of the far side as well
+  struct SideLocalDataPlus : public initializer::VariantVariable<SideLocalData> {};
+  struct SideLocalDataMinus : public initializer::VariantVariable<SideLocalData> {};
   /// the traces of the time derivatives of a side on the face, in the parametrisation of the plus
   /// side (LTS::FaceBuffers)
   struct TimeDerivativePlus : public initializer::VariantVariable<RealPtr> {};
@@ -91,6 +106,10 @@ struct DynamicRupture {
 
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
   struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
+  /// what the impedance of a point needs from the material of the two sides, where it belongs to
+  /// the point and the timestep (dr::NodalImpedance)
+  struct NodalImpedanceParams
+      : public initializer::VariantVariable<seissol::dr::NodalImpedanceParameters> {};
   // size padded for vectorization
   // CS = coordinate system
   /// the stress of every source of this face, the initial state first; see dr::stressSourceCount
@@ -139,6 +158,8 @@ struct DynamicRupture {
     Faces::addTo(storage);
     storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
+    storage.add<SideLocalDataPlus>(mask, Alignment, AllocationMode::HostOnly, true);
+    storage.add<SideLocalDataMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
@@ -154,6 +175,7 @@ struct DynamicRupture {
     storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
     storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
     storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
+    storage.add<NodalImpedanceParams>(mask, Alignment, allocationModeDR(), true);
     storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
     // NOTE: the number of stress sources per face is passed here.

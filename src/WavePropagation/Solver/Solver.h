@@ -61,5 +61,31 @@ using Neighbor = SolverOf<Cfg>::NeighborKernelT;
 template <typename Cfg>
 constexpr bool TransportsMoreThanState = SolverOf<Cfg>::IntegralsSize != tensor::Q<Cfg>::size();
 
+/// Whether the solver of the configuration `Cfg` writes the flux solvers of a face from a table of
+/// its own (NonLinearCK: assembleTabulatedFaceFlux) rather than from the star matrices and the
+/// Godunov state of the face; its flux is then not the flux of a state, and so is the lift of a
+/// fault, which takes the flux of what the friction imposed (see setMatrixFaultFlux).
+/// Whether the corrector of a fault face of a cell of the configuration `Cfg` applies: the linear
+/// solvers take the normal flux of the cell's own trace off there, as at every other face, unless
+/// the fault takes that subtraction on itself (FaultSubtractsOwnTrace); NonLinearCK keeps its
+/// volume term in the weak form, and a fault face supplies its whole flux through the fault.
+template <typename Cfg>
+constexpr bool CorrectsFaultFaces = [] {
+  if constexpr (requires { SolverOf<Cfg>::CorrectsFaultFaces; }) {
+    return SolverOf<Cfg>::CorrectsFaultFaces;
+  } else {
+    return true;
+  }
+}();
+
+template <typename Cfg>
+constexpr bool FluxSolverFromTable = [] {
+  if constexpr (requires { SolverOf<Cfg>::FluxSolverFromTable; }) {
+    return SolverOf<Cfg>::FluxSolverFromTable;
+  } else {
+    return false;
+  }
+}();
+
 } // namespace seissol::kernels
 #endif // SEISSOL_SRC_WAVEPROPAGATION_SOLVER_SOLVER_H_

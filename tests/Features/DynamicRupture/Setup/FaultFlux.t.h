@@ -448,7 +448,7 @@ TEST_CASE_TEMPLATE_DEFINE("The lift of a fault face is the flux of its normal" *
                           FaultLiftNormalFlux) {
   faultflux::liftIsNormalFlux<Cfg>();
 }
-TEST_CASE_TEMPLATE_APPLY(FaultLiftNormalFlux, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(FaultLiftNormalFlux, LinearDynamicRuptureConfigs);
 
 TEST_CASE_TEMPLATE_DEFINE("Pointwise fault lift against the matrix form" *
                               doctest::test_suite("dynamicrupture"),
@@ -459,7 +459,7 @@ TEST_CASE_TEMPLATE_DEFINE("Pointwise fault lift against the matrix form" *
     faultflux::pointwiseAgainstMatrix<Cfg>();
   }
 }
-TEST_CASE_TEMPLATE_APPLY(FaultLiftPointwise, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(FaultLiftPointwise, LinearDynamicRuptureConfigs);
 
 TEST_CASE_TEMPLATE_DEFINE(
     "A weight-adjusted fault side lifts what a plain one does where the material "
@@ -471,7 +471,7 @@ TEST_CASE_TEMPLATE_DEFINE(
     faultflux::weightAdjustedSameWhereConstant<Cfg>();
   }
 }
-TEST_CASE_TEMPLATE_APPLY(FaultLiftWeightAdjusted, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(FaultLiftWeightAdjusted, LinearDynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

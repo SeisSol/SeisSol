@@ -315,8 +315,8 @@ void PickpointOutput::initFiles(const std::string& backupTimeStamp) {
       for (const auto simulation : simulations) {
         stresses.push_back(initialStress(*outputData, simulation));
       }
-      using namespace misc::quantity_indices;
-      const std::array<std::pair<const char*, QuantityIndices>, 3> components{
+      using namespace misc::voigt;
+      const std::array<std::pair<const char*, VoigtIndices>, 3> components{
           std::pair{"P_0", XX}, std::pair{"T_s", XY}, std::pair{"T_d", XZ}};
       for (const auto& [label, component] : components) {
         file << "# " << label;
@@ -406,7 +406,7 @@ void PickpointOutput::initTable() {
   initialStresses.reserve(tableRows_.size() * 3);
   for (const auto& [layerId, point] : tableRows_) {
     const auto stress = initialStress(*outputData_.at(layerId), point);
-    using namespace misc::quantity_indices;
+    using namespace misc::voigt;
     initialStresses.push_back(stress[XX]);
     initialStresses.push_back(stress[XY]);
     initialStresses.push_back(stress[XZ]);

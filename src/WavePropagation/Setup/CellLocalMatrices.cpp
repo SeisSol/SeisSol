@@ -42,6 +42,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -75,15 +76,6 @@ constexpr bool starFromGeometry() {
     seissol::model::MaterialSetup<MaterialT>::fillStarMatrices(
         material, gradient, gradient, gradient, data.starMatrices);
   };
-}
-
-template <typename Cfg>
-constexpr bool fluxSolverFromTable() {
-  if constexpr (requires { kernels::SolverOf<Cfg>::FluxSolverFromTable; }) {
-    return kernels::SolverOf<Cfg>::FluxSolverFromTable;
-  } else {
-    return false;
-  }
 }
 
 template <typename Cfg>
@@ -346,7 +338,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // transports (SolverSetup::assembleTabulatedFaceFlux): the constant half into the local
         // flux solver, the dissipation of the two wave families into the neighboring one and into
         // the data of the solver; an upwind flux where the run asks for Godunov's.
-        if constexpr (fluxSolverFromTable<Cfg>()) {
+        if constexpr (kernels::FluxSolverFromTable<Cfg>) {
           seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
               assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
                                         side,
@@ -445,7 +437,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         });
         // (a solver with a table of its own for the flux solvers of a face does not get here, see
         // above; its star matrices are no coefficient matrix to lift)
-        if constexpr (!fluxSolverFromTable<Cfg>()) {
+        if constexpr (!kernels::FluxSolverFromTable<Cfg>) {
           auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
           liftedCoefficientMatrix<Cfg>(
               seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),

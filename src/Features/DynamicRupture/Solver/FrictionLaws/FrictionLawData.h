@@ -30,6 +30,9 @@ struct FrictionLawData {
 
   const ImpedancesAndEta<Cfg>* __restrict impAndEta{};
   const ImpedanceMatrices<Cfg>* __restrict impedanceMatrices{};
+  /// what the impedance of a point needs from the material of the two sides, where it belongs to
+  /// the point (NodalImpedance)
+  const NodalImpedanceParameters<Cfg>* __restrict nodalImpedanceParams{};
   // CS = coordinate system
   const real (*__restrict stressSourceInFaultCS)[6][misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict cohesion)[misc::NumPaddedPoints<Cfg>]{};
@@ -112,6 +115,7 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
                               seissol::initializer::AllocationPlace place) {
   data->impAndEta = layerData.var<DynamicRupture::ImpAndEta>(Cfg(), place);
   data->impedanceMatrices = layerData.var<DynamicRupture::ImpedanceMatrices>(Cfg(), place);
+  data->nodalImpedanceParams = layerData.var<DynamicRupture::NodalImpedanceParams>(Cfg(), place);
   data->stressSourceInFaultCS = layerData.var<DynamicRupture::StressSourceInFaultCS>(Cfg(), place);
   data->mu = layerData.var<DynamicRupture::Mu>(Cfg(), place);
   data->accumulatedSlipMagnitude =

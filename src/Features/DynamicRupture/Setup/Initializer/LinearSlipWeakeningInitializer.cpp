@@ -99,7 +99,7 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
       const auto* stressSourceRiseTime =
           layer.var<LTSLinearSlipWeakening::StressSourceRiseTime>(Cfg());
 
-      using namespace dr::misc::quantity_indices;
+      using namespace dr::misc::voigt;
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
           const auto initialStress = stressAtTime<Cfg>(&stressSources[ltsFace * sourceCount],

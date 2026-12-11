@@ -73,6 +73,7 @@ struct FrictionLawDriver {
             ctx.faultStresses,
             ctx.data->impAndEta[ctx.ltsFace],
             ctx.data->impedanceMatrices[ctx.ltsFace],
+            ctx.data->nodalImpedanceParams[ctx.ltsFace],
             ctx.data->qInterpolatedPlus[ctx.ltsFace],
             ctx.data->qInterpolatedMinus[ctx.ltsFace],
             etaPDamp,
@@ -138,6 +139,22 @@ struct FrictionLawDriver {
             timeIndex,
             ctx.args->timeWeights[timeIndex],
             firstPoint(ctx));
+
+        // where the impedance belongs to the point, its matrices are those of this timestep
+        if constexpr (NodalImpedance<Cfg>) {
+          if (isFrictionEnergyRequired) {
+            common::accumulateNodalFrictionalWork<Cfg, Type>(
+                ctx.data->energyData[ctx.ltsFace],
+                ctx.faultStresses,
+                ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                ctx.args->timeWeights[timeIndex],
+                ctx.args->spaceWeights,
+                ctx.data->godunovData[ctx.ltsFace],
+                timeIndex,
+                firstPoint(ctx));
+          }
+        }
       }
 
       LawT::postHook(ctx);

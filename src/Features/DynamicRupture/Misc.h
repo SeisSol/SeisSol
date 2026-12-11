@@ -11,11 +11,13 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/quantities.h"
 
 #include <array>
 #include <cmath>
@@ -213,50 +215,104 @@ void computeStrikeAndDipVectors(const CoordinateT& normal, CoordinateT& strike, 
 
 std::string_view frictionLawName(seissol::dr::misc::FrictionLawType type);
 
-namespace quantity_indices {
+namespace voigt {
 /**
- * Defines the indices under which one can find a specific quantity.
- * U, V, W: Velocities in x, y, z direction.
- * N, T1, T2: traction in normal and fault aligned directions.
- * XX, YY, ZZ, XY, YZ, XZ: Stress in cartesian coordinates
+ * The six components of a symmetric second-order tensor, in Voigt order: the indices of a stress
+ * given as six values -- an initial stress, a rotated stress, the argument of a rotation -- in
+ * whatever frame it is written in. Where a quantity sits along the quantity axis of what a cell
+ * transports is another matter, which TransportIndices answers.
+ *
  * Use as:
  * ```
- * using namepace dr::misc::quantity_indices;
- * real quantities[9];
- * real normalStress = quantities[N];
+ * std::array<real, 6> stress;
+ * real normalStress = stress[voigt::XX];
  * ```
- * */
-// plain indices into the quantity arrays; the friction laws use them unqualified, also on the
-// device
+ */
+// plain indices into arrays of six values
 // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
-enum QuantityIndices : uint32_t {
-  U = 6,
-  V = 7,
-  W = 8,
-  N = 0,
-  T1 = 3,
-  T2 = 5,
+enum VoigtIndices : uint32_t {
   XX = 0,
   YY = 1,
   ZZ = 2,
   XY = 3,
   YZ = 4,
   XZ = 5,
-  FP = 9,
-  FU = 10,
-  FV = 11,
-  FW = 12,
 };
-} // namespace quantity_indices
+} // namespace voigt
 
 /**
- * Whether a quantity on the fault is a velocity, of the solid or of the fluid, which the rows of
- * the stresses of the flux of the fault normal read; the momentum rows read the others.
+ * Where a fault of the configuration `Cfg` finds a quantity along the quantity axis of what a cell
+ * transports: of what it interpolates at its points (QInterpolated), of the state it imposes and of
+ * what a receiver on it reads. The code generator lays that tensor out (generated::Quantities). For
+ * a solver whose flux is linear, it is the state, with the stress first and the velocity after it;
+ * a damaged solid transports its strain, its velocity and the stress it evaluates, then its
+ * internal variables.
+ *
+ * - U, V, W: the velocity in x, y and z;
+ * - SXX ... SXZ: the stress, in Voigt order; N, T1 and T2 are the three of them the fault-normal
+ *   Riemann problem is written in, which are the normal stress and the two tractions in the
+ *   coordinates of the face;
+ * - EXX ... EXZ: the strain, in Voigt order, and ALPHA and BREAKAGE, the internal variables, where
+ * a material writes its rheology in them (a damaged solid); meaningless, and never read, elsewhere;
+ * - FP, FU, FV and FW: the pressure and the velocity of the fluid of a poroelastic material;
+ *   NoQuantity, which no quantity has, elsewhere.
+ *
+ * Use as:
+ * ```
+ * using QI = dr::misc::TransportIndices<Cfg>;
+ * const auto normalStress = qInterpolated[QI::N];
+ * ```
  */
+template <typename Cfg>
+struct TransportIndices {
+  private:
+  using Offsets = generated::Quantities<Cfg>;
+  static constexpr bool Poroelastic = Cfg::MaterialType == model::MaterialType::Poroelastic;
+
+  public:
+  /// An index no quantity has.
+  static constexpr uint32_t NoQuantity = std::numeric_limits<uint32_t>::max();
+
+  static constexpr uint32_t U = Offsets::TransportVelocityOffset + 0;
+  static constexpr uint32_t V = Offsets::TransportVelocityOffset + 1;
+  static constexpr uint32_t W = Offsets::TransportVelocityOffset + 2;
+
+  static constexpr uint32_t SXX = Offsets::TransportTractionOffset + voigt::XX;
+  static constexpr uint32_t SYY = Offsets::TransportTractionOffset + voigt::YY;
+  static constexpr uint32_t SZZ = Offsets::TransportTractionOffset + voigt::ZZ;
+  static constexpr uint32_t SXY = Offsets::TransportTractionOffset + voigt::XY;
+  static constexpr uint32_t SYZ = Offsets::TransportTractionOffset + voigt::YZ;
+  static constexpr uint32_t SXZ = Offsets::TransportTractionOffset + voigt::XZ;
+  static constexpr uint32_t N = SXX;
+  static constexpr uint32_t T1 = SXY;
+  static constexpr uint32_t T2 = SXZ;
+
+  static constexpr uint32_t EXX = Offsets::TransportStrainOffset + voigt::XX;
+  static constexpr uint32_t EYY = Offsets::TransportStrainOffset + voigt::YY;
+  static constexpr uint32_t EZZ = Offsets::TransportStrainOffset + voigt::ZZ;
+  static constexpr uint32_t EXY = Offsets::TransportStrainOffset + voigt::XY;
+  static constexpr uint32_t EYZ = Offsets::TransportStrainOffset + voigt::YZ;
+  static constexpr uint32_t EXZ = Offsets::TransportStrainOffset + voigt::XZ;
+  static constexpr uint32_t ALPHA = Offsets::TransportInternalOffset + 0;
+  static constexpr uint32_t BREAKAGE = Offsets::TransportInternalOffset + 1;
+
+  // the poroelastic state has the stress, the velocity, the fluid pressure and the fluid velocity
+  static constexpr uint32_t FP = Poroelastic ? 9 : NoQuantity;
+  static constexpr uint32_t FU = Poroelastic ? 10 : NoQuantity;
+  static constexpr uint32_t FV = Poroelastic ? 11 : NoQuantity;
+  static constexpr uint32_t FW = Poroelastic ? 12 : NoQuantity;
+};
+
+/**
+ * Whether a quantity on a fault of the configuration `Cfg` is a velocity, of the solid or of the
+ * fluid, which the rows of the stresses of the flux of the fault normal read; the momentum rows
+ * read the others.
+ */
+template <typename Cfg>
 constexpr bool isVelocity(uint32_t quantity) {
-  using namespace quantity_indices;
-  return quantity == U || quantity == V || quantity == W || quantity == FU || quantity == FV ||
-         quantity == FW;
+  using QI = TransportIndices<Cfg>;
+  return quantity == QI::U || quantity == QI::V || quantity == QI::W || quantity == QI::FU ||
+         quantity == QI::FV || quantity == QI::FW;
 }
 } // namespace seissol::dr::misc
 

@@ -31,6 +31,7 @@
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
@@ -83,10 +84,75 @@ constexpr std::array FaultEnergyDescriptors{
 static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
+/// The traction both sides interpolate at the points of a fault face of the configuration `Cfg`,
+/// where the impedance belongs to the point (dr::NodalImpedance): at every point, the matrices are
+/// formed from what both sides transport there, as the friction solve forms them, and the two
+/// tractions are weighted with them. The traction is laid out as the slip it is contracted with,
+/// one row of points per component.
+template <typename Cfg>
+void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
+                               const Real<Cfg>* qInterpolatedPlus,
+                               const Real<Cfg>* qInterpolatedMinus,
+                               Real<Cfg>* tractionInterpolated) {
+  using real = Real<Cfg>;
+  using QI = dr::misc::TransportIndices<Cfg>;
+  constexpr auto Points = dr::misc::NumPaddedPoints<Cfg>;
+  static_assert(tensor::tractionInterpolated<Cfg>::size() == tensor::slipInterpolated<Cfg>::size(),
+                "the traction is laid out as the slip it is contracted with");
+
+  using QShape = const real(*)[Points];
+  const auto* qPlus = reinterpret_cast<QShape>(qInterpolatedPlus);
+  const auto* qMinus = reinterpret_cast<QShape>(qInterpolatedMinus);
+  auto* traction = reinterpret_cast<real(*)[Points]>(tractionInterpolated);
+
+  for (std::size_t i = 0; i < Points; ++i) {
+    const auto strain = [i](QShape side, real* into) {
+      into[0] = side[QI::EXX][i];
+      into[1] = side[QI::EYY][i];
+      into[2] = side[QI::EZZ][i];
+      into[3] = side[QI::EXY][i];
+      into[4] = side[QI::EYZ][i];
+      into[5] = side[QI::EXZ][i];
+    };
+    real strainPlus[6];
+    real strainMinus[6];
+    strain(qPlus, strainPlus);
+    strain(qMinus, strainMinus);
+
+    real admittancePlus[9];
+    real admittanceMinus[9];
+    real eta[9];
+    real lateralStress[9];
+    model::damage::nodalAdmittance(params,
+                                   qPlus[QI::ALPHA][i],
+                                   qPlus[QI::BREAKAGE][i],
+                                   strainPlus,
+                                   qMinus[QI::ALPHA][i],
+                                   qMinus[QI::BREAKAGE][i],
+                                   strainMinus,
+                                   admittancePlus,
+                                   admittanceMinus,
+                                   eta,
+                                   lateralStress);
+
+    const real tractionPlus[3] = {qPlus[QI::N][i], qPlus[QI::T1][i], qPlus[QI::T2][i]};
+    const real tractionMinus[3] = {qMinus[QI::N][i], qMinus[QI::T1][i], qMinus[QI::T2][i]};
+    real local[3];
+    model::damage::interpolatedTraction(
+        admittancePlus, admittanceMinus, eta, tractionPlus, tractionMinus, local);
+    for (std::size_t direction = 0; direction < 3; ++direction) {
+      traction[direction][i] = local[direction];
+    }
+  }
+}
+
 template <typename Cfg>
 std::array<Real<Cfg>, Cfg::NumSimulations>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
+                      [[maybe_unused]] const DynamicRupture::SideLocalData<Cfg>& sidePlus,
+                      [[maybe_unused]] const DynamicRupture::SideLocalData<Cfg>& sideMinus,
+                      [[maybe_unused]] const dr::NodalImpedanceParameters<Cfg>& nodalParams,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
                       const dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
@@ -97,19 +163,32 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
   alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
-  alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
-  alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
+  // what the two cells transport, which is their state where the flux of the solver is linear
+  alignas(Alignment) real qPlus[tensor::I<Cfg>::size()];
+  alignas(Alignment) real qMinus[tensor::I<Cfg>::size()];
   alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
   alignas(Alignment) real traceMinus[tensor::faceTrace<Cfg>::size()];
 
-  // needed to counter potential mis-alignment
-  std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
-  std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    // what a damaged cell transports is a function of its state -- the stress above all -- and
+    // of its material, which each side gives for its own cell
+    alignas(Alignment) real statePlus[tensor::Q<Cfg>::size()];
+    alignas(Alignment) real stateMinus[tensor::Q<Cfg>::size()];
+    // needed to counter potential mis-alignment
+    std::memcpy(statePlus, degreesOfFreedomPlus, sizeof(statePlus));
+    std::memcpy(stateMinus, degreesOfFreedomMinus, sizeof(stateMinus));
+    kernels::Time<Cfg>::stateToTransport(statePlus, sidePlus, qPlus);
+    kernels::Time<Cfg>::stateToTransport(stateMinus, sideMinus, qMinus);
+  } else {
+    static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
+    // needed to counter potential mis-alignment
+    std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
+    std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
+  }
 
   // the field of each side on the face, in the parametrisation of the plus side, as the fault
   // reads the traces of both sides (see initializer::deriveTraceSides): the plus side in its own,
   // the minus side reflected into it
-  static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
   kernel::faceTrace<Cfg> traceKrnl;
   traceKrnl.bindGlobals(global);
   traceKrnl.I = qPlus;
@@ -132,7 +211,11 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   krnl.execute();
 
   constexpr auto Variant = configIdOf<Cfg>();
-  if constexpr (dr::PointwiseImpedances<Cfg>) {
+  if constexpr (dr::NodalImpedance<Cfg>) {
+    // the averaging weights belong to the points, and follow what both sides transport there
+    nodalTractionInterpolated<Cfg>(
+        nodalParams, qInterpolatedPlus, qInterpolatedMinus, tractionInterpolated);
+  } else if constexpr (dr::PointwiseImpedances<Cfg>) {
     // the averaging weights are those of each point, so the contraction the kernel below does with
     // one pair of matrices for the whole face is done point by point instead
     auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
@@ -244,6 +327,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   const auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   const auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+  const auto* sideLocalDataPlus = layer.var<DynamicRupture::SideLocalDataPlus>(Cfg());
+  const auto* sideLocalDataMinus = layer.var<DynamicRupture::SideLocalDataMinus>(Cfg());
+  const auto* nodalImpedanceParams = layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
   const auto layerSize = layer.size();
 
 #if !NVHPC_AVOID_OMP
@@ -256,6 +342,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
     if (faceInformation[i].plusSideOnThisRank) {
       const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
                                                                        timeDofsMinus[i],
+                                                                       sideLocalDataPlus[i],
+                                                                       sideLocalDataMinus[i],
+                                                                       nodalImpedanceParams[i],
                                                                        faceInformation[i],
                                                                        godunovData[i],
                                                                        impedanceMatrices[i],

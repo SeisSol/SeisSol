@@ -361,14 +361,6 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     }
   }
 
-  /// The flux of what the friction imposed, rather than the flux of a state:
-  /// the tables the kernel is built from are constants of the pool, and the
-  /// density is the only thing per cell it needs.
-  template <typename KernelT>
-  static void bindFaultFluxSolver(KernelT& krnl, const MaterialT& material, const real* /*star*/) {
-    krnl.rhoInv = 1.0 / material.rho;
-  }
-
   /// The second expansion, in its own basis: the fused projection sums both,
   /// because what a face reads is both.
   template <typename KernelT>

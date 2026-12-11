@@ -12,6 +12,7 @@
 #include "Attenuation.t.h"
 #include "AttenuationFit.t.h"
 #include "CoefficientStructure.t.h" // IWYU pragma: keep
+#include "DamageFaultImpedance.t.h"
 #include "ElasticMaterial.t.h"
 #include "FaceCorrector.t.h" // IWYU pragma: keep
 #include "FaceCoupling.t.h"

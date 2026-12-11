@@ -7,8 +7,10 @@
 
 #include <doctest.h>
 
+#include "Core/Common/MaterialType.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "TestConfigs.h"
 #include "TestHelper.h"
 
 #include <cmath>
@@ -236,28 +238,67 @@ TEST_CASE("DR Misc computeStrikeAndDipVectors" * doctest::test_suite("dynamicrup
 }
 
 // ---------------------------------------------------------------------------
-// quantity_indices sanity checks
+// The indices of a six-value stress and of what a cell transports
 // ---------------------------------------------------------------------------
 
-TEST_CASE("DR Misc quantity_indices" * doctest::test_suite("dynamicrupture")) {
-  using namespace quantity_indices;
-
-  // Velocities are at indices 6,7,8
-  CHECK(U == 6);
-  CHECK(V == 7);
-  CHECK(W == 8);
-
-  // Normal stress overlaps with XX
-  CHECK(N == XX);
-  CHECK(N == 0);
-
-  // Traction1 overlaps with XY
-  CHECK(T1 == XY);
-  CHECK(T1 == 3);
-
-  // Traction2 overlaps with XZ
-  CHECK(T2 == XZ);
-  CHECK(T2 == 5);
+TEST_CASE("DR Misc voigt indices" * doctest::test_suite("dynamicrupture")) {
+  // a six-value stress, in whatever frame it is written in, is in Voigt order
+  CHECK(voigt::XX == 0);
+  CHECK(voigt::YY == 1);
+  CHECK(voigt::ZZ == 2);
+  CHECK(voigt::XY == 3);
+  CHECK(voigt::YZ == 4);
+  CHECK(voigt::XZ == 5);
 }
+
+TEST_CASE_TEMPLATE_DEFINE("DR Misc transport indices" * doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          TransportIndicesTest) {
+  using QI = TransportIndices<Cfg>;
+
+  // the velocities are consecutive
+  CHECK(QI::V == QI::U + 1);
+  CHECK(QI::W == QI::U + 2);
+  CHECK(QI::W < NumQuantities<Cfg>);
+
+  // the fault-normal Riemann problem is written in the normal row of the stress, which a cell
+  // transports in Voigt order
+  CHECK(QI::N == QI::SXX);
+  CHECK(QI::T1 == QI::SXY);
+  CHECK(QI::T2 == QI::SXZ);
+  CHECK(QI::SXY == QI::SXX + voigt::XY);
+  CHECK(QI::SXZ < NumQuantities<Cfg>);
+
+  if constexpr (Cfg::MaterialType == model::MaterialType::Damage) {
+    // the strain, the velocity and the stress, then the two internal variables
+    CHECK(QI::EXX == 0);
+    CHECK(QI::U == 6);
+    CHECK(QI::N == 9);
+    CHECK(QI::T1 == 12);
+    CHECK(QI::T2 == 14);
+    CHECK(QI::ALPHA == 15);
+    CHECK(QI::BREAKAGE == 16);
+    CHECK(QI::BREAKAGE < NumQuantities<Cfg>);
+  } else {
+    // a state that begins with the stress, followed by the velocity
+    CHECK(QI::N == 0);
+    CHECK(QI::T1 == 3);
+    CHECK(QI::T2 == 5);
+    CHECK(QI::U == 6);
+  }
+
+  if constexpr (Cfg::MaterialType == model::MaterialType::Poroelastic) {
+    // then the pressure and the velocity of the fluid
+    CHECK(QI::FP == 9);
+    CHECK(QI::FU == 10);
+    CHECK(QI::FV == 11);
+    CHECK(QI::FW == 12);
+  } else {
+    CHECK(QI::FP == QI::NoQuantity);
+    CHECK(QI::FW == QI::NoQuantity);
+  }
+}
+
+TEST_CASE_TEMPLATE_APPLY(TransportIndicesTest, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test

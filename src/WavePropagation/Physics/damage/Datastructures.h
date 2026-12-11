@@ -80,9 +80,9 @@ struct DamageMaterial : public Material {
 
   /// A fault reads the traction out of what a cell transports rather than out
   /// of its state, and the impedance it scales with is formed at the node from
-  /// the state that is there. (Not on the port yet: the faults of a damaged
-  /// material follow with the dynamic rupture of the branch.)
-  static constexpr bool SupportsDR = false;
+  /// the state that is there (dr::NodalImpedance, see
+  /// damage/FaultImpedance.h).
+  static constexpr bool SupportsDR = true;
   // What a cell transports beyond its state is projected into an expansion of
   // its own, so a neighbour on a coarser cluster reconstructs a subinterval of
   // the stress from that -- rather than rebuilding the stress out of this

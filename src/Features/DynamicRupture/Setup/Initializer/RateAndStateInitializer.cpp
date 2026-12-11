@@ -85,7 +85,7 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
       const double initialPorePressure =
           drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
-      using namespace dr::misc::quantity_indices;
+      using namespace dr::misc::voigt;
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
           dynStressTimePending[ltsFace][pointIndex] = true;

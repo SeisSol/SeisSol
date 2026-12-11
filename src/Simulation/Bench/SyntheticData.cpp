@@ -513,7 +513,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 template <typename Cfg>
 void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
                                         FrictionLaw frictionLaw) {
-  using namespace dr::misc::quantity_indices;
+  using namespace dr::misc::voigt;
   DynamicRupture::Layer& faults = faces();
   constexpr auto PointCount = dr::misc::NumPaddedPoints<Cfg>;
 

@@ -104,7 +104,7 @@ class LinearSlipWeakening {
                                                prakashLength,
                                                pointIndex);
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         // d(strength) / d(-sigma_eff). Zero while the normal stress is clamped -- note that the
         // clamp is evaluated at the uncorrected normal stress, which is second order in the
         // coupling and only matters right at the opening threshold.
@@ -140,13 +140,14 @@ class LinearSlipWeakening {
 
       const auto [eta, invEta] = common::projectEta<Cfg>(impAndEta,
                                                          impedanceMatrices,
+                                                         ctx.faultStresses,
                                                          pointIndex,
                                                          totalTraction1,
                                                          totalTraction2,
                                                          absoluteTraction);
 
       // the direction along which the slip rate is decomposed further down; scaled such that
-      // dividing by `divisor` yields the unit slip direction. Only the anisotropic branch below
+      // dividing by `divisor` yields the unit slip direction. Only the coupled branch below
       // changes them, which the check does not see in the other materials.
       // NOLINTBEGIN(misc-const-correctness)
       real dirTraction1 = totalTraction1;
@@ -155,10 +156,11 @@ class LinearSlipWeakening {
       // NOLINTEND(misc-const-correctness)
       real slipRateMagnitude{};
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
+                                   ctx.faultStresses,
                                    pointIndex,
                                    totalTraction1,
                                    totalTraction2,
@@ -186,12 +188,14 @@ class LinearSlipWeakening {
 
       const auto [tU1, tU2] = common::matmulEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     ctx.faultStresses,
                                                      pointIndex,
                                                      ctx.data->slipRate1[ltsFace][pointIndex],
                                                      ctx.data->slipRate2[ltsFace][pointIndex]);
 
       const auto tUN = common::matmulEtaNormal<Cfg>(impAndEta,
                                                     impedanceMatrices,
+                                                    ctx.faultStresses,
                                                     pointIndex,
                                                     ctx.data->slipRate1[ltsFace][pointIndex],
                                                     ctx.data->slipRate2[ltsFace][pointIndex]);
@@ -365,7 +369,7 @@ class NoSpecialization {
   /**
    * d(strengthHook output) / d(its faultStrength argument).
    *
-   * Only needed for the anisotropic normal/shear coupling, where the fault strength depends on the
+   * Only needed where the impedance couples normal and shear, and the fault strength depends on the
    * slip rate through the normal stress. MUST be free of side effects -- unlike strengthHook,
    * which advances the Prakash-Clifton state -- and has to be evaluated with the same
    * localSlipRate and deltaT as the corresponding strengthHook call.

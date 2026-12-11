@@ -23,6 +23,7 @@
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
+#include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
 #include <array>
@@ -43,6 +44,11 @@ namespace seissol::initializer {
  *
  * The side of a weight-adjusted cell lifts with the matrix without material instead, as its other
  * faces do (see liftedCoefficientMatrix).
+ *
+ * A solver whose flux is not the flux of a state (kernels::FluxSolverFromTable: a damaged solid)
+ * lifts the flux of what the friction imposed instead: an imposed traction enters the momentum of
+ * the cell, an imposed velocity its strain. The code generator writes that from tables of the
+ * build (drFluxSolverStatements), and the inverse density is all it takes of the material.
  */
 template <typename Cfg, typename MaterialT>
 void setMatrixFaultFlux(Real<Cfg>* target,
@@ -52,17 +58,22 @@ void setMatrixFaultFlux(Real<Cfg>* target,
                         const std::array<double, 36>& bond,
                         bool weightAdjusted = false) {
   constexpr auto Variant = configIdOf<Cfg>();
-  alignas(Alignment) std::array<Real<Cfg>, tensor::star<Cfg>::size(0)> star{};
-  auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
-  liftedCoefficientMatrix<Cfg>(
-      seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
-
   runtime::dynamicRupture::kernel::rotateFluxMatrix krnl;
   krnl.T = runtime::init::T::view(Variant, rotation);
   krnl.fluxSolver = runtime::init::fluxSolver::view(Variant, target);
   krnl.fluxScaleDR = fluxScale;
-  krnl.star(0) = runtime::init::star::view(Variant, 0, star.data());
-  krnl.execute(Variant);
+  if constexpr (kernels::FluxSolverFromTable<Cfg>) {
+    // (through a generic lambda, since only a build with such a solver has the member)
+    [&](auto& kernel) { kernel.rhoInv = 1.0 / material.getDensity(); }(krnl);
+    krnl.execute(Variant);
+  } else {
+    alignas(Alignment) std::array<Real<Cfg>, tensor::star<Cfg>::size(0)> star{};
+    auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
+    liftedCoefficientMatrix<Cfg>(
+        seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
+    krnl.star(0) = runtime::init::star::view(Variant, 0, star.data());
+    krnl.execute(Variant);
+  }
 }
 
 /**

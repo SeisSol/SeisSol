@@ -109,7 +109,7 @@ struct FrictionLawContext {
   TractionResults<Cfg, Exec> tractionResults{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
-  /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
+  /// d(strength)/d(-sigma_eff); only used where the impedance couples normal and shear
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
 };
 

@@ -330,17 +330,18 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Single precision                          | yes, on the host                                 |
 +-------------------------------------------+--------------------------------------------------+
-| Dynamic rupture                           | not yet: a fault face of a damaged cell stops    |
-|                                           | the run; it follows, through a nodal matrix      |
-|                                           | impedance                                        |
+| Dynamic rupture                           | yes, on the host; the impedance of a point of    |
+|                                           | the fault is a matrix, formed from the state     |
+|                                           | there in every timestep (see below)              |
 +-------------------------------------------+--------------------------------------------------+
 | Plasticity                                | no -- the rheology already carries the           |
 |                                           | inelastic part                                   |
 +-------------------------------------------+--------------------------------------------------+
 | Energy output                             | momenta, kinetic energy, the energy the strain   |
-|                                           | would store undamaged, mean damage and breakage; |
-|                                           | the free energy and the energy the damage        |
-|                                           | released follow                                  |
+|                                           | would store undamaged, mean damage and breakage, |
+|                                           | and those of the faults (frictional and static   |
+|                                           | work, seismic moment); the free energy and the   |
+|                                           | energy the damage released follow                |
 +-------------------------------------------+--------------------------------------------------+
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
@@ -353,8 +354,8 @@ What is supported
 |                                           | precision, stops the setup                       |
 +-------------------------------------------+--------------------------------------------------+
 
-Three of those entries deserve their reason; those on the faults and on the stored energy
-describe what these will do once they are there.
+Three of those entries deserve their reason; the one on the stored energy describes what it will do
+once it is there.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -446,7 +447,6 @@ With that, single precision agrees with double to single precision: the five
 uniform scenarios to the digits single precision carries, the plane wave down
 to a floor of about :math:`10^{-6}` relative, which it reaches at six cells per
 direction, and TPV5 in its elastic limit, with dynamic rupture and local time
-stepping, in the tractions to better than :math:`10^{-5}` relative and in the
-rupture times exactly. That holds for the GPU as it does for the host. (Measured on the
-branch the port of the damaged material comes from; on this version, the host and the runs
-without faults are what there is.)
+stepping, in the tractions, the rupture times, the peak slip rates and the final
+slip to a few :math:`10^{-6}` relative. (Measured on the host; the branch the port of the
+damaged material comes from measured the same on the GPU.)

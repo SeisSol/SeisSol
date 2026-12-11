@@ -93,7 +93,7 @@ void rotateTractionToCartesianStress(DynamicRupture::Layer& layer,
     // the frame of the fault at each of its points, which turns along a curved face
     const auto frames = faultFramesAtPoints<Cfg>(meshFace, mesh);
 
-    using namespace dr::misc::quantity_indices;
+    using namespace dr::misc::voigt;
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
       // if we read the traction in strike, dip and normal direction, we first transform it to
       // stress in cartesian coordinates

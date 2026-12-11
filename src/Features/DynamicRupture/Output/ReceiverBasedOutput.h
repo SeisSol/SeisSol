@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 
+#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -19,6 +20,7 @@
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/PickpointSampling.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
@@ -203,8 +205,15 @@ class ReceiverOutputImpl : public ReceiverOutput {
     real slipRateTangent1{};
     real slipRateTangent2{};
 
-    real faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
-    real faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
+    /// what crosses the face, on either side, at the point and in the coordinates of the face:
+    /// what a cell transports (see misc::TransportIndices)
+    real faceAlignedValuesPlus[misc::NumQuantities<Cfg>]{};
+    real faceAlignedValuesMinus[misc::NumQuantities<Cfg>]{};
+
+    /// the Riemann problem at the point, where it belongs to the point (NodalImpedance): formed
+    /// from what crosses the face there, and kept as the friction solve keeps it with its stresses
+    /// (FaultImpedances), whose helpers read it from there
+    FaultStresses<Cfg, Executor::Device> node{};
 
     WaveSpeeds<Cfg>* waveSpeedsPlus{};
     WaveSpeeds<Cfg>* waveSpeedsMinus{};
@@ -323,6 +332,10 @@ class ReceiverOutputImpl : public ReceiverOutput {
                                   std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
+  /// The Riemann problem at the point of `local`, where it belongs to the point (NodalImpedance),
+  /// from what crosses the face there, into local.node; nothing elsewhere.
+  template <typename Cfg>
+  static void computeNodalImpedance(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve, from the strength and its slope by the normal
   /// traction; the friction laws that set the slip rate otherwise provide their own.
   template <typename Cfg>

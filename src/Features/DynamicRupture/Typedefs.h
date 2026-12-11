@@ -12,15 +12,18 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/damage/FaultImpedance.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace seissol::dr {
@@ -195,6 +198,64 @@ struct ThreadPointValue {
   }
 };
 
+/**
+ * Whether the Riemann problem at a fault of the configuration `Cfg` belongs to a point of a face
+ * and an instant: where the moduli a wave sees follow the state rather than the material (a damaged
+ * solid), the fault forms the impedance where it has the state, at every point and in every
+ * timestep (see model::damage::nodalAdmittance), and keeps nothing of it between timesteps.
+ */
+template <typename Cfg>
+constexpr bool NodalImpedance = Cfg::MaterialType == model::MaterialType::Damage;
+
+/**
+ * Whether the impedance of a fault of the configuration `Cfg` couples the fault-normal and the two
+ * tangential directions. An anisotropic material couples them, and so does every material whose
+ * impedance belongs to the node: the tangent of a damaged stress mixes the two shear modes and the
+ * normal one as an anisotropic stiffness does. Slip then need not run along the traction that
+ * drives it, and it moves the normal traction as it goes.
+ */
+template <typename Cfg>
+constexpr bool CoupledImpedance =
+    Cfg::MaterialType == model::MaterialType::Anisotropic || NodalImpedance<Cfg>;
+
+/**
+ * What the impedance of a node of a fault face of the configuration `Cfg` needs from the material
+ * of its two sides, where it belongs to the node (NodalImpedance); nothing elsewhere.
+ */
+struct NoNodalImpedanceParameters {};
+template <typename Cfg>
+using NodalImpedanceParameters =
+    std::conditional_t<NodalImpedance<Cfg>,
+                       model::damage::NodalImpedanceParameters<Real<Cfg>>,
+                       NoNodalImpedanceParameters>;
+
+/**
+ * The Riemann problem at the points of a fault face, where it belongs to them (NodalImpedance):
+ * the admittances of both sides, the eta they make and the map onto the stress outside the Riemann
+ * problem (as ImpedanceMatrices has them, dense and column major), per point. The precomputation of
+ * a timestep forms them, and the way back and the energy of the same timestep read them; they live
+ * with the stresses of the timestep, which derive from them, and are empty, and free as a base,
+ * elsewhere.
+ */
+template <typename Cfg, Executor Executor, bool Nodal = NodalImpedance<Cfg>>
+struct FaultImpedances {};
+
+template <typename Cfg>
+struct FaultImpedances<Cfg, Executor::Host, true> {
+  alignas(Alignment) Real<Cfg> admittance[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> admittanceNeig[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> eta[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> lateralStress[9][misc::NumPaddedPoints<Cfg>]{};
+};
+
+template <typename Cfg>
+struct FaultImpedances<Cfg, Executor::Device, true> {
+  ThreadPointValue<Real<Cfg>> admittance[9]{};
+  ThreadPointValue<Real<Cfg>> admittanceNeig[9]{};
+  ThreadPointValue<Real<Cfg>> eta[9]{};
+  ThreadPointValue<Real<Cfg>> lateralStress[9]{};
+};
+
 template <typename Cfg, Executor Executor>
 struct FaultStresses;
 
@@ -210,7 +271,7 @@ struct ImposedState;
  * respective tangential vectors
  */
 template <typename Cfg>
-struct FaultStresses<Cfg, Executor::Host> {
+struct FaultStresses<Cfg, Executor::Host> : FaultImpedances<Cfg, Executor::Host> {
   using real = Real<Cfg>;
 
   alignas(Alignment) real normalStress[misc::NumPaddedPoints<Cfg>]{};
@@ -226,9 +287,9 @@ struct FaultStresses<Cfg, Executor::Host> {
  *
  * normalStress is the fault-normal traction *after* the friction solve. It differs from
  * FaultStresses::normalStress only if the impedance couples the fault-normal and the tangential
- * directions, which is the case for anisotropic materials. It is therefore seeded with the trial
- * value by common::initializeTractionResults, and a friction law only has to overwrite it if it
- * actually changes the normal stress.
+ * directions, which is the case wherever CoupledImpedance holds. It is therefore seeded with the
+ * trial value by common::initializeTractionResults, and a friction law only has to overwrite it if
+ * it actually changes the normal stress.
  */
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Host> {
@@ -256,7 +317,7 @@ struct ImposedState<Cfg, Executor::Host> {
  * respective tangential vectors
  */
 template <typename Cfg>
-struct FaultStresses<Cfg, Executor::Device> {
+struct FaultStresses<Cfg, Executor::Device> : FaultImpedances<Cfg, Executor::Device> {
   using real = Real<Cfg>;
 
   ThreadPointValue<real> normalStress{};

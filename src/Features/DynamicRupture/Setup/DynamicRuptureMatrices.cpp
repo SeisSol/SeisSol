@@ -9,6 +9,7 @@
 
 #include "DynamicRuptureMatrices.h"
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
@@ -26,6 +27,7 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Features/DynamicRupture/FaultGeometry.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Impedances.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureImpedance.h"
 #include "Features/DynamicRupture/Setup/FaultFlux.h"
@@ -43,6 +45,7 @@
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
@@ -341,12 +344,16 @@ void initializeFaultImpedance(const Fault& fault,
 }
 
 /// The traction averaging matrices of the point `point` of a fault face whose impedances are
-/// scalars: each side enters the traction of the interface with eta / Z of its own impedance.
+/// scalars: each side enters the traction of the interface with eta / Z of its own impedance. Their
+/// rows are the quantities of what a cell transports that the traction is in, which are the first
+/// of the state for a solver whose flux is linear (see dr::misc::TransportIndices); they have to
+/// match the sparsity pattern the code generator builds for tractionPlusMatrix.
 template <typename Cfg, typename MaterialT>
 void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
                                    std::size_t point,
                                    const MaterialT& plusMaterial,
                                    const MaterialT& minusMaterial) {
+  using QI = seissol::dr::misc::TransportIndices<Cfg>;
   auto tractionPlusMatrix =
       init::tractionPlusMatrix<Cfg>::view::create(impedanceMatrices.tractionPlus.at(point));
   auto tractionMinusMatrix =
@@ -359,14 +366,14 @@ void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanc
   const double etaS = cZsP * cZsM / (cZsP + cZsM);
 
   tractionPlusMatrix.setZero();
-  tractionPlusMatrix(0, 0) = etaP / cZpP;
-  tractionPlusMatrix(3, 1) = etaS / cZsP;
-  tractionPlusMatrix(5, 2) = etaS / cZsP;
+  tractionPlusMatrix(QI::N, 0) = etaP / cZpP;
+  tractionPlusMatrix(QI::T1, 1) = etaS / cZsP;
+  tractionPlusMatrix(QI::T2, 2) = etaS / cZsP;
 
   tractionMinusMatrix.setZero();
-  tractionMinusMatrix(0, 0) = etaP / cZpM;
-  tractionMinusMatrix(3, 1) = etaS / cZsM;
-  tractionMinusMatrix(5, 2) = etaS / cZsM;
+  tractionMinusMatrix(QI::N, 0) = etaP / cZpM;
+  tractionMinusMatrix(QI::T1, 1) = etaS / cZsM;
+  tractionMinusMatrix(QI::T2, 2) = etaS / cZsM;
 }
 
 /// Writes TinvT, the transpose of matTinv. Through the view rather than through a kernel, because
@@ -378,11 +385,31 @@ void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanc
 ///
 /// A function of its own rather than part of the body of the loop over the faces: with the lambda
 /// in an OpenMP loop, NVHPC 24.9 runs it wrongly with several threads.
-template <typename Cfg>
-void transposeInverseRotation(const typename init::Tinv<Cfg>::view::type& matTinv,
-                              Real<Cfg>* dataTinvT) {
+template <typename Cfg, typename ViewT>
+void transposeInverseRotation(const ViewT& matTinv, Real<Cfg>* dataTinvT) {
   auto tinvT = init::TinvT<Cfg>::view::create(dataTinvT);
   tinvT.forall([&matTinv](const auto* entry, auto& value) { value = matTinv(entry[1], entry[0]); });
+}
+
+/// Writes TinvT of a fault face of the configuration `Cfg`, which rotates what a cell transports
+/// into the coordinates of the face: the state, whose inverse rotation the face has (matTinv),
+/// where the flux of the solver is linear; the groups of what it transports, rotated one by one,
+/// where it transports more than its state.
+template <typename Cfg, typename ViewT>
+void writeFaultRotation(const Fault& fault, const ViewT& matTinv, Real<Cfg>* dataTinvT) {
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    alignas(Alignment) Real<Cfg> transportTinvData[tensor::transportTinv<Cfg>::size()]{};
+    auto transportTinv = init::transportTinv<Cfg>::view::create(transportTinvData);
+    seissol::model::detail::writeRotationBlocks<true>(
+        seissol::model::MaterialOf<Cfg>::TransportGroups,
+        fault.normal,
+        fault.tangent1,
+        fault.tangent2,
+        transportTinv);
+    transposeInverseRotation<Cfg>(transportTinv, dataTinvT);
+  } else {
+    transposeInverseRotation<Cfg>(matTinv, dataTinvT);
+  }
 }
 
 /**
@@ -467,6 +494,14 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
   auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   auto* impAndEta = layer.var<DynamicRupture::ImpAndEta>(Cfg());
   auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+  // only the configurations whose impedance belongs to the point, and whose cells transport more
+  // than their state, write these
+  // NOLINTBEGIN(misc-const-correctness)
+  [[maybe_unused]] auto* nodalImpedanceParams =
+      layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
+  [[maybe_unused]] auto* sideLocalDataPlus = layer.var<DynamicRupture::SideLocalDataPlus>(Cfg());
+  [[maybe_unused]] auto* sideLocalDataMinus = layer.var<DynamicRupture::SideLocalDataMinus>(Cfg());
+  // NOLINTEND(misc-const-correctness)
 
   // The body of the loop holds no lambda: with one in it, NVHPC 24.9 runs the loop wrongly with
   // several threads (see transposeInverseRotation).
@@ -724,8 +759,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
                 atPoints.rotationIntoFault.end(),
                 godunovData[ltsFace].dataTinvT);
     } else {
-      /// Transpose matTinv.
-      transposeInverseRotation<Cfg>(matTinv, godunovData[ltsFace].dataTinvT);
+      writeFaultRotation<Cfg>(fault[meshFace], matTinv, godunovData[ltsFace].dataTinvT);
     }
 
     double plusSurfaceArea = 0;
@@ -777,6 +811,21 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     std::array<double, 36> bond{};
     seissol::model::getBondMatrix(
         fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, bond);
+    if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+      // what the solver of either side keeps of its material, with which the elementwise output
+      // forms what the cell transports from its state
+      seissol::model::initializeSpecificLocalData<Cfg>(
+          *plusMaterial, 0.0, &sideLocalDataPlus[ltsFace]);
+      seissol::model::initializeSpecificLocalData<Cfg>(
+          *minusMaterial, 0.0, &sideLocalDataMinus[ltsFace]);
+    }
+    if constexpr (seissol::dr::NodalImpedance<Cfg>) {
+      // what the impedance of a point needs besides the state there; the strain a side carries
+      // before the first timestep is given in the frame of the mesh, and the state a point reads in
+      // the frame of the face, so it is turned once, here
+      seissol::model::damage::setNodalImpedanceParameters(
+          *plusMaterial, *minusMaterial, bond, nodalImpedanceParams[ltsFace]);
+    }
     if constexpr (NodalFaultFlux<Cfg>) {
       // the lift of every point from the material there, as the impedances are, with the rotation
       // and the scale of the point where the face may be curved; a curved face takes only media
