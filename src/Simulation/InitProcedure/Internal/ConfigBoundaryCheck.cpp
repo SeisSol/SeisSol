@@ -83,8 +83,11 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       const auto& firstValue = configValue(first);
       const auto& secondValue = configValue(second);
       const auto pair = "between " + configName(firstValue) + " and " + configName(secondValue);
-      // the cells of any two materials can be face neighbors (see model::coupledGodunov)
+      // the cells of any two materials of the families can be face neighbors (see
+      // model::coupledGodunov), those of a damaged one only cells of their own configuration
       const bool sameSimulations = firstValue.numSimulations == secondValue.numSimulations;
+      const bool convertible =
+          kernels::convertible(first, second) && kernels::convertible(second, first);
       if ((boundary & AnyFace) != 0 && baseConfig(first) == baseConfig(second)) {
         // the companions of a configuration read its traces as they are, which needs the same
         // traces of the time derivatives (MATERIAL_NARROW_DERIVATIVES=ON)
@@ -96,11 +99,18 @@ void checkConfigBoundaries(LTS::Storage& storage) {
         ++problemCount;
         problems << "\n  faces " << pair << ": they fuse a different number of simulations";
       }
+      if ((boundary & AnyFace) != 0 && sameSimulations && baseConfig(first) != baseConfig(second) &&
+          !convertible) {
+        ++problemCount;
+        problems << "\n  faces " << pair
+                 << ": no conversion between them (the cells of a damaged material meet only cells "
+                    "of their own configuration)";
+      }
       if ((boundary & DynamicRuptureFace) != 0) {
         ++problemCount;
         problems << "\n  dynamic rupture faces " << pair << ": not supported";
       }
-      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations &&
+      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations && convertible &&
           !(kernels::deviceConvertible(first, second) &&
             kernels::deviceConvertible(second, first))) {
         ++problemCount;

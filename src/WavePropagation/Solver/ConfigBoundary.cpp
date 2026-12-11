@@ -190,6 +190,14 @@ bool traceCompatible(ConfigId cell, ConfigId neighbor) {
   return Compatible[cell * builtConfigCount() + neighbor];
 }
 
+bool convertible(ConfigId cell, ConfigId neighbor) {
+  return dispatchConfig(cell, [&](auto cellCfg) {
+    return dispatchConfig(neighbor, [&](auto neighborCfg) {
+      return Convertible<decltype(cellCfg), decltype(neighborCfg)>;
+    });
+  });
+}
+
 bool deviceConvertible(ConfigId cell, ConfigId neighbor) {
   return dispatchConfig(cell, [&](auto cellCfg) {
     return dispatchConfig(neighbor, [&](auto neighborCfg) {
@@ -303,8 +311,8 @@ void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellI
                                                real* traceBuffer) {
   using NeighborReal = Real<NeighborCfg>;
   if constexpr (!Convertible<Cfg, NeighborCfg>) {
-    // checkConfigBoundaries admits only the faces between the configurations that fuse the same
-    // number of simulations
+    // checkConfigBoundaries admits only the faces between the configurations that convert into
+    // each other
     logError() << "No conversion from the configuration"
                << configName(configValue(configIdOf<NeighborCfg>())) << "into"
                << configName(configValue(configIdOf<Cfg>())) << "was generated.";

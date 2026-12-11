@@ -92,7 +92,8 @@ RIEMANN_MATERIAL = {
     "poroelastic": "poroelastic",
     # a damaged solid hands its neighbours what it transports (its strain, its
     # velocity and the stress it evaluates), not the quantities of an elastic
-    # Riemann problem: a family of its own, coupled to none of the others
+    # Riemann problem: a family of its own, coupled to none of the others (see
+    # plans for its configurations among themselves)
     "damage": "damage",
 }
 
@@ -154,8 +155,8 @@ def plans(config_args):
     """Per configuration: its Plan. The canonical form of a family has the
     largest order of the family in the build, and double precision if any
     configuration of the build has it. toCanonical and fromCanonical exist for
-    the configurations of a family with more than one configuration in the
-    build; toCanonical and fromCoupledCanonical for those of a family that
+    the configurations of a family of FAMILIES with more than one configuration
+    in the build; toCanonical and fromCoupledCanonical for those of a family that
     another family in the build is coupled to, for each of them."""
     canonical_double = any(is_double(args) for args in config_args)
     orders = {}
@@ -182,7 +183,12 @@ def plans(config_args):
             and other != material
             and (other, simulations) in orders
         }
-        with_family = counts.get((material, simulations), 0) > 1
+        # what a damaged solid hands its neighbors (the bounds of its waves
+        # among it) is in no canonical form: its configurations convert into
+        # none, not even into each other (cf. kernels::Convertible)
+        with_family = (
+            material in FAMILIES and counts.get((material, simulations), 0) > 1
+        )
         result.append(
             Plan(
                 canonical_order=(

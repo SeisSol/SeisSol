@@ -347,8 +347,10 @@ What is supported
 | Other configurations in the build         | needed: a build has a configuration of a linear  |
 |                                           | solver besides the damaged ones (e.g.            |
 |                                           | ``CONFIGS=elastic-o4-f64;damage-o4-f64``); a     |
-|                                           | face between a damaged cell and a cell of        |
-|                                           | another material stops the run                   |
+|                                           | damaged cell meets only cells of its own         |
+|                                           | configuration: a face towards another material,  |
+|                                           | or towards a damaged cell of another order or    |
+|                                           | precision, stops the setup                       |
 +-------------------------------------------+--------------------------------------------------+
 
 Three of those entries deserve their reason; those on the faults and on the stored energy

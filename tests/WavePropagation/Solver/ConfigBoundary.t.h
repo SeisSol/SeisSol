@@ -22,6 +22,7 @@
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
@@ -432,6 +433,27 @@ TEST_CASE("The trace of a neighbor of another configuration converts into the on
         } else {
           configboundarytest::checkConversion<Cfg, NeighborCfg>();
         }
+      }
+    });
+  });
+}
+
+TEST_CASE("A damaged configuration converts into no other, and no other into it") {
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    forEachConfig([&](auto neighborCfg) {
+      using NeighborCfg = decltype(neighborCfg);
+      if constexpr (!std::is_same_v<Cfg, NeighborCfg> &&
+                    (kernels::FamilyOf<Cfg> == model::NoFamily ||
+                     kernels::FamilyOf<NeighborCfg> == model::NoFamily)) {
+        const auto cell = configName(configValue(configIdOf<Cfg>()));
+        const auto neighbor = configName(configValue(configIdOf<NeighborCfg>()));
+        CAPTURE(cell);
+        CAPTURE(neighbor);
+        // what a damaged cell hands its neighbors is in no canonical form, so its faces towards
+        // another configuration stop the setup (checkConfigBoundaries)
+        CHECK_FALSE(kernels::Convertible<Cfg, NeighborCfg>);
+        CHECK_FALSE(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
       }
     });
   });

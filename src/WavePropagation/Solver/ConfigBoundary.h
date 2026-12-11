@@ -46,7 +46,11 @@ namespace seissol::kernels {
  * it to the precision of the cell. Both sides write their traces in the same parametrisation of the
  * face, so the conversion needs no side. Quantities of the cell outside the canonical form, such as
  * memory variables, are zero. The code generator generates both kernels for the configurations of
- * a family that has more than one configuration in the build.
+ * a family that has more than one configuration in the build. A damaged solid (model::NoFamily)
+ * hands its neighbors more than the quantities of a Riemann problem (what it transports, the bounds
+ * of its waves among it), which no canonical form holds: its configurations convert into none, not
+ * even into each other, and its cells meet only cells of their own configuration
+ * (initializer::internal::checkConfigBoundaries).
  *
  * Configurations of different families pose the Riemann problem in different quantities, but
  * their families are coupled: fromCoupledCanonical of the cell converts from the canonical form of
@@ -118,6 +122,9 @@ template <typename Cfg>
 bool coupledFace(const CellLocalInformation& cellInformation,
                  std::size_t face,
                  std::size_t* family = nullptr);
+
+/// Whether the conversion from the configuration `neighbor` into `cell` exists (Convertible).
+bool convertible(ConfigId cell, ConfigId neighbor);
 
 /// Whether the conversion from the configuration `neighbor` into `cell` exists on the device.
 bool deviceConvertible(ConfigId cell, ConfigId neighbor);

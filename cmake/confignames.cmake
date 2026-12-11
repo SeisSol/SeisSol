@@ -40,13 +40,13 @@ set(SOLVERS_damage        nonlinearck)
 # The named sets: SEISSOL_CONFIG_SETS lists their names, SEISSOL_CONFIG_SET_<name> the
 # configurations of each.
 #
-# ci-cpu: what the CPU CI builds, on Linux and on macOS, in both precisions: the six materials in
-# order 6, viscoelastic and viscoacoustic with 3 mechanisms, elastic in orders 4 and 5, whose
-# kernels, quadratures and padding differ from those of order 6 and which the verification cases run
-# as well, and elastic with 8 fused simulations in order 3, the order of the fused cases of
-# precomputed-seissol. Building it into one executable takes a host architecture whose vectors the 8
-# fused simulations fill in both precisions, e.g. hsw or neon. The two orders add about a tenth to
-# the time of a build of elastic in order 6 alone.
+# ci-cpu: what the CPU CI builds, on Linux and on macOS, in both precisions: the six materials and
+# the damaged one in order 6, viscoelastic and viscoacoustic with 3 mechanisms, elastic in orders 4
+# and 5, whose kernels, quadratures and padding differ from those of order 6 and which the
+# verification cases run as well, and elastic with 8 fused simulations in order 3, the order of the
+# fused cases of precomputed-seissol. Building it into one executable takes a host architecture
+# whose vectors the 8 fused simulations fill in both precisions, e.g. hsw or neon. The two orders
+# add about a tenth to the time of a build of elastic in order 6 alone.
 #
 # ci-gpu: what the GPU CI builds with TensorForge, in both precisions: the six materials in order 6,
 # viscoelastic and viscoacoustic with 3 mechanisms, and elastic with 32 fused simulations in order 3.
@@ -84,6 +84,7 @@ foreach(_precision f64 f32)
     poroelastic-o6-${_precision}
     viscoelastic-m3-o6-${_precision}
     viscoacoustic-m3-o6-${_precision}
+    damage-o6-${_precision}
     elastic-o3-${_precision}-s8)
 endforeach()
 
