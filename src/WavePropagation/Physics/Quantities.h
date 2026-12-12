@@ -124,6 +124,20 @@ constexpr std::size_t totalExtent(const std::array<QuantityGroup, N>& groups) {
 }
 
 /// Quantity index at which the first group with `role` starts.
+/// Where the group called `name` begins among `groups`; their total extent where there is none.
+template <std::size_t N>
+constexpr std::size_t groupOffset(const std::array<QuantityGroup, N>& groups,
+                                  std::string_view name) {
+  std::size_t offset = 0;
+  for (const auto& group : groups) {
+    if (group.name == name) {
+      return offset;
+    }
+    offset += group.extent();
+  }
+  return totalExtent(groups);
+}
+
 template <std::size_t N>
 constexpr std::size_t roleOffset(const std::array<QuantityGroup, N>& groups, FaceRole role) {
   std::size_t offset = 0;

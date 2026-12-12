@@ -19,10 +19,9 @@
 namespace seissol::model {
 
 /**
- * What a damaged cell reports, taken of what it transports (on the port, for now, of its state:
- * see computeEnergies).
+ * What a damaged cell reports, taken of what it transports.
  *
- * The moments this is meant to receive are of the transported tensor, whose strain
+ * The moments this receives are of the transported tensor, whose strain
  * columns are the perturbation the state carries and whose stress is formed
  * from the total strain -- perturbation and the strain the material starts
  * from. Every energy here is of the total strain, so the initial strain enters
@@ -40,19 +39,9 @@ namespace seissol::model {
  * weight, so it is exact and not a cell mean. The rest is the root part, and
  * where there is breakage it carries the granular branch's share as well.
  */
-/// The energies of DamageEnergies that the moments of the state give, which is what the output of
-/// the energies integrates on the port for now: the free energy, the released energy and its parts
-/// need the moments of what a cell transports and the trilinear moment, and follow with them.
-inline constexpr std::array DamageStateEnergies{
-    DamageEnergies[detail::indexOf(DamageEnergies, "damage_kinetic_energy")],
-    DamageEnergies[detail::indexOf(DamageEnergies, "damage_undamaged_energy")],
-    DamageEnergies[detail::indexOf(DamageEnergies, "mean_damage")],
-    DamageEnergies[detail::indexOf(DamageEnergies, "mean_breakage")],
-};
-
 template <>
 struct EnergyCompute<DamageMaterial> {
-  static constexpr auto Energies = detail::concat(MomentumEnergies, DamageStateEnergies);
+  static constexpr auto Energies = detail::concat(MomentumEnergies, DamageEnergies);
   static constexpr std::size_t EnergyCount = Energies.size();
   static_assert(detail::descriptorsWellFormed(Energies),
                 "energy descriptors must be named, unique, and grouped consistently");
@@ -61,16 +50,36 @@ struct EnergyCompute<DamageMaterial> {
   static constexpr auto MomentumYIdx = detail::indexOf(Energies, "momentumY");
   static constexpr auto MomentumZIdx = detail::indexOf(Energies, "momentumZ");
   static constexpr auto KineticIdx = detail::indexOf(Energies, "damage_kinetic_energy");
+  static constexpr auto FreeIdx = detail::indexOf(Energies, "damage_free_energy");
   static constexpr auto UndamagedIdx = detail::indexOf(Energies, "damage_undamaged_energy");
+  static constexpr auto ReleasedIdx = detail::indexOf(Energies, "damage_released_energy");
+  static constexpr auto OnsetIdx = detail::indexOf(Energies, "damage_released_onset_energy");
+  static constexpr auto RootIdx = detail::indexOf(Energies, "damage_released_root_energy");
   static constexpr auto MeanDamageIdx = detail::indexOf(Energies, "mean_damage");
   static constexpr auto MeanBreakageIdx = detail::indexOf(Energies, "mean_breakage");
   static_assert(MomentumXIdx < EnergyCount, "MomentumX missing from the descriptor list");
   static_assert(MomentumYIdx < EnergyCount, "MomentumY missing from the descriptor list");
   static_assert(MomentumZIdx < EnergyCount, "MomentumZ missing from the descriptor list");
   static_assert(KineticIdx < EnergyCount, "Kinetic missing from the descriptor list");
+  static_assert(FreeIdx < EnergyCount, "Free missing from the descriptor list");
   static_assert(UndamagedIdx < EnergyCount, "Undamaged missing from the descriptor list");
+  static_assert(ReleasedIdx < EnergyCount, "Released missing from the descriptor list");
+  static_assert(OnsetIdx < EnergyCount, "Onset missing from the descriptor list");
+  static_assert(RootIdx < EnergyCount, "Root missing from the descriptor list");
   static_assert(MeanDamageIdx < EnergyCount, "MeanDamage missing from the descriptor list");
   static_assert(MeanBreakageIdx < EnergyCount, "MeanBreakage missing from the descriptor list");
+
+  /// Where what a damaged cell transports keeps its strain, its velocity, its stress and its
+  /// internal variables (DamageMaterial::TransportGroups).
+  static constexpr auto StrainIdx = groupOffset(DamageMaterial::TransportGroups, "eps");
+  static constexpr auto VelocityIdx = groupOffset(DamageMaterial::TransportGroups, "v");
+  static constexpr auto StressIdx = groupOffset(DamageMaterial::TransportGroups, "sigma");
+  static constexpr auto AlphaIdx = groupOffset(DamageMaterial::TransportGroups, "alpha");
+  static constexpr auto BreakageIdx = groupOffset(DamageMaterial::TransportGroups, "breakage");
+
+  /// The damage weighs the trilinear moment: it scales a quadratic form of the strain in the free
+  /// energy (see EnergyWeightColumn).
+  static constexpr std::size_t WeightColumn = AlphaIdx;
 
   /// No anelastic variables. The arguments are accepted uniformly so that EnergyOutput does not
   /// have to branch on the material.
@@ -100,23 +109,18 @@ struct EnergyCompute<DamageMaterial> {
     return {};
   }
 
-  /// The energies from the moments of the state of the cell (its strain, its velocity and its
-  /// internal variables), which is what the output of the energies integrates (see
-  /// DamageStateEnergies for those that need more).
-  template <typename Cfg, typename LinearViewT, typename QuadraticViewT>
+  /// The energies from the moments of what the cell transports: its integral (linSub), its second
+  /// moments (quadSub) and its second moments weighted with the damage (weightedSub).
+  template <typename Cfg, typename LinearViewT, typename QuadraticViewT, typename WeightedViewT>
   static std::array<double, EnergyCount>
       computeEnergies(const DamageMaterial& material,
                       const DamageMaterial::EnergyData<Cfg>& /*data*/,
                       const LinearViewT& linSub,
                       const QuadraticViewT& quadSub,
+                      const WeightedViewT& weightedSub,
                       const Moments<Cfg>& /*moments*/,
                       std::size_t /*sim*/) {
     std::array<double, EnergyCount> output{};
-
-    constexpr auto StrainIdx = roleOffset(DamageMaterial::PrimaryGroups, FaceRole::Traction);
-    constexpr auto VelocityIdx = DamageMaterial::VelocityOffset;
-    constexpr auto AlphaIdx = DamageMaterial::NumQuantities - 2;
-    constexpr auto BreakageIdx = DamageMaterial::NumQuantities - 1;
 
     // The reference tetrahedron, over which the moments are taken.
     constexpr double ReferenceVolume = 1.0 / 6.0;
@@ -138,6 +142,14 @@ struct EnergyCompute<DamageMaterial> {
         (quadSub(VelocityIdx + 0, VelocityIdx + 0) + quadSub(VelocityIdx + 1, VelocityIdx + 1) +
          quadSub(VelocityIdx + 2, VelocityIdx + 2));
 
+    // 1/2 \int sigma : (eps + eps_0)
+    double stressStrain = 0.0;
+    for (std::size_t c = 0; c < 6; ++c) {
+      stressStrain += Weight[c] * (quadSub(StressIdx + c, StrainIdx + c) +
+                                   initial[c] * linSub(0, StressIdx + c));
+    }
+    const double free = 0.5 * stressStrain;
+
     // \int lambda0 / 2 I1^2 + mu0 I2 of the total strain
     double firstLinear = 0.0;
     double firstSquare = 0.0;
@@ -151,12 +163,24 @@ struct EnergyCompute<DamageMaterial> {
     const double firstTotal = firstSquare + 2.0 * firstInitial * firstLinear +
                               firstInitial * firstInitial * ReferenceVolume;
     double secondTotal = 0.0;
+    double secondWeighted = 0.0;
     for (std::size_t c = 0; c < 6; ++c) {
       const auto eps = StrainIdx + c;
       secondTotal += Weight[c] * (quadSub(eps, eps) + 2.0 * initial[c] * linSub(0, eps) +
                                   initial[c] * initial[c] * ReferenceVolume);
+      // the same with the damage as a weight, which is the trilinear moment
+      secondWeighted +=
+          Weight[c] * (weightedSub(eps, eps) + 2.0 * initial[c] * quadSub(AlphaIdx, eps) +
+                       initial[c] * initial[c] * linSub(0, AlphaIdx));
     }
-    output[UndamagedIdx] = 0.5 * material.lambda0 * firstTotal + material.mu0 * secondTotal;
+    const double undamaged = 0.5 * material.lambda0 * firstTotal + material.mu0 * secondTotal;
+    const double onset = material.gammaR * material.xi0 * secondWeighted;
+
+    output[FreeIdx] = free;
+    output[UndamagedIdx] = undamaged;
+    output[ReleasedIdx] = undamaged - free;
+    output[OnsetIdx] = onset;
+    output[RootIdx] = undamaged - free - onset;
 
     output[MeanDamageIdx] = linSub(0, AlphaIdx);
     output[MeanBreakageIdx] = linSub(0, BreakageIdx);

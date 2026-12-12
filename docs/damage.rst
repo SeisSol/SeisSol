@@ -337,11 +337,12 @@ What is supported
 | Plasticity                                | no -- the rheology already carries the           |
 |                                           | inelastic part                                   |
 +-------------------------------------------+--------------------------------------------------+
-| Energy output                             | momenta, kinetic energy, the energy the strain   |
-|                                           | would store undamaged, mean damage and breakage, |
-|                                           | and those of the faults (frictional and static   |
-|                                           | work, seismic moment); the free energy and the   |
-|                                           | energy the damage released follow                |
+| Energy output                             | momenta, kinetic and free energy, the energy the |
+|                                           | strain would store undamaged and the energy the  |
+|                                           | damage released (its onset and its root part),   |
+|                                           | mean damage and breakage, and those of the       |
+|                                           | faults (frictional and static work, seismic      |
+|                                           | moment)                                          |
 +-------------------------------------------+--------------------------------------------------+
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
@@ -354,8 +355,7 @@ What is supported
 |                                           | precision, stops the setup                       |
 +-------------------------------------------+--------------------------------------------------+
 
-Three of those entries deserve their reason; the one on the stored energy describes what it will do
-once it is there.
+Three of those entries deserve their reason.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the

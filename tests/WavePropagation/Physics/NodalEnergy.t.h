@@ -103,13 +103,13 @@ std::array<double, Quadrature<Cfg>::Count> fromMoments(const model::MaterialOf<C
   constexpr auto Variant = configIdOf<Cfg>();
   alignas(Alignment) std::array<real, tensor::momentQ<Cfg>::size()> linData{};
   runtime::kernel::momentQCompute linKrnl;
-  linKrnl.Q = runtime::init::Q::view(Variant, dofs.dofs.data());
+  linKrnl.I = runtime::init::I::view(Variant, dofs.dofs.data());
   linKrnl.momentQ = runtime::init::momentQ::view(Variant, linData.data());
   linKrnl.execute(Variant);
 
   alignas(Alignment) std::array<real, tensor::momentQQ<Cfg>::size()> quadData{};
   runtime::kernel::momentQQCompute quadKrnl;
-  quadKrnl.Q = runtime::init::Q::view(Variant, dofs.dofs.data());
+  quadKrnl.I = runtime::init::I::view(Variant, dofs.dofs.data());
   quadKrnl.momentQQ = runtime::init::momentQQ::view(Variant, quadData.data());
   quadKrnl.execute(Variant);
 

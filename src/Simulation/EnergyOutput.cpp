@@ -27,6 +27,8 @@
 #include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/MPI.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "Simulation/MemoryManager.h"
@@ -41,6 +43,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -87,6 +90,48 @@ static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
 constexpr std::array MomentumComponents{
     std::string_view{"momentumX"}, std::string_view{"momentumY"}, std::string_view{"momentumZ"}};
 
+/// How many reals the second moments of what a cell of the configuration `Cfg` transports take,
+/// weighted with its column `WeightColumn` (model::EnergyWeightColumn); one, unused, where the
+/// material of the configuration names no such column.
+template <typename Cfg, std::size_t WeightColumn>
+constexpr std::size_t WeightedMomentSize = [] {
+  if constexpr (WeightColumn == model::NoEnergyWeight) {
+    return std::size_t{1};
+  } else {
+    return std::size_t{tensor::momentQQweighted<Cfg>::size()};
+  }
+}();
+
+/// The second moments of what a cell of the configuration `Cfg` transports (`transported`),
+/// weighted with its column `WeightColumn`, by the trilinear mass form: momentQQweighted(I, J) ==
+/// \int_{T_ref} w I_I I_J, with w the column, per fused simulation.
+template <typename Cfg, std::size_t WeightColumn>
+void computeWeightedMoments(const Real<Cfg>* transported, Real<Cfg>* weighted) {
+  using real = Real<Cfg>;
+  alignas(Alignment) real weightData[tensor::energyWeight<Cfg>::size()]{};
+  auto weightView = init::energyWeight<Cfg>::view::create(weightData);
+  const auto transportedView = init::I<Cfg>::view::create(transported);
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    auto weightSub = multisim::simtensor<Cfg>(weightView, sim);
+    const auto transportedSub = multisim::simtensor<Cfg>(transportedView, sim);
+    for (std::size_t basis = 0; basis < weightSub.shape(0); ++basis) {
+      weightSub(basis) = transportedSub(basis, WeightColumn);
+    }
+  }
+  kernel::momentQQweightedCompute<Cfg> krnl;
+  krnl.bindGlobals(seissol::Pool<Cfg>::host());
+  krnl.momentQQweighted = weighted;
+  krnl.energyWeight = weightData;
+  krnl.I = transported;
+  krnl.execute();
+}
+
+/// The view of the weighted second moments of computeWeightedMoments.
+template <typename Cfg>
+auto weightedMomentView(Real<Cfg>* weighted) {
+  return init::momentQQweighted<Cfg>::view::create(weighted);
+}
+
 /// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`; for the
 /// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
@@ -113,6 +158,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto* boundarySlots = layer.var<LTS::BoundarySlots>();
   const auto* dofsData = layer.var<LTS::Dofs>(Cfg());
   const auto* energyData = layer.var<LTS::EnergyData>(Cfg());
+  // the material as the solver keeps it, with which a damaged cell forms what it transports
+  [[maybe_unused]] const auto* localIntegrationData = layer.var<LTS::LocalIntegration>(Cfg());
   // only allocated for materials with anelastic variables
   const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
   // only where the material varies inside a cell, whose energies are integrated point by point
@@ -176,33 +223,56 @@ void addVolumeEnergies(const LTS::Layer& layer,
     }
 
     if (nodalMaterialData != nullptr && energyQuadrature.has_value()) {
-      // for a material that does not vary, this is what the moments below give
-      std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
-      const auto values =
-          energyQuadrature->energies(nodalMaterialData[cell],
-                                     dofsData[cell],
-                                     dofsAneData != nullptr ? dofsAneData[cell] : nullptr,
-                                     shearModulus,
-                                     jacobians);
-      for (std::size_t i = 0; i < values.size(); ++i) {
-        energyValues[EnergyCountSingle * offset + i] += jacobiDet * values[i];
+      // (only a configuration whose material varies inside a cell has these)
+      if constexpr (NodalMaterial<Cfg>) {
+        // for a material that does not vary, this is what the moments below give
+        std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
+        const auto values =
+            energyQuadrature->energies(nodalMaterialData[cell],
+                                       dofsData[cell],
+                                       dofsAneData != nullptr ? dofsAneData[cell] : nullptr,
+                                       shearModulus,
+                                       jacobians);
+        for (std::size_t i = 0; i < values.size(); ++i) {
+          energyValues[EnergyCountSingle * offset + i] += jacobiDet * values[i];
+        }
       }
     } else {
+      // what the cell transports, of which the energies are taken: its state, where the flux of
+      // the solver is linear; what a damaged cell transports is a function of its state -- the
+      // stress above all -- and its material
+      const real* transported = dofsData[cell];
+      [[maybe_unused]] alignas(Alignment) real transportedData[tensor::I<Cfg>::size()];
+      if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+        kernels::Time<Cfg>::stateToTransport(
+            dofsData[cell], localIntegrationData[cell].specific, transportedData);
+        transported = transportedData;
+      }
+
       alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
       auto lin = init::momentQ<Cfg>::view::create(linData);
-      // cell integral of Q: momentQ(0, J) == \int_{T_ref} Q_J
+      // cell integral of what the cell transports: momentQ(0, J) == \int_{T_ref} I_J
       runtime::kernel::momentQCompute krnl;
       krnl.momentQ = runtime::init::momentQ::view(Variant, linData);
-      krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+      krnl.I = runtime::init::I::view(Variant, transported);
       krnl.execute(Variant);
 
       alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
       auto quad = init::momentQQ<Cfg>::view::create(quadData);
-      // second moments of Q: momentQQ(I, J) == \int_{T_ref} Q_I Q_J
+      // its second moments: momentQQ(I, J) == \int_{T_ref} I_I I_J
       runtime::kernel::momentQQCompute krnl2;
       krnl2.momentQQ = runtime::init::momentQQ::view(Variant, quadData);
-      krnl2.Q = runtime::init::Q::view(Variant, dofsData[cell]);
+      krnl2.I = runtime::init::I::view(Variant, transported);
       krnl2.execute(Variant);
+
+      // and, for a material that names a column of what a cell transports to weigh them with,
+      // the second moments with that column as the weight, by the trilinear mass form:
+      // momentQQweighted(I, J) == \int_{T_ref} w I_I I_J
+      constexpr auto WeightColumn = model::EnergyWeightColumn<EnergyComputeT>::Value;
+      [[maybe_unused]] alignas(Alignment) real weightedData[WeightedMomentSize<Cfg, WeightColumn>];
+      if constexpr (WeightColumn != model::NoEnergyWeight) {
+        computeWeightedMoments<Cfg, WeightColumn>(transported, weightedData);
+      }
 
       const auto moments = EnergyComputeT::template computeMoments<Cfg>(
           dofsData[cell], dofsAneData != nullptr ? dofsAneData[cell] : nullptr);
@@ -214,9 +284,17 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
         // the material is constant over the cell; one that varies inside it is integrated point
         // by point above
-
-        const auto localValues = EnergyComputeT::template computeEnergies<Cfg>(
-            material, energyData[cell], linSub, quadSub, moments, sim);
+        const auto localValues = [&] {
+          if constexpr (WeightColumn != model::NoEnergyWeight) {
+            const auto weighted = weightedMomentView<Cfg>(weightedData);
+            const auto weightedSub = multisim::simtensor<Cfg>(weighted, sim);
+            return EnergyComputeT::template computeEnergies<Cfg>(
+                material, energyData[cell], linSub, quadSub, weightedSub, moments, sim);
+          } else {
+            return EnergyComputeT::template computeEnergies<Cfg>(
+                material, energyData[cell], linSub, quadSub, moments, sim);
+          }
+        }();
 
         for (std::size_t i = 0; i < localValues.size(); ++i) {
           energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];

@@ -2910,17 +2910,16 @@ class ADERDGBase(ABC):
         self.addEnergyProducts(generator)
 
     def addEnergyProducts(self, generator):
-        """Mass-form moments of the state, for the volume energy.
+        """Mass-form moments of what a cell transports, for the volume energy.
 
-        momentQ[0,J]           == \\int_{T_ref} Q_J
-        momentQQ[I,J]          == \\int_{T_ref} Q_I Q_J
+        momentQ[0,J]           == \\int_{T_ref} I_J
+        momentQQ[I,J]          == \\int_{T_ref} I_I I_J
         momentQQweighted[I,J]  == \\int_{T_ref} w I_I I_J
 
-        The first two of the state (on the port, for every solver, for now:
-        the energies of a solver that transports more than its state, which
-        want what is transported, follow); the third of the transported tensor
-        I, which is the state where the flux is linear in it. The third is
-        weighted by a field w given in
+        All three of the transported tensor I, which is the state where the
+        flux is linear in it; a solver that transports more than its state
+        has the energies taken of what it transports (its stress, above all).
+        The third is weighted by a field w given in
         the modal basis, and it is where the trilinear mass form enters: a
         quantity that varies over the element and scales a quadratic one, a
         density that is a polynomial or a damage variable that scales a strain
@@ -2941,10 +2940,10 @@ class ADERDGBase(ABC):
         # which turns the kernel from an nb x nq product into an nq one.
         momentQ = OptionalDimTensor(
             "momentQ",
-            self.Q.optName(),
-            self.Q.optSize(),
-            self.Q.optPos(),
-            (1, self.numQuantities()),
+            self.I.optName(),
+            self.I.optSize(),
+            self.I.optPos(),
+            (1, extent),
             alignStride=True,
         )
         if "basisIntegrals" in self.db:
@@ -2953,7 +2952,7 @@ class ADERDGBase(ABC):
             integrals = self.db.M3["Ij"].subselect("I", 0)
         generator.add(
             "momentQCompute",
-            momentQ["IJ"] <= integrals * self.Q["jJ"],
+            momentQ["IJ"] <= integrals * self.I["jJ"],
             attrs=cold_kernel_attrs(),
         )
 
@@ -2962,14 +2961,14 @@ class ADERDGBase(ABC):
         # <yateto batch-index fix>; without it this asserts in the GEMM factory.
         momentQQ = OptionalDimTensor(
             "momentQQ",
-            self.Q.optName(),
-            self.Q.optSize(),
-            self.Q.optPos(),
-            (self.numQuantities(), self.numQuantities()),
+            self.I.optName(),
+            self.I.optSize(),
+            self.I.optPos(),
+            (extent, extent),
         )
         generator.add(
             "momentQQCompute",
-            momentQQ["IJ"] <= self.db.M3["ij"] * self.Q["iI"] * self.Q["jJ"],
+            momentQQ["IJ"] <= self.db.M3["ij"] * self.I["iI"] * self.I["jJ"],
             attrs=cold_kernel_attrs(),
         )
 
