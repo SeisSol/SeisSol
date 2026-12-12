@@ -1497,6 +1497,32 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
+# fault1d-lsw-lts on four ranks, with the time clusters in groups on ranks of their own
+# (SEISSOL_GROUP_PARTITION, see partitionGroups): the cluster of the fault on one rank, the cluster
+# beyond on the other three, each group partitioned by itself. The partition differs; the run does
+# not, bit for bit.
+seissol_add_minitest(
+    NAME fault1d-lsw-lts-groups-mpi4
+    MESH fault1d-lts
+    PARAMETERS rupture1d.par
+    LTS
+    FILES fault1d-lsw.yaml faultreceiver.dat
+    STEPS 1536
+    RANKS 4
+    ENV "SEISSOL_GROUP_PARTITION=0:1,1:*"
+    REQUIRE "equations=elastic|anisotropic"
+    SET "DynamicRupture.FL=16"
+        "DynamicRupture.ModelFileName='fault1d-lsw.yaml'"
+        ${SEISSOL_ENERGY_AT_END}
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:1e-3"
+    LABELS "dr;mpi;lts")
+seissol_add_comparison(
+    NAME bitwise-fault1d-lsw-lts-groups-mpi4
+    REFERENCE fault1d-lsw-lts
+    CANDIDATE fault1d-lsw-lts-groups-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;lts")
 
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
