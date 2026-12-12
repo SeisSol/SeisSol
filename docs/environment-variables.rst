@@ -117,6 +117,39 @@ To disable it, set ``SEISSOL_MINISEISSOL=0``.
 
 In a run with several configurations (see :ref:`several_configurations`), a cell costs according to its configuration. With multiple ranks, Mini SeisSol then also times the time, local and neighbor kernels of each configuration of the run on every rank, and takes the median of the ranks for the cost of a cell of each configuration relative to one of the configuration of the run. The partitioning and the LTS clustering weight each cell with it. Without the measurement (on a single rank, or with ``SEISSOL_MINISEISSOL=0``), the relative cost comes from the hardware FLOPs of the kernels, weighted with the size of a real (4 bytes in single precision, 8 in double precision); that estimate sees nothing of the machine.
 
+Groups of time clusters
+-----------------------
+
+With local time stepping, every rank holds cells of every time cluster, and each cluster costs a rank a fixed time per
+step besides its cells: on GPUs, the launches and the synchronization of its layers, up to about a millisecond per
+layer and step. The clusters with the smallest time steps take the most steps, often with few cells; their fixed
+costs then dominate, on every rank. ``SEISSOL_GROUP_PARTITION`` puts groups of consecutive time clusters on ranks of
+their own instead, so that only the ranks of a group pay the fixed costs of its clusters. Each group gets partitioned
+by itself, on the whole mesh, with weights for its own cells only.
+
+- ``SEISSOL_GROUP_PARTITION=model`` chooses the groups and their ranks by a model of what a rank costs per step of the
+  slowest cluster: ``SEISSOL_GROUP_PARTITION_LAYER`` seconds (default 0.9e-3) for each of
+  ``SEISSOL_GROUP_PARTITION_LAYERS`` (2) layers of each of its clusters and each step of the cluster,
+  ``SEISSOL_GROUP_PARTITION_RUPTURE_LAYER`` seconds (0.75e-3) more for a cluster with dynamic rupture faces, and
+  ``SEISSOL_GROUP_PARTITION_UPDATE`` seconds (0.4e-6) per cell and step, times the cost of the cell relative to the
+  cheapest one. The ranks of two
+  neighboring groups wait for each other in every step of the slower cluster at their border: each face between them
+  costs both groups ``SEISSOL_GROUP_PARTITION_BORDER`` seconds (0.1e-6) per such step, shared among the nodes the group
+  spreads over, and all groups but the one with the most work get ranks for at most
+  ``SEISSOL_GROUP_PARTITION_OTHER_SHARE`` (0.65) of the cost of the costliest rank, as far as their fixed costs allow.
+  Of the groupings that cost at most ``SEISSOL_GROUP_PARTITION_TOLERANCE`` (1.03) times the cheapest one, the one with
+  the fewest groups is taken. The defaults come from a fit to tpv13ex on Intel Max 1550 GPUs (order 6, single
+  precision); on other machines, a fit to the times of a few runs with different numbers of ranks gives better
+  values.
+- A list such as ``SEISSOL_GROUP_PARTITION=0-1:16,2:24,3-6:*`` gives the groups directly: consecutive ranges of
+  clusters from the first to the last, each with its number of ranks, ``*`` for the ranks left.
+
+The groups but the one with the most work take their ranks round-robin over the nodes, so that the traffic across
+their borders spreads over the network interfaces of all nodes; with ``SEISSOL_GROUP_PARTITION_SPREAD=0``, every group
+takes consecutive ranks. The log lists the groups with their ranks and what a rank of each costs per simulated second
+in the model, next to the cost without groups; with one group only, the partition is the usual one. The groups do not
+follow the weights of the nodes that Mini SeisSol measures.
+
 Energy
 ------
 
