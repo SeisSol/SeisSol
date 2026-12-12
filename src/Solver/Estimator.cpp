@@ -114,13 +114,16 @@ double LayerCost::combinedSaving(std::size_t first, std::size_t second) const {
 }
 
 auto measureLayerCost(ConfigId config) -> LayerCost {
-  // a device that has been idle raises its clocks only under load (see miniSeisSol)
   constexpr unsigned SmallestCells = 8;
   constexpr unsigned LargestCells = 16384;
-  auto warmup = costProxyConfig(config, LargestCells);
-  warmup.timesteps = 1;
-  warmup.warmup = 0.3;
-  proxy::runProxy(warmup);
+  if constexpr (isDeviceOn()) {
+    // a device that has been idle raises its clocks only under load (see miniSeisSol); a host needs
+    // no such run, which takes minutes where the host is slow (e.g. emulated, or with sanitizers)
+    auto warmup = costProxyConfig(config, LargestCells);
+    warmup.timesteps = 1;
+    warmup.warmup = 0.3;
+    proxy::runProxy(warmup);
+  }
 
   // from where the fixed part of a layer dominates to where its cells do: up to where a step takes
   // longer than RunTime on all ranks, beyond which the fixed part weighs nothing and the time grows
