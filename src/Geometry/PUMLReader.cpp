@@ -32,6 +32,7 @@
 #include <PUML/Neighbor.h>
 #include <PUML/PUML.h>
 #include <PUML/Partition.h>
+#include <PUML/PartitionBase.h>
 #include <PUML/PartitionGraph.h>
 #include <PUML/PartitionTarget.h>
 #include <PUML/RaggedBuffer.h>
@@ -839,9 +840,7 @@ auto PUMLReader::partition(PumlMesh& meshTopology,
 
   std::vector<int> newPartition;
   if (const auto groups = initializer::partitionGroups(*clustering, Mpi::mpi.comm())) {
-    if (std::any_of(nodeWeights.begin(), nodeWeights.end(), [&](double weight) {
-          return weight != nodeWeights[0];
-        })) {
+    if (std::ranges::any_of(nodeWeights, [&](double weight) { return weight != nodeWeights[0]; })) {
       logWarning() << "The groups of time clusters do not take the weights of the nodes into "
                       "account.";
     }

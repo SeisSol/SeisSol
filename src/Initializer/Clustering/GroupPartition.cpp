@@ -20,6 +20,7 @@
 #include <numeric>
 #include <optional>
 #include <string>
+#include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
 #include <vector>
@@ -27,7 +28,7 @@
 namespace seissol::initializer {
 
 double PartitionGroups::cost() const {
-  return costOfGroup.empty() ? 0.0 : *std::max_element(costOfGroup.begin(), costOfGroup.end());
+  return costOfGroup.empty() ? 0.0 : *std::ranges::max_element(costOfGroup);
 }
 
 namespace {
@@ -55,7 +56,7 @@ GroupLoad clusterLoad(const ClusterLoad& cluster, const FixedCostModel& model) {
   }
   const double perStep =
       model.layersPerCluster * model.layer + (cluster.rupture ? model.ruptureLayer : 0.0);
-  return {cluster.steps * perStep, model.update * cluster.cells * cluster.steps};
+  return {.fixed = cluster.steps * perStep, .work = model.update * cluster.cells * cluster.steps};
 }
 
 std::vector<GroupLoad> groupLoads(const std::vector<ClusterLoad>& clusters,
@@ -264,7 +265,7 @@ std::vector<std::vector<int>>
   std::vector<std::vector<int>> nodes;
   std::vector<int> nodeIds;
   for (int rank = 0; rank < ranks; ++rank) {
-    const auto found = std::find(nodeIds.begin(), nodeIds.end(), nodeOfRank[rank]);
+    const auto found = std::ranges::find(nodeIds, nodeOfRank[rank]);
     if (found == nodeIds.end()) {
       nodeIds.push_back(nodeOfRank[rank]);
       nodes.push_back({rank});
@@ -361,9 +362,8 @@ std::optional<PartitionGroups>
   if (given != ranks) {
     return std::nullopt;
   }
-  groups.main = static_cast<std::size_t>(
-      std::max_element(groups.ranksOfGroup.begin(), groups.ranksOfGroup.end()) -
-      groups.ranksOfGroup.begin());
+  groups.main = static_cast<std::size_t>(std::ranges::max_element(groups.ranksOfGroup) -
+                                         groups.ranksOfGroup.begin());
   return groups;
 }
 
@@ -373,9 +373,7 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
   if (setting.empty() || setting == "0" || setting == "off") {
     return std::nullopt;
   }
-  int rankCount = 1;
-  MPI_Comm_size(comm, &rankCount);
-  const auto ranks = static_cast<std::size_t>(rankCount);
+  const auto ranks = static_cast<std::size_t>(seissol::Mpi::sizeOf(comm));
   const auto allClusters = clustering.clusterCount();
 
   FixedCostModel model;
@@ -393,7 +391,7 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
   for (const auto cost : clustering.cellCosts) {
     cheapest = std::min(cheapest, cost);
   }
-  MPI_Allreduce(MPI_IN_PLACE, &cheapest, 1, MPI_UINT64_T, MPI_MIN, comm);
+  cheapest = seissol::Mpi::mpi.allreduce(cheapest, MPI_MIN, comm);
   std::vector<double> sums(2 * allClusters, 0.0);
   for (std::size_t cell = 0; cell < clustering.clusterIds.size(); ++cell) {
     const auto cluster = clustering.clusterIds[cell];
@@ -403,8 +401,7 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
       sums[allClusters + cluster] += clustering.ruptureFaces[cell];
     }
   }
-  MPI_Allreduce(
-      MPI_IN_PLACE, sums.data(), static_cast<int>(sums.size()), MPI_DOUBLE, MPI_SUM, comm);
+  seissol::Mpi::mpi.allreduceContainer(sums, MPI_SUM, comm);
   // the ladder may go on beyond the clusters that have cells (when the number of clusters is
   // limited); those go with the last group
   std::size_t clusterCount = allClusters;
@@ -423,20 +420,17 @@ std::optional<PartitionGroups> partitionGroups(const ClusteringResult& clusterin
   }
 
   // the node of each rank: the lowest rank on it
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
-  int firstOnNode = rank;
-  MPI_Allreduce(&rank, &firstOnNode, 1, MPI_INT, MPI_MIN, seissol::Mpi::mpi.sharedMemComm());
-  std::vector<int> nodeOfRank(ranks);
-  MPI_Allgather(&firstOnNode, 1, MPI_INT, nodeOfRank.data(), 1, MPI_INT, comm);
+  const int rank = seissol::Mpi::rankOf(comm);
+  const int firstOnNode =
+      seissol::Mpi::mpi.allreduce(rank, MPI_MIN, seissol::Mpi::mpi.sharedMemComm());
+  const auto nodeOfRank = seissol::Mpi::mpi.allgather(firstOnNode, comm);
   const bool spread = env.get("GROUP_PARTITION_SPREAD", true);
   // the borders of a group spread over its nodes; in blocks, a group lies on few of them
   auto sortedNodes = nodeOfRank;
-  std::sort(sortedNodes.begin(), sortedNodes.end());
+  std::ranges::sort(sortedNodes);
+  const auto distinct = std::ranges::unique(sortedNodes);
   const auto nodes =
-      spread ? static_cast<std::size_t>(std::unique(sortedNodes.begin(), sortedNodes.end()) -
-                                        sortedNodes.begin())
-             : std::size_t{1};
+      spread ? static_cast<std::size_t>(distinct.begin() - sortedNodes.begin()) : std::size_t{1};
 
   PartitionGroups groups;
   if (setting == "model" || setting == "1") {

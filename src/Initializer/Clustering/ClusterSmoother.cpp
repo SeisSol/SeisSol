@@ -251,8 +251,7 @@ std::vector<double> ClusterSmoother::borderFaces(const std::vector<std::size_t>&
       }
     }
   }
-  MPI_Allreduce(
-      MPI_IN_PLACE, borders.data(), static_cast<int>(borders.size()), MPI_DOUBLE, MPI_SUM, comm);
+  seissol::Mpi::mpi.allreduceContainer(borders, MPI_SUM, comm);
   return borders;
 }
 
