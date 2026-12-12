@@ -8,19 +8,19 @@
 #include "OutputAux.h"
 
 #include "Common/Constants.h"
-#include "Common/Iterator.h"
 #include "Common/Real.h"
 #include "Config.h"
 #include "DynamicRupture/Output/DataTypes.h"
 #include "DynamicRupture/Output/Geometry.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 #include "Geometry.h"
 #include "Geometry/CellTransform.h"
 #include "Geometry/FaceTransform.h"
 #include "Geometry/MeshDefinition.h"
 #include "Geometry/MeshTools.h"
+#include "Initializer/InputAux.h"
 #include "Numerical/BasisFunction.h"
-#include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -28,6 +28,8 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -112,14 +114,17 @@ template <typename Cfg>
 TriangleQuadratureData<Cfg> generateTriangleQuadrature() {
   TriangleQuadratureData<Cfg> data{};
 
-  // Generate triangle quadrature points and weights (Factory Method)
-  const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
-  const auto weightsView = init::quadweights<Cfg>::view::create(init::quadweights<Cfg>::Values);
+  // the copies of the rule in double precision, which the configuration has whatever its precision
+  static_assert(tensor::quadpointsF64<Cfg>::Shape[0] == TriangleQuadratureData<Cfg>::Size);
+  static_assert(tensor::quadweightsF64<Cfg>::Shape[0] == TriangleQuadratureData<Cfg>::Size);
+  const auto pointsView = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
+  const auto weightsView =
+      init::quadweightsF64<Cfg>::view::create(init::quadweightsF64<Cfg>::Values);
 
   auto* reshapedPoints = unsafeReshape<2>(data.points.data());
   for (size_t i = 0; i < seissol::dr::TriangleQuadratureData<Cfg>::Size; ++i) {
-    reshapedPoints[i][0] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 0);
-    reshapedPoints[i][1] = seissol::multisim::multisimTranspose<Cfg>(pointsView, i, 1);
+    reshapedPoints[i][0] = pointsView(i, 0);
+    reshapedPoints[i][1] = pointsView(i, 1);
     data.weights[i] = weightsView(i);
   }
 
@@ -146,16 +151,43 @@ std::pair<int, double> getNearestFacePoint(const double targetPoint[2],
 }
 
 template <typename Cfg>
-void assignNearestGaussianPoint(Receiver& geoPoint) {
+void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransform& transform) {
   static auto quadratureData = generateTriangleQuadrature<Cfg>();
   const double (*trianglePoints2D)[2] = unsafeReshape<2>(quadratureData.points.data());
 
-  const auto targetPoint2D =
-      geometry::ReferenceFaceMap(geoPoint.localFaceSideId.value())
-          .cellToFace(geometry::CellTransform::VectorEigenT(geoPoint.reference.data()));
+  // The distance is the one in space. The reference face maps to the face by an affine map that
+  // is not conformal, and which corner of the face it maps the origin to follows the numbering of
+  // the vertices of the cell (see PUMLReader's canonicalVertexOrder): the point nearest to the
+  // receiver in the reference face would depend on that numbering, even where the points of a
+  // fully symmetric rule are the same in space. The points are in double precision also where the
+  // configuration computes in single precision: rounded to it, points that are as near would come
+  // out nearer or farther by the rounding, which would then choose among them in place of the rule
+  // below, and single precision would take other points than double precision.
+  const geometry::ReferenceFaceMap faceMap(geoPoint.localFaceSideId.value());
+  const auto target =
+      transform.refToSpace(geometry::CellTransform::VectorEigenT(geoPoint.reference.data()));
 
-  const auto [nearestPoint, shortestDistance] = getNearestFacePoint(
-      targetPoint2D.data(), trianglePoints2D, seissol::dr::TriangleQuadratureData<Cfg>::Size);
+  int nearestPoint = -1;
+  double shortestDistance = std::numeric_limits<double>::max();
+  geometry::CellTransform::VectorEigenT nearestPosition;
+  for (std::size_t index = 0; index < seissol::dr::TriangleQuadratureData<Cfg>::Size; ++index) {
+    const auto position =
+        transform.refToSpace(faceMap.faceToCell(geometry::ReferenceFaceMap::FaceVectorT(
+            trianglePoints2D[index][0], trianglePoints2D[index][1])));
+    const double distance = (position - target).norm();
+    // of points that are as near, the one first by its coordinates, which the numbering of the
+    // vertices does not change either
+    const double tolerance = 1e-12 * std::max(distance, shortestDistance);
+    const bool nearer = distance < shortestDistance - tolerance;
+    const bool asNear = !nearer && distance <= shortestDistance + tolerance;
+    if (nearestPoint < 0 || nearer ||
+        (asNear && std::tie(position(0), position(1), position(2)) <
+                       std::tie(nearestPosition(0), nearestPosition(1), nearestPosition(2)))) {
+      nearestPoint = static_cast<int>(index);
+      shortestDistance = std::min(distance, shortestDistance);
+      nearestPosition = position;
+    }
+  }
   geoPoint.nearestGpIndex = nearestPoint;
 }
 
@@ -188,6 +220,23 @@ void projectPointToFace(CoordinateT& point,
   }
 }
 
+std::vector<CoordinateT> readPickpoints(const std::string& fileName) {
+  using seissol::initializer::convertStringToMask;
+  using seissol::initializer::FileProcessor;
+
+  auto content = FileProcessor::getFileAsStrings(fileName, "pickpoint/on-fault receiver file");
+  FileProcessor::removeEmptyLines(content);
+
+  std::vector<CoordinateT> points;
+  points.reserve(content.size());
+  for (const auto& line : content) {
+    CoordinateT coords{};
+    convertStringToMask(line, coords);
+    points.push_back(coords);
+  }
+  return points;
+}
+
 double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal) {
@@ -208,7 +257,10 @@ double
   // view the triangle as an intersection of hyperplanes
 
   double sidemin = std::numeric_limits<double>::max();
-  for (auto [i1, i2] : seissol::common::zip(std::vector{0, 1, 2}, std::vector{1, 2, 0})) {
+  // (the sides from point i1 to point i2; an index loop, since it runs for every fault face for
+  // every on-fault receiver)
+  for (std::size_t i1 = 0; i1 < ExtTriangle::size(); ++i1) {
+    const auto i2 = (i1 + 1) % ExtTriangle::size();
     const auto& p1 = face.point(i1);
     const auto& p2 = face.point(i2);
     CoordinateT sidevec{0.0, 0.0, 0.0};
@@ -262,21 +314,25 @@ std::size_t
 }
 
 int faultTagOfCell(const Receivers& receivers,
+                   const std::vector<std::size_t>& order,
                    std::size_t cell,
                    std::size_t pointsPerCell,
                    std::size_t simulationCount) {
-  return receivers[firstReceiverOfCell(cell, pointsPerCell, simulationCount)].faultTag;
+  return receivers[order[firstReceiverOfCell(cell, pointsPerCell, simulationCount)]].faultTag;
 }
 
 std::size_t globalFaceIdOfCell(const Receivers& receivers,
+                               const std::vector<std::size_t>& order,
                                std::size_t cell,
                                std::size_t pointsPerCell,
                                std::size_t simulationCount) {
-  return receivers[firstReceiverOfCell(cell, pointsPerCell, simulationCount)].globalFaultFaceId();
+  return receivers[order[firstReceiverOfCell(cell, pointsPerCell, simulationCount)]]
+      .globalFaultFaceId();
 }
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template TriangleQuadratureData<Cfg> generateTriangleQuadrature<Cfg>();                          \
-  template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint);                              \
+  template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint,                               \
+                                                const geometry::CellTransform& transform);         \
   template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \

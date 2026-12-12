@@ -117,6 +117,12 @@ To disable it, set ``SEISSOL_MINISEISSOL=0``.
 
 In a run with several configurations (see :ref:`several_configurations`), a cell costs according to its configuration. With multiple ranks, Mini SeisSol then also times the time, local and neighbor kernels of each configuration of the run on every rank, and takes the median of the ranks for the cost of a cell of each configuration relative to one of the configuration of the run. The partitioning and the LTS clustering weight each cell with it. Without the measurement (on a single rank, or with ``SEISSOL_MINISEISSOL=0``), the relative cost comes from the hardware FLOPs of the kernels, weighted with the size of a real (4 bytes in single precision, 8 in double precision); that estimate sees nothing of the machine.
 
+Energy
+------
+
+SeisSol counts the energy of the nodes of a run where they have sensors that can be read (see :ref:`run-energy`). With
+``SEISSOL_ENERGY=0``, it does not look for them, and loads none of the management libraries of the GPU vendors.
+
 Persistent MPI operations
 -------------------------
 
@@ -124,6 +130,11 @@ Since SeisSol has a static communication pattern which means, we issue the same 
 Thus, we use persistent MPI communication which may reduce communication latency.
 
 To disable persistent communication, set ``SEISSOL_MPI_PERSISTENT=0``. Then, SeisSol will use ``MPI_Isend`` and ``MPI_Irecv`` instead. To explicitly enable the persistent communication, set ``SEISSOL_MPI_PERSISTENT=1``. Right now, it is enabled by default.
+
+Cell order
+----------
+
+By default, the cells of every interior layer of a rank are stored along a Morton curve of their centroids, so that the neighbors of a cell lie close to it in memory; the kernels that read the neighbors' data then reuse more of their caches. The copy and ghost layers of the halo exchange keep their order. With ``SEISSOL_CELL_ORDER=file``, the interior layers keep the mesh's order as well, which is the order of the mesh file within a partition. Every cell computes the same in either order; only sums over cells, such as the energy output, may differ in their last digits.
 
 GPU-Specific Environment Variables
 ----------------------------------

@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "BoundaryMappings.t.h"
 #include "Clustering/ClusterHistogram.t.h"
 #include "Clustering/ClusterLadder.t.h"
 #include "Clustering/GroupPartition.t.h"
@@ -15,6 +16,7 @@
 #include "DeviceGraph.t.h"
 #include "FaceMap.t.h"
 #include "LtsSetup.t.h"
+#include "MeshLayout.t.h"
 #include "ParameterReader.t.h"
 #include "Parameters/DRParameters.t.h"
 #include "Parameters/InitializationParameters.t.h"

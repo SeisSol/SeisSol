@@ -113,7 +113,8 @@ set(DEVICE_ARCH "auto" CACHE STRING "Type of GPU architecture")
 # TODO: add vendor name here
 # (NOTE: bdw,skl,pvc as labels are kept for legacy reasons; prefer 8_0_0, 9_0_9, 12_60_7 resp.)
 set(DEVICE_ARCH_OPTIONS none auto generic
-        sm_60 sm_61 sm_62 sm_70 sm_71 sm_75 sm_80 sm_86 sm_87 sm_89 sm_90 sm_100 sm_101 sm_103 sm_110 sm_120 sm_121                 # Nvidia
+        sm_60 sm_61 sm_62 sm_70 sm_71 sm_75 sm_80 sm_86 sm_87 sm_89 sm_90 sm_100 sm_101 sm_103 sm_107 sm_110 sm_120 sm_121          # Nvidia
+        sm_90a sm_100a sm_103a sm_107a sm_110a sm_120a sm_121a sm_100f sm_103f sm_107f sm_110f sm_120f sm_121f                         # Nvidia, arch- and family-specific
         gfx900 gfx906 gfx908 gfx90a gfx942 gfx950 gfx1010 gfx1030 gfx1100 gfx1101 gfx1102 gfx1103 gfx1200 gfx1201 gfx1250 gfx1251   # AMD
         8_0_0 9_0_9 12_10_0 12_55_8 12_56_5 12_57_0 12_60_7 12_61_7 20_1_4 20_2_0 bdw skl pvc)                                      # Intel
 set_property(CACHE DEVICE_ARCH PROPERTY STRINGS ${DEVICE_ARCH_OPTIONS})
@@ -163,11 +164,6 @@ option(PROXY_PYBINDING "Enable pybind11 for proxy (everything will be compiled w
 option(BUILD_DOCS "Build the SeisSol Documentation" OFF)
 
 option(BUILD_DOXYGEN "Build the SeisSol Doxygen docs" OFF)
-
-# FIXME: currently unused
-#set(LOG_LEVEL "warning" CACHE STRING "Log level for the code")
-#set(LOG_LEVEL_OPTIONS "debug" "info" "warning" "error")
-#set_property(CACHE LOG_LEVEL PROPERTY STRINGS ${LOG_LEVEL_OPTIONS})
 
 set(LOG_LEVEL_MASTER "info" CACHE STRING "Log level for the code")
 set(LOG_LEVEL_MASTER_OPTIONS "debug" "info" "warning" "error")
@@ -241,7 +237,6 @@ check_parameter("SOLVER" ${SOLVER} "${SOLVER_OPTIONS}")
 
 check_parameter("PRECISION" ${PRECISION} "${PRECISION_OPTIONS}")
 check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}")
-# check_parameter("LOG_LEVEL" ${LOG_LEVEL} "${LOG_LEVEL_OPTIONS}")
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})
@@ -273,10 +268,20 @@ if (DEVICE_ARCH STREQUAL "auto")
 
         if (DEVICE_BACKEND STREQUAL "cuda")
             determine_nvidia_arch(_DEVICE_ARCH)
+            if (NOT _DEVICE_ARCH STREQUAL "generic")
+                # (it may still get its arch-specific target, see below)
+                set(_DEVICE_ARCH_DETECTED ON)
+            endif()
         elseif (DEVICE_BACKEND STREQUAL "hip")
             determine_amd_arch(_DEVICE_ARCH)
         elseif (DEVICE_BACKEND STREQUAL "oneapi")
             determine_oneapi_arch(_DEVICE_ARCH)
+        endif()
+
+        if ((_DEVICE_ARCH STREQUAL "generic") AND (DEVICE_BACKEND MATCHES "^(cuda|hip|oneapi)$"))
+            message(WARNING "DEVICE_ARCH=auto found no GPU for DEVICE_BACKEND ${DEVICE_BACKEND} on this machine "
+                "(e.g. on a login node). Give DEVICE_ARCH, e.g. sm_90, gfx90a or 12_60_7, to build for the GPU "
+                "of another machine.")
         endif()
 
         set(DEVICE_ARCH "${_DEVICE_ARCH}" CACHE STRING "" FORCE)
@@ -431,6 +436,25 @@ if (NOT ${DEVICE_BACKEND} STREQUAL "none")
         list(APPEND AUTO_GEMM_TOOLS_LIST "GemmForge")
     endif()
 
+    # A detected NVIDIA GPU of compute capability 9.0 or newer gets its arch-specific target (sm_90a,
+    # sm_100a, ...): the build is for that GPU anyway, and only on that target may TensorForge
+    # generate the instructions of this architecture alone (e.g. wgmma, tcgen05). The plain target
+    # stays where another code generator, or a TensorForge that does not know the arch-specific
+    # target, generates the code.
+    if (_DEVICE_ARCH_DETECTED AND ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN)
+            AND (DEVICE_ARCH MATCHES "^sm_([0-9]+)$"))
+        if (CMAKE_MATCH_1 GREATER_EQUAL 90)
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -c
+                "import sys; from tensorforge.common.vm.hw_descr import hw_descr_factory; hw_descr_factory(sys.argv[1], 'cuda')"
+                "${DEVICE_ARCH}a"
+                RESULT_VARIABLE _DEVICE_ARCH_SPECIFIC_PROBE OUTPUT_QUIET ERROR_QUIET)
+            if (_DEVICE_ARCH_SPECIFIC_PROBE EQUAL 0)
+                set(DEVICE_ARCH "${DEVICE_ARCH}a" CACHE STRING "" FORCE)
+                message(STATUS "Taking the arch-specific target of the detected GPU: ${DEVICE_ARCH}")
+            endif()
+        endif()
+    endif()
+
     set(WITH_GPU ON)
     # note: GPU builds currently don't support CPU-only execution (hence the following message)
     message(STATUS "Compiling SeisSol for GPU")
@@ -505,7 +529,6 @@ function(cast_log_level_to_int log_level_str log_level_int)
   endif()
 endfunction()
 
-# cast_log_level_to_int(LOG_LEVEL LOG_LEVEL)
 cast_log_level_to_int(LOG_LEVEL_MASTER LOG_LEVEL_MASTER)
 
 if (PROXY_PYBINDING)

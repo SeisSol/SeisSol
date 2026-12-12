@@ -19,7 +19,7 @@
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Memory/Tree/Layer.h"
 #include "Monitoring/DeviceTimeline.h"
-#include "Monitoring/DeviceTimer.h"
+#include "Monitoring/EnergyMeter.h"
 #include "Monitoring/Memory.h"
 #include "Monitoring/RunSummary.h"
 #include "Monitoring/Stopwatch.h"
@@ -38,6 +38,8 @@
 #include <utils/logger.h>
 
 #ifdef ACL_DEVICE
+#include "Monitoring/DeviceTimer.h"
+
 #include <Device/device.h>
 #include <sstream>
 #endif
@@ -157,9 +159,10 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
 void reportHardwareRelatedStatus(seissol::SeisSol& seissolInstance) {
   reportDeviceMemoryStatus();
 
-  const auto& seissolParams = seissolInstance.parameters();
-  writer::ThreadsPinningWriter pinningWriter(seissolParams.output.prefix, seissolInstance.runId());
-  pinningWriter.write(seissolInstance.pinning(), seissolInstance.env());
+  writer::ThreadsPinningWriter pinningWriter(seissolInstance.outputPrefix(),
+                                             seissolInstance.runId());
+  pinningWriter.write(
+      seissolInstance.pinning(), seissolInstance.env(), seissolInstance.systemInfo());
 
   auto& parallel = seissolInstance.runSummary()["parallel"];
   parallel["commThread"] = useCommThread(seissol::Mpi::mpi, seissolInstance.env());
@@ -239,9 +242,18 @@ void closeSeisSol(seissol::SeisSol& seissolInstance) {
 void seissolMain(seissol::SeisSol& seissolInstance) {
   createOutputDirectory(seissolInstance);
 
+  // the energy is counted from here on, for the whole run
+  auto& energyMeter = seissolInstance.energyMeter();
+  energyMeter.setup(seissolInstance.counters(), seissolInstance.env().get<bool>("ENERGY", true));
+
   auto& summary = seissolInstance.runSummary();
   summary["configurations"] = configurationNames(seissolInstance);
-  summary.start(seissolInstance.parameters().output.prefix, seissolInstance.runId());
+  summary["energy"] = energyMeter.describe();
+  summary.setCounters(seissolInstance.counters());
+  summary.start(
+      seissolInstance.outputPrefix(), seissolInstance.runId(), seissolInstance.systemInfo());
+  // the log as JSON Lines next to the summary, from rank 0, with the messages from before as well
+  utils::Logger::enableJsonLines(seissolInstance.outputPrefix() + "-log.jsonl");
 
   seissol::Stopwatch initWatch;
   initWatch.start();
@@ -250,7 +262,7 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
 
   // just put a barrier here to make sure everyone is synched
   logInfo() << "Finishing initialization...";
-  seissol::Mpi::barrier(seissol::Mpi::mpi.comm());
+  seissol::Mpi::mpi.barrier();
   summary.setRankValue("initTotal", initWatch.pause());
   summary["time"]["init"]["total"] =
       monitoring::toJson(initWatch.printTime("Initialization done in:"));
@@ -266,11 +278,12 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
 
   // make sure everyone is really done
   logInfo() << "Simulation done.";
-  seissol::Mpi::barrier(seissol::Mpi::mpi.comm());
+  seissol::Mpi::mpi.barrier();
   DeviceTimeline::stopKernelTrace();
-  monitoring::Trace::write(seissolInstance.parameters().output.prefix + "-trace.json",
+  monitoring::Trace::write(seissolInstance.outputPrefix() + "-trace.json",
                            seissol::Mpi::mpi.comm());
   summary["memory"]["atEnd"] = memorySection(summary, "AtEnd");
+  summary["energy"]["run"] = summary.writeStages();
   summary.writeRanks();
   summary.finish();
 

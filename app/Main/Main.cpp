@@ -6,13 +6,12 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 // SPDX-FileContributor: Sebastian Rettenberger
 
-#include "Alignment.h"
 #include "BuildInfo.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/Environment.h"
+#include "Common/Filesystem.h"
 #include "Common/Json.h"
 #include "Common/RunId.h"
-#include "Common/Typedefs.h"
 #include "Initializer/Clustering/VertexWeights/MeasuredCellCosts.h"
 #include "Initializer/InitProcedure/Init.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -21,10 +20,10 @@
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Initializer/Preflight.h"
+#include "Monitoring/FailureReport.h"
 #include "Monitoring/Instrumentation.h"
-#include "Parallel/Helper.h"
 #include "Parallel/MPI.h"
-#include "Parallel/Runtime/Stream.h"
+#include "Parallel/SystemInfo.h"
 #include "SeisSol.h"
 
 #include <array>
@@ -35,12 +34,14 @@
 #include <filesystem>
 #include <fty/fty.hpp>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <utils/args.h>
+#include <utils/crash.h>
 #include <utils/env.h>
 #include <utils/logger.h>
 #include <utils/timeutils.h>
@@ -52,6 +53,11 @@
 #endif
 
 #ifdef ACL_DEVICE
+#include "Alignment.h"
+#include "Common/Typedefs.h"
+#include "Parallel/Helper.h"
+#include "Parallel/Runtime/Stream.h"
+
 #include <Device/device.h>
 #endif
 
@@ -61,8 +67,41 @@
 #include <fenv.h> // NOLINT(modernize-deprecated-headers)
 #endif
 
+// alarm() is POSIX; Windows has no signals that utils catches, so that endOnCrash() does not run
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 namespace {
 using namespace seissol;
+
+/**
+ * Ends the program after a crash, which utils reported already: marks the run summary as failed (or
+ * the report of the check), and ends all ranks of the run. Runs in the signal handler.
+ */
+void endOnCrash(const utils::LogSignal& signal) {
+  seissol::monitoring::writeFailureReport(signal.json);
+#ifndef _WIN32
+  // MPI_Abort() is not async-signal-safe; should it hang, the alarm ends the process
+  alarm(10);
+#endif
+  int initialized = 0;
+  int finalized = 0;
+  MPI_Initialized(&initialized);
+  MPI_Finalized(&finalized);
+  if (initialized != 0 && finalized == 0) {
+    MPI_Abort(seissol::Mpi::mpi.comm(), 128 + signal.number);
+  }
+}
+
+/**
+ * Marks the run summary (or the report of the check) as terminated after a request to stop, which
+ * utils reported already. It does not end the other ranks: the request reaches them too, from the
+ * scheduler or, when another rank ends the run through MPI, from that. Runs in the signal handler.
+ */
+void endOnTermination(const utils::LogSignal& signal) {
+  seissol::monitoring::writeTerminationReport(signal.json);
+}
 
 /**
  * The parameters of the run `cycle` (counted from zero) of those that measure what the cells cost
@@ -75,7 +114,7 @@ seissol::initializer::parameters::SeisSolParameters
   using namespace seissol::initializer::parameters;
   auto measuring = parameters;
   auto& output = measuring.output;
-  output.prefix += "-cycle" + std::to_string(cycle + 1);
+  output.outputName += "-cycle" + std::to_string(cycle + 1);
   output.format = OutputFormat::None;
   output.waveFieldParameters.enabled = false;
   output.freeSurfaceParameters.enabled = false;
@@ -224,12 +263,19 @@ utils::Args commandLine() {
                  "given several times",
                  utils::Args::Required,
                  false);
-  // likewise taken out before (see extractCheckOption)
+  // likewise taken out before (see extractCheckOptions)
   args.addOption("check",
                  0,
                  "Checks the run instead of running it: the parameters, the files they name, the "
-                 "mesh and the output directory, on one process; --check=<file> writes a report",
+                 "output directory, and the whole mesh with the receivers and sources in it, on "
+                 "one process; --check=<file> writes a report",
                  utils::Args::Optional,
+                 false);
+  args.addOption("check-depth",
+                 0,
+                 "How far --check goes: files (no more than the head of the mesh), mesh (the "
+                 "default), or model (also the material model, for every cell)",
+                 utils::Args::Required,
                  false);
   return args;
 }
@@ -238,7 +284,7 @@ utils::Args commandLine() {
  * Checks the run that the command line describes, without starting it: on one process, without
  * MPI and devices.
  */
-int checkMain(int argc, char* argv[], const std::string& reportPath) {
+int checkMain(int argc, char* argv[], const seissol::initializer::CheckOptions& options) {
   logInfo() << "Checking a run of SeisSol" << BuildInfo::VersionString.c_str()
             << "without running it.";
   const auto overrides = extractOverrides(argc, argv);
@@ -251,7 +297,7 @@ int checkMain(int argc, char* argv[], const std::string& reportPath) {
       args.isSet("checkpoint")
           ? std::make_optional<std::string>(args.getArgument<const char*>("checkpoint"))
           : std::nullopt;
-  return seissol::initializer::preflight(parameterFile, overrides, checkpoint, reportPath);
+  return seissol::initializer::preflight(parameterFile, overrides, checkpoint, options);
 }
 
 std::shared_ptr<YAML::Node> readYamlParams(const std::string& parameterFile) {
@@ -268,11 +314,15 @@ std::shared_ptr<YAML::Node> readYamlParams(const std::string& parameterFile) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+  // before MPI is initialized, which sets handlers of its own for the signals that have none
+  utils::catchSignals(&endOnCrash);
+  utils::catchTerminationSignals(&endOnTermination);
+  utils::catchUncaughtExceptions();
   try {
     // a check runs on its own, before anything of a run starts
-    const auto checkReport = seissol::initializer::extractCheckOption(argc, argv);
-    if (checkReport.has_value()) {
-      return checkMain(argc, argv, checkReport.value());
+    const auto checkOptions = seissol::initializer::extractCheckOptions(argc, argv);
+    if (checkOptions.has_value()) {
+      return checkMain(argc, argv, checkOptions.value());
     }
 
 #ifdef ACL_DEVICE
@@ -298,21 +348,27 @@ int main(int argc, char* argv[]) {
         setenv("DEVICE_HSA_QUEUE_LIGHT", light.c_str(), 0);
       }
     }
-    seissol::Mpi::mpi.bindAcceleratorDevice();
     const device::DeviceInstance& device = device::DeviceInstance::instance();
+    // Bind to the first visible device, before MPI_Init.
+    // Some MPI implementations set up a context between GPUs and OS processes inside MPI_Init, and
+    // allocate buffers in the NUMA domain nearest to the core the process runs on. Binding a
+    // process differently, e.g. closer to a GPU, therefore has to happen beforehand, via
+    // environment variables or hwloc.
+    // On a multi-GPU node, the binding is up to the user; a wrapper script can set
+    // CUDA_VISIBLE_DEVICES/HIP_VISIBLE_DEVICES from OMPI_COMM_WORLD_LOCAL_RANK.
+    device.api().setDevice(0);
     device.api().initialize();
     if (hsaQueues > 0 && device.api().enableHardwareQueues()) {
-      seissol::parallel::runtime::hsaQueueCount() = hsaQueues;
-      seissol::parallel::runtime::hsaFaceQueueCount() = seissol::hsaFaceQueueCount();
-      seissol::parallel::runtime::hsaBranchQueueCount() = seissol::hsaBranchQueueCount();
+      using seissol::parallel::runtime::HsaQueueLayout;
       const auto priorities = seissol::hsaQueueEnv().get<std::string>("QUEUE_PRIORITIES", "");
-      seissol::parallel::runtime::hsaQueuePriorities() = {
-          priorities.find("copy") != std::string::npos,
-          priorities.find("faces") != std::string::npos};
-      if (seissol::hsaQueueEnv().get<std::string>("QUEUE_LAYOUT", "layers") == "halo") {
-        seissol::parallel::runtime::hsaQueueLayout() =
-            seissol::parallel::runtime::HsaQueueLayout::Halo;
-      }
+      const bool halo = seissol::hsaQueueEnv().get<std::string>("QUEUE_LAYOUT", "layers") == "halo";
+      seissol::parallel::runtime::useHsaQueues(
+          {.count = hsaQueues,
+           .faceCount = seissol::hsaFaceQueueCount(),
+           .branchCount = seissol::hsaBranchQueueCount(),
+           .layout = halo ? HsaQueueLayout::Halo : HsaQueueLayout::Layers,
+           .priorities = {.copy = priorities.find("copy") != std::string::npos,
+                          .faces = priorities.find("faces") != std::string::npos}});
     }
 #endif // ACL_DEVICE
 
@@ -329,18 +385,25 @@ int main(int argc, char* argv[]) {
     const int rank = seissol::Mpi::mpi.rank();
 
     utils::Logger::setRank(rank);
+
+    // a fatal error marks the run summary as failed, which rank 0 has once it is started, and ends
+    // all ranks of the run, on the communicator SeisSol runs on
+    utils::Logger::setAbortHandler([](const utils::LogRecord& record) {
+      seissol::monitoring::writeFailureReport(seissol::monitoring::failureOf(record));
+      MPI_Abort(seissol::Mpi::mpi.comm(), 134);
+    });
+
 #ifdef ACL_DEVICE
-    if (seissol::parallel::runtime::hsaQueueCount() > 0) {
-      logInfo() << "The clusters run their work on" << seissol::parallel::runtime::hsaQueueCount()
+    if (const auto& queues = seissol::parallel::runtime::hsaQueues(); queues.count > 0) {
+      logInfo() << "The clusters run their work on" << queues.count
                 << "HSA queues, the other stream runtimes on one more"
                 << "(SEISSOL_HSA_QUEUES).";
-      if (seissol::parallel::runtime::hsaBranchQueueCount() > 0) {
-        logInfo() << "The branches of the work run on"
-                  << seissol::parallel::runtime::hsaBranchQueueCount()
+      if (queues.branchCount > 0) {
+        logInfo() << "The branches of the work run on" << queues.branchCount
                   << "more (SEISSOL_HSA_QUEUE_BRANCHES).";
       }
-      if (seissol::parallel::runtime::hsaFaceQueueCount() > 0) {
-        logInfo() << "The face work runs on" << seissol::parallel::runtime::hsaFaceQueueCount()
+      if (queues.faceCount > 0) {
+        logInfo() << "The face work runs on" << queues.faceCount
                   << "more (SEISSOL_HSA_QUEUES_FACES).";
       }
       if (seissol::useSuperStepGraphs(env)) {
@@ -362,6 +425,8 @@ int main(int argc, char* argv[]) {
 #endif
 
     const auto runId = determineRunId(env);
+    // every message from now on carries the ID of the run, in the JSON lines of the log
+    utils::Logger::setField("run", runId);
 
     LIKWID_MARKER_INIT;
 #pragma omp parallel
@@ -398,6 +463,9 @@ int main(int argc, char* argv[]) {
 #endif
     logInfo() << "Run ID:" << runId.c_str();
 
+    seissol::SystemInfo systemInfo;
+    systemInfo.init();
+
     if (env.get<bool>("FLOATING_POINT_EXCEPTION", false)) {
       // Check if on a GNU system (Linux) or other platform
 #if defined(__GNUC__) && defined(__linux__)
@@ -430,7 +498,7 @@ int main(int argc, char* argv[]) {
       [[fallthrough]];
     }
     case utils::Args::Error: {
-      seissol::Mpi::finalize();
+      seissol::Mpi::mpi.finalize();
       return 1;
     }
     case utils::Args::Success: {
@@ -485,7 +553,7 @@ int main(int argc, char* argv[]) {
       const utils::Env measuringEnv("SEISSOL_");
 
       // Initialize SeisSol
-      seissol::SeisSol seissolInstance(runParameters, measuring ? measuringEnv : env);
+      seissol::SeisSol seissolInstance(runParameters, measuring ? measuringEnv : env, systemInfo);
 #ifdef USE_ASAGI
       auto& asagiModule = seissol::asagi::AsagiModule::getInstance();
       asagiModule.setPinning(seissolInstance.pinning());
@@ -519,7 +587,8 @@ int main(int argc, char* argv[]) {
                       "ASYNC_MODE=MPI.";
       }
 
-      const auto stamp = utils::TimeUtils::timeAsString("%Y-%m-%d_%H-%M-%S", time(nullptr));
+      const auto stamp =
+          utils::TimeUtils::timeAsString(seissol::BackupTimeStampFormat, time(nullptr));
       seissolInstance.setBackupTimeStamp(stamp);
 
       // Run SeisSol
