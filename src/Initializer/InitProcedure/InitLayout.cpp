@@ -331,7 +331,8 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   layersSummary["combine"] = combineSetting;
   internal::CombinedLayers combinedCells;
   const auto meshLayout = [&] {
-    auto meshLayoutPre = internal::layoutCells(colors, colorsGhost, colorMap, meshReader, cellOrder);
+    auto meshLayoutPre =
+        internal::layoutCells(colors, colorsGhost, colorMap, meshReader, cellOrder);
     // the copy layers whose interior layer has cells: there, combining moves cells
     std::vector<bool> withInterior(colorMap.size(), false);
     for (std::size_t color = 0; color < colorMap.size(); ++color) {
