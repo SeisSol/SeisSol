@@ -301,6 +301,18 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
 
   logInfo() << "Creating mesh layout...";
 
+  // the order of the cells within the interior layers (internal::CellOrder)
+  const auto cellOrderName = seissolInstance.env().get<std::string>("CELL_ORDER", "morton");
+  auto cellOrder = internal::CellOrder::Morton;
+  if (cellOrderName == "file") {
+    cellOrder = internal::CellOrder::File;
+  } else if (cellOrderName != "morton") {
+    logError() << "SEISSOL_CELL_ORDER is" << cellOrderName << "; it takes morton or file.";
+  }
+  logInfo() << "Cells within the interior layers:"
+            << (cellOrder == internal::CellOrder::Morton ? "along a Morton curve of their centroids"
+                                                         : "in the mesh's order");
+
   // SEISSOL_ICCOMBINE: a number of cells for the layers of all configurations, or "auto" for a
   // choice by what a layer and the halo exchange cost on this machine (see combineByMeasurement)
   const auto combineSetting = seissolInstance.env().get<std::string>("ICCOMBINE", "0");
@@ -319,7 +331,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   layersSummary["combine"] = combineSetting;
   internal::CombinedLayers combinedCells;
   const auto meshLayout = [&] {
-    auto meshLayoutPre = internal::layoutCells(colors, colorsGhost, colorMap, meshReader);
+    auto meshLayoutPre = internal::layoutCells(colors, colorsGhost, colorMap, meshReader, cellOrder);
     // the copy layers whose interior layer has cells: there, combining moves cells
     std::vector<bool> withInterior(colorMap.size(), false);
     for (std::size_t color = 0; color < colorMap.size(); ++color) {

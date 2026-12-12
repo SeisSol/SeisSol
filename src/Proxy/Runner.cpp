@@ -177,7 +177,8 @@ auto makeKernel(const ProxyConfig& config) -> std::shared_ptr<ProxyKernel> {
 
 auto estimateProxy(const ProxyConfig& config) -> PerformanceEstimate {
   const auto kernel = makeKernel(config);
-  const auto data = makeProxyData(config.config, config.cells, kernel->needsDR());
+  const auto meshLayer = config.layer.empty() ? nullptr : readProxyLayer(config.layer);
+  const auto data = makeProxyData(config.config, config.cells, kernel->needsDR(), meshLayer);
   return kernel->performanceEstimate(*data);
 }
 
@@ -190,7 +191,8 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
     std::cerr << "Allocating fake data... ";
   }
 
-  auto data = makeProxyData(config.config, config.cells, enableDynamicRupture);
+  const auto meshLayer = config.layer.empty() ? nullptr : readProxyLayer(config.layer);
+  auto data = makeProxyData(config.config, config.cells, enableDynamicRupture, meshLayer);
 
   auto runtime = std::make_shared<seissol::parallel::runtime::StreamRuntime>();
 
