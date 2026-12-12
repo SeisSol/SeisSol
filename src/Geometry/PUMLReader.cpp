@@ -414,14 +414,41 @@ double
   return offset / size;
 }
 
+// The cells of a group, of weights `weights` (zero for the cells of the other groups), in the order
+// of the file (that of the ranks that read them, and within a rank), in consecutive blocks of
+// about equal weight, one per rank of the group: what the partition without a library gives the
+// groups, reproducible as it is.
+std::vector<int> contiguousParts(const std::vector<std::uint64_t>& weights, std::size_t parts) {
+  double local = 0;
+  for (const auto weight : weights) {
+    local += static_cast<double>(weight);
+  }
+  const double total = Mpi::mpi.allreduce(local, MPI_SUM);
+  double position = Mpi::mpi.scan(local, MPI_SUM, false);
+  std::vector<int> part(weights.size(), 0);
+  for (std::size_t cell = 0; cell < weights.size(); ++cell) {
+    if (weights[cell] == 0) {
+      continue;
+    }
+    // the block that holds the middle of the cell's weight
+    const double middle = position + static_cast<double>(weights[cell]) / 2;
+    part[cell] = static_cast<int>(
+        std::min(parts - 1, static_cast<std::size_t>(middle / total * static_cast<double>(parts))));
+    position += static_cast<double>(weights[cell]);
+  }
+  return part;
+}
+
 // Each group of time clusters on ranks of its own: a partition of each group by itself, on the
 // whole graph, with weights only for the cells of the group, which leaves the other cells where
-// they cut the fewest faces.
+// they cut the fewest faces. Without a library (`contiguous`), consecutive blocks of the group's
+// cells instead (see contiguousParts).
 std::vector<int> partitionByGroups(PUML::TETPartitionBase& partitioner,
                                    PUML::TETPartitionGraph& graph,
                                    const initializer::ClusteringResult& clustering,
                                    const initializer::PartitionGroups& groups,
-                                   double imbalance) {
+                                   double imbalance,
+                                   bool contiguous) {
   const auto cellCount = clustering.clusterIds.size();
   const auto maxCluster = clustering.ratios.size();
   std::vector<int> partition(cellCount, -1);
@@ -434,14 +461,24 @@ std::vector<int> partitionByGroups(PUML::TETPartitionBase& partitioner,
                                 clustering.cellCosts[cell]
                           : 0;
     }
-    graph.setVertexWeights(weights, 1);
-    auto target = PUML::PartitionTarget{};
-    target.setPartitionCount(groups.ranksOfGroup[group]);
-    target.setImbalance(imbalance);
-    const auto part = partitioner.partition(graph, target);
+    const auto ranks = groups.ranksOfGroup[group];
+    std::vector<int> part;
+    if (contiguous) {
+      part = contiguousParts(weights, ranks);
+    } else {
+      graph.setVertexWeights(weights, 1);
+      auto target = PUML::PartitionTarget{};
+      target.setPartitionCount(ranks);
+      target.setImbalance(imbalance);
+      part = partitioner.partition(graph, target);
+    }
     // part i of the group goes to its i-th rank
     for (std::size_t cell = 0; cell < cellCount; ++cell) {
       if (groups.groupOfCluster[clustering.clusterIds[cell]] == group) {
+        if (part[cell] < 0 || std::cmp_greater_equal(part[cell], ranks)) {
+          logError() << "The partition of the group" << group << "of time clusters gave the part"
+                     << part[cell] << "to a cell, of" << ranks << "parts.";
+        }
         partition[cell] = groups.placement[group][static_cast<std::size_t>(part[cell])];
       }
     }
@@ -844,8 +881,12 @@ auto PUMLReader::partition(PumlMesh& meshTopology,
       logWarning() << "The groups of time clusters do not take the weights of the nodes into "
                       "account.";
     }
-    newPartition = partitionByGroups(
-        *partitioner, graph, *clustering, *groups, weightModel->imbalances()[0] - 1.0);
+    newPartition = partitionByGroups(*partitioner,
+                                     graph,
+                                     *clustering,
+                                     *groups,
+                                     weightModel->imbalances()[0] - 1.0,
+                                     partType == PUML::PartitionerType::None);
   } else {
     graph.setVertexWeights(weightModel->vertexWeights(), weightModel->nWeightsPerVertex());
     auto target = PUML::PartitionTarget{};
