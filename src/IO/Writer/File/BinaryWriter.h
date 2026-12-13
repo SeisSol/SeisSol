@@ -7,6 +7,7 @@
 
 #ifndef SEISSOL_SRC_IO_WRITER_FILE_BINARYWRITER_H_
 #define SEISSOL_SRC_IO_WRITER_FILE_BINARYWRITER_H_
+#include "IO/Writer/File/FileProperties.h"
 #include "IO/Writer/File/RunFiles.h"
 #include "IO/Writer/Instructions/Binary.h"
 #include "IO/Writer/Instructions/Data.h"
@@ -34,13 +35,34 @@ class BinaryFile {
   static constexpr std::size_t MaxPieceBytes = std::size_t{1} << 30;
 
   /**
+   * @brief Where the data a rank adds to a file goes, behind what the file holds.
+   *
+   * All ranks of the file agree on it: the data of the ranks follows one another, in rank order.
+   */
+  struct Placement {
+    //! The bytes of this rank.
+    std::size_t size{0};
+    //! The bytes of the ranks before it, which go in front of its own.
+    std::size_t before{0};
+    //! The bytes of all ranks together.
+    std::size_t total{0};
+    //! The most pieces a rank writes its bytes in.
+    std::size_t rounds{0};
+  };
+
+  /**
    * @brief A file of all ranks of @p comm , or with @p rootOnly , of its rank 0 alone.
    *
    * A file that only takes data every rank holds alike -- the XML of an Xdmf or PVD output -- is
    * written by rank 0, and the others need not open it: on them, the operations do nothing.
-   * A write of more than @p maxPiece bytes goes in pieces of at most that many.
+   * A write of more than @p maxPiece bytes goes in pieces of at most that many. With
+   * @p collective , the ranks write distributed data together (MPI_File_write_at_all), otherwise
+   * each its own (MPI_File_write_at); see outputCollectiveBinary().
    */
-  BinaryFile(MPI_Comm comm, bool rootOnly, std::size_t maxPiece = MaxPieceBytes);
+  BinaryFile(MPI_Comm comm,
+             bool rootOnly,
+             std::size_t maxPiece = MaxPieceBytes,
+             bool collective = true);
   /**
    * @brief Opens @p name for writing; unless @p append , from its start.
    *
@@ -49,7 +71,24 @@ class BinaryFile {
   void openFile(const std::string& name, bool append, bool backUp = false);
   void writeGlobal(const void* data, std::size_t size);
   void writeGlobalAt(const void* data, std::size_t size, std::size_t offset);
+  //! Adds the @p size bytes of every rank behind what the file holds, in rank order.
   void writeDistributed(const void* data, std::size_t size);
+  /**
+   * @brief Where the @p size bytes of this rank go when every rank adds its own.
+   *
+   * Collective: it takes what all ranks write.
+   */
+  [[nodiscard]] Placement place(std::size_t size) const;
+  /**
+   * @brief Writes the bytes of this rank as @p placement has it, behind the first @p end bytes of
+   * the file.
+   *
+   * Collective if the file writes collectively; then every rank has to call it with the same
+   * @p end and a placement of the same place() call.
+   */
+  void writeDistributedAt(const void* data, const Placement& placement, std::size_t end);
+  //! The size of the file, as this rank sees it.
+  [[nodiscard]] std::size_t size() const;
   void align(std::size_t alignment);
   void closeFile();
   [[nodiscard]] bool rootOnly() const;
@@ -60,14 +99,19 @@ class BinaryFile {
   bool rootOnly_{false};
   int rank_{0};
   std::size_t maxPiece_{MaxPieceBytes};
+  bool collective_{true};
 };
 
 class BinaryWriter {
   public:
   /**
    * @brief A writer for the write plans of one output; @p runFiles as for Hdf5Writer.
+   *
+   * @p collective says how the ranks write distributed data, see BinaryFile.
    */
-  explicit BinaryWriter(MPI_Comm comm, RunFiles* runFiles = nullptr);
+  explicit BinaryWriter(MPI_Comm comm,
+                        RunFiles* runFiles = nullptr,
+                        bool collective = outputCollectiveBinary());
 
   /**
    * @brief Starts the writes of one plan, in which @p distributedFiles take distributed data.
@@ -85,14 +129,33 @@ class BinaryWriter {
   void finalize();
 
   private:
+  //! Writes distributed data whose layout the first plan fixed; see instructions::BinaryWrite.
+  void writeFixed(const std::string& filename, const void* data, std::size_t size);
+
   //! By name, so that every rank closes them in the same order: closing is collective.
   std::map<std::string, std::unique_ptr<BinaryFile>> openFiles_;
   std::set<std::string> distributedFiles_;
   //! The files the current plan wrote, and those the plan before wrote.
   std::set<std::string> written_;
   std::set<std::string> writtenBefore_;
+  /**
+   * By file, where the data of the writes with a fixed layout goes, in the order a plan makes
+   * them; the first plan fixes it. Every rank keeps the same, as every rank carries out the same
+   * plans.
+   */
+  std::map<std::string, std::vector<BinaryFile::Placement>> placements_;
+  //! By file, how many of these writes the current plan made so far.
+  std::map<std::string, std::size_t> placementsMade_;
+  /**
+   * By file, its size, as far as the writes of this writer tell it without asking the file:
+   * known from creating the file on as long as only data of a fixed layout went into it, which
+   * every rank knows the size of. A file stays in it when it is closed, for when a later plan
+   * appends to it again.
+   */
+  std::map<std::string, std::size_t> ends_;
   MPI_Comm comm_{MPI_COMM_NULL};
   RunFiles* runFiles_{nullptr};
+  bool collective_{true};
 };
 } // namespace seissol::io::writer::file
 

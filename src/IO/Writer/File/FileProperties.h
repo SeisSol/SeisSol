@@ -69,6 +69,19 @@ inline std::size_t outputMetaBlockSize() {
 inline bool outputFlush() { return utils::Env("SEISSOL_IO_").get<bool>("FLUSH", true); }
 
 /**
+ * @brief Whether the ranks write the distributed data of a binary file (that of an Xdmf output
+ * in binary format, of a CSV table) together.
+ *
+ * On by default: a collective write lets MPI-IO gather the data of many ranks into few large
+ * writes, which a parallel file system with stripes rewards. Then every write waits for the
+ * slowest rank, though; off, every rank writes its block by itself and waits for none, which can
+ * pay off where the file system is slow and uneven, as an NFS server can be.
+ */
+inline bool outputCollectiveBinary() {
+  return utils::Env("SEISSOL_IO_").get<bool>("BINARY_COLLECTIVE", true);
+}
+
+/**
  * @brief The MPI-IO hints for the output, from the environment.
  *
  * Which ones help depends entirely on the file system, so they are not something SeisSol can

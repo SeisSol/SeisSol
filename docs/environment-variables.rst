@@ -228,6 +228,17 @@ Output
   early. A flush syncs the file on every rank, which a parallel file system may
   take its time over with thousands of ranks; turned off, the file is complete
   once the simulation ends.
+* ``SEISSOL_IO_BINARY_COLLECTIVE``: whether the ranks write the data of a binary
+  output file (the data of an Xdmf output in binary format, a CSV table)
+  together, with collective MPI-IO. On by default: MPI-IO may then gather the
+  data of many ranks into few large writes, which a parallel file system with
+  stripes rewards; but every write waits for the slowest rank then. Turned off,
+  every rank writes its part by itself and waits for none, which can pay off on
+  a slow or unevenly loaded file system such as NFS. Either way, the data of an
+  Xdmf output keeps its place in the file from one step to the next, so the
+  ranks agree on where it goes once, in the first step; turned off, the later
+  steps take no collective operation (but for opening the files once more, in
+  the second step).
 
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:

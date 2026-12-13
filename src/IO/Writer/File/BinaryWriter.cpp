@@ -23,12 +23,13 @@
 #include <string>
 #include <utility>
 #include <utils/logger.h>
+#include <vector>
 
 namespace seissol::io::writer::file {
 
-BinaryFile::BinaryFile(MPI_Comm comm, bool rootOnly, std::size_t maxPiece)
+BinaryFile::BinaryFile(MPI_Comm comm, bool rootOnly, std::size_t maxPiece, bool collective)
     : comm_(comm), rootOnly_(rootOnly), rank_(Mpi::rankOf(comm)),
-      maxPiece_(std::max<std::size_t>(1, maxPiece)) {}
+      maxPiece_(std::max<std::size_t>(1, maxPiece)), collective_(collective) {}
 bool BinaryFile::rootOnly() const { return rootOnly_; }
 void BinaryFile::openFile(const std::string& name, bool append, bool backUp) {
   if (rootOnly_ && rank_ != 0) {
@@ -93,27 +94,56 @@ void BinaryFile::writeDistributed(const void* data, std::size_t size) {
     logError() << "Binary writer error: distributed data was written to a file that rank 0 writes "
                   "alone.";
   }
-  MPI_Offset filesize = 0;
-  MPI_File_get_size(file_, &filesize);
-  const std::size_t offset =
-      Mpi::mpi.scan(size, MPI_SUM, false, comm_) + static_cast<std::size_t>(filesize);
+  const auto placement = place(size);
+  writeDistributedAt(data, placement, this->size());
+}
+BinaryFile::Placement BinaryFile::place(std::size_t size) const {
+  // one collective for all of it: how much every rank writes
+  const auto sizes = Mpi::mpi.allgather(size, comm_);
+  Placement placement{};
+  placement.size = size;
+  for (std::size_t rank = 0; rank < sizes.size(); ++rank) {
+    if (std::cmp_less(rank, rank_)) {
+      placement.before += sizes[rank];
+    }
+    placement.total += sizes[rank];
+    placement.rounds = std::max(placement.rounds, (sizes[rank] + maxPiece_ - 1) / maxPiece_);
+  }
+  return placement;
+}
+void BinaryFile::writeDistributedAt(const void* data, const Placement& placement, std::size_t end) {
+  if (rootOnly_) {
+    logError() << "Binary writer error: distributed data was written to a file that rank 0 writes "
+                  "alone.";
+  }
+  const auto offset = end + placement.before;
+  const auto* bytes = static_cast<const char*>(data);
 
   // A rank writes its data in pieces of at most maxPiece_ bytes (see BinaryFile::MaxPieceBytes).
-  // The write is collective, so every rank takes part in as many rounds as the rank with the most
-  // pieces, with nothing once its own are written.
-  const std::size_t rounds = Mpi::mpi.allreduce((size + maxPiece_ - 1) / maxPiece_, MPI_MAX, comm_);
-  const auto* bytes = static_cast<const char*>(data);
+  // A collective write takes every rank through as many rounds as the rank with the most pieces,
+  // with nothing once its own are written; an independent one only through its own.
+  const auto rounds = collective_ ? placement.rounds : (placement.size + maxPiece_ - 1) / maxPiece_;
   for (std::size_t round = 0; round < rounds; ++round) {
-    const auto start = std::min(size, round * maxPiece_);
-    const auto piece = std::min(size - start, maxPiece_);
-    MPI_File_write_at_all(file_,
-                          static_cast<MPI_Offset>(offset) + static_cast<MPI_Offset>(start),
-                          bytes + start,
-                          static_cast<int>(piece),
-                          MPI_BYTE,
-                          MPI_STATUS_IGNORE);
+    const auto start = std::min(placement.size, round * maxPiece_);
+    const auto piece = std::min(placement.size - start, maxPiece_);
+    const auto position = static_cast<MPI_Offset>(offset) + static_cast<MPI_Offset>(start);
+    if (collective_) {
+      MPI_File_write_at_all(
+          file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, MPI_STATUS_IGNORE);
+    } else {
+      MPI_File_write_at(
+          file_, position, bytes + start, static_cast<int>(piece), MPI_BYTE, MPI_STATUS_IGNORE);
+    }
   }
-  MPI_File_seek(file_, 0, MPI_SEEK_END);
+  // what comes next without an offset goes behind it; the end is known here, so the file need not
+  // be asked for it
+  const auto behind = end + placement.total;
+  MPI_File_seek(file_, static_cast<MPI_Offset>(behind), MPI_SEEK_SET);
+}
+std::size_t BinaryFile::size() const {
+  MPI_Offset filesize = 0;
+  MPI_File_get_size(file_, &filesize);
+  return static_cast<std::size_t>(filesize);
 }
 void BinaryFile::align(std::size_t alignment) {
   if (rootOnly_ && rank_ != 0) {
@@ -132,21 +162,29 @@ void BinaryFile::closeFile() {
   MPI_File_close(&file_);
 }
 
-BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles) : comm_(comm), runFiles_(runFiles) {}
+BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles, bool collective)
+    : comm_(comm), runFiles_(runFiles), collective_(collective) {}
 
 void BinaryWriter::beginWrite(const std::set<std::string>& distributedFiles) {
   distributedFiles_ = distributedFiles;
+  placementsMade_.clear();
 }
 
 void BinaryWriter::write(const async::ExecInfo& info, const instructions::BinaryWrite& write) {
   written_.insert(write.filename);
   if (!openFiles_.contains(write.filename)) {
     const bool rootOnly = !distributedFiles_.contains(write.filename);
-    openFiles_[write.filename] = std::make_unique<BinaryFile>(comm_, rootOnly);
+    openFiles_[write.filename] =
+        std::make_unique<BinaryFile>(comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_);
     // as for HDF5: the first write of a resuming run keeps what an earlier run left as a backup
     const bool backUp =
         runFiles_ != nullptr && runFiles_->firstWrite(write.filename) && runFiles_->resumed;
     openFiles_[write.filename]->openFile(write.filename, write.append, backUp);
+    if (!write.append) {
+      // a file begun anew holds nothing, and its data may be laid out anew
+      ends_[write.filename] = 0;
+      placements_.erase(write.filename);
+    }
   }
 
   const void* dataPointer = write.dataSource->getPointer(info);
@@ -163,12 +201,39 @@ void BinaryWriter::write(const async::ExecInfo& info, const instructions::Binary
       logError() << "Binary writer error: distributed data cannot be written to an offset in"
                  << write.filename;
     }
+    ends_.erase(write.filename);
     openFiles_[write.filename]->writeGlobalAt(dataPointer, dataSize, write.offset.value());
+  } else if (write.dataSource->distributed() && write.fixedLayout) {
+    writeFixed(write.filename, dataPointer, dataSize);
   } else if (write.dataSource->distributed()) {
+    ends_.erase(write.filename);
     openFiles_[write.filename]->writeDistributed(dataPointer, dataSize);
   } else {
+    ends_.erase(write.filename);
     openFiles_[write.filename]->writeGlobal(dataPointer, dataSize);
   }
+}
+
+void BinaryWriter::writeFixed(const std::string& filename, const void* data, std::size_t size) {
+  auto& file = *openFiles_.at(filename);
+  auto& placements = placements_[filename];
+  const auto index = placementsMade_[filename]++;
+  if (index == placements.size()) {
+    // the first plan with this write: the ranks agree on where their data goes, once
+    placements.push_back(file.place(size));
+  } else if (placements[index].size != size) {
+    logError() << "Binary writer error: a rank wrote" << size << "bytes to" << filename
+               << "where an earlier step wrote" << placements[index].size
+               << "bytes; the data of a fixed layout has to keep its size.";
+  }
+  const auto& placement = placements[index];
+
+  // Every rank knows where the file ends as long as only data of a fixed layout went into it.
+  // Otherwise every rank asks the file, as for any distributed write.
+  const auto known = ends_.find(filename);
+  const auto end = known != ends_.end() ? known->second : file.size();
+  file.writeDistributedAt(data, placement, end);
+  ends_[filename] = end + placement.total;
 }
 
 void BinaryWriter::endWrite() {
@@ -192,6 +257,9 @@ void BinaryWriter::finalize() {
   openFiles_.clear();
   written_.clear();
   writtenBefore_.clear();
+  placements_.clear();
+  placementsMade_.clear();
+  ends_.clear();
 }
 
 } // namespace seissol::io::writer::file
