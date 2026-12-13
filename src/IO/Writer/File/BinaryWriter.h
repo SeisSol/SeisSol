@@ -57,6 +57,8 @@ class BinaryFile {
   private:
   MPI_Comm comm_{MPI_COMM_NULL};
   MPI_File file_{MPI_FILE_NULL};
+  //! The name of the open file, for the messages of its errors
+  std::string name_;
   bool rootOnly_{false};
   int rank_{0};
   std::size_t maxPiece_{MaxPieceBytes};
