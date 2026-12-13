@@ -123,15 +123,22 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
 #ifdef USE_HDF
   double nodeWeight = 1.0;
 
-  const bool miniSeisSolEnabled = seissolInstance.env().get<bool>("MINISEISSOL", true);
+  // Mini SeisSol measures two things: how fast each rank computes, for the weights of the ranks in
+  // the partition (SEISSOL_MINISEISSOL_NODES), and what a cell of each configuration of the run
+  // costs (SEISSOL_MINISEISSOL_CONFIGS; otherwise, the FLOPs of the kernels estimate it).
+  // SEISSOL_MINISEISSOL switches both.
+  auto& env = seissolInstance.env();
+  const bool miniSeisSolEnabled = env.get<bool>("MINISEISSOL", true);
+  const bool measureNodes = env.get("MINISEISSOL_NODES", miniSeisSolEnabled);
+  const bool measureConfigs = env.get("MINISEISSOL_CONFIGS", miniSeisSolEnabled);
   // Costs measured in a run before hold the speed of the ranks they were measured on already; the
   // speed of the ranks would count twice.
   const bool byMeasuredCosts = seissolInstance.measuredCosts() != nullptr ||
                                !seissolParams.timeStepping.vertexWeight.measuredCosts.empty();
-  if (miniSeisSolEnabled && byMeasuredCosts) {
+  if (measureNodes && byMeasuredCosts) {
     logInfo() << "Skipping mini SeisSol for the node weights (the partition goes by the costs "
                  "measured in a run before).";
-  } else if (miniSeisSolEnabled) {
+  } else if (measureNodes) {
     if (seissol::Mpi::mpi.size() > 1) {
       logInfo() << "Running mini SeisSol to determine node weights.";
       const auto elapsedTime = seissol::solver::miniSeisSol(seissolParams.model.config);
@@ -148,7 +155,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
       logInfo() << "Skipping mini SeisSol (SeisSol is used with a single rank only).";
     }
   } else {
-    logInfo() << "Skipping mini SeisSol (disabled).";
+    logInfo() << "Skipping mini SeisSol for the node weights (disabled).";
   }
 
   // In a run with several configurations, a cell costs according to its configuration. Measuring
@@ -157,7 +164,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
   const auto configs = seissolParams.model.configs();
   std::vector<double> configCostFactors;
   if (configs.size() > 1) {
-    const bool measure = miniSeisSolEnabled && seissol::Mpi::mpi.size() > 1;
+    const bool measure = measureConfigs && seissol::Mpi::mpi.size() > 1;
     configCostFactors =
         seissol::solver::configCostFactors(configs, seissolParams.model.config, measure);
   }

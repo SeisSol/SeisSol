@@ -117,6 +117,8 @@ To disable it, set ``SEISSOL_MINISEISSOL=0``.
 
 In a run with several configurations (see :ref:`several_configurations`), a cell costs according to its configuration. With multiple ranks, Mini SeisSol then also times the time, local and neighbor kernels of each configuration of the run on every rank, and takes the median of the ranks for the cost of a cell of each configuration relative to one of the configuration of the run. The partitioning and the LTS clustering weight each cell with it. Without the measurement (on a single rank, or with ``SEISSOL_MINISEISSOL=0``), the relative cost comes from the hardware FLOPs of the kernels, weighted with the size of a real (4 bytes in single precision, 8 in double precision); that estimate sees nothing of the machine.
 
+The two measurements can be switched one by one; each follows ``SEISSOL_MINISEISSOL`` unless set itself. ``SEISSOL_MINISEISSOL_NODES=0`` gives all ranks the same weight in the partitioning, and ``SEISSOL_MINISEISSOL_CONFIGS=0`` takes the relative cost of the configurations from the FLOPs. The measurement of the configurations times the time, local and neighbor kernels only, without plasticity and dynamic rupture; where those add to the cells of one configuration more than to those of another (e.g. plasticity in elastic cells next to acoustic water), the estimate from the FLOPs may balance the ranks better.
+
 Energy
 ------
 
