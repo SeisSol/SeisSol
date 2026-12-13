@@ -20,6 +20,7 @@
 #include "Deduplicate.t.h"
 #include "Dimension.t.h"
 #include "Distributor.t.h"
+#include "FileAppend.t.h"
 #include "Geometry.t.h"
 #include "Grouping.t.h"
 #include "Hdf5Roundtrip.t.h"

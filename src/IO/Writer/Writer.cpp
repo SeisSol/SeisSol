@@ -7,10 +7,12 @@
 
 #include "Writer.h"
 
+#include "IO/Writer/File/AppendWriter.h"
 #include "IO/Writer/File/BinaryWriter.h"
 #include "IO/Writer/File/Hdf5Writer.h"
 #include "IO/Writer/File/RunFiles.h"
 #include "IO/Writer/Instructions/Binary.h"
+#include "IO/Writer/Instructions/FileAppend.h"
 #include "IO/Writer/Instructions/Hdf5.h"
 #include "Instructions/Instruction.h"
 
@@ -63,6 +65,10 @@ void WriteInstance::write(const async::ExecInfo& info,
   }
   if (dynamic_cast<instructions::BinaryWrite*>(instruction.get()) != nullptr) {
     binary_.write(info, *dynamic_cast<instructions::BinaryWrite*>(instruction.get()));
+  }
+  if (const auto* append = dynamic_cast<instructions::FileAppendWrite*>(instruction.get());
+      append != nullptr) {
+    file::AppendWriter::write(info, *append);
   }
 }
 
