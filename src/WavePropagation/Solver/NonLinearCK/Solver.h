@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SOLVER_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SOLVER_H_
 
-#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
@@ -78,10 +77,6 @@ struct Solver {
     }
     if (faceType == FaceType::Analytical) {
       return faceTypeUnsupported("this predictor evaluates no time-dependent boundary condition");
-    }
-    if (faceType == FaceType::DynamicRupture && isDeviceOn()) {
-      return faceTypeUnsupported("the friction of a point that takes its impedance from the "
-                                 "damage of both sides runs on the host only, so far");
     }
     return faceTypeSupported();
   }

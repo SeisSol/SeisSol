@@ -142,6 +142,11 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
     for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
       for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
         krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
+        // a predictor that carries a second expansion in a basis of its own (NonLinearCK): what a
+        // face reads at a point in time is both, and the kernel sums them
+        if constexpr (requires { krnl.extraCoeffDR(0); }) {
+          krnl.extraCoeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].extra[p];
+        }
       }
     }
 

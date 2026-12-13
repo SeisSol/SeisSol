@@ -326,15 +326,13 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Local time stepping                       | yes, and as accurate as for a linear material    |
 +-------------------------------------------+--------------------------------------------------+
-| GPU                                       | yes, without dynamic rupture so far: a fault     |
-|                                           | face of a damaged cell stops the setup of a run  |
-|                                           | on the GPU                                       |
+| GPU                                       | yes                                              |
 +-------------------------------------------+--------------------------------------------------+
 | Single precision                          | yes, on the host and on the GPU                  |
 +-------------------------------------------+--------------------------------------------------+
-| Dynamic rupture                           | yes, on the host; the impedance of a point of    |
-|                                           | the fault is a matrix, formed from the state     |
-|                                           | there in every timestep (see below)              |
+| Dynamic rupture                           | yes; the impedance of a point of the fault is a  |
+|                                           | matrix, formed from the state there in every     |
+|                                           | timestep (see below)                             |
 +-------------------------------------------+--------------------------------------------------+
 | Plasticity                                | no -- the rheology already carries the           |
 |                                           | inelastic part                                   |

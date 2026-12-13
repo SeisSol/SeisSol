@@ -20,7 +20,6 @@
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
-#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <algorithm>
 #include <array>
@@ -359,17 +358,6 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         std::copy_n(foldedData, tensor::fluxFolded<Cfg>::size(), slot);
       }
     }
-  }
-
-  /// The second expansion, in its own basis: the fused projection sums both,
-  /// because what a face reads is both.
-  template <typename KernelT>
-  static void bindFaultTimeCoefficient(KernelT& krnl,
-                                       std::size_t index,
-                                       const kernels::TimeCoefficients<Cfg>& coeffs,
-                                       std::size_t power) {
-    krnl.coeffDR(index) = coeffs.state[power];
-    krnl.extraCoeffDR(index) = coeffs.extra[power];
   }
 
   static void initializeSpecificNeighborData(
