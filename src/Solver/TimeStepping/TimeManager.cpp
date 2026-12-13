@@ -152,6 +152,34 @@ void reportClusterDependencies(initializer::MemoryManager& memoryManager,
   }
 }
 
+/// sets up the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
+  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+  auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
+  if (!priorities.has_value()) {
+    logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value
+                 << "; expected none, rate, copy, rate,copy, or a list such as 0:1,1:0.5,2-*:0.";
+    priorities = parallel::runtime::streamPrioritiesFromString("none", clusterCount);
+  }
+  if (priorities.value().mode == parallel::runtime::StreamPriorityMode::None) {
+    parallel::runtime::useStreamPriorities(priorities.value());
+    return;
+  }
+  if (!isDeviceOn()) {
+    logWarning() << "SEISSOL_STREAM_PRIORITIES only applies to the streams of a GPU.";
+    return;
+  }
+  if (parallel::runtime::hsaQueues().count > 0) {
+    logWarning() << "With HSA queues, their priorities apply (SEISSOL_HSA_QUEUE_PRIORITIES), not"
+                 << "SEISSOL_STREAM_PRIORITIES.";
+    return;
+  }
+  parallel::runtime::useStreamPriorities(priorities.value());
+  logInfo() << "The streams of the clusters have priorities:"
+            << parallel::runtime::describeStreamPriorities(priorities.value())
+            << "(SEISSOL_STREAM_PRIORITIES).";
+}
+
 } // namespace
 
 void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
@@ -162,6 +190,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   std::vector<std::unique_ptr<GhostCluster>> ghostClusters;
 
   setUpHostScheduling();
+  setUpStreamPriorities(seissolInstance_.env(), clusterLayout.globalClusterCount);
   DeviceTimer::available() = DeviceTimer::canTimeEvents();
   DeviceTimer::enabled() = useDeviceLoopStatistics(seissolInstance_.env());
 
