@@ -231,8 +231,10 @@ void ProxyDataImpl<Cfg>::initDataStructures(bool enableDR) {
     drStorage.allocateVariables();
     drStorage.touchVariables();
 
+    // (with room past the end, which the kernels on the host may read; see KernelReadSlack)
     fakeDerivativesHost = reinterpret_cast<real*>(allocator.allocateMemory(
-        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real),
+        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real) +
+            seissol::memory::KernelReadSlack,
         PagesizeHeap,
         seissol::memory::Memkind::Standard));
 
