@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SOLVER_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SOLVER_H_
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
@@ -78,6 +79,10 @@ struct Solver {
     if (faceType == FaceType::Analytical) {
       return faceTypeUnsupported("this predictor evaluates no time-dependent boundary condition");
     }
+    if (faceType == FaceType::DynamicRupture && isDeviceOn()) {
+      return faceTypeUnsupported("the friction of a point that takes its impedance from the "
+                                 "damage of both sides runs on the host only, so far");
+    }
     return faceTypeSupported();
   }
 
@@ -92,10 +97,20 @@ struct Solver {
   /// face; a fault face supplies its flux through the fault, and takes no corrector.
   static constexpr bool CorrectsFaultFaces = false;
 
+  /// The device kernels of a face take one face, with a member of their family per side, as the
+  /// host kernels do (see kernels::FusesFaces).
+  static constexpr bool FusesFaces = false;
+
   /// The trace of a step folds into the buffer of a coarser neighbour by a kernel of its own
   /// (kernel::accumulateFaceTrace): the bounds of the dissipation are a maximum, not a sum (see
   /// kernels::accumulateFaceTrace).
   static void accumulateFaceTrace(Real<Cfg>* buffer, const Real<Cfg>* trace);
+
+  /// The same, on the device, for the `count` pairs of `buffers` and `traces`, on `stream`.
+  static void accumulateFaceTracesBatched(Real<Cfg>** buffers,
+                                          const Real<Cfg>** traces,
+                                          std::size_t count,
+                                          void* stream);
 
   static constexpr std::size_t IntegralsSize = tensor::I<Cfg>::size();
 

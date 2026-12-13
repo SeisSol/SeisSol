@@ -14,6 +14,10 @@
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Solver/Neighbor.h"
 
+#ifdef ACL_DEVICE
+#include <Device/device.h>
+#endif
+
 namespace seissol::kernels::solver::nonlinearck {
 
 /// The corrector of every face of a damaged cell: the flux of the face, formed from the cell's own
@@ -41,6 +45,12 @@ class Neighbor : public NeighborKernel<Cfg> {
   private:
   kernel::faceCorrector<Cfg> correctorPrototype_;
   dynamicRupture::kernel::nodalFlux<Cfg> drPrototype_;
+
+#ifdef ACL_DEVICE
+  kernel::gpu_faceCorrector<Cfg> deviceCorrectorPrototype_;
+  dynamicRupture::kernel::gpu_nodalFlux<Cfg> deviceDrPrototype_;
+  device::DeviceInstance& device_ = device::DeviceInstance::instance();
+#endif
 };
 
 } // namespace seissol::kernels::solver::nonlinearck

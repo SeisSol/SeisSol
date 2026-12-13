@@ -1084,8 +1084,19 @@ class NonLinearCK(ADERDGBase):
                     spp=pattern,
                 )
 
+            # The trace of a time derivative of the state has the face modes
+            # its derivative reaches, as for a linear solver (see
+            # ADERDGBase.faceDerivativeTraces): a member stated with more would
+            # be written only where its trace reaches -- on the host with zeros
+            # beyond, on the device not at all -- and read in full.
+            def reached(k):
+                if self.derivativesByDegree() and k > 0:
+                    return modes
+                return self._traceModesOf(self.dQs[k])
+
             members = [
-                columns(f"faceDerivatives({k})", 0, shared) for k in range(self.order)
+                columns(f"faceDerivatives({k})", 0, shared, reached(k))
+                for k in range(self.order)
             ]
             members += [
                 columns(f"faceDerivatives({self.order + k})", shared, bound)

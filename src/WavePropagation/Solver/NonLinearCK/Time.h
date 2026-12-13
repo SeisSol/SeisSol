@@ -60,6 +60,12 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   kernel::derivative<Cfg> derivativePrototype_;
   kernel::damageStep<Cfg> stepPrototype_;
   kernel::faceDerivatives<Cfg> faceDerivativesPrototype_;
+#ifdef ACL_DEVICE
+  kernel::gpu_damageTransport<Cfg> deviceTransportPrototype_;
+  kernel::gpu_derivative<Cfg> deviceDerivativePrototype_;
+  kernel::gpu_damageStep<Cfg> deviceStepPrototype_;
+  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesPrototype_;
+#endif
 };
 
 template <typename Cfg>

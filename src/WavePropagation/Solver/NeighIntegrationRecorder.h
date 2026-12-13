@@ -51,7 +51,12 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// time derivatives evaluated over the interval of the cell, into the scratch memory of the
   /// layer.
   void recordNeighborTraces();
+  /// The correctors of the faces: the four faces of every cell in one batch where the kernels take
+  /// the four at once (recordFusedFaceCorrectors), a batch per face and side else
+  /// (recordFaceSideCorrectors; see kernels::FusesFaces).
   void recordFaceCorrectors();
+  void recordFusedFaceCorrectors();
+  void recordFaceSideCorrectors();
   void recordDynamicRuptureFluxes();
 
   /// Records the face `face` of the cell `cell`, whose neighbor computes in another configuration

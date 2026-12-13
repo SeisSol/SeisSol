@@ -249,11 +249,21 @@ class DamageADERDG(NonLinearCK):
         self.voigtDiagonal = Tensor("voigtDiagonal", (6, nq), voigtLift(nq))
         self.unitColumn = Tensor("unitColumn", (1,), np.ones(1))
         # Picks the constant basis function, which is where a cell value goes
-        # when it has to sit in a modal column.
+        # when it has to sit in a modal column. Its pattern is the whole
+        # column, so that a statement that puts a cell value into a column
+        # writes the zeros of the other modes as well: with the pattern of its
+        # one entry, the host clears the rest of the column, but a device
+        # kernel writes only the box of what it computes, and the rest would
+        # keep what the memory held before -- for the transported tensor, the
+        # scratch where the traces of a neighbour on a coarser cluster are
+        # evaluated.
         self.constantMode = Tensor(
             "constantMode",
             (self.num3DBasisFunctions(),),
             unit(0, self.num3DBasisFunctions()),
+        )
+        self.constantMode.setGroupSpp(
+            np.ones((self.num3DBasisFunctions(),), dtype=bool)
         )
         self.weights = Tensor("quadratureWeights", (nodes,), self.nodalMeanWeights())
 
@@ -1205,26 +1215,46 @@ class DamageADERDG(NonLinearCK):
         state, where the traction is a state variable and lands on itself.
         """
         nq = self.numQuantities()
-        velocityMap = Tensor(
-            "velocityFluxMap",
-            (3, 3, nq),
-            np.stack([fluxMap(VELOCITY_FLUX[d], 3, nq) for d in range(3)]),
-        )
-        stressMap = Tensor(
-            "stressFluxMap",
-            (3, 6, nq),
-            np.stack([fluxMap(STRESS_FLUX[d], 6, nq) for d in range(3)]),
-        )
+        velocityTable = np.stack([fluxMap(VELOCITY_FLUX[d], 3, nq) for d in range(3)])
+        stressTable = np.stack([fluxMap(STRESS_FLUX[d], 6, nq) for d in range(3)])
+        velocityMap = Tensor("velocityFluxMap", (3, 3, nq), velocityTable)
+        stressMap = Tensor("stressFluxMap", (3, 6, nq), stressTable)
         faceNormal = Tensor("faceFrameNormal", (3,), np.array([1.0, 0.0, 0.0]))
         rhoInv = Scalar("rhoInv")
-        velocity = self.transportGroupSlice("v")
-        stress = self.transportGroupSlice("sigma")
+        # Both tables land in the rows of their group of what the cell transports (picked by
+        # matrices) and in one temporary before the rotation, which so reads T by the columns of
+        # both: yateto checks the sparse layout of T against the block of it a product reads and
+        # fails (by an assertion) where that block does not begin at the first row, as the block of
+        # the velocity alone does. The temporary has the pattern of what the tables reach, so that
+        # the rotated flux stays within that of the flux solver.
+        rows = self.numTransportQuantities()
+
+        def rowsOf(group):
+            start, stop = self.transportGroupSlice(group)
+            pick = np.zeros((rows, stop - start))
+            for k in range(stop - start):
+                pick[start + k, k] = 1.0
+            return pick
+
+        velocityPick = rowsOf("v")
+        stressPick = rowsOf("sigma")
+        velocityRows = Tensor("fluxVelocityRows", velocityPick.shape, velocityPick)
+        stressRows = Tensor("fluxStressRows", stressPick.shape, stressPick)
+        reach = (
+            velocityPick @ np.abs(velocityTable[0])
+            + stressPick @ np.abs(stressTable[0])
+        ) != 0
+        imposedFlux = Tensor("faultImposedFlux", (rows, nq), spp=reach, temporary=True)
 
         return [
-            fluxSolver["qp"].subslice("q", *velocity)
-            <= fluxScale * velocityMap["dqk"] * faceNormal["d"] * self.T["pk"],
-            fluxSolver["qp"].subslice("q", *stress)
-            <= fluxScale * rhoInv * stressMap["dqk"] * faceNormal["d"] * self.T["pk"],
+            imposedFlux["qk"]
+            <= fluxScale * velocityRows["qa"] * velocityMap["dak"] * faceNormal["d"]
+            + fluxScale
+            * rhoInv
+            * stressRows["qb"]
+            * stressMap["dbk"]
+            * faceNormal["d"],
+            fluxSolver["qp"] <= imposedFlux["qk"] * self.T["pk"],
         ]
 
     def fluxSolverStatements(self, fluxScale, normal):

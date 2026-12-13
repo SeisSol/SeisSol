@@ -326,9 +326,11 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Local time stepping                       | yes, and as accurate as for a linear material    |
 +-------------------------------------------+--------------------------------------------------+
-| GPU                                       | not yet: the device paths of the solver follow   |
+| GPU                                       | yes, without dynamic rupture so far: a fault     |
+|                                           | face of a damaged cell stops the setup of a run  |
+|                                           | on the GPU                                       |
 +-------------------------------------------+--------------------------------------------------+
-| Single precision                          | yes, on the host                                 |
+| Single precision                          | yes, on the host and on the GPU                  |
 +-------------------------------------------+--------------------------------------------------+
 | Dynamic rupture                           | yes, on the host; the impedance of a point of    |
 |                                           | the fault is a matrix, formed from the state     |
@@ -448,5 +450,7 @@ uniform scenarios to the digits single precision carries, the plane wave down
 to a floor of about :math:`10^{-6}` relative, which it reaches at six cells per
 direction, and TPV5 in its elastic limit, with dynamic rupture and local time
 stepping, in the tractions, the rupture times, the peak slip rates and the final
-slip to a few :math:`10^{-6}` relative. (Measured on the host; the branch the port of the
-damaged material comes from measured the same on the GPU.)
+slip to a few :math:`10^{-6}` relative. (Measured on the host. On the GPU, the
+runs in single precision agree with those of the host to the digits it carries:
+the uniform scenarios, the plane wave and the wave with global and with local
+time stepping in their waves to about :math:`10^{-6}` relative.)

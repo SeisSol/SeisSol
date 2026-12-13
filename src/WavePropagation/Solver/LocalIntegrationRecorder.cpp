@@ -131,67 +131,115 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
   auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
   auto* faceBuffers = currentLayer_->var<LTS::FaceBuffersDevice>(Cfg());
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
-  real* sideOperators = currentLayer_->var<LTS::TraceSideOperators>(Cfg(), AllocationPlace::Device);
-  constexpr auto SideOperatorSize = kernels::traceSideOperatorsSize<Cfg>() / 2;
-  const auto sideOperatorOf = [&](std::size_t cell, std::size_t face) {
-    return sideOperators + cellInformation[cell].traceSides[face] * SideOperatorSize;
-  };
-
   const auto size = currentLayer_->size();
-  // the four faces of every cell, face after face, each with the operator of the side the cell is
-  // on there (CellLocalInformation::traceSides): the kernel that writes the traces of the four at
-  // once reads them so (kernels::writeFaceTracesBatched)
-  std::vector<real*> tracePtrs(Cell::NumFaces * size);
-  std::vector<real*> sidePtrs(Cell::NumFaces * size);
-  // by the face, the cells that write the traces of their time derivatives there
-  using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
-  PerFace derivativesPtrs{};
-  PerFace faceDerivativesPtrs{};
-  PerFace derivativeSidePtrs{};
+
   // a trace accumulated over the steps of a neighbor that takes fewer
   std::vector<real*> accumulatedTracePtrs;
   std::vector<real*> accumulatedBufferPtrs;
-
   for (std::size_t cell = 0; cell < size; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      tracePtrs[face * size + cell] = faceTraces[cell][face];
-      sidePtrs[face * size + cell] = sideOperatorOf(cell, face);
-
-      const auto type = cellInformation[cell].ltsSetup.faceBuffer(face);
-      if (type == BufferType::Derivatives) {
-        derivativesPtrs[face].push_back(dQPtrs_[cell]);
-        faceDerivativesPtrs[face].push_back(faceBuffers[cell][face]);
-        derivativeSidePtrs[face].push_back(sideOperatorOf(cell, face));
-      } else if (type == BufferType::AccumulatedIntegrals) {
+      if (cellInformation[cell].ltsSetup.faceBuffer(face) == BufferType::AccumulatedIntegrals) {
         accumulatedTracePtrs.push_back(faceTraces[cell][face]);
         accumulatedBufferPtrs.push_back(faceBuffers[cell][face]);
       }
     }
   }
-
-  if (size > 0) {
-    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, sidePtrs);
-  }
-
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (!faceDerivativesPtrs[face].empty()) {
-      const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face);
-      checkKey(key);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs[face]);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, faceDerivativesPtrs[face]);
-      (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, derivativeSidePtrs[face]);
-    }
-  }
-
   if (!accumulatedBufferPtrs.empty()) {
     const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
     checkKey(key);
     (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, accumulatedTracePtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, accumulatedBufferPtrs);
+  }
+
+  if constexpr (kernels::FusesFaces<Cfg>) {
+    real* sideOperators =
+        currentLayer_->var<LTS::TraceSideOperators>(Cfg(), AllocationPlace::Device);
+    constexpr auto SideOperatorSize = kernels::traceSideOperatorsSize<Cfg>() / 2;
+    const auto sideOperatorOf = [&](std::size_t cell, std::size_t face) {
+      return sideOperators + cellInformation[cell].traceSides[face] * SideOperatorSize;
+    };
+
+    // the four faces of every cell, face after face, each with the operator of the side the cell
+    // is on there (CellLocalInformation::traceSides): the kernel that writes the traces of the four
+    // at once reads them so (kernels::writeFaceTracesBatched)
+    std::vector<real*> tracePtrs(Cell::NumFaces * size);
+    std::vector<real*> sidePtrs(Cell::NumFaces * size);
+    // by the face, the cells that write the traces of their time derivatives there
+    using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
+    PerFace derivativesPtrs{};
+    PerFace faceDerivativesPtrs{};
+    PerFace derivativeSidePtrs{};
+
+    for (std::size_t cell = 0; cell < size; ++cell) {
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        tracePtrs[face * size + cell] = faceTraces[cell][face];
+        sidePtrs[face * size + cell] = sideOperatorOf(cell, face);
+        if (cellInformation[cell].ltsSetup.faceBuffer(face) == BufferType::Derivatives) {
+          derivativesPtrs[face].push_back(dQPtrs_[cell]);
+          faceDerivativesPtrs[face].push_back(faceBuffers[cell][face]);
+          derivativeSidePtrs[face].push_back(sideOperatorOf(cell, face));
+        }
+      }
+    }
+
+    if (size > 0) {
+      const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None);
+      checkKey(key);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, sidePtrs);
+    }
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      if (!faceDerivativesPtrs[face].empty()) {
+        const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face);
+        checkKey(key);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs[face]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, faceDerivativesPtrs[face]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, derivativeSidePtrs[face]);
+      }
+    }
+  } else {
+    // The kernels of a face take one face and the side of it as a member of their family: a batch
+    // per face and side (kernels::faceSideKey) of the cells on that side of that face, for the
+    // traces of their time integrals and for those of their time derivatives.
+    constexpr std::size_t Groups = Cell::NumFaces * 2;
+    std::vector<std::vector<real*>> idofsPtrs(Groups);
+    std::vector<std::vector<real*>> tracePtrs(Groups);
+    std::vector<std::vector<real*>> derivativesPtrs(Groups);
+    std::vector<std::vector<real*>> faceDerivativesPtrs(Groups);
+
+    for (std::size_t cell = 0; cell < size; ++cell) {
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        const auto group = face * 2 + cellInformation[cell].traceSides[face];
+        idofsPtrs[group].push_back(idofsPtrs_[cell]);
+        tracePtrs[group].push_back(faceTraces[cell][face]);
+        if (cellInformation[cell].ltsSetup.faceBuffer(face) == BufferType::Derivatives) {
+          derivativesPtrs[group].push_back(dQPtrs_[cell]);
+          faceDerivativesPtrs[group].push_back(faceBuffers[cell][face]);
+        }
+      }
+    }
+
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      for (std::size_t side = 0; side < 2; ++side) {
+        const auto group = face * 2 + side;
+        if (!tracePtrs[group].empty()) {
+          const auto key =
+              kernels::faceSideKey(*KernelNames::FaceTrace, *ComputationKind::None, face, side);
+          checkKey(key);
+          (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs[group]);
+          (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs[group]);
+        }
+        if (!faceDerivativesPtrs[group].empty()) {
+          const auto key = kernels::faceSideKey(
+              *KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face, side);
+          checkKey(key);
+          (*currentTable_)[key].set(inner_keys::Wp::Id::Derivatives, derivativesPtrs[group]);
+          (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, faceDerivativesPtrs[group]);
+        }
+      }
+    }
   }
 }
 

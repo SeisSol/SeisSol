@@ -48,6 +48,11 @@ class Local : public LocalKernel<Cfg> {
   private:
   kernel::damageCellIntegral<Cfg> cellIntegralPrototype_;
   kernel::faceTrace<Cfg> faceTracePrototype_;
+
+#ifdef ACL_DEVICE
+  kernel::gpu_damageCellIntegral<Cfg> deviceCellIntegralPrototype_;
+  kernel::gpu_faceTrace<Cfg> deviceFaceTracePrototype_;
+#endif
 };
 
 } // namespace seissol::kernels::solver::nonlinearck

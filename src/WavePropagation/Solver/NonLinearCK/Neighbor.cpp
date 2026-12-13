@@ -30,8 +30,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
-#include <utils/logger.h>
 #include <yateto.h>
+
+#ifdef ACL_DEVICE
+#include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/NonLinearCK/Data.h"
+
+#include <iterator>
+#endif
+
+#ifndef ACL_DEVICE
+#include <utils/logger.h>
+#endif
 
 namespace seissol::kernels::solver::nonlinearck {
 
@@ -39,6 +52,12 @@ template <typename Cfg>
 void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   correctorPrototype_.bindGlobals(*global.onHost);
   drPrototype_.bindGlobals(*global.onHost);
+
+#ifdef ACL_DEVICE
+  assert(global.onDevice != nullptr);
+  deviceCorrectorPrototype_.bindGlobals(*global.onDevice);
+  deviceDrPrototype_.bindGlobals(*global.onDevice);
+#endif
 }
 
 template <typename Cfg>
@@ -98,8 +117,93 @@ template <typename Cfg>
 void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
-  logError() << "The neighbor integral of a damaged material has no device path on the face "
-                "traces yet.";
+#ifdef ACL_DEVICE
+  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
+                *seissol::recording::DrFaceRelations::Count);
+
+  using namespace seissol::recording;
+  using LocalData = LocalIntegrationData<Cfg>;
+  using NeighborData = NeighboringIntegrationData<Cfg>;
+  SEISSOL_ARRAY_OFFSET_ASSERT(LocalData, nApNm1);
+  SEISSOL_ARRAY_OFFSET_ASSERT(NeighborData, nAmNm1);
+  SEISSOL_OFFSET_ASSERT(NeighborData, specific);
+  SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearNeighborData<Cfg>, nAmNm1Shear);
+
+  // The flux of every face that takes a corrector, from the two traces of the face, into the
+  // state: a batch per face and side of it (kernels::FusesFaces), with the operands of the face
+  // where the integration data of the cell (the constant part) and of the neighbor (the two parts
+  // of the dissipation) keep them, as on the host.
+  kernels::internal::runFaceSideBatches<Cfg>(
+      deviceCorrectorPrototype_,
+      *KernelNames::FaceCorrector,
+      *ComputationKind::None,
+      inner_keys::Wp::Id::FluxTarget,
+      table,
+      runtime,
+      [](auto& krnl, auto& entry, std::size_t face) {
+        const auto pointers = [&](auto id) {
+          return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
+        };
+        krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
+        krnl.faceTrace = pointers(inner_keys::Wp::Id::FaceTrace);
+        krnl.faceTraceNeighbor = pointers(inner_keys::Wp::Id::FaceTraceNeighbor);
+        krnl.fluxConstant = pointers(inner_keys::Wp::Id::LocalIntegrationData);
+        krnl.extraOffset_fluxConstant = SEISSOL_ARRAY_OFFSET(LocalData, nApNm1, face);
+        krnl.fluxDissipation = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
+        krnl.extraOffset_fluxDissipation = SEISSOL_ARRAY_OFFSET(NeighborData, nAmNm1, face);
+        krnl.fluxDissipationShear = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
+        krnl.extraOffset_fluxDissipationShear =
+            SEISSOL_OFFSET(NeighborData, specific) +
+            SEISSOL_ARRAY_OFFSET(NonLinearNeighborData<Cfg>, nAmNm1Shear, face);
+      });
+
+  // the flux the fault imposes on its faces, as the linear solvers lift it; the face relations of
+  // one face are different cells
+  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrPrototype_;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    // the side is the minor index here, cf. the NeighIntegrationRecorder
+    const auto keyOf = [&](std::size_t i) {
+      return ConditionalKey(
+          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
+    };
+    runtime.envMany(
+        *DrFaceRelations::PerFace,
+        [&](void* stream, size_t i) {
+          const auto faceRelation = face + Cell::NumFaces * i;
+          const ConditionalKey key = keyOf(i);
+          if (table.contains(key)) {
+            auto& entry = table[key];
+            const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+            drKrnl.numElements = numElements;
+            kernels::bindFaultFluxOperandsBatched<Cfg>(
+                drKrnl,
+                const_cast<const real**>(
+                    entry.get<real*>(inner_keys::Wp::Id::FluxSolver)->getDeviceDataPtr()));
+            drKrnl.QInterpolated = const_cast<const real**>(
+                entry.get<real*>(inner_keys::Wp::Id::Godunov)->getDeviceDataPtr());
+            drKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
+
+            real* tmpMem = nullptr;
+            if constexpr (dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes >
+                          0) {
+              tmpMem = reinterpret_cast<real*>(device_.api().allocMemAsync(
+                  dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes *
+                      numElements,
+                  stream));
+              drKrnl.linearAllocator.initialize(tmpMem);
+            }
+            drKrnl.streamPtr = stream;
+            (drKrnl.*dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs[faceRelation])();
+            if (tmpMem != nullptr) {
+              device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
+            }
+          }
+        },
+        [&](size_t i) { return table.contains(keyOf(i)); });
+  }
+#else
+  logError() << "No GPU implementation provided";
+#endif
 }
 
 template <typename Cfg>

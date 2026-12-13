@@ -121,10 +121,6 @@ foreach(_base RANGE ${_base_last})
   seissol_solver_of(_solver ${_material})
   if (NOT _solver STREQUAL "nonlinearck")
     math(EXPR _linear_bases "${_linear_bases} + 1")
-  elseif (WITH_GPU)
-    # the nonlinear solver has no device paths yet
-    message(FATAL_ERROR "The damaged configurations run on the host only for now; leave them out "
-      "of a build for a GPU (see docs/damage.rst).")
   endif()
 endforeach()
 if (_linear_bases EQUAL 0)

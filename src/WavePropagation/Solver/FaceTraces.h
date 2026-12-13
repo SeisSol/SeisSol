@@ -154,13 +154,38 @@ void applyFaceCorrectors(
   }
 }
 
+/// Whether the device kernels of the faces of a cell of the configuration `Cfg` take the four
+/// faces at once, with the side of each face as data (tensor::traceSide; see fusesFaces in the code
+/// generator). Those of NonLinearCK take one face, with a member of their family per side, and a
+/// batch of them has the cells on one side of one face (faceSideKey, internal::runFaceSideBatches).
+template <typename Cfg>
+constexpr bool FusesFaces = [] {
+  if constexpr (requires { SolverOf<Cfg>::FusesFaces; }) {
+    return SolverOf<Cfg>::FusesFaces;
+  } else {
+    return true;
+  }
+}();
+
+/// The key of the batch of the kernel `kernelName` of the kind `kind` for the cells on side `side`
+/// of their face `face`, where the kernels of the faces take one face (see FusesFaces).
+inline recording::ConditionalKey
+    faceSideKey(std::size_t kernelName, std::size_t kind, std::size_t face, std::size_t side) {
+  return recording::ConditionalKey(kernelName, kind, face, side);
+}
+
 /// How many reals the operators of the two sides of a face take in a layer of cells of the
 /// configuration `Cfg` (LTS::TraceSideOperators): on a device, whose kernels take the side of a
-/// face as data (tensor::traceSide); none on the host, whose kernels take it as an index.
+/// face as data (tensor::traceSide); none on the host, whose kernels take it as an index, nor where
+/// the device kernels do so too (see FusesFaces).
 template <typename Cfg>
 constexpr std::size_t traceSideOperatorsSize() {
 #ifdef ACL_DEVICE
-  return 2 * kernels::size<tensor::traceSide<Cfg>>(0);
+  if constexpr (FusesFaces<Cfg>) {
+    return 2 * kernels::size<tensor::traceSide<Cfg>>(0);
+  } else {
+    return 0;
+  }
 #else
   return 0;
 #endif
@@ -172,9 +197,11 @@ constexpr std::size_t traceSideOperatorsSize() {
 template <typename Cfg>
 void writeTraceSideOperators([[maybe_unused]] Real<Cfg>* operators) {
 #ifdef ACL_DEVICE
-  constexpr auto Size = kernels::size<tensor::traceSide<Cfg>>(0);
-  for (std::size_t side = 0; side < 2; ++side) {
-    std::copy_n(init::traceSideOperator<Cfg>::Values[side], Size, operators + side * Size);
+  if constexpr (FusesFaces<Cfg>) {
+    constexpr auto Size = kernels::size<tensor::traceSide<Cfg>>(0);
+    for (std::size_t side = 0; side < 2; ++side) {
+      std::copy_n(init::traceSideOperator<Cfg>::Values[side], Size, operators + side * Size);
+    }
   }
 #endif
 }
@@ -219,6 +246,38 @@ void runFaceBatches(const KernelT& prototype,
     bind(krnl, entry, face);
     krnl.streamPtr = runtime.stream();
     krnl.execute(face);
+  }
+}
+
+/// The same for the kernels that take one face and the side of the face as a member of their
+/// family (see FusesFaces): every batch the recorders noted under `kernelName` and `kind` for a
+/// face and a side (faceSideKey) runs with the member of both, once `bind(krnl, entry, face)` has
+/// handed it the batch.
+template <typename Cfg, typename KernelT, typename CountedT, typename BindT>
+void runFaceSideBatches(const KernelT& prototype,
+                        std::size_t kernelName,
+                        std::size_t kind,
+                        CountedT counted,
+                        recording::ConditionalTable& table,
+                        parallel::runtime::StreamRuntime& runtime,
+                        const BindT& bind) {
+  using real = Real<Cfg>;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    for (std::size_t side = 0; side < 2; ++side) {
+      const auto key = faceSideKey(kernelName, kind, face, side);
+      if (!table.contains(key)) {
+        continue;
+      }
+      auto& entry = table[key];
+      KernelT krnl = prototype;
+      krnl.numElements = entry.template get<real*>(counted)->getSize();
+      auto tmpMem = runtime.memoryHandle<real>(
+          (KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) / sizeof(real));
+      krnl.linearAllocator.initialize(tmpMem.get());
+      bind(krnl, entry, face);
+      krnl.streamPtr = runtime.stream();
+      krnl.execute(face, side);
+    }
   }
 }
 } // namespace internal

@@ -28,8 +28,16 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <utils/logger.h>
 #include <yateto.h>
+
+#ifdef ACL_DEVICE
+#include "Core/Common/Offset.h"
+#include "WavePropagation/Solver/NonLinearCK/Data.h"
+#endif
+
+#ifndef ACL_DEVICE
+#include <utils/logger.h>
+#endif
 
 namespace seissol::kernels::solver::nonlinearck {
 
@@ -37,6 +45,12 @@ template <typename Cfg>
 void Local<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   cellIntegralPrototype_.bindGlobals(*global.onHost);
   faceTracePrototype_.bindGlobals(*global.onHost);
+
+#ifdef ACL_DEVICE
+  assert(global.onDevice != nullptr);
+  deviceCellIntegralPrototype_.bindGlobals(*global.onDevice);
+  deviceFaceTracePrototype_.bindGlobals(*global.onDevice);
+#endif
 }
 
 template <typename Cfg>
@@ -81,8 +95,63 @@ void Local<Cfg>::computeBatchedIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
     SEISSOL_GPU_PARAM double timeStepWidth,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
-  logError() << "The local integral of a damaged material has no device path on the face traces "
-                "yet.";
+#ifdef ACL_DEVICE
+  using namespace seissol::recording;
+
+  const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
+  if (dataTable.contains(key)) {
+    auto& entry = dataTable[key];
+    const auto pointers = [&](auto id) { return entry.get<real*>(id)->getDeviceDataPtr(); };
+    const auto constPointers = [&](auto id) { return const_cast<const real**>(pointers(id)); };
+    const auto** localIntegrationPtrs = constPointers(inner_keys::Wp::Id::LocalIntegrationData);
+
+    // The parameters of a cell sit in the part of its local integration data the solver keeps for
+    // itself (see Spacetime::computeBatchedAder).
+    constexpr auto ParametersOffset = offsetof(LocalIntegrationData<Cfg>, specific) +
+                                      offsetof(NonLinearLocalData<Cfg>, parameters);
+    static_assert(ParametersOffset % sizeof(real) == 0,
+                  "The parameters of a cell are not aligned to the real size.");
+    SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
+
+    // The kernel adds the volume term and the sources to the state, which the host collects in a
+    // buffer first.
+    kernel::gpu_damageCellIntegral<Cfg> krnl = deviceCellIntegralPrototype_;
+    krnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+    krnl.I = constPointers(inner_keys::Wp::Id::Idofs);
+    krnl.Q = pointers(inner_keys::Wp::Id::Dofs);
+    krnl.sourceI = constPointers(inner_keys::Wp::Id::SourceIntegral);
+    krnl.materialParameters = localIntegrationPtrs;
+    krnl.extraOffset_materialParameters = ParametersOffset / sizeof(real);
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+      krnl.star(i) = localIntegrationPtrs;
+      krnl.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+    }
+    auto tmpMem = runtime.memoryHandle<real>(
+        (kernel::gpu_damageCellIntegral<Cfg>::TmpMaxMemRequiredInBytes * krnl.numElements) /
+        sizeof(real));
+    krnl.linearAllocator.initialize(tmpMem.get());
+    krnl.streamPtr = runtime.stream();
+    krnl.execute();
+  }
+
+  // the trace of what the cell transports on every face, a batch per face and side of it
+  // (kernels::FusesFaces)
+  kernels::internal::runFaceSideBatches<Cfg>(
+      deviceFaceTracePrototype_,
+      *KernelNames::FaceTrace,
+      *ComputationKind::None,
+      inner_keys::Wp::Id::FaceTrace,
+      dataTable,
+      runtime,
+      [](auto& krnl, auto& entry, std::size_t /*face*/) {
+        krnl.I = const_cast<const real**>(
+            entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
+        krnl.faceTrace =
+            entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
+      });
+#else
+  logError() << "No GPU implementation provided";
+#endif
 }
 
 template <typename Cfg>

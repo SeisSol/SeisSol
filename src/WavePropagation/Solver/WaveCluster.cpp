@@ -428,6 +428,14 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
                                                    kernels::SolverOf<Cfg>::FaceTraceSize,
                                                    count,
                                                    streamRuntime_.stream());
+          } else if constexpr (requires {
+                                 kernels::SolverOf<Cfg>::accumulateFaceTracesBatched(
+                                     buffers, traces, count, streamRuntime_.stream());
+                               }) {
+            // the solver folds a trace into the buffer otherwise than by a sum (see
+            // kernels::accumulateFaceTrace)
+            kernels::SolverOf<Cfg>::accumulateFaceTracesBatched(
+                buffers, traces, count, streamRuntime_.stream());
           } else {
             device_.algorithms().accumulateBatchedData(traces,
                                                        buffers,
