@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -80,9 +81,7 @@ TEST_CASE("IO/BinaryFile: a write larger than one piece goes in pieces" *
 /**
  * The data of a mesh output holds the same cells in every step, so where it goes is laid out by
  * the first step alone; the later ones go behind it without asking the file how large it is. That
- * has to hold over a file closed after the first step and opened again to append (as the writer
- * does with a file it does not know yet to be written in every step), and with either way of
- * writing.
+ * has to hold with either way of writing, and a new start lays the file out anew.
  */
 TEST_CASE("IO/BinaryWriter: data of a fixed layout goes behind the earlier steps" *
           doctest::test_suite("io")) {
@@ -121,6 +120,47 @@ TEST_CASE("IO/BinaryWriter: data of a fixed layout goes behind the earlier steps
     }
   }
 }
+
+#ifndef _WIN32
+/**
+ * The file of a fixed layout is opened by the first step and stays open until the end: closing it
+ * and opening it again would make every rank wait for the slowest one that still writes. A link to
+ * the file, taken after the first step, then sees every later step, while the name the writer
+ * knows stays gone (opening the name again would create a new file). Windows does not remove a
+ * file that is open.
+ */
+TEST_CASE("IO/BinaryWriter: the file of a fixed layout stays open from the first step on" *
+          doctest::test_suite("io")) {
+  using namespace binaryfiletest;
+  using namespace seissol::io::writer;
+  for (const bool collective : {true, false}) {
+    CAPTURE(collective);
+    const unit_test::io::TempDir dir;
+    const auto file = dir.path + "/fixed.bin";
+    const auto link = dir.path + "/link.bin";
+
+    std::vector<char> expected;
+    {
+      file::BinaryWriter binary(MPI_COMM_SELF, nullptr, collective);
+      for (std::size_t step = 0; step < 3; ++step) {
+        const auto data = pattern(29, static_cast<char>('a' + step));
+        expected.insert(expected.end(), data.begin(), data.end());
+        Writer plan;
+        plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+            file, WriteBuffer::create(data.data(), data.size()), 0, step > 0, std::nullopt, true));
+        unit_test::io::writeBinaryPlan(binary, plan, MPI_COMM_SELF);
+        if (step == 0) {
+          std::filesystem::create_hard_link(file, link);
+          std::filesystem::remove(file);
+        }
+      }
+      binary.finalize();
+    }
+    CHECK_FALSE(std::filesystem::exists(file));
+    CHECK(contents(link) == expected);
+  }
+}
+#endif
 
 TEST_CASE("IO/BinaryWriter: a fixed layout travels with the plan" * doctest::test_suite("io")) {
   using namespace seissol::io::writer;

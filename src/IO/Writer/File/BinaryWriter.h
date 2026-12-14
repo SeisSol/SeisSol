@@ -114,27 +114,44 @@ class BinaryWriter {
                         bool collective = outputCollectiveBinary());
 
   /**
-   * @brief Starts the writes of one plan, in which @p distributedFiles take distributed data.
+   * @brief Starts the writes of one plan, @p writes being its binary writes in the order of the
+   * plan.
    *
-   * A file that does not is opened by rank 0 alone (see BinaryFile).
+   * A file that takes no distributed data is opened by rank 0 alone (see BinaryFile). The files
+   * that take data of a fixed layout are opened here, and the data that lacks a place yet is laid
+   * out: before any data goes out, so that no rank waits in these collectives for one that still
+   * writes. After the first plan, the writes of a fixed layout then take no collective operation
+   * unless they write collectively (see outputCollectiveBinary()).
    */
-  void beginWrite(const std::set<std::string>& distributedFiles);
+  void beginWrite(const async::ExecInfo& info,
+                  const std::vector<const instructions::BinaryWrite*>& writes);
 
   void write(const async::ExecInfo& info, const instructions::BinaryWrite& write);
 
-  //! Ends the writes of one plan, keeping the files open that every plan writes (cf. Hdf5Writer).
+  /**
+   * @brief Ends the writes of one plan, keeping the files open that every plan writes (cf.
+   * Hdf5Writer), and those of a fixed layout until finalize().
+   */
   void endWrite();
 
   //! Closes every file that is still open.
   void finalize();
 
   private:
+  //! The open file of @p write , which it opens first if it is not open yet.
+  BinaryFile& openFor(const instructions::BinaryWrite& write);
+
   //! Writes distributed data whose layout the first plan fixed; see instructions::BinaryWrite.
   void writeFixed(const std::string& filename, const void* data, std::size_t size);
 
   //! By name, so that every rank closes them in the same order: closing is collective.
   std::map<std::string, std::unique_ptr<BinaryFile>> openFiles_;
   std::set<std::string> distributedFiles_;
+  /**
+   * The files that took data of a fixed layout. They stay open until finalize(): closing and
+   * opening them again would make every rank wait for the slowest one that still writes.
+   */
+  std::set<std::string> fixedFiles_;
   //! The files the current plan wrote, and those the plan before wrote.
   std::set<std::string> written_;
   std::set<std::string> writtenBefore_;

@@ -163,17 +163,15 @@ inline void writeBinaryPlan(seissol::io::writer::file::BinaryWriter& binary,
 
   LocalExecInfo info(comm);
   const Writer parsed(preparePlan(plan, info));
-  std::set<std::string> distributedFiles;
+  std::vector<const instructions::BinaryWrite*> writes;
   for (const auto& instruction : parsed.getInstructions()) {
     const auto* write = dynamic_cast<const instructions::BinaryWrite*>(instruction.get());
     REQUIRE(write != nullptr);
-    if (write->dataSource->distributed()) {
-      distributedFiles.insert(write->filename);
-    }
+    writes.push_back(write);
   }
-  binary.beginWrite(distributedFiles);
-  for (const auto& instruction : parsed.getInstructions()) {
-    binary.write(info, *dynamic_cast<const instructions::BinaryWrite*>(instruction.get()));
+  binary.beginWrite(info, writes);
+  for (const auto* write : writes) {
+    binary.write(info, *write);
   }
   binary.endWrite();
 }

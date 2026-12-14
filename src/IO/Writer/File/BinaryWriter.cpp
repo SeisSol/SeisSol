@@ -165,27 +165,71 @@ void BinaryFile::closeFile() {
 BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles, bool collective)
     : comm_(comm), runFiles_(runFiles), collective_(collective) {}
 
-void BinaryWriter::beginWrite(const std::set<std::string>& distributedFiles) {
-  distributedFiles_ = distributedFiles;
+BinaryFile& BinaryWriter::openFor(const instructions::BinaryWrite& write) {
+  auto& file = openFiles_[write.filename];
+  if (file != nullptr) {
+    return *file;
+  }
+  const bool rootOnly = !distributedFiles_.contains(write.filename);
+  file = std::make_unique<BinaryFile>(comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_);
+  // as for HDF5: the first write of a resuming run keeps what an earlier run left as a backup
+  const bool backUp =
+      runFiles_ != nullptr && runFiles_->firstWrite(write.filename) && runFiles_->resumed;
+  file->openFile(write.filename, write.append, backUp);
+  if (!write.append) {
+    // a file begun anew holds nothing, and its data may be laid out anew
+    ends_[write.filename] = 0;
+    placements_.erase(write.filename);
+  }
+  return *file;
+}
+
+void BinaryWriter::beginWrite(const async::ExecInfo& info,
+                              const std::vector<const instructions::BinaryWrite*>& writes) {
+  // A binary file that takes no distributed data in the plan only takes what every rank holds
+  // alike, which rank 0 writes alone -- the XML of an Xdmf or PVD output. The others need not open
+  // it at all; opening is collective otherwise, and costs every rank a file system operation.
+  distributedFiles_.clear();
+  for (const auto* write : writes) {
+    if (write->dataSource->distributed()) {
+      distributedFiles_.insert(write->filename);
+    }
+  }
   placementsMade_.clear();
+
+  // The files of a fixed layout are opened, and the data without a place yet is laid out, before
+  // any data goes out: in between the writes, every collective operation would wait for the
+  // slowest rank that still writes. Every rank goes through the same plan, so the collectives
+  // come in the same order on all of them.
+  std::map<std::string, std::size_t> made;
+  for (const auto* write : writes) {
+    if (!write->dataSource->distributed() || !write->fixedLayout || write->offset.has_value()) {
+      continue;
+    }
+    auto& index = made[write->filename];
+    if (index == 0 && !write->append) {
+      // a file of a fixed layout that a plan begins anew is laid out anew, too
+      const auto open = openFiles_.find(write->filename);
+      if (open != openFiles_.end()) {
+        open->second->closeFile();
+        openFiles_.erase(open);
+      }
+    }
+    const auto& file = openFor(*write);
+    fixedFiles_.insert(write->filename);
+    // the writes to a file come in the same order in every plan, the first one placing each
+    auto& placements = placements_[write->filename];
+    if (index == placements.size()) {
+      placements.push_back(
+          file.place(write->dataSource->count(info) * write->dataSource->datatype()->size()));
+    }
+    ++index;
+  }
 }
 
 void BinaryWriter::write(const async::ExecInfo& info, const instructions::BinaryWrite& write) {
   written_.insert(write.filename);
-  if (!openFiles_.contains(write.filename)) {
-    const bool rootOnly = !distributedFiles_.contains(write.filename);
-    openFiles_[write.filename] =
-        std::make_unique<BinaryFile>(comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_);
-    // as for HDF5: the first write of a resuming run keeps what an earlier run left as a backup
-    const bool backUp =
-        runFiles_ != nullptr && runFiles_->firstWrite(write.filename) && runFiles_->resumed;
-    openFiles_[write.filename]->openFile(write.filename, write.append, backUp);
-    if (!write.append) {
-      // a file begun anew holds nothing, and its data may be laid out anew
-      ends_[write.filename] = 0;
-      placements_.erase(write.filename);
-    }
-  }
+  auto& file = openFor(write);
 
   const void* dataPointer = write.dataSource->getPointer(info);
 
@@ -193,7 +237,7 @@ void BinaryWriter::write(const async::ExecInfo& info, const instructions::Binary
   const auto dataSize = write.dataSource->count(info) * write.dataSource->datatype()->size();
 
   if (write.alignment > 0) {
-    openFiles_[write.filename]->align(write.alignment);
+    file.align(write.alignment);
   }
 
   if (write.offset.has_value()) {
@@ -202,15 +246,15 @@ void BinaryWriter::write(const async::ExecInfo& info, const instructions::Binary
                  << write.filename;
     }
     ends_.erase(write.filename);
-    openFiles_[write.filename]->writeGlobalAt(dataPointer, dataSize, write.offset.value());
+    file.writeGlobalAt(dataPointer, dataSize, write.offset.value());
   } else if (write.dataSource->distributed() && write.fixedLayout) {
     writeFixed(write.filename, dataPointer, dataSize);
   } else if (write.dataSource->distributed()) {
     ends_.erase(write.filename);
-    openFiles_[write.filename]->writeDistributed(dataPointer, dataSize);
+    file.writeDistributed(dataPointer, dataSize);
   } else {
     ends_.erase(write.filename);
-    openFiles_[write.filename]->writeGlobal(dataPointer, dataSize);
+    file.writeGlobal(dataPointer, dataSize);
   }
 }
 
@@ -239,7 +283,7 @@ void BinaryWriter::writeFixed(const std::string& filename, const void* data, std
 void BinaryWriter::endWrite() {
   for (auto entry = openFiles_.begin(); entry != openFiles_.end();) {
     const auto& name = entry->first;
-    if (written_.contains(name) && writtenBefore_.contains(name)) {
+    if (fixedFiles_.contains(name) || (written_.contains(name) && writtenBefore_.contains(name))) {
       ++entry;
     } else {
       entry->second->closeFile();
@@ -255,6 +299,7 @@ void BinaryWriter::finalize() {
     file->closeFile();
   }
   openFiles_.clear();
+  fixedFiles_.clear();
   written_.clear();
   writtenBefore_.clear();
   placements_.clear();

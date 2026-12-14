@@ -236,9 +236,9 @@ Output
   every rank writes its part by itself and waits for none, which can pay off on
   a slow or unevenly loaded file system such as NFS. Either way, the data of an
   Xdmf output keeps its place in the file from one step to the next, so the
-  ranks agree on where it goes once, in the first step; turned off, the later
-  steps take no collective operation (but for opening the files once more, in
-  the second step).
+  ranks agree on where it goes once, at the start of the first step, before
+  they write any of it, and keep its files open until the end; turned off, the
+  later steps take no collective operation at all.
 
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:

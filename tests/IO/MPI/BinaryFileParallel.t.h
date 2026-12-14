@@ -24,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -49,20 +50,29 @@ inline std::string sharedDirectory() {
   return dir;
 }
 
-//! Checks on rank 0 that @p file holds @p expected , and removes @p dir then.
+//! Checks on rank 0 that each file holds what @p expected has for it, and removes @p dir then.
 inline void checkAndRemove(const std::string& dir,
-                           const std::string& file,
-                           const std::vector<char>& expected) {
+                           const std::vector<std::pair<std::string, std::vector<char>>>& expected) {
   Mpi::mpi.barrier();
   if (Mpi::mpi.rank() == 0) {
-    std::ifstream stream(file, std::ios::binary);
-    const std::vector<char> written{std::istreambuf_iterator<char>(stream),
-                                    std::istreambuf_iterator<char>()};
-    CHECK(written == expected);
+    for (const auto& [file, bytes] : expected) {
+      CAPTURE(file);
+      std::ifstream stream(file, std::ios::binary);
+      const std::vector<char> written{std::istreambuf_iterator<char>(stream),
+                                      std::istreambuf_iterator<char>()};
+      CHECK(written == bytes);
+    }
     std::error_code error;
     std::filesystem::remove_all(dir, error);
   }
   Mpi::mpi.barrier();
+}
+
+//! Checks on rank 0 that @p file holds @p expected , and removes @p dir then.
+inline void checkAndRemove(const std::string& dir,
+                           const std::string& file,
+                           const std::vector<char>& expected) {
+  checkAndRemove(dir, {{file, expected}});
 }
 
 } // namespace binaryfileparalleltest
@@ -134,6 +144,84 @@ TEST_CASE("IO/BinaryWriter: ranks keep to the layout of the first step" *
       }
     }
     checkAndRemove(dir, file, expected);
+  }
+}
+
+/**
+ * A plan lays out the data of all its files of a fixed layout at once, before it writes any. Each
+ * file has to keep a layout of its own: one in which the ranks write other amounts than in
+ * another, and one that only the first step writes (as the geometry of a mesh output).
+ */
+TEST_CASE("IO/BinaryWriter: a plan lays out all of its files at once" * doctest::test_suite("io")) {
+  using namespace binaryfileparalleltest;
+  using namespace seissol::io::writer;
+
+  constexpr int Steps = 3;
+  const auto rank = Mpi::mpi.rank();
+  const auto ranks = Mpi::mpi.size();
+  // what a rank writes to the second file: the more, the lower its rank
+  const auto secondOf = [ranks](int writer, int step) {
+    return std::vector<char>(static_cast<std::size_t>(3 * (ranks - writer)),
+                             static_cast<char>('a' + writer + step));
+  };
+  for (const bool collective : {true, false}) {
+    CAPTURE(collective);
+    const auto dir = sharedDirectory();
+    const auto first = dir + "/first.bin";
+    const auto second = dir + "/second.bin";
+    const auto once = dir + "/once.bin";
+
+    {
+      file::BinaryWriter binary(Mpi::mpi.comm(), nullptr, collective);
+      const auto onceData = dataOf(rank, 7);
+      for (int step = 0; step < Steps; ++step) {
+        const auto firstData = dataOf(rank, step);
+        const auto secondData = secondOf(rank, step);
+        Writer plan;
+        if (step == 0) {
+          plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+              once,
+              WriteBuffer::create(onceData.data(), onceData.size()),
+              0,
+              false,
+              std::nullopt,
+              true));
+        }
+        plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+            first,
+            WriteBuffer::create(firstData.data(), firstData.size()),
+            0,
+            step > 0,
+            std::nullopt,
+            true));
+        plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+            second,
+            WriteBuffer::create(secondData.data(), secondData.size()),
+            0,
+            step > 0,
+            std::nullopt,
+            true));
+        unit_test::io::writeBinaryPlan(binary, plan, Mpi::mpi.comm());
+      }
+      binary.finalize();
+    }
+
+    std::vector<char> expectedFirst;
+    std::vector<char> expectedSecond;
+    std::vector<char> expectedOnce;
+    for (int step = 0; step < Steps; ++step) {
+      for (int writer = 0; writer < ranks; ++writer) {
+        const auto firstData = dataOf(writer, step);
+        expectedFirst.insert(expectedFirst.end(), firstData.begin(), firstData.end());
+        const auto secondData = secondOf(writer, step);
+        expectedSecond.insert(expectedSecond.end(), secondData.begin(), secondData.end());
+      }
+    }
+    for (int writer = 0; writer < ranks; ++writer) {
+      const auto onceData = dataOf(writer, 7);
+      expectedOnce.insert(expectedOnce.end(), onceData.begin(), onceData.end());
+    }
+    checkAndRemove(dir, {{first, expectedFirst}, {second, expectedSecond}, {once, expectedOnce}});
   }
 }
 
