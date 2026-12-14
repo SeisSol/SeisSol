@@ -12,48 +12,38 @@
 #include <async/ExecInfo.h>
 #include <cerrno>
 #include <cstddef>
-#include <fcntl.h>
+#include <fstream>
+#include <ios>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unistd.h>
 #include <utils/logger.h>
 
 namespace seissol::io::writer::file {
 
 namespace {
-// what errno says, as text; unlike std::strerror, safe on the threads of the output
-std::string errorText(int error) { return std::generic_category().message(error); }
+// what errno says about a failure, if anything (the file streams leave it as the system calls
+// under them set it); unlike std::strerror, safe on the threads of the output
+std::string reason() {
+  const int error = errno;
+  return error != 0 ? ": " + std::generic_category().message(error) : std::string();
+}
 } // namespace
 
 void appendToFile(const std::string& path, std::string_view data) {
-  // as an std::ofstream opened to append would: created if missing, with the permissions the umask
-  // leaves
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
-  const int file = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
-  if (file < 0) {
-    const int error = errno;
-    logError() << "Could not open the file" << path << "to append to it:" << errorText(error);
+  // with a stream, as the text files of the receivers were always written: in text mode (i.e.
+  // with the line ends of the system), and created if missing
+  errno = 0;
+  std::ofstream file(path, std::ios::app);
+  if (!file) {
+    logError() << "Could not open the file" << path << "to append to it" + reason();
   }
-  std::size_t written = 0;
-  while (written < data.size()) {
-    const auto result = ::write(file, data.data() + written, data.size() - written);
-    if (result < 0 && errno == EINTR) {
-      continue;
-    }
-    if (result <= 0) {
-      const int error = result < 0 ? errno : 0;
-      logError() << "Could not write to the file" << path << ": it took" << written << "of"
-                 << data.size() << "bytes"
-                 << (error != 0 ? "(" + errorText(error) + ")." : std::string("."));
-    }
-    written += static_cast<std::size_t>(result);
-  }
-  // a network file system may report a failed write only here
-  if (::close(file) != 0) {
-    const int error = errno;
-    logError() << "Could not close the file" << path
-               << "after appending to it:" << errorText(error);
+  errno = 0;
+  file.write(data.data(), static_cast<std::streamsize>(data.size()));
+  // a network file system may report a failed write only when the file is closed
+  file.close();
+  if (!file) {
+    logError() << "Could not append" << data.size() << "bytes to the file" << path + reason();
   }
 }
 

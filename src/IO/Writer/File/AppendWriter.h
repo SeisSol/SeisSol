@@ -22,6 +22,7 @@ namespace seissol::io::writer::file {
 /**
  * @brief Appends @p data to the file @p path , which it creates if there is none, and closes it.
  *
+ * Writes in text mode, i.e. with the line ends of the system, as an std::ofstream does by default.
  * Ends the program if the file cannot be opened, written to or closed, the last of which is where
  * a network file system may report that a write failed.
  */

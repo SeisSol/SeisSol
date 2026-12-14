@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <ios>
 #include <iterator>
 #include <mpi.h>
 #include <string>
@@ -38,8 +37,9 @@ namespace seissol::unit_test {
 namespace fileappendtest {
 using namespace seissol::io::writer;
 
+// in text mode, as the files are written, so that the line ends are "\n" on every system
 inline std::string fileContent(const std::string& path) {
-  std::ifstream stream(path, std::ios::binary);
+  std::ifstream stream(path);
   return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
