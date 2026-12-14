@@ -1564,7 +1564,10 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
 # fault1d-lsw-lts on four ranks, with the time clusters in groups on ranks of their own
 # (SEISSOL_GROUP_PARTITION, see partitionGroups): the cluster of the fault on one rank, the cluster
 # beyond on the other three, each group partitioned by itself. The partition differs; the run does
-# not, bit for bit.
+# not, bit for bit. Both carry the label convergence, as fault1d-lsw-lts does: they run as long as
+# it, which the jobs that leave out that label take too long for (the sanitizers, the emulated
+# architectures, coverage); without it, the comparison would pull fault1d-lsw-lts into these jobs
+# as its fixture.
 seissol_add_minitest(
     NAME fault1d-lsw-lts-groups-mpi4
     MESH fault1d-lts
@@ -1580,13 +1583,13 @@ seissol_add_minitest(
         ${SEISSOL_ENERGY_AT_END}
     NO_SNAPSHOT
     ACTIVITY "SRs|SRd:1e-3"
-    LABELS "dr;mpi;lts")
+    LABELS "dr;mpi;lts;convergence")
 seissol_add_comparison(
     NAME bitwise-fault1d-lsw-lts-groups-mpi4
     REFERENCE fault1d-lsw-lts
     CANDIDATE fault1d-lsw-lts-groups-mpi4
     TOLERANCE 0
-    LABELS "bitwise;mpi;dr;lts")
+    LABELS "bitwise;mpi;dr;lts;convergence")
 
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
