@@ -432,6 +432,7 @@ def main():
         "fluxBuffer",
         "spaceTimePredictor",
         "traceSide",
+        "traceSideOperator",
         "volumeFused",
         "w",
         # only the solver whose flux is nonlinear in its state (NonLinearCK):
@@ -778,6 +779,24 @@ def main():
                 "gpu_weightAdjust",
                 "splitVolume",
                 "ownTraction",
+                # only the solvers whose flux is the flux of their state: the
+                # flux solvers of a face and what a boundary condition folds
+                # into them, and the boundary conditions that the local
+                # integral computes (see kernels::HasLocalBoundary); a build of
+                # damaged configurations alone has none of them
+                "computeFluxSolverLocal",
+                "computeFluxSolverNeighbor",
+                "foldDirichlet",
+                "foldFreeSurfaceGravity",
+                "dirichletFlux",
+                "foldedBoundaryFlux",
+                "fsgFlux",
+                "localFluxNodal",
+                "updateINodal",
+                "gpu_dirichletFlux",
+                "gpu_foldedBoundaryFlux",
+                "gpu_fsgFlux",
+                "gpu_localFluxNodal",
                 # only the solver whose flux is nonlinear in its state
                 # (NonLinearCK), and the weighted moment only where the basis
                 # has the trilinear mass form

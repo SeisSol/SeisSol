@@ -10,6 +10,7 @@
 
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/GodunovFaceFlux.h"
 #include "WavePropagation/Solver/LinearCK/Data.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 
@@ -26,7 +27,8 @@ namespace seissol::model {
  */
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::linearck::Solver<Cfg>, MaterialT>
-    : public SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>, MaterialT> {
+    : public SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>, MaterialT>,
+      public GodunovFaceFluxSetup<Cfg> {
   /// One anelastic block per mechanism, each weighted by its own relaxation
   /// frequency, because the memory variables share the quantity axis.
   template <typename T>

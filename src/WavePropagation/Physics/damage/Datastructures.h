@@ -11,6 +11,7 @@
 #include "GeneratedCode/general/init.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Physics/elastic/Datastructures.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
@@ -254,6 +255,12 @@ struct DamageMaterial : public Material {
         epsInitXX(materialValues.at(6)), epsInitYY(materialValues.at(7)),
         epsInitZZ(materialValues.at(8)), epsInitXY(materialValues.at(9)),
         epsInitYZ(materialValues.at(10)), epsInitXZ(materialValues.at(11)) {}
+
+  /// The damaged material in its elastic limit, with the moduli of `elastic` as the undamaged
+  /// ones: no damage grows (gammaR and Cd are zero) and no strain is there before the start, as a
+  /// box of the engine takes it (see solver::BoxSimulation).
+  explicit DamageMaterial(const ElasticMaterial& elastic)
+      : Material(elastic.rho), lambda0(elastic.lambda), mu0(elastic.mu) {}
 
   ~DamageMaterial() override = default;
 

@@ -71,7 +71,10 @@ void setMatrixFaultFlux(Real<Cfg>* target,
     auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
     liftedCoefficientMatrix<Cfg>(
         seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
-    krnl.star(0) = runtime::init::star::view(Variant, 0, star.data());
+    // (likewise, since a build of damaged configurations alone has no kernel with the member)
+    [&](auto& kernel) {
+      kernel.star(0) = runtime::init::star::view(Variant, 0, star.data());
+    }(krnl);
     krnl.execute(Variant);
   }
 }

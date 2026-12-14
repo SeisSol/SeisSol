@@ -11,6 +11,7 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/GodunovFaceFlux.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Data.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
 
@@ -30,7 +31,8 @@ namespace seissol::model {
  */
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::linearckanelastic::Solver<Cfg>, MaterialT>
-    : public SolverSetupDefaults<kernels::solver::linearckanelastic::Solver<Cfg>, MaterialT> {
+    : public SolverSetupDefaults<kernels::solver::linearckanelastic::Solver<Cfg>, MaterialT>,
+      public GodunovFaceFluxSetup<Cfg> {
   /// The material's coefficients, plus a trailing one that is always one: the
   /// single coupling block enters with unit weight, since the relaxation
   /// frequencies are held in w rather than in the flux.

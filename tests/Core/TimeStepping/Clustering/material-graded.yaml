@@ -17,16 +17,28 @@
     viscosity:       0.0
     Qp:              1
     Qs:              1
+# the damaged material, in its elastic limit: the moduli of the solid below, and no damage
+[gammaR, xi0, Cd, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !ConstantMap
+  map:
+    gammaR:          0.0
+    xi0:             0.8
+    Cd:              0.0
+    eps_xx0:         0.0
+    eps_yy0:         0.0
+    eps_zz0:         0.0
+    eps_xy0:         0.0
+    eps_yz0:         0.0
+    eps_xz0:         0.0
 # varies inside every cell, so that the cell-homogenized material depends on where the
 # quadrature points are placed, i.e. on the local vertex order
-[rho, mu, lambda]: !LayeredModel
+[rho, mu, lambda, mu0, lambda0]: !LayeredModel
   map: !AffineMap
     matrix:
       s: [1.0, 2.0, 3.0]
     translation:
       s: 0.0
   interpolation: linear
-  parameters: [rho, mu, lambda]
+  parameters: [rho, mu, lambda, mu0, lambda0]
   nodes:
-    -1.0: [2500, 1.0e10, 1.0e10]
-    7.0: [1000, 3.0e10, 2.0e10]
+    -1.0: [2500, 1.0e10, 1.0e10, 1.0e10, 1.0e10]
+    7.0: [1000, 3.0e10, 2.0e10, 3.0e10, 2.0e10]

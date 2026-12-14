@@ -198,11 +198,14 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
   }
   {
     // with the parameters of a poroelastic material as well, which the configuration a run takes
-    // by default may have (the fluid of a sandstone saturated with water, as in the verification)
+    // by default may have (the fluid of a sandstone saturated with water, as in the verification),
+    // and those of a damaged one, in its elastic limit
     std::ofstream file(directory + "/material.yaml");
     file << "!ConstantMap\nmap:\n  rho: 1\n  mu: 1\n  lambda: 1\n"
          << "  bulk_solid: 4\n  porosity: 0.2\n  permeability: 6e-13\n  tortuosity: 3\n"
-         << "  bulk_fluid: 0.25\n  rho_fluid: 0.4\n  viscosity: 0.001\n";
+         << "  bulk_fluid: 0.25\n  rho_fluid: 0.4\n  viscosity: 0.001\n"
+         << "  mu0: 1\n  lambda0: 1\n  gammaR: 0\n  xi0: 0.8\n  Cd: 0\n  eps_xx0: 0\n"
+         << "  eps_yy0: 0\n  eps_zz0: 0\n  eps_xy0: 0\n  eps_yz0: 0\n  eps_xz0: 0\n";
   }
   {
     // inside, on the boundary (which the tolerance of the receivers takes), and beyond it

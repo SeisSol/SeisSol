@@ -113,21 +113,6 @@ foreach(_base RANGE ${_base_last})
     list(APPEND SEISSOL_CONFIG_BASES ${_base})
   endforeach()
 endforeach()
-# a build of damaged configurations alone does not compile yet: the code every configuration runs
-# names kernels of the linear solvers that the nonlinear one has none of
-set(_linear_bases 0)
-foreach(_base RANGE ${_base_last})
-  list(GET SEISSOL_CONFIG_MATERIALS ${_base} _material)
-  seissol_solver_of(_solver ${_material})
-  if (NOT _solver STREQUAL "nonlinearck")
-    math(EXPR _linear_bases "${_linear_bases} + 1")
-  endif()
-endforeach()
-if (_linear_bases EQUAL 0)
-  message(FATAL_ERROR "A build with damaged configurations needs a configuration of a linear "
-    "solver besides them for now, e.g. CONFIGS=elastic-o4-f64;damage-o4-f64 (see docs/damage.rst).")
-endif()
-
 if (_nodal_skipped)
   message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
     "${_nodal_skipped}: the space-time predictor at the samples does not fit into a block of a GPU.")

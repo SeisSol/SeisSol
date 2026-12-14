@@ -17,11 +17,9 @@
     viscosity:       0.0
     Qp:              1
     Qs:              1
-# the damaged material, in its elastic limit: the moduli of the solid above, and no damage
-[lambda0, mu0, gammaR, xi0, Cd, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !ConstantMap
+# the damaged material, in its elastic limit: the moduli of the solid below, and no damage
+[gammaR, xi0, Cd, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !ConstantMap
   map:
-    lambda0:         1.e10
-    mu0:             1.e10
     gammaR:          0.0
     xi0:             0.8
     Cd:              0.0
@@ -31,7 +29,7 @@
     eps_xy0:         0.0
     eps_yz0:         0.0
     eps_xz0:         0.0
-[rho, mu, lambda]: !Any
+[rho, mu, lambda, mu0, lambda0]: !Any
   components:
     - !AxisAlignedCuboidalDomainFilter
       limits:
@@ -40,15 +38,19 @@
         z: [-.Inf, .Inf]
       components: !ConstantMap
         map:
-          lambda: 1.e10
-          mu:     1.e10
-          rho:    2500
+          lambda:  1.e10
+          mu:      1.e10
+          rho:     2500
+          lambda0: 1.e10
+          mu0:     1.e10
 
     - !ConstantMap
       map:
-        lambda: 3.e10
-        mu:     3.e10
-        rho:    1000
+        lambda:  3.e10
+        mu:      3.e10
+        rho:     1000
+        lambda0: 3.e10
+        mu0:     3.e10
 
   rho_fluid:       1.0
   bulk_fluid:      1.0

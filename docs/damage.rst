@@ -346,13 +346,12 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
-| Other configurations in the build         | needed: a build has a configuration of a linear  |
-|                                           | solver besides the damaged ones (e.g.            |
-|                                           | ``CONFIGS=elastic-o4-f64;damage-o4-f64``); a     |
-|                                           | damaged cell meets only cells of its own         |
-|                                           | configuration: a face towards another material,  |
-|                                           | or towards a damaged cell of another order or    |
-|                                           | precision, stops the setup                       |
+| Other configurations in the build         | possible, none needed (e.g.                      |
+|                                           | ``CONFIGS=damage-o4-f64``); a damaged cell meets |
+|                                           | only cells of its own configuration: a face      |
+|                                           | towards another material, or towards a damaged   |
+|                                           | cell of another order or precision, stops the    |
+|                                           | setup                                            |
 +-------------------------------------------+--------------------------------------------------+
 
 Three of those entries deserve their reason.

@@ -59,7 +59,10 @@ own, ``src/WavePropagation/Solver/<kind of solver>/``, named after its kind (e.g
    (the concept ``SolverC``).
 
 ``Setup.h``
-   What its setup adds to that of the materials.
+   What its setup adds to that of the materials, among it the pair of flux solvers of a face: from a
+   Godunov state where its flux is the flux of its state (``assembleGodunovFaceFlux``, which the
+   linear solvers take from ``WavePropagation/Solver/GodunovFaceFlux.h``), or from a table of its
+   own (``FluxSolverFromTable`` in ``Solver.h``; ``assembleTabulatedFaceFlux`` of NonLinearCK).
 
 ``Storage.h`` (if it keeps variables of its own)
    ``addStorage``, which adds its variables to the storage of the cells, and ``setScratchpadSizes``,
@@ -77,6 +80,12 @@ the list of the solvers (``SEISSOL_SOLVERS`` and ``SEISSOL_SOLVER_TYPE_<solver>`
 build generates its kind of solver, its name, the selection of the solver of a configuration, and
 the lists of the configurations of every solver (``SEISSOL_FOR_EACH_CONFIG_<SOLVER>``), with which
 the kernels of the solver instantiate themselves.
+
+A build may hold the configurations of any one solver alone, and the setups of only the solvers it
+holds. So the code that all configurations share names the kernels and tensors of some solvers only
+where every build declares them (``declarationsKernels`` and ``optionalTensors`` in
+``codegen/generate.py``), and runs them through what the solvers keep in their own files; the
+sanitizer CI builds the damaged material alone for that.
 
 A feature
 ---------

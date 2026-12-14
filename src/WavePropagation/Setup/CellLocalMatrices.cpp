@@ -26,7 +26,6 @@
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/operatorlayout.h"
-#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -154,7 +153,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
   using real = Real<Cfg>;
   const std::vector<Element>& elements = meshReader.getElements();
   const std::vector<Vertex>& vertices = meshReader.getVertices();
-  constexpr auto Variant = configIdOf<Cfg>();
 
   static_assert(seissol::tensor::AplusT<Cfg>::Shape[0] == seissol::tensor::AminusT<Cfg>::Shape[0],
                 "Shape mismatch for flux matrices");
@@ -178,9 +176,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
 #pragma omp parallel
   {
-    // matAT with elastic parameters in local coordinate system, used for flux kernel
-    real matATtildeData[tensor::star<Cfg>::size(0)]{};
-
     real matTData[seissol::tensor::T<Cfg>::size()]{};
     real matTinvData[seissol::tensor::Tinv<Cfg>::size()]{};
     auto matT = init::T<Cfg>::view::create(matTData);
@@ -191,8 +186,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
     auto qGodLocal = init::QgodLocal<Cfg>::view::create(qGodLocalData);
     auto qGodNeighbor = init::QgodNeighbor<Cfg>::view::create(qGodNeighborData);
 
-    real rusanovPlusNull[tensor::QcorrLocal<Cfg>::size()]{};
-    real rusanovMinusNull[tensor::QcorrNeighbor<Cfg>::size()]{};
+    // what a flux other than Rusanov's adds to the states of a face: nothing
+    const real rusanovPlusNull[tensor::QcorrLocal<Cfg>::size()]{};
+    const real rusanovMinusNull[tensor::QcorrNeighbor<Cfg>::size()]{};
 
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -435,16 +431,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 nLocalData, materialLocal, neighborMaterial, faceType, qGodLocal, qGodNeighbor);
           }
         });
-        // (a solver with a table of its own for the flux solvers of a face does not get here, see
-        // above; its star matrices are no coefficient matrix to lift)
-        if constexpr (!kernels::FluxSolverFromTable<Cfg>) {
-          auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
-          liftedCoefficientMatrix<Cfg>(
-              seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
-              weightAdjusted,
-              matATtilde);
-        }
-
         // Calculate transposed T and Tinv instead
         seissol::model::getFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, matT, matTinv);
 
@@ -589,93 +575,56 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // the flux of the face less the normal flux of the cell's own trace, as the volume term is
         // in the strong form. A fault face has no Riemann problem of its own here, since the fault
         // supplies its flux; what is left there is that subtraction alone.
-        const bool dynamicRupture =
-            cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture;
+        const bool rusanov = flux == parameters::NumericalFlux::Rusanov;
+        const bool dynamicRupture = faceType == FaceType::DynamicRupture;
         real localStateData[tensor::QgodLocal<Cfg>::size()]{};
         if (!dynamicRupture) {
-          std::copy_n(flux == parameters::NumericalFlux::Rusanov ? centralFluxData : qGodLocalData,
+          std::copy_n(rusanov ? centralFluxData : qGodLocalData,
                       tensor::QgodLocal<Cfg>::size(),
                       localStateData);
         }
         auto localState = init::QgodLocal<Cfg>::view::create(localStateData);
         toCorrectorForm<Cfg>(localState);
 
-        runtime::kernel::computeFluxSolverLocal localKrnl;
-        localKrnl.fluxScale = fluxScale;
-        localKrnl.AplusT =
-            runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-        localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, localStateData);
-        localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(
-            Variant,
-            flux == parameters::NumericalFlux::Rusanov && !dynamicRupture ? rusanovPlusData
-                                                                          : rusanovPlusNull);
-        localKrnl.T = runtime::init::T::view(Variant, matTData);
-        localKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-        localKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
-        localKrnl.execute(Variant);
-
-        runtime::kernel::computeFluxSolverNeighbor neighKrnl;
-        neighKrnl.fluxScale = fluxScale;
-        neighKrnl.AminusT =
-            runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-        if (flux == parameters::NumericalFlux::Rusanov) {
-          neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, centralFluxData);
-          neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusData);
-        } else {
-          neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, qGodNeighborData);
-          neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusNull);
-        }
-        neighKrnl.T = runtime::init::T::view(Variant, matTData);
-        neighKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-        neighKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
-        if (boundaryProperties(cellInformation[cell].faceTypes[side]).usesFaceAlignedGhostState) {
-          // the identity, in the layout it has as a tensor of its own
-          neighKrnl.Tinv = runtime::init::identityT::view(Variant, init::identityT<Cfg>::Values);
-        }
-        if (hasExteriorOperator(cellInformation[cell].faceTypes[side])) {
-          neighKrnl.execute(Variant);
-        } else {
-          std::fill_n(
-              neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
-        }
-
-        // where the corrector reads the scalars of the face for the cell's own side, the local flux
-        // solver of a face whose condition folds into it keeps what the fold adds alone, which the
-        // local integral applies apart (appliesFoldApart)
-        if (appliesFoldApart<Cfg>(cellInformation[cell].faceTypes[side])) {
-          std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
-        }
-
-        if (cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
-          // the Dirichlet map is constant over the face, so it becomes part of
-          // the local flux solver; what is left of the boundary condition is
-          // the constant offset
-          runtime::kernel::foldDirichlet foldKrnl;
-          foldKrnl.AplusT =
-              runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-          foldKrnl.AminusT =
-              runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-          foldKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
+        const real* dirichletMap = nullptr;
+        if (faceType == FaceType::Dirichlet) {
           if (dirichletFaces == nullptr) {
             logError() << "A Dirichlet face needs the data of its condition, which this setup of "
                           "the cells does not have.";
           }
-          foldKrnl.dirichletMap = runtime::init::dirichletMap::view(
-              Variant, dirichletFaces[boundarySlots[cell][side]].dirichletMap);
-          foldKrnl.execute(Variant);
+          dirichletMap = dirichletFaces[boundarySlots[cell][side]].dirichletMap;
         }
 
-        if (cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity) {
-          // the free-surface-gravity map is constant over the face, so it becomes
-          // part of the local flux solver; what is left of the boundary condition
-          // is the displacement-driven offset
-          runtime::kernel::foldFreeSurfaceGravity foldKrnl;
-          foldKrnl.AplusT =
-              runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-          foldKrnl.AminusT =
-              runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-          foldKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-          foldKrnl.execute(Variant);
+        // The pair of the face from these states, and what a condition of the face that is
+        // constant over it folds into the pair. The setups of the linear solvers run its kernels
+        // (GodunovFaceFluxSetup), which only their configurations have; a solver with a table of
+        // its own for the pair does not get here (see above), and its star matrices are no
+        // coefficient matrix to lift.
+        if constexpr (!kernels::FluxSolverFromTable<Cfg>) {
+          // the coefficient matrix of the face normal in the frame of the face, lifted
+          real matATtildeData[tensor::star<Cfg>::size(0)]{};
+          auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
+          liftedCoefficientMatrix<Cfg>(
+              seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
+              weightAdjusted,
+              matATtilde);
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+              assembleGodunovFaceFlux(
+                  faceType,
+                  {.fluxScale = fluxScale,
+                   .localState = localStateData,
+                   .localCorrection =
+                       rusanov && !dynamicRupture ? rusanovPlusData : rusanovPlusNull,
+                   .neighborState = rusanov ? centralFluxData : qGodNeighborData,
+                   .neighborCorrection = rusanov ? rusanovMinusData : rusanovMinusNull,
+                   .rotation = matTData,
+                   .inverseRotation = matTinvData,
+                   .star = matATtildeData,
+                   .dirichletMap = dirichletMap,
+                   .faceAlignedGhostState = boundaryProperties(faceType).usesFaceAlignedGhostState,
+                   .exterior = hasExteriorOperator(faceType)},
+                  localIntegration[cell].nApNm1[side],
+                  neighboringIntegration[cell].nAmNm1[side]);
         }
       }
 
