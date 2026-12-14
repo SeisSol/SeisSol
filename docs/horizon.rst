@@ -129,6 +129,13 @@ The build directory then holds ``seissol`` and ``seissol-launch``. For a fully c
 the acoustic configuration next to the elastic one (``"-DCONFIGS=elastic-o6-f32;acoustic-o6-f32"``) and give the water
 its own configuration with ``ConfigMap`` (see :ref:`several_configurations`).
 
+``sm_100`` is the plain target of the B200. For its arch-specific target, ``sm_100a`` (see :doc:`build-archs`),
+TensorForge may generate code for the tensor cores (``tcgen05``), if its version knows that target: as of December
+2026, its branch ``dev3`` does (``pip install git+https://github.com/SeisSol/TensorForge.git@dev3``), while its master
+does not and stops the build. Configure with ``-DDEVICE_ARCH=sm_100a -DCMAKE_CUDA_ARCHITECTURES=100a`` then. By
+default, ``dev3`` may choose arithmetic as accurate as 3xTF32; with ``TF_ACCURACY=ffma`` in the environment of the
+build, it keeps to the accuracy of FFMA, with which we verified it.
+
 The HPC SDK also brings NCCL and NVSHMEM, for the transfer modes of the halo exchange other than the default (see
 :ref:`gpu-env`): add ``-DCCL=ON -DSHMEM=ON`` with
 ``-DNCCL_INCLUDE_DIRS=$NV/comm_libs/13.3/nccl/include -DNCCL_LIBRARIES=$NV/comm_libs/13.3/nccl/lib/libnccl.so``
@@ -157,6 +164,8 @@ communication and write the outputs.
     source <your-install-folder>/env.sh
 
     export OMP_NUM_THREADS=35 OMP_PLACES="cores(35)" OMP_PROC_BIND=close
+    # new requests for every halo exchange instead of persistent ones, for Open MPI (see the known issues)
+    export SEISSOL_MPI_PERSISTENT=0
 
     # srun does not take the CPUs per task from the job script
     srun --ntasks-per-node=4 --cpus-per-task=36 ./seissol-launch ./seissol parameters.par
@@ -174,8 +183,26 @@ The partitions, as of December 2026 (``sacctmgr show qos`` lists the limits of t
 ``scripts/benchmark/machines/horizon.yaml`` is the machine profile of the strong-scaling scripts
 (:ref:`strong-scaling`) for Horizon; it picks the partition by the size of a job.
 
+Output
+~~~~~~
+
+``/scratch`` is a network file system (NFS). Write the wavefield and surface outputs in the binary format
+(``xdmfWriterBackend = 'posix'``) rather than in HDF5, which waits in collective operations for every dataset and
+flushes the file after every step: with its surface output, a run of 100 nodes (518 million cells) took about twice
+as long in HDF5 as in the binary format. With ``SEISSOL_ASYNC_MODE=NODE``, one rank of every node writes the output of
+its node while the time stepping goes on (see :ref:`asynchronous-output`).
+
+TACC's Open MPI module sets ``OMPI_MCA_io=^ompio``: MPI-IO goes through ROMIO, so settings of Open MPI's own MPI-IO
+(ompio, e.g. ``OMPI_MCA_fcoll``) have no effect.
+
 Known issues
 ~~~~~~~~~~~~
+
+- Open MPI 5.0 with UCX (Open MPI 5.0.11 and UCX 1.22, as of December 2026) can lose the completion of a persistent
+  request when another thread of the rank drives MPI at the same time, e.g. the thread of the asynchronous output
+  (``SEISSOL_ASYNC_MODE=THREAD`` or ``NODE``) while it writes with MPI-IO. The halo exchange then waits for that
+  request forever, until the timeout of its clusters ends the run. ``SEISSOL_MPI_PERSISTENT=0`` (as in the job script
+  above) makes SeisSol take new requests for every exchange instead, which cost nothing measurable in our runs.
 
 - Now and then, a run dies at its start with ``ibv_reg_mr(...) failed: Connection timed out`` from UCX, followed by
   ``ucx send failed``, on different nodes from time to time and in any transfer mode. In November 2026, this happened

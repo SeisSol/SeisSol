@@ -132,6 +132,13 @@ The build directory then holds ``seissol`` and ``seissol-launch``. For a fully c
 the acoustic configuration next to the elastic one (``"-DCONFIGS=elastic-o6-f32;acoustic-o6-f32"``) and give the water
 its own configuration with ``ConfigMap`` (see :ref:`several_configurations`).
 
+``sm_90`` is the plain target of the H100. For its arch-specific target, ``sm_90a`` (see :doc:`build-archs`),
+TensorForge may generate code for the tensor cores (``wgmma``), if its version knows that target: as of December
+2026, its branch ``dev3`` does (``pip install git+https://github.com/SeisSol/TensorForge.git@dev3``), while its master
+does not and stops the build. Configure with ``-DDEVICE_ARCH=sm_90a -DCMAKE_CUDA_ARCHITECTURES=90a`` then. By
+default, ``dev3`` may choose arithmetic as accurate as 3xTF32; with ``TF_ACCURACY=ffma`` in the environment of the
+build, it keeps to the accuracy of FFMA. We did not test ``sm_90a`` on Vista.
+
 Running Jobs
 ~~~~~~~~~~~~
 
@@ -152,6 +159,8 @@ schedules no GPUs: ``sbatch`` refuses ``--gpus-per-node``.
     source <your-install-folder>/env.sh
 
     export OMP_NUM_THREADS=71 OMP_PLACES="cores(71)" OMP_PROC_BIND=close
+    # new requests for every halo exchange instead of persistent ones, for Open MPI (see the known issues)
+    export SEISSOL_MPI_PERSISTENT=0
 
     # srun does not take the CPUs per task from the job script
     srun --ntasks-per-node=1 --cpus-per-task=72 ./seissol-launch ./seissol parameters.par
@@ -167,5 +176,10 @@ The partitions of the GH200 nodes, as of December 2026 (``sacctmgr show qos`` li
 Known issues
 ~~~~~~~~~~~~
 
+- Open MPI 5.0 with UCX can lose the completion of a persistent request when another thread of the rank drives MPI
+  at the same time, e.g. the thread of the asynchronous output (``SEISSOL_ASYNC_MODE=THREAD`` or ``NODE``) while it
+  writes with MPI-IO; we found that on Horizon (see :doc:`horizon`), with Open MPI 5.0.11. The halo exchange then waits
+  for that request forever, until the timeout of its clusters ends the run. ``SEISSOL_MPI_PERSISTENT=0`` (as in the
+  job script above) makes SeisSol take new requests for every exchange instead.
 - TACC's ``sbatch`` checks the allocation before it submits: a project whose balance is negative cannot submit jobs.
   ``/usr/local/etc/taccinfo`` shows the balance.
