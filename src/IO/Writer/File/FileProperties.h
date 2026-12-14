@@ -10,11 +10,17 @@
 
 #include <cstddef>
 #include <mpi.h>
+#include <optional>
 #include <string>
 #include <utils/env.h>
 #include <utils/logger.h>
 #include <utils/stringutils.h>
 #include <vector>
+
+#ifdef __linux__
+#include <linux/magic.h>
+#include <sys/statfs.h>
+#endif
 
 namespace seissol::io::writer::file {
 
@@ -70,15 +76,39 @@ inline bool outputFlush() { return utils::Env("SEISSOL_IO_").get<bool>("FLUSH", 
 
 /**
  * @brief Whether the ranks write the distributed data of a binary file (that of an Xdmf output
- * in binary format, of a CSV table) together.
+ * in binary format, of a CSV table) together; empty for auto, the default.
  *
- * On by default: a collective write lets MPI-IO gather the data of many ranks into few large
- * writes, which a parallel file system with stripes rewards. Then every write waits for the
- * slowest rank, though; off, every rank writes its block by itself and waits for none, which can
- * pay off where the file system is slow and uneven, as an NFS server can be.
+ * A collective write lets MPI-IO gather the data of many ranks into few large writes, which a
+ * parallel file system with stripes rewards. Then every write waits for the slowest rank, though;
+ * written independently, every rank writes its block by itself and waits for none, which pays off
+ * where the file system is slow and uneven, as an NFS server can be. Auto writes independently
+ * where the output lies on NFS (see outputOnNfs()), and together elsewhere.
  */
-inline bool outputCollectiveBinary() {
-  return utils::Env("SEISSOL_IO_").get<bool>("BINARY_COLLECTIVE", true);
+inline std::optional<bool> outputCollectiveBinary() {
+  utils::Env env("SEISSOL_IO_");
+  auto value = env.getOptional<std::string>("BINARY_COLLECTIVE");
+  if (value.has_value()) {
+    utils::StringUtils::trim(value.value());
+    utils::StringUtils::toLower(value.value());
+  }
+  if (!value.has_value() || value.value() == "auto") {
+    return {};
+  }
+  return utils::StringUtils::parse<bool>(value.value());
+}
+
+/**
+ * @brief Whether @p directory lies on NFS, as far as the system tells: Linux does, by the type of
+ * the file system; elsewhere, the answer is no.
+ */
+inline bool outputOnNfs(const std::string& directory) {
+#ifdef __linux__
+  struct statfs info{};
+  return statfs(directory.c_str(), &info) == 0 && info.f_type == NFS_SUPER_MAGIC;
+#else
+  static_cast<void>(directory);
+  return false;
+#endif
 }
 
 /**

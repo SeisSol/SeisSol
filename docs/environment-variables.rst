@@ -230,15 +230,18 @@ Output
   once the simulation ends.
 * ``SEISSOL_IO_BINARY_COLLECTIVE``: whether the ranks write the data of a binary
   output file (the data of an Xdmf output in binary format, a CSV table)
-  together, with collective MPI-IO. On by default: MPI-IO may then gather the
-  data of many ranks into few large writes, which a parallel file system with
-  stripes rewards; but every write waits for the slowest rank then. Turned off,
-  every rank writes its part by itself and waits for none, which can pay off on
-  a slow or unevenly loaded file system such as NFS. Either way, the data of an
-  Xdmf output keeps its place in the file from one step to the next, so the
+  together, with collective MPI-IO (``on``), or every rank its part by itself
+  (``off``). Together, MPI-IO may gather the data of many ranks into few large
+  writes, which a parallel file system with stripes rewards; but every write
+  waits for the slowest rank then, and while a slow or unevenly loaded file
+  system such as NFS takes its time, that slows down a run whose time steps wait
+  for one another across the ranks. ``auto``, the default, writes every part by
+  itself where the output lies on NFS (as Linux tells by the file system of its
+  directory) and together elsewhere; the log says which. Either way, the data of
+  an Xdmf output keeps its place in the file from one step to the next, so the
   ranks agree on where it goes once, at the start of the first step, before
-  they write any of it, and keep its files open until the end; turned off, the
-  later steps take no collective operation at all.
+  they write any of it, and keep its files open until the end; written part by
+  part, the later steps take no collective operation at all.
 
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:

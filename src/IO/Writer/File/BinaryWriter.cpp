@@ -15,10 +15,12 @@
 #include <algorithm>
 #include <async/ExecInfo.h>
 #include <cstddef>
+#include <filesystem>
 #include <hdf5.h>
 #include <map>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -162,8 +164,38 @@ void BinaryFile::closeFile() {
   MPI_File_close(&file_);
 }
 
-BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles, bool collective)
+BinaryWriter::BinaryWriter(MPI_Comm comm, RunFiles* runFiles, std::optional<bool> collective)
     : comm_(comm), runFiles_(runFiles), collective_(collective) {}
+
+std::optional<bool> BinaryWriter::collective() const { return collective_; }
+
+void BinaryWriter::chooseCollective(const std::vector<const instructions::BinaryWrite*>& writes) {
+  if (collective_.has_value()) {
+    return;
+  }
+  const auto distributed = std::ranges::find_if(
+      writes, [](const auto* write) { return write->dataSource->distributed(); });
+  if (distributed == writes.end()) {
+    return;
+  }
+  // rank 0 looks at the file system, for all ranks: they have to write the same way
+  const auto& filename = (*distributed)->filename;
+  auto directory = std::filesystem::path(filename).parent_path().string();
+  if (directory.empty()) {
+    directory = ".";
+  }
+  const bool root = Mpi::rankOf(comm_) == 0;
+  int onNfs = root && outputOnNfs(directory) ? 1 : 0;
+  Mpi::mpi.broadcast(&onNfs, 0, comm_);
+  collective_ = onNfs == 0;
+  // once, from whichever rank this is: the rank that shows the log need not write the output
+  if (root) {
+    logInfo(true) << "Binary output" << filename
+                  << (onNfs != 0 ? "and others lie on NFS, so every rank writes its part by itself"
+                                 : "and others: the ranks write together")
+                  << "(SEISSOL_IO_BINARY_COLLECTIVE=auto).";
+  }
+}
 
 BinaryFile& BinaryWriter::openFor(const instructions::BinaryWrite& write) {
   auto& file = openFiles_[write.filename];
@@ -171,7 +203,10 @@ BinaryFile& BinaryWriter::openFor(const instructions::BinaryWrite& write) {
     return *file;
   }
   const bool rootOnly = !distributedFiles_.contains(write.filename);
-  file = std::make_unique<BinaryFile>(comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_);
+  // a plan without distributed data before the first with it leaves auto undecided; it does not
+  // write distributed data, so either way is right for it
+  file = std::make_unique<BinaryFile>(
+      comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_.value_or(true));
   // as for HDF5: the first write of a resuming run keeps what an earlier run left as a backup
   const bool backUp =
       runFiles_ != nullptr && runFiles_->firstWrite(write.filename) && runFiles_->resumed;
@@ -196,6 +231,7 @@ void BinaryWriter::beginWrite(const async::ExecInfo& info,
     }
   }
   placementsMade_.clear();
+  chooseCollective(writes);
 
   // The files of a fixed layout are opened, and the data without a place yet is laid out, before
   // any data goes out: in between the writes, every collective operation would wait for the

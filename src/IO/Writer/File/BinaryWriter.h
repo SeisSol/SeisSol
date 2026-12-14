@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
 #include <stack>
 #include <string>
@@ -107,11 +108,19 @@ class BinaryWriter {
   /**
    * @brief A writer for the write plans of one output; @p runFiles as for Hdf5Writer.
    *
-   * @p collective says how the ranks write distributed data, see BinaryFile.
+   * @p collective says how the ranks write distributed data, see BinaryFile; empty, the first
+   * plan with distributed data chooses by the file system of its first such file: independently
+   * on NFS, together elsewhere (see outputCollectiveBinary()).
    */
   explicit BinaryWriter(MPI_Comm comm,
                         RunFiles* runFiles = nullptr,
-                        bool collective = outputCollectiveBinary());
+                        std::optional<bool> collective = outputCollectiveBinary());
+
+  /**
+   * @brief How the ranks write distributed data: together, or each its own; empty while the
+   * choice is still to be made.
+   */
+  [[nodiscard]] std::optional<bool> collective() const;
 
   /**
    * @brief Starts the writes of one plan, @p writes being its binary writes in the order of the
@@ -138,6 +147,12 @@ class BinaryWriter {
   void finalize();
 
   private:
+  /**
+   * @brief Chooses how the ranks write distributed data, if that is still open, by the first
+   * file of @p writes that takes such data. Collective: every rank has to write the same way.
+   */
+  void chooseCollective(const std::vector<const instructions::BinaryWrite*>& writes);
+
   //! The open file of @p write , which it opens first if it is not open yet.
   BinaryFile& openFor(const instructions::BinaryWrite& write);
 
@@ -172,7 +187,7 @@ class BinaryWriter {
   std::map<std::string, std::size_t> ends_;
   MPI_Comm comm_{MPI_COMM_NULL};
   RunFiles* runFiles_{nullptr};
-  bool collective_{true};
+  std::optional<bool> collective_;
 };
 } // namespace seissol::io::writer::file
 

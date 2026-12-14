@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "IO/Writer/File/BinaryWriter.h"
+#include "IO/Writer/File/FileProperties.h"
 #include "IO/Writer/Instructions/Binary.h"
 #include "IO/Writer/Instructions/Data.h"
 #include "IO/Writer/Writer.h"
@@ -161,6 +162,32 @@ TEST_CASE("IO/BinaryWriter: the file of a fixed layout stays open from the first
   }
 }
 #endif
+
+/**
+ * Auto writes every part by itself where the output lies on NFS, and together elsewhere. It
+ * chooses with the first plan that writes distributed data; the data comes out the same either
+ * way.
+ */
+TEST_CASE("IO/BinaryWriter: auto chooses by the file system of the output" *
+          doctest::test_suite("io")) {
+  using namespace binaryfiletest;
+  using namespace seissol::io::writer;
+  const unit_test::io::TempDir dir;
+  const auto file = dir.path + "/auto.bin";
+  const auto data = pattern(17, 'q');
+
+  file::BinaryWriter binary(MPI_COMM_SELF, nullptr, std::nullopt);
+  CHECK_FALSE(binary.collective().has_value());
+  Writer plan;
+  plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+      file, WriteBuffer::create(data.data(), data.size()), 0, false, std::nullopt, true));
+  unit_test::io::writeBinaryPlan(binary, plan, MPI_COMM_SELF);
+  binary.finalize();
+
+  REQUIRE(binary.collective().has_value());
+  CHECK(binary.collective().value() == !file::outputOnNfs(dir.path));
+  CHECK(contents(file) == data);
+}
 
 TEST_CASE("IO/BinaryWriter: a fixed layout travels with the plan" * doctest::test_suite("io")) {
   using namespace seissol::io::writer;
