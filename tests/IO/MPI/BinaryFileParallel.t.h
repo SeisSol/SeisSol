@@ -55,12 +55,15 @@ inline void checkAndRemove(const std::string& dir,
                            const std::vector<std::pair<std::string, std::vector<char>>>& expected) {
   Mpi::mpi.barrier();
   if (Mpi::mpi.rank() == 0) {
-    for (const auto& [file, bytes] : expected) {
+    // (no structured binding: CAPTURE takes the name into a lambda, which Clang 18 does not allow
+    // for one in a build with OpenMP)
+    for (const auto& entry : expected) {
+      const auto& file = entry.first;
       CAPTURE(file);
       std::ifstream stream(file, std::ios::binary);
       const std::vector<char> written{std::istreambuf_iterator<char>(stream),
                                       std::istreambuf_iterator<char>()};
-      CHECK(written == bytes);
+      CHECK(written == entry.second);
     }
     std::error_code error;
     std::filesystem::remove_all(dir, error);
@@ -222,6 +225,55 @@ TEST_CASE("IO/BinaryWriter: a plan lays out all of its files at once" * doctest:
       expectedOnce.insert(expectedOnce.end(), onceData.begin(), onceData.end());
     }
     checkAndRemove(dir, {{first, expectedFirst}, {second, expectedSecond}, {once, expectedOnce}});
+  }
+}
+
+/**
+ * Distributed data without a fixed layout, as the rows of a CSV table, is laid out anew at every
+ * write, behind what the file holds then: behind the header that rank 0 writes alone in the first
+ * step, and behind the rows of the steps before, of which every rank wrote another amount in every
+ * step. All ranks have to place their rows behind the same end, also when each writes its own.
+ */
+TEST_CASE("IO/BinaryWriter: rows go behind the header and the rows of the steps before" *
+          doctest::test_suite("io")) {
+  using namespace binaryfileparalleltest;
+  using namespace seissol::io::writer;
+
+  constexpr int Steps = 3;
+  const std::string header = "header\n";
+  const auto rowsOf = [](int writer, int step) {
+    return std::vector<char>(static_cast<std::size_t>((4 * (writer + 1)) + (3 * step)),
+                             static_cast<char>('a' + writer + step));
+  };
+  for (const bool collective : {true, false}) {
+    CAPTURE(collective);
+    const auto dir = sharedDirectory();
+    const auto file = dir + "/table.csv";
+
+    {
+      file::BinaryWriter binary(Mpi::mpi.comm(), nullptr, collective);
+      for (int step = 0; step < Steps; ++step) {
+        const auto rows = rowsOf(Mpi::mpi.rank(), step);
+        Writer plan;
+        if (step == 0) {
+          plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+              file, WriteInline::createString(header), 0, false));
+        }
+        plan.addInstruction(std::make_shared<instructions::BinaryWrite>(
+            file, WriteBuffer::create(rows.data(), rows.size()), 0, true));
+        unit_test::io::writeBinaryPlan(binary, plan, Mpi::mpi.comm());
+      }
+      binary.finalize();
+    }
+
+    std::vector<char> expected(header.begin(), header.end());
+    for (int step = 0; step < Steps; ++step) {
+      for (int writer = 0; writer < Mpi::mpi.size(); ++writer) {
+        const auto rows = rowsOf(writer, step);
+        expected.insert(expected.end(), rows.begin(), rows.end());
+      }
+    }
+    checkAndRemove(dir, file, expected);
   }
 }
 

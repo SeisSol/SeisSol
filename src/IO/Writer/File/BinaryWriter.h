@@ -90,6 +90,14 @@ class BinaryFile {
   void writeDistributedAt(const void* data, const Placement& placement, std::size_t end);
   //! The size of the file, as this rank sees it.
   [[nodiscard]] std::size_t size() const;
+  /**
+   * @brief The size of the file, the same on all ranks.
+   *
+   * Collective. When the ranks write independently, what a rank sees by itself may lack the data
+   * of a rank that still writes, or hold some of a rank that went on to its next write already:
+   * rank 0 asks the file, once all ranks are through with what they wrote before, for all of them.
+   */
+  [[nodiscard]] std::size_t sharedSize() const;
   void align(std::size_t alignment);
   void closeFile();
   [[nodiscard]] bool rootOnly() const;
@@ -159,6 +167,13 @@ class BinaryWriter {
   //! Writes distributed data whose layout the first plan fixed; see instructions::BinaryWrite.
   void writeFixed(const std::string& filename, const void* data, std::size_t size);
 
+  /**
+   * @brief Where @p filename ends: from ends_ where it is known there, from @p file otherwise.
+   *
+   * Collective where it asks the file; every rank keeps the same ends_, so all ranks ask, or none.
+   */
+  [[nodiscard]] std::size_t endOf(const std::string& filename, const BinaryFile& file) const;
+
   //! By name, so that every rank closes them in the same order: closing is collective.
   std::map<std::string, std::unique_ptr<BinaryFile>> openFiles_;
   std::set<std::string> distributedFiles_;
@@ -180,9 +195,9 @@ class BinaryWriter {
   std::map<std::string, std::size_t> placementsMade_;
   /**
    * By file, its size, as far as the writes of this writer tell it without asking the file:
-   * known from creating the file on as long as only data of a fixed layout went into it, which
-   * every rank knows the size of. A file stays in it when it is closed, for when a later plan
-   * appends to it again.
+   * known from creating the file on as long as only distributed data went into it, which every
+   * rank knows the size of after the write. A file stays in it when it is closed, for when a later
+   * plan appends to it again.
    */
   std::map<std::string, std::size_t> ends_;
   MPI_Comm comm_{MPI_COMM_NULL};

@@ -97,7 +97,7 @@ void BinaryFile::writeDistributed(const void* data, std::size_t size) {
                   "alone.";
   }
   const auto placement = place(size);
-  writeDistributedAt(data, placement, this->size());
+  writeDistributedAt(data, placement, sharedSize());
 }
 BinaryFile::Placement BinaryFile::place(std::size_t size) const {
   // one collective for all of it: how much every rank writes
@@ -146,6 +146,19 @@ std::size_t BinaryFile::size() const {
   MPI_Offset filesize = 0;
   MPI_File_get_size(file_, &filesize);
   return static_cast<std::size_t>(filesize);
+}
+std::size_t BinaryFile::sharedSize() const {
+  if (rootOnly_) {
+    return size();
+  }
+  // Writing independently, the ranks do not wait for each other: a rank may ask the file while
+  // another one still writes, or after another one wrote its part of the next write already. So
+  // rank 0 asks once all ranks are through with what they wrote before, and no rank writes on
+  // before it has the answer.
+  Mpi::mpi.barrier(comm_);
+  std::size_t end = rank_ == 0 ? size() : 0;
+  Mpi::mpi.broadcast(&end, 0, comm_);
+  return end;
 }
 void BinaryFile::align(std::size_t alignment) {
   if (rootOnly_ && rank_ != 0) {
@@ -286,8 +299,11 @@ void BinaryWriter::write(const async::ExecInfo& info, const instructions::Binary
   } else if (write.dataSource->distributed() && write.fixedLayout) {
     writeFixed(write.filename, dataPointer, dataSize);
   } else if (write.dataSource->distributed()) {
-    ends_.erase(write.filename);
-    file.writeDistributed(dataPointer, dataSize);
+    // laid out anew, behind the end of the file, where every rank knows the file to end then
+    const auto placement = file.place(dataSize);
+    const auto end = endOf(write.filename, file);
+    file.writeDistributedAt(dataPointer, placement, end);
+    ends_[write.filename] = end + placement.total;
   } else {
     ends_.erase(write.filename);
     file.writeGlobal(dataPointer, dataSize);
@@ -308,12 +324,16 @@ void BinaryWriter::writeFixed(const std::string& filename, const void* data, std
   }
   const auto& placement = placements[index];
 
-  // Every rank knows where the file ends as long as only data of a fixed layout went into it.
-  // Otherwise every rank asks the file, as for any distributed write.
-  const auto known = ends_.find(filename);
-  const auto end = known != ends_.end() ? known->second : file.size();
+  const auto end = endOf(filename, file);
   file.writeDistributedAt(data, placement, end);
   ends_[filename] = end + placement.total;
+}
+
+std::size_t BinaryWriter::endOf(const std::string& filename, const BinaryFile& file) const {
+  // Every rank knows where the file ends as long as only distributed data went into it.
+  // Otherwise the file is asked, for all ranks alike.
+  const auto known = ends_.find(filename);
+  return known != ends_.end() ? known->second : file.sharedSize();
 }
 
 void BinaryWriter::endWrite() {
