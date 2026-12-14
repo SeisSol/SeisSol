@@ -68,8 +68,9 @@ TEST_CASE("An MPI-IO error ends the program" * doctest::test_suite("parallel")) 
   static_cast<void>(std::fflush(nullptr));
   const pid_t child = fork();
   if (child == 0) {
-    // the error reaches the parent through a file, and not the console as well
-    static_cast<void>(std::freopen("/dev/null", "w", stderr));
+    // the error reaches the parent through a file, and not the console as well (a cast to void
+    // does not keep GCC from warning about the unused result)
+    [[maybe_unused]] auto* const quiet = std::freopen("/dev/null", "w", stderr);
     utils::Logger::setAbortHandler([&log](const utils::LogRecord& record) {
       std::ofstream(log) << record.message();
       std::_Exit(3);
