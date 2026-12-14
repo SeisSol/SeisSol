@@ -249,21 +249,13 @@ class DamageADERDG(NonLinearCK):
         self.voigtDiagonal = Tensor("voigtDiagonal", (6, nq), voigtLift(nq))
         self.unitColumn = Tensor("unitColumn", (1,), np.ones(1))
         # Picks the constant basis function, which is where a cell value goes
-        # when it has to sit in a modal column. Its pattern is the whole
-        # column, so that a statement that puts a cell value into a column
-        # writes the zeros of the other modes as well: with the pattern of its
-        # one entry, the host clears the rest of the column, but a device
-        # kernel writes only the box of what it computes, and the rest would
-        # keep what the memory held before -- for the transported tensor, the
-        # scratch where the traces of a neighbour on a coarser cluster are
-        # evaluated.
+        # when it has to sit in a modal column. A statement that puts one there
+        # writes the coefficient of that function, and the assignment clears
+        # the other modes of the column, on a device as on the host.
         self.constantMode = Tensor(
             "constantMode",
             (self.num3DBasisFunctions(),),
             unit(0, self.num3DBasisFunctions()),
-        )
-        self.constantMode.setGroupSpp(
-            np.ones((self.num3DBasisFunctions(),), dtype=bool)
         )
         self.weights = Tensor("quadratureWeights", (nodes,), self.nodalMeanWeights())
 
