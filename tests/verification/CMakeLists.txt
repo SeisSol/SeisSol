@@ -98,6 +98,12 @@ foreach (flag MPI OPENMP MATERIAL_NODAL)
     set(SEISSOL_CAP_${flag} "false")
   endif()
 endforeach()
+# A curved cell samples its material as a cell of MATERIAL_NODAL does, and SeisSol treats a build
+# with either alike (AnyNodalMaterial): what a case asks of a build without a material that varies
+# inside a cell, a build with curved cells lacks as well.
+if (CURVILINEAR)
+  set(SEISSOL_CAP_MATERIAL_NODAL "true")
+endif()
 if (DEVICE_BACKEND)
   set(SEISSOL_CAP_DEVICE "${DEVICE_BACKEND}")
 else()
