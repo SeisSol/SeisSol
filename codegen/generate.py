@@ -859,6 +859,7 @@ def main():
                     f"{Generator.ROUTINES_FILE_NAME}.h",
                     "quantities.h",
                     "configboundary.h",
+                    LAYOUT_FILE,
                 ],
                 "inputs": [os.path.join(folder, EXCHANGE_FILE) for folder in folders],
             }
