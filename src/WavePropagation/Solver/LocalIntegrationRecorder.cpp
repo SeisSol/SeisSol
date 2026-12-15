@@ -140,6 +140,10 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
   // a trace accumulated over the steps of a neighbor that takes fewer
   std::vector<real*> accumulatedTracePtrs;
   std::vector<real*> accumulatedBufferPtrs;
+  // a trace for a neighbor at the same step on another rank, copied into the buffer of the face
+  // that crosses there (see initializer::allocateTransferInfo)
+  std::vector<real*> crossingTracePtrs;
+  std::vector<real*> crossingBufferPtrs;
 
   for (std::size_t cell = 0; cell < size; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -152,6 +156,10 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
       } else if (type == BufferType::AccumulatedIntegrals) {
         accumulatedTracePtrs.push_back(faceTraces[cell][face]);
         accumulatedBufferPtrs.push_back(faceBuffers[cell][face]);
+      } else if (type == BufferType::StepIntegrals &&
+                 faceBuffers[cell][face] != faceTraces[cell][face]) {
+        crossingTracePtrs.push_back(faceTraces[cell][face]);
+        crossingBufferPtrs.push_back(faceBuffers[cell][face]);
       }
     }
   }
@@ -177,6 +185,13 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
     checkKey(key);
     (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, accumulatedTracePtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, accumulatedBufferPtrs);
+  }
+
+  if (!crossingBufferPtrs.empty()) {
+    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers);
+    checkKey(key);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, crossingTracePtrs);
+    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceBuffer, crossingBufferPtrs);
   }
 }
 

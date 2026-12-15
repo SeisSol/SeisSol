@@ -98,7 +98,15 @@ time steps relate (``LtsSetup::faceBuffer``):
 - a boundary face: nothing.
 
 Across ranks, the cells exchange these per face: what a rank sends of a cell is
-what the cells of the other rank read of it.
+what the cells of the other rank read of it. The buffers that cross to a rank
+lie together, region by region, so a cell copies the trace of a step into the
+buffer of a face whose neighbour at the same step is on another rank; a
+neighbour on the same rank reads the trace where the cell wrote it.
+
+The four traces of a cell lie one after the other, a block of the face modes,
+the quantities and the faces, without padding: the shape a kernel writes the
+four in at once, one product of the time integral with the four trace matrices
+stacked.
 
 Configurations
 --------------
@@ -211,13 +219,10 @@ thermal pressurization, whose friction carries round-off further.
 What is not done
 ----------------
 
-- The traces of a cell as one tensor. The device writes the four traces of a
-  cell in one kernel, but to four places: a trace that a neighbour at the same
-  time step reads is its buffer for that neighbour, and the buffers that cross to
-  another rank lie together, region by region, where the transfer sends them
-  from. A kernel that wrote the four as one product, one tall matrix of the four
-  traces against the time integral, would need them side by side, and a copy of
-  the ones that cross.
+- The four traces of a cell as one product on the device. The kernel writes
+  them as four outputs into the block of the cell, as TensorForge takes them in
+  its fastest forms so far; the stacked product, which writes the block at once,
+  waits for TensorForge to store a stacked product as that block.
 - The map of a Dirichlet face and of the free surface with gravity at the points
   of the face. It takes the material of the cell (see above); a trace the map
   makes of the cell's own trace on such a face, which the scalars of the face
