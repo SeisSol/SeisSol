@@ -26,6 +26,7 @@
 #include "IO/Instance/Point/Grouping.h"
 #include "IO/Instance/Point/Hdf5Table.h"
 #include "IO/Instance/Point/TableWriter.h"
+#include "IO/Writer/Instructions/FileAppend.h"
 #include "IO/Writer/Writer.h"
 #include "Initializer/MemoryManager.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -447,11 +448,6 @@ void OutputManager::initPickpointOutput() {
   const auto& seissolParameters = seissolInstance_.parameters();
   const auto numSimulations = seissolInstance_.memoryManager().simulationSettings().simulationCount;
 
-  seissolInstance_.pickpointWriter().enable(
-      seissolInstance_.modules(), seissolParameters.output.pickpointParameters.writeInterval);
-  seissolInstance_.pickpointWriter().setupWriter([&] { takePickpointText(); },
-                                                 [&] { writePickpointText(); });
-
   if (seissolParameters.output.pickpointParameters.format ==
       seissol::initializer::parameters::ReceiverOutputFormat::Hdf5) {
     initPickpointTable();
@@ -537,6 +533,22 @@ void OutputManager::initPickpointOutput() {
       file << "# run-id\t" << seissolInstance_.runId() << '\n';
     }
   }
+
+  // The files get appended to by the executor of the rank holding the receivers, rather than the
+  // rank itself, whose main thread would wait for the file system. Every rank takes part, also one
+  // without on-fault receivers: the output is set up collectively.
+  io::writer::ScheduledWriter scheduled;
+  scheduled.name = "faultreceivers";
+  scheduled.interval = seissolParameters.output.pickpointParameters.writeInterval;
+  // the fault receivers take their samples into buffers of their own
+  scheduled.hostData = {};
+  // the samples cached since the last write get formatted at the synchronization point, before the
+  // next epoch adds to the cache
+  scheduled.capture = [this](double /*time*/) { takePickpointText(); };
+  scheduled.planWrite = [this](const std::string& /*prefix*/,
+                               std::size_t /*counter*/,
+                               double /*time*/) { return planPickpointText(); };
+  seissolInstance_.outputManager().addOutput(scheduled);
 }
 
 void OutputManager::init() {
@@ -892,11 +904,6 @@ void OutputManager::collectPickpointSamples() {
 }
 
 void OutputManager::takePickpointText() {
-  if (ppTable_ != nullptr) {
-    // the tables are filled and handed over by the writer they are registered with
-    return;
-  }
-
   waitForPickpointSamples(ppOutputData_);
   const auto numSimulations = seissolInstance_.memoryManager().simulationSettings().simulationCount;
   for (auto& [layerId, outputData] : ppOutputData_) {
@@ -928,17 +935,19 @@ void OutputManager::takePickpointText() {
   }
 }
 
-void OutputManager::writePickpointText() {
+io::writer::Writer OutputManager::planPickpointText() {
+  // the executor is done with the records of the last write (see WriterModule::processSyncPoint)
+  ppRecords_.clear();
   for (const auto& [fileName, data] : takenPickpointText_) {
-    std::ofstream file(fileName, std::ios_base::app);
-    if (file.is_open()) {
-      file << data;
-    } else {
-      logError() << "cannot open" << fileName;
+    if (!data.empty()) {
+      ppRecords_.add(fileName, data);
     }
-    file.close();
   }
   takenPickpointText_.clear();
+
+  io::writer::Writer writer;
+  writer.addInstruction(io::writer::instructions::FileAppendWrite::create(ppRecords_));
+  return writer;
 }
 
 void OutputManager::gatherElementwiseOutput() {

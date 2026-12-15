@@ -28,7 +28,6 @@
 #include "ResultWriter/DofSync.h"
 #include "ResultWriter/EnergyOutput.h"
 #include "ResultWriter/MiniSeisSolWriter.h"
-#include "ResultWriter/PickpointWriter.h"
 #include "Solver/FreeSurfaceIntegrator.h"
 #include "Solver/Simulator.h"
 #include "Solver/TimeStepping/TimeManager.h"
@@ -155,11 +154,6 @@ class SeisSol : private SeisSolCore {
    * Get the receiver writer module
    */
   writer::ReceiverWriter& receiverWriter() { return receiverWriter_; }
-
-  /**
-   * Get the receiver writer module
-   */
-  writer::PickpointWriter& pickpointWriter() { return pickpointWriter_; }
 
   /**
    * Get the receiver writer module
@@ -329,9 +323,6 @@ class SeisSol : private SeisSolCore {
 
   //! Receiver (off-fault) writer module
   writer::ReceiverWriter receiverWriter_;
-
-  //! Receiver (on-fault) writer module
-  writer::PickpointWriter pickpointWriter_;
 
   //! Dof sync (for output) module
   writer::DofSync dofSync_;
