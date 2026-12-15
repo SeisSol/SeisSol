@@ -177,13 +177,14 @@ template <typename Cfg>
 using BasisValues = std::vector<Real<Cfg>>;
 
 /// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
-/// of its face; and the face basis at the point, in the parametrisation of the plus side, which the
-/// traces of both sides on the fault face are written in (see getFaceBasisFunctions).
+/// of its face; and the face basis at the point in the parametrisation of either side, which the
+/// side writes its traces on the fault face in (see getFaceBasisFunctions).
 template <typename Cfg>
 struct PlusMinusBasisFunctions {
   BasisValues<Cfg> plusSide;
   BasisValues<Cfg> minusSide;
-  BasisValues<Cfg> faceBasis;
+  BasisValues<Cfg> faceBasisPlus;
+  BasisValues<Cfg> faceBasisMinus;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.

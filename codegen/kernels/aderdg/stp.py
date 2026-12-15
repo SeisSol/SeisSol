@@ -115,21 +115,11 @@ class STP(LinearCK):
             ]
         return self._faceDerivatives
 
-    def faceDerivativeStatements(self, face, side, sideOperator=None):
+    def faceDerivativeStatements(self, face):
         (trace,) = self.faceDerivativeTraces()
-        if sideOperator is None:
-            return [
-                trace["mqt"]
-                <= self.traceMatrix[face, side][self.t("ml")]
-                * self.spaceTimePredictor["lqt"]
-            ]
-        # the trace of side 0, then the side of the face as data
-        # (_configureTraceSides)
-        gathered = self.definedOnce(trace)
         return [
-            gathered["mqt"]
-            <= self.traceMatrix[face, 0][self.t("ml")] * self.spaceTimePredictor["lqt"],
-            self.sideStatement(trace, sideOperator, gathered, "mqt"),
+            trace["mqt"]
+            <= self.traceMatrix[face][self.t("ml")] * self.spaceTimePredictor["lqt"]
         ]
 
     def faceTraceAtTime(self, coefficients):

@@ -106,18 +106,18 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
   std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
 
-  // the field of each side on the face, in the parametrisation of the plus side, as the fault
-  // reads the traces of both sides (see initializer::deriveTraceSides): the plus side in its own,
-  // the minus side reflected into it
+  // the field of each side on the face, in the side's own parametrisation of the face, as the
+  // cells write their traces; the evaluation at the points of the fault reads the minus side
+  // through the reflection of the face (its member 1)
   static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
   kernel::faceTrace<Cfg> traceKrnl;
   traceKrnl.bindGlobals(global);
   traceKrnl.I = qPlus;
   traceKrnl.faceTrace = tracePlus;
-  traceKrnl.execute(faceInfo.plusSide, 0);
+  traceKrnl.execute(faceInfo.plusSide);
   traceKrnl.I = qMinus;
   traceKrnl.faceTrace = traceMinus;
-  traceKrnl.execute(faceInfo.minusSide, 1);
+  traceKrnl.execute(faceInfo.minusSide);
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
@@ -125,11 +125,11 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
 
   krnl.QInterpolated = qInterpolatedPlus;
   krnl.faceTraceNeighbor = tracePlus;
-  krnl.execute();
+  krnl.execute(0);
 
   krnl.QInterpolated = qInterpolatedMinus;
   krnl.faceTraceNeighbor = traceMinus;
-  krnl.execute();
+  krnl.execute(1);
 
   constexpr auto Variant = configIdOf<Cfg>();
   if constexpr (dr::PointwiseImpedances<Cfg>) {

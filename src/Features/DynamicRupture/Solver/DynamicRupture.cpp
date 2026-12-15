@@ -85,7 +85,8 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
   assert((reinterpret_cast<uintptr_t>(&qInterpolatedPlus[0])) % Vectorsize == 0);
   assert((reinterpret_cast<uintptr_t>(&qInterpolatedMinus[0])) % Vectorsize == 0);
 
-  // the trace of a side at one point in time
+  // the trace of a side at one point in time, in its own parametrisation of the face: the member
+  // of the evaluation is the side, which reads the minus side through the reflection of the face
   alignas(PagesizeStack) real tracePlus[tensor::faceTraceNeighbor<Cfg>::size()];
   alignas(PagesizeStack) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()];
 
@@ -97,11 +98,11 @@ void DynamicRupture<Cfg>::spaceTimeInterpolation(
 
     krnl.QInterpolated = &qInterpolatedPlus[timeInterval][0];
     krnl.faceTraceNeighbor = tracePlus;
-    krnl.execute();
+    krnl.execute(0);
 
     krnl.QInterpolated = &qInterpolatedMinus[timeInterval][0];
     krnl.faceTraceNeighbor = traceMinus;
-    krnl.execute();
+    krnl.execute(1);
   }
 }
 
@@ -113,10 +114,14 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
 
-  // all points in time of both sides of every face in one kernel: the two sides write their traces
-  // in the same parametrisation of the face
-  const ConditionalKey key(*KernelNames::DrSpaceMap);
-  if (table.contains(key)) {
+  // all points in time of a side of every face in one kernel, a batch per side: a side writes its
+  // traces in its own parametrisation of the face, and the member of the kernel is the side, which
+  // reads the minus side through the reflection of the face
+  for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
+    const ConditionalKey key(*KernelNames::DrSpaceMap, *ComputationKind::None, side);
+    if (!table.contains(key)) {
+      continue;
+    }
     auto& entry = table[key];
     const auto numElements = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getSize();
 
@@ -150,7 +155,7 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 
     krnl.TinvT =
         const_cast<const real**>(entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
-    krnl.execute();
+    krnl.execute(side);
   }
 #else
   logError() << "No GPU implementation provided";
@@ -160,11 +165,13 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 template <typename Cfg>
 PerformanceEstimate DynamicRupture<Cfg>::metrics() const {
   if (isDeviceOn()) {
-    return PerformanceEstimate::fromKernel<dynamicRupture::kernel::projectTracesToDR<Cfg>>() * 2;
+    return PerformanceEstimate::fromKernel<dynamicRupture::kernel::projectTracesToDR<Cfg>>(0) +
+           PerformanceEstimate::fromKernel<dynamicRupture::kernel::projectTracesToDR<Cfg>>(1);
   } else {
     auto estimate = PerformanceEstimate::fromKernel<kernel::faceDerivativesAtTime<Cfg>>();
+    // both sides cost the same
     estimate += PerformanceEstimate::fromKernel<
-        dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg>>();
+        dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg>>(0);
 
     // both sides, every point in time
     estimate *= 2 * dr::misc::TimeSteps<Cfg>;

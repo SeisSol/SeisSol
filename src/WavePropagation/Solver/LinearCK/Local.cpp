@@ -238,7 +238,7 @@ PerformanceEstimate
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the trace on every face; both sides of a face cost the same
-    estimate += PerformanceEstimate::fromKernel<seissol::kernel::faceTrace<Cfg>>(face, 0);
+    estimate += PerformanceEstimate::fromKernel<seissol::kernel::faceTrace<Cfg>>(face);
 
     // the FLOPs of the kernels of the boundary condition of the face
     estimate += LocalBoundary<Cfg>::estimate(faceTypes[face], face);

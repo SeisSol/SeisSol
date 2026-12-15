@@ -12,10 +12,10 @@
 // _configureTraces in the generator). Checked here against what it stands for: the flux of the
 // cell's own field and of the neighbour's, contracted by hand out of the matrices of the volume --
 // rDivM(i) fMrT(i) I A+ for the cell's own side of its face i, and rDivM(i) fP(0) rT(j) I' A- for
-// the neighbour, whose face j it is -- with the operators of the face the setup forms. The two
-// cells write their traces in the parametrisation of one side of the face, so a cell is checked on
-// either side. A face taken for another, a reflection applied twice or not at all, or a rotation
-// left out shows up in that comparison and in nothing weaker.
+// the neighbour, whose face j it is -- with the operators of the face the setup forms. Each cell
+// writes its traces in its own parametrisation of the face, and the corrector reads the
+// neighbour's through the reflection of the face. A face taken for another, a reflection applied
+// twice or not at all, or a rotation left out shows up in that comparison and in nothing weaker.
 //
 // The operator of the cell's own side is the one the corrector of the build applies
 // (initializer::toCorrectorForm): in the strong form it is the flux less the normal flux. There the
@@ -304,50 +304,46 @@ void compareAgainstVolumeForm(FaceType faceType) {
 
       // only a regular face has a neighbour; the others keep the trace of zeros as its trace
       const bool hasNeighbor = faceType == FaceType::Regular;
-      for (std::size_t side = 0; side < 2; ++side) {
-        for (std::size_t neighborFace = 0; neighborFace < (hasNeighbor ? Cell::NumFaces : 1);
-             ++neighborFace) {
-          // the traces the two cells write on the face, both in the parametrisation of `side`
-          alignas(Alignment) FaceTraceT<Cfg> own{};
-          alignas(Alignment) FaceTraceT<Cfg> across{};
-          alignas(Alignment) const FaceTraceT<Cfg> zero{};
-          writeFaceTrace<Cfg>(dofs.data(), face, side, own.data());
+      for (std::size_t neighborFace = 0; neighborFace < (hasNeighbor ? Cell::NumFaces : 1);
+           ++neighborFace) {
+        // the traces the two cells write on the face, each in its own parametrisation of it
+        alignas(Alignment) FaceTraceT<Cfg> own{};
+        alignas(Alignment) FaceTraceT<Cfg> across{};
+        alignas(Alignment) const FaceTraceT<Cfg> zero{};
+        writeFaceTrace<Cfg>(dofs.data(), face, own.data());
+        if (hasNeighbor) {
+          writeFaceTrace<Cfg>(neighborDofs.data(), neighborFace, across.data());
+        }
+
+        alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
+        if constexpr (NodalFlux<Cfg>) {
+          // the jump of the traces is the neighbour's less the cell's own, so the cell's own part
+          // takes its scalars negated
+          setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
+          applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, update.data());
           if (hasNeighbor) {
-            writeFaceTrace<Cfg>(neighborDofs.data(), neighborFace, 1 - side, across.data());
+            setScalars<Cfg>(viewGodNeighbor, viewStar, fluxScale, face, localData);
+            applyFaceCorrector<Cfg>(zero.data(), across.data(), localData, face, update.data());
           }
+        } else {
+          applyFaceCorrector<Cfg>(own.data(), across.data(), localData, face, update.data());
+        }
 
-          alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
-          if constexpr (NodalFlux<Cfg>) {
-            // the jump of the traces is the neighbour's less the cell's own, so the cell's own part
-            // takes its scalars negated
-            setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
-            applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, side, update.data());
-            if (hasNeighbor) {
-              setScalars<Cfg>(viewGodNeighbor, viewStar, fluxScale, face, localData);
-              applyFaceCorrector<Cfg>(
-                  zero.data(), across.data(), localData, face, side, update.data());
-            }
-          } else {
-            applyFaceCorrector<Cfg>(
-                own.data(), across.data(), localData, face, side, update.data());
+        const auto viewI = init::I<Cfg>::view::create(dofs.data());
+        const auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
+        const auto viewQ = init::Q<Cfg>::view::create(update.data());
+        // the operator is shared by the simulations a configuration bundles, the field is not,
+        // so every one of them has to come back right
+        for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+          const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
+          const auto fieldAcross = fieldOf<Cfg>(viewNeighbor, simulation, NQ);
+          const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
+          Eigen::MatrixXd expected = volume.rDivM[face] * volume.fMrT[face] * field * aplusDense;
+          if (hasNeighbor) {
+            expected += volume.rDivM[face] * volume.neighborRead * volume.fMrT[neighborFace] *
+                        fieldAcross * aminusDense;
           }
-
-          const auto viewI = init::I<Cfg>::view::create(dofs.data());
-          const auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
-          const auto viewQ = init::Q<Cfg>::view::create(update.data());
-          // the operator is shared by the simulations a configuration bundles, the field is not,
-          // so every one of them has to come back right
-          for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
-            const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
-            const auto fieldAcross = fieldOf<Cfg>(viewNeighbor, simulation, NQ);
-            const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
-            Eigen::MatrixXd expected = volume.rDivM[face] * volume.fMrT[face] * field * aplusDense;
-            if (hasNeighbor) {
-              expected += volume.rDivM[face] * volume.neighborRead * volume.fMrT[neighborFace] *
-                          fieldAcross * aminusDense;
-            }
-            requireUpdate<Cfg>(got, expected);
-          }
+          requireUpdate<Cfg>(got, expected);
         }
       }
     }
@@ -458,31 +454,29 @@ void compareFoldedBoundary() {
       }
     }
 
-    for (std::size_t side = 0; side < 2; ++side) {
-      alignas(Alignment) FaceTraceT<Cfg> own{};
-      alignas(Alignment) const FaceTraceT<Cfg> zero{};
-      writeFaceTrace<Cfg>(dofs.data(), face, side, own.data());
+    alignas(Alignment) FaceTraceT<Cfg> own{};
+    alignas(Alignment) const FaceTraceT<Cfg> zero{};
+    writeFaceTrace<Cfg>(dofs.data(), face, own.data());
 
-      alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
-      applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, side, update.data());
-      if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
-        kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
-        foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
-        bindLiftTarget(foldedFlux, update.data());
-        foldedFlux.I = dofs.data();
-        foldedFlux.AplusT = localData.nApNm1[face];
-        foldedFlux.execute(face);
-      }
+    alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
+    applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, update.data());
+    if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
+      kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
+      foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
+      bindLiftTarget(foldedFlux, update.data());
+      foldedFlux.I = dofs.data();
+      foldedFlux.AplusT = localData.nApNm1[face];
+      foldedFlux.execute(face);
+    }
 
-      const auto viewI = init::I<Cfg>::view::create(dofs.data());
-      const auto viewQ = init::Q<Cfg>::view::create(update.data());
-      for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
-        const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
-        const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
-        const Eigen::MatrixXd expected =
-            volume.rDivM[face] * volume.fMrT[face] * field * (aplusDense + foldedDense);
-        requireUpdate<Cfg>(got, expected);
-      }
+    const auto viewI = init::I<Cfg>::view::create(dofs.data());
+    const auto viewQ = init::Q<Cfg>::view::create(update.data());
+    for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+      const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
+      const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
+      const Eigen::MatrixXd expected =
+          volume.rDivM[face] * volume.fMrT[face] * field * (aplusDense + foldedDense);
+      requireUpdate<Cfg>(got, expected);
     }
   }
 }

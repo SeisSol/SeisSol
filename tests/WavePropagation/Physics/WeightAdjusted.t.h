@@ -242,18 +242,17 @@ void sameWhereConstant() {
     alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> dofs{};
     fillRandom(dofs, rng);
 
-    // The traces of the cell on its faces, each face in another parametrisation than the one
-    // before, and what the neighbours write there: the trace of a field of their own on another
-    // face of theirs, in the same parametrisation. A face without neighbour reads zero there.
+    // The traces of the cell on its faces, and what the neighbours write there: the trace of a
+    // field of their own on another face of theirs, each in its own parametrisation of the face. A
+    // face without neighbour reads zero there.
     alignas(Alignment) std::array<FaceTraceT<Cfg>, Cell::NumFaces> own{};
     alignas(Alignment) std::array<FaceTraceT<Cfg>, Cell::NumFaces> across{};
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-      writeFaceTrace<Cfg>(dofs.data(), side, side % 2, own[side].data());
+      writeFaceTrace<Cfg>(dofs.data(), side, own[side].data());
       if (faceTypes[side] == FaceType::Regular) {
         alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> neighbor{};
         fillRandom(neighbor, rng);
-        writeFaceTrace<Cfg>(
-            neighbor.data(), (side + 1) % Cell::NumFaces, 1 - side % 2, across[side].data());
+        writeFaceTrace<Cfg>(neighbor.data(), (side + 1) % Cell::NumFaces, across[side].data());
       }
     }
 
@@ -261,8 +260,7 @@ void sameWhereConstant() {
     const auto addFaces = [&](const LocalIntegrationData<Cfg>& local, real* target) {
       for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
         if (appliesFaceCorrector<Cfg>(faceTypes[side])) {
-          applyFaceCorrector<Cfg>(
-              own[side].data(), across[side].data(), local, side, side % 2, target);
+          applyFaceCorrector<Cfg>(own[side].data(), across[side].data(), local, side, target);
         }
       }
     };

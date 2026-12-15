@@ -26,16 +26,16 @@ its restriction there, :math:`r_T(i)\,I` in the basis of the face (``rT``), exac
 since the face basis is orthogonal and ordered by degree. What the corrector of
 the face does with the field of the cell, it can do with that.
 
-The two cells sharing a face parametrise it differently: each sees the
-parametrisation of the other reflected, by :math:`R = M_2^{-1} f_P(0)`, which is
-its own inverse; the canonical vertex order makes the face orientation index
-zero on every interior face. So every face has one parametrisation that both of
-its traces are written in, the one of the cell the setup calls side 0 of the
-face: of the two pairs of global id and face number, the one with the smaller
-(``traceSideOf``), and on a fault the plus side. The other side writes its trace
-reflected, :math:`R\,r_T(i)\,I` (``faceTraceMatrix``). Both cells tell from what
-the mesh gives them about the face which side they are, without asking each
-other, across ranks as well.
+Every cell writes its traces in its own parametrisation of the face,
+:math:`r_T(i)\,I` (``faceTraceMatrix``). The two cells sharing a face
+parametrise it differently: each sees the parametrisation of the other
+reflected, by :math:`R = M_2^{-1} f_P(0)`, which is its own inverse; the
+canonical vertex order makes the face orientation index zero on every interior
+face, which the setup checks (``checkFaceOrientations``). So the corrector of a
+face reads the neighbour's trace through :math:`R` (``traceReflection``), one
+constant for every face of every cell, and goes on in the cell's own
+parametrisation. A cell does not need to know which of the two cells of a face
+it is, here or across ranks.
 
 The corrector
 -------------
@@ -43,7 +43,7 @@ The corrector
 Where a face carries its flux as a handful of scalars at its points -- in a
 build with ``MATERIAL_NODAL`` for one of the isotropic media, elastic,
 viscoelastic or acoustic -- the corrector forms the jump of the two traces, the
-neighbour's less the cell's own, reads it at the points of the face
+neighbour's reflected less the cell's own, reads it at the points of the face
 (``traceToFace``), turns it into the coordinates of the face, applies the
 scalars there, turns the result back, integrates it against the face basis with
 the weights of the rule the points are of, and lifts it into the cell. One set
@@ -70,15 +70,16 @@ round-off.
 
 Where the flux is one matrix per side -- in every build without
 ``MATERIAL_NODAL``, and for the poroelastic and the anisotropic medium in every
-build -- each trace takes its own, :math:`t_O A^+ + t_N A^-`, and the lift goes
-through ``traceLift``: :math:`\mathrm{rDivM}(i)\,M_2` for side 0 and
-:math:`\mathrm{rDivM}(i)\,f_P(0)` for side 1, which takes the reflected trace
-back. A face without a neighbour applies the matrix of the side outside the cell
-to the trace of zeros; a free surface has no state there, and its matrix of that
-side is zero (``hasExteriorOperator``).
+build -- each trace takes its own, :math:`t_O A^+ + R\,t_N A^-`, and the lift
+goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face without a
+neighbour applies the matrix of the side outside the cell to the trace of zeros;
+a free surface has no state there, and its matrix of that side is zero
+(``hasExteriorOperator``).
 
 The local integral writes the traces of a cell, the neighbour integral applies
-the correctors of all of its faces.
+the correctors of all of its faces; on the device, one kernel writes the traces
+of the four faces of a cell, and one applies their four correctors, with the
+same operators for every cell.
 
 Local time stepping
 -------------------
@@ -112,19 +113,27 @@ the executable computes in it), and from there into a trace of the cell's
 configuration (``fromCanonical``, which keeps the modes of the cell's order).
 Between two families, the coupling matrix of the face takes the quantities of
 the neighbour's Riemann problem to those of the cell
-(``fromCoupledCanonical``). The converted trace is then the state of the
-neighbour's side: the corrector of the face takes the trace of zeros as the
-neighbour's, and runs once more with the converted trace and the flux matrix of
-the neighbour's side alone.
+(``fromCoupledCanonical``), which reflects it into the cell's parametrisation of
+the face as well. The converted trace is then the state of the neighbour's side:
+the corrector of the face takes the trace of zeros as the neighbour's, and runs
+once more with the converted trace as the cell's own and the flux matrix of the
+neighbour's side alone. Within a family, the converted trace stays in the
+neighbour's parametrisation, which the corrector reflects as any: the conversions
+commute with the reflection, which keeps the degree of a mode, as the
+:math:`L_2` projection between two orders commutes with a symmetry of the face.
 
 Dynamic rupture
 ---------------
 
-The two sides of a fault face write the traces of their time derivatives, both
-in the parametrisation of the plus side, and the fault evaluates them at its
-points in time and in space with one matrix for both sides: on the device in one
-kernel for all faces and both sides of a layer (``projectTracesToDR``). The fault
-receivers and the static work of the energy output read the same traces.
+The two sides of a fault face write the traces of their time derivatives, each
+in its own parametrisation of the face, and the fault evaluates them at its
+points in time and in space. Its points are given in the parametrisation of the
+plus side, so it reads the plus side with the face basis there, :math:`W`, and
+the minus side through :math:`W R` (``traceToDR``, a pair over the side): on the
+device in one kernel per side for all faces of a layer (``projectTracesToDR``).
+The static work of the energy output reads the same traces the same way; the
+fault receivers read each side with the face basis at the point in its own
+parametrisation.
 
 Measured
 --------
@@ -202,6 +211,13 @@ thermal pressurization, whose friction carries round-off further.
 What is not done
 ----------------
 
+- The traces of a cell as one tensor. The device writes the four traces of a
+  cell in one kernel, but to four places: a trace that a neighbour at the same
+  time step reads is its buffer for that neighbour, and the buffers that cross to
+  another rank lie together, region by region, where the transfer sends them
+  from. A kernel that wrote the four as one product, one tall matrix of the four
+  traces against the time integral, would need them side by side, and a copy of
+  the ones that cross.
 - The map of a Dirichlet face and of the free surface with gravity at the points
   of the face. It takes the material of the cell (see above); a trace the map
   makes of the cell's own trace on such a face, which the scalars of the face

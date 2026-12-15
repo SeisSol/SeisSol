@@ -25,7 +25,6 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -230,22 +229,18 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
   real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
-  real* sideOperators = currentLayer_->var<LTS::TraceSideOperators>(Cfg(), AllocationPlace::Device);
-  constexpr auto SideOperatorSize = kernels::traceSideOperatorsSize<Cfg>() / 2;
 
   const auto size = currentLayer_->size();
   if (size == 0) {
     return;
   }
 
-  // the four faces of every cell, face after face, each with the operator of the side the cell is
-  // on there (CellLocalInformation::traceSides): the kernel that applies the correctors of the four
-  // at once reads them so (kernels::applyFaceCorrectorsBatched). A face that takes no corrector
-  // (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns into
-  // nothing.
+  // the four faces of every cell, face after face: the kernel that applies the correctors of the
+  // four at once reads them so (kernels::applyFaceCorrectorsBatched). A face that takes no
+  // corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector
+  // turns into nothing.
   std::vector<real*> tracePtrs(Cell::NumFaces * size);
   std::vector<real*> neighborTracePtrs(Cell::NumFaces * size);
-  std::vector<real*> sidePtrs(Cell::NumFaces * size);
   // what the faces lift into, see fluxTargetOf, and where a cell keeps the operators of its faces
   std::vector<real*> fluxTargetPtrs(size);
   std::vector<real*> localPtrs(size);
@@ -261,7 +256,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto index = face * size + cell;
-      sidePtrs[index] = sideOperators + cellInformation[cell].traceSides[face] * SideOperatorSize;
       if (appliesFaceCorrector<Cfg>(cellInformation[cell].faceTypes[face])) {
         tracePtrs[index] = faceTraces[cell][face];
         neighborTracePtrs[index] = neighborTraces_[cell][face];
@@ -280,7 +274,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
   checkKey(key);
   (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
   (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs);
-  (*currentTable_)[key].set(inner_keys::Wp::Id::TraceSide, sidePtrs);
   (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs);
   (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
 
@@ -288,7 +281,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
     const auto coupledSize = coupledCells.size();
     std::vector<real*> coupledTracePtrs(Cell::NumFaces * coupledSize);
     std::vector<real*> coupledZeroPtrs(Cell::NumFaces * coupledSize, zeroTrace);
-    std::vector<real*> coupledSidePtrs(Cell::NumFaces * coupledSize);
     std::vector<real*> coupledTargetPtrs(coupledSize);
     std::vector<real*> neighborPtrs(coupledSize);
     for (std::size_t i = 0; i < coupledSize; ++i) {
@@ -300,7 +292,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
         const auto index = face * coupledSize + i;
         coupledTracePtrs[index] =
             coupledTraces_[cell][face] != nullptr ? coupledTraces_[cell][face] : zeroTrace;
-        coupledSidePtrs[index] = sidePtrs[face * size + cell];
       }
     }
     const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
@@ -308,7 +299,6 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
     auto& entry = (*currentTable_)[coupledKey];
     entry.set(inner_keys::Wp::Id::FaceTrace, coupledTracePtrs);
     entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, coupledZeroPtrs);
-    entry.set(inner_keys::Wp::Id::TraceSide, coupledSidePtrs);
     entry.set(inner_keys::Wp::Id::FluxTarget, coupledTargetPtrs);
     entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs);
   }

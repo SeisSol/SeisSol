@@ -25,8 +25,9 @@ namespace seissol::kernels {
 
 /// The state of both sides of a fault face at its points and the points in time the friction law
 /// is evaluated at, for the configuration `Cfg`, from the traces of their time derivatives on the
-/// face (LTS::FaceBuffers). Both sides write those in the parametrisation of the plus side, so one
-/// kernel reads either side and any face of a cell.
+/// face (LTS::FaceBuffers). Each side writes those in its own parametrisation of the face, which
+/// the member of the kernel for that side reads: the plus side with the face basis at the points,
+/// the minus side through the reflection of the face as well. A member reads any face of a cell.
 template <typename Cfg>
 class DynamicRupture : public Kernel<Cfg> {
   public:

@@ -294,10 +294,10 @@ PlusMinusBasisFunctions<Cfg>
 
 template <typename Cfg>
 BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
-                                       const geometry::CellTransform& plusTransform,
-                                       std::size_t plusSide) {
+                                       const geometry::CellTransform& transform,
+                                       std::size_t side) {
   const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
-  return getFaceBasisFunctions<Cfg>(plusTransform.spaceToRef(point), plusSide);
+  return getFaceBasisFunctions<Cfg>(transform.spaceToRef(point), side);
 }
 
 template <typename Cfg>
@@ -317,10 +317,11 @@ PlusMinusBasisFunctions<Cfg>
 }
 
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
-                                       std::size_t plusSide) {
-  const geometry::ReferenceFaceMap plusFace(plusSide);
-  const auto onFace = plusFace.cellToFace(plusReference);
+BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                       std::size_t side) {
+  // the cell's own enumeration of the face (FaceOrientation::Local)
+  const geometry::ReferenceFaceMap face(side);
+  const auto onFace = face.cellToFace(reference);
   std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
   basis_function::face::evaluatePolynomials(
       values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
@@ -390,14 +391,12 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
       const geometry::CellTransform& plusTransform,                                                \
       const geometry::CellTransform& minusTransform);                                              \
   template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
-      const CoordinateT& pointCoords,                                                              \
-      const geometry::CellTransform& plusTransform,                                                \
-      std::size_t plusSide);                                                                       \
+      const CoordinateT& pointCoords, const geometry::CellTransform& transform, std::size_t side); \
   template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
       const geometry::CellTransform::VectorEigenT& plusReference,                                  \
       const geometry::CellTransform::VectorEigenT& minusReference);                                \
   template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
-      const geometry::CellTransform::VectorEigenT& plusReference, std::size_t plusSide);
+      const geometry::CellTransform::VectorEigenT& reference, std::size_t side);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

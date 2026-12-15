@@ -106,7 +106,7 @@ class CurvedSplit {
         own.ownTractionCoefficients(OwnTractionCoefficientIndices<Cfg>[c]) =
             localIntegration.ownTractionCoefficients[face][c];
       }
-      own.execute(face, cellInformation.traceSides[face]);
+      own.execute(face);
     }
   }
 
@@ -117,7 +117,7 @@ class CurvedSplit {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       if (faceTypes[face] != FaceType::DynamicRupture) {
         // both sides of a face cost the same
-        estimate += PerformanceEstimate::fromKernel<OwnTractionKernelT>(face, 0);
+        estimate += PerformanceEstimate::fromKernel<OwnTractionKernelT>(face);
       }
     }
     return estimate;

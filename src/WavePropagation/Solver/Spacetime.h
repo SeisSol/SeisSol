@@ -88,19 +88,16 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * it over intervals of its own reads of the cell there, or the fault.
    *
    * @param timeDerivativesOrSTP The space-time evolution computeAder wrote.
-   * @param face The face.
-   * @param side In which parametrisation of the face the traces are written
-   * (CellLocalInformation::traceSides).
+   * @param face The face, in whose parametrisation by the cell the traces are written.
    * @param faceDerivatives Output: the traces, as the TimeKernel evaluates them (evaluateTrace).
    */
   virtual void computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                       std::size_t face,
-                                      std::size_t side,
                                       real* faceDerivatives) = 0;
 
   /**
-   * @brief computeFaceDerivatives for the batches the recorder noted by face and by side, from the
-   * space-time evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
+   * @brief computeFaceDerivatives for the batches the recorder noted by face, from the space-time
+   * evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
    */
   virtual void
       computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,

@@ -35,10 +35,15 @@ one generated for a single configuration:
   selected in single precision: TensorForge computes a kernel in the precision
   of its result, intermediate results included.
 
-Both sides of a face write their traces in the same parametrisation of the face
-(the trace sides), so the conversion needs no side. Hence the number of kernels
-grows linearly with the number of configurations, and the kernels of a
-configuration only depend on the canonical form of its family.
+Each side of a face writes its traces in its own parametrisation of the face,
+and the corrector reads the neighbor's trace through the reflection R between
+the two (see the face traces in aderdg.py). The conversion commutes with R: R
+keeps the degree of a mode, and the L2 projection between two orders commutes
+with a symmetry of the face. So the conversion needs no side, and fromCanonical
+hands the corrector a trace in the neighbor's parametrisation, which it reads
+through R as any. Hence the number of kernels grows linearly with the number of
+configurations, and the kernels of a configuration only depend on the
+canonical form of its family.
 
 The families (FAMILIES: the solids, the fluids and the poroelastic solids) pose
 the Riemann problem in different quantities, but the cells of any two of them
@@ -53,9 +58,11 @@ family of the neighbor:
   quantities of the cell, which the code sets up from the impedances of both
   sides (model::coupledNeighborMap). The corrector applies the flux of the cell
   alone to it, apart from the jump of the two traces (see
-  kernels::applyFaceCorrectors). If the order of the configuration is the
-  larger one, the basis is padded instead of projected. As in fromCanonical, a
-  configuration in single precision narrows first.
+  kernels::applyFaceCorrectors), as the cell's own trace: so this conversion
+  reflects it into the cell's parametrisation of the face itself. If the order
+  of the configuration is the larger one, the basis is padded instead of
+  projected. As in fromCanonical, a configuration in single precision narrows
+  first.
 
 For that, toCanonical exists for the configurations of a family that another
 family in the build is coupled to, too.
@@ -527,10 +534,18 @@ def _add_coupled_kernels(
                 narrow = source
                 narrowing = []
 
+            # into the cell's parametrisation of the face, as the cell's own
+            # trace (see applyFaceCorrectors)
+            reflection = aderdg.traceReflection[aderdg.t("km")]
             if change[index] is None:
-                product = narrow["kq"] * coupling[index]["qp"]
+                product = reflection * narrow["mq"] * coupling[index]["qp"]
             else:
-                product = change[index]["kl"] * narrow["lq"] * coupling[index]["qp"]
+                product = (
+                    reflection
+                    * change[index]["ml"]
+                    * narrow["lq"]
+                    * coupling[index]["qp"]
+                )
             return narrowing + [converted["kp"] <= product]
 
         generator.addFamily(

@@ -376,12 +376,11 @@ void setupSplitCell(const CellT& cell, const FieldT& materialAt, LocalIntegratio
   }
 }
 
-/// A cell whose faces are all regular, each written in another parametrisation than the one before.
+/// A cell whose faces are all regular.
 inline auto regularCell() -> CellLocalInformation {
   CellLocalInformation information{};
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
     information.faceTypes[side] = FaceType::Regular;
-    information.traceSides[side] = side % 2;
   }
   return information;
 }
@@ -397,7 +396,7 @@ void addSplit(const Real<Cfg>* dofs,
               Real<Cfg>* buffer) {
   std::array<Real<Cfg>*, Cell::NumFaces> pointers{};
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    writeFaceTrace<Cfg>(dofs, side, information.traceSides[side], traces[side].data());
+    writeFaceTrace<Cfg>(dofs, side, traces[side].data());
     pointers[side] = traces[side].data();
   }
   kernels::CurvedSplit<Curvilinear<Cfg>, Cfg> split{};
@@ -633,13 +632,11 @@ void constantState() {
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> buffer{};
   addSplit<Cfg>(dofs.data(), local, information, traces, buffer.data());
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    // the neighbour's trace is the cell's own where the state is continuous
-    applyFaceCorrector<Cfg>(traces[side].data(),
-                            traces[side].data(),
-                            local,
-                            side,
-                            information.traceSides[side],
-                            buffer.data());
+    // the neighbour's trace is the cell's own where the state is continuous, in the neighbour's
+    // parametrisation of the face
+    alignas(Alignment) FaceTraceT<Cfg> across{};
+    reflectFaceTrace<Cfg>(traces[side].data(), across.data());
+    applyFaceCorrector<Cfg>(traces[side].data(), across.data(), local, side, buffer.data());
   }
 
   alignas(Alignment) const std::array<real, tensor::Q<Cfg>::size()> zero{};

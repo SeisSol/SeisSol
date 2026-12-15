@@ -153,7 +153,9 @@ def addKernels(
         attrs=cold_kernel_attrs(),
     )
 
-    # the same from the trace of a side on the face, at a point of the face
+    # the same from the trace of a side on the face, at a point of the face: the
+    # face basis there in the side's own parametrisation of the face, in which
+    # it writes its traces (see _configureTraces)
     faceBasisAtPoint = Tensor("faceBasisAtPoint", (aderdg.num2DBasisFunctions(),))
     generator.add(
         "evaluateFaceAlignedTraceAtPoint",
@@ -162,14 +164,17 @@ def addKernels(
     )
 
     # Either side at the points of the fault, from the traces it writes on the
-    # fault face, both in the parametrisation of the plus side (the minus side
-    # writes its traces reflected, see _configureTraces): one matrix for both
-    # sides and every face of a cell, the face basis at the points of the fault.
+    # fault face in its own parametrisation: the face basis at the points of
+    # the fault, which are stated in the parametrisation of the plus side, so
+    # that the minus side is read through the reflection of the face
+    # (faultTraceEvaluation). A family over the side, one matrix for every face
+    # of a cell.
     traceToDR = faultTraceEvaluation(aderdg, db)
-    generator.add(
+    generator.addFamily(
         "evaluateAndRotateTraceAtInterpolationPoints",
-        QInterpolated["kp"]
-        <= traceToDR[aderdg.t("km")]
+        simpleParameterSpace(NumFaceRelations),
+        lambda side: QInterpolated["kp"]
+        <= traceToDR[side][aderdg.t("km")]
         * aderdg.faceTraceNeighbor["mq"]
         * rotationIntoFault,
         target="cpu",
@@ -192,7 +197,7 @@ def addKernels(
         for i in range(steps)
     ]
 
-    def projectTraces():
+    def projectTraces(side):
         # all time points of a side at once, from the traces of its time
         # derivatives (faceTraceAtTime)
         calc = []
@@ -205,15 +210,17 @@ def addKernels(
                 interm = aderdg.faceTraceNeighbor["mq"]
 
             calc += [
-                QDR[c]["kp"] <= traceToDR[aderdg.t("km")] * interm * rotationIntoFault
+                QDR[c]["kp"]
+                <= traceToDR[side][aderdg.t("km")] * interm * rotationIntoFault
             ]
         return calc
 
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
-        generator.add(
+        generator.addFamily(
             f"{name_prefix}projectTracesToDR",
-            projectTraces(),
+            simpleParameterSpace(NumFaceRelations),
+            projectTraces,
             target=target,
         )
 
@@ -430,13 +437,16 @@ def addKernels(
 
 
 def faultTraceEvaluation(aderdg, db):
-    """The face basis at the points of the fault, in the parametrisation of the
-    plus side: what a trace written in it (see _configureTraces) gives there.
+    """The face basis at the points of the fault, for either side: what a trace
+    a side writes in its own parametrisation of the face (see _configureTraces)
+    gives there. The points are stated in the parametrisation of the plus
+    side, so the minus side is read through the reflection of the face, R.
 
     It is what reads the field of a side at those points with the trace taken
-    out, V3mTo2n(i, 0) = W rT(i) for every face i of the plus side, and for the
-    minus side, which writes its traces reflected, V3mTo2n(i, 1) = W R rT(i).
-    Checked here for every face, against the matrices the field is read with.
+    out, V3mTo2n(i, 0) = W rT(i) for every face i of the plus side and
+    V3mTo2n(i, 1) = W R rT(i) for the minus side: traceToDR(0) = W and
+    traceToDR(1) = W R. Checked here for every face and both sides, against the
+    matrices the field is read with.
     """
 
     def matrix(tensor):
@@ -453,28 +463,35 @@ def faultTraceEvaluation(aderdg, db):
 
     reflection = plain(aderdg.db.M2inv) @ matrix(aderdg.db.fP[0])
     evaluation = matrix(db.V3mTo2n[0, 0]) @ np.linalg.pinv(matrix(aderdg.db.rT[0]))
+    sides = [evaluation, evaluation @ reflection]
     for face in range(4):
         trace = matrix(aderdg.db.rT[face])
-        for relation, sideTrace in ((0, trace), (1, reflection @ trace)):
+        for relation, side in enumerate(sides):
             expected = matrix(db.V3mTo2n[face, relation])
-            deviation = np.abs(evaluation @ sideTrace - expected).max()
+            deviation = np.abs(side @ trace - expected).max()
             if deviation > 1e-10 * max(1.0, np.abs(expected).max()):
                 raise RuntimeError(
                     "the points of the fault do not read a side through its face "
                     f"trace (face {face}, relation {relation}: {deviation})"
                 )
-    evaluation[np.abs(evaluation) < 1e-14] = 0.0
-    stored = evaluation.T if aderdg.transpose("traceToDR") else evaluation
-    return Tensor(
-        "traceToDR",
-        stored.shape,
-        spp={
-            index: repr(float(value))
-            for index, value in np.ndenumerate(stored)
-            if value != 0.0
-        },
-        alignStride=aderdg.alignStride("traceToDR"),
-    )
+    tensors = []
+    for relation, side in enumerate(sides):
+        side = side.copy()
+        side[np.abs(side) < 1e-14] = 0.0
+        stored = side.T if aderdg.transpose("traceToDR") else side
+        tensors.append(
+            Tensor(
+                f"traceToDR({relation})",
+                stored.shape,
+                spp={
+                    index: repr(float(value))
+                    for index, value in np.ndenumerate(stored)
+                    if value != 0.0
+                },
+                alignStride=aderdg.alignStride("traceToDR"),
+            )
+        )
+    return tensors
 
 
 def faultFluxTensors(aderdg, numPoints):

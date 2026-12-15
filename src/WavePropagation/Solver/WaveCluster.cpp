@@ -334,8 +334,7 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
             const real* trace = data.template get<LTS::FaceTraces>()[face];
             const auto type = ltsSetup.faceBuffer(face);
             if (type == BufferType::Derivatives) {
-              spacetimeKernel_.computeFaceDerivatives(
-                  derivativesBuffer, face, cellInformation.traceSides[face], buffer);
+              spacetimeKernel_.computeFaceDerivatives(derivativesBuffer, face, buffer);
             } else if (type == BufferType::AccumulatedIntegrals) {
               // the trace of this step, accumulated over the steps the neighbor takes at once
               if (resetBuffers) {

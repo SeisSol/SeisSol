@@ -20,7 +20,6 @@
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -243,8 +242,6 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
                      [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });
   if (!ghost) {
     layer.setEntrySize<LTS::ZeroFaceTrace>(TraceSize * sizeof(Real<Cfg>));
-    layer.setEntrySize<LTS::TraceSideOperators>(kernels::traceSideOperatorsSize<Cfg>() *
-                                                sizeof(Real<Cfg>));
   }
 
   return remoteClusters;
@@ -287,7 +284,6 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
   if (layer.getIdentifier().halo != HaloType::Ghost) {
     std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, Real<Cfg>{0});
-    kernels::writeTraceSideOperators<Cfg>(layer.var<LTS::TraceSideOperators>(Cfg()));
   }
 
   Real<Cfg>* buffers = nullptr;

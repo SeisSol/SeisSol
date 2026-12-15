@@ -117,11 +117,6 @@ struct FaceBuffersDevice : public initializer::VariantVariable<FaceRealPtrs> {};
 /// A trace of zeros, which the corrector of a face without a neighbor reads as the neighbor's (see
 /// kernels::applyFaceCorrectors). One per layer.
 struct ZeroFaceTrace : public initializer::VariantBucket<Real> {};
-/// The operators of the two sides of a face, the identity and the reflection, laid out as the
-/// device kernels that take the side of a face as data read them (tensor::traceSide); a cell points
-/// each of its faces to the one of the side it is on there (CellLocalInformation::traceSides). One
-/// pair per layer, on a device only.
-struct TraceSideOperators : public initializer::VariantBucket<Real> {};
 
 struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
 struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
@@ -216,8 +211,6 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
   // read by the kernels on the device as well: ConstantShared, which a device build allocates there
   // (Constant stays on the host)
   storage.add<ZeroFaceTrace>(
-      LayerMask(Ghost), PagesizeHeap, allocationModeWP(AllocationPreset::ConstantShared), true);
-  storage.add<TraceSideOperators>(
       LayerMask(Ghost), PagesizeHeap, allocationModeWP(AllocationPreset::ConstantShared), true);
 
   storage.add<CouplingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);

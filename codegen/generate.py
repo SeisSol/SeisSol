@@ -428,7 +428,6 @@ def main():
         "dQext",
         "fluxBuffer",
         "spaceTimePredictor",
-        "traceSide",
         "volumeFused",
         "w",
     ]

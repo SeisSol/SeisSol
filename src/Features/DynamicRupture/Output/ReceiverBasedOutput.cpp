@@ -399,7 +399,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.layer->template var<DynamicRupture::StressSourceRiseTime>(Cfg());
 
     runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint kernel;
-    // both traces are in the parametrisation of the plus side, so one face basis reads both
+    // each trace is in its side's own parametrisation of the face, which the face basis of that
+    // side reads
     dynamicRupture::kernel::evaluateFaceAlignedTraceAtPoint<Cfg> traceKernel;
     runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
 
@@ -439,12 +440,12 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
         kernel.execute(Variant);
       } else {
-        traceKernel.faceBasisAtPoint = basisFunctions.faceBasis.data();
-
+        traceKernel.faceBasisAtPoint = basisFunctions.faceBasisPlus.data();
         traceKernel.faceTraceNeighbor = tracePlus;
         traceKernel.QAtPoint = faceAlignedValuesPlus;
         traceKernel.execute();
 
+        traceKernel.faceBasisAtPoint = basisFunctions.faceBasisMinus.data();
         traceKernel.faceTraceNeighbor = traceMinus;
         traceKernel.QAtPoint = faceAlignedValuesMinus;
         traceKernel.execute();

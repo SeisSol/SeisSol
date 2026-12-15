@@ -314,29 +314,4 @@ TEST_CASE("LTS setup serves a GTS and a coarser neighbor at once" *
   CHECK(neighborSetup.faceBuffer(1) == BufferType::AccumulatedIntegrals);
 }
 
-TEST_CASE("The two cells of a face write its traces in one parametrisation" *
-          doctest::test_suite("initializer")) {
-  using initializer::traceSideOf;
-  constexpr std::array<std::size_t, 3> GlobalIds{0, 7, 1234567};
-  for (const auto own : GlobalIds) {
-    for (const auto other : GlobalIds) {
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        for (std::size_t otherFace = 0; otherFace < Cell::NumFaces; ++otherFace) {
-          // a cell meets itself only across two different faces
-          if (own == other && face == otherFace) {
-            continue;
-          }
-          CAPTURE(own);
-          CAPTURE(other);
-          CAPTURE(face);
-          CAPTURE(otherFace);
-          CHECK(traceSideOf(own, face, other, otherFace) +
-                    traceSideOf(other, otherFace, own, face) ==
-                1);
-        }
-      }
-    }
-  }
-}
-
 } // namespace seissol::unit_test

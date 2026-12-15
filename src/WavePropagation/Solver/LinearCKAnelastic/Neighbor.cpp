@@ -65,10 +65,11 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     LTS::Ref<Cfg>& data,
     const std::array<const real*, Cell::NumFaces>& neighborTraces,
     const std::array<const real*, Cell::NumFaces>* coupledTraces) {
-  // The corrector family is indexed by the face and by the side of it the cell is on, which says in
-  // whose parametrisation the traces of the face are written. The face orientation index is not
-  // part of it, since the canonical vertex numbering pins it to zero on every interior face.
-  static_assert(std::size(seissol::kernel::faceCorrector<Cfg>::ExecutePtrs) == Cell::NumFaces * 2);
+  // The corrector family is indexed by the face: a cell works in its own parametrisation of the
+  // face and reads the neighbor's trace through the reflection of the face. The face orientation
+  // index is not part of it, since the canonical vertex numbering pins it to zero on every interior
+  // face (initializer::checkFaceOrientations).
+  static_assert(std::size(seissol::kernel::faceCorrector<Cfg>::ExecutePtrs) == Cell::NumFaces);
 
   const auto& cellDrMapping = data.template get<LTS::DRMapping>();
 
@@ -125,7 +126,7 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the corrector of the face; both sides of a face cost the same
     if (appliesFaceCorrector<Cfg>(faceTypes[face])) {
-      regular += PerformanceEstimate::fromKernel<seissol::kernel::faceCorrector<Cfg>>(face, 0);
+      regular += PerformanceEstimate::fromKernel<seissol::kernel::faceCorrector<Cfg>>(face);
     }
     if (faceTypes[face] == FaceType::DynamicRupture) {
       dr += SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::nodalFlux<Cfg>,
