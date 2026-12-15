@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Vista (TACC), GH200 nodes: after the job script of docs/vista.rst. One rank per node, on the 72
+# cores of the Grace CPU next to its H100; 71 run the workers, the 72nd is left to the helper threads.
+# Vista hands out whole nodes and schedules no GPUs: Slurm refuses --gpus-per-node there. Give the
+# project, and the line that sets up your installation (see docs/vista.rst), in the campaign:
+#   machine: {profile: vista, slurm: {account: <project>}, setup: [source <prefix>/env.sh]}
+name: vista
+description: Vista (TACC), one GH200 per node
+scheduler: slurm
+node:
+  cores: 72
+  threads_per_core: 1
+  gpus: 1
+  # the LPDDR5X of the Grace CPU; the H100 has 96 GB of its own
+  memory: 117G
+  numa_domains: 1
+layout:
+  ranks_per_node: 1
+  cpus_per_rank: 72
+  threads_per_rank: 71
+  gpus_per_rank: 1
+slurm:
+  # the QOS of gh-dev takes up to 8 nodes per job, the one of gh 64
+  partition:
+    - {max_nodes: 8, partition: gh-dev}
+    - {max_nodes: 64, partition: gh}
+  exclusive: true
+  gpus_per_node: false
+launcher: >-
+  srun --nodes={nodes} --ntasks={ranks} --ntasks-per-node={ranks_per_node}
+  --cpus-per-task={cpus_per_rank}
+# selects the GPU of a rank by its local rank; installed with SeisSol
+wrapper: seissol-launch
+env:
+  OMP_PLACES: cores(71)
+  OMP_PROC_BIND: close
