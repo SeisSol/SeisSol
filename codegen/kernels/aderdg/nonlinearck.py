@@ -1009,50 +1009,60 @@ class NonLinearCK(ADERDGBase):
             self.addStep(generator, target, name_prefix)
 
     # The face traces (see ADERDGBase._configureTraces). A cell writes the
-    # trace of what it transports on each of its faces, and the corrector of a
-    # face forms the flux of the face from the cell's own trace and the one its
-    # neighbour wrote there: the pair of the face (addFluxSolver), its
-    # dissipation scaled with the larger of the two sides' bounds, applied to
-    # the two traces and lifted into the cell. The volume term stays in the
-    # weak form (damageCellIntegral), so the corrector applies the whole flux
-    # of the face, not the flux less the normal flux of the cell's own trace.
-    # A face without a neighbour reads a trace of zeros as the neighbour's: its
-    # ghost rule is folded into its pair, and the larger of its own bound and
-    # zero is its own. A fault face takes no corrector; the fault lifts the
-    # flux it imposes (the nodal flux of the dynamic rupture).
+    # trace of what it transports on each of its faces, in its own
+    # parametrisation of the face, and the corrector of a face forms the flux
+    # of the face from the cell's own trace and the one its neighbour wrote
+    # there, read through the reflection of the face: the pair of the face
+    # (addFluxSolver), its dissipation scaled with the larger of the two
+    # sides' bounds, applied to the two traces and lifted into the cell. The
+    # volume term stays in the weak form (damageCellIntegral), so the corrector
+    # applies the whole flux of the face, not the flux less the normal flux of
+    # the cell's own trace. A face without a neighbour reads a trace of zeros
+    # as the neighbour's: its ghost rule is folded into its pair, and the
+    # larger of its own bound and zero is its own. A fault face takes no
+    # corrector; the fault lifts the flux it imposes (the nodal flux of the
+    # dynamic rupture).
 
     def fusesFaces(self, target):
-        """The four faces of a cell in one kernel, with the side of each as
-        data, are not written for the corrector of this solver; its device
-        kernels take one face at a time."""
+        """The four faces of a cell in one kernel are not written for the
+        corrector of this solver; its device kernels take one face at a time,
+        as its host kernels do."""
         return False
 
-    def traceCorrector(
-        self,
-        face,
-        side,
-        ownTrace=None,
-        neighborTrace=None,
-        sideOperator=None,
-        operands=None,
-    ):
+    def reflectedTraceTemporary(self):
+        """Where the corrector keeps the neighbour's trace read through the
+        reflection of the face, which it reads three times: twice for the
+        bounds of the dissipation and once for the flux."""
+        if not hasattr(self, "_traceReflected"):
+            self._traceReflected = self.nodalTemporary(
+                "traceReflected",
+                (self.num2DBasisFunctions(), self.numTransportQuantities()),
+            )
+        return self._traceReflected
+
+    def traceCorrector(self, face, ownTrace=None, neighborTrace=None, operands=None):
         """What the corrector of one face adds to the state: the pair of the
-        face applied to the two traces, in the parametrisation of side 0 of
-        the face, lifted into the cell from the side it is on."""
-        if sideOperator is not None:
+        face applied to the cell's own trace and to the neighbour's, read
+        through the reflection of the face (reflectedTrace), lifted into the
+        cell. The bounds of the reflected trace are those of the neighbour:
+        they sit in the constant mode of the face, which the reflection
+        keeps."""
+        if operands:
             raise ValueError("the corrector of this solver takes one face at a time")
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
+        reflected = self.definedOnce(self.reflectedTraceTemporary())
         plus = self.definedOnce(self.fluxPlus)
         minus = self.definedOnce(self.fluxMinus)
         product = self.definedOnce(self.traceProduct)
         target = self.extendedQTensor()
         return [
-            plus["qp"] <= self.fluxConstant["qp"] + self.dissipation(own, neighbor),
-            minus["qp"] <= self.fluxConstant["qp"] - self.dissipation(own, neighbor),
-            product["mp"] <= own["mq"] * plus["qp"] + neighbor["mq"] * minus["qp"],
+            reflected["mq"] <= self.reflectedTrace(neighbor),
+            plus["qp"] <= self.fluxConstant["qp"] + self.dissipation(own, reflected),
+            minus["qp"] <= self.fluxConstant["qp"] - self.dissipation(own, reflected),
+            product["mp"] <= own["mq"] * plus["qp"] + reflected["mq"] * minus["qp"],
             target["kp"]
-            <= target["kp"] + self.traceLift[face, side][self.t("km")] * product["mp"],
+            <= target["kp"] + self.traceLift[face][self.t("km")] * product["mp"],
         ]
 
     def faceDerivativeTraces(self):
@@ -1113,16 +1123,15 @@ class NonLinearCK(ADERDGBase):
             self._faceDerivatives = members
         return self._faceDerivatives
 
-    def faceDerivativeStatements(self, face, side, sideOperator=None):
-        """The traces of faceDerivativeTraces on one face."""
-        if sideOperator is not None:
-            raise ValueError("the traces of this solver are written one face at a time")
+    def faceDerivativeStatements(self, face):
+        """The traces of faceDerivativeTraces on one face, in the cell's own
+        parametrisation of the face."""
         shared = self.transportStateExtent()
         bound = self.transportBoundColumn()
         last = bound + self.transportBoundCount()
         derBound = bound - shared
         derLast = last - shared
-        matrix = self.traceMatrix[face, side][self.t("ml")]
+        matrix = self.traceMatrix[face][self.t("ml")]
         traces = self.faceDerivativeTraces()
         statements = []
         for k, derivative in enumerate(self.dQs):

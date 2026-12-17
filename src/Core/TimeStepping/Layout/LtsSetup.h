@@ -8,16 +8,13 @@
 #define SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_
 
 #include "Core/Common/Constants.h"
-#include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
-#include <utility>
 
 namespace seissol::initializer {
 
@@ -32,25 +29,12 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
 void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage);
 
 /**
- * In which parametrisation the traces of a face are written that a cell shares with a neighbor
- * (CellLocalInformation::traceSides), each given by its global ID and its number of the face: 0,
- * the cell's own, where the cell comes first, and 1, the neighbor's, otherwise. The two cells of a
- * face come to opposite answers, also where a cell is its own neighbor across two of its faces.
+ * Checks that every face a cell of this rank shares with a neighbor, a fault face included, has
+ * the face orientation index zero, which the canonical vertex numbering of the mesh ensures. The
+ * face traces rely on it: a cell writes its traces in its own parametrisation of a face and reads
+ * the neighbor's through the one reflection of the face (see docs/face-traces.rst), which relates
+ * the two parametrisations at that index alone.
  */
-constexpr std::uint8_t traceSideOf(std::size_t globalId,
-                                   std::size_t face,
-                                   std::size_t neighborGlobalId,
-                                   std::size_t neighborFace) {
-  return std::make_pair(globalId, face) > std::make_pair(neighborGlobalId, neighborFace) ? 1 : 0;
-}
-
-/**
- * Decides, for every face of every cell of this rank, which parametrisation of the face the face
- * traces are written in (CellLocalInformation::traceSides): the plus side of a fault keeps its own
- * and the minus side takes it, and of the two cells sharing any other face the one with the
- * smaller global ID keeps its own (traceSideOf). Needs the face neighbors and their global IDs, the
- * ghost layer included.
- */
-void deriveTraceSides(const geometry::MeshReader& meshReader, LTS::Storage& storage);
+void checkFaceOrientations(LTS::Storage& storage);
 } // namespace seissol::initializer
 #endif // SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_

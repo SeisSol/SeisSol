@@ -11,7 +11,6 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
-#include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
@@ -23,8 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mpi.h>
-#include <set>
-#include <utility>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::initializer {
@@ -160,35 +158,25 @@ void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
   MPI_Type_free(&ghostElementType);
 }
 
-void deriveTraceSides(const geometry::MeshReader& meshReader, LTS::Storage& storage) {
-  // the minus side of every fault face this rank has a cell of, by the global ID of its cell and
-  // its face; the plus side writes the traces of the fault in its own parametrisation
-  std::set<std::pair<std::size_t, std::size_t>> minusSides;
-  for (const auto& fault : meshReader.getFault()) {
-    minusSides.emplace(fault.neighborGlobalId, static_cast<std::size_t>(fault.neighborSide));
-  }
-
+void checkFaceOrientations(LTS::Storage& storage) {
+  std::size_t misoriented = 0;
   for (auto& layer : storage.leaves(Ghost)) {
-    auto* primary = layer.var<LTS::CellInformation>();
-    const auto* secondary = layer.var<LTS::SecondaryInformation>();
-#pragma omp parallel for schedule(static)
+    const auto* primary = layer.var<LTS::CellInformation>();
+#pragma omp parallel for schedule(static) reduction(+ : misoriented)
     for (std::size_t cell = 0; cell < layer.size(); ++cell) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        std::uint8_t side = 0;
-        const auto faceType = primary[cell].faceTypes[face];
-        if (faceType == FaceType::DynamicRupture) {
-          side = minusSides.contains({secondary[cell].globalId, face}) ? 1 : 0;
-        } else if (isInternalFaceType(faceType)) {
-          const auto& neighbor =
-              storage.lookup<LTS::SecondaryInformation>(secondary[cell].faceNeighbors[face]);
-          side = traceSideOf(secondary[cell].globalId,
-                             face,
-                             neighbor.globalId,
-                             primary[cell].faceRelations[face][0]);
+        if (isInternalFaceType(primary[cell].faceTypes[face]) &&
+            primary[cell].faceRelations[face][1] != 0) {
+          ++misoriented;
         }
-        primary[cell].traceSides[face] = side;
       }
     }
+  }
+  if (misoriented > 0) {
+    logError() << "The mesh has" << misoriented
+               << "faces between two cells of this rank and their neighbors whose face orientation "
+                  "index is not zero; the face traces need the canonical vertex numbering of the "
+                  "mesh, which makes it zero.";
   }
 }
 

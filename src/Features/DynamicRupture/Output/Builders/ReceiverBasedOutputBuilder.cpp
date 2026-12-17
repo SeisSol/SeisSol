@@ -346,10 +346,13 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
         for (const auto pointId : topology.pointsOf(faceId)) {
           const auto& receiver = outputData_->receivers[topology.representative(pointId)];
           const geometry::CellTransform::VectorEigenT plusReference(receiver.reference.data());
-          auto basisFunctions = getPlusMinusBasisFunctions<Cfg>(
-              plusReference, minusFace.faceToCell(plusFace.cellToFace(plusReference)));
-          basisFunctions.faceBasis =
+          const geometry::CellTransform::VectorEigenT minusReference =
+              minusFace.faceToCell(plusFace.cellToFace(plusReference));
+          auto basisFunctions = getPlusMinusBasisFunctions<Cfg>(plusReference, minusReference);
+          basisFunctions.faceBasisPlus =
               getFaceBasisFunctions<Cfg>(plusReference, faultInfo[face.faultFaceIndex].side);
+          basisFunctions.faceBasisMinus = getFaceBasisFunctions<Cfg>(
+              minusReference, faultInfo[face.faultFaceIndex].neighborSide);
           topology.points[pointId].basisFunctions = std::move(basisFunctions);
         }
       });
@@ -385,8 +388,10 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
         auto basisFunctions =
             getPlusMinusBasisFunctions<Cfg>(receiver.global, transform, neighborTransform);
-        basisFunctions.faceBasis = getFaceBasisFunctions<Cfg>(
+        basisFunctions.faceBasisPlus = getFaceBasisFunctions<Cfg>(
             receiver.global, transform, faultInfo[face.faultFaceIndex].side);
+        basisFunctions.faceBasisMinus = getFaceBasisFunctions<Cfg>(
+            receiver.global, neighborTransform, faultInfo[face.faultFaceIndex].neighborSide);
         topology.points[pointId].basisFunctions = std::move(basisFunctions);
       }
     });

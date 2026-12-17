@@ -176,14 +176,13 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
 template <typename Cfg>
 void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                             std::size_t face,
-                                            std::size_t side,
                                             real* faceDerivatives) {
   kernel::faceDerivatives<Cfg> krnl = faceDerivativesKrnlPrototype_;
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
     krnl.dQ(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
   }
   kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
-  krnl.execute(face, side);
+  krnl.execute(face);
 }
 
 template <typename Cfg>
@@ -216,8 +215,8 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
 
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
-  // both sides of a face cost the same
-  return PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(0, 0);
+  // every face costs the same
+  return PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(0);
 }
 
 template <typename Cfg>

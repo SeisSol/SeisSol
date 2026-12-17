@@ -257,9 +257,9 @@ class LinearCK(ADERDGBase):
                 )
                 generator.addFamily(
                     "ownTraction",
-                    simpleParameterSpace(4, 2),
-                    lambda face, side: self.ownTractionStatements(
-                        face, side, self.faceTrace, self.fluxBuffer
+                    simpleParameterSpace(4),
+                    lambda face: self.ownTractionStatements(
+                        face, self.faceTrace, self.fluxBuffer
                     ),
                     target=target,
                 )

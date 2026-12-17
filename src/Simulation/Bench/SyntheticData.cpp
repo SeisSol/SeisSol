@@ -38,7 +38,6 @@
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -250,8 +249,6 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   layer.setNumberOfCells(cellCount_);
   layer.setEntrySize<LTS::Buffers>(sizeof(real) * Cell::NumFaces * TraceSize * cellCount_);
   layer.setEntrySize<LTS::ZeroFaceTrace>(sizeof(real) * TraceSize);
-  layer.setEntrySize<LTS::TraceSideOperators>(sizeof(real) *
-                                              kernels::traceSideOperatorsSize<Cfg>());
 
   ltsStorage_.allocateVariables();
   ltsStorage_.touchVariables();
@@ -266,7 +263,6 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
   real* bucket =
       static_cast<real*>(layer.var<LTS::Buffers>(Cfg(), initializer::AllocationPlace::Host));
   std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, real{0});
-  kernels::writeTraceSideOperators<Cfg>(layer.var<LTS::TraceSideOperators>(Cfg()));
 
   // every cell writes the trace of its time integral over its step on each face, which the
   // neighbor across it reads
@@ -279,7 +275,6 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
 
   std::mt19937 rng(layer.size());
   std::uniform_int_distribution<unsigned> sideDist(0, 3);
-  std::uniform_int_distribution<unsigned> traceSideDist(0, 1);
   std::uniform_int_distribution<std::size_t> cellDist(0, layer.size() - 1);
 
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -303,7 +298,6 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
       }
       cellInformation[cell].faceRelations[face][1] = 0;
       cellInformation[cell].neighborConfigIds[face] = configIdOf<Cfg>();
-      cellInformation[cell].traceSides[face] = traceSideDist(rng);
 
       secondaryInformation[cell].faceNeighbors[face].global = neighbor;
       secondaryInformation[cell].faceNeighbors[face].color = 0;

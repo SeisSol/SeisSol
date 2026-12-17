@@ -329,14 +329,17 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
           }
 
           // what the cell leaves on a face for a neighbor that does not read the trace of this
-          // step
+          // step where the cell wrote it
           for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
             real* buffer = data.template get<LTS::FaceBuffers>()[face];
             const real* trace = data.template get<LTS::FaceTraces>()[face];
             const auto type = ltsSetup.faceBuffer(face);
             if (type == BufferType::Derivatives) {
-              spacetimeKernel_.computeFaceDerivatives(
-                  derivativesBuffer, face, cellInformation.traceSides[face], buffer);
+              spacetimeKernel_.computeFaceDerivatives(derivativesBuffer, face, buffer);
+            } else if (type == BufferType::StepIntegrals && buffer != trace) {
+              // the trace of this step, for a neighbor on another rank: into the buffer of the face
+              // that crosses there (see initializer::allocateTransferInfo)
+              std::memcpy(buffer, trace, TraceSize * sizeof(real));
             } else if (type == BufferType::AccumulatedIntegrals) {
               // the trace of this step, accumulated over the steps the neighbor takes at once
               if (resetBuffers) {
@@ -409,10 +412,23 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
           }
         }
 
-        // what the cells leave on a face for a neighbor that does not read the trace of this step:
-        // the traces of their time derivatives, or the trace of this step accumulated over the
-        // steps the neighbor takes at once
+        // what the cells leave on a face for a neighbor that does not read the trace of this step
+        // where the cell wrote it: the traces of their time derivatives, the trace of this step
+        // accumulated over the steps the neighbor takes at once, or, for a neighbor at the same
+        // step on another rank, the trace of this step in the buffer of the face that crosses there
         spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, streamRuntime);
+
+        const ConditionalKey crossingKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers);
+        if (dataTable.contains(crossingKey)) {
+          auto& entry = dataTable[crossingKey];
+          device_.algorithms().streamBatchedData(
+              const_cast<const real**>(
+                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr()),
+              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr(),
+              kernels::SolverOf<Cfg>::FaceTraceSize,
+              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize(),
+              streamRuntime_.stream());
+        }
 
         const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
         if (dataTable.contains(key)) {

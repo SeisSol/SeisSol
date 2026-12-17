@@ -13,6 +13,7 @@
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -49,35 +50,29 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
 
   const auto size = currentLayer_->size();
   if (size > 0) {
-    // Both sides of every face at once: they write their traces in the same parametrisation of
-    // the face, which one kernel reads for either.
-    std::vector<real*> faceDerivativesPtrs;
-    std::vector<real*> tracePtrs;
-    std::vector<real*> qInterpolatedPtrs;
-    std::vector<real*> tInvTPtrs;
-    faceDerivativesPtrs.reserve(2 * size);
-    tracePtrs.reserve(2 * size);
-    qInterpolatedPtrs.reserve(2 * size);
-    tInvTPtrs.reserve(2 * size);
-
+    // A batch per side of every face: a side writes its traces in its own parametrisation of the
+    // face, which the kernel of the side reads (see DynamicRupture::batchedSpaceTimeInterpolation).
     constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
-    for (std::size_t faceId = 0; faceId < size; ++faceId) {
-      faceDerivativesPtrs.push_back(timeDerivativePlus[faceId]);
-      tracePtrs.push_back(tracesScratch + 2 * faceId * TraceSize);
-      qInterpolatedPtrs.push_back(&qInterpolatedPlus[faceId][0][0]);
-      tInvTPtrs.push_back(godunovData[faceId].dataTinvT);
+    for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
+      real* const* timeDerivatives = side == 0 ? timeDerivativePlus : timeDerivativeMinus;
+      std::vector<real*> faceDerivativesPtrs(size);
+      std::vector<real*> tracePtrs(size);
+      std::vector<real*> qInterpolatedPtrs(size);
+      std::vector<real*> tInvTPtrs(size);
+      for (std::size_t faceId = 0; faceId < size; ++faceId) {
+        faceDerivativesPtrs[faceId] = timeDerivatives[faceId];
+        tracePtrs[faceId] = tracesScratch + (2 * faceId + side) * TraceSize;
+        qInterpolatedPtrs[faceId] =
+            side == 0 ? &qInterpolatedPlus[faceId][0][0] : &qInterpolatedMinus[faceId][0][0];
+        tInvTPtrs[faceId] = godunovData[faceId].dataTinvT;
+      }
 
-      faceDerivativesPtrs.push_back(timeDerivativeMinus[faceId]);
-      tracePtrs.push_back(tracesScratch + (2 * faceId + 1) * TraceSize);
-      qInterpolatedPtrs.push_back(&qInterpolatedMinus[faceId][0][0]);
-      tInvTPtrs.push_back(godunovData[faceId].dataTinvT);
+      const ConditionalKey key(*KernelNames::DrSpaceMap, *ComputationKind::None, side);
+      (*currentTable_)[key].set(inner_keys::Dr::Id::FaceDerivatives, faceDerivativesPtrs);
+      (*currentTable_)[key].set(inner_keys::Dr::Id::Trace, tracePtrs);
+      (*currentTable_)[key].set(inner_keys::Dr::Id::QInterpolated, qInterpolatedPtrs);
+      (*currentTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
     }
-
-    const ConditionalKey key(*KernelNames::DrSpaceMap);
-    (*currentTable_)[key].set(inner_keys::Dr::Id::FaceDerivatives, faceDerivativesPtrs);
-    (*currentTable_)[key].set(inner_keys::Dr::Id::Trace, tracePtrs);
-    (*currentTable_)[key].set(inner_keys::Dr::Id::QInterpolated, qInterpolatedPtrs);
-    (*currentTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTPtrs);
   }
 }
 

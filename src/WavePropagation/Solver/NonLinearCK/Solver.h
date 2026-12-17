@@ -92,8 +92,8 @@ struct Solver {
   /// face; a fault face supplies its flux through the fault, and takes no corrector.
   static constexpr bool CorrectsFaultFaces = false;
 
-  /// The device kernels of a face take one face, with a member of their family per side, as the
-  /// host kernels do (see kernels::FusesFaces).
+  /// The device kernels of a face take one face, as the host kernels do (see
+  /// kernels::FusesFaces).
   static constexpr bool FusesFaces = false;
 
   /// The trace of a step folds into the buffer of a coarser neighbour by a kernel of its own

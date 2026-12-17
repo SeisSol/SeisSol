@@ -103,7 +103,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     krnl.fluxConstant = localIntegration.nApNm1[face];
     krnl.fluxDissipation = neighboringIntegration.nAmNm1[face];
     krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
-    krnl.execute(face, cellInformation.traceSides[face]);
+    krnl.execute(face);
   }
 
   real* dofs = data.template get<LTS::Dofs>();
@@ -130,10 +130,10 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearNeighborData<Cfg>, nAmNm1Shear);
 
   // The flux of every face that takes a corrector, from the two traces of the face, into the
-  // state: a batch per face and side of it (kernels::FusesFaces), with the operands of the face
+  // state: a batch per face (kernels::FusesFaces), with the operands of the face
   // where the integration data of the cell (the constant part) and of the neighbor (the two parts
   // of the dissipation) keep them, as on the host.
-  kernels::internal::runFaceSideBatches<Cfg>(
+  kernels::internal::runFaceBatches<Cfg>(
       deviceCorrectorPrototype_,
       *KernelNames::FaceCorrector,
       *ComputationKind::None,
@@ -219,7 +219,7 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
           cellDrMapping[face].side, cellDrMapping[face].faceRelation);
       continue;
     }
-    estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face, 0);
+    estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face);
     // the two traces and the pair of the face, in two parts
     reals += 2 * Solver<Cfg>::FaceTraceSize + 3 * tensor::AplusT<Cfg>::size();
   }

@@ -286,18 +286,16 @@ auto mathMatrix(const ViewT& view, std::size_t rows, std::size_t columns) -> Eig
 }
 
 /// Adds the corrector of every face of the cell to `update`, from the traces of `dofs` and, as
-/// what the neighbour wrote on a face, `neighborTrace(side)`; each face writes its traces in
-/// another parametrisation than the one before.
+/// what the neighbour wrote on a face in its parametrisation of it, `neighborTrace(own, side)`.
 template <typename Cfg, typename NeighborTraceT>
 void addCorrectors(const Real<Cfg>* dofs,
                    const NeighborTraceT& neighborTrace,
                    const LocalIntegrationData<Cfg>& local,
                    Real<Cfg>* update) {
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    const std::size_t traceSide = side % 2;
     alignas(Alignment) FaceTraceT<Cfg> own{};
-    writeFaceTrace<Cfg>(dofs, side, traceSide, own.data());
-    applyFaceCorrector<Cfg>(own.data(), neighborTrace(own, side), local, side, traceSide, update);
+    writeFaceTrace<Cfg>(dofs, side, own.data());
+    applyFaceCorrector<Cfg>(own.data(), neighborTrace(own, side), local, side, update);
   }
 }
 
@@ -486,8 +484,8 @@ void constantState() {
 
     addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs.data(), update.data(), local);
 
-    // the neighbour's trace of a constant state is the cell's own, in either parametrisation of
-    // the face
+    // the neighbour's trace of a constant state is the cell's own, which the reflection of the
+    // face keeps
     addCorrectors<Cfg>(
         dofs.data(),
         [&](const FaceTraceT<Cfg>& own, std::size_t /*side*/) { return own.data(); },

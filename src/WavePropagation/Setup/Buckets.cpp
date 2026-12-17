@@ -20,7 +20,6 @@
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -122,7 +121,11 @@ void checkCrossing(const LTS::Storage& storage,
 
 /// Lays out the traces and the face buffers of the cells of `layer`, of the configuration `Cfg`,
 /// in the bucket of its buffers (as offsets, see BucketManager), the face buffers that cross to
-/// another rank contiguously per region of `regions`; returns those regions.
+/// another rank contiguously per region of `regions`; returns those regions. The four traces of a
+/// cell lie one after the other, a block (modes, quantities, face) that a kernel can write at once.
+/// A neighbor at the same time step on this rank reads the trace of the face there; one on another
+/// rank reads a buffer of the face, which the cell copies its trace into
+/// (ComputationKind::WithGtsBuffers).
 template <typename Cfg>
 std::vector<solver::RemoteCluster> allocateTransferInfo(
     const LTS::Storage& storage, LTS::Layer& layer, const std::vector<RemoteCellRegion>& regions) {
@@ -151,40 +154,42 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
     }
   }
 
-  // what a cell writes on a face for the neighbor across it; the trace of its time integral is
-  // that buffer where the neighbor runs at the same time step
+  // what a cell writes on a face for the neighbor across it, apart from its traces
   const auto allocateBuffer = [&](std::size_t index, std::size_t face) {
     const auto type = cellInformation[index].ltsSetup.faceBuffer(face).value();
     auto* offset = manager.markAllocate<Real<Cfg>>(bufferSize<Cfg>(type) * typeSize);
     faceBuffers[index][face] = offset;
     faceBuffersDevice[index][face] = offset;
-    if (type == BufferType::StepIntegrals && !ghost) {
+  };
+  // the traces of the four faces of a cell, one after the other (the allocations are not padded)
+  const auto allocateTraces = [&](std::size_t index) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      auto* offset = manager.markAllocate<Real<Cfg>>(TraceSize * typeSize);
       faceTraces[index][face] = offset;
       faceTracesDevice[index][face] = offset;
     }
   };
-  const auto allocateTrace = [&](std::size_t index, std::size_t face) {
-    auto* offset = manager.markAllocate<Real<Cfg>>(TraceSize * typeSize);
-    faceTraces[index][face] = offset;
-    faceTracesDevice[index][face] = offset;
-  };
 
   // Everything of the cells [begin, end) that stays on this rank: the traces of a cell, and what it
   // writes on a face whose neighbor is not one of the cells `crossing` says cross to another rank.
+  // A neighbor at the same time step reads the trace itself.
   const auto localPass = [&](std::size_t begin, std::size_t end, const auto& crossing) {
     if (ghost) {
       return;
     }
     for (std::size_t index = begin; index < end; ++index) {
+      allocateTraces(index);
       const auto& ltsSetup = cellInformation[index].ltsSetup;
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         const auto type = ltsSetup.faceBuffer(face);
-        const bool crosses = crossing(index, face);
-        if (type.has_value() && !crosses) {
-          allocateBuffer(index, face);
+        if (!type.has_value() || crossing(index, face)) {
+          continue;
         }
-        if (type != BufferType::StepIntegrals) {
-          allocateTrace(index, face);
+        if (type == BufferType::StepIntegrals) {
+          faceBuffers[index][face] = faceTraces[index][face];
+          faceBuffersDevice[index][face] = faceTracesDevice[index][face];
+        } else {
+          allocateBuffer(index, face);
         }
       }
     }
@@ -243,8 +248,6 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
                      [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });
   if (!ghost) {
     layer.setEntrySize<LTS::ZeroFaceTrace>(TraceSize * sizeof(Real<Cfg>));
-    layer.setEntrySize<LTS::TraceSideOperators>(kernels::traceSideOperatorsSize<Cfg>() *
-                                                sizeof(Real<Cfg>));
   }
 
   return remoteClusters;
@@ -287,7 +290,6 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
   if (layer.getIdentifier().halo != HaloType::Ghost) {
     std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, Real<Cfg>{0});
-    kernels::writeTraceSideOperators<Cfg>(layer.var<LTS::TraceSideOperators>(Cfg()));
   }
 
   Real<Cfg>* buffers = nullptr;

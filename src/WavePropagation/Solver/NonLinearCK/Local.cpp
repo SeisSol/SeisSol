@@ -134,9 +134,8 @@ void Local<Cfg>::computeBatchedIntegral(
     krnl.execute();
   }
 
-  // the trace of what the cell transports on every face, a batch per face and side of it
-  // (kernels::FusesFaces)
-  kernels::internal::runFaceSideBatches<Cfg>(
+  // the trace of what the cell transports on every face, a batch per face (kernels::FusesFaces)
+  kernels::internal::runFaceBatches<Cfg>(
       deviceFaceTracePrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::None,
@@ -169,7 +168,7 @@ PerformanceEstimate
     Local<Cfg>::metrics(const std::array<FaceType, Cell::NumFaces>& /*faceTypes*/) const {
   auto estimate = PerformanceEstimate::fromKernel<kernel::damageCellIntegral<Cfg>>();
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    estimate += PerformanceEstimate::fromKernel<kernel::faceTrace<Cfg>>(face, 0);
+    estimate += PerformanceEstimate::fromKernel<kernel::faceTrace<Cfg>>(face);
   }
 
   std::uint64_t reals = 0;

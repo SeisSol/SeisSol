@@ -22,6 +22,7 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
+#include "WavePropagation/Physics/FaceTraces.h"
 
 #include <array>
 #include <cmath>
@@ -332,12 +333,12 @@ TEST_CASE_TEMPLATE("A face trace read at a point of a fault is the field there" 
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   using real = Real<Cfg>;
-  // The fault output reads either side at a point from the traces the two write on the face, with
-  // the face basis at the point in the reference face of the plus side (getFaceBasisFunctions).
-  // The plus side writes its traces in its own parametrisation of the face, the minus side
-  // reflected into it, so the trace of either side read there is its field at the point of its
-  // own cell the face point maps to: through the face itself for the plus side, and through the
-  // face as the neighbour sees it for the minus side.
+  // The fault output reads either side at a point from the trace it writes on the face, in its own
+  // parametrisation of the face, with the face basis at the point in the reference face of that
+  // side (getFaceBasisFunctions): the trace read there is its field at the point of its own cell
+  // the face point maps to. The corrector and the fault read the trace of the other side through
+  // the reflection of the face (init::traceReflection): reflected, the trace read at a point of
+  // the face as the neighbour sees it is the field at the point of the cell it maps to.
   constexpr auto BasisDim = multisim::BasisDim<Cfg>;
   constexpr std::size_t Basis = tensor::I<Cfg>::Shape[BasisDim];
   constexpr std::size_t Quantities = tensor::I<Cfg>::Shape[BasisDim + 1];
@@ -368,7 +369,12 @@ TEST_CASE_TEMPLATE("A face trace read at a point of a fault is the field there" 
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
       krnl.I = field.data();
       krnl.faceTrace = trace.data();
-      krnl.execute(face, side);
+      krnl.execute(face);
+      if (side == 1) {
+        // the trace in the parametrisation of the neighbour
+        const auto own = trace;
+        reflectFaceTrace<Cfg>(own.data(), trace.data());
+      }
       const auto traceView = init::faceTrace<Cfg>::view::create(trace.data());
 
       const geometry::ReferenceFaceMap plus(face);

@@ -95,13 +95,13 @@ PlusMinusBasisFunctions<Cfg>
                                const geometry::CellTransform& plusTransform,
                                const geometry::CellTransform& minusTransform);
 
-/// The face basis of the configuration `Cfg` at the point `pointCoords` of the face `plusSide` of
-/// the cell of `plusTransform` (the plus side of a fault face), in the parametrisation of that
-/// cell: the one the traces of both sides on the fault face are written in.
+/// The face basis of the configuration `Cfg` at the point `pointCoords` of the face `side` of the
+/// cell of `transform` (either side of a fault face), in the parametrisation of that cell: the one
+/// the cell writes its traces on the face in.
 template <typename Cfg>
 BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
-                                       const geometry::CellTransform& plusTransform,
-                                       std::size_t plusSide);
+                                       const geometry::CellTransform& transform,
+                                       std::size_t side);
 
 /// The basis functions of the configuration `Cfg` of the two sides at a point, given in the
 /// reference cell of either side
@@ -110,11 +110,11 @@ PlusMinusBasisFunctions<Cfg>
     getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
                                const geometry::CellTransform::VectorEigenT& minusReference);
 
-/// The face basis of the configuration `Cfg` at the point `plusReference` of the reference cell of
-/// the plus side, on its face `plusSide`, in the parametrisation of that cell (see above).
+/// The face basis of the configuration `Cfg` at the point `reference` of the reference cell of
+/// either side, on its face `side`, in the parametrisation of that cell (see above).
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
-                                       std::size_t plusSide);
+BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                       std::size_t side);
 
 /**
  * The point of a face closest to a point in space, as a face coordinate: Gauss-Newton on the

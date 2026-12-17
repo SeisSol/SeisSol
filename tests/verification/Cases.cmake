@@ -98,7 +98,8 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
 # four times the CFL limit. It rescales the material of a cell, not the samples
 # of a material that varies inside the cell, which a build with MATERIAL_NODAL
-# forms its operator from, and such a build stops a run that asks for it.
+# forms its operator from, as one with CURVILINEAR does for its curved cells,
+# and such a build stops a run that asks for it.
 seissol_add_minitest(
     NAME itm-box48
     MESH box48

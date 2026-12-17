@@ -1154,15 +1154,15 @@ class ADERDGBase(ABC):
             )
         return statements
 
-    def ownTractionStatements(self, face, side, source, target):
+    def ownTractionStatements(self, face, source, target):
         """The normal flux of the cell's own trace `source` on the face `face`,
         in the momentum rows, added to `target` (_configureCurvedSplit): read
-        at the points of the face as the corrector reads the jump there, from
-        the side of the face the cell is on."""
+        at the points of the face as the corrector reads the jump there, in the
+        cell's own parametrisation of the face."""
         return self.nodalFlux(
             source,
             target,
-            self.traceToFace[side][self.t("nl")],
+            self.traceToFace[self.t("nl")],
             self.faceLift(face),
             [self.ownTractionCoefficients[a] for a in self._ownTractionIndices],
             structures=[self.ownTractionStructure[a] for a in self._ownTractionIndices],
@@ -1438,40 +1438,37 @@ class ADERDGBase(ABC):
         writes the trace of its time derivatives instead, and the cell evaluates
         that over its own interval (addTraces).
 
+        Every cell writes its traces in its own parametrisation of the face.
         The two cells sharing a face parametrise it differently: each sees the
         other's parametrisation reflected, by R = M2^-1 fP(0), which is its own
-        inverse (the face orientation index is zero on every interior face).
-        Each face therefore has one parametrisation both of its traces are
-        written in, the one of the cell the setup calls side 0 of the face; the
-        other side writes its trace reflected, R rT(i). The corrector forms the
-        jump of the two traces as they are and reads it at its own points, which
-        for side 1 means through the reflection: V2m R, a renumbering of the
-        rows of V2m. Where the flux is one matrix per side, side 1 lifts through
-        it, rDivM(i) fP(0) instead of rDivM(i) M2.
+        inverse (the face orientation index is zero on every interior face,
+        which the canonical vertex numbering ensures and the setup checks). So
+        the corrector reads the neighbour's trace through R (traceReflection),
+        one constant for every face, and works in the cell's own
+        parametrisation from there: it forms the jump of its own trace and the
+        reflected one, reads it at its points through V2m (traceToFace) or
+        applies the flux to it and lifts it through rDivM(i) M2 (traceLift).
 
         The traces carry no padding: a face has as many modes as its basis,
         which is what the cells exchange.
 
-        Where the trace selects modes (tracesSelectModes), so does R rT(i), R
-        renumbering the face modes, and the trace matrices take a sparse layout
-        (traceMatrixArgs): writing a trace gathers modes of the cell rather than
-        multiplying the bounding box of a matrix of zeros and ones. Their
-        entries below TraceZeroTolerance of the largest are rounding of the
-        matrix files they are formed from, and are dropped.
+        Where the trace selects modes (tracesSelectModes), the trace matrices
+        take a sparse layout (traceMatrixArgs): writing a trace gathers modes of
+        the cell rather than multiplying the bounding box of a matrix of zeros
+        and ones; there R renumbers the face modes. Their entries below
+        TraceZeroTolerance of the largest are rounding of the matrix files they
+        are formed from, and are dropped.
         """
         modes = self.num2DBasisFunctions()
         self.traceMatrix = tensor_collection_from_constant_expression(
             "faceTraceMatrix",
-            lambda i, side: (
-                self.db.rT[i][self.t("ml")]
-                if side == 0
-                else self.db.M2inv["mn"] * self.db.fPrT[i][self.t("nl")]
-            ),
-            simpleParameterSpace(4, 2),
+            lambda i: self.db.rT[i][self.t("ml")],
+            simpleParameterSpace(4),
             target_indices=self.t("ml"),
             tensor_args=self.traceMatrixArgs("faceTraceMatrix"),
             zero_tolerance=self.TraceZeroTolerance,
         )["faceTraceMatrix"]
+        self.traceReflection = self._configureTraceReflection()
         # the trace of what a cell transports, which is its state wherever the
         # flux is linear in it
         shape = (modes, self.numTransportQuantities())
@@ -1486,21 +1483,14 @@ class ADERDGBase(ABC):
             shape,
         )
         if self.nodalFaceFlux:
-            # the jump read at the points of the face, from either side
-            self.traceToFace = tensor_collection_from_constant_expression(
+            # the jump read at the points of the face
+            self.traceToFace = tensor_from_constant_expression(
                 "traceToFace",
-                lambda side: (
-                    self.db.V2mToFaceQuad[self.t("nm")]
-                    if side == 0
-                    else self.db.V2mToFaceQuad[self.t("nk")]
-                    * self.db.M2inv["kj"]
-                    * self.db.fP[0][self.t("jm")]
-                ),
-                simpleParameterSpace(2),
+                self.db.V2mToFaceQuad[self.t("nm")],
                 target_indices=self.t("nm"),
                 tensor_args={"alignStride": self.alignStride("traceToFace")},
                 zero_tolerance=1e-14,
-            )["traceToFace"]
+            )
             self.traceJump = self.nodalTemporary("traceJump", shape)
             # one set of scalars per face: the corrector applies them to the jump
             faceNodes = self.numFaceFluxPoints()
@@ -1511,9 +1501,8 @@ class ADERDGBase(ABC):
         else:
             self.traceLift = tensor_collection_from_constant_expression(
                 "traceLift",
-                lambda i, side: self.db.rDivM[i][self.t("km")]
-                * (self.db.M2["mn"] if side == 0 else self.db.fP[0][self.t("mn")]),
-                simpleParameterSpace(4, 2),
+                lambda i: self.db.rDivM[i][self.t("km")] * self.db.M2["mn"],
+                simpleParameterSpace(4),
                 target_indices=self.t("kn"),
                 tensor_args={"alignStride": self.alignStride("traceLift")},
                 zero_tolerance=1e-14,
@@ -1524,79 +1513,86 @@ class ADERDGBase(ABC):
             # the jump of the two traces, which the corrector applies the flux to
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
-            self._configureTraceSides()
+            self._configureFusedFaces()
 
-    def fusesFaces(self, target):
-        """Whether the face kernels of a target take the four faces of a cell
-        in one kernel, with the side of each face as data
-        (_configureTraceSides): on the device, where a launch costs more than
-        applying the reflection of a side does. The host keeps a kernel per
-        face and side, where the reflection is folded into the operators."""
-        return target == "gpu"
+    def _configureTraceReflection(self):
+        """R = M2^-1 fP(0), what the parametrisation of a face by one of its
+        cells is in the other's (see _configureTraces), as the operator the
+        corrector reads the neighbour's trace through. Checked to be its own
+        inverse, which is what lets either cell of a face apply the same one.
 
-    def traceSideArgs(self, name):
-        """The tensor arguments of the side operators (_configureTraceSides): a
-        sparse layout of the pattern they share, which the old GPU interface
-        reads as dense (see traceMatrixArgs)."""
-        oldGpu = self.kwargs.get("old_gpu_interface", True) and "gpu" in (
-            self.kwargs.get("targets") or []
-        )
-        if oldGpu:
-            return {"alignStride": self.alignStride(name)}
-        return {"memoryLayoutClass": CSCMemoryLayout, "alignStride": False}
-
-    def _configureTraceSides(self):
-        """The side of a face as data, for the kernels that take the four faces
-        of a cell at once (fusesFaces).
-
-        The operators of side 1 of a face are those of side 0 with the
-        reflection R = M2^-1 fP(0) applied (see _configureTraces): the trace
-        R rT(i), the lift L(i, 0) R, the points V(0) R. A kernel over the four
-        faces of a cell applies the operators of side 0 and, between the trace
-        and what reads it, the operator of the side of each face, I or R, which
-        it reads where the cell points it (traceSide). The two are stored by
-        the pattern they share (traceSideOperator), so that the kernel is the
-        same for either: in the Bernstein basis R renumbers the face modes and
-        a row of the union has two entries at most; in a hierarchical basis R
-        keeps the degree of a mode, and the union is the blocks of the
-        degrees, which keeps a trace that reaches the modes up to a degree
-        there.
-
-        The four faces of a kernel read their operators at once, so each has
-        tensors of its own: its two traces (faceTraces, faceTracesNeighbor),
-        and the operator of the corrector in the shape the cell carries it,
-        laid out as the one of a single face (faceAplusT, or the rotation and
-        the scalars per point).
-        """
-        name = "traceSideOperator"
+        In the Bernstein basis it renumbers the face modes, one entry per row;
+        in a hierarchical basis it keeps the degree of a mode, and its entries
+        are the blocks of the degrees. Stored by its entries, which the old GPU
+        interface (gemmforge and chainforge) reads as dense (see
+        traceMatrixArgs)."""
+        name = "traceReflection"
         modes = self.num2DBasisFunctions()
         reflection = dense(self.db.M2inv, self.transpose(self.db.M2inv.name())) @ dense(
             self.db.fP[0], self.transpose(self.db.fP[0].name())
         )
         scale = np.max(np.abs(reflection))
         reflection[np.abs(reflection) <= self.TraceZeroTolerance * scale] = 0.0
-        operators = [np.eye(modes), reflection]
-        pattern = (operators[0] != 0.0) | (operators[1] != 0.0)
-        # face mode by face mode, what checkSideKeeps reads
-        self._traceSidePattern = pattern
-        if self.transpose(name):
-            operators = [operator.T for operator in operators]
-            pattern = pattern.T
-        entries = list(zip(*np.nonzero(pattern)))
-        args = self.traceSideArgs(name)
-        self.traceSideOperator = [
-            Tensor(
-                f"{name}({side})",
-                pattern.shape,
-                spp={entry: repr(float(operator[entry])) for entry in entries},
-                **args,
+        deviation = np.abs(reflection @ reflection - np.eye(modes)).max()
+        if deviation > 1e-10:
+            raise ValueError(
+                f"the reflection of a face is not its own inverse ({deviation})"
             )
-            for side, operator in enumerate(operators)
-        ]
-        self.traceSide = [
-            Tensor(f"traceSide({face})", pattern.shape, spp=pattern, **args)
-            for face in range(4)
-        ]
+        stored = reflection.T if self.transpose(name) else reflection
+        oldGpu = self.kwargs.get("old_gpu_interface", True) and "gpu" in (
+            self.kwargs.get("targets") or []
+        )
+        args = (
+            {"alignStride": self.alignStride(name)}
+            if oldGpu
+            else {"memoryLayoutClass": CSCMemoryLayout, "alignStride": False}
+        )
+        return Tensor(
+            name,
+            stored.shape,
+            spp={
+                index: repr(float(value))
+                for index, value in np.ndenumerate(stored)
+                if value != 0.0
+            },
+            **args,
+        )
+
+    def fusesFaces(self, target):
+        """Whether the face kernels of a target take the four faces of a cell
+        in one kernel (_configureFusedFaces): on the device, where a launch
+        costs more than a face does. The host keeps a kernel per face."""
+        return target == "gpu"
+
+    def blocksFaceTraces(self):
+        """Whether the kernel that takes the four faces of a cell at once writes
+        their traces as one product of the time integral with the four trace
+        matrices stacked (faceTraceStack), into the block the four traces of a
+        cell lie in -- the face modes, the quantities, the faces, without
+        padding (faceTracesBlock): where TensorForge stores a stacked product as
+        that block (trace_blocks, its feature row_blocks), and the traces are
+        not transposed for fused simulations. Otherwise it writes them as four
+        outputs into the block."""
+        return (
+            bool(self.kwargs.get("trace_blocks", False))
+            and self.multipleSimulations == 1
+            and any(
+                self.fusesFaces(target) for target in self.kwargs.get("targets") or []
+            )
+        )
+
+    def _configureFusedFaces(self):
+        """The tensors of the kernels that take the four faces of a cell at
+        once (fusesFaces).
+
+        The four faces of such a kernel read their operands at once, so each
+        has tensors of its own: its two traces (faceTraces, faceTracesNeighbor),
+        and the operator of the corrector in the shape the cell carries it,
+        laid out as the one of a single face (faceAplusT, or the rotation and
+        the scalars per point). The operators of the traces and of the
+        reflection are constants, the same for every cell.
+        """
+        modes = self.num2DBasisFunctions()
         shape = (modes, self.numTransportQuantities())
         self.faceTraces, self.faceTracesNeighbor = (
             [
@@ -1611,6 +1607,34 @@ class ADERDGBase(ABC):
             ]
             for base in ("faceTraces", "faceTracesNeighbor")
         )
+        if self.blocksFaceTraces():
+            self.faceTracesBlock = OptionalDimTensor(
+                "faceTracesBlock",
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                (modes, self.numTransportQuantities(), 4),
+            )
+            stack = np.stack(
+                [
+                    dense(
+                        self.traceMatrix[face],
+                        self.transpose(self.traceMatrix[face].name()),
+                    )
+                    for face in range(4)
+                ],
+                axis=1,
+            )
+            self.faceTraceStack = Tensor(
+                "faceTraceStack",
+                stack.shape,
+                spp={
+                    index: repr(float(value))
+                    for index, value in np.ndenumerate(stack)
+                    if value != 0.0
+                },
+                alignStride=False,
+            )
         if self.nodalFaceFlux:
             rotation = self.faceRotation()
             self.faceRotations = [
@@ -1631,7 +1655,7 @@ class ADERDGBase(ABC):
 
     def faceOperands(self, face):
         """What the corrector of a face reads of the cell in a kernel that takes
-        the four faces of a cell at once (_configureTraceSides)."""
+        the four faces of a cell at once (_configureFusedFaces)."""
         if self.nodalFaceFlux:
             return {
                 "rotation": self.faceRotations[face],
@@ -1639,30 +1663,18 @@ class ADERDGBase(ABC):
             }
         return {"fluxMatrix": self.faceAplusT[face]}
 
-    def sideStatement(self, target, sideOperator, source, indices="mq"):
-        """target = the side operator applied to source (_configureTraceSides):
-        `source` in the parametrisation of side 0 of a face, `target` in the
-        one of the side the operator stands for. `indices` names the face modes
-        first."""
-        inner = "z"
-        return (
-            target[indices]
-            <= sideOperator[self.t(indices[0] + inner)] * source[inner + indices[1:]]
-        )
+    def reflectedTrace(self, trace):
+        """The trace `trace`, which a neighbour wrote in its parametrisation of
+        a face, in the one of the cell: R applied to it (_configureTraces), as a
+        term indexed by the face modes and the quantities, "mq"."""
+        return self.traceReflection[self.t("mn")] * trace["nq"]
 
-    def traceCorrector(
-        self,
-        face,
-        side,
-        ownTrace=None,
-        neighborTrace=None,
-        sideOperator=None,
-        operands=None,
-    ):
+    def traceCorrector(self, face, ownTrace=None, neighborTrace=None, operands=None):
         """What the corrector of one face adds to the field the faces lift into:
         the flux of the two traces of the face, lifted into the cell, less the
         normal flux of the cell's own trace, since the volume term is in the
-        strong form (see volumeDerivatives).
+        strong form (see volumeDerivatives). The neighbour's trace is read
+        through the reflection of the face (_configureTraces).
 
         Where the flux is the scalars per point, it is the jump of the two
         traces that goes to the points, and the one set of scalars the face
@@ -1678,11 +1690,9 @@ class ADERDGBase(ABC):
         the one matrix, applied to the jump of the traces (the cell's own less
         the neighbour's), is the flux of both on every face.
 
-        Given a `sideOperator`, the corrector takes the side as data: it
-        applies the operator to the jump and goes on as side 0 does
-        (_configureTraceSides). `operands` are the tensors of the face it
-        reads the operator of the corrector from (faceOperands); the ones of
-        the single face a kernel applies otherwise.
+        `operands` are the tensors of the face it reads the operator of the
+        corrector from (faceOperands); the ones of the single face a kernel
+        applies otherwise.
         """
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
@@ -1690,28 +1700,22 @@ class ADERDGBase(ABC):
         target = self.extendedQTensor()
         jump = self.definedOnce(self.traceJump)
         if self.nodalFaceFlux:
-            statements = [jump["mq"] <= neighbor["mq"] - own["mq"]]
-        else:
-            statements = [jump["mq"] <= own["mq"] - neighbor["mq"]]
-        if sideOperator is not None:
-            sided = self.definedOnce(self.traceJump)
-            statements.append(self.sideStatement(sided, sideOperator, jump))
-            jump, side = sided, 0
-        if self.nodalFaceFlux:
+            statements = [jump["mq"] <= self.reflectedTrace(neighbor) - own["mq"]]
             return statements + self.nodalFlux(
                 jump,
                 target,
-                self.traceToFace[side][self.t("nl")],
+                self.traceToFace[self.t("nl")],
                 self.faceLift(face),
                 operands.get("coefficients", self.fluxCoefficients),
                 rotation=operands.get("rotation"),
             )
+        statements = [jump["mq"] <= own["mq"] - self.reflectedTrace(neighbor)]
         product = self.definedOnce(self.traceProduct)
         fluxMatrix = operands.get("fluxMatrix", self.AplusT)
         return statements + [
             product["mp"] <= jump["mq"] * fluxMatrix["qp"],
             target["kp"]
-            <= target["kp"] + self.traceLift[face, side][self.t("km")] * product["mp"],
+            <= target["kp"] + self.traceLift[face][self.t("km")] * product["mp"],
         ]
 
     def faceDerivativeTraces(self):
@@ -1770,76 +1774,44 @@ class ADERDGBase(ABC):
                 reached = max(reached, int(rows.max()) + 1)
         return reached
 
-    def faceDerivativeStatements(self, face, side, sideOperator=None):
+    def faceDerivativeStatements(self, face):
         """The traces of the time derivatives on one face, see
-        faceDerivativeTraces. Given a `sideOperator`, the traces of side 0
-        with the side of the face as data (_configureTraceSides)."""
+        faceDerivativeTraces, in the cell's own parametrisation of the face."""
         statements = []
         for k, (trace, derivative) in enumerate(
             zip(self.faceDerivativeTraces(), self.dQs)
         ):
             matrix = (
-                self.faceTraceOfDegree(face, side, self.order - 1 - k)
+                self.faceTraceOfDegree(face, self.order - 1 - k)
                 if self.derivativesByDegree() and k > 0
-                else self.traceMatrix[face, side]
+                else self.traceMatrix[face]
             )
-            if sideOperator is None:
-                statements.append(
-                    trace["mq"] <= matrix[self.t("ml")] * derivative["lq"]
-                )
-                continue
-            self.checkSideKeeps(trace)
-            gathered = self.definedOnce(trace)
-            statements.append(gathered["mq"] <= matrix[self.t("ml")] * derivative["lq"])
-            statements.append(self.sideStatement(trace, sideOperator, gathered))
+            statements.append(trace["mq"] <= matrix[self.t("ml")] * derivative["lq"])
         return statements
-
-    def checkSideKeeps(self, trace):
-        """Refuses a trace that reaches the face modes up to a degree where the
-        side operators do not keep it there (_configureTraceSides): the trace
-        of the other side has to have the pattern of the trace of side 0."""
-        pattern = trace.spp().as_ndarray()
-        if isinstance(trace, OptionalDimTensor) and trace.hasOptDim():
-            pattern = pattern.any(axis=trace.optPos())
-        reached = (
-            int(np.nonzero(pattern.any(axis=tuple(range(1, pattern.ndim))))[0].max())
-            + 1
-        )
-        if self._traceSidePattern[reached:, :reached].any():
-            raise ValueError(
-                f"the side operators take the first {reached} face modes of "
-                f"{trace.name()} beyond them"
-            )
 
     def faceTracesStatements(self):
         """The traces of the time integral of a cell on its four faces, each in
-        the parametrisation of the side its face takes (_configureTraceSides):
-        the trace of side 0, then the side operator of the face."""
-        statements = []
-        for face in range(4):
-            gathered = self.definedOnce(self.faceTraces[face])
-            statements.append(
-                gathered["mq"] <= self.traceMatrix[face, 0][self.t("ml")] * self.I["lq"]
-            )
-            statements.append(
-                self.sideStatement(
-                    self.faceTraces[face], self.traceSide[face], gathered
-                )
-            )
-        return statements
+        the cell's own parametrisation of the face (_configureFusedFaces): one
+        product into the block of the four (blocksFaceTraces), or four."""
+        if self.blocksFaceTraces():
+            return [
+                self.faceTracesBlock["mqf"] <= self.faceTraceStack["mfl"] * self.I["lq"]
+            ]
+        return [
+            self.faceTraces[face]["mq"]
+            <= self.traceMatrix[face][self.t("ml")] * self.I["lq"]
+            for face in range(4)
+        ]
 
     def faceCorrectorsStatements(self):
         """The correctors of the four faces of a cell (traceCorrector), each
-        with the side of its face as data and the operands of its face
-        (_configureTraceSides)."""
+        with the operands of its face (_configureFusedFaces)."""
         statements = []
         for face in range(4):
             statements += self.traceCorrector(
                 face,
-                0,
                 ownTrace=self.faceTraces[face],
                 neighborTrace=self.faceTracesNeighbor[face],
-                sideOperator=self.traceSide[face],
                 operands=self.faceOperands(face),
             )
         return statements
@@ -1868,14 +1840,12 @@ class ADERDGBase(ABC):
         """The kernels of the face traces (see _configureTraces): the trace of
         the time integral of a cell on one of its faces, the traces of its time
         derivatives on one face, their evaluation over an interval, and the
-        corrector of one face. A family is indexed by the face and by the side
-        of the face the cell is on.
+        corrector of one face. A family is indexed by the face.
 
-        A target that takes the side as data (fusesFaces) has a kernel for
+        A target that fuses the faces of a cell (fusesFaces) has a kernel for
         the traces of the time integral on the four faces of a cell
-        (faceTraces), one for the correctors of the four (faceCorrectors), and
-        a family of the traces of the time derivatives indexed by the face
-        alone."""
+        (faceTraces) and one for the correctors of the four (faceCorrectors)
+        in place of the families of one face."""
         for target in targets:
             prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
@@ -1885,47 +1855,34 @@ class ADERDGBase(ABC):
                         self.faceTracesStatements(),
                         target=target,
                     )
-                    generator.addFamily(
-                        f"{prefix}faceDerivatives",
-                        simpleParameterSpace(4),
-                        lambda face: self.faceDerivativeStatements(
-                            face, 0, self.traceSide[face]
-                        ),
-                        target=target,
-                    )
                     generator.add(
                         f"{prefix}faceCorrectors",
                         self.faceCorrectorsStatements(),
                         target=target,
                     )
-                    generator.add(
-                        f"{prefix}faceDerivativesAtTime",
-                        self.faceDerivativesAtTimeStatements(),
+                else:
+                    generator.addFamily(
+                        f"{prefix}faceTrace",
+                        simpleParameterSpace(4),
+                        lambda i: self.faceTrace["mq"]
+                        <= self.traceMatrix[i][self.t("ml")] * self.I["lq"],
                         target=target,
                     )
-                    continue
-                generator.addFamily(
-                    f"{prefix}faceTrace",
-                    simpleParameterSpace(4, 2),
-                    lambda i, side: self.faceTrace["mq"]
-                    <= self.traceMatrix[i, side][self.t("ml")] * self.I["lq"],
-                    target=target,
-                )
+                    generator.addFamily(
+                        f"{prefix}faceCorrector",
+                        simpleParameterSpace(4),
+                        self.traceCorrector,
+                        target=target,
+                    )
                 generator.addFamily(
                     f"{prefix}faceDerivatives",
-                    simpleParameterSpace(4, 2),
+                    simpleParameterSpace(4),
                     self.faceDerivativeStatements,
                     target=target,
                 )
                 generator.add(
                     f"{prefix}faceDerivativesAtTime",
                     self.faceDerivativesAtTimeStatements(),
-                    target=target,
-                )
-                generator.addFamily(
-                    f"{prefix}faceCorrector",
-                    simpleParameterSpace(4, 2),
-                    self.traceCorrector,
                     target=target,
                 )
 
@@ -2468,15 +2425,15 @@ class ADERDGBase(ABC):
         embedding = self.embeddingOperator(self.order - 1 - k)
         return embedding[self.t(indices[0] + inner)] * derivative[inner + indices[1:]]
 
-    def faceTraceOfDegree(self, face, side, degree):
+    def faceTraceOfDegree(self, face, degree):
         """The face trace (traceMatrix) of a field given in the basis of a degree,
         in the leading rows of a tensor of the cell: the trace times the
         embedding of that degree, into the face basis of the cell."""
-        name = f"faceTraceOfDegree({face},{side},{degree})"
+        name = f"faceTraceOfDegree({face},{degree})"
         if not hasattr(self, "_faceTracesOfDegree"):
             self._faceTracesOfDegree = {}
         if name not in self._faceTracesOfDegree:
-            tensor = self.traceMatrix[face, side]
+            tensor = self.traceMatrix[face]
             trace = dense(tensor, self.transpose(tensor.name()))
             folded = trace @ self.embeddingOfDegree(degree)
             scale = np.max(np.abs(folded))
@@ -3027,11 +2984,11 @@ class ADERDGBase(ABC):
         include_tensors.add(self.db.samplingDirections)
         include_tensors.add(self.db.M2inv)
         include_tensors.add(self.db.ET)
-        # the reparametrisation of a shared face. The corrector reads it folded
-        # into the trace and the lift of the side that writes its traces
-        # reflected, and the setup of a face as a renumbering of the points of
-        # the face, so no kernel names it; it is what both are checked against,
-        # in every build, so it has to reach the generated code.
+        # the reparametrisation of a shared face. The corrector reads it as the
+        # reflection of the neighbour's trace (traceReflection), and the setup
+        # of a face as a renumbering of the points of the face, so no kernel
+        # names it; it is what both are checked against, in every build, so it
+        # has to reach the generated code.
         for orientation in self.db.fP.values():
             include_tensors.add(orientation)
         # what a face stores where its rotation is per point, where those points
@@ -3062,8 +3019,3 @@ class ADERDGBase(ABC):
         for family in (self.db.rDivM, self.db.fMrT):
             for member in family.values():
                 include_tensors.add(member)
-        # the operators of the two sides of a face, which the host hands to the
-        # kernels that take the side as data (_configureTraceSides); no kernel
-        # names them
-        for operator in getattr(self, "traceSideOperator", []):
-            include_tensors.add(operator)

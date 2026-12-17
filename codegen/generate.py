@@ -373,6 +373,11 @@ def main():
     custom_routine_generators = {}
 
     isOldGpuInterface = True
+    # Whether TensorForge stores a stacked product as the block the traces of a cell lie in, for the
+    # device backend of the build, so that the device writes the four traces of a cell as one product
+    # (see blocksFaceTraces in aderdg.py); elsewhere, and with a TensorForge without the feature
+    # row_blocks, as four outputs.
+    traceBlocks = False
 
     if "gpu" in targets:
         device_codegen = re.split(r"[,;]", cmdLineArgs.device_codegen.replace(" ", ""))
@@ -393,6 +398,8 @@ def main():
             import tensorforge
 
             isOldGpuInterface = False
+            supports = getattr(tensorforge, "supports", lambda *args, **kwargs: False)
+            traceBlocks = bool(supports("row_blocks", cmdLineArgs.device_backend))
 
             if tensorforge.use_fusedgemm_cost():
                 cost_estimators = FusedGemmsBoundingBoxCostEstimator
@@ -431,8 +438,6 @@ def main():
         "dQext",
         "fluxBuffer",
         "spaceTimePredictor",
-        "traceSide",
-        "traceSideOperator",
         "volumeFused",
         "w",
         # only the solver whose flux is nonlinear in its state (NonLinearCK):
@@ -502,6 +507,7 @@ def main():
         # serves them -- the memory layouts depend on it
         cmdArgsDict["targets"] = targets
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
+        cmdArgsDict["trace_blocks"] = traceBlocks
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 
@@ -931,6 +937,7 @@ def main():
                     f"{Generator.ROUTINES_FILE_NAME}.h",
                     "quantities.h",
                     "configboundary.h",
+                    LAYOUT_FILE,
                 ],
                 "inputs": [os.path.join(folder, EXCHANGE_FILE) for folder in folders],
             }

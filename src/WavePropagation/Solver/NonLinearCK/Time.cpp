@@ -294,7 +294,6 @@ void Spacetime<Cfg>::computeBatchedAder(
 template <typename Cfg>
 void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                             std::size_t face,
-                                            std::size_t side,
                                             real* faceDerivatives) {
   kernel::faceDerivatives<Cfg> krnl = faceDerivativesPrototype_;
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
@@ -305,7 +304,7 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                            yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
   }
   kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
-  krnl.execute(face, side);
+  krnl.execute(face);
 }
 
 template <typename Cfg>
@@ -314,8 +313,8 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  // a batch per face and side of it (kernels::FusesFaces)
-  kernels::internal::runFaceSideBatches<Cfg>(
+  // a batch per face (kernels::FusesFaces)
+  kernels::internal::runFaceBatches<Cfg>(
       deviceFaceDerivativesPrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::WithDerivatives,
@@ -346,8 +345,8 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
 
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
-  // both sides of a face cost the same
-  return PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(0, 0);
+  // every face costs the same
+  return PerformanceEstimate::fromKernel<kernel::faceDerivatives<Cfg>>(0);
 }
 
 template <typename Cfg>

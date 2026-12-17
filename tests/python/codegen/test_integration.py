@@ -782,9 +782,8 @@ class TestCurvedSplit:
 class TestFaceTraceLayout:
     """Where the trace of every function of the basis on a face is a function
     of the face basis or zero (Bernstein), a face trace selects modes of the
-    cell: its matrices are sparse, one entry per row on either side of a face,
-    and so are the traces of the derivatives kept in the bases of their
-    degrees. Where it is not (Dubiner), a trace fills its bounding box and its
+    cell: its matrices are sparse, one entry per row on every face, and so are
+    the traces of the derivatives kept in the bases of their degrees. Where it is not (Dubiner), a trace fills its bounding box and its
     matrices stay dense; so do they for the old GPU interface, which reads its
     operands as dense."""
 
@@ -814,10 +813,9 @@ class TestFaceTraceLayout:
     def test_bernstein_traces_of_lower_degrees_are_sparse(self):
         adg = self._elastic("bernstein", 6)
         for face in range(4):
-            for side in range(2):
-                for degree in range(adg.order - 1):
-                    matrix = adg.faceTraceOfDegree(face, side, degree)
-                    assert matrix.memoryLayout().isSparse()
+            for degree in range(adg.order - 1):
+                matrix = adg.faceTraceOfDegree(face, degree)
+                assert matrix.memoryLayout().isSparse()
 
     @pytest.mark.parametrize("order", [4, 6])
     def test_dubiner_traces_stay_dense(self, order):
@@ -832,23 +830,24 @@ class TestFaceTraceLayout:
             assert not matrix.memoryLayout().isSparse()
 
 
-class TestTraceSides:
-    """The device takes the four faces of a cell in one kernel and the side of
-    each face as data: the operators of side 1 of a face are those of side 0
-    with the reflection R = M2^-1 fP(0) applied -- the trace R T, the lift L R,
-    the points V R -- and the kernels apply the operators of side 0 with the
-    operator of the side of each face, I or R, in between, which the two store
-    by the pattern they share."""
+class TestTraceReflection:
+    """Every cell writes its traces in its own parametrisation of a face, and
+    the corrector reads the neighbour's through the reflection
+    R = M2^-1 fP(0), which relates the parametrisations of the two cells of an
+    interior face (whose orientation index is zero) and is its own inverse.
+    So the families of the traces, of the traces of the derivatives, of the
+    correctors and of the lifts are indexed by the face alone, and the device
+    takes the four faces of a cell in one kernel without a side."""
 
     @staticmethod
-    def _elastic(basis, order, nodal=False):
+    def _elastic(basis, order, nodal=False, trace_blocks=False, simulations=1):
         import importlib
 
         matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
         kwargs = dict(
             equations="elastic",
             order=order,
-            multipleSimulations=1,
+            multipleSimulations=simulations,
             matricesDir=str(matrices),
             memLayout=_default_memLayout(),
             numMechanisms=0,
@@ -860,6 +859,7 @@ class TestTraceSides:
             material_narrow_derivatives=False,
             targets=["cpu", "gpu"],
             old_gpu_interface=False,
+            trace_blocks=trace_blocks,
         )
         module = importlib.import_module("kernels.equations.elastic")
         return module.kernel_class(**kwargs)(**kwargs)
@@ -870,55 +870,52 @@ class TestTraceSides:
 
         return dense(tensor, adg.transpose(tensor.name()))
 
-    def _sides(self, adg):
-        identity, reflection = (self._dense(adg, t) for t in adg.traceSideOperator)
-        assert np.allclose(identity, np.eye(adg.num2DBasisFunctions()))
-        return reflection
-
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
-    @pytest.mark.parametrize("order", [4, 6])
-    def test_side_1_is_side_0_reflected(self, basis, order):
+    @pytest.mark.parametrize("order", [4, 6, 8])
+    def test_the_reflection_is_its_own_inverse(self, basis, order):
         adg = self._elastic(basis, order)
-        reflection = self._sides(adg)
-        for face in range(4):
-            trace = [self._dense(adg, adg.traceMatrix[face, side]) for side in range(2)]
-            lift = [self._dense(adg, adg.traceLift[face, side]) for side in range(2)]
-            scale = np.abs(trace[0]).max()
-            assert np.abs(trace[1] - reflection @ trace[0]).max() < 1e-12 * scale
-            scale = np.abs(lift[0]).max()
-            assert np.abs(lift[1] - lift[0] @ reflection).max() < 1e-12 * scale
+        reflection = self._dense(adg, adg.traceReflection)
+        modes = adg.num2DBasisFunctions()
+        assert reflection.shape == (modes, modes)
+        # to the rounding of the matrix files, as the generator checks it
+        assert np.abs(reflection @ reflection - np.eye(modes)).max() < 1e-10
 
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
-    def test_side_1_reads_the_points_reflected(self, basis):
-        adg = self._elastic(basis, 4, nodal=True)
-        assert adg.nodalFaceFlux
-        reflection = self._sides(adg)
-        points = [self._dense(adg, adg.traceToFace[side]) for side in range(2)]
-        scale = np.abs(points[0]).max()
-        assert np.abs(points[1] - points[0] @ reflection).max() < 1e-12 * scale
+    def test_the_reflection_is_the_reparametrisation_of_a_face(self, basis):
+        adg = self._elastic(basis, 6)
+        reflection = self._dense(adg, adg.traceReflection)
+        expected = self._dense(adg, adg.db.M2inv) @ self._dense(adg, adg.db.fP[0])
+        scale = np.abs(expected).max()
+        assert np.abs(reflection - expected).max() < 1e-12 * scale
 
     @pytest.mark.parametrize("order", [4, 6, 8])
-    def test_bernstein_sides_have_two_entries_a_row(self, order):
+    def test_bernstein_reflection_renumbers_the_face_modes(self, order):
         adg = self._elastic("bernstein", order)
-        reflection = self._sides(adg)
+        reflection = self._dense(adg, adg.traceReflection)
         assert (np.count_nonzero(reflection, axis=1) == 1).all()
         assert np.allclose(np.abs(reflection).sum(axis=1), 1.0)
-        pattern = adg.traceSide[0].spp().as_ndarray()
-        assert np.count_nonzero(pattern, axis=1).max() <= 2
+        assert adg.traceReflection.memoryLayout().isSparse()
 
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
-    def test_operands_and_operators_share_the_layout(self, basis):
-        """The host copies the operators where the cells point the operands of
-        the kernels, so the two have to be laid out alike."""
+    def test_the_operators_of_a_face_are_those_of_its_cell(self, basis):
         adg = self._elastic(basis, 6)
-        reference = adg.traceSideOperator[0]
-        entries = list(zip(*np.nonzero(reference.spp().as_ndarray())))
-        for tensor in adg.traceSideOperator[1:] + adg.traceSide:
-            assert type(tensor.memoryLayout()) is type(reference.memoryLayout())
-            for entry in entries:
-                assert tensor.memoryLayout().address(entry) == (
-                    reference.memoryLayout().address(entry)
-                )
+        for face in range(4):
+            trace = self._dense(adg, adg.traceMatrix[face])
+            expected = self._dense(adg, adg.db.rT[face])
+            assert np.abs(trace - expected).max() < 1e-12 * np.abs(expected).max()
+            lift = self._dense(adg, adg.traceLift[face])
+            expected = self._dense(adg, adg.db.rDivM[face]) @ self._dense(
+                adg, adg.db.M2
+            )
+            assert np.abs(lift - expected).max() < 1e-12 * np.abs(expected).max()
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    def test_the_points_of_a_face_are_read_in_the_cell_s_parametrisation(self, basis):
+        adg = self._elastic(basis, 4, nodal=True)
+        assert adg.nodalFaceFlux
+        points = self._dense(adg, adg.traceToFace)
+        expected = self._dense(adg, adg.db.V2mToFaceQuad)
+        assert np.abs(points - expected).max() < 1e-12 * np.abs(expected).max()
 
     @pytest.mark.parametrize("nodal", [False, True])
     def test_the_device_takes_four_faces_at_once(self, nodal):
@@ -926,18 +923,52 @@ class TestTraceSides:
         recorder = _KernelRecorder()
         adg.addTime(recorder, ["cpu", "gpu"])
         adg.addTraces(recorder, ["cpu", "gpu"])
-        perFaceSide = {(face, side) for face in range(4) for side in range(2)}
+        perFace = {(face,) for face in range(4)}
         for kernel in ("faceTrace", "faceDerivatives", "faceCorrector"):
-            assert set(recorder.kernels[kernel]) == perFaceSide
+            assert set(recorder.kernels[kernel]) == perFace
             assert (
                 f"gpu_{kernel}" not in recorder.kernels or kernel == "faceDerivatives"
             )
-        assert set(recorder.kernels["gpu_faceDerivatives"]) == {
-            (face,) for face in range(4)
-        }
+        assert set(recorder.kernels["gpu_faceDerivatives"]) == perFace
         traces = _written(recorder.kernels["gpu_faceTraces"])
-        assert traces[1::2] == [f"faceTraces({face})" for face in range(4)]
+        assert traces == [f"faceTraces({face})" for face in range(4)]
         assert _written(recorder.kernels["gpu_faceCorrectors"]).count("Q") == 4
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    @pytest.mark.parametrize("order", [4, 6])
+    def test_the_device_writes_the_block_where_tensorforge_stores_it(
+        self, basis, order
+    ):
+        """Where TensorForge stores a stacked product as the block of the four
+        traces of a cell (trace_blocks), the device writes them as one product
+        with the four trace matrices stacked, dense and without padding, which
+        is what TensorForge recognises."""
+        adg = self._elastic(basis, order, trace_blocks=True)
+        assert adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        assert _written(recorder.kernels["gpu_faceTraces"]) == ["faceTracesBlock"]
+        modes = adg.num2DBasisFunctions()
+        assert adg.faceTracesBlock.shape() == (modes, adg.numQuantities(), 4)
+        stack = adg.faceTraceStack
+        assert not stack.memoryLayout().isSparse()
+        assert not stack.memoryLayout().alignedStride()
+        values = self._dense(adg, stack)
+        for face in range(4):
+            expected = self._dense(adg, adg.traceMatrix[face])
+            assert np.array_equal(values[:, face, :], expected)
+        # the host keeps a trace per face
+        assert set(recorder.kernels["faceTrace"]) == {(face,) for face in range(4)}
+
+    def test_fused_simulations_keep_four_outputs(self):
+        adg = self._elastic("dubiner", 4, trace_blocks=True, simulations=2)
+        assert not adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        traces = _written(recorder.kernels["gpu_faceTraces"])
+        assert traces == [f"faceTraces({face})" for face in range(4)]
 
 
 # =============================================================================

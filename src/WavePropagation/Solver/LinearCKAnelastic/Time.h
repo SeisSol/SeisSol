@@ -47,7 +47,6 @@ class Spacetime : public SpacetimeKernel<Cfg> {
 
   void computeFaceDerivatives(const real* timeDerivativesOrSTP,
                               std::size_t face,
-                              std::size_t side,
                               real* faceDerivatives) override;
   void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
                                      seissol::parallel::runtime::StreamRuntime& runtime) override;

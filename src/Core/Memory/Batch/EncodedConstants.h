@@ -145,10 +145,6 @@ struct Wp {
     // from the neighbor
     struct FaceBufferTag {};
     static constexpr BatchVariable<FaceBufferTag> FaceBuffer{};
-    // the operator of the side of a face, for a kernel that takes the side as data
-    // (LTS::TraceSideOperators)
-    struct TraceSideTag {};
-    static constexpr BatchVariable<TraceSideTag> TraceSide{};
     // the operator the recursion of a solver whose flux follows its state transports by in a step,
     // and the integral of its sources over the step (see NonLinearCK)
     struct TransportTag {};
