@@ -37,6 +37,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 
+#include <Device/device.h>
 #include <cstddef>
 #endif
 
@@ -116,47 +117,55 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
 
   // all points in time of a side of every face in one kernel, a batch per side: a side writes its
   // traces in its own parametrisation of the face, and the member of the kernel is the side, which
-  // reads the minus side through the reflection of the face
-  for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
-    const ConditionalKey key(*KernelNames::DrSpaceMap, *ComputationKind::None, side);
-    if (!table.contains(key)) {
-      continue;
-    }
-    auto& entry = table[key];
-    const auto numElements = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getSize();
+  // reads the minus side through the reflection of the face. The two batches write apart, so they
+  // run as branches of their own, side by side.
+  const auto keyOf = [](std::size_t side) {
+    return ConditionalKey(*KernelNames::DrSpaceMap, *ComputationKind::None, side);
+  };
+  runtime.envMany(
+      dr::misc::NumFaceRelations,
+      [&](void* stream, std::size_t side) {
+        const ConditionalKey key = keyOf(side);
+        auto& entry = table[key];
+        const auto numElements = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getSize();
 
-    auto krnl = gpuCombinedKrnlPrototype_;
-    auto tmpMem =
-        runtime.memoryHandle<real>((krnl.TmpMaxMemRequiredInBytes * numElements) / sizeof(real));
-    krnl.linearAllocator.initialize(tmpMem.get());
-    krnl.streamPtr = runtime.stream();
-    krnl.numElements = numElements;
+        auto krnl = gpuCombinedKrnlPrototype_;
+        auto* tmpMem =
+            reinterpret_cast<real*>(device::DeviceInstance::instance().api().allocMemAsync(
+                krnl.TmpMaxMemRequiredInBytes * numElements, stream));
+        krnl.linearAllocator.initialize(tmpMem);
+        krnl.streamPtr = stream;
+        krnl.numElements = numElements;
 
-    std::size_t offsetQDR = 0;
-    for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-      krnl.QDR(s) = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getDeviceDataPtr();
-      krnl.extraOffset_QDR(s) = offsetQDR;
-      offsetQDR += tensor::QDR<Cfg>::size(s);
-    }
+        std::size_t offsetQDR = 0;
+        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
+          krnl.QDR(s) = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getDeviceDataPtr();
+          krnl.extraOffset_QDR(s) = offsetQDR;
+          offsetQDR += tensor::QDR<Cfg>::size(s);
+        }
 
-    kernels::bindFaceDerivativesBatched<Cfg>(
-        krnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Dr::Id::FaceDerivatives)->getDeviceDataPtr()));
+        kernels::bindFaceDerivativesBatched<Cfg>(
+            krnl,
+            const_cast<const real**>(
+                entry.get<real*>(inner_keys::Dr::Id::FaceDerivatives)->getDeviceDataPtr()));
 
-    for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-      for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
-        krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
-      }
-    }
+        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
+          for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
+            krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
+          }
+        }
 
-    // where the kernel forms the trace at a point in time apart
-    set_faceTraceNeighbor(krnl, entry.get<real*>(inner_keys::Dr::Id::Trace)->getDeviceDataPtr());
+        // where the kernel forms the trace at a point in time apart
+        set_faceTraceNeighbor(krnl,
+                              entry.get<real*>(inner_keys::Dr::Id::Trace)->getDeviceDataPtr());
 
-    krnl.TinvT =
-        const_cast<const real**>(entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
-    krnl.execute(side);
-  }
+        krnl.TinvT = const_cast<const real**>(
+            entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
+        krnl.execute(side);
+        device::DeviceInstance::instance().api().freeMemAsync(reinterpret_cast<void*>(tmpMem),
+                                                              stream);
+      },
+      [&](std::size_t side) { return table.contains(keyOf(side)); });
 #else
   logError() << "No GPU implementation provided";
 #endif
