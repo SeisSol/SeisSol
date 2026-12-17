@@ -147,6 +147,10 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
 
   for (std::size_t cell = 0; cell < size; ++cell) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      // the four traces of a cell lie one after the other (see initializer::allocateTransferInfo),
+      // which a kernel that writes them as one block relies on
+      assert(faceTraces[cell][face] ==
+             faceTraces[cell][0] + face * kernels::SolverOf<Cfg>::FaceTraceSize);
       tracePtrs[face * size + cell] = faceTraces[cell][face];
 
       const auto type = cellInformation[cell].ltsSetup.faceBuffer(face);

@@ -1420,6 +1420,23 @@ class ADERDGBase(ABC):
         costs more than a face does. The host keeps a kernel per face."""
         return target == "gpu"
 
+    def blocksFaceTraces(self):
+        """Whether the kernel that takes the four faces of a cell at once writes
+        their traces as one product of the time integral with the four trace
+        matrices stacked (faceTraceStack), into the block the four traces of a
+        cell lie in -- the face modes, the quantities, the faces, without
+        padding (faceTracesBlock): where TensorForge stores a stacked product as
+        that block (trace_blocks, its feature row_blocks), and the traces are
+        not transposed for fused simulations. Otherwise it writes them as four
+        outputs into the block."""
+        return (
+            bool(self.kwargs.get("trace_blocks", False))
+            and self.multipleSimulations == 1
+            and any(
+                self.fusesFaces(target) for target in self.kwargs.get("targets") or []
+            )
+        )
+
     def _configureFusedFaces(self):
         """The tensors of the kernels that take the four faces of a cell at
         once (fusesFaces).
@@ -1446,6 +1463,34 @@ class ADERDGBase(ABC):
             ]
             for base in ("faceTraces", "faceTracesNeighbor")
         )
+        if self.blocksFaceTraces():
+            self.faceTracesBlock = OptionalDimTensor(
+                "faceTracesBlock",
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                (modes, self.numQuantities(), 4),
+            )
+            stack = np.stack(
+                [
+                    dense(
+                        self.traceMatrix[face],
+                        self.transpose(self.traceMatrix[face].name()),
+                    )
+                    for face in range(4)
+                ],
+                axis=1,
+            )
+            self.faceTraceStack = Tensor(
+                "faceTraceStack",
+                stack.shape,
+                spp={
+                    index: repr(float(value))
+                    for index, value in np.ndenumerate(stack)
+                    if value != 0.0
+                },
+                alignStride=False,
+            )
         if self.nodalFaceFlux:
             rotation = self.faceRotation()
             self.faceRotations = [
@@ -1602,7 +1647,12 @@ class ADERDGBase(ABC):
 
     def faceTracesStatements(self):
         """The traces of the time integral of a cell on its four faces, each in
-        the cell's own parametrisation of the face (_configureFusedFaces)."""
+        the cell's own parametrisation of the face (_configureFusedFaces): one
+        product into the block of the four (blocksFaceTraces), or four."""
+        if self.blocksFaceTraces():
+            return [
+                self.faceTracesBlock["mqf"] <= self.faceTraceStack["mfl"] * self.I["lq"]
+            ]
         return [
             self.faceTraces[face]["mq"]
             <= self.traceMatrix[face][self.t("ml")] * self.I["lq"]

@@ -751,14 +751,14 @@ class TestTraceReflection:
     takes the four faces of a cell in one kernel without a side."""
 
     @staticmethod
-    def _elastic(basis, order, nodal=False):
+    def _elastic(basis, order, nodal=False, trace_blocks=False, simulations=1):
         import importlib
 
         matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
         kwargs = dict(
             equations="elastic",
             order=order,
-            multipleSimulations=1,
+            multipleSimulations=simulations,
             matricesDir=str(matrices),
             memLayout=_default_memLayout(),
             numMechanisms=0,
@@ -770,6 +770,7 @@ class TestTraceReflection:
             material_narrow_derivatives=False,
             targets=["cpu", "gpu"],
             old_gpu_interface=False,
+            trace_blocks=trace_blocks,
         )
         module = importlib.import_module("kernels.equations.elastic")
         return module.kernel_class(**kwargs)(**kwargs)
@@ -843,6 +844,42 @@ class TestTraceReflection:
         traces = _written(recorder.kernels["gpu_faceTraces"])
         assert traces == [f"faceTraces({face})" for face in range(4)]
         assert _written(recorder.kernels["gpu_faceCorrectors"]).count("Q") == 4
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    @pytest.mark.parametrize("order", [4, 6])
+    def test_the_device_writes_the_block_where_tensorforge_stores_it(
+        self, basis, order
+    ):
+        """Where TensorForge stores a stacked product as the block of the four
+        traces of a cell (trace_blocks), the device writes them as one product
+        with the four trace matrices stacked, dense and without padding, which
+        is what TensorForge recognises."""
+        adg = self._elastic(basis, order, trace_blocks=True)
+        assert adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        assert _written(recorder.kernels["gpu_faceTraces"]) == ["faceTracesBlock"]
+        modes = adg.num2DBasisFunctions()
+        assert adg.faceTracesBlock.shape() == (modes, adg.numQuantities(), 4)
+        stack = adg.faceTraceStack
+        assert not stack.memoryLayout().isSparse()
+        assert not stack.memoryLayout().alignedStride()
+        values = self._dense(adg, stack)
+        for face in range(4):
+            expected = self._dense(adg, adg.traceMatrix[face])
+            assert np.array_equal(values[:, face, :], expected)
+        # the host keeps a trace per face
+        assert set(recorder.kernels["faceTrace"]) == {(face,) for face in range(4)}
+
+    def test_fused_simulations_keep_four_outputs(self):
+        adg = self._elastic("dubiner", 4, trace_blocks=True, simulations=2)
+        assert not adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        traces = _written(recorder.kernels["gpu_faceTraces"])
+        assert traces == [f"faceTraces({face})" for face in range(4)]
 
 
 # =============================================================================

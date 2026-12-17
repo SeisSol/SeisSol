@@ -178,7 +178,9 @@ void runFaceBatches(const KernelT& prototype,
 } // namespace internal
 
 /// writeFaceTraces on the device: one kernel writes the traces of the four faces of every cell of
-/// the batch the recorder noted (see recording::LocalIntegrationRecorder).
+/// the batch the recorder noted (see recording::LocalIntegrationRecorder), as four outputs or,
+/// where the generator gives it the stacked product (blocksFaceTraces), into the block of the four
+/// traces of a cell, which starts at the trace of face 0 (see initializer::allocateTransferInfo).
 template <typename Cfg, typename KernelT>
 void writeFaceTracesBatched(const KernelT& prototype,
                             recording::ConditionalTable& table,
@@ -196,8 +198,12 @@ void writeFaceTracesBatched(const KernelT& prototype,
   krnl.I = const_cast<const real**>(
       entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
   auto** traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    krnl.faceTraces(face) = internal::ofFace(traces, face, cells);
+  if constexpr (requires { krnl.faceTracesBlock; }) {
+    krnl.faceTracesBlock = internal::ofFace(traces, 0, cells);
+  } else {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      krnl.faceTraces(face) = internal::ofFace(traces, face, cells);
+    }
   }
   auto tmpMem =
       runtime.memoryHandle<real>((KernelT::TmpMaxMemRequiredInBytes * cells) / sizeof(real));
