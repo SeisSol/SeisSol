@@ -60,10 +60,15 @@ constexpr std::size_t MaxBlockSize = 1024;
 template <typename Cfg, typename T>
 __launch_bounds__(PaddedMultiple<Cfg>* seissol::dr::misc::NumPaddedPoints<Cfg>) __global__
     void flkernelwrapper(const std::size_t elements,
-                         const SEISSOL_GRID_CONSTANT FrictionLawArgs<Cfg> args) {
+                         const SEISSOL_GRID_CONSTANT FrictionLawArgs<Cfg> args,
+                         const SEISSOL_GRID_CONSTANT FrictionLawData<Cfg> data) {
   FrictionLawContext<Cfg> ctx{};
 
-  ctx.data = args.data;
+  // the pointers of the layer as an argument of the kernel, i.e. in its constant memory: read
+  // through args.data, from global memory, every store of the law might change them for the
+  // compiler, and each access to an array would load its pointer again, in a chain with the value
+  // behind it
+  ctx.data = &data;
   ctx.args = &args;
   ctx.fullUpdateTime =
       args.clock != nullptr ? static_cast<Real<Cfg>>(*args.clock) : args.fullUpdateTime;
@@ -114,7 +119,7 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   args.fullUpdateTime = fullUpdateTime;
   args.clock = this->clock_;
 
-  flkernelwrapper<Cfg, T><<<grid, block, 0, stream>>>(this->currLayerSize_, args);
+  flkernelwrapper<Cfg, T><<<grid, block, 0, stream>>>(this->currLayerSize_, args, this->dataHost_);
 }
 
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
