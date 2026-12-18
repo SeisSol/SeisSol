@@ -347,14 +347,13 @@ What is supported
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
 | Other configurations in the build         | possible, none needed (e.g.                      |
-|                                           | ``CONFIGS=damage-o4-f64``); a damaged cell meets |
-|                                           | only cells of its own configuration: a face      |
-|                                           | towards another material, or towards a damaged   |
-|                                           | cell of another order or precision, stops the    |
-|                                           | setup                                            |
+|                                           | ``CONFIGS=damage-o4-f64``); a damaged cell can   |
+|                                           | meet a cell of another material (see below); a   |
+|                                           | face towards a damaged cell of another order or  |
+|                                           | precision stops the setup                        |
 +-------------------------------------------+--------------------------------------------------+
 
-Three of those entries deserve their reason.
+Four of those entries deserve their reason.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -388,6 +387,26 @@ a cluster ratio of two agrees with the linear solver's own difference to within
 ten percent, and both fall at first order in the timestep. The second expansion
 is therefore not what limits it -- the clustered scheme is, for either
 material.
+
+*Other materials* can surround a damaged region, so that only the cells that
+need the rheology pay for it (a damaged cell costs several times an elastic
+one). A mesh group computes in a damaged configuration with ``ConfigMap`` (see
+:ref:`several_configurations`), e.g. the damage zone around a fault in an
+elastic medium. At a face between the two, a cell of the other material reads
+the stress and the velocity of the damaged cell as the ones of a solid of its
+undamaged moduli, and the damaged cell reads the traction and the velocity of
+its neighbor into what it transports itself. Both take the Godunov flux between
+the two materials, with the impedance of the undamaged medium; the damaged cell
+scales it with the wave speeds of its state, as it scales its faces among its
+own cells. As long as it is undamaged at the face, both sides so apply the same
+flux; the boundary of the region should therefore lie where the damage does not
+reach. The stress of a damaged cell is the total one, the background of its
+initial strain included, while the other materials carry the perturbation of a
+background: a face between them takes the neighbor to carry the background stress
+of the undamaged damaged cell, which the conversions take off and put back. A
+fault between a damaged cell and a cell of another configuration is not
+supported, nor is a face between two damaged configurations of different orders
+or precisions.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is

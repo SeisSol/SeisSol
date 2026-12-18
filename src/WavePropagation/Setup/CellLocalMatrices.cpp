@@ -32,6 +32,7 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
@@ -335,19 +336,64 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // flux solver, the dissipation of the two wave families into the neighboring one and into
         // the data of the solver; an upwind flux where the run asks for Godunov's.
         if constexpr (kernels::FluxSolverFromTable<Cfg>) {
-          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
-              assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
-                                        side,
-                                        surface,
-                                        volume,
-                                        normal,
-                                        tangent1,
-                                        tangent2,
-                                        materialLocal,
-                                        localIntegration[cell].nApNm1[side],
-                                        neighboringIntegration[cell].nAmNm1[side],
-                                        neighboringIntegration[cell].specific.nAmNm1Shear[side],
-                                        fluxDefault == parameters::NumericalFlux::Godunov);
+          using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
+          if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
+            // A neighbor of another family, whose trace the cell converts into what it transports
+            // itself (see kernels::CoupledIntoNeighborTrace): the Godunov flux between the two
+            // materials, whatever the run asks for elsewhere, and the background stress of the
+            // cell, which the conversion puts back.
+            dispatchConfig(cellInformation[cell].neighborConfigIds[side], [&](auto neighborCfg) {
+              using NeighborCfg = decltype(neighborCfg);
+              if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+                using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
+                const auto& neighborMaterial =
+                    dynamic_cast<const NeighborMaterialT&>(*material[cell].neighbor[side]);
+                std::array<double, 36> nLocalData{};
+                seissol::model::getBondMatrix(normal, tangent1, tangent2, nLocalData);
+                // the face bounds the region of the mesh of either side
+                const auto conductance = seissol::model::seriesConductance(
+                    model::sideConductance(materialLocal, true),
+                    model::sideConductance(neighborMaterial, true));
+                Setup::assembleCoupledFaceFlux(
+                    surface,
+                    volume,
+                    normal,
+                    tangent1,
+                    tangent2,
+                    materialLocal,
+                    seissol::model::faceImpedance(seissol::model::getRotatedMaterialCoefficients(
+                        nLocalData, neighborMaterial)),
+                    conductance,
+                    localIntegration[cell].nApNm1[side],
+                    neighboringIntegration[cell].nAmNm1[side],
+                    neighboringIntegration[cell].specific.nAmNm1Shear[side]);
+
+                assert(coupling[cell][side] != nullptr);
+                auto backgroundView = couplingViewOf<Cfg, NeighborCfg>(coupling[cell][side]);
+                backgroundView.setZero();
+                const auto background = materialLocal.backgroundStress();
+                constexpr auto StressColumn = model::roleOffset(
+                    model::MaterialOf<Cfg>::TransportGroups, model::FaceRole::Traction);
+                for (std::size_t j = 0; j < background.size(); ++j) {
+                  backgroundView(StressColumn + j) = static_cast<real>(background[j]);
+                }
+              }
+            });
+          } else {
+            Setup::assembleTabulatedFaceFlux(
+                cellInformation[cell].faceTypes[side],
+                side,
+                surface,
+                volume,
+                normal,
+                tangent1,
+                tangent2,
+                materialLocal,
+                localIntegration[cell].nApNm1[side],
+                neighboringIntegration[cell].nAmNm1[side],
+                neighboringIntegration[cell].specific.nAmNm1Shear[side],
+                fluxDefault == parameters::NumericalFlux::Godunov);
+          }
           continue;
         }
 
@@ -381,7 +427,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               model::sideConductance(materialLocal, regionBoundary),
               model::sideConductance(neighborMaterial, regionBoundary));
           if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
-            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+            // (a cell that reads a coupled neighbor as one of its own configuration sets its faces
+            // up above, kernels::CoupledIntoNeighborTrace)
+            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
+                          !kernels::CoupledIntoNeighborTrace<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
                 // the Godunov state of the cell goes into AplusT, and the contribution of the
                 // neighbor into the coupling matrix of the face, with which the time integral of
@@ -403,6 +452,19 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 for (Eigen::Index q = 0; q < map.rows(); ++q) {
                   for (Eigen::Index p = 0; p < map.cols(); ++p) {
                     couplingView(q, p) = static_cast<real>(map(q, p));
+                  }
+                }
+                if constexpr (model::CarriesBackgroundStress<NeighborMaterialT>) {
+                  // the background stress that the damaged neighbor carries and the cell does
+                  // not, in a row of its own, which the conversion takes off (its stress comes
+                  // first in its canonical form, in Voigt order)
+                  const auto background = neighborMaterial.backgroundStress();
+                  for (Eigen::Index p = 0; p < map.cols(); ++p) {
+                    double contribution = 0;
+                    for (std::size_t j = 0; j < background.size(); ++j) {
+                      contribution += background[j] * map(static_cast<Eigen::Index>(j), p);
+                    }
+                    couplingView(map.rows(), p) = static_cast<real>(-contribution);
                   }
                 }
                 interfaceState = true;

@@ -61,7 +61,9 @@ struct DamageMaterial : public Material {
 
   /// The material the Riemann problem at a face of a cell is posed in. A damaged cell hands its
   /// neighbours what it transports -- its strain, its velocity and the stress it evaluates -- not
-  /// the quantities of an elastic Riemann problem, so it is a family of its own.
+  /// the quantities of an elastic Riemann problem, so it is a family of its own; a cell of another
+  /// material reads its stress and its velocity, as the ones of a solid of its undamaged moduli
+  /// (see model::familyIndex and model::faceImpedance).
   using RiemannMaterial = DamageMaterial;
 
   static constexpr auto PrimaryGroups = DamageQuantities;
@@ -149,6 +151,20 @@ struct DamageMaterial : public Material {
   }
 
   [[nodiscard]] double getSWaveSpeed() const override { return std::sqrt(mu0 / rho); }
+
+  /// The stress of the undamaged material under the initial strain, in Voigt order (xx, yy, zz,
+  /// xy, yz, xz): what the stress a cell transports has on top of the perturbation that the cells
+  /// of the other materials carry, which a face towards one of them takes off and puts back (see
+  /// codegen/kernels/configboundary.py).
+  [[nodiscard]] std::array<double, 6> backgroundStress() const {
+    const double volumetric = lambda0 * (epsInitXX + epsInitYY + epsInitZZ);
+    return {volumetric + 2.0 * mu0 * epsInitXX,
+            volumetric + 2.0 * mu0 * epsInitYY,
+            volumetric + 2.0 * mu0 * epsInitZZ,
+            2.0 * mu0 * epsInitXY,
+            2.0 * mu0 * epsInitYZ,
+            2.0 * mu0 * epsInitXZ};
+  }
 
   /// Fastest wave the material can carry, over every state it can be in.
   ///

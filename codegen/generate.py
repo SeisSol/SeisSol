@@ -636,7 +636,7 @@ def main():
 
         kernels.quantities.emit_header(adg, trueOutputDir, key)
         kernels.configboundary.emit_header(
-            adg, trueOutputDir, key, boundaryPlan, boundaryTargets
+            adg, trueOutputDir, key, boundaryPlan, riemannMaterial, boundaryTargets
         )
 
         # the tables of the materials, which depend on no configuration, once

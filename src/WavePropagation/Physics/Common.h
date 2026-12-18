@@ -226,18 +226,19 @@ constexpr bool AnisotropicAndIsotropic =
     SameFamily<MaterialT, NeighborT> && !SameRiemannMaterial<MaterialT, NeighborT>;
 
 /// The number of the families of familyIndex.
-constexpr std::size_t FamilyCount = 3;
+constexpr std::size_t FamilyCount = 4;
 
 /// The family of a material that is in none of them (see familyIndex).
 constexpr std::size_t NoFamily = FamilyCount;
 
 /// The position of the family of the material `MaterialT`, by the quantities of its Riemann
 /// problem, among the families of the code generator (FAMILIES in
-/// codegen/kernels/configboundary.py): the solids, the fluids and the poroelastic solids. The
-/// cells of any two families can be face neighbors; at their face, both meet in the interface
-/// variables (see coupledGodunov). A material whose cells hand their neighbors what they
-/// transport rather than the quantities of a Riemann problem (the damaged solid) is in a family of
-/// its own, coupled to none: NoFamily.
+/// codegen/kernels/configboundary.py): the solids, the fluids, the poroelastic solids and the
+/// damaged solids. The cells of any two families can be face neighbors; at their face, both meet
+/// in the interface variables (see coupledGodunov). The cells of a damaged solid hand their
+/// neighbors what they transport rather than the quantities of a Riemann problem: a family of its
+/// own, whose canonical form has the stress and the velocity of what they transport, laid out as
+/// the ones of an elastic solid (CanonicalQuantitiesOf). A material in none of them: NoFamily.
 template <typename MaterialT>
 constexpr std::size_t familyIndex() {
   using QuantitiesT = RiemannQuantitiesOf<MaterialT>;
@@ -247,10 +248,21 @@ constexpr std::size_t familyIndex() {
     return 1;
   } else if constexpr (std::is_same_v<QuantitiesT, PoroElasticMaterial>) {
     return 2;
+  } else if constexpr (std::is_same_v<QuantitiesT, DamageMaterial>) {
+    return 3;
   } else {
     return NoFamily;
   }
 }
+
+/// The material whose quantities of the Riemann problem the canonical form of the family of the
+/// material `MaterialT` has (see familyIndex): those of an elastic solid for a damaged one, else
+/// its own.
+template <typename MaterialT>
+using CanonicalQuantitiesOf =
+    std::conditional_t<std::is_same_v<RiemannQuantitiesOf<MaterialT>, DamageMaterial>,
+                       ElasticMaterial,
+                       RiemannQuantitiesOf<MaterialT>>;
 
 /// The neighbor `neighbor` as a material `MaterialT` that poses the Riemann problem at its faces in
 /// the same material, for the Riemann problem at their face: with the parameters it is posed with,

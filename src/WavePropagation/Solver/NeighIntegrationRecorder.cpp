@@ -120,7 +120,6 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
   const auto& cellInformation = currentLayer_->var<LTS::CellInformation>()[cell];
   void* neighborBuffer = currentLayer_->var<LTS::FaceNeighborsDevice>()[cell][face];
   const auto neighborConfig = cellInformation.neighborConfigIds[face];
-  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   dispatchConfig(neighborConfig, [&](auto neighborCfg) {
     using NeighborCfg = decltype(neighborCfg);
@@ -160,10 +159,16 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
         auto* coupling = currentLayer_->var<LTS::CouplingDevice>(Cfg())[cell][face];
         assert(coupling != nullptr);
         coupling_.at(Family).push_back(coupling);
-        // the corrector applies the flux of the cell alone to the converted trace, and the jump of
-        // the cell's own trace against zero (see kernels::applyFaceCorrectors)
-        neighborTraces_[cell][face] = zeroTrace;
-        coupledTraces_[cell][face] = converted;
+        if constexpr (kernels::CoupledIntoNeighborTrace<Cfg>) {
+          // read as the trace of a neighbor of the configuration of the layer
+          neighborTraces_[cell][face] = converted;
+        } else {
+          // the corrector applies the flux of the cell alone to the converted trace, and the jump
+          // of the cell's own trace against zero (see kernels::applyFaceCorrectors)
+          neighborTraces_[cell][face] =
+              currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+          coupledTraces_[cell][face] = converted;
+        }
       }
     } else {
       logError() << "The faces between the configurations"
@@ -243,8 +248,9 @@ void NeighIntegrationRecorder<Cfg>::recordFaceCorrectorsByFace() {
   // The kernels of a face take one face as a member of their family: a batch per face
   // (kernels::internal::runFaceBatches) of the cells that apply a corrector there, with their own
   // integration data and that of their neighbors, where the operands of the face are. A fault face
-  // takes no corrector where the solver says so (kernels::CorrectsFaultFaces), and none of these
-  // cells neighbors a cell of another configuration (see ConfigBoundary::convertible).
+  // takes no corrector where the solver says so (kernels::CorrectsFaultFaces), and a neighbor of
+  // another configuration comes as its converted trace, which these kernels read as the trace of a
+  // neighbor of their own configuration (see kernels::CoupledIntoNeighborTrace).
   using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
   PerFace tracePtrs{};
   PerFace neighborTracePtrs{};

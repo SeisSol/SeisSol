@@ -65,8 +65,9 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     LTS::Ref<Cfg>& data,
     const std::array<const real*, Cell::NumFaces>& neighborTraces,
     const std::array<const real*, Cell::NumFaces>* coupledTraces) {
-  // the cells of a damaged material neighbor only cells of their own family (see
-  // kernels.configboundary in the generator): there is nothing to convert
+  // a neighbor of another configuration comes converted into what the cell transports, as the
+  // trace of a neighbor of its own configuration (see kernels::CoupledIntoNeighborTrace), with the
+  // Godunov flux between the two materials in the matrices of the face: nothing comes apart
   assert(coupledTraces == nullptr ||
          std::ranges::all_of(*coupledTraces, [](const real* trace) { return trace == nullptr; }));
   assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);

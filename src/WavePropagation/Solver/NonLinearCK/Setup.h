@@ -17,13 +17,17 @@
 #include "GeneratedCode/quantities.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
 
+#include <Eigen/Dense>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -356,6 +360,115 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         fold.fluxSource = slot;
         fold.execute();
         std::copy_n(foldedData, tensor::fluxFolded<Cfg>::size(), slot);
+      }
+    }
+  }
+
+  /// The pair of matrices of a face towards a neighbor of another family (see
+  /// kernels::CoupledIntoNeighborTrace): the Godunov flux between the undamaged material of the
+  /// cell, `materialLocal`, and the neighbor, of the impedance `neighborImpedance` in the
+  /// coordinates of the face, with a skin of the conductance `conductance` between them (see
+  /// model::interfaceGodunov).
+  ///
+  /// The corrector forms own (C + lambda_p D_p + lambda_s D_s) + neighbor (C - lambda_p D_p -
+  /// lambda_s D_s) from the traces of both sides, the neighbor's converted into what the cell
+  /// transports. The flux of the face normal A reads the traction and the velocity at the face, and
+  /// the Godunov state there is G_cell q_cell + G_neighbor q_neighbor, whose two parts add up to
+  /// the identity. So the flux A G_cell q_cell + A G_neighbor q_neighbor is that of the pair with
+  /// C = A / 2, as for a face between two cells of the material, and with the dissipation
+  /// lambda_p D_p + lambda_s D_s = E, where E = A (G_cell - G_neighbor) / 2. Of E, the rows of the
+  /// normal strain and the normal velocity go to D_p, the others to D_s, each divided by the speed
+  /// of the undamaged material that the step scales them with: the converted trace of the neighbor
+  /// carries no bounds, so that the face takes the ones of the cell. As long as the cell is
+  /// undamaged at the face, the flux is so the Godunov flux of the two materials; where it is
+  /// damaged, its parts scale with the speeds of the damaged material, as the upwind flux between
+  /// two cells of it does (writeUpwindDissipation), to which it reduces between two cells of the
+  /// same undamaged material.
+  static void assembleCoupledFaceFlux(double surface,
+                                      double volume,
+                                      const CoordinateT& normal,
+                                      const CoordinateT& tangent1,
+                                      const CoordinateT& tangent2,
+                                      const MaterialT& materialLocal,
+                                      const Eigen::Matrix4d& neighborImpedance,
+                                      double conductance,
+                                      real* aPlusT,
+                                      real* aMinusT,
+                                      real* aMinusTShear) {
+    // the constant half, as for a face between two cells of the material
+    real normalData[3];
+    for (std::size_t i = 0; i < 3; ++i) {
+      normalData[i] = static_cast<real>(normal[i]);
+    }
+    const double faceScale = -2.0 * surface / (6.0 * volume);
+    kernel::damageFluxSolver<Cfg> fluxSolver;
+    fluxSolver.fluxScale = faceScale;
+    fluxSolver.rhoInv = 1.0 / materialLocal.rho;
+    fluxSolver.faceNormal = normalData;
+    fluxSolver.fluxConstant = aPlusT;
+    fluxSolver.bindGlobals(seissol::Pool<Cfg>::host());
+    fluxSolver.execute();
+
+    // The difference of the two parts of the Godunov state, from the stress (Voigt) and the
+    // velocity of either side, in the coordinates of the face.
+    const auto godunov =
+        interfaceGodunov(faceImpedance(materialLocal), neighborImpedance, conductance);
+    const Eigen::MatrixXd in = interfaceIn<ElasticMaterial>();
+    const Eigen::MatrixXd difference = (godunov.local - godunov.neighbor) * in;
+
+    // A of the face normal in its coordinates, from the traction and the velocity at the face
+    // (the interface variables) into the rate of the strain (Voigt) and of the velocity, as the
+    // constant half has it (see fluxSolverStatements of codegen/kernels/equations/damage.py)
+    Eigen::MatrixXd flux = Eigen::MatrixXd::Zero(9, 8);
+    flux(0, 4) = -1.0;
+    flux(3, 5) = -0.5;
+    flux(5, 6) = -0.5;
+    for (Eigen::Index i = 0; i < 3; ++i) {
+      flux(6 + i, i) = -1.0 / materialLocal.rho;
+    }
+    const Eigen::MatrixXd e = 0.5 * faceScale * flux * difference;
+
+    // per wave family: its rows, divided by the speed of the undamaged material, and in the global
+    // coordinates
+    const auto toGlobal =
+        quantityRotation<false>(ElasticMaterial::PrimaryGroups, normal, tangent1, tangent2);
+    const auto toFace =
+        quantityRotation<true>(ElasticMaterial::PrimaryGroups, normal, tangent1, tangent2);
+    const auto family = [&](std::initializer_list<Eigen::Index> rows, double speed) {
+      Eigen::MatrixXd part = Eigen::MatrixXd::Zero(9, 9);
+      for (const auto row : rows) {
+        part.row(row) = e.row(row) / speed;
+      }
+      return Eigen::MatrixXd(toGlobal * part * toFace);
+    };
+    const auto pressurePart = family(
+        {0, 6}, std::sqrt((materialLocal.lambda0 + 2.0 * materialLocal.mu0) / materialLocal.rho));
+    const auto shearPart = family({3, 5, 7, 8}, std::sqrt(materialLocal.mu0 / materialLocal.rho));
+
+    // into the slots of the pair, indexed by what feeds them first and what they feed second, as
+    // the flux kernel contracts them
+    constexpr std::size_t StrainRow = roleOffset(MaterialT::PrimaryGroups, FaceRole::Traction);
+    constexpr std::size_t VelocityRow = roleOffset(MaterialT::PrimaryGroups, FaceRole::Velocity);
+    constexpr std::size_t StressColumn = roleOffset(MaterialT::TransportGroups, FaceRole::Traction);
+    constexpr std::size_t VelocityColumn =
+        roleOffset(MaterialT::TransportGroups, FaceRole::Velocity);
+    const auto stateIndex = [&](Eigen::Index row) {
+      return row < 6 ? StrainRow + static_cast<std::size_t>(row)
+                     : VelocityRow + static_cast<std::size_t>(row - 6);
+    };
+    const auto transportIndex = [&](Eigen::Index column) {
+      return column < 6 ? StressColumn + static_cast<std::size_t>(column)
+                        : VelocityColumn + static_cast<std::size_t>(column - 6);
+    };
+    auto pressure = init::fluxDissipation<Cfg>::view::create(aMinusT);
+    auto shear = init::fluxDissipation<Cfg>::view::create(aMinusTShear);
+    pressure.setZero();
+    shear.setZero();
+    for (Eigen::Index row = 0; row < 9; ++row) {
+      for (Eigen::Index column = 0; column < 9; ++column) {
+        pressure(transportIndex(column), stateIndex(row)) =
+            static_cast<real>(pressurePart(row, column));
+        shear(transportIndex(column), stateIndex(row)) = static_cast<real>(shearPart(row, column));
       }
     }
   }

@@ -53,13 +53,25 @@ namespace seissol::kernels {
 
 namespace {
 
+/// Sets the length of the interval that the traces integrate over, `interval`, in the kernel
+/// `krnl` of the conversion from a coupled family, where it takes one: for the background stress of
+/// a damaged solid on either side (see codegen/kernels/configboundary.py).
+template <typename Kernel>
+void setInterval(Kernel& krnl, double interval) {
+  if constexpr (requires { krnl.interval; }) {
+    krnl.interval = static_cast<std::remove_cvref_t<decltype(krnl.interval)>>(interval);
+  }
+}
+
 /// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
 /// `converted`, a trace of the configuration `Cfg` of the cell; with the coupling matrix `coupling`
-/// of the face if the neighbor is of another family.
+/// of the face if the neighbor is of another family, for traces over an interval of the length
+/// `interval`.
 template <typename Cfg, typename NeighborCfg>
 void convertNeighborTrace(const Real<NeighborCfg>* trace,
                           Real<Cfg>* converted,
-                          const Real<Cfg>* coupling) {
+                          const Real<Cfg>* coupling,
+                          double interval) {
   using CellKernels = generated::ConfigBoundaryKernels<Cfg>;
   using NeighborKernels = generated::ConfigBoundaryKernels<NeighborCfg>;
 
@@ -104,6 +116,7 @@ void convertNeighborTrace(const Real<NeighborCfg>* trace,
     assert(coupling != nullptr);
     fromCoupledCanonical.coupling(Family) = coupling;
     fromCoupledCanonical.faceTraceNeighbor = converted;
+    setInterval(fromCoupledCanonical, interval);
     fromCoupledCanonical.execute(Family);
   }
 }
@@ -133,9 +146,10 @@ void executeWithTemporaries(Kernel& krnl,
 #endif
 
 template <typename Cfg>
-constexpr bool CanonicalOfMaterial = !generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost ||
-                                     generated::ConfigBoundaryKernels<Cfg>::CanonicalQuantities ==
-                                         model::MaterialOf<Cfg>::RiemannMaterial::NumQuantities;
+constexpr bool CanonicalOfMaterial =
+    !generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost ||
+    generated::ConfigBoundaryKernels<Cfg>::CanonicalQuantities ==
+        model::CanonicalQuantitiesOf<model::MaterialOf<Cfg>>::NumQuantities;
 
 } // namespace
 
@@ -248,6 +262,7 @@ template <typename Cfg>
 void ConfigBoundary<Cfg>::setIntervals(double timestep,
                                        double subTimeStart,
                                        double neighborTimestep) {
+  interval_ = timestep;
   for (ConfigId config = 0; config < neighbors_.size(); ++config) {
     if (neighbors_[config].has_value()) {
       dispatchConfig(config, [&](auto neighborCfg) {
@@ -285,10 +300,11 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
         computeNeighborTrace<NeighborCfg>(cellInformation,
                                           face,
                                           neighbor,
+                                          interval_,
                                           coupling[face],
                                           faceNeighbors[face],
                                           traceBuffers[face]);
-        if constexpr (CoupledConvertible<Cfg, NeighborCfg>) {
+        if constexpr (CoupledConvertible<Cfg, NeighborCfg> && !CoupledIntoNeighborTrace<Cfg>) {
           // the corrector applies the flux of the cell alone to the converted trace, and the jump
           // of the cell's own trace against zero
           neighborTraces[face] = zeroTrace;
@@ -306,6 +322,7 @@ template <typename NeighborCfg>
 void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellInformation,
                                                std::size_t face,
                                                const Neighbor& neighbor,
+                                               double interval,
                                                const real* coupling,
                                                const void* faceNeighbor,
                                                real* traceBuffer) {
@@ -332,7 +349,7 @@ void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellI
       time.evaluateTrace(coeffs, static_cast<const NeighborReal*>(faceNeighbor), buffer);
       trace = buffer;
     }
-    convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling);
+    convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling, interval);
   }
 }
 
@@ -408,6 +425,7 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
             const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
         krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
         krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+        setInterval(krnl, interval_);
         executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(family); });
       }
     }

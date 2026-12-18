@@ -18,3 +18,7 @@
 #include "NodalSpaceTime.t.h" // IWYU pragma: keep
 #include "STP.t.h"
 #endif // SEISSOL_KERNELS_STP
+
+#ifdef SEISSOL_KERNELS_NONLINEARCK
+#include "DamageCoupling.t.h"
+#endif // SEISSOL_KERNELS_NONLINEARCK

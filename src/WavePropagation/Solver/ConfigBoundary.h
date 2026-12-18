@@ -46,10 +46,9 @@ namespace seissol::kernels {
  * it to the precision of the cell. Both sides write their traces in the same parametrisation of the
  * face, so the conversion needs no side. Quantities of the cell outside the canonical form, such as
  * memory variables, are zero. The code generator generates both kernels for the configurations of
- * a family that has more than one configuration in the build. A damaged solid (model::NoFamily)
- * hands its neighbors more than the quantities of a Riemann problem (what it transports, the bounds
- * of its waves among it), which no canonical form holds: its configurations convert into none, not
- * even into each other, and its cells meet only cells of their own configuration
+ * a family that has more than one configuration in the build, except for the damaged solids: what
+ * they hand their neighbors besides the stress and the velocity (the bounds of their waves) is in
+ * no canonical form, so two damaged configurations do not convert into each other
  * (initializer::internal::checkConfigBoundaries).
  *
  * Configurations of different families pose the Riemann problem in different quantities, but
@@ -61,6 +60,15 @@ namespace seissol::kernels {
  * face (AminusT) is its own flux alone; the corrector applies it to the converted trace apart from
  * the jump of the two traces, for which the neighbor's trace is zero there (see
  * kernels::applyFaceCorrectors).
+ *
+ * A damaged solid is a family of its own, coupled to the others (see
+ * codegen/kernels/configboundary.py for both directions): its cells hand their neighbors the stress
+ * they evaluate and their velocity, which the cells of the other families read as the ones of a
+ * solid of the undamaged moduli, with the background stress of the damaged cell taken off (a row of
+ * the coupling matrix more); and a damaged cell converts the trace of a neighbor of another family
+ * into what it transports itself, with its own background stress (the per-face data in
+ * LTS::Coupling), which its corrector reads as the trace of a neighbor of its own configuration
+ * (CoupledIntoNeighborTrace).
  */
 template <typename Cfg, typename NeighborCfg>
 constexpr bool FamilyConvertible =
@@ -72,6 +80,15 @@ constexpr bool FamilyConvertible =
 /// The family of the configuration `Cfg` among the families of the code generator.
 template <typename Cfg>
 constexpr std::size_t FamilyOf = model::familyIndex<model::MaterialOf<Cfg>>();
+
+/// Whether a cell of the configuration `Cfg` reads the converted trace of a neighbor of another
+/// family as the trace of a neighbor of its own configuration (a damaged solid, whose corrector
+/// reads it through the reflection of the face and scales the Godunov flux between the two
+/// materials in the matrices of the face), rather than as the contribution of the neighbor to the
+/// Godunov state that its corrector applies apart (see kernels::applyFaceCorrectors).
+template <typename Cfg>
+constexpr bool CoupledIntoNeighborTrace =
+    generated::ConfigBoundaryKernels<Cfg>::CoupledIntoNeighborTrace;
 
 /// The conversion of Convertible between configurations of different families.
 template <typename Cfg, typename NeighborCfg>
@@ -196,7 +213,9 @@ class ConfigBoundary {
    * the cell and converts it into `traceBuffers`. A neighbor of the same family has its trace
    * pointed to by `neighborTraces`; a neighbor of another family, which takes the coupling matrix
    * of the face (`coupling`), by `coupledTraces`, with `zeroTrace` in `neighborTraces` (see
-   * kernels::applyFaceCorrectors). The other faces are left as they are.
+   * kernels::applyFaceCorrectors), unless the cell reads it as the trace of a neighbor of its own
+   * configuration (CoupledIntoNeighborTrace), by `neighborTraces` then. The other faces are left as
+   * they are.
    */
   void computeNeighborTraces(const CellLocalInformation& cellInformation,
                              const std::array<real*, Cell::NumFaces>& coupling,
@@ -236,12 +255,14 @@ class ConfigBoundary {
   };
 
   /// Evaluates what the neighbor of the configuration `NeighborCfg` wrote on the face `face`
-  /// (`faceNeighbor`) over the interval of the cell, and converts it into `traceBuffer`, with the
-  /// coupling matrix of the face `coupling` if the neighbor is of another family.
+  /// (`faceNeighbor`) over the interval of the cell, of the length `interval`, and converts it into
+  /// `traceBuffer`, with the coupling matrix of the face `coupling` if the neighbor is of another
+  /// family.
   template <typename NeighborCfg>
   static void computeNeighborTrace(const CellLocalInformation& cellInformation,
                                    std::size_t face,
                                    const Neighbor& neighbor,
+                                   double interval,
                                    const real* coupling,
                                    const void* faceNeighbor,
                                    real* traceBuffer);
@@ -256,6 +277,8 @@ class ConfigBoundary {
   std::vector<std::optional<Neighbor>> neighbors_;
   // the constants of the device kernels, as the GlobalData of each configuration
   std::vector<const void*> devicePools_;
+  // the length of the interval of the cell that the traces integrate over (see setIntervals)
+  double interval_{};
   bool empty_{true};
 };
 
