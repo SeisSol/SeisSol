@@ -41,6 +41,47 @@ class FastVelocityWeakeningLaw
     data->srW = layerData.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg(), place);
   }
 
+  /// the parameters of a point the law keeps in FrictionLawContext::lawParameters
+  enum class Parameter : std::uint32_t { MuW = 0, SrW, A, Sl0, F0, B, Count };
+
+  /// where a parameter lies in FrictionLawContext::lawParameters
+  SEISSOL_HOSTDEVICE static constexpr std::uint32_t slot(Parameter which) {
+    return static_cast<std::uint32_t>(which);
+  }
+
+  /// On the device, the parameters of the point of the thread, once for the step: read in every
+  /// evaluation of the law, from global memory, they would be loaded again after every store, as
+  /// the compiler cannot tell that the store leaves them alone.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void loadParameters(FrictionLawContext<Cfg, Type>& ctx) {
+    static_assert(slot(Parameter::Count) <= FrictionLawContext<Cfg, Type>::MaxLawParameters,
+                  "FrictionLawContext::lawParameters holds too few parameters for this law");
+    if constexpr (Type == common::RangeType::GPU) {
+      const auto ltsFace = ctx.ltsFace;
+      const auto i = firstPoint(ctx);
+      ctx.lawParameters[slot(Parameter::MuW)] = ctx.data->muW[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::SrW)] = ctx.data->srW[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::A)] = ctx.data->a[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::Sl0)] = ctx.data->sl0[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::F0)] = ctx.data->f0[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::B)] = ctx.data->b[ltsFace][i];
+    }
+  }
+
+  /// a parameter of a point: on the device the one loadParameters keeps, on the host from the layer
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static real
+      parameter(const FrictionLawContext<Cfg, Type>& ctx,
+                Parameter which,
+                const real (*__restrict values)[misc::NumPaddedPoints<Cfg>],
+                std::uint32_t pointIndex) {
+    if constexpr (Type == common::RangeType::GPU) {
+      return ctx.lawParameters[slot(which)];
+    } else {
+      return values[ctx.ltsFace][pointIndex];
+    }
+  }
+
   /// the precision the state variable of this law is stated in
   using StateScalar = real;
 
@@ -72,17 +113,16 @@ class FastVelocityWeakeningLaw
     using std::fmax;
     using std::log;
     using std::pow;
-    const auto ltsFace = ctx.ltsFace;
-    const real localMuW = ctx.data->muW[ltsFace][pointIndex];
-    const real localSrW = ctx.data->srW[ltsFace][pointIndex];
-    const real localA = ctx.data->a[ltsFace][pointIndex];
-    const real localSl0 = ctx.data->sl0[ltsFace][pointIndex];
+    const real localMuW = parameter(ctx, Parameter::MuW, ctx.data->muW, pointIndex);
+    const real localSrW = parameter(ctx, Parameter::SrW, ctx.data->srW, pointIndex);
+    const real localA = parameter(ctx, Parameter::A, ctx.data->a, pointIndex);
+    const real localSl0 = parameter(ctx, Parameter::Sl0, ctx.data->sl0, pointIndex);
 
     // low-velocity steady state friction coefficient
     const S lowVelocityFriction =
         fmax(S(static_cast<real>(0)),
-             S(ctx.data->f0[ltsFace][pointIndex]) -
-                 S(ctx.data->b[ltsFace][pointIndex] - localA) *
+             S(parameter(ctx, Parameter::F0, ctx.data->f0, pointIndex)) -
+                 S(parameter(ctx, Parameter::B, ctx.data->b, pointIndex) - localA) *
                      log(localSlipRate / S(ctx.data->drParameters.rsSr0)));
     const S steadyStateFrictionCoefficient =
         S(localMuW) +
@@ -130,7 +170,7 @@ class FastVelocityWeakeningLaw
         ctx, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(ctx.data->a[ctx.ltsFace][pointIndex]);
+    const S localA = S(parameter(ctx, Parameter::A, ctx.data->a, pointIndex));
     const S cExpLog = localStateVariable / localA;
     const S cLin = S(static_cast<real>(0.5) / ctx.data->drParameters.rsSr0);
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));

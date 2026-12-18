@@ -122,6 +122,9 @@ class RateAndState {
 
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& ctx) {
+    if constexpr (requires { LawT::loadParameters(ctx); }) {
+      LawT::loadParameters(ctx);
+    }
     // copy state variable from last time step
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       ctx.stateVariableBuffer[pointIndex] = ctx.data->stateVariable[ctx.ltsFace][pointIndex];
