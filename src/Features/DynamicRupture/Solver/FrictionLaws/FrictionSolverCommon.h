@@ -382,6 +382,111 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 }
 
 /**
+ * The interpolated quantities of the point of a device thread at a sub-step that the stresses and
+ * the imposed state of an elastic or viscoelastic material read (precomputeStressFromPointValues,
+ * postcomputeImposedStateFromPointValues): loaded once for both, and ahead of the sub-step that
+ * needs them, instead of twice and only when needed -- the friction kernel of a small layer runs as
+ * a chain of dependent instructions, in which every load waits for the memory.
+ */
+template <typename Cfg>
+struct ElasticPointQuantities {
+  Real<Cfg> uPlus{}, vPlus{}, wPlus{}, nPlus{}, t1Plus{}, t2Plus{};
+  Real<Cfg> uMinus{}, vMinus{}, wMinus{}, nMinus{}, t1Minus{}, t2Minus{};
+};
+
+/// the impedances of the point of a device thread, constant over a step (etaP damped)
+template <typename Cfg>
+struct ElasticPointImpedances {
+  Real<Cfg> etaP{}, etaS{}, invZp{}, invZs{}, invZpNeig{}, invZsNeig{};
+};
+
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline ElasticPointQuantities<Cfg> loadElasticPointQuantities(
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    uint32_t step,
+    uint32_t i) {
+  using QInterpolatedShapeT =
+      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
+  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  using namespace dr::misc::quantity_indices;
+  ElasticPointQuantities<Cfg> q{};
+  q.uPlus = qIPlus[step][U][i];
+  q.vPlus = qIPlus[step][V][i];
+  q.wPlus = qIPlus[step][W][i];
+  q.nPlus = qIPlus[step][N][i];
+  q.t1Plus = qIPlus[step][T1][i];
+  q.t2Plus = qIPlus[step][T2][i];
+  q.uMinus = qIMinus[step][U][i];
+  q.vMinus = qIMinus[step][V][i];
+  q.wMinus = qIMinus[step][W][i];
+  q.nMinus = qIMinus[step][N][i];
+  q.t1Minus = qIMinus[step][T1][i];
+  q.t2Minus = qIMinus[step][T2][i];
+  return q;
+}
+
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline ElasticPointImpedances<Cfg> loadElasticPointImpedances(
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta, Real<Cfg> etaPDamp, uint32_t i) {
+  ElasticPointImpedances<Cfg> z{};
+  z.etaP = impAndEta.etaP(i) * etaPDamp;
+  z.etaS = impAndEta.etaS(i);
+  z.invZp = impAndEta.invZp(i);
+  z.invZs = impAndEta.invZs(i);
+  z.invZpNeig = impAndEta.invZpNeig(i);
+  z.invZsNeig = impAndEta.invZsNeig(i);
+  return z;
+}
+
+/// precomputeStressFromQInterpolated for an elastic or viscoelastic material, from loaded values
+/// (the same arithmetic, so the same results)
+template <typename Cfg, RangeType Type>
+SEISSOL_HOSTDEVICE inline void precomputeStressFromPointValues(
+    FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    const ElasticPointImpedances<Cfg>& z,
+    const ElasticPointQuantities<Cfg>& q,
+    uint32_t i) {
+  faultStresses.normalStress[i] =
+      z.etaP * (q.uMinus - q.uPlus + q.nPlus * z.invZp + q.nMinus * z.invZpNeig);
+  faultStresses.traction1[i] =
+      z.etaS * (q.vMinus - q.vPlus + q.t1Plus * z.invZs + q.t1Minus * z.invZsNeig);
+  faultStresses.traction2[i] =
+      z.etaS * (q.wMinus - q.wPlus + q.t2Plus * z.invZs + q.t2Minus * z.invZsNeig);
+}
+
+/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded values
+/// (the same arithmetic, so the same results)
+template <typename Cfg, RangeType Type>
+SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
+    ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+    const TractionResults<Cfg, RangeExecutor<Type>::Exec>& __restrict tractionResults,
+    const ElasticPointImpedances<Cfg>& z,
+    const ElasticPointQuantities<Cfg>& q,
+    Real<Cfg> weight,
+    uint32_t i) {
+  using namespace dr::misc::quantity_indices;
+  const auto normalStress = tractionResults.normalStress[i];
+  const auto traction1 = tractionResults.traction1[i];
+  const auto traction2 = tractionResults.traction2[i];
+
+  state.minus[N][i] += weight * normalStress;
+  state.minus[T1][i] += weight * traction1;
+  state.minus[T2][i] += weight * traction2;
+  state.minus[U][i] += weight * (q.uMinus - z.invZpNeig * (normalStress - q.nMinus));
+  state.minus[V][i] += weight * (q.vMinus - z.invZsNeig * (traction1 - q.t1Minus));
+  state.minus[W][i] += weight * (q.wMinus - z.invZsNeig * (traction2 - q.t2Minus));
+
+  state.plus[N][i] += weight * normalStress;
+  state.plus[T1][i] += weight * traction1;
+  state.plus[T2][i] += weight * traction2;
+  state.plus[U][i] += weight * (q.uPlus + z.invZp * (normalStress - q.nPlus));
+  state.plus[V][i] += weight * (q.vPlus + z.invZs * (traction1 - q.t1Plus));
+  state.plus[W][i] += weight * (q.wPlus + z.invZs * (traction2 - q.t2Plus));
+}
+
+/**
  * Turns the imposed state of both sides into its jump against the own trace of the side, the two
  * integrated in time with the same weights. The lift of a side then applies the flux of the fault
  * normal to the jump, which is the strong form with the subtraction of the side's own normal flux

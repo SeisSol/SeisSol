@@ -49,6 +49,28 @@ struct FrictionLawDriver {
       alignas(pointAlignment<Cfg, Type>()) ImposedState<Cfg, FrictionLawContext<Cfg, Type>::Exec>
           imposedState{};
 
+      // On the device, a thread loads the impedances of its point once for the step, and the
+      // interpolated quantities of a sub-step once for its stresses and its imposed state, the next
+      // ones ahead of the solve of the current sub-step (see ElasticPointQuantities).
+      constexpr bool PointValuesAhead =
+          Type == common::RangeType::GPU &&
+          (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
+           model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic);
+      // Only the device changes them, which the check does not see on the host.
+      // NOLINTBEGIN(misc-const-correctness)
+      [[maybe_unused]] common::ElasticPointImpedances<Cfg> pointImpedances{};
+      [[maybe_unused]] common::ElasticPointQuantities<Cfg> pointQuantities{};
+      // NOLINTEND(misc-const-correctness)
+      if constexpr (PointValuesAhead) {
+        pointImpedances = common::loadElasticPointImpedances<Cfg>(
+            ctx.data->impAndEta[ctx.ltsFace], etaPDamp, firstPoint(ctx));
+        pointQuantities =
+            common::loadElasticPointQuantities<Cfg>(ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                                    ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                                    0,
+                                                    firstPoint(ctx));
+      }
+
       LawT::preHook(ctx);
 
       real updateTime = ctx.fullUpdateTime;
@@ -69,15 +91,30 @@ struct FrictionLawDriver {
         alignas(pointAlignment<Cfg, Type>()) const PointValues<Cfg, Type>
             previousDynamicStressQuantity = LawT::dynamicStressQuantity(ctx);
 
-        common::precomputeStressFromQInterpolated<Cfg, Type>(
-            ctx.faultStresses,
-            ctx.data->impAndEta[ctx.ltsFace],
-            ctx.data->impedanceMatrices[ctx.ltsFace],
-            ctx.data->qInterpolatedPlus[ctx.ltsFace],
-            ctx.data->qInterpolatedMinus[ctx.ltsFace],
-            etaPDamp,
-            timeIndex,
-            firstPoint(ctx));
+        // as above, only the device changes it
+        // NOLINTNEXTLINE(misc-const-correctness)
+        [[maybe_unused]] common::ElasticPointQuantities<Cfg> nextPointQuantities{};
+        if constexpr (PointValuesAhead) {
+          common::precomputeStressFromPointValues<Cfg, Type>(
+              ctx.faultStresses, pointImpedances, pointQuantities, firstPoint(ctx));
+          if (timeIndex + 1 < misc::TimeSteps<Cfg>) {
+            nextPointQuantities =
+                common::loadElasticPointQuantities<Cfg>(ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                                        ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                                        timeIndex + 1,
+                                                        firstPoint(ctx));
+          }
+        } else {
+          common::precomputeStressFromQInterpolated<Cfg, Type>(
+              ctx.faultStresses,
+              ctx.data->impAndEta[ctx.ltsFace],
+              ctx.data->impedanceMatrices[ctx.ltsFace],
+              ctx.data->qInterpolatedPlus[ctx.ltsFace],
+              ctx.data->qInterpolatedMinus[ctx.ltsFace],
+              etaPDamp,
+              timeIndex,
+              firstPoint(ctx));
+        }
 
         common::initializeTractionResults<Cfg, Type>(
             ctx.faultStresses, ctx.tractionResults, firstPoint(ctx));
@@ -127,17 +164,28 @@ struct FrictionLawDriver {
               firstPoint(ctx));
         }
 
-        common::postcomputeImposedStateFromNewStress<Cfg, Type>(
-            imposedState,
-            ctx.faultStresses,
-            ctx.tractionResults,
-            ctx.data->impAndEta[ctx.ltsFace],
-            ctx.data->impedanceMatrices[ctx.ltsFace],
-            ctx.data->qInterpolatedPlus[ctx.ltsFace],
-            ctx.data->qInterpolatedMinus[ctx.ltsFace],
-            timeIndex,
-            ctx.args->timeWeights[timeIndex],
-            firstPoint(ctx));
+        if constexpr (PointValuesAhead) {
+          common::postcomputeImposedStateFromPointValues<Cfg, Type>(
+              imposedState,
+              ctx.tractionResults,
+              pointImpedances,
+              pointQuantities,
+              ctx.args->timeWeights[timeIndex],
+              firstPoint(ctx));
+          pointQuantities = nextPointQuantities;
+        } else {
+          common::postcomputeImposedStateFromNewStress<Cfg, Type>(
+              imposedState,
+              ctx.faultStresses,
+              ctx.tractionResults,
+              ctx.data->impAndEta[ctx.ltsFace],
+              ctx.data->impedanceMatrices[ctx.ltsFace],
+              ctx.data->qInterpolatedPlus[ctx.ltsFace],
+              ctx.data->qInterpolatedMinus[ctx.ltsFace],
+              timeIndex,
+              ctx.args->timeWeights[timeIndex],
+              firstPoint(ctx));
+        }
       }
 
       LawT::postHook(ctx);
