@@ -279,6 +279,10 @@ auto Aux::mode2str(Mode mode) -> std::string_view {
 auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
   FrictionLaw frictionLaw{};
   std::string number = frictionLawStr;
+  if (number.size() > 1 && number.ends_with('c')) {
+    frictionLaw.coupledTimeSolve = true;
+    number.resize(number.size() - 1);
+  }
   if (number.size() > 2 && number.ends_with("tp")) {
     frictionLaw.thermalPressurization = true;
     number.resize(number.size() - 2);
@@ -291,7 +295,8 @@ auto Aux::str2frictionLaw(const std::string& frictionLawStr) -> FrictionLaw {
 }
 
 auto Aux::frictionLaw2str(FrictionLaw frictionLaw) -> std::string {
-  return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "");
+  return std::to_string(frictionLaw.type) + (frictionLaw.thermalPressurization ? "tp" : "") +
+         (frictionLaw.coupledTimeSolve ? "c" : "");
 }
 
 auto Aux::getAllowedKernels() -> std::vector<std::string> {
@@ -426,6 +431,12 @@ void checkConfig(const ProxyConfig& config) {
   if (std::ranges::find(FrictionLawTypes, config.frictionLaw.type) == FrictionLawTypes.end()) {
     throw std::invalid_argument("The proxy has no parameters for the friction law " +
                                 Aux::frictionLaw2str(config.frictionLaw) + ".");
+  }
+  if (config.frictionLaw.coupledTimeSolve &&
+      std::ranges::find(ThermalPressurizationTypes, config.frictionLaw.type) ==
+          ThermalPressurizationTypes.end()) {
+    throw std::invalid_argument("Only the friction laws of rate and state solve the time points of "
+                                "a step at once (3, 4, 7, 103).");
   }
   if (config.frictionLaw.thermalPressurization &&
       std::ranges::find(ThermalPressurizationTypes, config.frictionLaw.type) ==

@@ -86,7 +86,9 @@ int runMain(int argc, char* argv[]) {
                  'l',
                  "The friction law of the faces of dynamic rupture, by its number in the "
                  "parameter file, with tp after it for thermal pressurization (one of 0, 3, 4, 6, "
-                 "7, 16, 33, 34, 35, 103, 1058; 3tp, 4tp, 7tp, 103tp; default: 0, no friction)",
+                 "7, 16, 33, 34, 35, 103, 1058; 3tp, 4tp, 7tp, 103tp; default: 0, no friction), "
+                 "and c at the end for a law of rate and state that solves the time points of a "
+                 "step at once on the device (rstimesolve = 'coupled'; 3c, 4c, 7c, 103c)",
                  utils::Args::Required,
                  false);
   args.addOption("config",

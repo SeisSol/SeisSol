@@ -81,7 +81,7 @@ if (TESTING)
         )
     endforeach()
     # the friction laws: alone in the kernel mode, with the faces in the cluster mode
-    foreach(law 0 16 6 1058 3 4 7 103 103tp 33 34 35)
+    foreach(law 0 16 6 1058 3 4 7 103 103tp 33 34 35 3c 4c 7c 103c)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (friction law ${law}): fl"
             TARGET seissol-proxy-exe

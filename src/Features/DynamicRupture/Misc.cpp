@@ -95,6 +95,8 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       rsNumberStateVariableUpdates(parameters.rsNumberStateVariableUpdates),
       rsSlipRateTolerance(parameters.rsSlipRateTolerance),
       rsStateTolerance(parameters.rsStateTolerance),
+      rsCoupledTimeSolve(parameters.rsTimeSolve ==
+                         seissol::initializer::parameters::RsTimeSolve::Coupled),
       isFrictionEnergyRequired(parameters.isFrictionEnergyRequired),
       isCheckAbortCriteraEnabled(parameters.isCheckAbortCriteraEnabled),
       energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities) {}
