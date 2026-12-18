@@ -17,10 +17,13 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace seissol::dr::friction_law {
 
@@ -139,6 +142,50 @@ class SlowVelocityWeakeningLaw
     const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
     return S(details.a[pointIndex]) *
            rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));
+  }
+
+  // --- the interface of the coupled solve of the time points of a step (see
+  // GpuImpl/CoupledTimeSolve.h; FastVelocityWeakeningLaw explains it): the friction coefficient
+  // here, the state variable in the law (Derived::coupledStateStep and the functions next to it)
+
+  static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
+  static constexpr bool ResamplesStateVariable = false;
+
+  struct CoupledParameters {
+    real a{};
+    real b{};
+    real f0{};
+    real sl0{};
+    real sr0{};
+    real cLin{};
+  };
+
+  SEISSOL_HOSTDEVICE static CoupledParameters
+      coupledParameters(const FrictionLawData<Cfg>& data, std::size_t ltsFace, std::uint32_t i) {
+    CoupledParameters parameters{};
+    parameters.a = data.a[ltsFace][i];
+    parameters.b = data.b[ltsFace][i];
+    parameters.f0 = data.f0[ltsFace][i];
+    parameters.sl0 = data.sl0[ltsFace][i];
+    parameters.sr0 = data.drParameters.rsSr0;
+    parameters.cLin = static_cast<real>(0.5) / data.drParameters.rsSr0;
+    return parameters;
+  }
+
+  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV, and dmu / dPsi
+  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
+                                                 real slipRate,
+                                                 real stateVariable,
+                                                 real& mu,
+                                                 real& slope,
+                                                 real& stateSlope) {
+    using std::log;
+    const real log1 = log(p.sr0 * stateVariable / p.sl0);
+    const real cExpLog = (p.f0 + p.b * log1) / p.a;
+    real q{};
+    rs::arsinhexpWithSlope(p.a, p.cLin, slipRate, cExpLog, mu, q);
+    slope = p.a * q;
+    stateSlope = q * p.b / stateVariable;
   }
 
   /**

@@ -67,6 +67,54 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
     }
     return S(stateVarReference) * exp(preexp1) + S(timeIncrement) * weight;
   }
+  /// what the state of a time point takes from its slip rate (see stateVariableAt and
+  /// SlowVelocityWeakeningLaw::coupledFriction)
+  struct CoupledStateStep {
+    real timeIncrement{};
+    /// -V dt / L, exp of it, and the relaxation weight (1 - exp(-V dt / L)) / (V dt / L)
+    real preexp1{};
+    real decay{};
+    real weight{};
+    bool series{};
+  };
+
+  template <typename ParametersT>
+  SEISSOL_HOSTDEVICE static CoupledStateStep
+      coupledStateStep(const ParametersT& p, real slipRate, real timeIncrement) {
+    using std::exp;
+    CoupledStateStep step{};
+    step.timeIncrement = timeIncrement;
+    step.preexp1 = -slipRate * (timeIncrement / p.sl0);
+    step.weight = rs::relaxationWeight(-step.preexp1);
+    step.series = -step.preexp1 * step.weight < static_cast<real>(0.5);
+    step.decay = exp(step.preexp1);
+    return step;
+  }
+
+  SEISSOL_HOSTDEVICE static real coupledState(const CoupledStateStep& step,
+                                              real stateVarReference) {
+    if (step.series) {
+      return stateVarReference +
+             step.weight * (step.timeIncrement + stateVarReference * step.preexp1);
+    }
+    return stateVarReference * step.decay + step.timeIncrement * step.weight;
+  }
+
+  SEISSOL_HOSTDEVICE static void coupledStateDerivatives(const CoupledStateStep& step,
+                                                         real stateVarReference,
+                                                         real /*stateVariable*/,
+                                                         real& slope,
+                                                         real& decay) {
+    // V dPsi / dV = -D Psi_before e^{-D} + dt (e^{-D} - (1 - e^{-D}) / D), D = V dt / L; the
+    // difference in the bracket by its series where it cancels
+    const real d = -step.preexp1;
+    const real bracket = d < static_cast<real>(1e-2)
+                             ? d * (static_cast<real>(-0.5) + d * (static_cast<real>(1.0 / 3.0) -
+                                                                   d * static_cast<real>(0.125)))
+                             : step.decay - step.weight;
+    decay = step.decay;
+    slope = -d * stateVarReference * step.decay + step.timeIncrement * bracket;
+  }
 };
 
 } // namespace seissol::dr::friction_law
