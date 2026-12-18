@@ -33,12 +33,15 @@ namespace seissol::dr::friction_law::gpu {
 
 namespace {
 
+// as many faces as fit into `maxmult` threads, at least one: on NVIDIA GPUs, a block of at most
+// eight warps leaves each of the four schedulers of a multiprocessor at most four warps of two
+// blocks, i.e. 128 registers per thread (with nine warps, it would be five warps and 96 registers)
 constexpr std::size_t safeblockMultiple(std::size_t block, std::size_t maxmult) {
-  const auto unsafe = (maxmult + block - 1) / block;
-  if (unsafe == 0) {
+  const auto fitting = maxmult / block;
+  if (fitting == 0) {
     return 1;
   } else {
-    return unsafe;
+    return fitting;
   }
 }
 
@@ -46,6 +49,16 @@ constexpr std::size_t BlockTargetsize = 256;
 template <typename Cfg>
 constexpr std::size_t PaddedMultiple =
     safeblockMultiple(seissol::dr::misc::NumPaddedPoints<Cfg>, BlockTargetsize);
+
+// two blocks per multiprocessor where a block has at most BlockTargetsize threads (128 registers)
+// and the values are single precision; otherwise (many fused simulations, double precision, which
+// spills already at 128 registers) one
+template <typename Cfg>
+constexpr int MinBlocksPerMultiprocessor =
+    (PaddedMultiple<Cfg> * seissol::dr::misc::NumPaddedPoints<Cfg> <= BlockTargetsize &&
+     sizeof(Real<Cfg>) <= 4)
+        ? 2
+        : 1;
 
 // the most threads a block of CUDA and HIP may have
 constexpr std::size_t MaxBlockSize = 1024;
@@ -58,7 +71,12 @@ constexpr std::size_t MaxBlockSize = 1024;
 #endif
 
 template <typename Cfg, typename T>
-__launch_bounds__(PaddedMultiple<Cfg>* seissol::dr::misc::NumPaddedPoints<Cfg>) __global__
+// MinBlocksPerMultiprocessor blocks per multiprocessor: with the pointers of the layer in the
+// constant memory, nvcc keeps more values in registers (156 per thread for the fast velocity
+// weakening law) and would leave room for a single block. HIP reads the second bound as a minimum
+// of waves per execution unit, which at 2 does not limit the registers of the kernel in practice.
+__launch_bounds__(PaddedMultiple<Cfg>* seissol::dr::misc::NumPaddedPoints<Cfg>,
+                  MinBlocksPerMultiprocessor<Cfg>) __global__
     void flkernelwrapper(const std::size_t elements,
                          const SEISSOL_GRID_CONSTANT FrictionLawArgs<Cfg> args,
                          const SEISSOL_GRID_CONSTANT FrictionLawData<Cfg> data) {
