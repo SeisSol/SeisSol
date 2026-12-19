@@ -74,8 +74,18 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   // The reference direction a derivative is taken along is not a physical one: which physical
   // direction it is, is the geometry the cell was meshed with, and the volume term needs it as
   // much as the recursion does.
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-    krnl.star(i) = localIntegration.starMatrices[i];
+  if constexpr (requires { krnl.star; }) {
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+      krnl.star(i) = localIntegration.starMatrices[i];
+    }
+  }
+  // where the cell may be curved, at the points: the cofactor of its map, and 1 / J for the
+  // inverse of its mass matrix weighed with J (CurvedParameters)
+  if constexpr (requires { krnl.curvedCofactor; }) {
+    for (std::size_t i = 0; i < Cell::Dim; ++i) {
+      krnl.curvedCofactor(i) = localIntegration.specific.curvedCofactor[i];
+    }
+    krnl.curvedWeight = localIntegration.specific.curvedWeight;
   }
   krnl.execute();
 

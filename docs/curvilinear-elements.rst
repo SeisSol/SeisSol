@@ -24,7 +24,11 @@ configuration of a medium whose flux decomposes into scalars per face point and
 that has no source term: elastic and acoustic, not the attenuating, the
 anisotropic or the poroelastic ones. The companion samples the material as the
 one of ``MATERIAL_NODAL`` does, assembles its operator at the samples, and runs
-on the CPU. A material that does not vary is carried as samples that agree.
+on the CPU. A material that does not vary is carried as samples that agree. A
+damaged medium has a companion as well, whose scheme is its own: its flux is
+linear in what a cell transports, the volume term stays in the weak form, and a
+face takes its flux at its points with the normal there (see :doc:`damage`);
+the rest of this page is about the other media.
 
 A run names the configurations as before. A curved cell of the mesh computes in
 the companion of its configuration, and so does the cell on the other side of a

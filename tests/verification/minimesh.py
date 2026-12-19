@@ -115,6 +115,12 @@ class Spec:
     # them from the origin to the far end, in place of equal spacing: pairs of
     # an axis and the coordinates
     planes: tuple = ()
+    # cells of the second order, curved: every node -- the vertices and the
+    # midpoints of the edges -- moved by this times the smallest edge of the box
+    # times a smooth field periodic over the box (see curve_field), written as
+    # PUMGen writes a mesh of gmsh of a higher order. 0 keeps the cells straight
+    # and of the first order.
+    curve: float = 0.0
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -204,6 +210,14 @@ PRESETS = {
     # measured (see damagewave.py)
     "periodic324": Spec(
         name="periodic324", cells=(6, 3, 3), periodic=(True, True, True)
+    ),
+    # the same with its cells curved, by up to 2 on the 100 of the box, for a
+    # build with CURVILINEAR: the box is still periodic, its faces curved
+    "periodic324-curved": Spec(
+        name="periodic324-curved",
+        cells=(6, 3, 3),
+        periodic=(True, True, True),
+        curve=0.02,
     ),
     # a periodic column along x, for Riemann problems along x whose waves stay
     # clear of each other for a while (see damageriemann.py)
@@ -368,6 +382,42 @@ class Mesh:
     tags: np.ndarray  # (nc, 4) int, in PUML face order
     groups: np.ndarray  # (nc,) int
     identify: np.ndarray = None  # (nv,) int, only for periodic meshes
+    # (nc, 6, 3) float64, the nodes of a cell of the second order beyond its
+    # vertices in the order of gmsh, only for curved meshes (Spec.curve)
+    nodes: np.ndarray = None
+
+
+# the edges of a tetrahedron in the order of gmsh, each from its first vertex to
+# its second: the nodes of a cell of the second order beyond its vertices
+GMSH_EDGES = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
+
+
+def curve_field(points, lower, size, amplitude):
+    """The field the nodes of a curved mesh are moved by: `amplitude` times
+    the smallest edge of the box times
+
+        (sin(2 pi y + 0.3) cos(2 pi z), cos(2 pi x - 0.2) sin(2 pi z + 0.5),
+         sin(2 pi x + 0.7) cos(2 pi y - 0.4))
+
+    in the coordinates of the box scaled to the unit cube. No component depends
+    on its own coordinate, so a plane x = const moves along x by an amount that
+    depends on y and z alone: the planes at the two ends of a periodic box stay
+    translates of each other, and become curved."""
+    size = np.asarray(size, dtype=np.float64)
+    u = 2.0 * np.pi * (points - np.asarray(lower, dtype=np.float64)) / size
+    x, y, z = u[:, 0], u[:, 1], u[:, 2]
+    return (
+        amplitude
+        * size.min()
+        * np.stack(
+            [
+                np.sin(y + 0.3) * np.cos(z),
+                np.cos(x - 0.2) * np.sin(z + 0.5),
+                np.sin(x + 0.7) * np.cos(y - 0.4),
+            ],
+            axis=1,
+        )
+    )
 
 
 def _jitter(index, axis, seed):
@@ -668,6 +718,23 @@ def build(spec):
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
         coords = coords @ spec.rotation_matrix().T
+    nodes = None
+    if spec.curve:
+        if spec.rotation:
+            raise ValueError(f"{spec.name}: a curved mesh is not rotated")
+        lower = spec.resolved_origin()
+        midpoints = np.stack(
+            [
+                0.5 * (coords[connect[:, a]] + coords[connect[:, b]])
+                for a, b in GMSH_EDGES
+            ],
+            axis=1,
+        )
+        flat = midpoints.reshape(-1, 3)
+        nodes = (flat + curve_field(flat, lower, spec.size, spec.curve)).reshape(
+            midpoints.shape
+        )
+        coords = coords + curve_field(coords, lower, spec.size, spec.curve)
     return Mesh(
         spec=spec,
         coords=coords,
@@ -676,6 +743,7 @@ def build(spec):
         tags=_assign_tags(spec, connect, lattice),
         groups=_assign_groups(spec, cubes),
         identify=identify,
+        nodes=nodes,
     )
 
 
@@ -792,6 +860,18 @@ def write(mesh, path):
         else:
             handle.create_dataset("identify", data=mesh.identify.astype(np.uint64))
             handle.attrs.create("topology-format", "identify-vertex", dtype=ascii_str)
+        if mesh.nodes is not None:
+            # as PUMGen writes the cells of a mesh of gmsh of a higher order
+            cells, count = mesh.nodes.shape[0], mesh.nodes.shape[1]
+            nodes = handle.create_dataset(
+                "geometry_ho", data=mesh.nodes.reshape(-1).astype(np.float64)
+            )
+            nodes.attrs.create("node-ordering", "gmsh", dtype=ascii_str)
+            handle.create_dataset(
+                "geometry_ho_offsets",
+                data=np.arange(cells + 1, dtype=np.uint64) * np.uint64(3 * count),
+            )
+            handle.create_dataset("order", data=np.full(cells, 2, dtype=np.uint8))
     return path
 
 
@@ -833,12 +913,15 @@ def manifest(mesh, mesh_path):
     numerics.
     """
     digests = {}
-    for name, array in (
+    arrays = [
         ("connect", mesh.connect.astype(np.uint64)),
         ("geometry", mesh.coords.astype(np.float64)),
         ("group", mesh.groups.astype(np.int32)),
         ("boundary", encode_boundary(mesh.tags, mesh.spec.boundary_format)),
-    ):
+    ]
+    if mesh.nodes is not None:
+        arrays.append(("geometry_ho", mesh.nodes.reshape(-1).astype(np.float64)))
+    for name, array in arrays:
         digests[name] = hashlib.sha256(
             np.ascontiguousarray(array).tobytes()
         ).hexdigest()
@@ -1364,17 +1447,49 @@ def _command_self_test(args):
     return 1 if failed else 0
 
 
-def locate(coords, connect, point):
+def _quadratic_map(corners, nodes, local):
+    """The map of a cell of the second order at the reference coordinates
+    `local` and its Jacobian: the vertices `corners` and the nodes `nodes` in
+    the middle of its edges, in the order of gmsh (GMSH_EDGES)."""
+    weights = np.array([1.0 - local.sum(), local[0], local[1], local[2]])
+    # the derivatives of the barycentric coordinates along the reference axes
+    gradients = np.array([[-1.0, -1.0, -1.0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    point = np.zeros(3)
+    jacobian = np.zeros((3, 3))
+    for vertex in range(4):
+        w = weights[vertex]
+        point += w * (2.0 * w - 1.0) * corners[vertex]
+        jacobian += np.outer(corners[vertex], (4.0 * w - 1.0) * gradients[vertex])
+    for edge, (a, b) in enumerate(GMSH_EDGES):
+        point += 4.0 * weights[a] * weights[b] * nodes[edge]
+        jacobian += np.outer(
+            nodes[edge], 4.0 * (weights[a] * gradients[b] + weights[b] * gradients[a])
+        )
+    return point, jacobian
+
+
+def locate(coords, connect, point, nodes=None):
     """Return the smallest barycentric coordinate of a point in its cell.
 
     The value is negative if no cell contains the point, zero if it lies on a
-    face, an edge or a vertex, and positive if it is strictly interior.
+    face, an edge or a vertex, and positive if it is strictly interior. Where a
+    cell is of the second order (`nodes`, its nodes beyond the vertices as
+    Mesh.nodes has them), the coordinates are those of its curved map, found by
+    Newton's method from the ones of the straight-sided cell.
     """
     best = -np.inf
-    for cell in connect:
+    target = np.asarray(point, dtype=np.float64)
+    for index, cell in enumerate(connect):
         x = coords[cell]
         frame = np.column_stack([x[1] - x[0], x[2] - x[0], x[3] - x[0]])
-        local = np.linalg.solve(frame, np.asarray(point) - x[0])
+        local = np.linalg.solve(frame, target - x[0])
+        if nodes is not None:
+            for _ in range(50):
+                mapped, jacobian = _quadratic_map(x, nodes[index], local)
+                step = np.linalg.solve(jacobian, target - mapped)
+                local = local + step
+                if np.max(np.abs(step)) < 1e-13:
+                    break
         smallest = min(1.0 - local.sum(), *local)
         best = max(best, smallest)
     return best
@@ -1424,16 +1539,22 @@ def _command_locate(args):
             points.append([float(value) for value in line.split()])
     failed = False
     for path in args.files:
+        nodes = None
         with h5py.File(path, "r") as handle:
             coords = handle["geometry"][:]
             connect = handle["connect"][:].astype(np.int64)
             if args.fault:
                 boundary_format, _, _ = infer_formats(handle)
                 tags = decode_boundary(handle["boundary"][:], boundary_format)
+            if "geometry_ho" in handle:
+                # cells of the second order, as Spec.curve writes them
+                nodes = handle["geometry_ho"][:].reshape(connect.shape[0], -1, 3)
+                if nodes.shape[1] != len(GMSH_EDGES):
+                    raise SystemExit(f"{path}: cells of an order other than two")
         if args.fault:
             margins = [locate_on_fault(coords, connect, tags, p) for p in points]
         else:
-            margins = [locate(coords, connect, point) for point in points]
+            margins = [locate(coords, connect, point, nodes) for point in points]
         worst = min(margins)
         ok = worst >= args.margin
         failed |= not ok

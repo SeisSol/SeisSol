@@ -458,6 +458,16 @@ def main():
         # (NodalParameters): the material and the initial strain at the nodes
         "epsInitNodal",
         "materialParametersNodal",
+        # and of those, only the ones whose cells may be curved
+        # (CurvedParameters): the metric at the nodes, the normal and the scale
+        # of a face at its points, what a face is, and what the faces lift
+        "curvedCofactor",
+        "curvedFaceKind",
+        "curvedFaceNormal",
+        "curvedFaceScale",
+        "curvedGradients",
+        "curvedUpdate",
+        "curvedWeight",
     ]
 
     unitTests = (
@@ -547,6 +557,10 @@ def main():
             )
         if adg.nodalMaterial:
             operatorPointCount = adg.operatorEval.shape()[0]
+        elif getattr(adg, "curvedCells", False):
+            # a damaged cell that may be curved carries its metric at the nodes
+            # of its step
+            operatorPointCount = adg.numNodes()
 
         adg.addInit(generator)
         adg.addLocal(generator, targets)
@@ -665,7 +679,7 @@ def main():
             solver_source_deviations=adg.sourceDeviationCount(),
             material_samples=materialSampleCount,
             operator_points=operatorPointCount,
-            curvilinear=adg.curvilinear,
+            curvilinear=adg.curvilinear or getattr(adg, "curvedCells", False),
             narrowed_derivatives=adg.narrowsDerivatives(),
             derivatives_by_degree=adg.derivativesByDegree(),
             face_permutations=kernels.material.faceOrientationPermutations(
@@ -823,12 +837,14 @@ def main():
                 "damageCellIntegral",
                 "damageStep",
                 "damageTransport",
+                "damageWeightAdjust",
                 "momentQQweightedCompute",
                 "gpu_accumulateFaceTrace",
                 "gpu_carriedTaylorExpansion",
                 "gpu_damageCellIntegral",
                 "gpu_damageStep",
                 "gpu_damageTransport",
+                "gpu_damageWeightAdjust",
             ],
             precompiled=[exchange["summary"] for exchange in exchanges],
         )

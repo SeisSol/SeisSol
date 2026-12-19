@@ -149,7 +149,8 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 periodic324 column1296 open96
+                fault2d-periodic mat48 periodicx72 periodic162 periodic324 periodic324-curved
+                column1296 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial)
@@ -701,11 +702,13 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_damage_wave(NAME <name> MATERIAL <file> [STEPS n] [TIMESTEP dt]
-#                         [REFERENCE plane|column] [REQUIRE ...] [SET ...] [LABELS ...])
+#                         [REFERENCE plane|column] [MESH name] [REQUIRE ...] [SET ...]
+#                         [LABELS ...])
 #
 # A plane wave of small amplitude (cases/inicondition-damage-wave.yaml) through a
 # damaged solid that a uniform strain pre-stresses (MATERIAL, see
-# cases/material-damage-prestrain-*.yaml), on periodic324: the stress- and
+# cases/material-damage-prestrain-*.yaml), on periodic324 (or MESH, a mesh of the
+# same box): the stress- and
 # damage-induced anisotropy of Niu et al. (2025, JGR 130, e2025JB031378, Section
 # 3.3). run_case.py damagewave holds the volume receivers against the waves of
 # the tangent of the stress at the pre-strain along x (see damagewave.py), to the
@@ -716,7 +719,11 @@ endfunction()
 # ---------------------------------------------------------------------------
 
 function(seissol_add_damage_wave)
-  cmake_parse_arguments(DW "" "NAME;MATERIAL;STEPS;TIMESTEP;REFERENCE" "REQUIRE;SET;LABELS" ${ARGN})
+  cmake_parse_arguments(DW "" "NAME;MATERIAL;STEPS;TIMESTEP;REFERENCE;MESH" "REQUIRE;SET;LABELS"
+                        ${ARGN})
+  if (NOT DW_MESH)
+    set(DW_MESH periodic324)
+  endif()
   # about a period of the slowest wave, of a speed of 1793 m/s over the 100 m of the mesh
   if (NOT DW_STEPS)
     set(DW_STEPS 1024)
@@ -728,12 +735,15 @@ function(seissol_add_damage_wave)
   if (DW_TIMESTEP)
     set(timestep TIMESTEP ${DW_TIMESTEP})
   endif()
+  # four threads, as the step of a damaged cell is costly, the more so at order 6 and in the
+  # companions, whose cells form their operator at the points of the step
   seissol_add_minitest(
       NAME ${DW_NAME}
-      MESH periodic324
+      MESH ${DW_MESH}
       PARAMETERS wave.par
       MATERIAL ${DW_MATERIAL}
       STEPS ${DW_STEPS}
+      THREADS 4
       ${timestep}
       REQUIRE equations=damage precision=double ${DW_REQUIRE}
       SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
@@ -747,7 +757,7 @@ function(seissol_add_damage_wave)
                    --name ${DW_NAME}
                    --case-result ${SEISSOL_VERIFICATION_DIR}/results/${DW_NAME}.json
                    --work ${SEISSOL_VERIFICATION_DIR}/work/${DW_NAME}
-                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/periodic324.json
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${DW_MESH}.json
                    --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-damagewave.json
                    --reference ${DW_REFERENCE}
                    --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${DW_NAME}.json)
@@ -757,7 +767,7 @@ function(seissol_add_damage_wave)
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
       LABELS "verification;damage;exact;${DW_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"exact-${DW_NAME}\", \"mesh\": \"periodic324\", \"requires\": []},\n")
+      "    {\"name\": \"exact-${DW_NAME}\", \"mesh\": \"${DW_MESH}\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

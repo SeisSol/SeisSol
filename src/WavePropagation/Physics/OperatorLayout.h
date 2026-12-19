@@ -92,6 +92,18 @@ struct OperatorLayout {
   /// cells are curved, the mesh decides (see geometry::MeshReader::geometryOrder).
   static constexpr bool Curvilinear = Cfg::Curvilinear && NodalFlux;
 
+  /// Whether a cell of a solver that reads its parameters per point (NodalParameters: a damaged
+  /// material) may be curved. It carries its metric at the points its step evaluates the response
+  /// at, which its recursion and its volume term apply there, and a face its normal and its scale
+  /// at the points its flux is integrated at; the cell is weight-adjusted with its Jacobian
+  /// determinant (see the codegen damage.py, _configureCurved). None of the scheme of Curvilinear
+  /// applies to it: no split volume term, no rotation of a face per point, no fault.
+  static constexpr bool CurvedParameters = Cfg::Curvilinear && NodalParameters;
+
+  /// Whether a cell of the configuration may be curved, either way: what the mesh, the time step
+  /// and the outputs ask, which take a cell through its map wherever it is curved.
+  static constexpr bool MayBeCurved = Curvilinear || CurvedParameters;
+
   /// How many scalars of the operator without material the normal flux of a curved cell's own
   /// trace on a face reads in the momentum rows, at each point of the face (see
   /// kernels::CurvedSplit), and which.
@@ -128,9 +140,9 @@ struct OperatorLayout {
   static_assert(Cfg::Curvilinear == Tables::Curvilinear,
                 "The configuration and its generated code disagree about whether a cell may be "
                 "curved.");
-  static_assert(!Cfg::Curvilinear || NodalFlux,
+  static_assert(!Cfg::Curvilinear || NodalFlux || NodalParameters,
                 "A curved face applies its flux at its nodes, which this configuration does not.");
-  static_assert(!Cfg::Curvilinear || NodalFaultFlux,
+  static_assert(!Cfg::Curvilinear || NodalFaultFlux || NodalParameters,
                 "A curved fault face applies its lift at its points, which this configuration "
                 "does not.");
   static_assert(!Curvilinear || WeightAdjustable,
@@ -172,6 +184,10 @@ inline constexpr bool NodalFaultFlux = OperatorLayout<Cfg>::NodalFaultFlux;
 template <typename Cfg>
 inline constexpr bool Curvilinear = OperatorLayout<Cfg>::Curvilinear;
 template <typename Cfg>
+inline constexpr bool CurvedParameters = OperatorLayout<Cfg>::CurvedParameters;
+template <typename Cfg>
+inline constexpr bool MayBeCurved = OperatorLayout<Cfg>::MayBeCurved;
+template <typename Cfg>
 inline constexpr std::size_t OwnTractionCoefficientCount =
     OperatorLayout<Cfg>::OwnTractionCoefficientCount;
 template <typename Cfg>
@@ -198,6 +214,10 @@ struct IsCurvilinear {
   static constexpr bool Value = OperatorLayout<Cfg>::Curvilinear;
 };
 template <typename Cfg>
+struct IsMayBeCurved {
+  static constexpr bool Value = OperatorLayout<Cfg>::MayBeCurved;
+};
+template <typename Cfg>
 struct IsNodalMaterial {
   static constexpr bool Value = OperatorLayout<Cfg>::NodalMaterial;
 };
@@ -210,6 +230,9 @@ struct IsWeightAdjustable {
 /// Whether a cell of some configuration of the build may be curved, its material vary inside it,
 /// or it be weight-adjusted.
 inline constexpr bool AnyCurvilinear = anyConfiguration<operator_layout_detail::IsCurvilinear>();
+/// Whether a cell of some configuration of the build may be curved, in the scheme of Curvilinear
+/// or as one that reads its parameters per point (CurvedParameters).
+inline constexpr bool AnyMayBeCurved = anyConfiguration<operator_layout_detail::IsMayBeCurved>();
 inline constexpr bool AnyNodalMaterial =
     anyConfiguration<operator_layout_detail::IsNodalMaterial>();
 inline constexpr bool AnyWeightAdjustable =

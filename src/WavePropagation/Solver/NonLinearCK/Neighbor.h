@@ -12,11 +12,14 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Neighbor.h"
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
 #endif
+
+#include <type_traits>
 
 namespace seissol::kernels::solver::nonlinearck {
 
@@ -43,8 +46,15 @@ class Neighbor : public NeighborKernel<Cfg> {
               const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
 
   private:
+  /// Stands in for a kernel a configuration does not have.
+  struct NoKernel {};
+
   kernel::faceCorrector<Cfg> correctorPrototype_;
   dynamicRupture::kernel::nodalFlux<Cfg> drPrototype_;
+  // the inverse of the mass matrix weighed with the Jacobian determinant, which a cell that may be
+  // curved applies to what its faces lifted (CurvedParameters)
+  std::conditional_t<CurvedParameters<Cfg>, kernel::damageWeightAdjust<Cfg>, NoKernel>
+      weightAdjustPrototype_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_faceCorrector<Cfg> deviceCorrectorPrototype_;

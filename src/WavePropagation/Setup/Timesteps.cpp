@@ -210,14 +210,17 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       if (cellsOfConfig.elementTransform) {
         const auto transform = cellsOfConfig.elementTransform(i);
         // a curved cell is weight-adjusted with the weight J W whatever its material does (see
-        // initializer::CurvedCell); its time step is shortened for its material alone, as above
-        if constexpr (Curvilinear<Cfg>) {
+        // initializer::CurvedCell); its time step is shortened for its material alone, as above. A
+        // cell that reads its parameters per point weighs with J in its own kernels.
+        if constexpr (MayBeCurved<Cfg>) {
           if (seissol::geometry::isCurved(*transform, vertices)) {
             if (timestep.curved[cells[i]] == 0) {
               ++report.curved;
             }
             timestep.curved[cells[i]] = 1;
-            timestep.weightAdjusted[cells[i]] = 1;
+            if constexpr (Curvilinear<Cfg>) {
+              timestep.weightAdjusted[cells[i]] = 1;
+            }
           }
         } else if (seissol::geometry::isCurved(*transform, vertices)) {
           // a build of another configuration with curved cells takes the mesh; a cell of this one
@@ -225,7 +228,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           logError() << "The cell" << cells[i] << "of this rank is curved, but its configuration"
                      << configName(configValue(configIdOf<Cfg>())).c_str()
                      << "has no companion with curved cells (CURVILINEAR builds them for the "
-                        "elastic and the acoustic medium).";
+                        "elastic, the acoustic and the damaged medium).";
         }
         thickness = std::min(1.0, seissol::geometry::relativeThickness(*transform, vertices));
       }
@@ -330,7 +333,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.globalMinTimeStep = seissol::Mpi::mpi.allreduce(localMinTimestep, MPI_MIN);
   timestep.globalMaxTimeStep = seissol::Mpi::mpi.allreduce(localMaxTimestep, MPI_MAX);
 
-  if constexpr (AnyCurvilinear) {
+  if constexpr (AnyMayBeCurved) {
     const auto globalCurved = seissol::Mpi::mpi.allreduce(report.curved, MPI_SUM);
     logInfo() << globalCurved
               << "cells are curved: they are weight-adjusted with their Jacobian determinant and "

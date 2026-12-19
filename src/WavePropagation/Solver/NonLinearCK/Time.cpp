@@ -9,6 +9,7 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
@@ -130,8 +131,18 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   // The expansion of the state, and with it the columns of the transported tensor that the state
   // couples through.
   kernel::derivative<Cfg> derivative = derivativePrototype_;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
-    derivative.transport(i) = tmp.transport[i];
+  if constexpr (requires { derivative.transport; }) {
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
+      derivative.transport(i) = tmp.transport[i];
+    }
+  }
+  // where the cell may be curved, the operator is applied at the points, with the metric there
+  // and the density of the cell (CurvedParameters)
+  if constexpr (requires { derivative.curvedGradients; }) {
+    for (std::size_t i = 0; i < Cell::Dim; ++i) {
+      derivative.curvedGradients(i) = local.curvedGradients[i];
+    }
+    derivative.materialParameters = local.parameters;
   }
   // where the material varies inside the cell, the tangent at each point (NodalParameters)
   if constexpr (requires { derivative.materialParametersNodal; }) {

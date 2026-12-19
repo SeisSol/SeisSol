@@ -329,7 +329,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       // the cell as the mesh gives it, where it may be curved
       const auto curvedTransform =
-          Curvilinear<Cfg> ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
+          MayBeCurved<Cfg> ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
 
       if constexpr (FactoredStar<Cfg>) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
@@ -382,6 +382,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // rows of the Jacobian that the cell keeps in place of its star matrices
         seissol::model::MaterialSetup<model::MaterialOf<Cfg>>::fillStarMatrices(
             materialLocal, gradXi, gradEta, gradZeta, localIntegration[cell].starMatrices);
+        if constexpr (CurvedParameters<Cfg>) {
+          // where it may be curved, its metric at the points its step evaluates the response at,
+          // which its kernels apply there in place of the rows above
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+              initializeCurvedCell(*curvedTransform, &localIntegration[cell].specific);
+        }
       } else {
         // (a factored star has one star matrix, so these are formed where there are three)
         real matATData[tensor::star<Cfg>::size(0)]{};
@@ -501,6 +507,17 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 neighboringIntegration[cell].nAmNm1[side],
                 neighboringIntegration[cell].specific.nAmNm1Shear[side],
                 fluxDefault == parameters::NumericalFlux::Godunov);
+          }
+          if constexpr (CurvedParameters<Cfg>) {
+            // where the cell may be curved, its corrector takes the flux of the face at the points
+            // of the face, with its normal and its scale there (the pair above is not read)
+            Setup::initializeCurvedFace(
+                cellInformation[cell].faceTypes[side],
+                side,
+                *seissol::geometry::faceTransformOf(meshId, side, meshReader),
+                materialLocal,
+                fluxDefault == parameters::NumericalFlux::Godunov,
+                &localIntegration[cell].specific);
           }
           continue;
         }
@@ -887,7 +904,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
 
-  if (!AnyCurvilinear && meshReader.geometryOrder() > 1) {
+  if (!AnyMayBeCurved && meshReader.geometryOrder() > 1) {
     logError() << "The mesh has curved cells, but this build treats every cell as straight-sided. "
                   "A build with CURVILINEAR=ON takes them as they are.";
   }
@@ -895,20 +912,42 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      if constexpr (Curvilinear<Cfg>) {
-        if (meshReader.geometryOrder() > 1) {
+      if constexpr (MayBeCurved<Cfg>) {
+        // A damaged cell that may be curved takes no face towards a cell of another family yet,
+        // whatever the mesh, and a fault only where it is straight-sided: it forms the flux of a
+        // face at the points of the face, and lifts a fault without its Jacobian determinant.
+        if (meshReader.geometryOrder() > 1 || CurvedParameters<Cfg>) {
           // What a face of a cell that computes curved cells supports is what its flux carries at
           // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
           // apply it with the one matrix per face, which is a straight face's.
           const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+          const auto* cellInformation = layer.var<LTS::CellInformation>();
           for (std::size_t cell = 0; cell < layer.size(); ++cell) {
             const auto& element = meshReader.getElements()[secondaryInformation[cell].meshId];
-            for (const auto faceType : element.boundaries) {
-              if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
-                  faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
-                logError() << "A curved cell supports regular, free-surface, outflow and fault "
-                              "faces so far, but has a face of the type"
+            for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+              const auto faceType = element.boundaries[side];
+              const bool supported =
+                  faceType == FaceType::Regular || faceType == FaceType::FreeSurface ||
+                  faceType == FaceType::Outflow || faceType == FaceType::DynamicRupture;
+              if (!supported && (meshReader.geometryOrder() > 1 || !CurvedParameters<Cfg>)) {
+                logError() << "A curved cell of"
+                           << configName(configValue(configIdOf<Cfg>())).c_str()
+                           << "supports regular, free-surface, outflow and fault faces so far, "
+                              "but has a face of the type"
                            << std::string(faceTypeName(faceType)) << ".";
+              }
+              if constexpr (CurvedParameters<Cfg>) {
+                if (faceType == FaceType::DynamicRupture && element.curved) {
+                  logError() << "A curved cell of"
+                             << configName(configValue(configIdOf<Cfg>())).c_str()
+                             << "has a fault face, which a curved damaged cell does not support "
+                                "yet.";
+                }
+                if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
+                  logError() << "A cell of" << configName(configValue(configIdOf<Cfg>())).c_str()
+                             << "has a face towards a cell of another family, which a damaged cell "
+                                "that may be curved does not support yet.";
+                }
               }
             }
           }

@@ -132,10 +132,29 @@ class DamageADERDG(NonLinearCK):
         # the cell -- the operator of the recursion, the flux of a face --
         # keeps the material of the cell, the mean of the samples.
         self.nodalParameters = bool(kwargs.get("material_nodal", False))
+        # Whether a cell may be curved (the companion of CURVILINEAR, which
+        # samples the material as the one of MATERIAL_NODAL does): the metric
+        # then varies inside a cell, so the recursion and the volume term apply
+        # it at the nodes of the step, every face takes its normal and its
+        # scale at the points its flux is integrated at, and the cell is
+        # weight-adjusted with its Jacobian determinant (see _configureCurved).
+        # Kept apart from `curvilinear`, which names the scheme of the linear
+        # solvers -- their split volume term, the rotation of a face per point,
+        # the frame of a fault per point -- none of which this solver has.
+        self.curvedCells = bool(kwargs.get("curvilinear", False))
+        if self.curvedCells and not self.nodalParameters:
+            raise ValueError(
+                "a curved damaged cell samples its material at the nodes of its "
+                "step, which only a build with MATERIAL_NODAL does"
+            )
         # The operator of a damaged material follows its state and is assembled
         # per step (starMatrix); it has no factorisation into material
         # coefficients, which the companion would otherwise ask for.
-        self.configure(matricesDir, memLayout, dict(kwargs, factored_star=False))
+        self.configure(
+            matricesDir,
+            memLayout,
+            dict(kwargs, factored_star=False, curvilinear=False),
+        )
 
     #: Material parameters the kernels read per element, in the order they sit
     #: in the tensor that carries them.
@@ -381,6 +400,171 @@ class DamageADERDG(NonLinearCK):
         self.nodeShear = Tensor("nodeShearSpeed", (1,), temporary=True)
         self.shearIntegral = Tensor("shearIntegral", (1,), temporary=True)
 
+        if self.curvedCells:
+            self._configureCurved()
+
+    def _configureCurved(self):
+        """What a cell that may be curved carries beyond one that is not, and
+        the constants its kernels apply.
+
+        The metric of a curved cell varies inside it, so the cell carries it at
+        the nodes of its step (DAMAGE_POINTS), where it already forms its
+        response: the rows of the inverse Jacobian, which the recursion of the
+        predictor takes the derivative along the physical directions with
+        (recursionDerivative), and those times the Jacobian determinant J, the
+        cofactor, which the volume term of the corrector integrates the flux
+        against the gradient of the test functions with, in the weak form, as
+        on a straight-sided cell (addCellIntegral). The cell is tested with the
+        basis and weighed with J: the inverse of its mass matrix is applied as
+        M^-1 M_(1/J) M^-1 -- what its volume term and its faces lift, read at
+        the nodes, times 1 / J there (curvedWeight), projected back (weight
+        adjusted DG, Chan, Hewett and Warburton 2017). Nothing else carries
+        the material: the flux is linear in what a cell transports, and the
+        density, which divides the momentum, is the one of the cell.
+
+        A face takes its flux at the points of the rule it is integrated with
+        (faceQuadPoints), with its outward unit normal there (curvedFaceNormal)
+        and its scale (curvedFaceScale: what the pair of a straight face is
+        scaled with, the average of its two sides included, with half the
+        surface Jacobian of the point in the place of the area of the face, and
+        without 1 / J, which comes in through the weight); see traceCorrector. Which of the faces a face is
+        -- with a neighbour, a free surface, an outflow -- and which flux it
+        dissipates with, the face says in eight scalars (curvedFaceKind).
+
+        A cell of the companion that is straight-sided takes the same path,
+        with a metric and a J that are the same at every point; it computes
+        what a cell of its configuration does, to rounding.
+        """
+        nodes = self.numNodes()
+        nq = self.numQuantities()
+        faceNodes = self.numFaceFluxPoints()
+
+        # the reference coordinates of the nodes, at which the host evaluates
+        # the metric (see initializer::CurvedCell): the points of the step
+        self.operatorNodes = Tensor(
+            "operatorNodes",
+            self.nodeCoordinates.shape(),
+            spp=dict(self.nodeCoordinates.values()),
+            alignStride=self.alignStride("operatorNodes"),
+        )
+        # one per reference direction r, its rows the nodes and its columns
+        # the physical directions d: (J^-1)_rd, and J (J^-1)_rd
+        self.curvedGradients = [
+            Tensor(f"curvedGradients({r})", (nodes, 3)) for r in range(3)
+        ]
+        self.curvedCofactor = [
+            Tensor(f"curvedCofactor({r})", (nodes, 3)) for r in range(3)
+        ]
+        self.curvedWeight = Tensor("curvedWeight", (nodes,))
+        self.curvedFaceNormal = Tensor("curvedFaceNormal", (faceNodes, 3))
+        self.curvedFaceScale = Tensor("curvedFaceScale", (faceNodes,))
+        # neighbour, own, mirror, Rusanov, Godunov, the two weights of the
+        # strain rows of the Godunov families, and the inverse density of the
+        # cell (see traceCorrector)
+        self.CurvedFaceKindNames = (
+            "kindNeighbor",
+            "kindOwn",
+            "kindMirror",
+            "kindRusanov",
+            "kindGodunov",
+            "kindPressureStrain",
+            "kindShearStrain",
+            "kindDensity",
+        )
+        kinds = len(self.CurvedFaceKindNames)
+        self.curvedFaceKind = Tensor("curvedFaceKind", (kinds,))
+        self.curvedKindPicks = {
+            name: Tensor(f"pick{name[0].upper()}{name[1:]}", (kinds,), unit(i, kinds))
+            for i, name in enumerate(self.CurvedFaceKindNames)
+        }
+        self.curvedKindValues = {
+            name: Tensor(name, (), temporary=True) for name in self.CurvedFaceKindNames
+        }
+
+        # a Voigt vector of tensor components as the tensor, and a tensor --
+        # symmetrised -- as its Voigt vector
+        voigtPairs = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
+        toTensor = np.zeros((6, 3, 3))
+        toVoigt = np.zeros((3, 3, 6))
+        for c, (a, b) in enumerate(voigtPairs):
+            toTensor[c, a, b] = 1.0
+            toTensor[c, b, a] = 1.0
+            if a == b:
+                toVoigt[a, b, c] = 1.0
+            else:
+                toVoigt[a, b, c] = 0.5
+                toVoigt[b, a, c] = 0.5
+        self.voigtToTensor = Tensor("voigtToTensor", (6, 3, 3), toTensor)
+        self.tensorToVoigt = Tensor("tensorToVoigt", (3, 3, 6), toVoigt)
+        # the strain and the velocity rows of the state, from their components
+        self.strainRows = Tensor("strainRows", (6, nq), strainSelector(nq).T)
+        self.velocityRowsLift = Tensor("velocityRowsLift", (3, nq), velocityLift(nq))
+        # where the stress the recursion carries in the columns of the strain
+        # (recursionOperand) drives the momentum of direction d: the tangent of
+        # a straight cell in addTransport with a unit drive
+        momentum = np.einsum(
+            "qc,dci,ip->dqp", strainSelector(nq), momentumMap(), velocityLift(nq)
+        )
+        self.momentumFlux = Tensor("momentumFlux", (3, nq, nq), momentum)
+
+    def _curvedTensors(self):
+        """The temporaries of the kernels of a cell that may be curved, made
+        once for all the kernels that use them."""
+        if not hasattr(self, "_curved"):
+            nodes = self.numNodes()
+            nq = self.numQuantities()
+            nt = self.numTransportQuantities()
+            faceNodes = self.numFaceFluxPoints()
+
+            def nodal(name, shape):
+                return Tensor(name, (nodes,) + shape, temporary=True)
+
+            def face(name, shape=()):
+                return Tensor(name, (faceNodes,) + shape, temporary=True)
+
+            def modal(name, columns):
+                return OptionalDimTensor(
+                    name,
+                    self.Q.optName(),
+                    self.Q.optSize(),
+                    self.Q.optPos(),
+                    (self.num3DBasisFunctions(), columns),
+                    alignStride=True,
+                    temporary=True,
+                )
+
+            self._curved = {
+                # the recursion
+                "reference": [nodal(f"curvedReference{r}", (nq,)) for r in range(3)],
+                "physical": nodal("curvedPhysical", (3, nq)),
+                # the volume term
+                "velocity": nodal("curvedVelocity", (3,)),
+                "stress": nodal("curvedStress", (6,)),
+                "flux": nodal("curvedFlux", (3, nq)),
+                "against": [nodal(f"curvedAgainst{r}", (nq,)) for r in range(3)],
+                "volume": modal("curvedVolume", nq),
+                "weighted": nodal("curvedWeighted", (nq,)),
+                # the faces
+                "own": face("curvedOwn", (nt,)),
+                "reflected": face("curvedReflected", (nt,)),
+                "normalNormal": face("curvedNormalNormal", (6,)),
+                "strainNormal": face("curvedStrainNormal", (3,)),
+                "strainNormalNormal": face("curvedStrainNormalNormal"),
+                "stressNormal": face("curvedStressNormal", (3,)),
+                "stressNormalNormal": face("curvedStressNormalNormal"),
+                "otherStrain": face("curvedOtherStrain", (6,)),
+                "otherVelocity": face("curvedOtherVelocity", (3,)),
+                "otherStress": face("curvedOtherStress", (6,)),
+                "traction": face("curvedTraction", (3,)),
+                "tractionNormal": face("curvedTractionNormal"),
+                "velocityNormal": face("curvedVelocityNormal"),
+                "shearTraction": face("curvedShearTraction", (3,)),
+                "faceFlux": face("curvedFaceFlux", (nq,)),
+                "pressureSpeed": Tensor("curvedPressureSpeed", (), temporary=True),
+                "shearSpeed": Tensor("curvedShearSpeed", (), temporary=True),
+            }
+        return self._curved
+
     def transportStrainOffset(self):
         return self.transportGroupSlice("eps")[0]
 
@@ -507,6 +691,13 @@ class DamageADERDG(NonLinearCK):
         statements = self.nodalParameterStatements(
             ["lambda0", "mu0", "gammaR", "xi0", "aB0", "aB1", "aB2", "aB3"]
         )
+        if self.curvedCells:
+            # the density of the cell, which the operator of a curved cell
+            # applies at the nodes itself (recursionDerivative)
+            statements += [
+                self.parameterValues["rhoInv"][""]
+                <= self.materialParameters["z"] * self.parameterPicks["rhoInv"]["z"]
+            ]
         statements += [
             t["mean"]["p"] <= self.cellMean["k"] * state["kp"],
             t["meanStrain"]["c"] <= t["mean"]["p"] * self.pickStrain["pc"],
@@ -604,6 +795,44 @@ class DamageADERDG(NonLinearCK):
             + t["stressModal"]["kc"] * self.pickStrain["qc"],
         ]
         return statements, t["operand"]
+
+    def recursionDerivative(self, operand):
+        """Where a cell may be curved, its metric varies inside it, and the
+        recursion applies it at the nodes: the derivative of `operand` along
+        each reference direction, read at the nodes, turned into the derivative
+        along each physical direction with the rows of the inverse Jacobian
+        there (curvedGradients), against the flux of that direction -- the
+        velocity into the strain, the stress the operand carries in the columns
+        of the strain (recursionOperand) over the density into the velocity --
+        and projected back. With a metric that is the same at every node, that
+        is the operator of a straight-sided cell (addTransport), to rounding."""
+        if not self.curvedCells:
+            return super().recursionDerivative(operand)
+        t = self._curvedTensors()
+        nodalFlux = Tensor(
+            "curvedRecursionFlux",
+            (self.numNodes(), self.numQuantities()),
+            temporary=True,
+        )
+        statements = [
+            t["reference"][r]["nq"]
+            <= self.db.evalAtNodes[self.t("nk")]
+            * self.db.kDivMT[r][self.t("kl")]
+            * operand["lq"]
+            for r in range(3)
+        ]
+        physical = self.curvedGradients[0]["nd"] * t["reference"][0]["nq"]
+        for r in range(1, 3):
+            physical = (
+                physical + self.curvedGradients[r]["nd"] * t["reference"][r]["nq"]
+            )
+        statements += [
+            t["physical"]["ndq"] <= physical,
+            nodalFlux["np"]
+            <= t["physical"]["ndq"] * self.strainFlux["dqp"]
+            - self.rhoInv * t["physical"]["ndq"] * self.momentumFlux["dqp"],
+        ]
+        return statements, self.db.projectNodes[self.t("kn")] * nodalFlux["np"]
 
     def constitutiveStatements(self):
         """The material response at the nodes of :attr:`nodalState`.
@@ -1435,6 +1664,12 @@ class DamageADERDG(NonLinearCK):
             np.stack([fluxMap(STRESS_FLUX[d], 6, nq) for d in range(3)]),
         )
 
+        if self.curvedCells:
+            self._addCurvedCellIntegral(
+                generator, target, prefix, velocityMap, stressMap, internal
+            )
+            return
+
         # One contracted table per reference direction. Temporaries rather
         # than a single product, so that the geometry meets the tables once
         # per direction and not once per basis function. Each is written only
@@ -1475,6 +1710,298 @@ class DamageADERDG(NonLinearCK):
             ],
             target=target,
         )
+
+    def _addCurvedCellIntegral(
+        self, generator, target, prefix, velocityMap, stressMap, internal
+    ):
+        """The cell integral of a cell that may be curved (_configureCurved):
+        the volume term in the weak form, as on a straight-sided cell, but with
+        the metric at the nodes -- the flux of each physical direction at the
+        nodes, against the cofactor there, integrated against the derivative of
+        the test functions along each reference direction with the weights of
+        the rule of the nodes (kDivM P) -- through the inverse of the mass
+        matrix weighed with J (weightAdjustStatements); the sources of the
+        internal variables as on a straight-sided cell, which are formed at the
+        nodes and projected with the mass matrix of the reference cell. A
+        source is no flux, and a projection of it is consistent with either.
+
+        And the kernel the corrector of a curved cell finishes with
+        (damageWeightAdjust): the same inverse mass matrix applied to what the
+        faces of the cell lifted, which the host collects apart.
+        """
+        t = self._curvedTensors()
+        velocity = self.transportGroupSlice("v")
+        stress = self.transportGroupSlice("sigma")
+        evaluate = self.db.evalAtNodes[self.t("nl")]
+        statements = list(self.parameterStatements())
+        statements += [
+            t["velocity"]["na"] <= evaluate * self.I["la"].subslice("a", *velocity),
+            t["stress"]["nc"] <= evaluate * self.I["lc"].subslice("c", *stress),
+            t["flux"]["ndp"]
+            <= t["velocity"]["na"] * velocityMap["dap"]
+            + self.rhoInv * t["stress"]["nc"] * stressMap["dcp"],
+        ]
+        volume = None
+        for r in range(3):
+            statements.append(
+                t["against"][r]["np"] <= self.curvedCofactor[r]["nd"] * t["flux"]["ndp"]
+            )
+            term = (
+                self.db.kDivM[r][self.t("kl")]
+                * self.db.projectNodes[self.t("ln")]
+                * t["against"][r]["np"]
+            )
+            volume = term if volume is None else volume + term
+        statements.append(t["volume"]["kp"] <= volume)
+        statements += self.weightAdjustStatements(t["volume"], self.Q)
+        statements.append(
+            self.Q["kn"].subslice("n", *internal)
+            <= self.Q["kn"].subslice("n", *internal) + self.sourceI["kn"]
+        )
+        generator.add(f"{prefix}damageCellIntegral", statements, target=target)
+
+        self.curvedUpdate = OptionalDimTensor(
+            "curvedUpdate",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.num3DBasisFunctions(), self.numQuantities()),
+            alignStride=True,
+        )
+        generator.add(
+            f"{prefix}damageWeightAdjust",
+            self.weightAdjustStatements(self.curvedUpdate, self.Q),
+            target=target,
+        )
+
+    def weightAdjustStatements(self, source, target):
+        """Adds the inverse of the mass matrix of a cell weighed with its
+        Jacobian determinant J, applied to `source`, to `target`: as
+        M^-1 M_(1/J) M^-1 (weight-adjusted DG), `source` -- in which M^-1 is
+        folded already -- read at the nodes, times 1 / J there, projected
+        back. With a J that is the same at every node, that is `source` over
+        J."""
+        t = self._curvedTensors()
+        return [
+            t["weighted"]["np"]
+            <= self.curvedWeight["n"]
+            * self.db.evalAtNodes[self.t("nl")]
+            * source["lp"],
+            target["kp"]
+            <= target["kp"] + self.db.projectNodes[self.t("kn")] * t["weighted"]["np"],
+        ]
+
+    def traceCorrector(self, face, ownTrace=None, neighborTrace=None, operands=None):
+        """Where a cell may be curved (_configureCurved), the flux of a face is
+        taken at the points of the rule it is integrated with, each with its
+        own normal and scale, and lifted into the cell from there; otherwise
+        the pair of the face, as for every cell of this solver
+        (NonLinearCK.traceCorrector).
+
+        At a point, the flux is the one the pair of a straight face with the
+        normal of the point gives: half of the flux of the normal applied to
+        the sum of the two sides -- the velocity into the strain, the stress
+        over the density into the velocity -- and the dissipation applied to
+        their difference, scaled with the larger of the bounds of the two
+        sides as on a straight face. The dissipation is the identity on the
+        strain and the velocity (Rusanov), or the two families of the upwind
+        flux (writeUpwindDissipation on the host), formed from the normal of
+        the point: the normal strain from the normal traction over the P
+        modulus of the cell, and the normal velocity; the shear strain from
+        the shear traction over twice the shear modulus, and the tangential
+        velocity.
+
+        The other side is the neighbour's trace, read through the reflection of
+        the face, which is a trace of zeros for an outflow face, as for any face
+        without a neighbour (assembleTabulatedFaceFlux on the host); at a free
+        surface, the cell's own trace with the traction of both of its tensors
+        negated in the frame of the point. Which, the face says in
+        curvedFaceKind, as it says which flux and the moduli and the density it
+        scales with.
+        """
+        if not self.curvedCells:
+            return super().traceCorrector(face, ownTrace, neighborTrace, operands)
+        if operands:
+            raise ValueError("the corrector of this solver takes one face at a time")
+        own = self.faceTrace if ownTrace is None else ownTrace
+        neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
+        reflected = self.definedOnce(self.reflectedTraceTemporary())
+        t = self._curvedTensors()
+        nq = self.numQuantities()
+        kind = {
+            name: self.curvedKindValues[name][""] for name in self.CurvedFaceKindNames
+        }
+        normal = self.curvedFaceNormal
+        scale = self.curvedFaceScale
+        toFace = self.db.V2mToFaceQuad[self.t("im")]
+        strain = self.transportGroupSlice("eps")
+        velocity = self.transportGroupSlice("v")
+        stress = self.transportGroupSlice("sigma")
+        velocityMap = Tensor(
+            "velocityFluxMap",
+            (3, 3, nq),
+            np.stack([fluxMap(VELOCITY_FLUX[d], 3, nq) for d in range(3)]),
+        )
+        stressMap = Tensor(
+            "stressFluxMap",
+            (3, 6, nq),
+            np.stack([fluxMap(STRESS_FLUX[d], 6, nq) for d in range(3)]),
+        )
+        toTensor = self.voigtToTensor
+        toVoigt = self.tensorToVoigt
+
+        def ownAt(group, indices):
+            # the own trace at the points in the columns of `group`, indexed by
+            # the point and `indices`
+            return t["own"]["i" + indices].subslice(indices, *group)
+
+        def reflectedAt(group, indices):
+            return t["reflected"]["i" + indices].subslice(indices, *group)
+
+        def speed(selector):
+            bound = lambda trace: trace["mc"] * selector["mc"]
+            return yf.sqrt(yf.maximum(bound(own), bound(reflected)))
+
+        statements = [reflected["mq"] <= self.reflectedTrace(neighbor)]
+        statements += [
+            self.curvedKindValues[name][""]
+            <= self.curvedFaceKind["z"] * self.curvedKindPicks[name]["z"]
+            for name in self.CurvedFaceKindNames
+        ]
+        sumVelocity = Tensor(
+            "curvedSumVelocity", (self.numFaceFluxPoints(), 3), temporary=True
+        )
+        sumStress = Tensor(
+            "curvedSumStress", (self.numFaceFluxPoints(), 6), temporary=True
+        )
+        diffStrain = Tensor(
+            "curvedDiffStrain", (self.numFaceFluxPoints(), 6), temporary=True
+        )
+        diffVelocity = Tensor(
+            "curvedDiffVelocity", (self.numFaceFluxPoints(), 3), temporary=True
+        )
+        diffStress = Tensor(
+            "curvedDiffStress", (self.numFaceFluxPoints(), 6), temporary=True
+        )
+        statements += [
+            t["pressureSpeed"][""] <= speed(self.pickWave),
+            t["shearSpeed"][""] <= speed(self.pickShear),
+            t["own"]["iq"] <= toFace * own["mq"],
+            t["reflected"]["iq"] <= toFace * reflected["mq"],
+            t["normalNormal"]["ic"] <= toVoigt["abc"] * normal["ia"] * normal["ib"],
+            # the traction of the own strain and stress on the face of the point:
+            # the components of their tensors a free surface negates
+            t["strainNormal"]["ib"]
+            <= ownAt(strain, "c") * toTensor["cab"] * normal["ia"],
+            t["strainNormalNormal"]["i"] <= t["strainNormal"]["ib"] * normal["ib"],
+            t["stressNormal"]["ib"]
+            <= ownAt(stress, "c") * toTensor["cab"] * normal["ia"],
+            t["stressNormalNormal"]["i"] <= t["stressNormal"]["ib"] * normal["ib"],
+            # the other side: the neighbour, or a ghost of the own trace, mirrored
+            # as X - 2 (n (x) Xn + Xn (x) n - (n.Xn) n (x) n) where it is a free
+            # surface
+            t["otherStrain"]["ic"]
+            <= kind["kindNeighbor"] * reflectedAt(strain, "c")
+            + kind["kindOwn"] * ownAt(strain, "c")
+            - 4.0
+            * kind["kindMirror"]
+            * toVoigt["abc"]
+            * normal["ia"]
+            * t["strainNormal"]["ib"]
+            + 2.0
+            * kind["kindMirror"]
+            * t["strainNormalNormal"]["i"]
+            * t["normalNormal"]["ic"],
+            t["otherVelocity"]["ia"]
+            <= kind["kindNeighbor"] * reflectedAt(velocity, "a")
+            + kind["kindOwn"] * ownAt(velocity, "a"),
+            t["otherStress"]["ic"]
+            <= kind["kindNeighbor"] * reflectedAt(stress, "c")
+            + kind["kindOwn"] * ownAt(stress, "c")
+            - 4.0
+            * kind["kindMirror"]
+            * toVoigt["abc"]
+            * normal["ia"]
+            * t["stressNormal"]["ib"]
+            + 2.0
+            * kind["kindMirror"]
+            * t["stressNormalNormal"]["i"]
+            * t["normalNormal"]["ic"],
+            sumVelocity["ia"] <= ownAt(velocity, "a") + t["otherVelocity"]["ia"],
+            sumStress["ic"] <= ownAt(stress, "c") + t["otherStress"]["ic"],
+            diffStrain["ic"] <= ownAt(strain, "c") - t["otherStrain"]["ic"],
+            diffVelocity["ia"] <= ownAt(velocity, "a") - t["otherVelocity"]["ia"],
+            diffStress["ic"] <= ownAt(stress, "c") - t["otherStress"]["ic"],
+            # the upwind families, from the normal of the point
+            t["traction"]["ib"] <= diffStress["ic"] * toTensor["cab"] * normal["ia"],
+            t["tractionNormal"]["i"] <= t["traction"]["ib"] * normal["ib"],
+            t["velocityNormal"]["i"] <= diffVelocity["ia"] * normal["ia"],
+            t["shearTraction"]["ib"]
+            <= t["traction"]["ib"] - normal["ib"] * t["tractionNormal"]["i"],
+        ]
+        pressure = t["pressureSpeed"][""]
+        shear = t["shearSpeed"][""]
+        flux = t["faceFlux"]
+        strainRows = self.strainRows
+        velocityRows = self.velocityRowsLift
+        statements += [
+            # half the flux of the normal applied to the sum of the two sides
+            flux["ip"]
+            <= scale["i"] * normal["id"] * sumVelocity["ia"] * velocityMap["dap"]
+            + kind["kindDensity"]
+            * scale["i"]
+            * normal["id"]
+            * sumStress["ic"]
+            * stressMap["dcp"],
+            # the dissipation, applied to their difference
+            flux["ip"]
+            <= flux["ip"]
+            + pressure
+            * kind["kindRusanov"]
+            * scale["i"]
+            * diffStrain["ic"]
+            * strainRows["cp"]
+            + pressure
+            * kind["kindRusanov"]
+            * scale["i"]
+            * diffVelocity["ia"]
+            * velocityRows["ap"]
+            + pressure
+            * kind["kindPressureStrain"]
+            * scale["i"]
+            * t["tractionNormal"]["i"]
+            * t["normalNormal"]["ic"]
+            * strainRows["cp"]
+            + pressure
+            * kind["kindGodunov"]
+            * scale["i"]
+            * t["velocityNormal"]["i"]
+            * normal["ia"]
+            * velocityRows["ap"]
+            + 2.0
+            * shear
+            * kind["kindShearStrain"]
+            * scale["i"]
+            * toVoigt["abc"]
+            * normal["ia"]
+            * t["shearTraction"]["ib"]
+            * strainRows["cp"]
+            + shear
+            * kind["kindGodunov"]
+            * scale["i"]
+            * diffVelocity["ia"]
+            * velocityRows["ap"]
+            - shear
+            * kind["kindGodunov"]
+            * scale["i"]
+            * t["velocityNormal"]["i"]
+            * normal["ia"]
+            * velocityRows["ap"],
+            # integrated against the face basis and lifted into the cell
+            self.Q["kp"]
+            <= self.Q["kp"] + self.db.projectFaceQuadTo3m[face]["ki"] * flux["ip"],
+        ]
+        return statements
 
     def fluxPattern(self):
         """Which transported quantity feeds which equation across a face.

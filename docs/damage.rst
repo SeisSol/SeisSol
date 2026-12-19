@@ -385,8 +385,12 @@ What is supported
 | A material that varies inside a cell      | yes, with ``MATERIAL_NODAL``, except for the     |
 |                                           | density (see below)                              |
 +-------------------------------------------+--------------------------------------------------+
+| Curved cells                              | yes, with ``CURVILINEAR``, on the host; no fault |
+|                                           | and no face towards another material on a cell   |
+|                                           | of that companion yet (see below)                |
++-------------------------------------------+--------------------------------------------------+
 
-Five of those entries deserve their reason.
+Six of those entries deserve their reason.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -468,6 +472,42 @@ energy output takes the stress of the points, but the moduli, the density and
 the initial strain of the cell, so the stored energies of such a cell are those
 of its mean material. Where the material does not vary, the companion computes
 what its configuration does, to rounding.
+
+*Curved cells* compute in the companion ``<name>-curved`` of a build with
+``CURVILINEAR`` (see :doc:`curvilinear-elements`), which samples the material as
+the one of ``MATERIAL_NODAL`` does. The metric of a curved cell varies inside it,
+so the cell carries it at the points of ``DAMAGE_POINTS``: the recursion of the
+predictor takes the derivative of each reference direction there and turns it
+into the derivative of each physical direction with the inverse Jacobian of the
+point, and the volume term integrates the flux against the gradient of the test
+functions with the cofactor of the map there, in the weak form as on a
+straight-sided cell. The cell is tested with the basis and weighed with its
+Jacobian determinant :math:`J`: what its volume term and its faces lift is read
+at the same points, multiplied by :math:`1/J` there and projected back, the
+inverse of the weighted mass matrix applied as :math:`M^{-1} M_{1/J} M^{-1}`, as
+a curved cell of a linear medium applies it. A face takes its flux at the points
+of the rule it is integrated with, with its normal and its surface Jacobian
+there: half of the flux of the normal applied to the two sides, and the
+dissipation of the Rusanov or of the upwind flux formed from that normal; at a
+free surface the other side is the own trace with the traction of its strain and
+of its stress negated in the frame of the point. The flux is linear in what a cell
+transports, so the split of the volume term that the linear media need on a
+curved cell is not needed here. A uniform pre-strain whose background stress a
+periodic box of curved cells carries in full stays at rest to 7e-15 m/s
+(``damage-rest-curved``): the volume term and the faces of a cell take a uniform
+stress off where the rules integrate the divergence theorem of the cell exactly,
+which they do for cells of the second order. On the periodic cube of
+:math:`n^3` hexahedra cut into six tetrahedra each, its nodes moved by up to 2 of
+its 100 (the curved meshes of ``tests/verification/minimesh.py``), the plane
+wave of ``damage-anisotropy-30`` converges at the order of the scheme: at order
+4 its strain at three receivers deviates from the exact wave by 1.4e-2, 4.5e-4
+and 2.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.9e-3,
+4.8e-4 and 9.2e-5 on the straight-sided cube. A straight-sided cell of the
+companion computes what a cell of its configuration does, to rounding, at about
+2.3 times the operations per step. Not done yet: a
+fault on a curved cell (one on a straight-sided cell of the companion is), a face
+towards a cell of another material, the GPU, and the energies of a curved cell
+point by point -- they weigh its moments with its mean Jacobian determinant.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is

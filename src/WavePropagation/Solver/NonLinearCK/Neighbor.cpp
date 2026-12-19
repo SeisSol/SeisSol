@@ -52,6 +52,9 @@ template <typename Cfg>
 void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   correctorPrototype_.bindGlobals(*global.onHost);
   drPrototype_.bindGlobals(*global.onHost);
+  if constexpr (CurvedParameters<Cfg>) {
+    weightAdjustPrototype_.bindGlobals(*global.onHost);
+  }
 
 #ifdef ACL_DEVICE
   assert(global.onDevice != nullptr);
@@ -101,16 +104,33 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     krnl.Q = update;
     krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
     krnl.faceTraceNeighbor = neighborTraces[face];
-    krnl.fluxConstant = localIntegration.nApNm1[face];
-    krnl.fluxDissipation = neighboringIntegration.nAmNm1[face];
-    krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
+    if constexpr (requires { krnl.curvedFaceNormal; }) {
+      // where the cell may be curved, the flux at the points of the face (CurvedParameters)
+      krnl.curvedFaceNormal = localIntegration.specific.curvedFaceNormal[face];
+      krnl.curvedFaceScale = localIntegration.specific.curvedFaceScale[face];
+      krnl.curvedFaceKind = localIntegration.specific.curvedFaceKind[face];
+    } else {
+      krnl.fluxConstant = localIntegration.nApNm1[face];
+      krnl.fluxDissipation = neighboringIntegration.nAmNm1[face];
+      krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
+    }
     krnl.execute(face);
   }
 
   real* dofs = data.template get<LTS::Dofs>();
+  if constexpr (CurvedParameters<Cfg>) {
+    // a cell that may be curved lifts its faces without its Jacobian determinant, which the
+    // inverse of its mass matrix weighed with it applies, to what all of them lifted at once
+    kernel::damageWeightAdjust<Cfg> weight = weightAdjustPrototype_;
+    weight.curvedUpdate = update;
+    weight.Q = dofs;
+    weight.curvedWeight = localIntegration.specific.curvedWeight;
+    weight.execute();
+  } else {
 #pragma omp simd
-  for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
-    dofs[i] += update[i];
+    for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
+      dofs[i] += update[i];
+    }
   }
 }
 
@@ -223,6 +243,10 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
     estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face);
     // the two traces and the pair of the face, in two parts
     reals += 2 * Solver<Cfg>::FaceTraceSize + 3 * tensor::AplusT<Cfg>::size();
+  }
+  if constexpr (CurvedParameters<Cfg>) {
+    // and the inverse of the mass matrix weighed with J, applied to what the faces lifted
+    estimate += PerformanceEstimate::fromKernel<kernel::damageWeightAdjust<Cfg>>();
   }
   estimate.bytes = reals * sizeof(real);
   return {estimate, drEstimate};

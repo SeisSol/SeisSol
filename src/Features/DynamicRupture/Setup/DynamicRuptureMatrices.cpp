@@ -802,8 +802,13 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
                 godunovData[ltsFace].surfaceJacobians);
     }
 
-    const double fluxScalePlus = -2.0 * plusSurfaceArea / (6.0 * plusVolume);
-    const double fluxScaleMinus = 2.0 * minusSurfaceArea / (6.0 * minusVolume);
+    // A damaged cell that may be curved weighs with its Jacobian determinant J at the points of its
+    // step (CurvedParameters), and lifts every face without 1 / J; a fault face takes only cells
+    // of it that are straight-sided so far, whose J is six times their volume.
+    const double plusWeight = CurvedParameters<Cfg> ? 6.0 * plusVolume : 1.0;
+    const double minusWeight = CurvedParameters<Cfg> ? 6.0 * minusVolume : 1.0;
+    const double fluxScalePlus = -2.0 * plusSurfaceArea / (6.0 * plusVolume) * plusWeight;
+    const double fluxScaleMinus = 2.0 * minusSurfaceArea / (6.0 * minusVolume) * minusWeight;
 
     // The flux through the face is the Jacobian along its normal. The imposed state is given in the
     // coordinates of the face, which T rotates back, so it is the x Jacobian of the material in

@@ -90,7 +90,11 @@ foreach(_base RANGE ${_base_last})
     endif()
   endif()
   if (CURVILINEAR)
-    if (NOT _base_MATERIALS MATCHES "^(elastic|acoustic)$")
+    if (_base_MATERIALS STREQUAL "damage" AND NOT WITH_GPU)
+      # a damaged cell takes its metric at the nodes of its step and a face its normal at the
+      # points of its rule, both on the host so far (see docs/damage.rst)
+      list(APPEND _variants curved)
+    elseif (NOT _base_MATERIALS MATCHES "^(elastic|acoustic)$")
       # a curved face applies its flux at its nodes, as scalars of the face per point, which only
       # the isotropic media without memory variables have; and a curved cell takes the rate of the
       # momentum in the weak form, whose volume term together with a source term has not been done
@@ -118,11 +122,12 @@ if (_curved_skipped)
     message(FATAL_ERROR "CURVILINEAR=ON is not available for ${_curved_skipped} yet: curved cells "
       "are done for the elastic and the acoustic medium (a curved face applies its flux as scalars "
       "of the face per point, and a curved cell takes the rate of the momentum in the weak form, "
-      "whose volume term together with a source term has not been done).")
+      "whose volume term together with a source term has not been done), and for the damaged one "
+      "on the host.")
   endif()
   message(WARNING "CURVILINEAR=ON: no companion with curved cells for ${_curved_skipped}: curved "
-    "cells are done for the elastic and the acoustic medium. A mesh with a curved cell of them is "
-    "refused.")
+    "cells are done for the elastic and the acoustic medium, and for the damaged one on the host. "
+    "A mesh with a curved cell of them is refused.")
 endif()
 
 set(SEISSOL_CONFIG_TYPES)

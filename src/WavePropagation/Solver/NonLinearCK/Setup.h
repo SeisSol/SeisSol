@@ -12,6 +12,8 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -19,6 +21,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/FaceCoupling.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
@@ -521,6 +524,144 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       const MaterialT& material,
       kernels::solver::nonlinearck::NonLinearNeighborData<Cfg>* neighborData) {
     neighborData->maxWaveSpeedBound.fill(static_cast<real>(material.getMaxWaveSpeed()));
+  }
+
+  /// Where the scalars of a face that may be curved sit in curvedFaceKind: the order of
+  /// CurvedFaceKindNames of the codegen (damage.py).
+  enum class CurvedFaceKind : std::size_t {
+    Neighbor = 0,
+    Own,
+    Mirror,
+    Rusanov,
+    Godunov,
+    PressureStrain,
+    ShearStrain,
+    Density,
+    Count
+  };
+
+  /// The reference coordinates of the point `point` the step evaluates the response at, where the
+  /// metric of a cell that may be curved is taken (the operatorNodes of the codegen).
+  static auto curvedNodePoint(std::size_t point) -> geometry::CellTransform::VectorEigenT {
+    const auto nodes =
+        init::operatorNodes<Cfg>::view::create(const_cast<real*>(init::operatorNodes<Cfg>::Values));
+    geometry::CellTransform::VectorEigenT result = geometry::CellTransform::VectorEigenT::Zero();
+    for (std::size_t d = 0; d < Cell::Dim; ++d) {
+      if (nodes.isInRange(point, d)) {
+        result(d) = nodes(point, d);
+      }
+    }
+    return result;
+  }
+
+  /// The reference coordinates, on the reference face, of the point `node` the flux of a face is
+  /// integrated at.
+  static auto curvedFacePoint(std::size_t node) -> geometry::FaceTransform::FaceVectorT {
+    const auto points = init::faceQuadPoints<Cfg>::view::create(
+        const_cast<real*>(init::faceQuadPoints<Cfg>::Values));
+    geometry::FaceTransform::FaceVectorT result = geometry::FaceTransform::FaceVectorT::Zero();
+    for (std::size_t d = 0; d < Face::Dim; ++d) {
+      if (points.isInRange(node, d)) {
+        result(d) = points(node, d);
+      }
+    }
+    return result;
+  }
+
+  /// What a cell that may be curved (CurvedParameters) carries of its geometry at the points its
+  /// step evaluates the response at, from its map `transform` (geometry::cellTransformOf): the rows
+  /// of the inverse Jacobian, those times the Jacobian determinant J, and 1 / J. A straight-sided
+  /// cell gets the same at every point.
+  template <typename TransformT>
+  static void
+      initializeCurvedCell(const TransformT& transform,
+                           kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
+    if constexpr (CurvedParameters<Cfg>) {
+      auto weight = init::curvedWeight<Cfg>::view::create(localData->curvedWeight);
+      auto gradients0 =
+          init::curvedGradients<Cfg>::template view<0>::create(localData->curvedGradients[0]);
+      auto gradients1 =
+          init::curvedGradients<Cfg>::template view<1>::create(localData->curvedGradients[1]);
+      auto gradients2 =
+          init::curvedGradients<Cfg>::template view<2>::create(localData->curvedGradients[2]);
+      auto cofactor0 =
+          init::curvedCofactor<Cfg>::template view<0>::create(localData->curvedCofactor[0]);
+      auto cofactor1 =
+          init::curvedCofactor<Cfg>::template view<1>::create(localData->curvedCofactor[1]);
+      auto cofactor2 =
+          init::curvedCofactor<Cfg>::template view<2>::create(localData->curvedCofactor[2]);
+      for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
+        const auto reference = curvedNodePoint(point);
+        const auto inverse = transform.refToSpaceJacobianInverse(reference);
+        // positive for a cell that is not turned inside out, whichever way round its vertices are
+        // numbered
+        const double determinant = std::abs(transform.refToSpaceJacobian(reference).determinant());
+        weight(point) = static_cast<real>(1.0 / determinant);
+        for (std::size_t d = 0; d < Cell::Dim; ++d) {
+          gradients0(point, d) = static_cast<real>(inverse(0, d));
+          gradients1(point, d) = static_cast<real>(inverse(1, d));
+          gradients2(point, d) = static_cast<real>(inverse(2, d));
+          cofactor0(point, d) = static_cast<real>(determinant * inverse(0, d));
+          cofactor1(point, d) = static_cast<real>(determinant * inverse(1, d));
+          cofactor2(point, d) = static_cast<real>(determinant * inverse(2, d));
+        }
+      }
+    }
+  }
+
+  /// What the face `side` of a cell that may be curved carries, from its map `face`
+  /// (geometry::faceTransformOf, as the cell sees it): at each point its flux is integrated at, the
+  /// outward unit normal, and the scale the flux takes there -- half the surface Jacobian, the half
+  /// of the average of the two sides, negated since the flux is subtracted, and without 1 / J,
+  /// which the weight of the cell carries: what the pair of a straight face is scaled with
+  /// (assembleTabulatedFaceFlux, whose surface is the area, half the surface Jacobian) times J. And
+  /// what
+  /// the face is (CurvedFaceKind): which side the flux reads as the other one -- the neighbour, or
+  /// the cell's own trace, mirrored at a free surface -- which flux dissipates, with the moduli of
+  /// the undamaged material as the upwind flux of a straight face takes them, and the density.
+  template <typename FaceTransformT>
+  static void
+      initializeCurvedFace(FaceType faceType,
+                           std::size_t side,
+                           const FaceTransformT& face,
+                           const MaterialT& material,
+                           bool upwind,
+                           kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
+    if constexpr (CurvedParameters<Cfg>) {
+      auto normal = init::curvedFaceNormal<Cfg>::view::create(localData->curvedFaceNormal[side]);
+      auto scale = init::curvedFaceScale<Cfg>::view::create(localData->curvedFaceScale[side]);
+      auto kind = init::curvedFaceKind<Cfg>::view::create(localData->curvedFaceKind[side]);
+      static_assert(init::curvedFaceKind<Cfg>::Shape[0] ==
+                        static_cast<std::size_t>(CurvedFaceKind::Count),
+                    "The scalars of a face differ from the ones the codegen names.");
+      for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+        const auto pointNormal = face.normal(curvedFacePoint(node));
+        const double surfaceJacobian = pointNormal.norm();
+        scale(node) = static_cast<real>(-0.5 * surfaceJacobian);
+        for (std::size_t d = 0; d < Cell::Dim; ++d) {
+          normal(node, d) = static_cast<real>(pointNormal(d) / surfaceJacobian);
+        }
+      }
+
+      // an outflow face reads the trace of zeros a face without a neighbour reads (see
+      // assembleTabulatedFaceFlux), a free surface the mirror of its own
+      const bool freeSurface = faceType == FaceType::FreeSurface;
+      const bool neighbor = !freeSurface;
+      const bool dissipates = true;
+      const auto set = [&](CurvedFaceKind which, double value) {
+        kind(static_cast<std::size_t>(which)) = static_cast<real>(value);
+      };
+      const double lambda = material.getLambdaBar();
+      const double mu = material.getMuBar();
+      set(CurvedFaceKind::Neighbor, neighbor ? 1.0 : 0.0);
+      set(CurvedFaceKind::Own, neighbor ? 0.0 : 1.0);
+      set(CurvedFaceKind::Mirror, freeSurface ? 1.0 : 0.0);
+      set(CurvedFaceKind::Rusanov, dissipates && !upwind ? 1.0 : 0.0);
+      set(CurvedFaceKind::Godunov, dissipates && upwind ? 1.0 : 0.0);
+      set(CurvedFaceKind::PressureStrain, dissipates && upwind ? 1.0 / (lambda + 2.0 * mu) : 0.0);
+      set(CurvedFaceKind::ShearStrain, dissipates && upwind ? 0.5 / mu : 0.0);
+      set(CurvedFaceKind::Density, 1.0 / material.rho);
+    }
   }
 };
 

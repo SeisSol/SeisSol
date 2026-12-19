@@ -190,6 +190,9 @@ class NonLinearCK(ADERDGBase):
         # matrices of the quadrature points have taken already
         for name in ("evalAtNodes", "projectNodes"):
             self.db[name] = nodes[name]
+        # and where the nodes are, which a cell that may be curved evaluates
+        # its metric at (kept out of the database: its name is taken as well)
+        self.nodeCoordinates = nodes["vNodes"]
         return super().configure(matricesDir, memLayout, kwargs, extra)
 
     def nodeMatrix(self, tensor):
@@ -901,6 +904,22 @@ class NonLinearCK(ADERDGBase):
         statements that form it: the derivative itself here."""
         return [], derivative
 
+    def recursionDerivative(self, operand):
+        """The next derivative of the recursion out of `operand`
+        (:meth:`recursionOperand`), as statements and the expression that
+        sums it: the derivative along each reference direction against the
+        operator of that direction (:meth:`starMatrix`), which carries the
+        metric of the cell. A cell whose metric varies inside it applies it at
+        points instead."""
+        derivativeSum = Accumulate(ops.Add())
+        for j in range(3):
+            derivativeSum += (
+                self.db.kDivMT[j][self.t("kl")]
+                * operand["lq"]
+                * self.starMatrix(j)["qp"]
+            )
+        return [], derivativeSum
+
     def addTime(self, generator, targets):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
         for target in targets:
@@ -948,12 +967,9 @@ class NonLinearCK(ADERDGBase):
                     derivativeSum += derivatives[-1]["kq"] * self.sourceMatrix()["qp"]
                 prelude, operand = self.recursionOperand(derivatives[-1])
                 derivativeExpr += prelude
-                for j in range(3):
-                    derivativeSum += (
-                        self.db.kDivMT[j][self.t("kl")]
-                        * operand["lq"]
-                        * self.starMatrix(j)["qp"]
-                    )
+                prelude, transported = self.recursionDerivative(operand)
+                derivativeExpr += prelude
+                derivativeSum += transported
 
                 derivativeSum = DeduceIndices(self.Q["kp"].indices).visit(derivativeSum)
                 derivativeSum = EquivalentSparsityPattern().visit(derivativeSum)
@@ -1247,3 +1263,7 @@ class NonLinearCK(ADERDGBase):
         # assembles what it applies -- so nothing would pull it in by use.
         include_tensors.add(self.AplusT)
         include_tensors.add(self.AminusT)
+        # and the two halves of the dissipation, which the host writes into them, also where a
+        # corrector forms the flux of a face at its points instead (a cell that may be curved)
+        include_tensors.add(self.fluxDissipation)
+        include_tensors.add(self.fluxDissipationShear)

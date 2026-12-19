@@ -27,6 +27,18 @@
       "strain": 9.9e-07,
       "velocity": 1e-06
     },
+    "damage-anisotropy-30-curved/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.0013,
+      "strain": 0.0025,
+      "velocity": 0.0014
+    },
+    "damage-anisotropy-30-curved/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 1.2e-05,
+      "strain": 1.9e-05,
+      "velocity": 1.3e-05
+    },
     "damage-anisotropy-30/damage/o4/double": {
       "alpha": 1e-12,
       "passive": 0.00048,

@@ -220,6 +220,24 @@ void addVolumeEnergies(const LTS::Layer& layer,
                          .determinant());
       }
       jacobiDet = 1.0;
+    } else if (CurvedParameters<Cfg> && mesh.geometryOrder() > 1) {
+      // A damaged cell takes its energies as moments of what it transports over the reference
+      // cell, which a Jacobian determinant that varies inside the cell would have to weigh point
+      // by point; a curved one weighs them with its mean, the volume of the curved cell, instead.
+      const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
+      double integral = 0.0;
+      double weights = 0.0;
+      for (std::size_t qp = 0; qp < quadratureTet.first.size(); ++qp) {
+        const double determinant =
+            std::abs(transform
+                         ->refToSpaceJacobian(Eigen::Vector3d(quadratureTet.first[qp][0],
+                                                              quadratureTet.first[qp][1],
+                                                              quadratureTet.first[qp][2]))
+                         .determinant());
+        integral += quadratureTet.second[qp] * determinant;
+        weights += quadratureTet.second[qp];
+      }
+      jacobiDet = integral / weights;
     }
 
     // (a solver that reads its parameters per point, a damaged material, forms its energies from

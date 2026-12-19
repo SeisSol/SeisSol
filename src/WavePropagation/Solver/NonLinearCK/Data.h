@@ -48,6 +48,31 @@ struct NonLinearLocalData {
   // NOLINTNEXTLINE
   alignas(
       Alignment) Real<Cfg> epsInitNodal[zeroGuard(kernels::size<tensor::epsInitNodal<Cfg>>())]{};
+
+  /// Where a cell may be curved (CurvedParameters, see initializer::CurvedDamagedCell): at the
+  /// points the step evaluates the response at, the rows of the inverse Jacobian, one array per
+  /// reference direction with the physical directions of each point together, and those times the
+  /// Jacobian determinant J, which the recursion and the volume term apply there, and 1 / J, which
+  /// the inverse of the mass matrix weighed with J reads; per face, the outward unit normal and the
+  /// scale at the points its flux is integrated at, and what the face is.
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> curvedGradients[Cell::Dim][zeroGuard(
+      kernels::size<tensor::curvedGradients<Cfg>>(0))]{};
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> curvedCofactor[Cell::Dim][zeroGuard(
+      kernels::size<tensor::curvedCofactor<Cfg>>(0))]{};
+  // NOLINTNEXTLINE
+  alignas(
+      Alignment) Real<Cfg> curvedWeight[zeroGuard(kernels::size<tensor::curvedWeight<Cfg>>())]{};
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> curvedFaceNormal[Cell::NumFaces][zeroGuard(
+      kernels::size<tensor::curvedFaceNormal<Cfg>>())]{};
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> curvedFaceScale[Cell::NumFaces][zeroGuard(
+      kernels::size<tensor::curvedFaceScale<Cfg>>())]{};
+  // NOLINTNEXTLINE
+  alignas(Alignment) Real<Cfg> curvedFaceKind[Cell::NumFaces][zeroGuard(
+      kernels::size<tensor::curvedFaceKind<Cfg>>())]{};
 };
 
 /// The same, for the far side of each of the four faces, and the second half of the dissipation of

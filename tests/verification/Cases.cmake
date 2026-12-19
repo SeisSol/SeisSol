@@ -1855,6 +1855,20 @@ seissol_add_damage_wave(
     REQUIRE "variant=nodal|curved"
     LABELS "smoke")
 
+# The wave of damage-anisotropy-30 through the same box of curved cells (periodic324-curved, every
+# node moved by up to 2 of its 100, the faces of the box with them), in the companion whose cells
+# may be curved: their metric varies inside them, and their faces turn along them. Curved, the
+# cells are thinner where they are thinnest, which lowers the time step of order 6 to 54 us; so the
+# case takes steps of half the 61 of the other cases, over half of their time.
+seissol_add_damage_wave(
+    NAME damage-anisotropy-30-curved
+    MATERIAL material-damage-prestrain-30.yaml
+    MESH periodic324-curved
+    STEPS 1024
+    TIMESTEP 3.0517578125e-05
+    REQUIRE "variant=curved"
+    LABELS "smoke")
+
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
 # jump of the strain as large as the pre-strain, whose waves are shocks and
 # rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear
@@ -1896,6 +1910,27 @@ seissol_add_minitest(
     SET ${SEISSOL_ZERO_STATE}
     NO_SNAPSHOT
     ACTIVITY "v1:1e-6"
+    LABELS "smoke;damage")
+
+# The same background through the box of curved cells of periodic324-curved, which has no boundary:
+# a uniform stress has no divergence, and the volume term and the faces of a cell take it off to
+# rounding only where the rules integrate the divergence theorem of the cell exactly -- in the
+# weak form, the cofactor of the map at the points of the cell against the normals of its faces
+# and their surface Jacobians at the points of their rule (7e-15 m/s at order 4); where the two
+# disagree, the background drives waves of its own, as it does at the free surfaces of
+# damage-rest-free.
+seissol_add_minitest(
+    NAME damage-rest-curved
+    MESH periodic324-curved
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    TIMESTEP 3.0517578125e-05
+    THREADS 4
+    REQUIRE equations=damage "variant=curved"
+    SET ${SEISSOL_ZERO_STATE}
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:<1e-12"
     LABELS "smoke;damage")
 
 # The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
