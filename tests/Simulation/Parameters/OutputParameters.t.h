@@ -195,6 +195,35 @@ TEST_CASE("readOutputParameters: every configuration of the run masks its own qu
   }
 }
 
+TEST_CASE("readOutputParameters: the companions of a configuration take its masks" *
+          doctest::test_suite("initializer")) {
+  // a run names its configurations, and its cells compute in their companions where they need them
+  // (MATERIAL_NODAL, CURVILINEAR): the outputs set them up for those as well
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1 1 1 1 1 1 1 1 1'
+      integrationmask: '0 1'
+      surfaceoutput: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+
+  const auto& waveField = onlyOutputOf<WaveFieldOutputParameters>(params);
+  const auto& surface = onlyOutputOf<FreeSurfaceOutputParameters>(params);
+  for (ConfigId config = 0; config < builtConfigCount(); ++config) {
+    CAPTURE(config);
+    const auto& layout = configLayout(config);
+    const auto expected =
+        baseConfig(config) == baseConfig(defaultConfig()) ? layout.numQuantities : 0;
+    CHECK(waveField.outputMask.at(config).size() == expected);
+    CHECK(waveField.integrationMask.at(config).size() == expected);
+    CHECK(surface.outputMask.at(config).size() == expected);
+  }
+}
+
 TEST_CASE("readOutputParameters: the receivers and the checkpoints are on where their parameters "
           "say what to write" *
           doctest::test_suite("initializer")) {
