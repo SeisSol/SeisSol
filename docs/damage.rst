@@ -421,9 +421,16 @@ state of the cell, as a cell of the configuration takes it, with the material of
 the point -- in the conservative form: it forms the stress of a derivative at the
 points, projects it and takes its divergence. A tangent of the cell applied to
 the gradient of the strain would leave out the gradient of the moduli, and the
-scheme would fall to first order. A fault forms the impedance of each of its
-points with the material of the two sides there, and the faces scale their
-dissipation with the bounds of the points of their cells. The density is the
+scheme would fall to first order. The verification case ``damage-varying``, a
+plane wave through a pre-strained solid whose moduli vary by a quarter inside
+its cells, converges at the order of the scheme: at order 4, to 1.2e-3, 9.2e-5
+and 4.7e-6 of its amplitude on 6, 12 and 24 cells along the wave, at order 6 to
+2.8e-5 and 6.9e-7 on 6 and 12; with the material of the cell instead, the
+pre-stress jumps from cell to cell and drives waves of 3400 and 200 times the
+amplitude of the case on 6 and 24 cells. A fault
+forms the impedance of each of its points with the material of the two sides
+there, and the faces scale their dissipation with the bounds of the points of
+their cells. The density is the
 one of the cell, the mean of its samples: a density that varies inside a cell
 would weigh the momentum equation the way a weight-adjusted cell of a linear
 material does (see :doc:`weight-adjusted-cells`), which is not done here. The

@@ -3749,57 +3749,23 @@ def _command_damageriemann(args):
     return 1 if problems else 0
 
 
-def _command_damagewave(args):
-    """Hold a plane wave of small amplitude through a damaged solid that a uniform
-    strain pre-stresses against its exact solution, the waves of the tangent of the
-    stress at the pre-strain (see damagewave.py)."""
+def _damage_plane_wave(work, parameters, state, length, receivers):
+    """The plane wave of _command_damagewave through a uniform solid: its scales,
+    its damage, and what it gives at each of the receivers `receivers`."""
     import damagewave
-    import easimodel
     import fault1d
     import numpy as np
 
-    result = {"name": f"exact-{args.name}"}
-    case_path = Path(args.case_result)
-    case = (
-        json.loads(case_path.read_text(encoding="utf-8"))
-        if case_path.exists()
-        else None
-    )
-    if case is None or case["status"] != "run":
-        result["status"] = "skipped"
-        result["reason"] = [
-            "the case was skipped" if case else "the case left no result behind"
-        ]
-        record(args.result, result)
-        print(f"skipped: {result['reason'][0]}")
-        return SKIP_RETURN_CODE
-    if case.get("problems"):
-        print(
-            "error: the case itself failed; there is nothing to compare",
-            file=sys.stderr,
-        )
-        return 1
-
-    work = Path(args.work)
-    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
     materials = fault1d.read_constant_maps(
         work / parameters.get("equations", "MaterialFileName")
     )
     material = dict(materials.get(None, {}))
     material.update(materials.get(1, {}))
-    initial = easimodel.load(
-        work / parameters.get("IniCondition", "filename").strip("'\"")
-    )
-    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
-    length = float(manifest["spec"]["size"][0])
     wavenumber = 2.0 * math.pi / length
 
     # the initial state is a cosine of one wavelength along x; read its amplitudes
     # where the cosine is one, and hold it there, at a quarter and at a half of the
     # wavelength to that shape
-    def state(x):
-        return easimodel.evaluate_at(initial, (x, 0.0, 0.0))
-
     amplitudes = state(0.0)
     strains = damagewave.ACTIVE[:3] + damagewave.PASSIVE
     scales = {
@@ -3840,19 +3806,135 @@ def _command_damagewave(args):
         "the speeds of the waves along x: "
         + ", ".join(f"{speed:.6g}" for speed in wave.speeds)
     )
+    expected = [wave.at(np.full_like(times, x), times) for x, times in receivers]
+    return scales, alpha, expected
+
+
+def _damage_column(work, parameters, state, length, receivers, points):
+    """The same for a solid that varies along x (see damagewave.VaryingColumn),
+    from the material and the initial state at the points of a column of
+    `points` points."""
+    import damagewave
+    import easimodel
+    import numpy as np
+
+    model = easimodel.load(
+        work / parameters.get("equations", "MaterialFileName").strip("'\"")
+    )
+    grid = damagewave.VaryingColumn.grid(points, length)
+    materials = [easimodel.evaluate_at(model, (x, 0.0, 0.0), 1) for x in grid]
+    if any(material is None for material in materials):
+        raise SystemExit("the material does not cover the column along x")
+    starts = [state(x) for x in grid]
+    strains = damagewave.ACTIVE[:3] + damagewave.PASSIVE
+    scales = {
+        "strain": max(abs(float(s.get(n, 0.0))) for s in starts for n in strains),
+        "velocity": max(
+            abs(float(s.get(n, 0.0))) for s in starts for n in damagewave.ACTIVE[3:]
+        ),
+    }
+    for name in damagewave.PASSIVE:
+        if any(float(s.get(name, 0.0)) != 0.0 for s in starts):
+            raise SystemExit(
+                f"the initial {name} has to be zero: a wave along x keeps it"
+            )
+    alphas = {float(s.get("alpha", 0.0)) for s in starts}
+    if len(alphas) != 1:
+        raise SystemExit("the reference holds at a damage that is the same everywhere")
+    alpha = alphas.pop()
+    if any(float(s.get("breakage", 0.0)) != 0.0 for s in starts):
+        raise SystemExit("the reference holds without breakage")
+    if any(float(material.get("Cd", 0.0)) != 0.0 for material in materials):
+        raise SystemExit("the reference holds where the damage does not grow (Cd = 0)")
+
+    try:
+        column = damagewave.VaryingColumn(
+            [damagewave.DamagedSolid(material, alpha) for material in materials],
+            [[float(s.get(name, 0.0)) for s in starts] for name in damagewave.ACTIVE],
+            length,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+    # one run of the column through the times of all receivers
+    times = np.unique(np.concatenate([sampled for _, sampled in receivers]))
+    positions = np.array([x for x, _ in receivers])
+    values = np.empty((len(times), len(receivers), len(damagewave.ACTIVE)))
+    for index, time in enumerate(times):
+        column.advance(time)
+        values[index] = column.at(positions)
+    expected = [
+        values[np.searchsorted(times, sampled), receiver]
+        for receiver, (_, sampled) in enumerate(receivers)
+    ]
+    return scales, alpha, expected
+
+
+def _command_damagewave(args):
+    """Hold a plane wave of small amplitude through a damaged solid that a uniform
+    strain pre-stresses against its exact solution, the waves of the tangent of the
+    stress at the pre-strain (see damagewave.py); or, with --reference column, a
+    wave through a solid that varies along x against a column of that solid along
+    x (damagewave.VaryingColumn)."""
+    import damagewave
+    import easimodel
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case_path = Path(args.case_result)
+    case = (
+        json.loads(case_path.read_text(encoding="utf-8"))
+        if case_path.exists()
+        else None
+    )
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            "the case was skipped" if case else "the case left no result behind"
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return 1
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    initial = easimodel.load(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    length = float(manifest["spec"]["size"][0])
+
+    def state(x):
+        return easimodel.evaluate_at(initial, (x, 0.0, 0.0))
 
     prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
-    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    receivers = []
     for path in paths:
         names, rows = read_receiver(path)
         rows = np.array(rows)
         header = read_receiver_header(path)
-        x = float(header["x1"][0])
-        times = rows[:, names.index("Time")]
-        expected = wave.at(np.full_like(times, x), times)
+        receivers.append((path, names, rows, float(header["x1"][0])))
+    sampled = [(x, rows[:, names.index("Time")]) for _, names, rows, x in receivers]
+    if args.reference == "column":
+        scales, alpha, expectations = _damage_column(
+            work, parameters, state, length, sampled, args.points
+        )
+    else:
+        scales, alpha, expectations = _damage_plane_wave(
+            work, parameters, state, length, sampled
+        )
+
+    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    for (_, names, rows, _), expected in zip(receivers, expectations):
         for index, name in enumerate(damagewave.ACTIVE):
             kind = "strain" if index < 3 else "velocity"
             for column in columns_of(names, name):
@@ -4454,6 +4536,19 @@ def main(argv=None):
     damage.add_argument("--mesh-manifest", required=True)
     damage.add_argument("--result")
     damage.add_argument("--thresholds", required=True)
+    damage.add_argument(
+        "--reference",
+        choices=("plane", "column"),
+        default="plane",
+        help="the waves of a uniform solid (plane), or a column along x of a solid "
+        "that varies along x, by Fourier collocation (column)",
+    )
+    damage.add_argument(
+        "--points",
+        type=int,
+        default=256,
+        help="the points of the column of --reference column",
+    )
     damage.add_argument(
         "--record",
         action="store_true",

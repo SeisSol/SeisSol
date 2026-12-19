@@ -4,10 +4,12 @@
     "damaged solid that a uniform strain pre-stresses from its exact solution,",
     "the waves of the tangent of the stress at the pre-strain (see",
     "damagewave.py and seissol_add_damage_wave), keyed by case and build",
-    "configuration. The strain and the velocity that the wave moves at the",
-    "receivers are relative to their amplitudes at the start, the passive",
-    "strain (the components a wave along x leaves alone) relative to the one",
-    "of the strain, the damage absolute.",
+    "configuration; for damage-varying, of the wave through a solid whose",
+    "moduli vary inside the cells from a column of the solid along x",
+    "(damagewave.VaryingColumn). The strain and the velocity that the wave",
+    "moves at the receivers are relative to their amplitudes at the start, the",
+    "passive strain (the components a wave along x leaves alone) relative to",
+    "the one of the strain, the damage absolute.",
     "Measured at orders 4 and 6 on y-wing0 (GCC 13, rome), the thresholds 1.5",
     "times that; at order 6 the deviation is the one of the linearisation, the",
     "amplitude being 1e-6 of the pre-strain."
@@ -60,6 +62,18 @@
       "passive": 4.6e-07,
       "strain": 3.8e-06,
       "velocity": 8.9e-06
+    },
+    "damage-varying/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.0023,
+      "strain": 0.0035,
+      "velocity": 0.0026
+    },
+    "damage-varying/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 2e-05,
+      "strain": 4.6e-05,
+      "velocity": 5.5e-05
     }
   }
 }

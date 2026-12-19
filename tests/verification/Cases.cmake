@@ -1838,6 +1838,23 @@ foreach (angle 0 30 60 90)
       LABELS "smoke")
 endforeach()
 
+# The same wave through the solid of damage-anisotropy-30 with moduli that vary along x by up to a
+# quarter inside a cell, pre-stressed so that it is in equilibrium (material-damage-varying.yaml),
+# which scatters the wave: held against a column of the solid along x (damagewave.VaryingColumn).
+# Only where the material varies inside a cell (the companion of MATERIAL_NODAL, or one with curved
+# cells): with one material per cell, the pre-stress jumps from cell to cell and drives waves far
+# larger than the one of the case. The stiffer parts of the solid lower the time step of order 6 to
+# 60 us, below the 61 of the other cases, so this one takes 2048 steps of half of that to the same
+# time.
+seissol_add_damage_wave(
+    NAME damage-varying
+    MATERIAL material-damage-varying.yaml
+    STEPS 2048
+    TIMESTEP 3.0517578125e-05
+    REFERENCE column
+    REQUIRE "variant=nodal|curved"
+    LABELS "smoke")
+
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
 # jump of the strain as large as the pre-strain, whose waves are shocks and
 # rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear

@@ -696,7 +696,8 @@ function(seissol_add_plastic_relaxation)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_damage_wave(NAME <name> MATERIAL <file> [STEPS n] [SET ...] [LABELS ...])
+# seissol_add_damage_wave(NAME <name> MATERIAL <file> [STEPS n] [TIMESTEP dt]
+#                         [REFERENCE plane|column] [REQUIRE ...] [SET ...] [LABELS ...])
 #
 # A plane wave of small amplitude (cases/inicondition-damage-wave.yaml) through a
 # damaged solid that a uniform strain pre-stresses (MATERIAL, see
@@ -704,14 +705,24 @@ endfunction()
 # damage-induced anisotropy of Niu et al. (2025, JGR 130, e2025JB031378, Section
 # 3.3). run_case.py damagewave holds the volume receivers against the waves of
 # the tangent of the stress at the pre-strain along x (see damagewave.py), to the
-# thresholds of cases/thresholds-damagewave.json.
+# thresholds of cases/thresholds-damagewave.json. With REFERENCE column, the solid
+# may vary along x (cases/material-damage-varying.yaml), and the reference is a
+# column of it along x (damagewave.VaryingColumn). REQUIRE adds to what the case
+# requires of the configuration.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_damage_wave)
-  cmake_parse_arguments(DW "" "NAME;MATERIAL;STEPS" "SET;LABELS" ${ARGN})
+  cmake_parse_arguments(DW "" "NAME;MATERIAL;STEPS;TIMESTEP;REFERENCE" "REQUIRE;SET;LABELS" ${ARGN})
   # about a period of the slowest wave, of a speed of 1793 m/s over the 100 m of the mesh
   if (NOT DW_STEPS)
     set(DW_STEPS 1024)
+  endif()
+  if (NOT DW_REFERENCE)
+    set(DW_REFERENCE plane)
+  endif()
+  set(timestep)
+  if (DW_TIMESTEP)
+    set(timestep TIMESTEP ${DW_TIMESTEP})
   endif()
   seissol_add_minitest(
       NAME ${DW_NAME}
@@ -719,7 +730,8 @@ function(seissol_add_damage_wave)
       PARAMETERS wave.par
       MATERIAL ${DW_MATERIAL}
       STEPS ${DW_STEPS}
-      REQUIRE equations=damage precision=double
+      ${timestep}
+      REQUIRE equations=damage precision=double ${DW_REQUIRE}
       SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
           "IniCondition.filename='inicondition-damage-wave.yaml'" ${DW_SET}
       FILES inicondition-damage-wave.yaml
@@ -733,6 +745,7 @@ function(seissol_add_damage_wave)
                    --work ${SEISSOL_VERIFICATION_DIR}/work/${DW_NAME}
                    --mesh-manifest ${SEISSOL_MINIMESH_DIR}/periodic324.json
                    --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-damagewave.json
+                   --reference ${DW_REFERENCE}
                    --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${DW_NAME}.json)
   set_tests_properties(verification.exact.${DW_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
       SKIP_RETURN_CODE 77
@@ -980,7 +993,7 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
   endif()
   # what the configuration is, for capabilities.json and the snapshot keys; the quadrature rule of
   # the dynamic rupture faces is the one of the executable
-  foreach (property MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
+  foreach (property MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS VARIANTS)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
