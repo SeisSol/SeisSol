@@ -160,15 +160,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
 #pragma omp parallel
   {
-    real matATData[tensor::star<Cfg>::size(0)]{};
     real matATtildeData[tensor::star<Cfg>::size(0)]{};
-    real matBTData[tensor::star<Cfg>::size(1)]{};
-    real matCTData[tensor::star<Cfg>::size(2)]{};
-    auto matAT = init::star<Cfg>::template view<0>::create(matATData);
     // matAT with elastic parameters in local coordinate system, used for flux kernel
     auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
-    auto matBT = init::star<Cfg>::template view<0>::create(matBTData);
-    auto matCT = init::star<Cfg>::template view<0>::create(matCTData);
 
     real matTData[seissol::tensor::T<Cfg>::size()]{};
     real matTinvData[seissol::tensor::Tinv<Cfg>::size()]{};
@@ -263,6 +257,13 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           }
         }
       } else {
+        // (a factored star has one star matrix, so these are formed where there are three)
+        real matATData[tensor::star<Cfg>::size(0)]{};
+        real matBTData[tensor::star<Cfg>::size(1)]{};
+        real matCTData[tensor::star<Cfg>::size(2)]{};
+        auto matAT = init::star<Cfg>::template view<0>::create(matATData);
+        auto matBT = init::star<Cfg>::template view<0>::create(matBTData);
+        auto matCT = init::star<Cfg>::template view<0>::create(matCTData);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 0, matAT);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 1, matBT);
         seissol::model::getTransposedCoefficientMatrix<Cfg>(materialLocal, 2, matCT);
