@@ -179,6 +179,7 @@ class NonLinearCK(ADERDGBase):
         nodeSet = kwargs.get("damage_points") or self.NodeSets[0]
         if nodeSet not in self.NodeSets:
             raise ValueError(f"no point set {nodeSet} for the step")
+        self.nodeSet = nodeSet
         nodes = parseJSONMatrixFile(
             f"{matricesDir}/plasticity-{nodeSet}-matrices-{self.order}.json",
             {"v": ["evalAtNodes"], "vInv": ["projectNodes"]},
@@ -888,6 +889,18 @@ class NonLinearCK(ADERDGBase):
     def addNeighbor(self, generator, targets):
         pass
 
+    def recursionPrologue(self, state):
+        """Statements the derivative recursion begins with, once per step,
+        from the state `state`. None here; a material whose operator varies
+        inside a cell forms there what it applies at the points."""
+        return []
+
+    def recursionOperand(self, derivative):
+        """What the operator of the step (:meth:`starMatrix`) is applied to
+        for the next derivative, out of the last one, `derivative`, and the
+        statements that form it: the derivative itself here."""
+        return [], derivative
+
     def addTime(self, generator, targets):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
         for target in targets:
@@ -926,16 +939,19 @@ class NonLinearCK(ADERDGBase):
                 derivativeExpr += [dQ0["kp"] <= self.Q["kp"]]
 
             self.dQs = [dQ0]
+            derivativeExpr += self.recursionPrologue(dQ0True)
 
             for i in range(1, self.order):
                 power = powers[i]
                 derivativeSum = Accumulate(ops.Add())
                 if self.sourceMatrix():
                     derivativeSum += derivatives[-1]["kq"] * self.sourceMatrix()["qp"]
+                prelude, operand = self.recursionOperand(derivatives[-1])
+                derivativeExpr += prelude
                 for j in range(3):
                     derivativeSum += (
                         self.db.kDivMT[j][self.t("kl")]
-                        * derivatives[-1]["lq"]
+                        * operand["lq"]
                         * self.starMatrix(j)["qp"]
                     )
 

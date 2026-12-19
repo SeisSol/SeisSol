@@ -38,6 +38,16 @@ struct NonLinearLocalData {
   // NOLINTNEXTLINE
   alignas(Alignment)
       Real<Cfg> parameters[zeroGuard(kernels::size<tensor::materialParameters<Cfg>>())]{};
+
+  /// Where the material varies inside the cell (NodalParameters): the same at each point the step
+  /// evaluates the response at, and the initial strain there. The ones above are then those of the
+  /// cell as a whole, which the operator of the recursion and the flux of a face linearise about.
+  // NOLINTNEXTLINE
+  alignas(Alignment)
+      Real<Cfg> parametersNodal[zeroGuard(kernels::size<tensor::materialParametersNodal<Cfg>>())]{};
+  // NOLINTNEXTLINE
+  alignas(
+      Alignment) Real<Cfg> epsInitNodal[zeroGuard(kernels::size<tensor::epsInitNodal<Cfg>>())]{};
 };
 
 /// The same, for the far side of each of the four faces, and the second half of the dissipation of

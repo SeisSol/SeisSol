@@ -46,6 +46,7 @@
 #include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
@@ -57,6 +58,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -818,13 +820,39 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
           *plusMaterial, 0.0, &sideLocalDataPlus[ltsFace]);
       seissol::model::initializeSpecificLocalData<Cfg>(
           *minusMaterial, 0.0, &sideLocalDataMinus[ltsFace]);
+      if constexpr (NodalParameters<Cfg>) {
+        // and where the material varies inside a cell, the material of each side at the points its
+        // step evaluates the response at, as its cell has it; the cell of a side on another rank
+        // is the ghost cell across the face from the side on this one
+        const bool plusHere = plusLtsId.has_value();
+        const auto here = plusHere ? *plusLtsId : *minusLtsId;
+        const auto across = ltsStorage.lookup<LTS::SecondaryInformation>(here)
+                                .faceNeighbors[plusHere ? faceInformation[ltsFace].plusSide
+                                                        : faceInformation[ltsFace].minusSide];
+        const auto plusPosition = plusHere ? here : across;
+        const auto minusPosition = minusLtsId.has_value() ? *minusLtsId : across;
+        using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, MaterialT>;
+        Setup::initializeNodalParameters(
+            ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), plusPosition),
+            &sideLocalDataPlus[ltsFace]);
+        Setup::initializeNodalParameters(
+            ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), minusPosition),
+            &sideLocalDataMinus[ltsFace]);
+      }
     }
     if constexpr (seissol::dr::NodalImpedance<Cfg>) {
-      // what the impedance of a point needs besides the state there; the strain a side carries
-      // before the first timestep is given in the frame of the mesh, and the state a point reads in
-      // the frame of the face, so it is turned once, here
-      seissol::model::damage::setNodalImpedanceParameters(
-          *plusMaterial, *minusMaterial, bond, nodalImpedanceParams[ltsFace]);
+      // what the impedance of a point needs besides the state there, from the material of the two
+      // sides at the point, as the impedances above; the strain a side carries before the first
+      // timestep is given in the frame of the mesh, and the state a point reads in the frame of the
+      // face, so it is turned once, here
+      auto& parameters = nodalImpedanceParams[ltsFace];
+      static_assert(std::remove_reference_t<decltype(parameters)>::Count ==
+                        seissol::dr::ImpedancePoints<Cfg>,
+                    "the parameters of the impedance are read where the impedances are");
+      for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
+        seissol::model::damage::setNodalImpedanceParameters(
+            plusAtPoints[point], minusAtPoints[point], bond, parameters.values[point]);
+      }
     }
     if constexpr (NodalFaultFlux<Cfg>) {
       // the lift of every point from the material there, as the impedances are, with the rotation

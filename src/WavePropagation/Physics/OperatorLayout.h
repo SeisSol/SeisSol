@@ -39,10 +39,15 @@ struct OperatorLayout {
   /// against each other.
   static constexpr std::size_t StarCoefficientCount = Tables::SolverNumCoefficients;
 
+  /// Whether the solver reads the material of a cell at the points it is sampled at, one set of its
+  /// parameters per point, rather than the coefficients of a factored operator there (a damaged
+  /// material, whose step evaluates its response at the points).
+  static constexpr bool NodalParameters = Cfg::MaterialNodal && Tables::NodalParameters;
+
   /// Whether the material varies inside a cell, so that a cell carries one coefficient per sample
   /// point rather than one for itself. It needs the factored star, since the coefficients are what
-  /// varies.
-  static constexpr bool NodalMaterial = Cfg::MaterialNodal && FactoredStar;
+  /// varies, or a solver that reads its parameters per point (NodalParameters).
+  static constexpr bool NodalMaterial = Cfg::MaterialNodal && (FactoredStar || NodalParameters);
 
   /// How many samples of the material a cell carries. One, where it does not vary inside the cell.
   static constexpr std::size_t MaterialSampleCount = Tables::MaterialSampleCount;
@@ -71,8 +76,9 @@ struct OperatorLayout {
   /// Whether the flux operator varies along a face. A material that varies inside a cell varies
   /// along its faces too, but only where the operator there is the handful of scalars above can a
   /// face carry it that way; otherwise the face keeps the one operator per side that is built from
-  /// the cell's material.
-  static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0;
+  /// the cell's material. A solver that reads its parameters per point builds the flux of a face
+  /// from a table of its own (kernels::FluxSolverFromTable), from the material of the cell.
+  static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0 && !NodalParameters;
 
   /// How many scalars the lift of a fault face reads at each quadrature point of it, and whether it
   /// does. The lift is the coefficient matrix of the fault normal, which is a handful of scalars of
@@ -138,6 +144,8 @@ template <typename Cfg>
 inline constexpr std::size_t StarCoefficientCount = OperatorLayout<Cfg>::StarCoefficientCount;
 template <typename Cfg>
 inline constexpr bool NodalMaterial = OperatorLayout<Cfg>::NodalMaterial;
+template <typename Cfg>
+inline constexpr bool NodalParameters = OperatorLayout<Cfg>::NodalParameters;
 template <typename Cfg>
 inline constexpr std::size_t MaterialSampleCount = OperatorLayout<Cfg>::MaterialSampleCount;
 template <typename Cfg>

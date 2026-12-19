@@ -72,7 +72,6 @@ foreach(_base RANGE ${_base_last})
 endforeach()
 set(_curved_skipped)
 set(_nodal_skipped)
-set(_nodal_unsupported)
 foreach(_base RANGE ${_base_last})
   foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
     list(GET SEISSOL_CONFIG_${FIELD} ${_base} _base_${FIELD})
@@ -86,10 +85,6 @@ foreach(_base RANGE ${_base_last})
       # points, and tensorforge asks for more shared memory for it than a block has (144 KiB
       # against 99 KiB on sm_120, order 6, double precision)
       list(APPEND _nodal_skipped ${_base_name})
-    elseif (_base_solver STREQUAL "nonlinearck")
-      # the operator of a damaged material follows its state, at the points its step samples, from
-      # the material of the cell; a material that varies inside the cell is not done for it
-      list(APPEND _nodal_unsupported ${_base_name})
     else()
       list(APPEND _variants nodal)
     endif()
@@ -116,11 +111,6 @@ endforeach()
 if (_nodal_skipped)
   message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
     "${_nodal_skipped}: the space-time predictor at the samples does not fit into a block of a GPU.")
-endif()
-if (_nodal_unsupported)
-  message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
-    "${_nodal_unsupported}: the operator of a damaged material follows its state, from the "
-    "material of the cell.")
 endif()
 if (_curved_skipped)
   list(LENGTH _curved_skipped _curved_skipped_count)

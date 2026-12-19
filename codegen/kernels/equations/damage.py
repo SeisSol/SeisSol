@@ -126,7 +126,16 @@ class DamageADERDG(NonLinearCK):
         self.workingType = (
             Datatype.F32 if kwargs.get("precision") in ("s", "f32") else Datatype.F64
         )
-        self.configure(matricesDir, memLayout, kwargs)
+        # Whether the material varies inside a cell (the companion of
+        # MATERIAL_NODAL): the pointwise response then reads it at every node
+        # of the step, where the build samples it, while what linearises about
+        # the cell -- the operator of the recursion, the flux of a face --
+        # keeps the material of the cell, the mean of the samples.
+        self.nodalParameters = bool(kwargs.get("material_nodal", False))
+        # The operator of a damaged material follows its state and is assembled
+        # per step (starMatrix); it has no factorisation into material
+        # coefficients, which the companion would otherwise ask for.
+        self.configure(matricesDir, memLayout, dict(kwargs, factored_star=False))
 
     #: Material parameters the kernels read per element, in the order they sit
     #: in the tensor that carries them.
@@ -211,6 +220,22 @@ class DamageADERDG(NonLinearCK):
         self.healingRate = self.parameterValues["healingRate"][""]
         self.betaAlpha = self.parameterValues["betaAlpha"][""]
         self.aB = [self.parameterValues[f"aB{i}"][""] for i in range(4)]
+        if self.nodalParameters:
+            self.materialParametersNodal = Tensor(
+                "materialParametersNodal", (nodes, count)
+            )
+            self.nodalParameterValues = {
+                name: Tensor(f"{name}Nodal", (nodes,), temporary=True)
+                for name in self.parameterNames
+            }
+            # What the derivative recursion needs where it applies the tangent
+            # at the nodes (recursionOperand): a value of the cell at every
+            # node, the six components of a Voigt vector summed, and the
+            # columns of the velocity kept.
+            self.nodeOnes = Tensor("nodeOnes", (nodes,), np.ones(nodes))
+            self.voigtSum = Tensor("voigtSum", (6,), np.ones(6))
+            lift = velocityLift(nq)
+            self.keepVelocity = Tensor("keepVelocity", (nq, nq), lift.T @ lift)
 
         # Guards xi against a vanishing second invariant. Tied to the working
         # precision rather than to the model, hence not a model parameter.
@@ -221,6 +246,8 @@ class DamageADERDG(NonLinearCK):
         self.pickAlpha = Tensor("selectAlpha", (nq,), unit(ALPHA, nq))
         self.pickBreakage = Tensor("selectBreakage", (nq,), unit(BREAKAGE, nq))
         self.epsInit = Tensor("epsInit", (6,))
+        if self.nodalParameters:
+            self.epsInitNodal = Tensor("epsInitNodal", (nodes, 6))
         # Modale Koeffizienten auf den Zellmittelwert. Aus den Quadraturge-
         # wichten und der Auswertung an den Knoten gebildet, damit es nicht
         # davon abhaengt, wie die konstante Basisfunktion normiert ist.
@@ -278,8 +305,12 @@ class DamageADERDG(NonLinearCK):
         self.critical = temporary("criticalDamage")
         # The two moduli relative to mu0, which is what the critical damage is
         # computed in; see stepStatements.
-        self.gammaRatio = Tensor("gammaRatio", (), temporary=True)
-        self.lambdaRatio = Tensor("lambdaRatio", (), temporary=True)
+        if self.nodalParameters:
+            self.gammaRatio = temporary("gammaRatio")
+            self.lambdaRatio = temporary("lambdaRatio")
+        else:
+            self.gammaRatio = Tensor("gammaRatio", (), temporary=True)
+            self.lambdaRatio = Tensor("lambdaRatio", (), temporary=True)
         self.drive = temporary("damageDrive")
         # A truth value, and declared as one: a temporary without a datatype
         # is the working precision, and then the condition written into it is
@@ -357,6 +388,216 @@ class DamageADERDG(NonLinearCK):
             for name in self.parameterNames
         ]
 
+    def pointwiseParameterStatements(self):
+        """Pulls the parameters the pointwise response reads: those of the
+        cell, and where the material varies inside it, its value at every
+        node as well."""
+        statements = self.parameterStatements()
+        if self.nodalParameters:
+            statements += self.nodalParameterStatements(self.parameterNames)
+        return statements
+
+    def nodalParameterStatements(self, names):
+        """Pulls the parameters `names` at every node, where the material
+        varies inside the cell."""
+        return [
+            self.nodalParameterValues[name]["l"]
+            <= self.materialParametersNodal["lz"] * self.parameterPicks[name]["z"]
+            for name in names
+        ]
+
+    def parameter(self, name):
+        """The parameter `name` as the pointwise response reads it: at every
+        node where the material varies inside the cell, else the one of the
+        cell."""
+        if self.nodalParameters:
+            return self.nodalParameterValues[name]["l"]
+        return self.parameterValues[name][""]
+
+    def scaled(self, factor, term):
+        """`factor` times `term`, where at least one of them is a parameter as
+        parameter() gives it: elementwise where that is a value per node, a
+        product with a value of rank zero otherwise."""
+        if self.nodalParameters:
+            return yf.mul(factor, term)
+        return factor * term
+
+    def initialStrain(self):
+        """The initial strain the pointwise response adds, per node where the
+        material varies inside the cell."""
+        if self.nodalParameters:
+            return self.epsInitNodal["lc"]
+        return self.epsInit["c"]
+
+    def _recursionTensors(self):
+        """The temporaries of the recursion where the material varies inside
+        the cell (recursionPrologue, recursionOperand), made once for all the
+        kernels that use them."""
+        if not hasattr(self, "_recursion"):
+            nq = self.numQuantities()
+
+            def nodal(name, columns=None):
+                return self.nodalTensor(name, columns, temporary=True)
+
+            def modal(name, columns):
+                return OptionalDimTensor(
+                    name,
+                    self.Q.optName(),
+                    self.Q.optSize(),
+                    self.Q.optPos(),
+                    (self.num3DBasisFunctions(), columns),
+                    alignStride=True,
+                    temporary=True,
+                )
+
+            self._recursion = {
+                "mean": Tensor("recursionMean", (nq,), temporary=True),
+                "meanStrain": Tensor("recursionMeanStrain", (6,), temporary=True),
+                "alpha": Tensor("recursionAlpha", (), temporary=True),
+                "breakage": Tensor("recursionBreakage", (), temporary=True),
+                "intact": Tensor("recursionIntact", (), temporary=True),
+                "strain": nodal("recursionStrain", 6),
+                "i1": nodal("recursionI1"),
+                "i2": nodal("recursionI2"),
+                "moving": nodal("recursionMoving"),
+                "scale": nodal("recursionScale"),
+                "ratio": nodal("recursionXi"),
+                "direction": nodal("recursionDirection", 6),
+                "coupling": nodal("recursionCoupling"),
+                "shear": nodal("recursionShear"),
+                "across": nodal("recursionAcross"),
+                "granularShear": nodal("recursionGranularShear"),
+                "granularVolume": nodal("recursionGranularVolume"),
+                "volumetric": nodal("recursionVolumetric"),
+                "isotropic": nodal("recursionIsotropic"),
+                "mixed": nodal("recursionMixed"),
+                "directional": nodal("recursionDirectional"),
+                "drive": nodal("recursionDrive", 6),
+                "trace": nodal("recursionTrace"),
+                "along": nodal("recursionAlong"),
+                "stress": nodal("recursionStress", 6),
+                "stressModal": modal("recursionStressModal", 6),
+                "operand": modal("recursionOperand", nq),
+            }
+        return self._recursion
+
+    def recursionPrologue(self, state):
+        """The tangent of the stress at every node, where the material varies
+        inside the cell: at the mean of the state of the cell, as addTransport
+        takes it, but with the material and the initial strain of the node --
+        the four scalars of its groups and the direction of the strain, as
+        addTransport forms them for the cell. Where the material does not vary,
+        every node has the tangent of the cell."""
+        if not self.nodalParameters:
+            return []
+        t = self._recursionTensors()
+        P = self.parameter
+        floor = self.floor
+
+        def mul(a, b):
+            return yf.mul(a, b)
+
+        statements = self.nodalParameterStatements(
+            ["lambda0", "mu0", "gammaR", "xi0", "aB0", "aB1", "aB2", "aB3"]
+        )
+        statements += [
+            t["mean"]["p"] <= self.cellMean["k"] * state["kp"],
+            t["meanStrain"]["c"] <= t["mean"]["p"] * self.pickStrain["pc"],
+            t["alpha"][""] <= t["mean"]["p"] * self.pickAlpha["p"],
+            t["breakage"][""] <= t["mean"]["p"] * self.pickBreakage["p"],
+            t["intact"][""] <= 1.0 - t["breakage"][""],
+            t["strain"]["lc"]
+            <= self.initialStrain() + self.nodeOnes["l"] * t["meanStrain"]["c"],
+            t["i1"]["l"] <= t["strain"]["lc"] * self.trace["c"],
+            t["i2"]["l"] <= mul(t["strain"]["lc"], t["strain"]["lc"]) * self.voigt["c"],
+            # as for the cell: a node at rest has no direction, and there the
+            # material is the undamaged one
+            t["moving"]["l"]
+            <= yf.cast(yf.greater(t["i2"]["l"], floor), self.workingType),
+            t["scale"]["l"]
+            <= yf.div(t["moving"]["l"], yf.sqrt(yf.maximum(t["i2"]["l"], floor))),
+            t["ratio"]["l"] <= mul(t["scale"]["l"], t["i1"]["l"]),
+            t["direction"]["lc"] <= mul(t["scale"]["l"], t["strain"]["lc"]),
+            t["coupling"]["l"]
+            <= mul(t["moving"]["l"], mul(P("gammaR"), t["alpha"][""])),
+            t["shear"]["l"]
+            <= 2.0 * P("mu0")
+            - 2.0 * mul(t["coupling"]["l"], P("xi0"))
+            - mul(t["coupling"]["l"], t["ratio"]["l"]),
+            t["across"]["l"]
+            <= P("aB1") - 3.0 * mul(P("aB3"), mul(t["ratio"]["l"], t["ratio"]["l"])),
+            t["granularShear"]["l"]
+            <= 2.0 * P("aB0")
+            + mul(P("aB1"), t["ratio"]["l"])
+            - mul(
+                P("aB3"),
+                mul(t["ratio"]["l"], mul(t["ratio"]["l"], t["ratio"]["l"])),
+            ),
+            t["granularVolume"]["l"]
+            <= 2.0 * P("aB2") + 6.0 * mul(P("aB3"), t["ratio"]["l"]),
+            t["volumetric"]["l"]
+            <= mul(t["intact"][""], P("lambda0"))
+            + mul(t["breakage"][""], t["granularVolume"]["l"]),
+            t["isotropic"]["l"]
+            <= mul(t["intact"][""], t["shear"]["l"])
+            + mul(t["breakage"][""], t["granularShear"]["l"]),
+            t["mixed"]["l"]
+            <= mul(t["breakage"][""], t["across"]["l"])
+            - mul(t["intact"][""], t["coupling"]["l"]),
+            t["directional"]["l"]
+            <= mul(t["intact"][""], mul(t["coupling"]["l"], t["ratio"]["l"]))
+            - mul(t["breakage"][""], mul(t["ratio"]["l"], t["across"]["l"])),
+        ]
+        return statements
+
+    def recursionOperand(self, derivative):
+        """Where the material varies inside the cell, the recursion transports
+        conservatively: the stress of the derivative `derivative` is formed at
+        the nodes, with the tangent of each (recursionPrologue), projected, and
+        handed to the operator in the columns of the strain, which carries it
+        on into the velocity as it is (addTransport). The divergence of the
+        stress so takes the variation of the material along, which a tangent
+        of the cell applied to the gradient of the strain leaves out. Where the
+        material does not vary, the projection gives back the tangent of the
+        cell times the derivative, to rounding."""
+        if not self.nodalParameters:
+            return [], derivative
+        t = self._recursionTensors()
+
+        def mul(a, b):
+            return yf.mul(a, b)
+
+        statements = [
+            # the strain of the derivative at the nodes, its shear pairs twice
+            t["drive"]["le"]
+            <= self.db.evalAtNodes[self.t("lk")]
+            * derivative["kq"]
+            * self.voigtDiagonal["eq"],
+            t["trace"]["l"] <= t["drive"]["le"] * self.deltaVoigt["e"],
+            t["along"]["l"]
+            <= mul(t["direction"]["le"], t["drive"]["le"]) * self.voigtSum["e"],
+            # the four groups of the tangent applied to it, as addTransport
+            # writes them into a matrix for the cell
+            t["stress"]["lc"]
+            <= (
+                mul(t["volumetric"]["l"], t["trace"]["l"])
+                + mul(t["mixed"]["l"], t["along"]["l"])
+            )
+            * self.deltaVoigt["c"]
+            + mul(t["isotropic"]["l"], t["drive"]["le"] * self.isotropicVoigt["ce"])
+            + mul(
+                mul(t["mixed"]["l"], t["trace"]["l"])
+                + mul(t["directional"]["l"], t["along"]["l"]),
+                t["direction"]["lc"],
+            ),
+            t["stressModal"]["kc"]
+            <= self.db.projectNodes[self.t("kl")] * t["stress"]["lc"],
+            t["operand"]["kq"]
+            <= derivative["kp"] * self.keepVelocity["pq"]
+            + t["stressModal"]["kc"] * self.pickStrain["qc"],
+        ]
+        return statements, t["operand"]
+
     def constitutiveStatements(self):
         """The material response at the nodes of :attr:`nodalState`.
 
@@ -372,13 +613,14 @@ class DamageADERDG(NonLinearCK):
         rootI2, xi, intact = self.rootI2, self.xi, self.intact
         alpha, breakage = self.alphaNodal, self.breakageNodal
         trace, floor = self.trace, self.floor
-        mu0, lambda0, gammaR, xi0 = self.mu0, self.lambda0, self.gammaR, self.xi0
-        aB = self.aB
+        P, S = self.parameter, self.scaled
+        mu0, lambda0, gammaR, xi0 = P("mu0"), P("lambda0"), P("gammaR"), P("xi0")
+        aB = [P(f"aB{i}") for i in range(4)]
 
         statements = []
         statements += [
             eps["lc"]
-            <= yf.add(self.nodalState["lc"].subslice("c", 0, 6), self.epsInit["c"]),
+            <= yf.add(self.nodalState["lc"].subslice("c", 0, 6), self.initialStrain()),
             i1["l"] <= eps["lc"] * trace["c"],
             i2["l"] <= yf.mul(eps["lc"], eps["lc"]) * self.voigt["c"],
             rootI2["l"] <= yf.sqrt(yf.maximum(i2["l"], floor)),
@@ -409,12 +651,12 @@ class DamageADERDG(NonLinearCK):
         statements += [
             twoMuEff["l"]
             <= 2.0 * mu0
-            - 2.0 * gammaR * xi0 * alpha["l"]
-            - gammaR * yf.mul(alpha["l"], xi["l"]),
+            - 2.0 * S(S(gammaR, xi0), alpha["l"])
+            - S(gammaR, yf.mul(alpha["l"], xi["l"])),
             sigma["lc"] <= yf.mul(twoMuEff["l"], eps["lc"]),
             sigma["lc"]
             <= sigma["lc"]
-            + (lambda0 * i1["l"] - gammaR * yf.mul(alpha["l"], rootI2["l"]))
+            + (S(lambda0, i1["l"]) - S(gammaR, yf.mul(alpha["l"], rootI2["l"])))
             * trace["c"],
             sigma["lc"]
             <= yf.mul(intact["l"], sigma["lc"])
@@ -422,8 +664,8 @@ class DamageADERDG(NonLinearCK):
                 breakage["l"],
                 yf.mul(
                     2.0 * aB[0]
-                    + aB[1] * xi["l"]
-                    - aB[3] * yf.mul(xi["l"], yf.mul(xi["l"], xi["l"])),
+                    + S(aB[1], xi["l"])
+                    - S(aB[3], yf.mul(xi["l"], yf.mul(xi["l"], xi["l"]))),
                     eps["lc"],
                 ),
             ),
@@ -431,9 +673,9 @@ class DamageADERDG(NonLinearCK):
             <= sigma["lc"]
             + yf.mul(
                 breakage["l"],
-                2.0 * aB[2] * i1["l"]
-                + 3.0 * aB[3] * yf.mul(xi["l"], i1["l"])
-                + aB[1] * rootI2["l"],
+                2.0 * S(aB[2], i1["l"])
+                + 3.0 * S(aB[3], yf.mul(xi["l"], i1["l"]))
+                + S(aB[1], rootI2["l"]),
             )
             * trace["c"],
         ]
@@ -456,12 +698,12 @@ class DamageADERDG(NonLinearCK):
             + yf.mul(
                 breakage["l"],
                 2.0 * aB[0]
-                + aB[1] * xi["l"]
-                - aB[3] * yf.mul(xi["l"], yf.mul(xi["l"], xi["l"])),
+                + S(aB[1], xi["l"])
+                - S(aB[3], yf.mul(xi["l"], yf.mul(xi["l"], xi["l"]))),
             ),
             self.lambdaBlend["l"]
-            <= lambda0 * intact["l"]
-            + yf.mul(breakage["l"], 2.0 * aB[2] + 6.0 * aB[3] * xi["l"]),
+            <= S(lambda0, intact["l"])
+            + yf.mul(breakage["l"], 2.0 * aB[2] + 6.0 * S(aB[3], xi["l"])),
         ]
 
         return statements
@@ -497,11 +739,12 @@ class DamageADERDG(NonLinearCK):
         # have. The isotropic pair alone would be below that wherever the
         # damage or the granular branch is directional; X is zero for an
         # undamaged solid, and there the bound is the isotropic pair.
-        aB = self.aB
+        P, S = self.parameter, self.scaled
+        aB = [P(f"aB{i}") for i in range(4)]
         mixed = yf.mul(
             self.breakageNodal["l"],
-            aB[1] - 3.0 * aB[3] * yf.mul(self.xi["l"], self.xi["l"]),
-        ) - self.gammaR * yf.mul(self.intact["l"], self.alphaNodal["l"])
+            aB[1] - 3.0 * S(aB[3], yf.mul(self.xi["l"], self.xi["l"])),
+        ) - S(P("gammaR"), yf.mul(self.intact["l"], self.alphaNodal["l"]))
         root = yf.sqrt(
             yf.maximum(2.0 * (3.0 - yf.mul(self.xi["l"], self.xi["l"])), 0.0)
         )
@@ -540,12 +783,12 @@ class DamageADERDG(NonLinearCK):
         # state that got there is the thing to look at.
         pSquared = yf.maximum(
             yf.maximum(
-                self.rhoInv * (self.lambdaBlend["l"] + self.twoMuBlend["l"] + excess),
-                self.rhoInv * 0.5 * self.twoMuBlend["l"],
+                S(P("rhoInv"), self.lambdaBlend["l"] + self.twoMuBlend["l"] + excess),
+                0.5 * S(P("rhoInv"), self.twoMuBlend["l"]),
             ),
             0.0,
         )
-        sSquared = yf.maximum(self.rhoInv * 0.5 * self.twoMuBlend["l"], 0.0)
+        sSquared = yf.maximum(0.5 * S(P("rhoInv"), self.twoMuBlend["l"]), 0.0)
         return [
             self.nodeWave["u"] <= yf.mul(yf.max(pSquared, "l"), self.unitColumn["u"]),
             self.nodeShear["u"] <= yf.mul(yf.max(sSquared, "l"), self.unitColumn["u"]),
@@ -571,16 +814,18 @@ class DamageADERDG(NonLinearCK):
         xi, intact = self.xi, self.intact
         alpha, breakage = self.alphaNodal, self.breakageNodal
         floor = self.floor
-        mu0, lambda0, gammaR, xi0 = self.mu0, self.lambda0, self.gammaR, self.xi0
+        P, S = self.parameter, self.scaled
+        mu0, lambda0, gammaR, xi0 = P("mu0"), P("lambda0"), P("gammaR"), P("xi0")
         sigma = self.sigmaNodal
+        ratio = "l" if self.nodalParameters else ""
 
         statements = []
 
         if first:
-            statements += self.parameterStatements()
+            statements += self.pointwiseParameterStatements()
             statements += [
-                self.gammaRatio[""] <= yf.div(gammaR, mu0),
-                self.lambdaRatio[""] <= yf.div(lambda0, mu0),
+                self.gammaRatio[ratio] <= yf.div(gammaR, mu0),
+                self.lambdaRatio[ratio] <= yf.div(lambda0, mu0),
             ]
 
         # The internal variables enter the step from the state and then march;
@@ -643,25 +888,26 @@ class DamageADERDG(NonLinearCK):
         # discriminant some 1e44, past what single precision holds, and the
         # root would not be finite there. Relative to mu0 the coefficients are
         # of order one in either precision.
-        g, lam = self.gammaRatio[""], self.lambdaRatio[""]
+        g, lam = self.gammaRatio[ratio], self.lambdaRatio[ratio]
+        gg = S(g, g)
         quadA = (
-            3.0 * g * g * yf.mul(xi["l"], xi["l"])
-            - 3.0 * g * g
-            + 6.0 * g * g * xi0 * xi["l"]
-            + 4.0 * g * g * xi0 * xi0
+            3.0 * S(gg, yf.mul(xi["l"], xi["l"]))
+            - 3.0 * gg
+            + 6.0 * S(S(gg, xi0), xi["l"])
+            + 4.0 * S(gg, S(xi0, xi0))
         )
         quadB = (
-            -(8.0 + 6.0 * lam) * g * xi0
-            - g * lam * yf.mul(xi["l"], yf.mul(xi["l"], xi["l"]))
-            - 6.0 * g * xi["l"]
+            -S(S(8.0 + 6.0 * lam, g), xi0)
+            - S(S(g, lam), yf.mul(xi["l"], yf.mul(xi["l"], xi["l"])))
+            - 6.0 * S(g, xi["l"])
         )
         quadC = 4.0 + 6.0 * lam
         fromRoot = yf.div(
             -quadB
-            - yf.sqrt(yf.maximum(yf.mul(quadB, quadB) - 4.0 * quadA * quadC, floor)),
+            - yf.sqrt(yf.maximum(yf.mul(quadB, quadB) - 4.0 * S(quadA, quadC), floor)),
             2.0 * quadA,
         )
-        fromModuli = yf.div(2.0, g * (xi["l"] + 2.0 * xi0))
+        fromModuli = yf.div(2.0, S(g, xi["l"] + 2.0 * xi0))
 
         critical = self.critical
         statements += [
@@ -698,7 +944,8 @@ class DamageADERDG(NonLinearCK):
         # at. A fourth term in the minimum would be where that goes.
         drive, growing = self.drive, self.growing
         statements += [
-            drive["l"] <= gammaR * yf.mul(intact["l"], yf.mul(i2["l"], xi["l"] + xi0)),
+            drive["l"]
+            <= S(gammaR, yf.mul(intact["l"], yf.mul(i2["l"], xi["l"] + xi0))),
             growing["l"]
             <= yf.logical_and(
                 yf.greater(xi["l"] + xi0, floor),
@@ -716,10 +963,10 @@ class DamageADERDG(NonLinearCK):
             self.sourceAlpha[node]["l"]
             <= yf.where(
                 growing["l"],
-                self.damageRate * drive["l"],
+                S(P("damageRate"), drive["l"]),
                 yf.where(
                     yf.greater(alpha["l"], 0.0),
-                    self.healingRate * yf.minimum(drive["l"], 0.0),
+                    S(P("healingRate"), yf.minimum(drive["l"], 0.0)),
                     0.0,
                 ),
             ),
@@ -731,14 +978,18 @@ class DamageADERDG(NonLinearCK):
             self.sourceBreakage[node]["l"]
             <= yf.where(
                 growing["l"],
-                self.breakageRate
-                * yf.mul(
-                    yf.div(
-                        1.0,
-                        1.0
-                        + yf.exp(yf.div(critical["l"] - alpha["l"], self.betaAlpha)),
+                S(
+                    P("breakageRate"),
+                    yf.mul(
+                        yf.div(
+                            1.0,
+                            1.0
+                            + yf.exp(
+                                yf.div(critical["l"] - alpha["l"], P("betaAlpha"))
+                            ),
+                        ),
+                        drive["l"],
                     ),
-                    drive["l"],
                 ),
                 0.0,
             ),
@@ -967,78 +1218,91 @@ class DamageADERDG(NonLinearCK):
         floor = self.floor
 
         statements = self.parameterStatements()
-        statements += [
-            mean["p"] <= self.cellMean["k"] * self.Q["kp"],
-            meanStrain["c"] <= mean["p"] * self.pickStrain["pc"] + self.epsInit["c"],
-            meanAlpha[""] <= mean["p"] * self.pickAlpha["p"],
-            meanBreakage[""] <= mean["p"] * self.pickBreakage["p"],
-            invariantI1[""] <= meanStrain["c"] * self.trace["c"],
-            invariantI2[""]
-            <= yf.mul(meanStrain["c"], meanStrain["c"]) * self.voigt["c"],
-            # The direction of the strain, which is all the tangent asks of it.
-            # A cell at rest has no direction to give, and there the material
-            # is the undamaged one whatever the damage says.
-            #
-            # Written as a factor of one or zero rather than as a choice. A
-            # choice between two cell values is two guarded regions on the
-            # device, and there is nothing here for them to save: both
-            # branches are one multiplication. The denominator is floored so
-            # that what a resting cell discards is finite -- a zero factor on
-            # an infinite value is not zero.
-            moving[""] <= yf.cast(yf.greater(invariantI2[""], floor), self.workingType),
-            ratio[""]
-            <= yf.mul(
-                moving[""],
-                invariantI1[""] / yf.sqrt(yf.maximum(invariantI2[""], floor)),
-            ),
-            direction["c"]
-            <= yf.mul(
-                moving[""],
-                meanStrain["c"] / yf.sqrt(yf.maximum(invariantI2[""], floor)),
-            ),
-            coupling[""] <= yf.mul(moving[""], self.gammaR * meanAlpha[""]),
-            # What the solid branch puts on each of the four groups.
-            shear[""]
-            <= 2.0 * self.mu0
-            - 2.0 * yf.mul(coupling[""], self.xi0)
-            - yf.mul(coupling[""], ratio[""]),
-            # And the granular one. `across` is P' - xi P'' = aB1 - 3 aB3 xi^2,
-            # which is what both the mixed group and the directional one are
-            # built from; with aB1 = aB3 = 0 it is zero and the branch is the
-            # isotropic pair alone.
-            across[""] <= self.aB[1] - 3.0 * self.aB[3] * yf.mul(ratio[""], ratio[""]),
-            granularShear[""]
-            <= 2.0 * self.aB[0]
-            + self.aB[1] * ratio[""]
-            - self.aB[3] * yf.mul(ratio[""], yf.mul(ratio[""], ratio[""])),
-            granularVolume[""] <= 2.0 * self.aB[2] + 6.0 * self.aB[3] * ratio[""],
-            # The blend, one scalar per group.
-            intactMean[""] <= 1.0 - meanBreakage[""],
-            volumetric[""]
-            <= yf.mul(intactMean[""], self.lambda0)
-            + yf.mul(meanBreakage[""], granularVolume[""]),
-            isotropicPart[""]
-            <= yf.mul(intactMean[""], shear[""])
-            + yf.mul(meanBreakage[""], granularShear[""]),
-            mixed[""]
-            <= -yf.mul(intactMean[""], coupling[""])
-            + yf.mul(meanBreakage[""], across[""]),
-            directional[""]
-            <= yf.mul(intactMean[""], yf.mul(coupling[""], ratio[""]))
-            - yf.mul(meanBreakage[""], yf.mul(ratio[""], across[""])),
-            tangent["cd"]
-            <= yf.mul(volumetric[""], delta["c"] * delta["d"])
-            + yf.mul(isotropicPart[""], isotropic["cd"])
-            + yf.mul(mixed[""], delta["c"] * direction["d"])
-            + yf.mul(mixed[""], direction["c"] * delta["d"])
-            + yf.mul(directional[""], direction["c"] * direction["d"]),
-        ]
-        # What a unit of each quantity drives in the momentum equations: the
-        # tangent, from the strain columns. The Voigt pair of a shear row
-        # counts twice in the contraction the recursion performs, so the
-        # weight rides along; it does not depend on the direction, so it is
-        # formed once.
-        statements += [stressDrive["cq"] <= tangent["ce"] * self.voigtDiagonal["eq"]]
+        if self.nodalParameters:
+            # Where the material varies inside the cell, the recursion applies
+            # the tangent at the nodes, with the material there
+            # (recursionOperand), and hands the operator the stress that makes
+            # in the columns of the strain: from there, the operator moves it
+            # on into the velocity as it is.
+            statements += [stressDrive["cq"] <= self.pickStrain["qc"]]
+        else:
+            statements += [
+                mean["p"] <= self.cellMean["k"] * self.Q["kp"],
+                meanStrain["c"]
+                <= mean["p"] * self.pickStrain["pc"] + self.epsInit["c"],
+                meanAlpha[""] <= mean["p"] * self.pickAlpha["p"],
+                meanBreakage[""] <= mean["p"] * self.pickBreakage["p"],
+                invariantI1[""] <= meanStrain["c"] * self.trace["c"],
+                invariantI2[""]
+                <= yf.mul(meanStrain["c"], meanStrain["c"]) * self.voigt["c"],
+                # The direction of the strain, which is all the tangent asks of it.
+                # A cell at rest has no direction to give, and there the material
+                # is the undamaged one whatever the damage says.
+                #
+                # Written as a factor of one or zero rather than as a choice. A
+                # choice between two cell values is two guarded regions on the
+                # device, and there is nothing here for them to save: both
+                # branches are one multiplication. The denominator is floored so
+                # that what a resting cell discards is finite -- a zero factor on
+                # an infinite value is not zero.
+                moving[""]
+                <= yf.cast(yf.greater(invariantI2[""], floor), self.workingType),
+                ratio[""]
+                <= yf.mul(
+                    moving[""],
+                    invariantI1[""] / yf.sqrt(yf.maximum(invariantI2[""], floor)),
+                ),
+                direction["c"]
+                <= yf.mul(
+                    moving[""],
+                    meanStrain["c"] / yf.sqrt(yf.maximum(invariantI2[""], floor)),
+                ),
+                coupling[""] <= yf.mul(moving[""], self.gammaR * meanAlpha[""]),
+                # What the solid branch puts on each of the four groups.
+                shear[""]
+                <= 2.0 * self.mu0
+                - 2.0 * yf.mul(coupling[""], self.xi0)
+                - yf.mul(coupling[""], ratio[""]),
+                # And the granular one. `across` is P' - xi P'' = aB1 - 3 aB3 xi^2,
+                # which is what both the mixed group and the directional one are
+                # built from; with aB1 = aB3 = 0 it is zero and the branch is the
+                # isotropic pair alone.
+                across[""]
+                <= self.aB[1] - 3.0 * self.aB[3] * yf.mul(ratio[""], ratio[""]),
+                granularShear[""]
+                <= 2.0 * self.aB[0]
+                + self.aB[1] * ratio[""]
+                - self.aB[3] * yf.mul(ratio[""], yf.mul(ratio[""], ratio[""])),
+                granularVolume[""] <= 2.0 * self.aB[2] + 6.0 * self.aB[3] * ratio[""],
+                # The blend, one scalar per group.
+                intactMean[""] <= 1.0 - meanBreakage[""],
+                volumetric[""]
+                <= yf.mul(intactMean[""], self.lambda0)
+                + yf.mul(meanBreakage[""], granularVolume[""]),
+                isotropicPart[""]
+                <= yf.mul(intactMean[""], shear[""])
+                + yf.mul(meanBreakage[""], granularShear[""]),
+                mixed[""]
+                <= -yf.mul(intactMean[""], coupling[""])
+                + yf.mul(meanBreakage[""], across[""]),
+                directional[""]
+                <= yf.mul(intactMean[""], yf.mul(coupling[""], ratio[""]))
+                - yf.mul(meanBreakage[""], yf.mul(ratio[""], across[""])),
+                tangent["cd"]
+                <= yf.mul(volumetric[""], delta["c"] * delta["d"])
+                + yf.mul(isotropicPart[""], isotropic["cd"])
+                + yf.mul(mixed[""], delta["c"] * direction["d"])
+                + yf.mul(mixed[""], direction["c"] * delta["d"])
+                + yf.mul(directional[""], direction["c"] * direction["d"]),
+            ]
+            # What a unit of each quantity drives in the momentum equations: the
+            # tangent, from the strain columns. The Voigt pair of a shear row
+            # counts twice in the contraction the recursion performs, so the
+            # weight rides along; it does not depend on the direction, so it is
+            # formed once.
+            statements += [
+                stressDrive["cq"] <= tangent["ce"] * self.voigtDiagonal["eq"]
+            ]
         for r in range(3):
             statements += [
                 place[r]["ci"] <= self.db.star[r]["d"] * self.momentumPlace["dci"],
@@ -1073,7 +1337,7 @@ class DamageADERDG(NonLinearCK):
         wave = self.transportGroupSlice("waveIntegral")
         projection = self.db.projectNodes[self.t("kl")]
 
-        statements = self.parameterStatements()
+        statements = self.pointwiseParameterStatements()
         statements += [
             self.nodalState["lp"] <= self.db.evalAtNodes[self.t("lk")] * self.Q["kp"],
             self.alphaNodal["l"] <= self.nodalState["lp"] * self.pickAlpha["p"],

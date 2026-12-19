@@ -11,6 +11,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -53,25 +54,69 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       const MaterialT& material,
       double /*timeStepWidth*/,
       kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
-    auto epsInit = init::epsInit<Cfg>::view::create(localData->epsInit);
-    epsInit.setZero();
-    epsInit(0) = material.epsInitXX;
-    epsInit(1) = material.epsInitYY;
-    epsInit(2) = material.epsInitZZ;
-    epsInit(3) = material.epsInitXY;
-    epsInit(4) = material.epsInitYZ;
-    epsInit(5) = material.epsInitXZ;
+    // (where the material varies inside the cell, the kernels read the initial strain of the points
+    // alone, and the one of the cell is not generated; see initializeNodalParameters)
+    if constexpr (kernels::size<tensor::epsInit<Cfg>>() > 0) {
+      auto epsInit = init::epsInit<Cfg>::view::create(localData->epsInit);
+      epsInit.setZero();
+      epsInit(0) = material.epsInitXX;
+      epsInit(1) = material.epsInitYY;
+      epsInit(2) = material.epsInitZZ;
+      epsInit(3) = material.epsInitXY;
+      epsInit(4) = material.epsInitYZ;
+      epsInit(5) = material.epsInitXZ;
+    }
 
     localData->maxWaveSpeedBound = static_cast<real>(material.getMaxWaveSpeed());
 
-    // Filled by name against the order the codegen chose, so the two cannot
-    // drift apart: a parameter in the wrong slot would be a different
-    // material, silently.
+    writeParameters(material, [&](std::size_t index, double value) {
+      localData->parameters[index] = static_cast<real>(value);
+    });
+  }
+
+  /// Where the material varies inside the cell (NodalParameters): the parameters and the initial
+  /// strain at each point the step evaluates the response at, from the material there, `samples`,
+  /// which the run samples at those points (see the codegen generate.py).
+  template <std::size_t SampleCount>
+  static void
+      initializeNodalParameters(const std::array<MaterialT, SampleCount>& samples,
+                                kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
+    if constexpr (kernels::size<tensor::materialParametersNodal<Cfg>>() > 0) {
+      auto parameters =
+          init::materialParametersNodal<Cfg>::view::create(localData->parametersNodal);
+      auto epsInit = init::epsInitNodal<Cfg>::view::create(localData->epsInitNodal);
+      static_assert(init::materialParametersNodal<Cfg>::Shape[0] == SampleCount,
+                    "The material is sampled at the points the step evaluates it at.");
+      parameters.setZero();
+      epsInit.setZero();
+      for (std::size_t node = 0; node < SampleCount; ++node) {
+        const auto& sample = samples[node];
+        writeParameters(sample, [&](std::size_t index, double value) {
+          parameters(node, index) = static_cast<real>(value);
+        });
+        const std::array<double, 6> strain{sample.epsInitXX,
+                                           sample.epsInitYY,
+                                           sample.epsInitZZ,
+                                           sample.epsInitXY,
+                                           sample.epsInitYZ,
+                                           sample.epsInitXZ};
+        for (std::size_t c = 0; c < strain.size(); ++c) {
+          epsInit(node, c) = static_cast<real>(strain[c]);
+        }
+      }
+    }
+  }
+
+  /// The parameters of the material `material` as the kernels read them, each with the index the
+  /// codegen gave it, through `write`. Filled by name against the order the codegen chose, so the
+  /// two cannot drift apart: a parameter in the wrong slot would be a different material, silently.
+  template <typename WriteT>
+  static void writeParameters(const MaterialT& material, const WriteT& write) {
     const auto set = [&](std::string_view name, double value) {
       const auto& names = generated::Quantities<Cfg>::MaterialParameterNames;
       for (std::size_t i = 0; i < names.size(); ++i) {
         if (names[i] == name) {
-          localData->parameters[i] = static_cast<real>(value);
+          write(i, value);
           return;
         }
       }

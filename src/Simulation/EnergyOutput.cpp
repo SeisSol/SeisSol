@@ -222,9 +222,11 @@ void addVolumeEnergies(const LTS::Layer& layer,
       jacobiDet = 1.0;
     }
 
-    if (nodalMaterialData != nullptr && energyQuadrature.has_value()) {
+    // (a solver that reads its parameters per point, a damaged material, forms its energies from
+    // the material of the cell, below)
+    if (!NodalParameters<Cfg> && nodalMaterialData != nullptr && energyQuadrature.has_value()) {
       // (only a configuration whose material varies inside a cell has these)
-      if constexpr (NodalMaterial<Cfg>) {
+      if constexpr (NodalMaterial<Cfg> && !NodalParameters<Cfg>) {
         // for a material that does not vary, this is what the moments below give
         std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
         const auto values =

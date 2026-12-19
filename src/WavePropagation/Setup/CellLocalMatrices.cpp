@@ -861,6 +861,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       seissol::model::initializeSpecificLocalData<Cfg>(
           materialLocal, timeStepWidth, &localIntegration[cell].specific);
+      if constexpr (NodalParameters<Cfg>) {
+        // the material at the points the step evaluates the response at
+        seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+            initializeNodalParameters(layer.var<LTS::NodalMaterialData>(Cfg())[cell],
+                                      &localIntegration[cell].specific);
+      }
 
       seissol::model::initializeSpecificNeighborData<Cfg>(materialLocal,
                                                           &neighboringIntegration[cell].specific);

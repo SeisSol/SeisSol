@@ -454,6 +454,10 @@ def main():
         "sourceI",
         "transport",
         "transportDer",
+        # and of those, only the companions whose material varies inside a cell
+        # (NodalParameters): the material and the initial strain at the nodes
+        "epsInitNodal",
+        "materialParametersNodal",
     ]
 
     unitTests = (
@@ -527,12 +531,19 @@ def main():
         include_tensors = set()
         generator = Generator(arch)
 
+        # A damaged material that varies inside a cell is sampled where its step
+        # evaluates it, the nodes of its own rule (DAMAGE_POINTS), so that each
+        # sample is the material of a node.
+        samplePoints = materialPoints
+        if args.material_nodal and getattr(adg, "nodalParameters", False):
+            samplePoints = adg.nodeSet
+
         # Equation-specific kernels
         materialSampleCount = 1
         operatorPointCount = 1
         if args.material_nodal:
             materialSampleCount = kernels.material.pointCount(
-                cmdLineArgs.matricesDir, adg, materialPoints
+                cmdLineArgs.matricesDir, adg, samplePoints
             )
         if adg.nodalMaterial:
             operatorPointCount = adg.operatorEval.shape()[0]
@@ -594,12 +605,12 @@ def main():
         )
 
         kernels.material.addKernels(
-            generator, adg, cmdLineArgs.matricesDir, materialPoints
+            generator, adg, cmdLineArgs.matricesDir, samplePoints
         )
         kernels.material.includeTensors(
             cmdLineArgs.matricesDir,
             adg,
-            materialPoints,
+            samplePoints,
             include_tensors,
         )
 
@@ -666,6 +677,7 @@ def main():
             fault_flux_indices=adg.faultFluxCoefficients(),
             own_traction_indices=adg.ownTractionCoefficientIndices(),
             weight_adjustable=adg.weightAdjustable(),
+            nodal_parameters=getattr(adg, "nodalParameters", False),
         )
 
         return generator, include_tensors

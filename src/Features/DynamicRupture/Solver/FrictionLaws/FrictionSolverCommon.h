@@ -208,7 +208,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
         Real<Cfg> strainMinus[6];
         strain(qIPlus, strainPlus);
         strain(qIMinus, strainMinus);
-        model::damage::nodalAdmittance(nodalImpedanceParams,
+        model::damage::nodalAdmittance(nodalImpedanceParams.at(i),
                                        qIPlus[o][QI::ALPHA][i],
                                        qIPlus[o][QI::BREAKAGE][i],
                                        strainPlus,

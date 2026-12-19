@@ -123,7 +123,7 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
     real admittanceMinus[9];
     real eta[9];
     real lateralStress[9];
-    model::damage::nodalAdmittance(params,
+    model::damage::nodalAdmittance(params.at(i),
                                    qPlus[QI::ALPHA][i],
                                    qPlus[QI::BREAKAGE][i],
                                    strainPlus,

@@ -352,8 +352,11 @@ What is supported
 |                                           | face towards a damaged cell of another order or  |
 |                                           | precision stops the setup                        |
 +-------------------------------------------+--------------------------------------------------+
+| A material that varies inside a cell      | yes, with ``MATERIAL_NODAL``, except for the     |
+|                                           | density (see below)                              |
++-------------------------------------------+--------------------------------------------------+
 
-Four of those entries deserve their reason.
+Five of those entries deserve their reason.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -407,6 +410,27 @@ of the undamaged damaged cell, which the conversions take off and put back. A
 fault between a damaged cell and a cell of another configuration is not
 supported, nor is a face between two damaged configurations of different orders
 or precisions.
+
+*A material that varies inside a cell* computes in the companion
+``<name>-nodal`` of a build with ``MATERIAL_NODAL`` (see
+:doc:`build-parameters`). Its cells sample the material at the points of
+``DAMAGE_POINTS``, where the step evaluates the stress and the two sources, and
+read every parameter and the initial strain there. The derivative recursion of
+the predictor applies the tangent of each point as well -- at the mean of the
+state of the cell, as a cell of the configuration takes it, with the material of
+the point -- in the conservative form: it forms the stress of a derivative at the
+points, projects it and takes its divergence. A tangent of the cell applied to
+the gradient of the strain would leave out the gradient of the moduli, and the
+scheme would fall to first order. A fault forms the impedance of each of its
+points with the material of the two sides there, and the faces scale their
+dissipation with the bounds of the points of their cells. The density is the
+one of the cell, the mean of its samples: a density that varies inside a cell
+would weigh the momentum equation the way a weight-adjusted cell of a linear
+material does (see :doc:`weight-adjusted-cells`), which is not done here. The
+energy output takes the stress of the points, but the moduli, the density and
+the initial strain of the cell, so the stored energies of such a cell are those
+of its mean material. Where the material does not vary, the companion computes
+what its configuration does, to rounding.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is

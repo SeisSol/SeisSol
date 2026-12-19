@@ -857,6 +857,7 @@ def generate_layout(
     fault_flux_indices=(),
     own_traction_indices=(),
     weight_adjustable: bool = False,
+    nodal_parameters: bool = False,
 ) -> None:
     """Write how the configuration `key` stores the operator of a cell and the
     flux of a face into a C++ header: the specialization of
@@ -996,6 +997,11 @@ def generate_layout(
         "// (weight-adjusted DG, the kernel weightAdjust)\n",
         "inline constexpr bool WeightAdjustable = "
         f"{'true' if weight_adjustable else 'false'};\n",
+        "// whether the solver reads the material of a cell at the points it is\n",
+        "// sampled at, one set of its parameters per point, rather than the\n",
+        "// coefficients of a factored operator there (a damaged material)\n",
+        "inline constexpr bool NodalParameters = "
+        f"{'true' if nodal_parameters else 'false'};\n",
         "\n",
     ]
 

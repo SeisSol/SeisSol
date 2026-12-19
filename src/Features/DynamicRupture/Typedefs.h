@@ -220,13 +220,28 @@ constexpr bool CoupledImpedance =
 
 /**
  * What the impedance of a node of a fault face of the configuration `Cfg` needs from the material
- * of its two sides, where it belongs to the node (NodalImpedance); nothing elsewhere.
+ * of its two sides, where it belongs to the node (NodalImpedance): per point where the material
+ * varies inside a cell, as the scalars of the face are (PointScalar), and once for the face
+ * elsewhere; at(index) reads it at a point either way. Nothing where the impedance belongs to the
+ * face.
  */
+template <typename Cfg, bool Pointwise>
+struct NodalImpedanceParametersOf {
+  using Parameters = model::damage::NodalImpedanceParameters<Real<Cfg>>;
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
+  [[nodiscard]] SEISSOL_HOSTDEVICE constexpr const Parameters& at(std::size_t index) const {
+    return values[Pointwise ? index : 0];
+  }
+
+  Parameters values[Count]{};
+};
+
 struct NoNodalImpedanceParameters {};
 template <typename Cfg>
 using NodalImpedanceParameters =
     std::conditional_t<NodalImpedance<Cfg>,
-                       model::damage::NodalImpedanceParameters<Real<Cfg>>,
+                       NodalImpedanceParametersOf<Cfg, PointwiseImpedances<Cfg>>,
                        NoNodalImpedanceParameters>;
 
 /**

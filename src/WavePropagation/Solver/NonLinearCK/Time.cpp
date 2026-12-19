@@ -112,11 +112,15 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
 
   // What the recursion transports by, at the cell mean of this step. The geometry it is built from
   // is what the cell keeps.
+  // (Where the material varies inside the cell, the recursion applies the tangent at the points
+  // itself, and the operator is the one of the geometry and the density alone.)
   kernel::damageTransport<Cfg> assemble = transportPrototype_;
-  assemble.Q = data.template get<LTS::Dofs>();
-  assemble.epsInit = local.epsInit;
+  if constexpr (requires { assemble.Q; }) {
+    assemble.Q = data.template get<LTS::Dofs>();
+    assemble.epsInit = local.epsInit;
+    assemble.invariantFloor = invariantFloor<real>();
+  }
   assemble.materialParameters = local.parameters;
-  assemble.invariantFloor = invariantFloor<real>();
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
     assemble.star(i) = localIntegration.starMatrices[i];
     assemble.transport(i) = tmp.transport[i];
@@ -128,6 +132,12 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   kernel::derivative<Cfg> derivative = derivativePrototype_;
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
     derivative.transport(i) = tmp.transport[i];
+  }
+  // where the material varies inside the cell, the tangent at each point (NodalParameters)
+  if constexpr (requires { derivative.materialParametersNodal; }) {
+    derivative.materialParametersNodal = local.parametersNodal;
+    derivative.epsInitNodal = local.epsInitNodal;
+    derivative.invariantFloor = invariantFloor<real>();
   }
   derivative.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
   for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
@@ -159,7 +169,14 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
 
   step.I = timeIntegrated;
   step.sourceI = tmp.sourceIntegral;
-  step.epsInit = local.epsInit;
+  if constexpr (requires { step.epsInit; }) {
+    step.epsInit = local.epsInit;
+  }
+  // where the material varies inside the cell, the response reads it per point (NodalParameters)
+  if constexpr (requires { step.materialParametersNodal; }) {
+    step.materialParametersNodal = local.parametersNodal;
+    step.epsInitNodal = local.epsInitNodal;
+  }
 
   // The expansion of what the cell carries beyond its state sits behind the expansion of the
   // state, in the same buffer: both are what a neighbour on a coarser cluster reads (through the
@@ -220,12 +237,16 @@ void Spacetime<Cfg>::computeBatchedAder(
 
   // What the recursion transports by, at the cell mean of this step, from the geometry the cell
   // keeps.
-  assemble.Q = constPointers(inner_keys::Wp::Id::Dofs);
-  assemble.epsInit = localIntegrationPtrs;
-  assemble.extraOffset_epsInit = EpsInitOffset / sizeof(real);
+  // (where the material varies inside the cell, of the geometry and the density alone, as on the
+  // host)
+  if constexpr (requires { assemble.Q; }) {
+    assemble.Q = constPointers(inner_keys::Wp::Id::Dofs);
+    assemble.epsInit = localIntegrationPtrs;
+    assemble.extraOffset_epsInit = EpsInitOffset / sizeof(real);
+    assemble.invariantFloor = invariantFloor<real>();
+  }
   assemble.materialParameters = localIntegrationPtrs;
   assemble.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-  assemble.invariantFloor = invariantFloor<real>();
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
     assemble.star(i) = localIntegrationPtrs;
     assemble.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
@@ -250,6 +271,18 @@ void Spacetime<Cfg>::computeBatchedAder(
   }
   for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
     derivative.power(der) = coeffs.integral.state[der];
+  }
+  // where the material varies inside the cell, the tangent at each point, as on the host
+  if constexpr (requires { derivative.materialParametersNodal; }) {
+    constexpr auto NodalOffset =
+        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
+    constexpr auto EpsInitNodalOffset =
+        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
+    derivative.materialParametersNodal = localIntegrationPtrs;
+    derivative.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
+    derivative.epsInitNodal = localIntegrationPtrs;
+    derivative.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
+    derivative.invariantFloor = invariantFloor<real>();
   }
   derivative.linearAllocator.initialize(tmpMem.get());
   derivative.streamPtr = runtime.stream();
@@ -278,8 +311,22 @@ void Spacetime<Cfg>::computeBatchedAder(
   }
   step.I = pointers(inner_keys::Wp::Id::Idofs);
   step.sourceI = pointers(inner_keys::Wp::Id::SourceIntegral);
-  step.epsInit = localIntegrationPtrs;
-  step.extraOffset_epsInit = EpsInitOffset / sizeof(real);
+  if constexpr (requires { step.epsInit; }) {
+    step.epsInit = localIntegrationPtrs;
+    step.extraOffset_epsInit = EpsInitOffset / sizeof(real);
+  }
+  if constexpr (requires { step.materialParametersNodal; }) {
+    constexpr auto NodalOffset =
+        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
+    constexpr auto EpsInitNodalOffset =
+        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
+    static_assert(NodalOffset % sizeof(real) == 0 && EpsInitNodalOffset % sizeof(real) == 0,
+                  "The material per point has to sit on a multiple of a real in the local data.");
+    step.materialParametersNodal = localIntegrationPtrs;
+    step.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
+    step.epsInitNodal = localIntegrationPtrs;
+    step.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
+  }
   step.materialParameters = localIntegrationPtrs;
   step.extraOffset_materialParameters = ParametersOffset / sizeof(real);
   step.invariantFloor = invariantFloor<real>();
@@ -457,7 +504,13 @@ void Time<Cfg>::stateToTransport(const real* dofs,
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
   krnl.Q = dofs;
   krnl.I = transported;
-  krnl.epsInit = local.epsInit;
+  if constexpr (requires { krnl.epsInit; }) {
+    krnl.epsInit = local.epsInit;
+  }
+  if constexpr (requires { krnl.materialParametersNodal; }) {
+    krnl.materialParametersNodal = local.parametersNodal;
+    krnl.epsInitNodal = local.epsInitNodal;
+  }
   krnl.materialParameters = local.parameters;
   krnl.invariantFloor = invariantFloor<real>();
   krnl.execute();

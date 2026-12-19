@@ -607,17 +607,26 @@ TEST_CASE_TEMPLATE_DEFINE("Friction solver precomputation with the impedance of 
   const ImpedancesAndEta<Cfg> impAndEta{};
   const auto impMats = std::make_unique<ImpedanceMatrices<Cfg>>();
 
+  // the material of the two sides at every point of the face; where it varies inside a cell, the
+  // face keeps it per point, and the precomputation reads each point's own (at)
+  model::damage::NodalImpedanceParameters<real> point{};
+  point.rhoPlus = 2700.0;
+  point.rhoMinus = 2600.0;
+  point.lambda0Plus = 3.2e10;
+  point.lambda0Minus = 2.9e10;
+  point.mu0Plus = 3.0e10;
+  point.mu0Minus = 2.7e10;
+  point.gammaRPlus = point.gammaRMinus = 3.5e10;
+  point.xi0Plus = point.xi0Minus = 0.8;
+  point.granularPlus[0] = point.granularMinus[0] = 1.2e10;
+  point.granularPlus[2] = point.granularMinus[2] = 0.9e10;
   NodalImpedanceParameters<Cfg> params{};
-  params.rhoPlus = 2700.0;
-  params.rhoMinus = 2600.0;
-  params.lambda0Plus = 3.2e10;
-  params.lambda0Minus = 2.9e10;
-  params.mu0Plus = 3.0e10;
-  params.mu0Minus = 2.7e10;
-  params.gammaRPlus = params.gammaRMinus = 3.5e10;
-  params.xi0Plus = params.xi0Minus = 0.8;
-  params.granularPlus[0] = params.granularMinus[0] = 1.2e10;
-  params.granularPlus[2] = params.granularMinus[2] = 0.9e10;
+  for (std::size_t p = 0; p < NodalImpedanceParameters<Cfg>::Count; ++p) {
+    params.values[p] = point;
+    // a material that differs from point to point, where the face keeps one per point
+    params.values[p].mu0Plus =
+        static_cast<real>(point.mu0Plus * (1.0 + 0.01 * static_cast<double>(p)));
+  }
 
   alignas(Alignment)
       real qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()] = {{}};
@@ -674,7 +683,7 @@ TEST_CASE_TEMPLATE_DEFINE("Friction solver precomputation with the impedance of 
     real admittanceMinus[9];
     real eta[9];
     real lateralStress[9];
-    model::damage::nodalAdmittance(params,
+    model::damage::nodalAdmittance(params.at(p),
                                    qPlus[Step][QI::ALPHA][p],
                                    qPlus[Step][QI::BREAKAGE][p],
                                    strainPlus,

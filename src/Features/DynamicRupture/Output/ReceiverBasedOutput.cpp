@@ -733,7 +733,7 @@ void ReceiverOutputImpl<Derived>::computeNodalImpedance([[maybe_unused]] LocalIn
     real admittanceNeig[9];
     real eta[9];
     real lateralStress[9];
-    model::damage::nodalAdmittance(params,
+    model::damage::nodalAdmittance(params.at(local.gpIndex),
                                    local.faceAlignedValuesPlus[QI::ALPHA],
                                    local.faceAlignedValuesPlus[QI::BREAKAGE],
                                    strainPlus,
