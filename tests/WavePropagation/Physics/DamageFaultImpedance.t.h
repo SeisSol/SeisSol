@@ -115,6 +115,30 @@ TEST_CASE("The impedance of a point of a fault in a damaged material") {
     checkIsotropicNode(params, 0.0, 0.5, 0.5 * (Lambda0 + 2.0 * A2), 0.5 * (Mu0 + A0));
   }
 
+  SUBCASE("Past where the tangent carries waves: the undamaged impedances") {
+    // a coupling strong enough that the shear modulus of the solid branch is negative at this
+    // damage, and no breakage to take over
+    constexpr double StrongGammaR = 8.0e10;
+    constexpr double Alpha = 0.9;
+    const auto params = parameters(Rho, Lambda0, Mu0, StrongGammaR, Xi0, {A0, 0.0, A2, 0.0});
+    double tangent[36];
+    double admittance[9];
+    seissol::model::damage::damageTangent(params.lambda0Plus,
+                                          params.mu0Plus,
+                                          params.gammaRPlus,
+                                          params.xi0Plus,
+                                          params.granularPlus,
+                                          Alpha,
+                                          0.0,
+                                          Strain,
+                                          tangent);
+    REQUIRE_FALSE(seissol::model::damage::admittanceFromTangent(Rho, tangent, admittance));
+    for (const double value : admittance) {
+      CHECK(value == 0.0);
+    }
+    checkIsotropicNode(params, Alpha, 0.0, Lambda0, Mu0);
+  }
+
   SUBCASE("Damaged and partly broken: the admittance is the inverse root") {
     // an anisotropic tangent, with every group of both branches in it
     const auto params = parameters(Rho, Lambda0, Mu0, GammaR, Xi0, {A0, 0.2e10, A2, -0.1e10});

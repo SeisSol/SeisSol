@@ -218,9 +218,19 @@ SEISSOL_HOSTDEVICE inline void eigenvaluesSymmetric(const RealT matrix[9], RealT
 /// 2e42, past what single precision holds, where the admittance would not be
 /// a number. Divided through, every intermediate is of order one in either
 /// precision.
+///
+/// False, with `result` zero, where the matrix is not positive definite: it has
+/// no real root there, and what the formulas would give is not a number.
 template <typename RealT>
-SEISSOL_HOSTDEVICE inline void inverseSqrtSymmetric(const RealT input[9], RealT result[9]) {
+SEISSOL_HOSTDEVICE inline bool inverseSqrtSymmetric(const RealT input[9], RealT result[9]) {
+  for (std::size_t k = 0; k < 9; ++k) {
+    result[k] = static_cast<RealT>(0.0);
+  }
   const auto mean = (input[0] + input[4] + input[8]) / static_cast<RealT>(3.0);
+  // written so that a mean that is not a number fails as well
+  if (!(mean > static_cast<RealT>(0.0))) {
+    return false;
+  }
   RealT matrix[9];
   for (std::size_t k = 0; k < 9; ++k) {
     matrix[k] = input[k] / mean;
@@ -238,6 +248,10 @@ SEISSOL_HOSTDEVICE inline void inverseSqrtSymmetric(const RealT input[9], RealT 
   };
   RealT values[3];
   eigenvaluesSymmetric(matrix, values);
+  if (!(values[0] > static_cast<RealT>(0.0) && values[1] > static_cast<RealT>(0.0) &&
+        values[2] > static_cast<RealT>(0.0))) {
+    return false;
+  }
   const auto first = std::sqrt(values[0]) + std::sqrt(values[1]) + std::sqrt(values[2]);
   const auto third = std::sqrt(values[0] * values[1] * values[2]);
   const auto trace = matrix[0] + matrix[4] + matrix[8];
@@ -268,6 +282,7 @@ SEISSOL_HOSTDEVICE inline void inverseSqrtSymmetric(const RealT input[9], RealT 
   for (std::size_t k = 0; k < 9; ++k) {
     result[k] *= undo;
   }
+  return true;
 }
 
 /// The tangent of the stress at one node, in Voigt, as the 6 by 6 that a
@@ -361,8 +376,12 @@ SEISSOL_HOSTDEVICE inline void damageTangent(RealT lambda0,
 /// The acoustic tensor of the tangent in the face normal, which the face frame
 /// puts on the first axis, is Gamma_ik = C_i1k1; the admittance is
 /// (rho Gamma)^-1/2, which is where a scalar would carry 1 / (rho c).
+///
+/// False where the acoustic tensor is not positive definite: a tangent that far
+/// past the critical damage carries no wave in the face normal, and there is no
+/// admittance to take from it (see inverseSqrtSymmetric).
 template <typename RealT>
-SEISSOL_HOSTDEVICE inline void
+SEISSOL_HOSTDEVICE inline bool
     admittanceFromTangent(RealT rho, const RealT tangent[36], RealT admittance[9]) {
   // Voigt index of the pair (i, normal): nn, nt1, nt2. Read as plain tensor
   // components -- a Voigt weight belongs to a contraction with a strain, and
@@ -374,7 +393,7 @@ SEISSOL_HOSTDEVICE inline void
       gamma[3 * i + k] = rho * tangent[6 * Traction[i] + Traction[k]];
     }
   }
-  inverseSqrtSymmetric(gamma, admittance);
+  return inverseSqrtSymmetric(gamma, admittance);
 }
 
 /// The inverse of a 3x3, by cofactors.
@@ -489,8 +508,35 @@ SEISSOL_HOSTDEVICE inline void nodalAdmittance(const NodalImpedanceParameters<Re
                 breakageMinus,
                 totalMinus,
                 tangentMinus);
-  admittanceFromTangent(params.rhoPlus, tangentPlus, admittancePlus);
-  admittanceFromTangent(params.rhoMinus, tangentMinus, admittanceMinus);
+  // A side whose tangent carries no wave in the face normal -- past the critical
+  // damage, with too little breakage to take over -- has no admittance of its
+  // own, and the roots of the formula would not be numbers there. It takes the
+  // undamaged one instead, which is what the implementation of Niu et al. used
+  // at every node; where the tangent does carry waves, nothing changes.
+  if (!admittanceFromTangent(params.rhoPlus, tangentPlus, admittancePlus)) {
+    damageTangent(params.lambda0Plus,
+                  params.mu0Plus,
+                  params.gammaRPlus,
+                  params.xi0Plus,
+                  params.granularPlus,
+                  static_cast<RealT>(0.0),
+                  static_cast<RealT>(0.0),
+                  totalPlus,
+                  tangentPlus);
+    admittanceFromTangent(params.rhoPlus, tangentPlus, admittancePlus);
+  }
+  if (!admittanceFromTangent(params.rhoMinus, tangentMinus, admittanceMinus)) {
+    damageTangent(params.lambda0Minus,
+                  params.mu0Minus,
+                  params.gammaRMinus,
+                  params.xi0Minus,
+                  params.granularMinus,
+                  static_cast<RealT>(0.0),
+                  static_cast<RealT>(0.0),
+                  totalMinus,
+                  tangentMinus);
+    admittanceFromTangent(params.rhoMinus, tangentMinus, admittanceMinus);
+  }
   // The plus side, because that is where the fault output evaluates them.
   lateralFromTangent(tangentPlus, lateralStress);
 
