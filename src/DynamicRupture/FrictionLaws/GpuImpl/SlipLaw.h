@@ -37,7 +37,6 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     using std::log;
     const real localSl0 = ctx.data->sl0[ctx.ltsFace][ctx.pointIndex];
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
-    const S exp1v = exp(preexp1);
     const S exp1m = -expm1(preexp1);
 
     const real stateVarReference = ctx.initialVariables.stateVarReference;
@@ -45,11 +44,13 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     // of logarithms, so that the large quotient and the small power never meet. As a product they
     // have to -- each factor's derivative is of the order L / V^2 against a product's of the order
     // t / V -- and in single precision the derivative then comes back as exactly zero for every
-    // slip rate under a millimetre a second. The first weight goes through expm1, since
-    // 1 - exp(-z) cancels wherever the relaxation is slight and the logarithm it multiplies
-    // reaches eighty.
+    // slip rate under a millimetre a second. The mean is the state times the exponential of the
+    // change of its logarithm, (1 - e) log(L / (V Psi)): as the sum of both logarithms, the
+    // exponent would carry the logarithm of the state itself, and single precision would round
+    // away every change of the state below a few parts in a million per step. The first weight
+    // goes through expm1, since 1 - exp(-z) cancels wherever the relaxation is slight.
     const S logQuotient = S(std::log(localSl0)) - log(localSlipRate);
-    return exp(exp1m * logQuotient + exp1v * S(std::log(stateVarReference)));
+    return S(stateVarReference) * exp(exp1m * (logQuotient - S(std::log(stateVarReference))));
   }
 
   SEISSOL_DEVICE static void updateStateVariable(FrictionLawContext<Cfg>& __restrict ctx,
