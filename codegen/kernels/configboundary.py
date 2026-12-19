@@ -93,6 +93,25 @@ the constant function of the face basis (faceOne):
   reflected; the Godunov flux between the two materials is in the matrices of
   the face that the corrector scales (cf. SolverSetup::assembleCoupledFaceFlux
   of NonLinearCK).
+
+A companion whose faces carry their flux as scalars at their points (a material
+that varies inside a cell, a curved cell: aderdg.nodalFaceFlux) has no operator
+of the side of the neighbor that a contribution to the Godunov state could be
+applied with. It converts the trace of a neighbor of another family into its
+own quantities instead, as the trace of a neighbor of its own configuration,
+which its corrector reads through R as any (so the conversion is not
+reflected), and takes the Godunov state of the face from the materials of both
+sides at the points of the face, the neighbor's an isotropic one of the medium
+of the companion with the impedances of the neighbor (see
+model::equivalentFaceMaterial):
+
+- fromCoupledCanonical(family), into the trace: as fromCanonical, from the
+  canonical form of the coupled family `family`, with the quantities mapped
+  across by the matrix of the face (coupling(family)): a fluid's pressure into
+  the normal stresses of a solid, the normal traction of a solid into the
+  pressure of a fluid, the velocity into the velocity; from a damaged
+  neighbor, with one row more, as for any cell of another family: its
+  background stress, -sigma0 in the quantities of the cell.
 """
 
 import os
@@ -353,6 +372,15 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
                 precision,
                 targets,
             )
+        elif into_trace(aderdg, material):
+            _add_trace_coupled_kernels(
+                generator,
+                aderdg,
+                plan.coupled,
+                canonical_type(plan),
+                precision,
+                targets,
+            )
         else:
             _add_coupled_kernels(
                 generator,
@@ -364,6 +392,16 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
                 precision,
                 targets,
             )
+
+
+def into_trace(aderdg, material):
+    """Whether the configuration of `aderdg`, whose equations pose the Riemann
+    problem in `material`, converts the trace of a neighbor of another family
+    into a trace of its own quantities, which its corrector reads as the trace
+    of a neighbor of its own configuration (see the top of this file), rather
+    than into the contribution of the neighbor to the Godunov state: a damaged
+    solid, and a companion whose faces carry their flux at their points."""
+    return material == DAMAGE or getattr(aderdg, "nodalFaceFlux", False)
 
 
 def canonical_type(plan):
@@ -869,6 +907,105 @@ def _add_damage_coupled_kernels(generator, aderdg, coupled, wide, precision, tar
         )
 
 
+def _add_trace_coupled_kernels(generator, aderdg, coupled, wide, precision, targets):
+    """Adds the family fromCoupledCanonical into the trace (see the top of this
+    file), over the index of the coupled family of the neighbor (see FAMILIES),
+    for the coupled families in `coupled` (see Plan), whose canonical forms are
+    of datatype `wide`: per face, the matrix coupling(family) maps the
+    quantities of the canonical form into the quantities of the cell; from a
+    damaged neighbor with one row more, the background stress it carries and
+    the cell does not, as in _add_coupled_kernels."""
+    real = Datatype.F64 if precision == "double" else Datatype.F32
+    assert real == wide or wide == Datatype.F64
+
+    trace = aderdg.faceTrace
+    converted = aderdg.faceTraceNeighbor
+    modes = aderdg.num2DBasisFunctions()
+    quantities = aderdg.numQuantities()
+
+    shape = {}
+    canonical = {}
+    coupling = {}
+    change = {}
+    for name, coupled_order in coupled.items():
+        index = FAMILIES.index(name)
+        coupled_count = total_extent(layout(RIEMANN_GROUPS[name]))
+        coupled_modes = num_face_bases(coupled_order)
+
+        shape[index] = (coupled_modes, coupled_count)
+        canonical[index] = _fused(
+            trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
+        )
+        rows = coupled_count + 1 if name == DAMAGE else coupled_count
+        coupling[index] = Tensor(
+            f"coupling({index})", (rows, quantities), datatype=real
+        )
+        change[index] = (
+            _change_of_order(
+                aderdg, modes, coupled_modes, f"coupledChangeOfOrder({index})", real
+            )
+            if coupled_modes != modes
+            else None
+        )
+
+    # for the background stress of a damaged neighbor, as in _add_coupled_kernels
+    if DAMAGE in coupled:
+        interval = Scalar("interval")
+        one = _fused_constant(trace, "faceOne", _face_one(aderdg), real)
+        damaged = FAMILIES.index(DAMAGE)
+        rows = coupling[damaged].shape()[0]
+        backgroundRow = np.zeros((rows,))
+        backgroundRow[rows - 1] = 1.0
+        pickBackground = Tensor(
+            "couplingBackgroundRow", (rows,), backgroundRow, datatype=real
+        )
+
+    for target in targets:
+        prefix = generate_kernel_name_prefix(target)
+
+        def fromCoupledCanonical(index):
+            source = canonical[index]
+            if real != wide:
+                narrow = _fused(
+                    trace,
+                    f"{prefix}narrowCoupledCanonicalTrace({index})",
+                    shape[index],
+                    datatype=real,
+                    temporary=True,
+                )
+                narrowing = [narrow["lq"] <= cast(source["lq"], real)]
+            else:
+                narrow = source
+                narrowing = []
+            # in the parametrisation of the neighbor, as a trace of its own the
+            # corrector reads through R
+            count = shape[index][1]
+            damaged = index == FAMILIES.index(DAMAGE)
+            matrix = (
+                coupling[index]["qp"].subslice("q", 0, count)
+                if damaged
+                else coupling[index]["qp"]
+            )
+            if change[index] is None:
+                product = narrow["kq"] * matrix
+            else:
+                product = change[index]["kl"] * narrow["lq"] * matrix
+            if damaged:
+                # constant on the face, so that the reflection keeps it
+                product = (
+                    product
+                    + interval * one["k"] * pickBackground["q"] * coupling[index]["qp"]
+                )
+            return narrowing + [converted["kp"] <= product]
+
+        generator.addFamily(
+            f"{prefix}fromCoupledCanonical",
+            parameterSpaceFromRanges(sorted(canonical)),
+            fromCoupledCanonical,
+            target=target,
+        )
+
+
 def emit_header(aderdg, output_dir, key, plan, material, targets):
     """Tells the C++ side which kernels of the configuration `key`, whose
     equations pose the Riemann problem in `material`, exist, and for which
@@ -936,9 +1073,10 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
         f"  static constexpr std::array<std::size_t, {families}> CoupledCanonicalOrder = {coupled_orders};",
         f"  static constexpr std::array<std::size_t, {families}> CoupledCanonicalQuantities = {coupled_counts};",
         "  // whether fromCoupledCanonical converts into what the corrector reads as the trace of a",
-        "  // neighbor of the configuration itself, with the background stress of the cell (a damaged",
-        "  // solid), rather than into the contribution of the neighbor to the Godunov state",
-        f"  static constexpr bool CoupledIntoNeighborTrace = {boolean(material == DAMAGE)};",
+        "  // neighbor of the configuration itself (a damaged solid, with its background stress; a",
+        "  // companion whose faces carry their flux at their points), rather than into the",
+        "  // contribution of the neighbor to the Godunov state",
+        f"  static constexpr bool CoupledIntoNeighborTrace = {boolean(into_trace(aderdg, material))};",
         "};",
         "",
         "} // namespace seissol::generated",

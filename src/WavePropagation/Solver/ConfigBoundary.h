@@ -69,6 +69,13 @@ namespace seissol::kernels {
  * into what it transports itself, with its own background stress (the per-face data in
  * LTS::Coupling), which its corrector reads as the trace of a neighbor of its own configuration
  * (CoupledIntoNeighborTrace).
+ *
+ * A companion whose faces carry their flux at their points has no such matrix of the side of the
+ * neighbor: it converts the trace of a neighbor of another family into its own quantities, with
+ * the matrix of the face, and its corrector reads that as the trace of a neighbor of its own
+ * configuration (CoupledIntoNeighborTrace), with the neighbor as a material of its own medium at
+ * the points of the face (model::equivalentFaceMaterial); a damaged neighbor's background stress
+ * as from any cell of another family.
  */
 template <typename Cfg, typename NeighborCfg>
 constexpr bool FamilyConvertible =
@@ -84,8 +91,10 @@ constexpr std::size_t FamilyOf = model::familyIndex<model::MaterialOf<Cfg>>();
 /// Whether a cell of the configuration `Cfg` reads the converted trace of a neighbor of another
 /// family as the trace of a neighbor of its own configuration (a damaged solid, whose corrector
 /// reads it through the reflection of the face and scales the Godunov flux between the two
-/// materials in the matrices of the face), rather than as the contribution of the neighbor to the
-/// Godunov state that its corrector applies apart (see kernels::applyFaceCorrectors).
+/// materials in the matrices of the face; a companion whose faces carry their flux at their points,
+/// whose corrector reads it through the reflection of the face as well), rather than as the
+/// contribution of the neighbor to the Godunov state that its corrector applies apart (see
+/// kernels::applyFaceCorrectors).
 template <typename Cfg>
 constexpr bool CoupledIntoNeighborTrace =
     generated::ConfigBoundaryKernels<Cfg>::CoupledIntoNeighborTrace;

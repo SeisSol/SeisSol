@@ -25,6 +25,7 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/FaceTraces.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #ifdef ACL_DEVICE
@@ -53,6 +54,12 @@
 namespace seissol::unit_test {
 
 namespace configboundarytest {
+
+/// Whether the configuration `Cfg` is a damaged solid, which converts the trace of a neighbor of
+/// another family into what it transports itself, with its background stress.
+template <typename Cfg>
+constexpr bool DamagedConfig =
+    kernels::FamilyOf<Cfg> == model::familyIndex<model::DamageMaterial>();
 
 template <typename Cfg>
 constexpr std::size_t Modes = tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>];
@@ -124,8 +131,7 @@ Expected quantityMap(Real<Cfg>* coupling) {
   const auto entry = [](std::size_t row, std::size_t column) {
     return std::cos(0.3 + 0.9 * static_cast<double>(row) + 1.7 * static_cast<double>(column));
   };
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                kernels::CoupledIntoNeighborTrace<Cfg>) {
+  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> && DamagedConfig<Cfg>) {
     // into what the damaged cell transports: the traction of the neighbor into its stress (a
     // fluid's pressure as an isotropic one), the velocity into its velocity
     constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
@@ -159,7 +165,7 @@ Expected quantityMap(Real<Cfg>* coupling) {
     constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
     constexpr auto Count =
         generated::ConfigBoundaryKernels<Cfg>::CoupledCanonicalQuantities[Family];
-    constexpr bool Damaged = kernels::CoupledIntoNeighborTrace<NeighborCfg>;
+    constexpr bool Damaged = DamagedConfig<NeighborCfg>;
     auto view = init::coupling<Cfg>::template view<Family>::create(coupling);
     // the quantities of the Riemann problem of the neighbor, in the quantities of the cell; from a
     // damaged one, its background stress in a row more
@@ -542,10 +548,12 @@ TEST_CASE("A damaged configuration converts into the others, but not into anothe
           CHECK_FALSE(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
         } else {
           // the families are coupled, in both directions; the damaged side reads the converted
-          // trace as the one of a neighbor of its own configuration
+          // trace as the one of a neighbor of its own configuration, as a companion whose faces
+          // carry their flux at their points does
           CHECK(kernels::CoupledConvertible<Cfg, NeighborCfg>);
           CHECK(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
-          CHECK(kernels::CoupledIntoNeighborTrace<Cfg> == (kernels::FamilyOf<Cfg> == Damaged));
+          CHECK(kernels::CoupledIntoNeighborTrace<Cfg> ==
+                (kernels::FamilyOf<Cfg> == Damaged || NodalFlux<Cfg>));
         }
       }
     });
