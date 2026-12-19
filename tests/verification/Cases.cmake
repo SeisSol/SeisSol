@@ -1902,7 +1902,9 @@ seissol_add_minitest(
 # stress in the fault file and a material without an initial strain (damage-fault1d-background-file)
 # and once with the background as the initial strain of the material, held, and none in the fault
 # file (damage-fault1d-background-held), which the fault then takes as its initial stress in the
-# frame of the face: the two solve the same problem, and differ by rounding.
+# frame of the face: the two solve the same problem, and differ by rounding. What the fault sends out
+# leaves through the outflow planes, at a few m/s; a boundary that does not absorb it lets the
+# scheme of order 6 grow from it (to 1e4 m/s within the run).
 foreach (variant file held)
   if (variant STREQUAL "file")
     set(material material-damage-fault1d.yaml)
@@ -1919,11 +1921,12 @@ foreach (variant file held)
       PARAMETERS rupture1d.par
       MATERIAL ${material}
       STEPS 1536
+      THREADS 4
       REQUIRE equations=damage precision=double
       SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
       FILES ${fault} faultreceiver.dat
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3"
+      ACTIVITY "SRs|SRd:1e-3" "v1|v2|v3:<20"
       LABELS "dr;damage")
 endforeach()
 seissol_add_comparison(

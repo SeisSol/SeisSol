@@ -335,6 +335,13 @@ a face here either, and the form is positive semi-definite for the energy of
 the system whatever pair of speeds it is given -- which is what keeps it sound
 once the damage has made the tangent anisotropic.
 
+**An outflow face absorbs.** It takes the state at rest as the other side of its
+flux, as any face without a neighbour reads it, so what reaches it leaves through
+the dissipation of the flux, as at the absorbing boundary of a linear medium; with
+the background held (``heldbackground``), the state at rest is the background.
+The cell's own state on both sides instead would dissipate nothing, and a scheme
+of order 6 grows from such a face.
+
 The timestep is bounded by the stiffest state the cell can reach, over both
 branches of the constitutive law and over :math:`\alpha \in [0, 1]`. A run does
 not have to be restarted when a cell softens, and a granular branch stiffer
@@ -344,7 +351,8 @@ What is supported
 -----------------
 
 +-------------------------------------------+--------------------------------------------------+
-| Boundary conditions                       | regular, periodic, outflow, free surface         |
+| Boundary conditions                       | regular, periodic, outflow (absorbing), free     |
+|                                           | surface                                          |
 +-------------------------------------------+--------------------------------------------------+
 | Local time stepping                       | yes, and as accurate as for a linear material    |
 +-------------------------------------------+--------------------------------------------------+

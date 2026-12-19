@@ -285,11 +285,13 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       normalData[i] = static_cast<real>(normal[i]);
     }
 
-    // A face without a neighbour has a ghost rule, and the rule folds
-    // into the pair: outflow is the local state on both sides, so its
-    // average is the local flux and its jump is nothing. Everything
-    // else that has no neighbour needs a mirror, and the mirror needs
-    // the rotation of the transported quantities.
+    // A face without a neighbour reads a trace of zeros for it (LTS::ZeroFaceTrace). An outflow
+    // face takes that as its ghost state, the state at rest: it applies the pair of a face with a
+    // neighbour, so that what reaches it leaves through the dissipation of its flux, as the
+    // absorbing boundary of a linear medium does. (The local state on both sides instead would
+    // dissipate nothing, and at order 6 the scheme grows from such a face.) A free surface needs a
+    // mirror, folded into the pair, and the mirror needs the rotation of the transported
+    // quantities.
     const bool outflow = faceType == FaceType::Outflow;
     const bool freeSurface = faceType == FaceType::FreeSurface;
 
@@ -307,20 +309,16 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     kernel::damageFluxSolver<Cfg> fluxSolver;
     // Scale with |S_side|/|J|, negated because the flux matrices are
     // subtracted -- as the linear path does a few lines further down.
-    // An outflow face applies its own half twice, since the ghost
-    // state is its own and there is no second half to come.
     const double faceScale = -2.0 * surface / (6.0 * volume);
-    fluxSolver.fluxScale = rupture ? 0.0 : (outflow ? 2.0 : 1.0) * faceScale;
+    fluxSolver.fluxScale = rupture ? 0.0 : faceScale;
     fluxSolver.rhoInv = 1.0 / materialLocal.rho;
     fluxSolver.faceNormal = normalData;
     fluxSolver.fluxConstant = aPlusT;
     fluxSolver.bindGlobals(seissol::Pool<Cfg>::host());
     fluxSolver.execute();
 
-    // The dissipation of a face with a neighbour is the identity on
-    // the quantities the two cells couple through, scaled the way the
-    // flux is; an outflow face dissipates nothing, because there is no
-    // jump to dissipate.
+    // The dissipation of a face with a neighbour, and of an outflow face, is the identity on the
+    // quantities the two cells couple through, scaled the way the flux is.
     // Which flux this is, is what stands in these two and nothing else: the
     // kernel adds a bound times each of them, and never learns which it has.
     // The identity in the first and nothing in the second means the first
@@ -331,7 +329,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     auto shear = init::fluxDissipation<Cfg>::view::create(aMinusTShear);
     dissipation.setZero();
     shear.setZero();
-    if (!outflow && !rupture) {
+    if (!rupture) {
       if (upwind) {
         writeUpwindDissipation(
             normal, tangent1, tangent2, 0.5 * faceScale, materialLocal, dissipation, shear);
