@@ -62,13 +62,13 @@
  */
 namespace seissol::model {
 
-/// Whether the stress that the material `MaterialT` hands its neighbors carries a background on top
-/// of the perturbation that the other materials carry: the one of a damaged solid
-/// (DamageMaterial::backgroundStress), which a face towards another material takes off and puts
-/// back (see codegen/kernels/configboundary.py).
+/// Whether the stress that the material `MaterialT` hands its neighbors may carry a background on
+/// top of the perturbation that the other materials carry: the one of a damaged solid
+/// (DamageMaterial::transportedBackground, zero where the boundaries hold it), which a face towards
+/// another material takes off and puts back (see codegen/kernels/configboundary.py).
 template <typename MaterialT>
 concept CarriesBackgroundStress =
-    requires(const MaterialT& material) { material.backgroundStress(); };
+    requires(const MaterialT& material) { material.transportedBackground(); };
 
 /// The interface variables of a face, the traction T and the velocity U one after the other.
 using InterfaceMap = Eigen::Matrix<double, 8, 8>;

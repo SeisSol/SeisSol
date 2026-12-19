@@ -142,11 +142,16 @@ struct EnergyCompute<DamageMaterial> {
         (quadSub(VelocityIdx + 0, VelocityIdx + 0) + quadSub(VelocityIdx + 1, VelocityIdx + 1) +
          quadSub(VelocityIdx + 2, VelocityIdx + 2));
 
-    // 1/2 \int sigma : (eps + eps_0)
+    // 1/2 \int sigma : (eps + eps_0), with the background the stress leaves out where the
+    // boundaries hold it (DamageMaterial::backgroundHeld) put back, which is constant in the cell
+    const auto background = material.backgroundStress();
     double stressStrain = 0.0;
     for (std::size_t c = 0; c < 6; ++c) {
-      stressStrain += Weight[c] * (quadSub(StressIdx + c, StrainIdx + c) +
-                                   initial[c] * linSub(0, StressIdx + c));
+      const double held = material.backgroundHeld * background[c];
+      stressStrain +=
+          Weight[c] *
+          (quadSub(StressIdx + c, StrainIdx + c) + initial[c] * linSub(0, StressIdx + c) +
+           held * (linSub(0, StrainIdx + c) + initial[c] * ReferenceVolume));
     }
     const double free = 0.5 * stressStrain;
 

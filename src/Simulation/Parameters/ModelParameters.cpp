@@ -275,6 +275,7 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
     damage.granular[i] =
         reader->readWithDefault("ab" + std::to_string(i), defaults.damage.granular[i]);
   }
+  damage.heldBackground = reader->readWithDefault("heldbackground", defaults.damage.heldBackground);
   if (isDamaged) {
     if (damage.betaAlpha <= 0.0) {
       logError() << "The betaAlpha parameter is the width of the step from damage to"

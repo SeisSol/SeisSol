@@ -297,6 +297,10 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
 #
+# ACTIVITY requires the largest magnitude a receiver records of one of the
+# columns, separated by |, to exceed the threshold; with < before the threshold
+# (column:<threshold), it requires that of all of them to stay at or below it.
+#
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and
 # overrides may contain {equations}, {order} or {precision}; MATERIAL defaults

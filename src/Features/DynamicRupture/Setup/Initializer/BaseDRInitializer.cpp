@@ -18,6 +18,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/init.h"
 #include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -337,6 +338,23 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
       auto* stressInFaultCS = layer.var<DynamicRupture::StressSourceInFaultCS>(Cfg());
       rotateStressToFaultCS(
           layer, stressInFaultCS, initialSource, sourceCount, initialStress, faultMesh().mesh);
+      if constexpr (NodalImpedance<Cfg>) {
+        // Where the boundaries hold the background stress of a damaged material, the sides
+        // transport its perturbation, and the background is the fault's as much as the fault
+        // file's initial stress is: it is added to it, in the frame of the face, as the
+        // impedance of a point keeps it (model::damage::NodalImpedanceParameters).
+        const auto* parameters = layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
+        for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+          for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+               ++pointIndex) {
+            const auto& point = parameters[ltsFace].at(pointIndex);
+            for (std::size_t component = 0; component < 6; ++component) {
+              stressInFaultCS[ltsFace * sourceCount + initialSource][component][pointIndex] +=
+                  point.heldBackground * point.background[component];
+            }
+          }
+        }
+      }
       // rotate nucleation stress to fault coordinate system
       for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
         if (nucleationStressParameterizedByTraction[i]) {

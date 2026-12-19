@@ -39,6 +39,14 @@ struct DamageParameters {
   double betaAlpha{1.0};
   /// Coefficients of the granular branch, aB0 to aB3.
   std::array<double, 4> granular{};
+  /// Whether the boundaries hold the background stress of the initial strain: the stress a cell
+  /// transports is then its perturbation of the stress the undamaged material has under the initial
+  /// strain (DamageMaterial::backgroundStress), so that a free surface acts on the perturbation and
+  /// the background stays as it is there, as if an outer load held it, and a fault takes the
+  /// background as its initial stress. A background that the free surface does not balance (one
+  /// with a traction on it) is then no reason for the surface to move. Off, a free surface frees
+  /// the total stress.
+  bool heldBackground{false};
 };
 
 struct WavePropagationParameters {

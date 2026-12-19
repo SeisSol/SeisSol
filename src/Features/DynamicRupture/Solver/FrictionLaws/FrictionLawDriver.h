@@ -146,6 +146,7 @@ struct FrictionLawDriver {
             common::accumulateNodalFrictionalWork<Cfg, Type>(
                 ctx.data->energyData[ctx.ltsFace],
                 ctx.faultStresses,
+                ctx.data->nodalImpedanceParams[ctx.ltsFace],
                 ctx.data->qInterpolatedPlus[ctx.ltsFace],
                 ctx.data->qInterpolatedMinus[ctx.ltsFace],
                 ctx.args->timeWeights[timeIndex],

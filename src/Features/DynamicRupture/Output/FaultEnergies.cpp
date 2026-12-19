@@ -87,7 +87,8 @@ static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
 /// The traction both sides interpolate at the points of a fault face of the configuration `Cfg`,
 /// where the impedance belongs to the point (dr::NodalImpedance): at every point, the matrices are
 /// formed from what both sides transport there, as the friction solve forms them, and the two
-/// tractions are weighted with them. The traction is laid out as the slip it is contracted with,
+/// tractions are weighted with them; without the background of the sides, as the traction of a
+/// fault without its initial stress. The traction is laid out as the slip it is contracted with,
 /// one row of points per component.
 template <typename Cfg>
 void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
@@ -140,8 +141,11 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
     real local[3];
     model::damage::interpolatedTraction(
         admittancePlus, admittanceMinus, eta, tractionPlus, tractionMinus, local);
+    // without the background, as the traction of a fault without the initial stress
+    real background[3];
+    model::damage::transportedBackgroundTraction(params.at(i), background);
     for (std::size_t direction = 0; direction < 3; ++direction) {
-      traction[direction][i] = local[direction];
+      traction[direction][i] = local[direction] - background[direction];
     }
   }
 }

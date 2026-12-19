@@ -57,7 +57,29 @@ struct NodalImpedanceParameters {
   /// the total strain, and at a fault the background dominates it.
   RealT epsInitPlus[6]{};
   RealT epsInitMinus[6]{};
+  /// The stress of the undamaged material under the initial strain in the frame of this face, in
+  /// Voigt order and the mean of the two sides (DamageMaterial::backgroundStress): the initial
+  /// stress of the fault where the boundaries hold the background, and what the work of the
+  /// traction of the fault leaves out where they do not, as the work of a fault leaves out its
+  /// initial stress (see dr::friction_law::common::accumulateNodalFrictionalWork).
+  RealT background[6]{};
+  /// One where the boundaries hold the background (DamageMaterial::backgroundHeld): the stress the
+  /// sides transport is then the perturbation of it already.
+  RealT heldBackground{};
 };
+
+/// The part of the traction of a face, in its frame (normal, first and second tangent), that the
+/// background stress of its sides carries on top of the perturbation the face transports: all of it
+/// where the boundaries do not hold the background, none where they do.
+template <typename RealT>
+SEISSOL_HOSTDEVICE inline void
+    transportedBackgroundTraction(const NodalImpedanceParameters<RealT>& parameters,
+                                  RealT traction[3]) {
+  const auto share = static_cast<RealT>(1.0) - parameters.heldBackground;
+  traction[0] = share * parameters.background[0];
+  traction[1] = share * parameters.background[3];
+  traction[2] = share * parameters.background[5];
+}
 
 /// The symmetric tensor `tensor`, in the Voigt order of the quantities (xx, yy, zz, xy, yz, xz) and
 /// with its tensor components, in the frame of a face of the normal `normal` and the tangents
@@ -91,7 +113,7 @@ std::array<double, 6> inFaceFrame(const std::array<double, 6>& tensor,
 
 /// Fills what the impedance of a node needs from the damaged material of the two sides of a face
 /// with the normal `normal` and the tangents `tangent1` and `tangent2`, in whose frame the strain
-/// each side carries before the first timestep is kept.
+/// each side carries before the first timestep and its background stress are kept.
 template <typename RealT, typename VectorT>
 void setNodalImpedanceParameters(const DamageMaterial& plus,
                                  const DamageMaterial& minus,
@@ -131,6 +153,19 @@ void setNodalImpedanceParameters(const DamageMaterial& plus,
     parameters.epsInitPlus[c] = static_cast<RealT>(plusFace[c]);
     parameters.epsInitMinus[c] = static_cast<RealT>(minusFace[c]);
   }
+
+  // the background of either side in the frame of the face, from its strain there (the trace of a
+  // strain is the same in every frame), and the mean of the two
+  const auto background =
+      [](const DamageMaterial& material, const std::array<double, 6>& strain, std::size_t c) {
+        const double trace = strain[0] + strain[1] + strain[2];
+        return (c < 3 ? material.lambda0 * trace : 0.0) + 2.0 * material.mu0 * strain[c];
+      };
+  for (std::size_t c = 0; c < 6; ++c) {
+    parameters.background[c] =
+        static_cast<RealT>(0.5 * (background(plus, plusFace, c) + background(minus, minusFace, c)));
+  }
+  parameters.heldBackground = static_cast<RealT>(plus.backgroundHeld);
 }
 
 /// Eigenvalues of a symmetric 3x3, from the trigonometric solution of its

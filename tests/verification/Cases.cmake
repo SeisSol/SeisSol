@@ -1863,3 +1863,73 @@ seissol_add_damage_wave(
 foreach (flux godunov rusanov)
   seissol_add_damage_riemann(NAME damage-riemann-${flux} FLUX ${flux})
 endforeach()
+
+# A pre-stressed damaged solid whose boundaries hold the background stress of its initial strain
+# (heldbackground): the stress its cells transport is the perturbation of that background, a free
+# surface frees the perturbation alone, and a fault takes the background as its initial stress (see
+# docs/damage.rst).
+#
+# On box48, whose faces are free surfaces, the background of material-damage-prestrain-30.yaml has a
+# traction on every face. Held, the solid stays at rest, to rounding: the background is left out of
+# the stress with the products the stress is formed with, which the compiler may still contract
+# into one rounding on one side and not on the other (1e-16 m/s, a velocity of the order of the
+# rounding of the background over the impedance); freed, the surfaces release it at some m/s
+# (damage-rest-free, which shows that the case has a traction to hold).
+seissol_add_minitest(
+    NAME damage-rest-held
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.heldbackground=1"
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:<1e-12"
+    LABELS "smoke;damage")
+seissol_add_minitest(
+    NAME damage-rest-free
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-6"
+    LABELS "smoke;damage")
+
+# The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
+# stress in the fault file and a material without an initial strain (damage-fault1d-background-file)
+# and once with the background as the initial strain of the material, held, and none in the fault
+# file (damage-fault1d-background-held), which the fault then takes as its initial stress in the
+# frame of the face: the two solve the same problem, and differ by rounding.
+foreach (variant file held)
+  if (variant STREQUAL "file")
+    set(material material-damage-fault1d.yaml)
+    set(fault fault1d-lsw.yaml)
+    set(held)
+  else()
+    set(material material-damage-fault1d-background.yaml)
+    set(fault fault1d-lsw-nobackground.yaml)
+    set(held "equations.heldbackground=1")
+  endif()
+  seissol_add_minitest(
+      NAME damage-fault1d-background-${variant}
+      MESH fault1d
+      PARAMETERS rupture1d.par
+      MATERIAL ${material}
+      STEPS 1536
+      REQUIRE equations=damage precision=double
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
+      FILES ${fault} faultreceiver.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME identity-damage-fault1d-background
+    REFERENCE damage-fault1d-background-file
+    CANDIDATE damage-fault1d-background-held
+    TOLERANCE 1e-8
+    SCALE column
+    LABELS "identity;dr;damage")

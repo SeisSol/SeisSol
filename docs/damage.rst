@@ -216,6 +216,8 @@ Per model, from the ``[equations]`` section of the :ref:`parameter file
 +------------------------------------------+---------------------+------------------------+------------------+
 | Granular branch coefficients             | ``ab0`` ... ``ab3`` | :math:`a_0 \dots a_3`  | :math:`0`        |
 +------------------------------------------+---------------------+------------------------+------------------+
+| Boundaries hold the background stress    | ``heldbackground``  |                        | :math:`0`        |
++------------------------------------------+---------------------+------------------------+------------------+
 
 The defaults reproduce a run with damage but without breakage or healing,
 which is the configuration the model is usually first compared against. Such a
@@ -227,6 +229,26 @@ negative. A positive breakage rate with every granular coefficient at zero is
 warned about: a cell that has broken all the way then has no moduli at all, so
 it carries no stress and no waves, and nothing later in a run says so. All
 three are checked when the parameter file is read.
+
+``heldbackground`` decides what a boundary does to the background stress of the
+initial strain, :math:`\sigma^0 = \lambda_0 \operatorname{tr}(\epsilon^0)
+\delta + 2 \mu_0 \epsilon^0` of the undamaged material. Off, a free surface
+frees the total stress: a background with a traction on the surface, such as a
+uniform one whose vertical normal stress is not zero, is then not at rest
+there, and the surface releases it as waves from the first timestep on, and so
+does an absorbing boundary. On (``heldbackground = 1``), the stress a cell
+transports is its perturbation of :math:`\sigma^0`: a free surface frees the
+perturbation, the background stays there as if an outer load held it, and a
+fault takes it as its initial stress, on top of the one of its fault file
+(which then carries none of the background). That is how the implementation
+of Niu et al. treated its boundaries, which applied the flux to the perturbation
+alone. The two agree wherever :math:`\sigma^0` is at rest anyway, the interior
+of a medium in equilibrium included; they differ where the damage reaches a
+held boundary, which holds the undamaged :math:`\sigma^0` rather than the
+softened stress of the damaged background. The energy output puts the
+background back into the stored energies, and the work of a fault is the one of
+its traction without the background either way, as the work of a fault leaves
+out its initial stress.
 
 How it is solved
 ----------------

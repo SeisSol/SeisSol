@@ -981,12 +981,16 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
  * sides interpolate, weighted the way their Riemann problem weighs them: tau* = eta (Y+ tau+ + Y-
  * tau-), with the matrices the precomputation of this timestep formed at the point -- which is why
  * this runs inside the loop over the timesteps, while those matrices are there. Elsewhere,
- * computeFrictionEnergy adds the work from the weights of the face, and this does nothing.
+ * computeFrictionEnergy adds the work from the weights of the face, and this does nothing. As
+ * there, the work is that of the traction without the initial stress of the fault: of the
+ * perturbation of the background of the sides (`nodalImpedanceParams`), which the stress they
+ * transport carries unless the boundaries hold it (model::damage::transportedBackgroundTraction).
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void accumulateNodalFrictionalWork(
     [[maybe_unused]] DREnergyOutput<Cfg>& __restrict energyData,
     [[maybe_unused]] const FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    [[maybe_unused]] const NodalImpedanceParameters<Cfg>& __restrict nodalImpedanceParams,
     [[maybe_unused]] const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>]
                                                       [tensor::QInterpolated<Cfg>::size()],
     [[maybe_unused]] const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>]
@@ -1024,12 +1028,14 @@ SEISSOL_HOSTDEVICE inline void accumulateNodalFrictionalWork(
       Real<Cfg> traction[3];
       model::damage::interpolatedTraction(
           admittancePlus, admittanceMinus, eta, tractionPlus, tractionMinus, traction);
+      Real<Cfg> background[3];
+      model::damage::transportedBackgroundTraction(nodalImpedanceParams.at(i), background);
 
       const Real<Cfg> slipRate2 = qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i];
       const Real<Cfg> slipRate3 = qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i];
       const auto weight = timeWeight * spaceWeights[i / Cfg::NumSimulations] * doubledSurfaceAreaN;
-      energyData.frictionalEnergy[i] +=
-          weight * (traction[1] * slipRate2 + traction[2] * slipRate3);
+      energyData.frictionalEnergy[i] += weight * ((traction[1] - background[1]) * slipRate2 +
+                                                  (traction[2] - background[2]) * slipRate3);
     }
   }
 }

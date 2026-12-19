@@ -233,9 +233,10 @@ void writeTraceConversion(
     }
   }
   if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
-    // the background stress, in the last row, mapped as the stress of the neighbor is (its stress
-    // comes first in its canonical form, in Voigt order), with the sign that takes it off
-    const auto background = neighborSamples[0].backgroundStress();
+    // the background stress the neighbor transports, in the last row, mapped as the stress of the
+    // neighbor is (its stress comes first in its canonical form, in Voigt order), with the sign
+    // that takes it off
+    const auto background = neighborSamples[0].transportedBackground();
     const auto row = view.shape(0) - 1;
     for (std::size_t p = 0; p < view.shape(1); ++p) {
       double contribution = 0;
@@ -478,7 +479,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 assert(coupling[cell][side] != nullptr);
                 auto backgroundView = couplingViewOf<Cfg, NeighborCfg>(coupling[cell][side]);
                 backgroundView.setZero();
-                const auto background = materialLocal.backgroundStress();
+                const auto background = materialLocal.transportedBackground();
                 constexpr auto StressColumn = model::roleOffset(
                     model::MaterialOf<Cfg>::TransportGroups, model::FaceRole::Traction);
                 for (std::size_t j = 0; j < background.size(); ++j) {
@@ -573,10 +574,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                   }
                 }
                 if constexpr (model::CarriesBackgroundStress<NeighborMaterialT>) {
-                  // the background stress that the damaged neighbor carries and the cell does
-                  // not, in a row of its own, which the conversion takes off (its stress comes
-                  // first in its canonical form, in Voigt order)
-                  const auto background = neighborMaterial.backgroundStress();
+                  // the background stress that the damaged neighbor transports and the cell
+                  // does not, in a row of its own, which the conversion takes off (its stress
+                  // comes first in its canonical form, in Voigt order)
+                  const auto background = neighborMaterial.transportedBackground();
                   for (Eigen::Index p = 0; p < map.cols(); ++p) {
                     double contribution = 0;
                     for (std::size_t j = 0; j < background.size(); ++j) {

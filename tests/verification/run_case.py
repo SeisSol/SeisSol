@@ -564,9 +564,11 @@ def check_outputs(
     for demand in activity:
         # "SRs|SRd:1e-6" is satisfied by either column; which fault direction
         # carries the slip depends on the orientation convention, which the
-        # check has no business assuming
+        # check has no business assuming. "v1|v2:<1e-12" bounds both from
+        # above instead, for a case that has to stay at rest to rounding.
         names, _, threshold = demand.partition(":")
-        threshold = float(threshold)
+        at_most = threshold.startswith("<")
+        threshold = float(threshold.lstrip("<"))
         candidates = names.split("|")
         seen = [
             [
@@ -587,6 +589,12 @@ def check_outputs(
             which = f"simulation {simulation}: " if simulations > 1 else ""
             if not values:
                 problems.append(f"{which}the receivers do not contain {names!r}")
+            elif at_most:
+                if max(values) > threshold:
+                    problems.append(
+                        f"{which}max |{names}| is {max(values):g}, expected at "
+                        f"most {threshold:g}"
+                    )
             elif max(values) <= threshold:
                 # a case that runs cleanly but never excites anything tests nothing
                 problems.append(

@@ -153,6 +153,7 @@ class DamageADERDG(NonLinearCK):
         "aB1",
         "aB2",
         "aB3",
+        "backgroundHeld",
     )
 
     #: Both families are three matrices with one pattern each: the geometry a
@@ -229,13 +230,14 @@ class DamageADERDG(NonLinearCK):
                 for name in self.parameterNames
             }
             # What the derivative recursion needs where it applies the tangent
-            # at the nodes (recursionOperand): a value of the cell at every
-            # node, the six components of a Voigt vector summed, and the
-            # columns of the velocity kept.
-            self.nodeOnes = Tensor("nodeOnes", (nodes,), np.ones(nodes))
+            # at the nodes (recursionOperand): the six components of a Voigt
+            # vector summed, and the columns of the velocity kept.
             self.voigtSum = Tensor("voigtSum", (6,), np.ones(6))
             lift = velocityLift(nq)
             self.keepVelocity = Tensor("keepVelocity", (nq, nq), lift.T @ lift)
+
+        # A value of the cell at every node.
+        self.nodeOnes = Tensor("nodeOnes", (nodes,), np.ones(nodes))
 
         # Guards xi against a vanishing second invariant. Tied to the working
         # precision rather than to the model, hence not a model parameter.
@@ -302,6 +304,11 @@ class DamageADERDG(NonLinearCK):
         self.lambdaBlend = temporary("lambdaBlend")
         self.twoMuBlend = temporary("twoMuBlend")
         self.sigmaNodal = temporary("sigmaNodal", 6)
+        # The background the boundaries hold (backgroundHeld): the initial
+        # strain, its trace and the stress of the undamaged material under it.
+        self.heldStrain = temporary("heldBackgroundStrain", 6)
+        self.heldTrace = temporary("heldBackgroundTrace")
+        self.heldBackground = temporary("heldBackgroundStress", 6)
         self.critical = temporary("criticalDamage")
         # The two moduli relative to mu0, which is what the critical damage is
         # computed in; see stepStatements.
@@ -679,6 +686,7 @@ class DamageADERDG(NonLinearCK):
             )
             * trace["c"],
         ]
+        statements += self.heldBackgroundStatements()
 
         # The isotropic pair of the tangent of the blended stress, which is what
         # the bounds a face scales its dissipation with are formed from. Both
@@ -707,6 +715,33 @@ class DamageADERDG(NonLinearCK):
         ]
 
         return statements
+
+    def heldBackgroundStatements(self):
+        """Where the boundaries hold the background stress of the initial
+        strain (backgroundHeld), the stress a cell transports is its
+        perturbation of the stress the undamaged material has under that
+        strain, lambda0 tr(eps0) delta + 2 mu0 eps0
+        (DamageMaterial::backgroundStress): a free surface then frees the
+        perturbation and leaves the background, and a fault takes it as its
+        initial stress. Formed with the products and in the order the stress
+        above forms the same two terms, so that a cell at rest in it, undamaged,
+        transports a stress of zero and not one of rounding. The factor is zero
+        elsewhere, and the stress is what it was."""
+        P, S = self.parameter, self.scaled
+        sigma, background = self.sigmaNodal, self.heldBackground
+        strain, trace0 = self.heldStrain, self.heldTrace
+        if self.nodalParameters:
+            initial = self.epsInitNodal["lc"]
+        else:
+            initial = self.nodeOnes["l"] * self.epsInit["c"]
+        return [
+            strain["lc"] <= initial,
+            trace0["l"] <= strain["lc"] * self.trace["c"],
+            background["lc"]
+            <= 2.0 * S(P("mu0"), strain["lc"])
+            + S(P("lambda0"), trace0["l"]) * self.trace["c"],
+            sigma["lc"] <= sigma["lc"] - S(P("backgroundHeld"), background["lc"]),
+        ]
 
     def waveSpeedStatements(self):
         """The squares of the wave speeds of each family at this instant: a

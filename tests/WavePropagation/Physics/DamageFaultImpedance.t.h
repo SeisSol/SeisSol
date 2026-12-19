@@ -243,4 +243,61 @@ TEST_CASE("The initial strain of a fault in a damaged material, in the frame of 
   }
 }
 
+TEST_CASE("The background stress of a fault in a damaged material") {
+  using seissol::model::DamageMaterial;
+  using seissol::model::damage::NodalImpedanceParameters;
+  DamageMaterial plus{};
+  plus.lambda0 = 3.2e10;
+  plus.mu0 = 3.0e10;
+  plus.epsInitXX = -2.0e-4;
+  plus.epsInitYY = 1.0e-4;
+  plus.epsInitZZ = -0.5e-4;
+  plus.epsInitXY = 3.0e-4;
+  plus.epsInitYZ = -1.0e-4;
+  plus.epsInitXZ = 2.0e-4;
+  DamageMaterial minus = plus;
+  // a face in no particular position: its normal and tangents are no axes of the mesh
+  const CoordinateT normal{1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0};
+  const CoordinateT tangent1{2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0};
+  const CoordinateT tangent2{-2.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0};
+  // what the face reads the background in: the rotation the initial stress of a fault turns with
+  struct Dense {
+    double values[36]{};
+    double& operator()(std::uint32_t row, std::uint32_t col) { return values[row * 6 + col]; }
+  } rotation;
+  seissol::transformations::inverseSymmetricTensor2RotationMatrix(
+      normal, tangent1, tangent2, rotation);
+  const auto global = plus.backgroundStress();
+  std::array<double, 6> expected{};
+  for (std::size_t row = 0; row < 6; ++row) {
+    for (std::size_t col = 0; col < 6; ++col) {
+      expected[row] += rotation(row, col) * global[col];
+    }
+  }
+  for (const double held : {0.0, 1.0}) {
+    CAPTURE(held);
+    plus.backgroundHeld = minus.backgroundHeld = held;
+    NodalImpedanceParameters<double> params{};
+    seissol::model::damage::setNodalImpedanceParameters(
+        plus, minus, normal, tangent1, tangent2, params);
+    for (std::size_t c = 0; c < 6; ++c) {
+      CAPTURE(c);
+      CHECK(params.background[c] == doctest::Approx(expected[c]).epsilon(1e-12));
+    }
+    CHECK(params.heldBackground == held);
+    // the part the sides transport, which the work of the fault leaves out: all of it, unless the
+    // boundaries hold it, where the fault takes it as its initial stress instead
+    double traction[3]{};
+    seissol::model::damage::transportedBackgroundTraction(params, traction);
+    CHECK(traction[0] == doctest::Approx((1.0 - held) * expected[0]).epsilon(1e-12));
+    CHECK(traction[1] == doctest::Approx((1.0 - held) * expected[3]).epsilon(1e-12));
+    CHECK(traction[2] == doctest::Approx((1.0 - held) * expected[5]).epsilon(1e-12));
+  }
+  // the transported background of the coupled faces follows the same factor
+  plus.backgroundHeld = 1.0;
+  for (const double component : plus.transportedBackground()) {
+    CHECK(component == 0.0);
+  }
+}
+
 } // namespace seissol::unit_test

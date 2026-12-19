@@ -131,6 +131,11 @@ struct DamageMaterial : public Material {
   /// not allowed to be zero even where breakage is switched off.
   double betaAlpha{1.0};
   std::array<double, 4> aB{};
+  /// One where the boundaries hold the background stress of the initial strain
+  /// (DamageParameters::heldBackground): the stress a cell transports is then
+  /// its perturbation of backgroundStress, zero otherwise. A number rather
+  /// than a flag, since the kernels take it as a factor.
+  double backgroundHeld{};
 
   double epsInitXX{};
   double epsInitYY{};
@@ -153,9 +158,9 @@ struct DamageMaterial : public Material {
   [[nodiscard]] double getSWaveSpeed() const override { return std::sqrt(mu0 / rho); }
 
   /// The stress of the undamaged material under the initial strain, in Voigt order (xx, yy, zz,
-  /// xy, yz, xz): what the stress a cell transports has on top of the perturbation that the cells
-  /// of the other materials carry, which a face towards one of them takes off and puts back (see
-  /// codegen/kernels/configboundary.py).
+  /// xy, yz, xz): the background of a cell, which the stress it transports carries on top of the
+  /// perturbation that the cells of the other materials carry -- unless the boundaries hold it
+  /// (backgroundHeld), see transportedBackground.
   [[nodiscard]] std::array<double, 6> backgroundStress() const {
     const double volumetric = lambda0 * (epsInitXX + epsInitYY + epsInitZZ);
     return {volumetric + 2.0 * mu0 * epsInitXX,
@@ -164,6 +169,18 @@ struct DamageMaterial : public Material {
             2.0 * mu0 * epsInitXY,
             2.0 * mu0 * epsInitYZ,
             2.0 * mu0 * epsInitXZ};
+  }
+
+  /// The part of the background stress the stress a cell transports carries: all of it, unless
+  /// the boundaries hold it (backgroundHeld), where the cell transports the perturbation alone. A
+  /// face towards a cell of another material takes this off and puts it back (see
+  /// codegen/kernels/configboundary.py).
+  [[nodiscard]] std::array<double, 6> transportedBackground() const {
+    auto background = backgroundStress();
+    for (auto& component : background) {
+      component *= 1.0 - backgroundHeld;
+    }
+    return background;
   }
 
   /// Fastest wave the material can carry, over every state it can be in.
@@ -332,6 +349,7 @@ struct DamageMaterial : public Material {
     healingRate = damage.healingRate;
     betaAlpha = damage.betaAlpha;
     aB = damage.granular;
+    backgroundHeld = damage.heldBackground ? 1.0 : 0.0;
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
