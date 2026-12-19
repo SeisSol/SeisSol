@@ -3609,6 +3609,147 @@ def _wave_energies(states, rho, mu, lam, volume):
     return kinetic, 0.5 * volume * density
 
 
+def _command_damagewave(args):
+    """Hold a plane wave of small amplitude through a damaged solid that a uniform
+    strain pre-stresses against its exact solution, the waves of the tangent of the
+    stress at the pre-strain (see damagewave.py)."""
+    import damagewave
+    import easimodel
+    import fault1d
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case_path = Path(args.case_result)
+    case = (
+        json.loads(case_path.read_text(encoding="utf-8"))
+        if case_path.exists()
+        else None
+    )
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            "the case was skipped" if case else "the case left no result behind"
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return 1
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    material = dict(materials.get(None, {}))
+    material.update(materials.get(1, {}))
+    initial = easimodel.load(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    length = float(manifest["spec"]["size"][0])
+    wavenumber = 2.0 * math.pi / length
+
+    # the initial state is a cosine of one wavelength along x; read its amplitudes
+    # where the cosine is one, and hold it there, at a quarter and at a half of the
+    # wavelength to that shape
+    def state(x):
+        return easimodel.evaluate_at(initial, (x, 0.0, 0.0))
+
+    amplitudes = state(0.0)
+    strains = damagewave.ACTIVE[:3] + damagewave.PASSIVE
+    scales = {
+        "strain": max(abs(float(amplitudes.get(n, 0.0))) for n in strains),
+        "velocity": max(
+            abs(float(amplitudes.get(n, 0.0))) for n in damagewave.ACTIVE[3:]
+        ),
+    }
+    for offset, factor in ((0.25, 0.0), (0.5, -1.0), (0.125, math.sqrt(0.5))):
+        shifted = state(offset * length)
+        for name in damagewave.ACTIVE + damagewave.PASSIVE:
+            expected = factor * float(amplitudes.get(name, 0.0))
+            scale = scales["strain" if name in strains else "velocity"]
+            if abs(float(shifted.get(name, 0.0)) - expected) > 1e-12 * scale:
+                raise SystemExit(
+                    f"the initial {name} is not a cosine of one wavelength along x"
+                )
+    for name in damagewave.PASSIVE:
+        if float(amplitudes.get(name, 0.0)) != 0.0:
+            raise SystemExit(
+                f"the initial {name} has to be zero: a wave along x keeps it"
+            )
+    alpha = float(amplitudes.get("alpha", 0.0))
+    if float(amplitudes.get("breakage", 0.0)) != 0.0:
+        raise SystemExit("the exact solution holds without breakage")
+    if float(material.get("Cd", 0.0)) != 0.0:
+        raise SystemExit(
+            "the exact solution holds where the damage does not grow (Cd = 0)"
+        )
+
+    solid = damagewave.DamagedSolid(material, alpha)
+    wave = damagewave.PlaneWave(
+        solid,
+        {name: float(amplitudes.get(name, 0.0)) for name in damagewave.ACTIVE},
+        wavenumber,
+    )
+    print(
+        "the speeds of the waves along x: "
+        + ", ".join(f"{speed:.6g}" for speed in wave.speeds)
+    )
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        x = float(header["x1"][0])
+        times = rows[:, names.index("Time")]
+        expected = wave.at(np.full_like(times, x), times)
+        for index, name in enumerate(damagewave.ACTIVE):
+            kind = "strain" if index < 3 else "velocity"
+            for column in columns_of(names, name):
+                worst[kind] = _larger(
+                    worst[kind],
+                    float(np.max(np.abs(rows[:, column] - expected[:, index])))
+                    / scales[kind],
+                )
+        for name in damagewave.PASSIVE:
+            for column in columns_of(names, name):
+                worst["passive"] = _larger(
+                    worst["passive"],
+                    float(np.max(np.abs(rows[:, column]))) / scales["strain"],
+                )
+        for column in columns_of(names, "alpha"):
+            worst["alpha"] = _larger(
+                worst["alpha"], float(np.max(np.abs(rows[:, column] - alpha)))
+            )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems = judge_deviations(args.thresholds, key, worst, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _command_plastic(args):
     """Hold a Drucker-Prager material against its exact plastic relaxation:
     a uniform state beyond the yield (see plastic_relaxation), or a planar
@@ -4161,6 +4302,24 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    damage = commands.add_parser(
+        "damagewave",
+        help="hold a plane wave through a pre-strained damaged solid against the waves "
+        "of the tangent of its stress",
+    )
+    damage.add_argument("--name", required=True)
+    damage.add_argument("--case-result", required=True)
+    damage.add_argument("--work", required=True)
+    damage.add_argument("--mesh-manifest", required=True)
+    damage.add_argument("--result")
+    damage.add_argument("--thresholds", required=True)
+    damage.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+    )
+    damage.set_defaults(func=_command_damagewave)
 
     coverage = commands.add_parser(
         "coverage", help="account for declared versus run cases"

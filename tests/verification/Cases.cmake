@@ -1823,3 +1823,17 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# The stress- and damage-induced anisotropy of Niu, Gabriel, Wolf, Ulrich,
+# Lyakhovsky and Igel (2025, JGR 130, e2025JB031378, Section 3.3): a damaged solid
+# (damage 0.5, which does not grow) pre-strained by a uniaxial extension along the
+# direction at the angle of each case from x in the plane z = 0, through which a
+# plane wave of small amplitude along x splits into the qP, qS and S waves of the
+# tangent of its stress there, of speeds that depend on that angle (see
+# seissol_add_damage_wave).
+foreach (angle 0 30 60 90)
+  seissol_add_damage_wave(
+      NAME damage-anisotropy-${angle}
+      MATERIAL material-damage-prestrain-${angle}.yaml
+      LABELS "smoke")
+endforeach()

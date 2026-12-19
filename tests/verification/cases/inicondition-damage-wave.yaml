@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A perturbation of one wavelength along x of the strain and the velocity that a
+# plane wave along x moves, small against the pre-strain of the materials
+# material-damage-prestrain-*.yaml (1e-9 against 1e-3), at the damage 0.5 of Niu et
+# al. (2025, Section 3.3) and no breakage. It excites all six waves of the tangent
+# (see damagewave.py), which run_case.py damagewave splits it into. (ImpalaJIT reads
+# no exponents, so the numbers are written out.)
+!Switch
+[eps_xx, eps_xy, eps_xz, v1, v2, v3]: !FunctionMap
+  map:
+    eps_xx: return 0.000000001 * cos(0.06283185307179587 * x);
+    eps_xy: return 0.0000000007 * cos(0.06283185307179587 * x);
+    eps_xz: return -0.0000000004 * cos(0.06283185307179587 * x);
+    v1: return 0.000002 * cos(0.06283185307179587 * x);
+    v2: return -0.000001 * cos(0.06283185307179587 * x);
+    v3: return 0.0000005 * cos(0.06283185307179587 * x);
+[eps_yy, eps_zz, eps_yz, alpha, breakage]: !ConstantMap
+  map:
+    eps_yy: 0.0
+    eps_zz: 0.0
+    eps_yz: 0.0
+    alpha: 0.5
+    breakage: 0.0

@@ -200,6 +200,11 @@ PRESETS = {
     "periodic162": Spec(
         name="periodic162", cells=(3, 3, 3), periodic=(True, True, True)
     ),
+    # the same with six cells along x, for a plane wave along x whose speed is
+    # measured (see damagewave.py)
+    "periodic324": Spec(
+        name="periodic324", cells=(6, 3, 3), periodic=(True, True, True)
+    ),
     # a fault plane across a column that is periodic along the fault and open
     # across it. A fault that starts out uniform stays uniform there: each side
     # radiates a plane shear wave straight away from it, which leaves through

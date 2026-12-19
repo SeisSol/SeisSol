@@ -1,0 +1,65 @@
+{
+  "comment": [
+    "Thresholds for the deviation of a plane wave of small amplitude through a",
+    "damaged solid that a uniform strain pre-stresses from its exact solution,",
+    "the waves of the tangent of the stress at the pre-strain (see",
+    "damagewave.py and seissol_add_damage_wave), keyed by case and build",
+    "configuration. The strain and the velocity that the wave moves at the",
+    "receivers are relative to their amplitudes at the start, the passive",
+    "strain (the components a wave along x leaves alone) relative to the one",
+    "of the strain, the damage absolute.",
+    "Measured at orders 4 and 6 on y-wing0 (GCC 13, rome), the thresholds 1.5",
+    "times that; at order 6 the deviation is the one of the linearisation, the",
+    "amplitude being 1e-6 of the pre-strain."
+  ],
+  "entries": {
+    "damage-anisotropy-0/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.0004,
+      "strain": 0.00061,
+      "velocity": 0.00049
+    },
+    "damage-anisotropy-0/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 3.9e-07,
+      "strain": 9.9e-07,
+      "velocity": 1e-06
+    },
+    "damage-anisotropy-30/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.00048,
+      "strain": 0.00057,
+      "velocity": 0.00051
+    },
+    "damage-anisotropy-30/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 3.7e-07,
+      "strain": 1.5e-06,
+      "velocity": 2.8e-06
+    },
+    "damage-anisotropy-60/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.00059,
+      "strain": 0.00048,
+      "velocity": 0.00049
+    },
+    "damage-anisotropy-60/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 4.2e-07,
+      "strain": 2.6e-06,
+      "velocity": 5.2e-06
+    },
+    "damage-anisotropy-90/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.0006,
+      "strain": 0.00048,
+      "velocity": 0.00063
+    },
+    "damage-anisotropy-90/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 4.6e-07,
+      "strain": 3.8e-06,
+      "velocity": 8.9e-06
+    }
+  }
+}

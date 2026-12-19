@@ -8,10 +8,13 @@
 """Evaluate the easi models of the verification cases without easi.
 
 Only what the cases use is understood: the components !ConstantMap,
-!AffineMap, !Any, !Switch, !GroupFilter and !AxisAlignedCuboidalDomainFilter,
-in block style, with flow style for lists of numbers and for the parameter
-lists of !Switch. Anything else is refused, rather than read as something it
-is not.
+!AffineMap, !FunctionMap, !Any, !Switch, !GroupFilter and
+!AxisAlignedCuboidalDomainFilter, in block style, with flow style for lists of
+numbers and for the parameter lists of !Switch. A function of !FunctionMap is
+read where it is one line of assignments and a return of arithmetic
+expressions of the inputs, ended by semicolons, with the functions of
+ImpalaJIT that _FUNCTIONS names. Anything else is refused, rather than read as
+something it is not.
 
 A component maps the values it receives, the coordinates x, y and z at the
 root, to its own outputs and hands them to the first of its components that
@@ -21,6 +24,7 @@ lists from the component it assigns to it. The inputs of !AffineMap are taken
 in lexicographic order of their names, as in easi.
 """
 
+import ast
 import math
 import re
 from pathlib import Path
@@ -28,6 +32,7 @@ from pathlib import Path
 _COMPONENTS = (
     "ConstantMap",
     "AffineMap",
+    "FunctionMap",
     "Any",
     "Switch",
     "GroupFilter",
@@ -39,6 +44,73 @@ _SPECIAL = {".inf": math.inf, "+.inf": math.inf, "-.inf": -math.inf}
 
 class Unsupported(ValueError):
     """The model uses something this module does not understand."""
+
+
+# the functions of ImpalaJIT that a case may call
+_FUNCTIONS = {
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "exp": math.exp,
+    "log": math.log,
+    "sqrt": math.sqrt,
+    "pow": math.pow,
+    "abs": abs,
+    "fabs": abs,
+    "min": min,
+    "max": max,
+}
+_OPERATORS = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+}
+
+
+def _expression(node, names):
+    """The value of the arithmetic expression `node` with the variables `names`."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id not in names:
+            raise Unsupported(f"!FunctionMap reads {node.id}, which it does not have")
+        return names[node.id]
+    if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
+        return _OPERATORS[type(node.op)](
+            _expression(node.left, names), _expression(node.right, names)
+        )
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        value = _expression(node.operand, names)
+        return -value if isinstance(node.op, ast.USub) else value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _FUNCTIONS
+        and not node.keywords
+    ):
+        return _FUNCTIONS[node.func.id](*(_expression(a, names) for a in node.args))
+    raise Unsupported(f"!FunctionMap: {ast.dump(node)} is not supported")
+
+
+def _function(code, values):
+    """The value of the ImpalaJIT function `code` of the inputs `values`: assignments of
+    arithmetic expressions and a return of one, each ended by a semicolon."""
+    names = dict(values)
+    statements = [part.strip() for part in str(code).split(";") if part.strip()]
+    for statement in statements:
+        if statement.startswith("return "):
+            return _expression(
+                ast.parse(statement[len("return ") :], mode="eval").body, names
+            )
+        target, sign, expression = statement.partition("=")
+        target = target.strip()
+        if not sign or not target.isidentifier():
+            raise Unsupported(f"!FunctionMap: cannot read {statement!r}")
+        names[target] = _expression(
+            ast.parse(expression.strip(), mode="eval").body, names
+        )
+    raise Unsupported(f"!FunctionMap: {code!r} returns nothing")
 
 
 class Tagged:
@@ -147,6 +219,8 @@ def evaluate(node, values, group=None):
     body = node.value or {}
     if node.tag == "ConstantMap":
         outputs = {name: float(value) for name, value in body["map"].items()}
+    elif node.tag == "FunctionMap":
+        outputs = {name: _function(code, values) for name, code in body["map"].items()}
     elif node.tag == "AffineMap":
         names = sorted(values)
         outputs = {}
