@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Riemann problems of the damaged solid along x (see damageriemann.py) on the
+# periodic column of 1000 m along x: at rest and unstrained beyond the pre-strain
+# of its material for x < 0, a perturbation of the strain as large as the
+# pre-strain and a velocity for x > 0, so that the waves that the jumps at x = 0
+# and at the ends send out are shocks and rarefactions of the nonlinear flux.
+# The damage 0.5, which does not grow (Cd = 0), and no breakage.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, 0.0]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        eps_xx: 0.0
+        eps_yy: 0.0
+        eps_zz: 0.0
+        eps_xy: 0.0
+        eps_yz: 0.0
+        eps_xz: 0.0
+        v1: 0.0
+        v2: 0.0
+        v3: 0.0
+        alpha: 0.5
+        breakage: 0.0
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [0.0, .inf]
+      y: [-.inf, .inf]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        eps_xx: -5.0e-4
+        eps_yy: 0.0
+        eps_zz: 0.0
+        eps_xy: 8.0e-4
+        eps_yz: 0.0
+        eps_xz: 2.0e-4
+        v1: 1.0
+        v2: -0.5
+        v3: 0.3
+        alpha: 0.5
+        breakage: 0.0

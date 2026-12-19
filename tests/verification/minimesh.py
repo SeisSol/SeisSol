@@ -205,6 +205,14 @@ PRESETS = {
     "periodic324": Spec(
         name="periodic324", cells=(6, 3, 3), periodic=(True, True, True)
     ),
+    # a periodic column along x, for Riemann problems along x whose waves stay
+    # clear of each other for a while (see damageriemann.py)
+    "column1296": Spec(
+        name="column1296",
+        cells=(24, 3, 3),
+        size=(1000.0, 125.0, 125.0),
+        periodic=(True, True, True),
+    ),
     # a fault plane across a column that is periodic along the fault and open
     # across it. A fault that starts out uniform stays uniform there: each side
     # radiates a plane shear wave straight away from it, which leaves through

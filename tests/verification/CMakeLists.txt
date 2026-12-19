@@ -149,7 +149,7 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 periodic324 open96
+                fault2d-periodic mat48 periodicx72 periodic162 periodic324 column1296 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial)
@@ -741,6 +741,57 @@ function(seissol_add_damage_wave)
       LABELS "verification;damage;exact;${DW_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${DW_NAME}\", \"mesh\": \"periodic324\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_damage_riemann(NAME <name> FLUX <flux> [STEPS n] [SET ...] [LABELS ...])
+#
+# The Riemann problems of cases/inicondition-damage-riemann.yaml along the
+# periodic column column1296, through the damaged solid of
+# cases/material-damage-prestrain-30.yaml, with the numerical flux FLUX
+# (equations.numflux): their waves are shocks and rarefactions of the nonlinear
+# flux. run_case.py damageriemann holds the volume receivers against a solution
+# of finite volumes on a fine grid (see damageriemann.py), to the thresholds of
+# cases/thresholds-damageriemann.json.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_damage_riemann)
+  cmake_parse_arguments(DR "" "NAME;FLUX;STEPS" "SET;LABELS" ${ARGN})
+  # 0.039 s, before the fastest waves of the two jumps meet
+  if (NOT DR_STEPS)
+    set(DR_STEPS 640)
+  endif()
+  seissol_add_minitest(
+      NAME ${DR_NAME}
+      MESH column1296
+      PARAMETERS wave.par
+      MATERIAL material-damage-prestrain-30.yaml
+      STEPS ${DR_STEPS}
+      THREADS 4
+      REQUIRE equations=damage precision=double
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-damage-riemann.yaml'"
+          "Output.RFileName='receiver-damage-riemann.dat'" "equations.numflux='${DR_FLUX}'"
+          ${DR_SET}
+      FILES inicondition-damage-riemann.yaml receiver-damage-riemann.dat
+      NO_SNAPSHOT
+      LABELS "damage;exact;${DR_LABELS}")
+  add_test(NAME verification.exact.${DR_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py damageriemann
+                   --name ${DR_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${DR_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${DR_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/column1296.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-damageriemann.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${DR_NAME}.json)
+  set_tests_properties(verification.exact.${DR_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${DR_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;damage;exact;${DR_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${DR_NAME}\", \"mesh\": \"column1296\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

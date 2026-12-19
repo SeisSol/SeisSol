@@ -1837,3 +1837,12 @@ foreach (angle 0 30 60 90)
       MATERIAL material-damage-prestrain-${angle}.yaml
       LABELS "smoke")
 endforeach()
+
+# Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
+# jump of the strain as large as the pre-strain, whose waves are shocks and
+# rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear
+# solver and with Rusanov's (see seissol_add_damage_riemann): there is no exact
+# solution of them, so the reference is one of finite volumes on a fine grid.
+foreach (flux godunov rusanov)
+  seissol_add_damage_riemann(NAME damage-riemann-${flux} FLUX ${flux})
+endforeach()

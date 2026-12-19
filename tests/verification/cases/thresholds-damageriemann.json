@@ -1,0 +1,43 @@
+{
+  "comment": [
+    "Thresholds for the deviation of the Riemann problems of a damaged solid",
+    "along x from a solution of finite volumes on a fine grid (see",
+    "damageriemann.py and seissol_add_damage_riemann), keyed by case (which",
+    "names the flux) and build configuration: the mean over the run of the",
+    "deviation of the strain and the velocity that the waves along x move at",
+    "the receivers, relative to the jump of each, the largest of the passive",
+    "strain relative to the largest jump of the strain, and of the damage,",
+    "absolute.",
+    "Measured at orders 4 and 6 on y-wing0 (GCC 13, rome) against the reference",
+    "of the test (4000 cells), the thresholds 1.5 times that. The deviation is",
+    "the one of the jumps the scheme smears on the cells of 42 m of",
+    "column1296; against a reference of 16000 cells it was at most a fifth",
+    "larger on cells of half that size."
+  ],
+  "entries": {
+    "damage-riemann-godunov/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.027,
+      "strain": 0.062,
+      "velocity": 0.19
+    },
+    "damage-riemann-godunov/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 0.019,
+      "strain": 0.04,
+      "velocity": 0.13
+    },
+    "damage-riemann-rusanov/damage/o4/double": {
+      "alpha": 1e-12,
+      "passive": 0.011,
+      "strain": 0.06,
+      "velocity": 0.18
+    },
+    "damage-riemann-rusanov/damage/o6/double": {
+      "alpha": 1e-12,
+      "passive": 0.017,
+      "strain": 0.039,
+      "velocity": 0.13
+    }
+  }
+}

@@ -3609,6 +3609,146 @@ def _wave_energies(states, rho, mu, lam, volume):
     return kinetic, 0.5 * volume * density
 
 
+def _command_damageriemann(args):
+    """Hold the Riemann problems of a damaged solid along x against a solution of
+    finite volumes on a fine grid (see damageriemann.py)."""
+    import damageriemann
+    import damagewave
+    import easimodel
+    import fault1d
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case_path = Path(args.case_result)
+    case = (
+        json.loads(case_path.read_text(encoding="utf-8"))
+        if case_path.exists()
+        else None
+    )
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            "the case was skipped" if case else "the case left no result behind"
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return 1
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    material = dict(materials.get(None, {}))
+    material.update(materials.get(1, {}))
+    initial = easimodel.load(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    length = float(manifest["spec"]["size"][0])
+
+    # the states on both sides of x = 0, which the ends of the periodic column
+    # join the other way round
+    sides = [easimodel.evaluate_at(initial, (x, 0.0, 0.0)) for x in (-1.0, 1.0)]
+    for name in damagewave.PASSIVE + ("alpha", "breakage"):
+        if float(sides[0].get(name, 0.0)) != float(sides[1].get(name, 0.0)):
+            raise SystemExit(
+                f"{name} has to be the same on both sides: the flux along x keeps it"
+            )
+    for name in damagewave.PASSIVE:
+        if float(sides[0].get(name, 0.0)) != 0.0:
+            raise SystemExit(
+                f"the initial {name} has to be zero: the reference keeps it"
+            )
+    if float(sides[0].get("breakage", 0.0)) != 0.0:
+        raise SystemExit("the reference holds without breakage")
+    if float(material.get("Cd", 0.0)) != 0.0:
+        raise SystemExit("the reference holds where the damage does not grow (Cd = 0)")
+    alpha = float(sides[0].get("alpha", 0.0))
+    left, right = (
+        np.array([float(side.get(name, 0.0)) for name in damagewave.ACTIVE])
+        for side in sides
+    )
+    column = damageriemann.Column(damagewave.DamagedSolid(material, alpha))
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    records = []
+    for path in paths:
+        names, rows = read_receiver(path)
+        header = read_receiver_header(path)
+        records.append((float(header["x1"][0]), names, np.array(rows)))
+    positions = np.array([x for x, _, _ in records])
+    end = max(float(rows[-1, names.index("Time")]) for _, names, rows in records)
+
+    # the reference at the receivers, sampled at every step and taken onto
+    # the times of the receivers
+    cells = args.cells
+    dx = length / cells
+    centers = -0.5 * length + (np.arange(cells) + 0.5) * dx
+
+    def sample(t, q):
+        return t, np.stack(
+            [np.interp(positions, centers, q[:, k], period=length) for k in range(6)],
+            axis=-1,
+        )
+
+    samples = damageriemann.solve(
+        column, left, right, length, cells, end, flux="local", order=2, sample=sample
+    )
+    times = np.array([t for t, _ in samples])
+    values = np.array([v for _, v in samples])
+
+    # relative to the largest jump of each kind: a wave of one family moves the
+    # components of the others as well, more than a small jump of their own
+    jumps = np.abs(right - left)
+    scales = {"strain": float(jumps[:3].max()), "velocity": float(jumps[3:].max())}
+    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    for index, (x, names, rows) in enumerate(records):
+        recorded_times = rows[:, names.index("Time")]
+        for k, name in enumerate(damagewave.ACTIVE):
+            kind = "strain" if k < 3 else "velocity"
+            expected = np.interp(recorded_times, times, values[:, index, k])
+            for column_index in columns_of(names, name):
+                deviation = float(np.mean(np.abs(rows[:, column_index] - expected)))
+                worst[kind] = _larger(worst[kind], deviation / scales[kind])
+        for name in damagewave.PASSIVE:
+            for column_index in columns_of(names, name):
+                worst["passive"] = _larger(
+                    worst["passive"],
+                    float(np.max(np.abs(rows[:, column_index]))) / scales["strain"],
+                )
+        for column_index in columns_of(names, "alpha"):
+            worst["alpha"] = _larger(
+                worst["alpha"], float(np.max(np.abs(rows[:, column_index] - alpha)))
+            )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems = judge_deviations(args.thresholds, key, worst, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _command_damagewave(args):
     """Hold a plane wave of small amplitude through a damaged solid that a uniform
     strain pre-stresses against its exact solution, the waves of the tangent of the
@@ -4320,6 +4460,31 @@ def main(argv=None):
         default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
     )
     damage.set_defaults(func=_command_damagewave)
+
+    riemann = commands.add_parser(
+        "damageriemann",
+        help="hold Riemann problems of a damaged solid along x against finite volumes "
+        "on a fine grid",
+    )
+    riemann.add_argument("--name", required=True)
+    riemann.add_argument("--case-result", required=True)
+    riemann.add_argument("--work", required=True)
+    riemann.add_argument("--mesh-manifest", required=True)
+    riemann.add_argument("--result")
+    riemann.add_argument("--thresholds", required=True)
+    riemann.add_argument(
+        "--cells",
+        type=int,
+        default=4000,
+        help="the cells of the finite volumes of the reference along the column",
+    )
+    riemann.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    riemann.set_defaults(func=_command_damageriemann)
 
     coverage = commands.add_parser(
         "coverage", help="account for declared versus run cases"
