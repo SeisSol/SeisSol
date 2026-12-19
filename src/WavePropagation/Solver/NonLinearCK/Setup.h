@@ -139,6 +139,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       set("aB" + std::to_string(i), material.aB.at(i));
     }
     set("backgroundHeld", material.backgroundHeld);
+    set("saturateAtOne", material.saturateAtOne);
   }
 
   /// The pair of matrices a face applies, built from the flux of the face

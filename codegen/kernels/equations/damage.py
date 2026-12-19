@@ -173,6 +173,7 @@ class DamageADERDG(NonLinearCK):
         "aB2",
         "aB3",
         "backgroundHeld",
+        "saturateAtOne",
     )
 
     #: Both families are three matrices with one pattern each: the geometry a
@@ -338,6 +339,8 @@ class DamageADERDG(NonLinearCK):
             self.gammaRatio = Tensor("gammaRatio", (), temporary=True)
             self.lambdaRatio = Tensor("lambdaRatio", (), temporary=True)
         self.drive = temporary("damageDrive")
+        # The damage at which growth stops: the critical damage, or one.
+        self.damageCap = temporary("damageCap")
         # A truth value, and declared as one: a temporary without a datatype
         # is the working precision, and then the condition written into it is
         # a bool where it is written and a double where it is read.
@@ -390,6 +393,13 @@ class DamageADERDG(NonLinearCK):
         self.breakageIntegral = temporary("breakageIntegral", 1)
         self.meanAlpha = Tensor("meanAlpha", (1,), temporary=True)
         self.meanBreakage = Tensor("meanBreakage", (1,), temporary=True)
+        # The largest of the two over the nodes, and what the guard of the
+        # sources compares: the means, or those largest values where growth
+        # saturates at one (saturateAtOne).
+        self.maxAlpha = Tensor("maxAlpha", (1,), temporary=True)
+        self.maxBreakage = Tensor("maxBreakage", (1,), temporary=True)
+        self.alphaLevel = Tensor("alphaLevel", (1,), temporary=True)
+        self.breakageLevel = Tensor("breakageLevel", (1,), temporary=True)
 
         # The two that march live across the nodes but not beyond the kernel.
         # The wave speed does: the face coupling is scaled with it.
@@ -1120,15 +1130,18 @@ class DamageADERDG(NonLinearCK):
 
         statements += self.constitutiveStatements()
 
-        # The cell as a whole: the means the source guard asks for, and the
-        # square of its fastest wave at this node. The square, because that is
-        # what the moduli are affine in; the root is taken once per face, by
-        # whoever reads the integral.
+        # The cell as a whole: the means and the largest values the source
+        # guard asks for, and the square of its fastest wave at this node. The
+        # square, because that is what the moduli are affine in; the root is
+        # taken once per face, by whoever reads the integral.
         statements += [
             self.meanAlpha["u"]
             <= alpha["l"] * self.weights["l"] * self.unitColumn["u"],
             self.meanBreakage["u"]
             <= breakage["l"] * self.weights["l"] * self.unitColumn["u"],
+            self.maxAlpha["u"] <= yf.mul(yf.max(alpha["l"], "l"), self.unitColumn["u"]),
+            self.maxBreakage["u"]
+            <= yf.mul(yf.max(breakage["l"], "l"), self.unitColumn["u"]),
         ]
         statements += self.waveSpeedStatements()
         statements += [
@@ -1206,6 +1219,22 @@ class DamageADERDG(NonLinearCK):
         # vanishes, which is a loss of ellipticity, but the compressional family
         # can reach zero earlier for a strain direction the cap does not look
         # at. A fourth term in the minimum would be where that goes.
+        #
+        # Where growth saturates at one (saturateAtOne, the rule of Niu et al.),
+        # it stops once the largest damage or the largest breakage at the nodes
+        # of the cell reaches one instead. The damage then passes the critical
+        # damage, and the breakage that grows out of it past there is what
+        # keeps the blend of the two branches carrying waves. The parameter is
+        # zero or one and blends the two rules, so the kernel has no branch.
+        atOne = self.parameterValues["saturateAtOne"][""]
+        statements += [
+            self.alphaLevel["u"]
+            <= self.meanAlpha["u"] + atOne * (self.maxAlpha["u"] - self.meanAlpha["u"]),
+            self.breakageLevel["u"]
+            <= self.meanBreakage["u"]
+            + atOne * (self.maxBreakage["u"] - self.meanBreakage["u"]),
+            self.damageCap["l"] <= critical["l"] + atOne * (1.0 - critical["l"]),
+        ]
         drive, growing = self.drive, self.growing
         statements += [
             drive["l"]
@@ -1214,8 +1243,8 @@ class DamageADERDG(NonLinearCK):
             <= yf.logical_and(
                 yf.greater(xi["l"] + xi0, floor),
                 yf.logical_and(
-                    yf.less(yf.sum(self.meanAlpha["u"], "u"), critical["l"]),
-                    yf.less(yf.sum(self.meanBreakage["u"], "u"), 1.0),
+                    yf.less(yf.sum(self.alphaLevel["u"], "u"), self.damageCap["l"]),
+                    yf.less(yf.sum(self.breakageLevel["u"], "u"), 1.0),
                 ),
             ),
             # Healing is the side of the onset where the drive is negative, and

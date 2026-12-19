@@ -25,6 +25,16 @@ inline std::string fluxToString(NumericalFlux flux) {
   return "(unknown flux)";
 }
 
+/// Where the damage and the breakage of a cell stop growing (see docs/damage.rst).
+enum class DamageSaturation {
+  /// Once the mean damage of the cell reaches the critical damage of the strain direction at a
+  /// point, or its mean breakage reaches one.
+  Critical,
+  /// Once the largest damage or the largest breakage at the nodes of the cell reaches one, the
+  /// rule of Niu et al.: the damage passes the critical damage, and the breakage grows out of it.
+  One
+};
+
 /// The parameters of the damage-breakage rheology that belong to the model rather than to a point
 /// of the mesh, so they come from the parameter file ([equations]) and not from easi (see
 /// docs/damage.rst). The defaults are a run with damage but without breakage or healing, the
@@ -47,6 +57,7 @@ struct DamageParameters {
   /// with a traction on it) is then no reason for the surface to move. Off, a free surface frees
   /// the total stress.
   bool heldBackground{false};
+  DamageSaturation saturation{DamageSaturation::Critical};
 };
 
 struct WavePropagationParameters {

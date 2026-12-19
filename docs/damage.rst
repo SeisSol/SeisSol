@@ -125,7 +125,9 @@ transition is. With the drive :math:`D = \gamma_R (1 - B)\, I_2\, (\xi + \xi_0)`
    \end{cases}
 
 and a point grows where :math:`\xi + \xi_0 > 0` while the mean damage of its
-cell is below :math:`\alpha_{cr}` and its mean breakage below one. Both are
+cell is below :math:`\alpha_{cr}` and its mean breakage below one (with
+``damagesaturation = one``: while the largest damage and the largest breakage
+at the nodes of its cell are below one). Both are
 sources rather than fluxes: they do not propagate, they are made where the
 strain is. :math:`\gamma_R` is part of the drive, which is why the three rates
 :math:`C_d`, :math:`C_h` and :math:`C_B` are given per pascal and second.
@@ -145,6 +147,19 @@ waves -- a uniform state then grows roundoff at a rate that does not depend on
 the timestep, because what it has lost is well-posedness rather than accuracy.
 For a mild :math:`\gamma_R` the critical damage is one and the two bounds
 coincide.
+
+With ``damagesaturation = one`` the sources stop where the implementation of
+Niu et al. stopped them instead: once the largest damage or the largest
+breakage at the nodes of a cell reaches one. The damage then runs past
+:math:`\alpha_{cr}`, and the breakage that grows out of it there, at the rate
+the sigmoid gives past its midpoint, is what keeps the blend of the two branches
+carrying waves. That holds where the breakage is quick against the damage, as
+with :math:`C_B = 100\, C_d`; where it is slow, the damage passes the critical
+damage long before the breakage takes over, and the run loses well-posedness
+as above. Under the default rule the breakage stops with the damage at
+:math:`\alpha_{cr}`: a cell whose damage saturates there keeps the breakage it
+has, and if the direction of its strain later lowers :math:`\alpha_{cr}` below
+its damage, nothing takes over.
 
 The critical damage depends on the direction of the strain alone:
 
@@ -205,19 +220,21 @@ components are named in Voigt order, as elsewhere.
 Per model, from the ``[equations]`` section of the :ref:`parameter file
 <parameter-file>`:
 
-+------------------------------------------+---------------------+------------------------+------------------+
-| Parameter                                | SeisSol name        | Abbreviation           | Default          |
-+==========================================+=====================+========================+==================+
-| Breakage rate                            | ``breakagerate``    | :math:`C_B`            | :math:`0`        |
-+------------------------------------------+---------------------+------------------------+------------------+
-| Healing rate                             | ``healingrate``     | :math:`C_h`            | :math:`0`        |
-+------------------------------------------+---------------------+------------------------+------------------+
-| Width of the damage-breakage transition  | ``betaalpha``       | :math:`\beta_\alpha`   | :math:`1`        |
-+------------------------------------------+---------------------+------------------------+------------------+
-| Granular branch coefficients             | ``ab0`` ... ``ab3`` | :math:`a_0 \dots a_3`  | :math:`0`        |
-+------------------------------------------+---------------------+------------------------+------------------+
-| Boundaries hold the background stress    | ``heldbackground``  |                        | :math:`0`        |
-+------------------------------------------+---------------------+------------------------+------------------+
++------------------------------------------+----------------------+------------------------+------------------+
+| Parameter                                | SeisSol name         | Abbreviation           | Default          |
++==========================================+======================+========================+==================+
+| Breakage rate                            | ``breakagerate``     | :math:`C_B`            | :math:`0`        |
++------------------------------------------+----------------------+------------------------+------------------+
+| Healing rate                             | ``healingrate``      | :math:`C_h`            | :math:`0`        |
++------------------------------------------+----------------------+------------------------+------------------+
+| Width of the damage-breakage transition  | ``betaalpha``        | :math:`\beta_\alpha`   | :math:`1`        |
++------------------------------------------+----------------------+------------------------+------------------+
+| Granular branch coefficients             | ``ab0`` ... ``ab3``  | :math:`a_0 \dots a_3`  | :math:`0`        |
++------------------------------------------+----------------------+------------------------+------------------+
+| Boundaries hold the background stress    | ``heldbackground``   |                        | :math:`0`        |
++------------------------------------------+----------------------+------------------------+------------------+
+| Where damage and breakage stop growing   | ``damagesaturation`` |                        | ``critical``     |
++------------------------------------------+----------------------+------------------------+------------------+
 
 The defaults reproduce a run with damage but without breakage or healing,
 which is the configuration the model is usually first compared against. Such a

@@ -136,6 +136,10 @@ struct DamageMaterial : public Material {
   /// its perturbation of backgroundStress, zero otherwise. A number rather
   /// than a flag, since the kernels take it as a factor.
   double backgroundHeld{};
+  /// One where the damage and the breakage grow until the largest of either at
+  /// the nodes of a cell reaches one (DamageSaturation::One), zero where the
+  /// damage stops at the critical damage. A number for the same reason.
+  double saturateAtOne{};
 
   double epsInitXX{};
   double epsInitYY{};
@@ -350,6 +354,7 @@ struct DamageMaterial : public Material {
     betaAlpha = damage.betaAlpha;
     aB = damage.granular;
     backgroundHeld = damage.heldBackground ? 1.0 : 0.0;
+    saturateAtOne = damage.saturation == initializer::parameters::DamageSaturation::One ? 1.0 : 0.0;
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }

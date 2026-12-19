@@ -1935,10 +1935,11 @@ seissol_add_minitest(
 
 # A damage that grows through the critical damage of its strain direction, uniformly on a periodic
 # mesh (material-damage-breakage.yaml), with a breakage that grows at ten times its rate and a
-# granular branch to take over: the damage stops at the critical damage of a uniaxial extension,
-# 0.692, where the shear modulus of the solid branch vanishes, the breakage with it, at some 0.35,
-# and the state stays uniform, and so at rest. The quadratic coefficient of the critical damage,
-# compiled wrong, put it at 0.592 (an operand yateto extended in place; see 45c3c15 there).
+# granular branch to take over, under both rules of where the two stop (damagesaturation). Under
+# the critical one the damage stops at the critical damage, 0.692, and the breakage with it, at
+# some 0.35; under the one of Niu et al. both grow on, the breakage to one and the damage, slowed by
+# it, to some 0.785. Either way the state stays uniform, and so at rest: past the critical damage it
+# is the breakage that keeps the blend of the two branches carrying waves.
 seissol_add_minitest(
     NAME damage-breakage-critical
     MESH periodic324
@@ -1949,9 +1950,23 @@ seissol_add_minitest(
     THREADS 4
     REQUIRE equations=damage
     SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
-        "equations.ab0=1.263e10" "equations.ab2=2.09e10"
+        "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='critical'"
     NO_SNAPSHOT
     ACTIVITY "alpha:0.68" "alpha:<0.70" "breakage:0.2" "breakage:<0.5" "v1|v2|v3:<1e-10"
+    LABELS "smoke;damage")
+seissol_add_minitest(
+    NAME damage-breakage-one
+    MESH periodic324
+    PARAMETERS wave.par
+    MATERIAL material-damage-breakage.yaml
+    STEPS 512
+    TIMESTEP 6.103515625e-05
+    THREADS 4
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
+        "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='one'"
+    NO_SNAPSHOT
+    ACTIVITY "alpha:0.75" "breakage:0.99" "v1|v2|v3:<1e-10"
     LABELS "smoke;damage")
 
 # The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
