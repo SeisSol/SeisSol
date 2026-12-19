@@ -7,6 +7,8 @@
 
 #include "InitMesh.h"
 
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -16,6 +18,9 @@
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
+#include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
@@ -28,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mpi.h>
@@ -280,6 +286,34 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
         seissol::solver::configCostFactors(configs, seissolParams.runConfigs.config, measure);
   }
 
+  // What a face of dynamic rupture costs the cells at it, from the loops of the friction law of the
+  // run, where it asks for that (SEISSOL_MINISEISSOL_DR); otherwise, it weighs
+  // vertexWeightDynamicRupture. Measured with Mini SeisSol even on a single rank, as asked for.
+  std::vector<double> ruptureFaceCostFactors;
+  const auto& drParameters = seissolParams.drParameters;
+  if (seissolInstance.env().get<bool>("MINISEISSOL_DR", false) &&
+      drParameters.isDynamicRuptureEnabled &&
+      drParameters.frictionLawType != seissol::dr::misc::FrictionLawType::NoFault) {
+    const seissol::proxy::FrictionLaw frictionLaw{
+        .type = static_cast<std::uint32_t>(drParameters.frictionLawType),
+        .thermalPressurization = drParameters.isThermalPressureOn,
+        .coupledTimeSolve =
+            drParameters.rsTimeSolve == seissol::initializer::parameters::RsTimeSolve::Coupled};
+    ruptureFaceCostFactors = seissol::solver::ruptureFaceCostFactors(
+        configs, seissolParams.runConfigs.config, frictionLaw, miniSeisSolEnabled);
+    const auto weightElement = seissolParams.timeStepping.vertexWeight.weightElement;
+    for (std::size_t config = 0; config < ruptureFaceCostFactors.size(); ++config) {
+      if (ruptureFaceCostFactors[config] > 0) {
+        logInfo() << "A face of dynamic rupture weighs"
+                  << std::llround(static_cast<double>(weightElement) *
+                                  ruptureFaceCostFactors[config])
+                  << "at a cell of" << configName(configValue(static_cast<ConfigId>(config)))
+                  << "(vertexWeightElement" << weightElement << ", vertexWeightDynamicRupture"
+                  << seissolParams.timeStepping.vertexWeight.weightDynamicRupture << ").";
+      }
+    }
+  }
+
   seissol::Stopwatch watch;
   watch.start();
 
@@ -300,6 +334,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
           seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
       .faceMap = &faceMap,
       .configCostFactors = std::move(configCostFactors),
+      .ruptureFaceCostFactors = std::move(ruptureFaceCostFactors),
       .weightAdjustedCostShares = AnyWeightAdjustable
                                       ? seissol::solver::weightAdjustedCostShares(configs)
                                       : std::vector<double>{},

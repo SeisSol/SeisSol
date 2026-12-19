@@ -47,6 +47,7 @@ Clustering::Clustering(const ClusteringConfig& config,
       vertexWeightDynamicRupture_(config.vertexWeightDynamicRupture),
       vertexWeightFreeSurfaceWithGravity_(config.vertexWeightFreeSurfaceWithGravity),
       faceMap_(config.faceMap), configCostFactors_(config.configCostFactors),
+      ruptureFaceCostFactors_(config.ruptureFaceCostFactors),
       weightAdjustedCostShares_(config.weightAdjustedCostShares),
       curvedCostShares_(config.curvedCostShares),
       ltsUnsupportedMaterial_(config.ltsUnsupportedMaterial) {}
@@ -183,6 +184,13 @@ std::vector<std::uint64_t>
         std::llround(static_cast<double>(vertexWeightElement_) * configCostFactors_[config]);
     elementWeights[config] = static_cast<std::uint64_t>(std::max<long long>(1, weight));
   }
+  // what a face of dynamic rupture adds to a cell of each configuration
+  std::vector<std::uint64_t> ruptureWeights(builtConfigCount(), vertexWeightDynamicRupture_);
+  for (std::size_t config = 0; config < ruptureFaceCostFactors_.size(); ++config) {
+    const auto weight =
+        std::llround(static_cast<double>(vertexWeightElement_) * ruptureFaceCostFactors_[config]);
+    ruptureWeights[config] = static_cast<std::uint64_t>(std::max<long long>(0, weight));
+  }
   // and what a weight-adjusted cell of it adds, in proportion to that
   std::vector<std::uint64_t> weightAdjustedWeights(builtConfigCount(), 0);
   for (std::size_t config = 0; config < weightAdjustedCostShares_.size(); ++config) {
@@ -215,12 +223,12 @@ std::vector<std::uint64_t>
       freeSurfaceWithGravity += (faceType == FaceType::FreeSurfaceGravity) ? 1 : 0;
     }
 
-    const auto costDynamicRupture = vertexWeightDynamicRupture_ * dynamicRupture;
-    const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
     // the configuration the cell computes in: a companion of the one of its group where it needs
     // one itself (its neighbours may ask for more once the mesh is partitioned)
     const auto config = runConfigs.configOfCell(
         groups[cell], timesteps.variants.empty() ? 0 : (timesteps.variants[cell] & 3U));
+    const auto costDynamicRupture = ruptureWeights[config] * dynamicRupture;
+    const auto costDisplacement = vertexWeightFreeSurfaceWithGravity_ * freeSurfaceWithGravity;
     const auto costElement = elementWeights[config];
     const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
                                 ? weightAdjustedWeights[config]

@@ -75,6 +75,8 @@ The proxy runs the kernels in one of three modes (``--mode``):
 The kernel and the cluster mode count the same FLOPs for the same kernels; the friction law counts none.
 Mini SeisSol runs in the cluster mode.
 
+.. _proxy-friction-laws:
+
 Friction laws
 ~~~~~~~~~~~~~
 

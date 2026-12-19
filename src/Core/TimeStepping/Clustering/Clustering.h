@@ -30,6 +30,10 @@ struct ClusteringConfig {
   /// The cost of a cell of each configuration relative to vertexWeightElement, indexed by the id of
   /// the configuration; empty if a cell costs the same in all of them.
   std::vector<double> configCostFactors;
+  /// What a face of dynamic rupture costs a cell at it, relative to vertexWeightElement, indexed by
+  /// the id of the configuration of the cell (see solver::ruptureFaceCostFactors); empty if a face
+  /// weighs vertexWeightDynamicRupture in all of them.
+  std::vector<double> ruptureFaceCostFactors;
   /// What a weight-adjusted cell of each configuration adds to the cost of a cell of it, in
   /// proportion to the work of a cell whose faces are all regular, indexed by the id of the
   /// configuration (see WeightAdjustable); empty where no cell can be weight-adjusted.
@@ -103,6 +107,7 @@ class Clustering {
   std::uint64_t vertexWeightFreeSurfaceWithGravity_{};
   const FaceMap* faceMap_{nullptr};
   std::vector<double> configCostFactors_;
+  std::vector<double> ruptureFaceCostFactors_;
   std::vector<double> weightAdjustedCostShares_;
   std::vector<double> curvedCostShares_;
   std::string ltsUnsupportedMaterial_;

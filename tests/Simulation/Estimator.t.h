@@ -8,9 +8,12 @@
 #include <doctest.h>
 
 #include "Alignment.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Kernels/Common.h"
+#include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <cmath>
 #include <cstddef>
@@ -98,5 +101,45 @@ TEST_CASE("Host-device switch" * doctest::test_suite("solver")) {
 }
 
 */
+
+TEST_CASE("Cost factors of the faces of dynamic rupture from their FLOPs" *
+          doctest::test_suite("solver")) {
+#ifdef ACL_DEVICE
+  // the proxy runs on the device, as in a run
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+#endif
+
+  const auto count = builtConfigCount();
+  std::vector<ConfigId> configs(count);
+  std::iota(configs.begin(), configs.end(), ConfigId{0});
+
+  // a law the proxy has a benchmark of: a face costs something at the cells of the materials with
+  // dynamic rupture, and nothing at the others
+  const auto factors =
+      solver::ruptureFaceCostFactors(configs, 0, proxy::FrictionLaw{.type = 16}, false);
+  REQUIRE(factors.size() == count);
+  for (std::size_t config = 0; config < count; ++config) {
+    CAPTURE(config);
+    const bool rupture = dispatchConfig(static_cast<ConfigId>(config), [](auto cfg) {
+      using Cfg = decltype(cfg);
+      return model::MaterialOf<Cfg>::SupportsDR;
+    });
+    CHECK(std::isfinite(factors[config]));
+    if (rupture) {
+      CHECK(factors[config] > 0.0);
+    } else {
+      CHECK(factors[config] == 0.0);
+    }
+  }
+
+  // one it has none of: the parameter weighs a face
+  CHECK(solver::ruptureFaceCostFactors(configs, 0, proxy::FrictionLaw{.type = 2}, false).empty());
+
+#ifdef ACL_DEVICE
+  device.api().finalize();
+#endif
+}
 
 } // namespace seissol::unit_test
