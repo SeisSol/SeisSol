@@ -177,6 +177,23 @@ struct CurvedCell {
   }
 
   /**
+   * Whether the face `face` is straight where its flux is integrated: whether its normal at each of
+   * those points is `normal`, the unit normal of the plane through its vertices.
+   */
+  template <typename FaceTransformT>
+  static bool straightFace(const FaceTransformT& face, const CoordinateT& normal) {
+    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+      const auto pointNormal = face.faceAlignedBasis(facePoint(node))[0].normalized();
+      for (std::size_t d = 0; d < Cell::Dim; ++d) {
+        if (std::abs(pointNormal(d) - normal[d]) > 1e-10) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * The rows of a constant inverse Jacobian -- the one of a straight-sided cell -- written into
    * LocalIntegrationData::referenceGradients in whichever layout the build carries them: once, or
    * at every point the operator is formed at.

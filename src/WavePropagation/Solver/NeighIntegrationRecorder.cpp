@@ -118,7 +118,6 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
   const auto& cellInformation = currentLayer_->var<LTS::CellInformation>()[cell];
   void* neighborBuffer = currentLayer_->var<LTS::FaceNeighborsDevice>()[cell][face];
   const auto neighborConfig = cellInformation.neighborConfigIds[face];
-  real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
 
   dispatchConfig(neighborConfig, [&](auto neighborCfg) {
     using NeighborCfg = decltype(neighborCfg);
@@ -158,10 +157,16 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
         auto* coupling = currentLayer_->var<LTS::CouplingDevice>(Cfg())[cell][face];
         assert(coupling != nullptr);
         coupling_.at(Family).push_back(coupling);
-        // the corrector applies the flux of the cell alone to the converted trace, and the jump of
-        // the cell's own trace against zero (see kernels::applyFaceCorrectors)
-        neighborTraces_[cell][face] = zeroTrace;
-        coupledTraces_[cell][face] = converted;
+        if constexpr (kernels::CoupledIntoNeighborTrace<Cfg>) {
+          // read as the trace of a neighbor of the configuration of the layer
+          neighborTraces_[cell][face] = converted;
+        } else {
+          // the corrector applies the flux of the cell alone to the converted trace, and the jump
+          // of the cell's own trace against zero (see kernels::applyFaceCorrectors)
+          neighborTraces_[cell][face] =
+              currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);
+          coupledTraces_[cell][face] = converted;
+        }
       }
     } else {
       logError() << "The faces between the configurations"

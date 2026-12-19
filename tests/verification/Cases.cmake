@@ -798,6 +798,56 @@ foreach (pair
       LABELS "null;interaction")
 endforeach()
 
+# The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
+# CURVILINEAR), named by the parameter file, which takes precedence over the configuration the case
+# runs in: its material is constant in each cell, so the companion computes what its
+# configuration does, its faces towards the far half of another configuration included. There it
+# takes the far half at the points of the face as a half space of its own medium with the impedances
+# of the far half (model::equivalentFaceMaterial) and converts the trace of the far half into its own
+# quantities (kernels::CoupledIntoNeighborTrace). Compared with the run of its configuration, the
+# receivers differ by rounding, of the single precision where a half computes in it (against the
+# largest value of a quantity, as one that passes through zero rounds in single precision far above
+# its value there); an error at the faces gives a difference of order one, and one in the
+# filtration of a poroelastic far half one of the order of its share in the traction. (Without an
+# anisotropic far half: a companion does not meet an anisotropic solid yet.)
+foreach (pair
+    elastic-o6-f64:acoustic-o4-f64:solid-fluid
+    elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
+    acoustic-o4-f64:elastic-o6-f64:fluid-solid
+    elastic-o6-f64:poroelastic-o5-f64:solid-poro
+    viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
+    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  set(tolerance 1e-10)
+  if (near MATCHES "-f32" OR far MATCHES "-f32")
+    set(tolerance 1e-4)
+  endif()
+  foreach (variant nodal curved)
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+        SET "equations.Configuration='${near}-${variant}'" "equations.ConfigMap='2:${far}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+  endforeach()
+endforeach()
+
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
 # problem as one with both halves elastic, apart from rounding, the Riemann problem at the plane

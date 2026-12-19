@@ -33,6 +33,7 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
@@ -120,6 +121,97 @@ void faceMaterials(const MaterialT* ownSamples,
   for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
     own[node] = ownSamples[node];
     neighbor[node] = neighborSamples[renumbering[node]];
+  }
+}
+
+/// Whether the medium of the configuration `Cfg` is a fluid: whether its traction on a face is a
+/// scalar.
+template <typename Cfg>
+constexpr bool FluidConfig =
+    model::roleKind(model::RiemannQuantitiesOf<model::MaterialOf<Cfg>>::PrimaryGroups,
+                    model::FaceRole::Traction) == model::QuantityKind::Scalar;
+
+/// Whether the matrix of writeTraceConversion takes the normal of the face, as the one normal of
+/// all of its points: where a fluid reads the normal traction of a solid.
+template <typename Cfg, typename NeighborCfg>
+constexpr bool TraceConversionTakesNormal = FluidConfig<Cfg> && !FluidConfig<NeighborCfg>;
+
+/// Writes to `data` the matrix of a face with the normal `normal` with which a cell of the
+/// configuration `Cfg` converts the canonical form of the family of a neighbor of the configuration
+/// `NeighborCfg` into its own quantities, as the trace of a neighbor of its own medium
+/// (kernels::CoupledIntoNeighborTrace): the stress of a solid into the stress, a fluid's pressure
+/// into the normal stresses of a solid, the normal traction of a solid into the pressure of a
+/// fluid; the velocity into the velocity. The pore pressure of a poroelastic solid stays behind, as
+/// at the sealed face a solid without pores makes. Its filtration stops there, and its impedance
+/// couples that to its normal traction (model::faceImpedance, model::interfaceGodunov): seen from a
+/// solid without pores, its normal traction is the one plus Z_n4 times the filtration across the
+/// face, which a normal stress Z_n4 (q n) n n^T more gives (model::equivalentFaceMaterial takes the
+/// rest of its impedance). The neighbor is given by its material at the points of the face,
+/// `neighborSamples`; the matrix is one for the face, so it takes the mean of Z_n4 over them.
+template <typename Cfg, typename NeighborCfg, std::size_t SampleCount>
+void writeTraceConversion(
+    Real<Cfg>* data,
+    const CoordinateT& normal,
+    const std::array<model::MaterialOf<NeighborCfg>, SampleCount>& neighborSamples) {
+  using Own = model::RiemannQuantitiesOf<model::MaterialOf<Cfg>>;
+  using Neighbor = model::RiemannQuantitiesOf<model::MaterialOf<NeighborCfg>>;
+  constexpr auto OwnTraction = model::roleOffset(Own::PrimaryGroups, model::FaceRole::Traction);
+  constexpr auto OwnVelocity = model::roleOffset(Own::PrimaryGroups, model::FaceRole::Velocity);
+  constexpr auto NeighborTraction =
+      model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::Traction);
+  constexpr auto NeighborVelocity =
+      model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::Velocity);
+  constexpr bool OwnFluid = FluidConfig<Cfg>;
+  constexpr bool NeighborFluid = FluidConfig<NeighborCfg>;
+
+  auto view = couplingViewOf<Cfg, NeighborCfg>(data);
+  view.setZero();
+  // rows: the quantities of the neighbor; columns: those of the cell
+  if constexpr (!OwnFluid && !NeighborFluid) {
+    for (std::size_t i = 0; i < 6; ++i) {
+      view(NeighborTraction + i, OwnTraction + i) = 1;
+    }
+  } else if constexpr (!OwnFluid && NeighborFluid) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      view(NeighborTraction, OwnTraction + i) = 1;
+    }
+  } else if constexpr (OwnFluid && !NeighborFluid) {
+    // the normal traction n.s.n, with the stress in Voigt order (xx, yy, zz, xy, yz, xz)
+    const std::array<double, 6> weights{normal[0] * normal[0],
+                                        normal[1] * normal[1],
+                                        normal[2] * normal[2],
+                                        2 * normal[0] * normal[1],
+                                        2 * normal[1] * normal[2],
+                                        2 * normal[0] * normal[2]};
+    for (std::size_t i = 0; i < 6; ++i) {
+      view(NeighborTraction + i, OwnTraction) = static_cast<Real<Cfg>>(weights[i]);
+    }
+  }
+  for (std::size_t i = 0; i < 3; ++i) {
+    view(NeighborVelocity + i, OwnVelocity + i) = 1;
+  }
+  if constexpr (!OwnFluid &&
+                model::roleExtent(Neighbor::PrimaryGroups, model::FaceRole::ExtraVelocity) > 0) {
+    constexpr auto NeighborFiltration =
+        model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::ExtraVelocity);
+    double filtrationImpedance = 0;
+    for (const auto& sample : neighborSamples) {
+      filtrationImpedance += model::faceImpedance(sample)(0, 3);
+    }
+    filtrationImpedance /= static_cast<double>(SampleCount);
+    // n n^T in Voigt order (xx, yy, zz, xy, yz, xz)
+    const std::array<double, 6> normalNormal{normal[0] * normal[0],
+                                             normal[1] * normal[1],
+                                             normal[2] * normal[2],
+                                             normal[0] * normal[1],
+                                             normal[1] * normal[2],
+                                             normal[0] * normal[2]};
+    for (std::size_t k = 0; k < 3; ++k) {
+      for (std::size_t i = 0; i < 6; ++i) {
+        view(NeighborFiltration + k, OwnTraction + i) =
+            static_cast<Real<Cfg>>(filtrationImpedance * normal[k] * normalNormal[i]);
+      }
+    }
   }
 }
 
@@ -318,7 +410,18 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               model::sideConductance(materialLocal, regionBoundary),
               model::sideConductance(neighborMaterial, regionBoundary));
           if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
-            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
+                          kernels::CoupledIntoNeighborTrace<Cfg>) {
+              if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
+                // its flux at the points of the face, with the neighbor as a material of the
+                // medium of the cell there, and the matrix that converts the trace of the
+                // neighbor (see below); none of the matrices here
+                interfaceState = true;
+                return;
+              }
+            }
+            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
+                          !kernels::CoupledIntoNeighborTrace<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
                 // the Godunov state of the cell goes into AplusT, and the contribution of the
                 // neighbor into the coupling matrix of the face, with which the time integral of
@@ -481,12 +584,63 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               faceMaterials<Cfg>(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
               dispatchConfig(neighborConfig, [&](auto neighborCfg) {
                 using NeighborCfg = decltype(neighborCfg);
-                if constexpr (!std::is_same_v<model::MaterialOf<NeighborCfg>, FaceMaterialT>) {
-                  logError() << "A face between a cell of a companion configuration (whose "
-                                "material varies inside it, or which is curved) and a cell of "
-                                "another medium is not supported yet:"
-                             << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
-                             << configName(configValue(neighborConfig)).c_str();
+                using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
+                if constexpr (!std::is_same_v<NeighborMaterialT, FaceMaterialT>) {
+                  // A neighbor of another medium: at each point of the face, a material of the
+                  // medium of the cell with the impedances of the neighbor there
+                  // (model::equivalentFaceMaterial), from its samples where it has them at the
+                  // same points, else from its one material; and, of another family, the matrix
+                  // that converts its trace into the quantities of the cell.
+                  std::array<NeighborMaterialT, FluxFaceNodes<Cfg>> neighborSamples{};
+                  if constexpr (NodalFlux<NeighborCfg> &&
+                                FluxFaceNodes<NeighborCfg> == FluxFaceNodes<Cfg>) {
+                    const auto& renumbering = generated::OperatorTables<Cfg>::
+                        FaceOrientationPermutations[cellInformation[cell].faceRelations[side][1]];
+                    const auto* samples = faceSamples.atFace<NeighborCfg>(
+                        neighborPosition, cellInformation[cell].faceRelations[side][0]);
+                    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+                      neighborSamples[node] = samples[renumbering[node]];
+                    }
+                  } else {
+                    neighborSamples.fill(
+                        ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
+                  }
+                  for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+                    const auto equivalent =
+                        model::equivalentFaceMaterial(ownAtFace[node], neighborSamples[node]);
+                    if (!equivalent.has_value()) {
+                      logError() << "A face between a cell of a companion configuration (whose "
+                                    "material varies inside it, or which is curved) and a cell "
+                                    "of an anisotropic solid, or between a fluid of a companion "
+                                    "and a poroelastic solid, is not supported yet:"
+                                 << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
+                                 << configName(configValue(neighborConfig)).c_str();
+                    }
+                    neighborAtFace[node] = equivalent.value();
+                  }
+                  if constexpr (!model::SameFamily<FaceMaterialT, NeighborMaterialT> &&
+                                kernels::CoupledConvertible<Cfg, NeighborCfg> &&
+                                kernels::CoupledIntoNeighborTrace<Cfg>) {
+                    if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
+                      assert(coupling[cell][side] != nullptr);
+                      writeTraceConversion<Cfg, NeighborCfg>(
+                          coupling[cell][side], normal, neighborSamples);
+                      if constexpr (Curvilinear<Cfg> &&
+                                    TraceConversionTakesNormal<Cfg, NeighborCfg>) {
+                        // the normal traction at a point of a curved face takes the normal there,
+                        // which the one matrix of the face does not have
+                        if (!CurvedCell<Cfg>::straightFace(
+                                *seissol::geometry::faceTransformOf(meshId, side, meshReader),
+                                normal)) {
+                          logError() << "A curved face between a fluid of a companion "
+                                        "configuration and a solid of another family is not "
+                                        "supported yet:"
+                                     << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
+                                     << configName(configValue(neighborConfig)).c_str();
+                        }
+                      }
+                    }
+                  }
                 } else if constexpr (NodalFlux<NeighborCfg>) {
                   std::array<FaceMaterialT, FluxFaceNodes<Cfg>> unused{};
                   faceMaterials<NeighborCfg>(

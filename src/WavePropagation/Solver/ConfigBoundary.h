@@ -57,6 +57,12 @@ namespace seissol::kernels {
  * face (AminusT) is its own flux alone; the corrector applies it to the converted trace apart from
  * the jump of the two traces, for which the neighbor's trace is zero there (see
  * kernels::applyFaceCorrectors).
+ *
+ * A companion whose faces carry their flux at their points has no such matrix of the side of the
+ * neighbor: it converts the trace of a neighbor of another family into its own quantities, with
+ * the matrix of the face, and its corrector reads that as the trace of a neighbor of its own
+ * configuration (CoupledIntoNeighborTrace), with the neighbor as a material of its own medium at
+ * the points of the face (model::equivalentFaceMaterial).
  */
 template <typename Cfg, typename NeighborCfg>
 constexpr bool FamilyConvertible =
@@ -68,6 +74,15 @@ constexpr bool FamilyConvertible =
 /// The family of the configuration `Cfg` among the families of the code generator.
 template <typename Cfg>
 constexpr std::size_t FamilyOf = model::familyIndex<model::MaterialOf<Cfg>>();
+
+/// Whether a cell of the configuration `Cfg` reads the converted trace of a neighbor of another
+/// family as the trace of a neighbor of its own configuration (a companion whose faces carry their
+/// flux at their points, whose corrector reads it through the reflection of the face), rather than
+/// as the contribution of the neighbor to the Godunov state that its corrector applies apart (see
+/// kernels::applyFaceCorrectors).
+template <typename Cfg>
+constexpr bool CoupledIntoNeighborTrace =
+    generated::ConfigBoundaryKernels<Cfg>::CoupledIntoNeighborTrace;
 
 /// The conversion of Convertible between configurations of different families.
 template <typename Cfg, typename NeighborCfg>
@@ -188,7 +203,9 @@ class ConfigBoundary {
    * the cell and converts it into `traceBuffers`. A neighbor of the same family has its trace
    * pointed to by `neighborTraces`; a neighbor of another family, which takes the coupling matrix
    * of the face (`coupling`), by `coupledTraces`, with `zeroTrace` in `neighborTraces` (see
-   * kernels::applyFaceCorrectors). The other faces are left as they are.
+   * kernels::applyFaceCorrectors), unless the cell reads it as the trace of a neighbor of its own
+   * configuration (CoupledIntoNeighborTrace), by `neighborTraces` then. The other faces are left as
+   * they are.
    */
   void computeNeighborTraces(const CellLocalInformation& cellInformation,
                              const std::array<real*, Cell::NumFaces>& coupling,
