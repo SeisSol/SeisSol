@@ -844,14 +844,19 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       // what the impedance of a point needs besides the state there, from the material of the two
       // sides at the point, as the impedances above; the strain a side carries before the first
       // timestep is given in the frame of the mesh, and the state a point reads in the frame of the
-      // face, so it is turned once, here
+      // face (the one of the fault, in which its initial stress is given), so it is turned once,
+      // here
       auto& parameters = nodalImpedanceParams[ltsFace];
       static_assert(std::remove_reference_t<decltype(parameters)>::Count ==
                         seissol::dr::ImpedancePoints<Cfg>,
                     "the parameters of the impedance are read where the impedances are");
       for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
-        seissol::model::damage::setNodalImpedanceParameters(
-            plusAtPoints[point], minusAtPoints[point], bond, parameters.values[point]);
+        seissol::model::damage::setNodalImpedanceParameters(plusAtPoints[point],
+                                                            minusAtPoints[point],
+                                                            fault[meshFace].normal,
+                                                            fault[meshFace].tangent1,
+                                                            fault[meshFace].tangent2,
+                                                            parameters.values[point]);
       }
     }
     if constexpr (NodalFaultFlux<Cfg>) {

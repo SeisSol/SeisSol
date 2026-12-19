@@ -59,13 +59,45 @@ struct NodalImpedanceParameters {
   RealT epsInitMinus[6]{};
 };
 
-/// Fills what the impedance of a node needs from the damaged material of the two sides of a face.
-/// `rotation` is the bond matrix of the face (model::getBondMatrix of its normal and tangents), by
-/// which the strain each side carries before the first timestep turns into the frame of the face.
-template <typename RealT>
+/// The symmetric tensor `tensor`, in the Voigt order of the quantities (xx, yy, zz, xy, yz, xz) and
+/// with its tensor components, in the frame of a face of the normal `normal` and the tangents
+/// `tangent1` and `tangent2`, in the same order: its components along the normal and the tangents,
+/// as transformations::inverseSymmetricTensor2RotationMatrix turns the initial stress of a fault.
+/// (Not with model::getBondMatrix, which turns a stiffness in the order of a stiffness.)
+template <typename VectorT>
+std::array<double, 6> inFaceFrame(const std::array<double, 6>& tensor,
+                                  const VectorT& normal,
+                                  const VectorT& tangent1,
+                                  const VectorT& tangent2) {
+  constexpr std::size_t Pairs[6][2] = {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}};
+  double full[3][3]{};
+  for (std::size_t c = 0; c < 6; ++c) {
+    full[Pairs[c][0]][Pairs[c][1]] = tensor[c];
+    full[Pairs[c][1]][Pairs[c][0]] = tensor[c];
+  }
+  const std::array<const VectorT*, 3> axes{&normal, &tangent1, &tangent2};
+  std::array<double, 6> result{};
+  for (std::size_t c = 0; c < 6; ++c) {
+    const auto& first = *axes[Pairs[c][0]];
+    const auto& second = *axes[Pairs[c][1]];
+    for (std::size_t i = 0; i < 3; ++i) {
+      for (std::size_t j = 0; j < 3; ++j) {
+        result[c] += first[i] * full[i][j] * second[j];
+      }
+    }
+  }
+  return result;
+}
+
+/// Fills what the impedance of a node needs from the damaged material of the two sides of a face
+/// with the normal `normal` and the tangents `tangent1` and `tangent2`, in whose frame the strain
+/// each side carries before the first timestep is kept.
+template <typename RealT, typename VectorT>
 void setNodalImpedanceParameters(const DamageMaterial& plus,
                                  const DamageMaterial& minus,
-                                 const std::array<double, 36>& rotation,
+                                 const VectorT& normal,
+                                 const VectorT& tangent1,
+                                 const VectorT& tangent2,
                                  NodalImpedanceParameters<RealT>& parameters) {
   parameters.rhoPlus = static_cast<RealT>(plus.rho);
   parameters.lambda0Plus = static_cast<RealT>(plus.lambda0);
@@ -82,30 +114,22 @@ void setNodalImpedanceParameters(const DamageMaterial& plus,
     parameters.granularMinus[k] = static_cast<RealT>(minus.aB[k]);
   }
 
-  // A strain in tensor components rotates with the matrix a stress rotates
-  // with; only the engineering convention, which doubles the shear, would
-  // need the other one.
-  const std::array<double, 6> plusStrain{plus.epsInitXX,
-                                         plus.epsInitYY,
-                                         plus.epsInitZZ,
-                                         plus.epsInitXY,
-                                         plus.epsInitYZ,
-                                         plus.epsInitXZ};
-  const std::array<double, 6> minusStrain{minus.epsInitXX,
-                                          minus.epsInitYY,
-                                          minus.epsInitZZ,
-                                          minus.epsInitXY,
-                                          minus.epsInitYZ,
-                                          minus.epsInitXZ};
-  for (std::size_t row = 0; row < 6; ++row) {
-    double rotatedPlus = 0.0;
-    double rotatedMinus = 0.0;
-    for (std::size_t col = 0; col < 6; ++col) {
-      rotatedPlus += rotation[row * 6 + col] * plusStrain[col];
-      rotatedMinus += rotation[row * 6 + col] * minusStrain[col];
-    }
-    parameters.epsInitPlus[row] = static_cast<RealT>(rotatedPlus);
-    parameters.epsInitMinus[row] = static_cast<RealT>(rotatedMinus);
+  const auto strainOf = [&](const DamageMaterial& material) {
+    return inFaceFrame(std::array<double, 6>{material.epsInitXX,
+                                             material.epsInitYY,
+                                             material.epsInitZZ,
+                                             material.epsInitXY,
+                                             material.epsInitYZ,
+                                             material.epsInitXZ},
+                       normal,
+                       tangent1,
+                       tangent2);
+  };
+  const auto plusFace = strainOf(plus);
+  const auto minusFace = strainOf(minus);
+  for (std::size_t c = 0; c < 6; ++c) {
+    parameters.epsInitPlus[c] = static_cast<RealT>(plusFace[c]);
+    parameters.epsInitMinus[c] = static_cast<RealT>(minusFace[c]);
   }
 }
 

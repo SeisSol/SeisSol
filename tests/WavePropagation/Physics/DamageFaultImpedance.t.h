@@ -7,11 +7,14 @@
 
 #include <doctest.h>
 
+#include "Core/Numerical/Transformation.h"
+#include "WavePropagation/Physics/damage/Datastructures.h"
 #include "WavePropagation/Physics/damage/FaultImpedance.h"
 
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace seissol::unit_test {
 
@@ -191,6 +194,52 @@ TEST_CASE("The impedance of a point of a fault in a damaged material") {
       }
       CHECK(mapped == doctest::Approx(lateralFromTangent[row]).epsilon(1e-10));
     }
+  }
+}
+
+TEST_CASE("The initial strain of a fault in a damaged material, in the frame of its face") {
+  using seissol::model::DamageMaterial;
+  using seissol::model::damage::NodalImpedanceParameters;
+  DamageMaterial plus{};
+  plus.lambda0 = 3.2e10;
+  plus.mu0 = 3.0e10;
+  plus.epsInitXX = -2.0e-4;
+  plus.epsInitYY = 1.0e-4;
+  plus.epsInitZZ = -0.5e-4;
+  plus.epsInitXY = 3.0e-4;
+  plus.epsInitYZ = -1.0e-4;
+  plus.epsInitXZ = 2.0e-4;
+  const DamageMaterial minus = plus;
+  // a face in no particular position: its normal and tangents are no axes of the mesh, so that
+  // every component of the strain reaches every one in the frame of the face
+  const CoordinateT normal{1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0};
+  const CoordinateT tangent1{2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0};
+  const CoordinateT tangent2{-2.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0};
+  // the frame the state of a point is read in is the one the initial stress of a fault is turned
+  // into
+  struct Dense {
+    double values[36]{};
+    double& operator()(std::uint32_t row, std::uint32_t col) { return values[row * 6 + col]; }
+  } rotation;
+  seissol::transformations::inverseSymmetricTensor2RotationMatrix(
+      normal, tangent1, tangent2, rotation);
+  NodalImpedanceParameters<double> params{};
+  seissol::model::damage::setNodalImpedanceParameters(
+      plus, minus, normal, tangent1, tangent2, params);
+  const std::array<double, 6> strain{plus.epsInitXX,
+                                     plus.epsInitYY,
+                                     plus.epsInitZZ,
+                                     plus.epsInitXY,
+                                     plus.epsInitYZ,
+                                     plus.epsInitXZ};
+  for (std::size_t row = 0; row < 6; ++row) {
+    CAPTURE(row);
+    double turned = 0.0;
+    for (std::size_t col = 0; col < 6; ++col) {
+      turned += rotation(row, col) * strain[col];
+    }
+    CHECK(params.epsInitPlus[row] == doctest::Approx(turned).epsilon(1e-12));
+    CHECK(params.epsInitMinus[row] == doctest::Approx(turned).epsilon(1e-12));
   }
 }
 
