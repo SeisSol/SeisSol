@@ -144,6 +144,43 @@ void setPointwiseFaultFlux(
   }
 }
 
+/**
+ * The lift of one side of a fault face of the configuration `Cfg` where it reads two scales at each
+ * point (PointwiseFaultFlux without NodalFaultFlux: a damaged cell that may be curved, see the
+ * codegen damage.py, pointwiseFaultFlux): the rotation of each point back out of the coordinates of
+ * the fault, the scale of the point for the imposed velocity, and the same over the density of the
+ * side at the point for the imposed traction. `fluxScale` carries the sign of the side and the
+ * surface Jacobian at the point, without the inverse Jacobian determinant of the cell, which the
+ * cell applies after its faces have lifted.
+ *
+ * `atPoints` holds the material of the side at the points of the face, with the fused simulations
+ * innermost, as the impedances read it.
+ */
+template <typename Cfg, typename MaterialT, std::size_t Points>
+void setScaledPointwiseFaultFlux(
+    Real<Cfg>* target,
+    const Real<Cfg>* rotation,
+    const std::array<double, dr::misc::NumBoundaryGaussPoints<Cfg>>& fluxScale,
+    const std::array<MaterialT, Points>& atPoints) {
+  using Layout = kernels::FaultFluxLayout<Cfg>;
+  static_assert(!PointwiseFaultFlux<Cfg> || NodalFaultFlux<Cfg> ||
+                    PointwiseFaultFluxCount<Cfg> == 2,
+                "The lift of a damaged cell that may be curved reads two scales per point.");
+  static_assert(!PointwiseFaultFlux<Cfg> ||
+                    Points >= dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations,
+                "The fault lift reads more points than the material is given at.");
+
+  std::fill_n(target, Layout::Size, static_cast<Real<Cfg>>(0));
+  std::copy_n(rotation, Layout::RotationSize, target + Layout::RotationOffset);
+  for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+    // the material is one field, so every fused simulation sees the same at a point
+    const double density = atPoints[point * Cfg::NumSimulations].getDensity();
+    target[Layout::coefficientOffset(0) + point] = static_cast<Real<Cfg>>(fluxScale[point]);
+    target[Layout::coefficientOffset(1) + point] =
+        static_cast<Real<Cfg>>(fluxScale[point] / density);
+  }
+}
+
 } // namespace seissol::initializer
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_FAULTFLUX_H_

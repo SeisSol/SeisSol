@@ -40,6 +40,7 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/Setup.h"           // IWYU pragma: keep
@@ -454,13 +455,25 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       const auto& dip = frame.faultDirections.dip;
       const auto& jacobiT2d = transform.jacobianT2d;
 
+      // what crosses the face rotates as what a cell transports, into the frame of the point: the
+      // face's, unless the face may be curved and the point has its own (as writeFaultRotation and
+      // faultFaceAtPoints of the setup do)
+      [[maybe_unused]] alignas(Alignment) real transportRotation[tensor::TinvT<Cfg>::size()]{};
       if constexpr (kernels::TransportsMoreThanState<Cfg>) {
-        // what crosses the face rotates as what a cell transports, by the rotation of the face (a
-        // damaged cell is never curved, so the point has the frame of the face)
-        const auto* rotation =
-            local.layer->template var<DynamicRupture::GodunovData>(Cfg())[local.ltsId].dataTinvT;
-        kernel.TinvT = rotation;
-        traceKernel.TinvT = rotation;
+        alignas(Alignment) real transportTinvData[tensor::transportTinv<Cfg>::size()]{};
+        auto transportTinv = init::transportTinv<Cfg>::view::create(transportTinvData);
+        seissol::model::detail::writeRotationBlocks<true>(
+            seissol::model::MaterialOf<Cfg>::TransportGroups,
+            normal,
+            tangent1,
+            tangent2,
+            transportTinv);
+        init::TinvT<Cfg>::view::create(transportRotation)
+            .forall([&transportTinv](const auto* entry, auto& value) {
+              value = transportTinv(entry[1], entry[0]);
+            });
+        kernel.TinvT = transportRotation;
+        traceKernel.TinvT = transportRotation;
       } else {
         kernel.Tinv = runtime::init::Tinv::view(Variant, transform.glbToFaceAlignedData.data());
         traceKernel.Tinv = transform.glbToFaceAlignedData.data();

@@ -74,7 +74,11 @@ def addKernels(
     # A curved fault face turns its frame along it, so it carries its rotation
     # at each of its points: into the coordinates of the fault, and back out of
     # them in the lift. Every point has the pattern of the face, packed by it.
-    curvilinear = getattr(aderdg, "curvilinear", False)
+    # Either scheme: the linear one of curved cells (curvilinear), and a damaged
+    # cell that may be curved (curvedCells), which rotates what it transports.
+    curvilinear = getattr(aderdg, "curvilinear", False) or getattr(
+        aderdg, "curvedCells", False
+    )
     TinvTPoints = Tensor(
         "TinvTPoints",
         (numPoints,) + tuple(trans_inv_spp_T.shape),
@@ -287,6 +291,9 @@ def addKernels(
         )
 
     faultFlux = faultFluxTensors(aderdg, numPoints)
+    if faultFlux is None:
+        # a lift per point of the solver's own (see pointwiseFaultFlux of the solver)
+        faultFlux = aderdg.pointwiseFaultFlux(numPoints)
     if faultFlux is None:
         nodalFluxGenerator = (
             lambda i, h: aderdg.extendedQTensor()["kp"]

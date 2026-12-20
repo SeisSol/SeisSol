@@ -32,7 +32,7 @@ from kernels.common import generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import FaceRole, QuantityGroup, QuantityKind
 from yateto import Scalar, Tensor
-from yateto.type import Datatype
+from yateto.type import AddressingMode, Datatype
 
 #: Position of the two internal variables on the quantity axis.
 ALPHA = 9
@@ -2103,6 +2103,63 @@ class DamageADERDG(NonLinearCK):
             * faceNormal["d"],
             fluxSolver["qp"] <= imposedFlux["qk"] * self.T["pk"],
         ]
+
+    def pointwiseFaultFlux(self, numPoints):
+        """The lift of a fault face per point, where a cell may be curved.
+
+        The flux of the imposed state is the one drFluxSolverStatements forms,
+        in the frame of the face: the imposed velocity into the strain rows,
+        the imposed traction over the density into the momentum rows. On a
+        curved face the frame and the scale turn from point to point, so the
+        face carries the two scales of each point -- the surface Jacobian there
+        for the velocity, and the same over the density for the traction --
+        with its rotation per point, and the two structures are constants (see
+        the codegen dynamic_rupture.py, pointwiseLift). No inverse Jacobian
+        determinant: the cell is weight-adjusted with it after its faces have
+        lifted (damageWeightAdjust).
+        """
+        if not self.curvedCells:
+            return None
+        nq = self.numQuantities()
+        rows = self.numTransportQuantities()
+
+        def pick(group):
+            start, stop = self.transportGroupSlice(group)
+            matrix = np.zeros((rows, stop - start))
+            for k in range(stop - start):
+                matrix[start + k, k] = 1.0
+            return matrix
+
+        # the normal slice of the tables: the frame of the face has the normal first
+        velocity = pick("v") @ fluxMap(VELOCITY_FLUX[0], 3, nq)
+        stress = pick("sigma") @ fluxMap(STRESS_FLUX[0], 6, nq)
+        structures = [
+            Tensor(
+                f"faultFluxStructure({position})",
+                (rows, nq),
+                spp={
+                    index: repr(float(matrix[index]))
+                    for index in zip(*np.nonzero(matrix))
+                },
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            for position, matrix in enumerate((velocity, stress))
+        ]
+        coefficients = [
+            Tensor(f"faultFluxCoefficients({position})", (numPoints,))
+            for position in range(len(structures))
+        ]
+        product = self.nodalTemporary("faultFluxProduct", (numPoints, nq))
+        return {
+            "structures": structures,
+            "coefficients": coefficients,
+            "product": product,
+        }
+
+    def pointwiseFaultFluxCount(self):
+        """The scale of a point for the velocity, and the same over the density
+        for the traction, where a fault face carries its lift per point."""
+        return 2 if self.curvedCells else 0
 
     def fluxSolverStatements(self, fluxScale, normal):
         """The constant half of the flux solver: the flux of the face normal.

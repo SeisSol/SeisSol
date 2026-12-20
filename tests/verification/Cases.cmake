@@ -2007,3 +2007,59 @@ seissol_add_comparison(
     TOLERANCE 1e-8
     SCALE column
     LABELS "identity;dr;damage")
+
+# The same two on fault1d-curved, whose fault bends with its cells (CURVILINEAR, the companion
+# damage-<o>-<p>-curved): the background of the fault file is turned into the frame of each point of
+# the fault, and the held one is formed in that frame from the strain of the material, so that the
+# two still solve the same problem.
+foreach (variant file held)
+  if (variant STREQUAL "file")
+    set(material material-damage-fault1d.yaml)
+    set(fault fault1d-lsw.yaml)
+    set(held)
+  else()
+    set(material material-damage-fault1d-background.yaml)
+    set(fault fault1d-lsw-nobackground.yaml)
+    set(held "equations.heldbackground=1")
+  endif()
+  seissol_add_minitest(
+      NAME damage-fault1d-background-${variant}-curved
+      MESH fault1d-curved
+      PARAMETERS rupture1d.par
+      MATERIAL ${material}
+      STEPS 1536
+      THREADS 4
+      REQUIRE equations=damage precision=double "variant=curved"
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
+      FILES ${fault} faultreceiver.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3" "v1|v2|v3:<20"
+      LABELS "dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME identity-damage-fault1d-background-curved
+    REFERENCE damage-fault1d-background-file-curved
+    CANDIDATE damage-fault1d-background-held-curved
+    TOLERANCE 1e-8
+    SCALE column
+    LABELS "identity;dr;damage")
+
+# A locked fault in a uniform stress, on fault1d-periodic-curved, which bends the fault with its
+# cells and has no boundary: the background of material-damage-fault1d-background.yaml is the
+# stress the cells transport (not held), and the fault takes it across at each of its points, in
+# the frame of the point. A uniform stress has no divergence, so everything stays at rest wherever
+# the rotation of each point into the coordinates of the fault, its lift back and the faces of the
+# curved cells around the fault agree.
+seissol_add_minitest(
+    NAME damage-fault-locked-curved
+    MESH fault1d-periodic-curved
+    PARAMETERS rupture1d.par
+    MATERIAL material-damage-fault1d-background.yaml
+    STEPS 64
+    THREADS 4
+    REQUIRE equations=damage precision=double "variant=curved"
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw-locked.yaml'"
+    FILES fault1d-lsw-locked.yaml faultreceiver.dat
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:<1e-10" "SRs|SRd:<1e-10"
+    LABELS "dr;damage")

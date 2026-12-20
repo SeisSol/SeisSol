@@ -96,13 +96,24 @@ struct OperatorLayout {
   /// material) may be curved. It carries its metric at the points its step evaluates the response
   /// at, which its recursion and its volume term apply there, and a face its normal and its scale
   /// at the points its flux is integrated at; the cell is weight-adjusted with its Jacobian
-  /// determinant (see the codegen damage.py, _configureCurved). None of the scheme of Curvilinear
-  /// applies to it: no split volume term, no rotation of a face per point, no fault.
+  /// determinant (see the codegen damage.py, _configureCurved). Of the scheme of Curvilinear, only
+  /// the fault applies to it: a fault face carries its rotation per point, and the lift per point
+  /// of PointwiseFaultFlux; no split volume term, and the fault subtracts nothing of the cell's own
+  /// trace (FaultSubtractsOwnTrace), as the cell's corrector skips a fault face anyway.
   static constexpr bool CurvedParameters = Cfg::Curvilinear && NodalParameters;
 
   /// Whether a cell of the configuration may be curved, either way: what the mesh, the time step
-  /// and the outputs ask, which take a cell through its map wherever it is curved.
+  /// and the outputs ask, which take a cell through its map wherever it is curved. A fault face
+  /// then carries its rotation into the coordinates of the fault and back at each of its points,
+  /// and its surface Jacobian there.
   static constexpr bool MayBeCurved = Curvilinear || CurvedParameters;
+
+  /// How many scalars the lift of a fault face reads at each of its points, and whether it does:
+  /// those of NodalFaultFlux, or, for a damaged cell that may be curved, the scale of a point for
+  /// the velocity and the same over the density for the traction (see the codegen damage.py,
+  /// pointwiseFaultFlux). The face then stores its rotation and those scalars (FaultFluxLayout).
+  static constexpr std::size_t PointwiseFaultFluxCount = Tables::PointwiseFaultFluxNumCoefficients;
+  static constexpr bool PointwiseFaultFlux = NodalMaterial && PointwiseFaultFluxCount > 0;
 
   /// How many scalars of the operator without material the normal flux of a curved cell's own
   /// trace on a face reads in the momentum rows, at each point of the face (see
@@ -142,9 +153,11 @@ struct OperatorLayout {
                 "curved.");
   static_assert(!Cfg::Curvilinear || NodalFlux || NodalParameters,
                 "A curved face applies its flux at its nodes, which this configuration does not.");
-  static_assert(!Cfg::Curvilinear || NodalFaultFlux || NodalParameters,
+  static_assert(!Cfg::Curvilinear || PointwiseFaultFlux,
                 "A curved fault face applies its lift at its points, which this configuration "
                 "does not.");
+  static_assert(!NodalFaultFlux || PointwiseFaultFluxCount == FaultFluxCoefficientCount,
+                "A lift per point of the scalars of the fault normal reads those scalars.");
   static_assert(!Curvilinear || WeightAdjustable,
                 "A curved cell is weight-adjusted with its Jacobian determinant, which needs a "
                 "medium that states its weight.");
@@ -187,6 +200,10 @@ template <typename Cfg>
 inline constexpr bool CurvedParameters = OperatorLayout<Cfg>::CurvedParameters;
 template <typename Cfg>
 inline constexpr bool MayBeCurved = OperatorLayout<Cfg>::MayBeCurved;
+template <typename Cfg>
+inline constexpr std::size_t PointwiseFaultFluxCount = OperatorLayout<Cfg>::PointwiseFaultFluxCount;
+template <typename Cfg>
+inline constexpr bool PointwiseFaultFlux = OperatorLayout<Cfg>::PointwiseFaultFlux;
 template <typename Cfg>
 inline constexpr std::size_t OwnTractionCoefficientCount =
     OperatorLayout<Cfg>::OwnTractionCoefficientCount;

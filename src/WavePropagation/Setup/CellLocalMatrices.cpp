@@ -914,8 +914,8 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
       using Cfg = decltype(cfg);
       if constexpr (MayBeCurved<Cfg>) {
         // A damaged cell that may be curved takes no face towards a cell of another family yet,
-        // whatever the mesh, and a fault only where it is straight-sided: it forms the flux of a
-        // face at the points of the face, and lifts a fault without its Jacobian determinant.
+        // whatever the mesh: it forms the flux of a face at the points of the face, and lifts a
+        // fault there too, without its Jacobian determinant.
         if (meshReader.geometryOrder() > 1 || CurvedParameters<Cfg>) {
           // What a face of a cell that computes curved cells supports is what its flux carries at
           // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
@@ -937,12 +937,6 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
                            << std::string(faceTypeName(faceType)) << ".";
               }
               if constexpr (CurvedParameters<Cfg>) {
-                if (faceType == FaceType::DynamicRupture && element.curved) {
-                  logError() << "A curved cell of"
-                             << configName(configValue(configIdOf<Cfg>())).c_str()
-                             << "has a fault face, which a curved damaged cell does not support "
-                                "yet.";
-                }
                 if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
                   logError() << "A cell of" << configName(configValue(configIdOf<Cfg>())).c_str()
                              << "has a face towards a cell of another family, which a damaged cell "

@@ -28,8 +28,10 @@ namespace seissol::kernels {
  * Where the material does not vary inside a cell, that is one matrix, fluxSolver, with the scale of
  * the side and the rotation back to global coordinates folded in. Where it does (NodalFaultFlux),
  * the operator differs from point to point; the face then stores its rotation once and, for every
- * point, the scalars the coefficient matrix of the fault normal is linear in, scaled. Each block
- * starts at a multiple of the vector width.
+ * point, the scalars the coefficient matrix of the fault normal is linear in, scaled. A damaged
+ * cell that may be curved stores the same way the two scales of a point (PointwiseFaultFlux, see
+ * the codegen damage.py, pointwiseFaultFlux). Where a cell may be curved, the rotation is one per
+ * point. Each block starts at a multiple of the vector width.
  */
 template <typename Cfg>
 struct FaultFluxLayout {
@@ -41,7 +43,7 @@ struct FaultFluxLayout {
 
   /// How many reals the rotation takes: one for the face, or one per point where it may be curved.
   static constexpr std::size_t RotationSize =
-      Curvilinear<Cfg> ? tensor::TPoints<Cfg>::size() : tensor::T<Cfg>::size();
+      MayBeCurved<Cfg> ? tensor::TPoints<Cfg>::size() : tensor::T<Cfg>::size();
 
   /// A count of reals rounded up to the vector width.
   static constexpr std::size_t paddedToVector(std::size_t count) {
@@ -62,8 +64,9 @@ struct FaultFluxLayout {
 
   /// How many reals the lift of one side takes.
   static constexpr std::size_t Size =
-      NodalFaultFlux<Cfg> ? CoefficientsOffset + FaultFluxCoefficientCount<Cfg> * CoefficientStride
-                          : tensor::fluxSolver<Cfg>::size();
+      PointwiseFaultFlux<Cfg>
+          ? CoefficientsOffset + PointwiseFaultFluxCount<Cfg> * CoefficientStride
+          : tensor::fluxSolver<Cfg>::size();
 };
 
 } // namespace seissol::kernels

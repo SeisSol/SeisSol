@@ -256,14 +256,14 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl, const Real<Cfg>** localInte
 /// face together with the scalars at its points, or the matrix the two fold into.
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
-  if constexpr (NodalFaultFlux<Cfg>) {
+  if constexpr (PointwiseFaultFlux<Cfg>) {
     using Layout = FaultFluxLayout<Cfg>;
-    if constexpr (Curvilinear<Cfg>) {
+    if constexpr (MayBeCurved<Cfg>) {
       krnl.TPoints = fluxSolver + Layout::RotationOffset;
     } else {
       krnl.T = fluxSolver + Layout::RotationOffset;
     }
-    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
+    for (std::size_t coefficient = 0; coefficient < PointwiseFaultFluxCount<Cfg>; ++coefficient) {
       krnl.faultFluxCoefficients(coefficient) = fluxSolver + Layout::coefficientOffset(coefficient);
     }
   } else {
@@ -276,7 +276,7 @@ void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
 /// where the face may be curved.
 template <typename Cfg, typename KernelT, typename RealT>
 void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     krnl.TinvTPoints = rotation;
   } else {
     krnl.TinvT = rotation;
@@ -287,16 +287,16 @@ void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
 /// face stores.
 template <typename Cfg, typename KernelT>
 void bindFaultFluxOperandsBatched(KernelT& krnl, const Real<Cfg>** fluxSolvers) {
-  if constexpr (NodalFaultFlux<Cfg>) {
+  if constexpr (PointwiseFaultFlux<Cfg>) {
     using Layout = FaultFluxLayout<Cfg>;
-    if constexpr (Curvilinear<Cfg>) {
+    if constexpr (MayBeCurved<Cfg>) {
       krnl.TPoints = fluxSolvers;
       krnl.extraOffset_TPoints = Layout::RotationOffset;
     } else {
       krnl.T = fluxSolvers;
       krnl.extraOffset_T = Layout::RotationOffset;
     }
-    for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
+    for (std::size_t coefficient = 0; coefficient < PointwiseFaultFluxCount<Cfg>; ++coefficient) {
       krnl.faultFluxCoefficients(coefficient) = fluxSolvers;
       krnl.extraOffset_faultFluxCoefficients(coefficient) = Layout::coefficientOffset(coefficient);
     }

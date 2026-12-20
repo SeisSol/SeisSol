@@ -2024,6 +2024,19 @@ class ADERDGBase(ABC):
             }
         )
 
+    def pointwiseFaultFlux(self, numPoints):
+        """The operands of a lift a fault face carries per point that is not
+        the one faultFluxCoefficients states (see the codegen
+        dynamic_rupture.py, pointwiseLift): structures, coefficients and the
+        temporary of their product. None, for every solver whose lift is that
+        one or the one matrix per side."""
+        return None
+
+    def pointwiseFaultFluxCount(self):
+        """How many scalars the lift of a fault face reads at each of its
+        points: those of faultFluxCoefficients, or those of pointwiseFaultFlux."""
+        return len(self.faultFluxCoefficients())
+
     def nodalTemporary(self, name, shape, pattern=None):
         """A temporary of the nodal path.
 

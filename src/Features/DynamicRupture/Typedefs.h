@@ -388,7 +388,7 @@ template <typename Cfg>
 struct DRGodunovData {
   // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
   // where the face may be curved
-  Real<Cfg> dataTinvT[Curvilinear<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
+  Real<Cfg> dataTinvT[MayBeCurved<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
                                        : seissol::tensor::TinvT<Cfg>::size()]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
@@ -403,7 +403,7 @@ struct DRGodunovData {
   // A face that may be curved has a surface Jacobian of its own at each of its points, which an
   // integral over the face weighs the point with; a plane face has doubledSurfaceArea at every
   // point. Zero at the points the padding adds.
-  Real<Cfg> surfaceJacobians[Curvilinear<Cfg>
+  Real<Cfg> surfaceJacobians[MayBeCurved<Cfg>
                                  ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
                                  : 1]{};
 };

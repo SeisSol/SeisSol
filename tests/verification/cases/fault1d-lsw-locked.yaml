@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The friction of fault1d-lsw-nobackground.yaml without its nucleation, and with a cohesion that
+# keeps the fault locked: on a fault that bends with curved cells, the background of
+# material-damage-fault1d-background.yaml (70 MPa of shear on 120 MPa of normal stress where the
+# fault is plane) turns past the static friction where the normal tilts towards the shear (by some
+# 83 MPa on 100 at the 0.13 the bend of fault1d-curved reaches).
+!ConstantMap
+map:
+  s_xx:   0.0
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   0.0
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 0.0
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  mu_s:     0.677
+  mu_d:     0.525
+  d_c:      0.08
+  cohesion: -1.0e10

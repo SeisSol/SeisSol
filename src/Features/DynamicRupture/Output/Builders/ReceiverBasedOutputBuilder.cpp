@@ -720,7 +720,7 @@ void ReceiverBasedOutputBuilder::assignCopies() {
 }
 
 bool ReceiverBasedOutputBuilder::curvedFaces() const {
-  return AnyCurvilinear && meshReader_->geometryOrder() > 1;
+  return AnyMayBeCurved && meshReader_->geometryOrder() > 1;
 }
 
 void ReceiverBasedOutputBuilder::placeOnCurvedFaces(Receivers& receivers) const {

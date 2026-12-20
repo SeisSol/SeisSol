@@ -689,6 +689,7 @@ def main():
             flux_diagonal=adg.rusanovDiagonal(),
             flux_decomposes=adg.fluxDecomposes(),
             fault_flux_indices=adg.faultFluxCoefficients(),
+            pointwise_fault_flux=adg.pointwiseFaultFluxCount(),
             own_traction_indices=adg.ownTractionCoefficientIndices(),
             weight_adjustable=adg.weightAdjustable(),
             nodal_parameters=getattr(adg, "nodalParameters", False),

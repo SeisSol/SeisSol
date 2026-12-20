@@ -272,7 +272,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   // the slip there (written only there, read by the kernel below)
   // NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];
     const auto* slipOfPoints =
         reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(slip);
@@ -368,9 +368,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         // the weight of a point in an integral over the face: the quadrature weight, times the
         // surface Jacobian there where the face may be curved, and times the one of the whole face
         // below where it is plane
-        const double areaWeight = Curvilinear<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
+        const double areaWeight = MayBeCurved<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
-          if constexpr (Curvilinear<Cfg>) {
+          if constexpr (MayBeCurved<Cfg>) {
             return init::quadweights<Cfg>::Values[point] * godunovData[i].surfaceJacobians[point];
           } else {
             return init::quadweights<Cfg>::Values[point];

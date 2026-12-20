@@ -351,6 +351,23 @@ PRESETS["fault1d-lts"] = replace(
     planes=(("x", (-48.0, -8.0, 0.0, 8.0, 48.0)),),
 )
 
+# fault1d with its cells curved, by up to 2 on the 100 of the box, for a build
+# with CURVILINEAR: the fault plane and the outflow planes bend (see curve_field,
+# which moves a plane x = const along x by an amount that depends on y and z)
+PRESETS["fault1d-curved"] = replace(
+    PRESETS["fault1d"], name="fault1d-curved", curve=0.02
+)
+# and periodic across the fault as well, with no boundary: a uniform stress has no
+# divergence there, so a locked fault in it has to leave it as it is, wherever its
+# lift and the faces of the curved cells around it agree
+PRESETS["fault1d-periodic-curved"] = replace(
+    PRESETS["fault1d"],
+    name="fault1d-periodic-curved",
+    boundary=(),
+    periodic=(True, True, True),
+    curve=0.02,
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of

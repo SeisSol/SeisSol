@@ -69,7 +69,8 @@ namespace {
 
 /**
  * What a fault face of the configuration `Cfg` carries at each of its points where it may be
- * curved: the rotation into the coordinates of the fault (transposed, as DRGodunovData::dataTinvT),
+ * curved: the frame there, the rotation of what a cell transports into the coordinates of the fault
+ * (transposed, as DRGodunovData::dataTinvT; see writeFaultRotation),
  * the one back out of them (as kernels::FaultFluxLayout), the scale each side lifts with -- the
  * surface Jacobian, over the Jacobian determinant of the cell of that side at the point unless that
  * cell is weight-adjusted (its weight carries it, see CurvedCell::setWeightScale), with the sign of
@@ -77,6 +78,8 @@ namespace {
  */
 template <typename Cfg>
 struct FaultFaceAtPoints {
+  // the frame of every point, which the impedances of a damaged side are formed in
+  std::vector<seissol::geometry::FaultFrame> frames;
   std::vector<Real<Cfg>> rotationIntoFault;
   std::vector<Real<Cfg>> rotationOutOfFault;
   std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalePlus{};
@@ -105,10 +108,34 @@ FaultFaceAtPoints<Cfg> faultFaceAtPoints(const seissol::geometry::MeshReader& me
         frames[point].normal, frames[point].tangent1, frames[point].tangent2, matT, matTinv);
   }
   face.rotationIntoFault.resize(tensor::TinvTPoints<Cfg>::size());
-  init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
-      .forall([&](const auto* entry, auto& value) {
-        value = init::Tinv<Cfg>::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
-      });
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    // what the cell transports, group by group, in the frame of each point (as writeFaultRotation
+    // does for the face)
+    std::vector<std::array<real, tensor::transportTinv<Cfg>::size()>> transported(frames.size());
+    const auto coordinates = [](const auto& vector) -> CoordinateT {
+      return {vector(0), vector(1), vector(2)};
+    };
+    for (std::size_t point = 0; point < frames.size(); ++point) {
+      transported[point].fill(0);
+      auto view = init::transportTinv<Cfg>::view::create(transported[point].data());
+      seissol::model::detail::writeRotationBlocks<true>(
+          seissol::model::MaterialOf<Cfg>::TransportGroups,
+          coordinates(frames[point].normal),
+          coordinates(frames[point].tangent1),
+          coordinates(frames[point].tangent2),
+          view);
+    }
+    init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
+        .forall([&](const auto* entry, auto& value) {
+          value = init::transportTinv<Cfg>::view::create(transported[entry[0]].data())(entry[2],
+                                                                                       entry[1]);
+        });
+  } else {
+    init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
+        .forall([&](const auto* entry, auto& value) {
+          value = init::Tinv<Cfg>::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
+        });
+  }
   face.rotationOutOfFault.resize(tensor::TPoints<Cfg>::size());
   init::TPoints<Cfg>::view::create(face.rotationOutOfFault.data())
       .forall([&](const auto* entry, auto& value) {
@@ -123,6 +150,7 @@ FaultFaceAtPoints<Cfg> faultFaceAtPoints(const seissol::geometry::MeshReader& me
     face.surfaceJacobians[point] = frames[point].surfaceJacobian;
     face.doubledSurfaceArea += 2.0 * weights(point) * frames[point].surfaceJacobian;
   }
+  face.frames = frames;
 
   // a side that is not on this rank blows up the solution if its scale is used by mistake
   const auto scales = [&](const auto& element,
@@ -751,12 +779,16 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
     }
 
-    // a face that may be curved has its rotation, and with it its scales, at each of its points
+    // a face that may be curved has its rotation, and with it its scales, at each of its points; a
+    // damaged cell that may be curved is weighed with its Jacobian determinant after its faces have
+    // lifted (CurvedParameters), as a weight-adjusted one is
     [[maybe_unused]] const auto atPoints =
-        Curvilinear<Cfg>
-            ? faultFaceAtPoints<Cfg>(meshReader, meshFace, plusWeightAdjusted, minusWeightAdjusted)
-            : FaultFaceAtPoints<Cfg>{};
-    if constexpr (Curvilinear<Cfg>) {
+        MayBeCurved<Cfg> ? faultFaceAtPoints<Cfg>(meshReader,
+                                                  meshFace,
+                                                  CurvedParameters<Cfg> || plusWeightAdjusted,
+                                                  CurvedParameters<Cfg> || minusWeightAdjusted)
+                         : FaultFaceAtPoints<Cfg>{};
+    if constexpr (MayBeCurved<Cfg>) {
       std::copy(atPoints.rotationIntoFault.begin(),
                 atPoints.rotationIntoFault.end(),
                 godunovData[ltsFace].dataTinvT);
@@ -795,16 +827,17 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
     // a face that may be curved has the mean of its surface Jacobian, and the one of every point
     godunovData[ltsFace].doubledSurfaceArea =
-        Curvilinear<Cfg> ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
-    if constexpr (Curvilinear<Cfg>) {
+        MayBeCurved<Cfg> ? atPoints.doubledSurfaceArea : 2.0 * surfaceArea;
+    if constexpr (MayBeCurved<Cfg>) {
       std::copy(atPoints.surfaceJacobians.begin(),
                 atPoints.surfaceJacobians.end(),
                 godunovData[ltsFace].surfaceJacobians);
     }
 
     // A damaged cell that may be curved weighs with its Jacobian determinant J at the points of its
-    // step (CurvedParameters), and lifts every face without 1 / J; a fault face takes only cells
-    // of it that are straight-sided so far, whose J is six times their volume.
+    // step (CurvedParameters), and lifts every face without 1 / J: a straight-sided one has a J of
+    // six times its volume. (Its fault faces lift per point, see below, with the scales of
+    // faultFaceAtPoints; the matrix per side stays for a straight build.)
     const double plusWeight = CurvedParameters<Cfg> ? 6.0 * plusVolume : 1.0;
     const double minusWeight = CurvedParameters<Cfg> ? 6.0 * minusVolume : 1.0;
     const double fluxScalePlus = -2.0 * plusSurfaceArea / (6.0 * plusVolume) * plusWeight;
@@ -855,13 +888,30 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
       static_assert(std::remove_reference_t<decltype(parameters)>::Count ==
                         seissol::dr::ImpedancePoints<Cfg>,
                     "the parameters of the impedance are read where the impedances are");
+      // Where the face may be curved, each point has its own frame, in which the friction solves
+      // and the initial stress is given (BaseDRInitializer), and so in which the background is
+      // held; the points the padding adds take the first.
       for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
-        seissol::model::damage::setNodalImpedanceParameters(plusAtPoints[point],
-                                                            minusAtPoints[point],
-                                                            fault[meshFace].normal,
-                                                            fault[meshFace].tangent1,
-                                                            fault[meshFace].tangent2,
-                                                            parameters.values[point]);
+        const auto& normal = fault[meshFace].normal;
+        const auto& tangent1 = fault[meshFace].tangent1;
+        const auto& tangent2 = fault[meshFace].tangent2;
+        if constexpr (MayBeCurved<Cfg>) {
+          const auto& frame =
+              atPoints.frames[seissol::dr::quadraturePointOf<Cfg>(point).value_or(0)];
+          seissol::model::damage::setNodalImpedanceParameters(plusAtPoints[point],
+                                                              minusAtPoints[point],
+                                                              frame.normal,
+                                                              frame.tangent1,
+                                                              frame.tangent2,
+                                                              parameters.values[point]);
+        } else {
+          seissol::model::damage::setNodalImpedanceParameters(plusAtPoints[point],
+                                                              minusAtPoints[point],
+                                                              normal,
+                                                              tangent1,
+                                                              tangent2,
+                                                              parameters.values[point]);
+        }
       }
     }
     if constexpr (NodalFaultFlux<Cfg>) {
@@ -893,6 +943,16 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
                                  *minusMaterial,
                                  bond,
                                  minusWeightAdjusted);
+    } else if constexpr (PointwiseFaultFlux<Cfg>) {
+      // a damaged cell that may be curved: the two scales of each point, with its rotation
+      setScaledPointwiseFaultFlux<Cfg>(fluxSolverPlus[ltsFace],
+                                       atPoints.rotationOutOfFault.data(),
+                                       atPoints.scalePlus,
+                                       plusAtPoints);
+      setScaledPointwiseFaultFlux<Cfg>(fluxSolverMinus[ltsFace],
+                                       atPoints.rotationOutOfFault.data(),
+                                       atPoints.scaleMinus,
+                                       minusAtPoints);
     } else {
       setMatrixFaultFlux<Cfg>(fluxSolverPlus[ltsFace],
                               matTData,

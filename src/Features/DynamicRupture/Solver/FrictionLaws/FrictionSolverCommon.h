@@ -948,7 +948,7 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
       // a face that may be curved weighs every point with its own surface Jacobian
       const auto surfaceJacobianN = [&]() -> Real<Cfg> {
-        if constexpr (Curvilinear<Cfg>) {
+        if constexpr (MayBeCurved<Cfg>) {
           return -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
         } else {
           return doubledSurfaceAreaN;
@@ -1033,7 +1033,15 @@ SEISSOL_HOSTDEVICE inline void accumulateNodalFrictionalWork(
 
       const Real<Cfg> slipRate2 = qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i];
       const Real<Cfg> slipRate3 = qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i];
-      const auto weight = timeWeight * spaceWeights[i / Cfg::NumSimulations] * doubledSurfaceAreaN;
+      // a face that may be curved weighs every point with its own surface Jacobian
+      const Real<Cfg> surfaceJacobianN = [&]() -> Real<Cfg> {
+        if constexpr (MayBeCurved<Cfg>) {
+          return -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
+        } else {
+          return doubledSurfaceAreaN;
+        }
+      }();
+      const auto weight = timeWeight * spaceWeights[i / Cfg::NumSimulations] * surfaceJacobianN;
       energyData.frictionalEnergy[i] += weight * ((traction[1] - background[1]) * slipRate2 +
                                                   (traction[2] - background[2]) * slipRate3);
     }

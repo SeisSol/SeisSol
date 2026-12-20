@@ -855,6 +855,7 @@ def generate_layout(
     flux_diagonal=None,
     flux_decomposes: bool = True,
     fault_flux_indices=(),
+    pointwise_fault_flux: int = 0,
     own_traction_indices=(),
     weight_adjustable: bool = False,
     nodal_parameters: bool = False,
@@ -951,6 +952,15 @@ def generate_layout(
         lines.append(
             "inline constexpr std::array<std::size_t, 0> FaultFluxCoefficientIndices{};\n\n"
         )
+    lines += [
+        "// how many scalars the lift of a fault face reads at each of its points:\n",
+        "// those above, or the solver's own where its lift is not the star of the\n",
+        "// fault normal (a damaged cell that may be curved: the scale of a point\n",
+        "// for the velocity, and over the density for the traction). None, where\n",
+        "// a fault face carries one matrix per side.\n",
+        "inline constexpr std::size_t PointwiseFaultFluxNumCoefficients = "
+        f"{max(pointwise_fault_flux, len(fault_flux_indices))};\n",
+    ]
 
     lines += [
         "// the scalars of the operator without material the normal flux of the\n",

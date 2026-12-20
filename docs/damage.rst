@@ -402,9 +402,9 @@ What is supported
 | A material that varies inside a cell      | yes, with ``MATERIAL_NODAL``, except for the     |
 |                                           | density (see below)                              |
 +-------------------------------------------+--------------------------------------------------+
-| Curved cells                              | yes, with ``CURVILINEAR``, on the host; no fault |
-|                                           | and no face towards another material on a cell   |
-|                                           | of that companion yet (see below)                |
+| Curved cells                              | yes, with ``CURVILINEAR``, on the host, faults   |
+|                                           | included; no face towards another material on a  |
+|                                           | cell of that companion yet (see below)           |
 +-------------------------------------------+--------------------------------------------------+
 
 Six of those entries deserve their reason.
@@ -521,10 +521,29 @@ wave of ``damage-anisotropy-30`` converges at the order of the scheme: at order
 and 2.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.9e-3,
 4.8e-4 and 9.2e-5 on the straight-sided cube. A straight-sided cell of the
 companion computes what a cell of its configuration does, to rounding, at about
-2.3 times the operations per step. Not done yet: a
-fault on a curved cell (one on a straight-sided cell of the companion is), a face
-towards a cell of another material, the GPU, and the energies of a curved cell
-point by point -- they weigh its moments with its mean Jacobian determinant.
+2.3 times the operations per step.
+
+A fault face of the companion is taken at the points of its rule as well. Each
+point has the frame of the face there -- the normal of the map of the face, and
+the first tangent of the fault turned into the plane of that normal -- into which
+the face rotates what the two sides transport, in which the friction solves and
+the initial stress and a held background are given, and out of which it lifts the
+flux of the imposed state, scaled with its surface Jacobian and without the
+:math:`1/J` that the cell applies with the rest of what its faces lift. A plane
+face has the frame of the fault at every point, so a straight-sided cell of the
+companion computes its rupture as the configuration does, to rounding (2e-11 of
+the slip rate and the stresses of ``damage-fault1d-background-*``). On a mesh
+whose fault bends with its cells, a locked fault in a uniform stress that the
+cells carry in full stays at rest to 8e-15 m/s (``damage-fault-locked-curved``,
+on a box without a boundary), and the rupture of ``damage-fault1d-background``
+comes out the same, to 1e-13, with the background in the fault file and with the
+background held (``identity-damage-fault1d-background-curved``, on
+``fault1d-curved``). An on-fault receiver on a curved face reads the impedance of
+the quadrature point next to it, which is given in the frame of that point.
+
+Not done yet: a face towards a cell of another material, the GPU, and the
+energies of a curved cell point by point -- they weigh its moments with its mean
+Jacobian determinant.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is
