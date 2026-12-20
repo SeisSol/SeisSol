@@ -186,10 +186,9 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   // NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
   if constexpr (Curvilinear<Cfg>) {
-    using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];
-    const auto* slipOfPoints =
-        reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(slip);
-    auto* weighted = reinterpret_cast<SlipShapeT>(weightedSlip);
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slipOfPoints(
+        slip);
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, real> weighted(weightedSlip);
     for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
       for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
         weighted[direction][index] = slipOfPoints[direction][index] *
@@ -301,9 +300,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           };
           using AnisotropicImpedance = model::ImpedanceCompute<model::AnisotropicMaterial>;
 
-          const auto* slip =
-              reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(
-                  drEnergyOutput[i].slip);
+          const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slip(
+              drEnergyOutput[i].slip);
 
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             const auto index = k * SimCount + sim;

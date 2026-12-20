@@ -111,10 +111,11 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
   const auto o = step;
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus));
-  const auto* __restrict qIMinus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus));
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
@@ -278,10 +279,11 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 
   const auto o = step;
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
@@ -411,10 +413,11 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
   using real = Real<Cfg>;
   using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
-  using QInterpolatedShapeT =
-      const real(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
     const bool velocity = misc::isVelocity(q);
@@ -448,9 +451,9 @@ SEISSOL_HOSTDEVICE inline void
 
   using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
-  using ImposedStateShapeT = Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
-  auto* __restrict imposedStateP = reinterpret_cast<ImposedStateShapeT>(imposedStatePlus);
-  auto* __restrict imposedStateM = reinterpret_cast<ImposedStateShapeT>(imposedStateMinus);
+  // the columns of what the lift reads (see misc::PointColumns)
+  const misc::PointColumns<init::QInterpolated<Cfg>, Real<Cfg>> imposedStateP(imposedStatePlus);
+  const misc::PointColumns<init::QInterpolated<Cfg>, Real<Cfg>> imposedStateM(imposedStateMinus);
 
   for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
        index += NumPointsRange::Step) {
@@ -757,15 +760,16 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     const bool energiesFromAcrossFaultVelocities,
     size_t startIndex = 0) {
 
-  auto* slip = reinterpret_cast<Real<Cfg>(*)[misc::NumPaddedPoints<Cfg>]>(energyData.slip);
+  const misc::PointColumns<init::slipInterpolated<Cfg>, Real<Cfg>> slip(energyData.slip);
   auto* accumulatedSlip = energyData.accumulatedSlip;
   auto* frictionalEnergy = energyData.frictionalEnergy;
   const Real<Cfg> doubledSurfaceAreaN = -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   using namespace dr::misc::quantity_indices;
 
