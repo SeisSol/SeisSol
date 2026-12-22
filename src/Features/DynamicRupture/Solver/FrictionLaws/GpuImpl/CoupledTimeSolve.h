@@ -90,13 +90,12 @@ constexpr bool Solvable = [] {
 }();
 
 /// the points of a face the coupled kernel runs threads for: those of the quadrature rule, up to
-/// whole warps as far as the padding goes; the padded points beyond get a zero imposed state
+/// whole warps. The storage of a face may hold more points (they get a zero imposed state) or
+/// fewer: the threads of a point beyond it only fill the warp (see evaluatePoint)
 template <typename Cfg>
 constexpr std::uint32_t pointsOf() {
   constexpr std::uint32_t PointsPerWarp = MaxWarpSize / lanesFor(misc::TimeSteps<Cfg>);
-  constexpr std::uint32_t Points =
-      ((misc::NumBoundaryGaussPoints<Cfg> + PointsPerWarp - 1) / PointsPerWarp) * PointsPerWarp;
-  return std::min<std::uint32_t>(Points, misc::NumPaddedPoints<Cfg>);
+  return ((misc::NumBoundaryGaussPoints<Cfg> + PointsPerWarp - 1) / PointsPerWarp) * PointsPerWarp;
 }
 
 /// the faces of a block (work-group) of the coupled kernel: as many as fit into 256 threads, at
@@ -400,22 +399,23 @@ SEISSOL_DEVICE inline LaneResult<RealT> solve(const PointLanes<Lanes>& lanes,
 }
 
 /**
- * A step of the friction law `LawT` (the CPU law the device law derives from) at a point of the
- * face `face` of a layer of `faces` faces, with the time points on the lanes of the point: the
- * stresses of the time point of the lane as FrictionLawDriver computes them, the solve, the
+ * A step of the friction law `LawT` (the CPU law the device law derives from) at the point `point`
+ * of the face `face` of a layer of `faces` faces, with the time points on the lanes of the point:
+ * the stresses of the time point of the lane as FrictionLawDriver computes them, the solve, the
  * traction and the imposed state of the time point, summed over the lanes, and the outputs over the
  * time points in their order. `resampleBuffer` is the shared memory of the face (its points),
  * `barrier` synchronizes the block. All threads of the block call it once, also those of a face
  * beyond the layer: a warp (sub-group) may hold several faces, where a face has fewer threads than
  * a warp (order 2), and its lanes shuffle together, so such a thread computes the last face of the
- * layer once more and stores nothing.
+ * layer once more and stores nothing. A thread of a point beyond the storage of a face, which only
+ * fills the last warp of the face, does the same with the last point.
  */
 template <typename Cfg, typename LawT, std::uint32_t Lanes, typename BarrierT>
 SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
                                          const FrictionLawArgs<Cfg>& args,
                                          std::size_t face,
                                          std::size_t faces,
-                                         std::uint32_t pointIndex,
+                                         std::uint32_t point,
                                          std::uint32_t lane,
                                          const PointLanes<Lanes>& lanes,
                                          Real<Cfg>* __restrict resampleBuffer,
@@ -427,8 +427,9 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   constexpr std::uint32_t LaunchedPoints = pointsOf<Cfg>();
   constexpr auto Exec = common::RangeExecutor<common::RangeType::GPU>::Exec;
 
-  const bool inLayer = face < faces;
-  const std::size_t ltsFace = inLayer ? face : faces - 1;
+  const bool stores = face < faces && point < Points;
+  const std::size_t ltsFace = face < faces ? face : faces - 1;
+  const std::uint32_t pointIndex = point < Points ? point : Points - 1;
   const bool timeLane = lane < TimePoints;
   // the time point the lane reads; the lanes beyond the time points read the last one
   const std::uint32_t k = timeLane ? lane : TimePoints - 1;
@@ -511,7 +512,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
       std::max(static_cast<real>(dr.rsSlipRateTolerance),
                static_cast<real>(4) * std::numeric_limits<real>::epsilon()),
       TimePoints * dr.rsMaxNumberSlipRateUpdates,
-      inLayer && pointIndex < misc::NumBoundaryGaussPoints<Cfg>);
+      stores && pointIndex < misc::NumBoundaryGaussPoints<Cfg>);
   const real stateVariableEnd = result.stateVariableEnd;
 
   // RateAndState::calcSlipRateAndTraction at the time point of the lane
@@ -639,7 +640,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   // the padded points without a thread: a zero imposed state
   if constexpr (LaunchedPoints < Points) {
     const std::uint32_t padded = LaunchedPoints + pointIndex * Lanes + lane;
-    if (inLayer && padded < Points) {
+    if (stores && padded < Points) {
 #pragma unroll
       for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
         data.imposedStatePlus[ltsFace][q * Points + padded] = 0;
@@ -649,7 +650,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
   }
 
   // the last time point is what a step leaves to the next one
-  if (inLayer && lane == TimePoints - 1) {
+  if (stores && lane == TimePoints - 1) {
     data.slipRateMagnitude[ltsFace][pointIndex] = v;
     data.mu[ltsFace][pointIndex] = mu;
     data.slipRate1[ltsFace][pointIndex] = slipRate1;
@@ -658,7 +659,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
     data.traction2[ltsFace][pointIndex] = tractionResults.traction2[pointIndex];
   }
 
-  if (inLayer && lane == 0) {
+  if (stores && lane == 0) {
     ImposedState<Cfg, Exec> imposedState{};
     imposedState.plus[N][pointIndex] = sumNormal;
     imposedState.plus[T1][pointIndex] = sumTraction1;
@@ -701,7 +702,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
 
   if constexpr (LawT::ResamplesStateVariable) {
     barrier();
-    if (inLayer && lane == 0) {
+    if (stores && lane == 0) {
       constexpr auto Dim0 = misc::dimSize<init::resample<Cfg>, 0>();
       constexpr auto Dim1 = misc::dimSize<init::resample<Cfg>, 1>();
       static_assert(Dim1 <= LaunchedPoints, "the resampling reads points without a thread");
@@ -713,7 +714,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
     }
   }
 
-  if (inLayer && lane == 0 && dr.isFrictionEnergyRequired) {
+  if (stores && lane == 0 && dr.isFrictionEnergyRequired) {
     common::computeFrictionEnergy<Cfg, common::RangeType::GPU>(data.energyData[ltsFace],
                                                                data.qInterpolatedPlus[ltsFace],
                                                                data.qInterpolatedMinus[ltsFace],

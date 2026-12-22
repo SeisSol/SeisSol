@@ -406,24 +406,24 @@ SEISSOL_HOSTDEVICE inline ElasticPointQuantities<Cfg> loadElasticPointQuantities
     const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     uint32_t step,
     uint32_t i) {
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // the columns of the time point; the storage of a time point may be larger than its columns
+  using ColumnsT = const Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = reinterpret_cast<ColumnsT>(qInterpolatedPlus[step]);
+  const auto* __restrict qIMinus = reinterpret_cast<ColumnsT>(qInterpolatedMinus[step]);
   using namespace dr::misc::quantity_indices;
   ElasticPointQuantities<Cfg> q{};
-  q.uPlus = qIPlus[step][U][i];
-  q.vPlus = qIPlus[step][V][i];
-  q.wPlus = qIPlus[step][W][i];
-  q.nPlus = qIPlus[step][N][i];
-  q.t1Plus = qIPlus[step][T1][i];
-  q.t2Plus = qIPlus[step][T2][i];
-  q.uMinus = qIMinus[step][U][i];
-  q.vMinus = qIMinus[step][V][i];
-  q.wMinus = qIMinus[step][W][i];
-  q.nMinus = qIMinus[step][N][i];
-  q.t1Minus = qIMinus[step][T1][i];
-  q.t2Minus = qIMinus[step][T2][i];
+  q.uPlus = qIPlus[U][i];
+  q.vPlus = qIPlus[V][i];
+  q.wPlus = qIPlus[W][i];
+  q.nPlus = qIPlus[N][i];
+  q.t1Plus = qIPlus[T1][i];
+  q.t2Plus = qIPlus[T2][i];
+  q.uMinus = qIMinus[U][i];
+  q.vMinus = qIMinus[V][i];
+  q.wMinus = qIMinus[W][i];
+  q.nMinus = qIMinus[N][i];
+  q.t1Minus = qIMinus[T1][i];
+  q.t2Minus = qIMinus[T2][i];
   return q;
 }
 
