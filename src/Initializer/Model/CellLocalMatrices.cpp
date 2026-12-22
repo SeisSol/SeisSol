@@ -520,8 +520,8 @@ void logFluxes(const parameters::ModelParameters& modelParameters,
   }
   if (faceCounts.back() != 0) {
     const auto line = std::to_string(faceCounts.back()) +
-                      " at interfaces keep the Godunov flux (elastic-acoustic, between "
-                      "configurations, hydraulic skins)";
+                      " at interfaces keep the Godunov flux (between materials of different "
+                      "families, at hydraulic skins)";
     logInfo() << line.c_str();
   }
 }

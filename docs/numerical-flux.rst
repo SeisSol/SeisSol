@@ -136,9 +136,13 @@ imposes a condition there:
   damping would, for instance, let an outflow boundary reflect;
 * faces between an elastic and an acoustic cell, where the state keeps the shear traction
   zero;
-* faces between cells of different configurations, and between poroelastic cells with a
-  hydraulic skin between them (see :doc:`physical-models`), whose states couple the two sides
+* faces between materials of different families (a solid, a fluid, a poroelastic solid) in a run
+  of several configurations (see :ref:`several_configurations`), and between poroelastic cells
+  with a hydraulic skin between them (see :ref:`poroelastic`), whose states couple the two sides
   in their own way.
+
+Faces between configurations of one family, e.g. of two orders, take the flux of the parameters as
+all other regular faces do.
 
 Stability
 ---------
