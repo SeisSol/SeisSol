@@ -406,3 +406,5 @@ def addKernels(generator, aderdg, include_tensors, targets):
             kernelPerFace,
             target=target,
         )
+
+    return faceDisplacement

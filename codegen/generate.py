@@ -527,16 +527,6 @@ def main():
         adg.addTraces(generator, targets)
         adg.add_include_tensors(include_tensors)
 
-        kernels.vtkproject.addKernels(
-            generator,
-            adg,
-            args.PlasticityMethod,
-            args.matricesDir,
-            targets,
-        )
-        kernels.vtkproject.addIntegration(generator, adg, targets)
-        kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
-
         # Common kernels
         include_tensors.update(
             kernels.dynamic_rupture.addKernels(
@@ -549,7 +539,7 @@ def main():
             )
         )
 
-        kernels.plasticity.addKernels(
+        plasticStrain = kernels.plasticity.addKernels(
             generator,
             adg,
             args.matricesDir,
@@ -578,9 +568,20 @@ def main():
             args,
             targets,
         )
-        kernels.surface_displacement.addKernels(
+        faceDisplacement = kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
         )
+        kernels.vtkproject.addKernels(
+            generator,
+            adg,
+            args.PlasticityMethod,
+            args.matricesDir,
+            plasticStrain,
+            faceDisplacement,
+            include_tensors,
+        )
+        kernels.vtkproject.addIntegration(generator, adg, targets)
+        kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
         kernels.point.addKernels(generator, adg)
 
         riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
