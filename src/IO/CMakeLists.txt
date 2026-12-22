@@ -23,10 +23,12 @@ add_library(seissol-io OBJECT
     Instance/Point/TableWriter.cpp
     Reader/File/Hdf5Reader.cpp
     Reader/Distribution.cpp
+    Writer/File/AppendWriter.cpp
     Writer/File/BinaryWriter.cpp
     Writer/File/Hdf5Writer.cpp
     Writer/Instructions/Binary.cpp
     Writer/Instructions/Data.cpp
+    Writer/Instructions/FileAppend.cpp
     Writer/Instructions/Hdf5.cpp
     Writer/Instructions/Instruction.cpp
     Writer/Module/AsyncWriter.cpp

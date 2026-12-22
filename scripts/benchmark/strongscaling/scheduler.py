@@ -142,7 +142,7 @@ class SlurmScheduler(Scheduler):
                 lines.append(f"#SBATCH --{key}={value}")
         if job.exclusive and self.options.get("exclusive", True):
             lines.append("#SBATCH --exclusive")
-        if job.gpus_per_node:
+        if job.gpus_per_node and self.options.get("gpus_per_node", True):
             lines.append(f"#SBATCH --gpus-per-node={job.gpus_per_node}")
         for option in self.options.get("extra", []):
             option = option.strip()

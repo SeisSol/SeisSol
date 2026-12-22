@@ -117,6 +117,8 @@ To disable it, set ``SEISSOL_MINISEISSOL=0``.
 
 In a run with several configurations (see :ref:`several_configurations`), a cell costs according to its configuration. With multiple ranks, Mini SeisSol then also times the time, local and neighbor kernels of each configuration of the run on every rank, and takes the median of the ranks for the cost of a cell of each configuration relative to one of the configuration of the run. The partitioning and the LTS clustering weight each cell with it. Without the measurement (on a single rank, or with ``SEISSOL_MINISEISSOL=0``), the relative cost comes from the hardware FLOPs of the kernels, weighted with the size of a real (4 bytes in single precision, 8 in double precision); that estimate sees nothing of the machine.
 
+The two measurements can be switched one by one; each follows ``SEISSOL_MINISEISSOL`` unless set itself. ``SEISSOL_MINISEISSOL_NODES=0`` gives all ranks the same weight in the partitioning, and ``SEISSOL_MINISEISSOL_CONFIGS=0`` takes the relative cost of the configurations from the FLOPs. The measurement of the configurations times the time, local and neighbor kernels only, without plasticity and dynamic rupture; where those add to the cells of one configuration more than to those of another (e.g. plasticity in elastic cells next to acoustic water), the estimate from the FLOPs may balance the ranks better.
+
 Groups of time clusters
 -----------------------
 
@@ -261,6 +263,20 @@ Output
   early. A flush syncs the file on every rank, which a parallel file system may
   take its time over with thousands of ranks; turned off, the file is complete
   once the simulation ends.
+* ``SEISSOL_IO_BINARY_COLLECTIVE``: whether the ranks write the data of a binary
+  output file (the data of an Xdmf output in binary format, a CSV table)
+  together, with collective MPI-IO (``on``), or every rank its part by itself
+  (``off``). Together, MPI-IO may gather the data of many ranks into few large
+  writes, which a parallel file system with stripes rewards; but every write
+  waits for the slowest rank then, and while a slow or unevenly loaded file
+  system such as NFS takes its time, that slows down a run whose time steps wait
+  for one another across the ranks. ``auto``, the default, writes every part by
+  itself where the output lies on NFS (as Linux tells by the file system of its
+  directory) and together elsewhere; the log says which. Either way, the data of
+  an Xdmf output keeps its place in the file from one step to the next, so the
+  ranks agree on where it goes once, at the start of the first step, before
+  they write any of it, and keep its files open until the end; written part by
+  part, the later steps take no collective operation at all.
 
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:
