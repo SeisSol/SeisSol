@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
@@ -120,6 +121,27 @@ TEST_CASE("readOutputParameters: the fault output follows the shared setting" *
   const auto params = readOutputParameters(&reader, {defaultConfig()});
 
   CHECK(params.elementwiseParameters.timeSeries == TimeSeriesMode::Incremental);
+}
+
+TEST_CASE("readOutputParameters: the fault output lists further times" *
+          doctest::test_suite("initializer")) {
+  const auto extraTimes = [](const std::string& elementwise) {
+    const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+)" + elementwise);
+    ParameterReader reader(node, "", false);
+    return readOutputParameters(&reader, {defaultConfig()}).elementwiseParameters.extraTimes;
+  };
+
+  CHECK(extraTimes("").empty());
+  CHECK(extraTimes("    elementwise:\n      extratimes: 1.25\n") == std::vector<double>{1.25});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5 1e-1  4'\n") ==
+        std::vector<double>{2.5, 0.1, 4});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5;1; 4;'\n") ==
+        std::vector<double>{2.5, 1, 4});
 }
 
 TEST_CASE("readOutputParameters: every configuration of the run masks its own quantities" *
