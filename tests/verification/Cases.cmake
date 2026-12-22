@@ -1023,6 +1023,35 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
 
+# On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
+# the same equations, to the tolerance of the solve. The host always takes the latter. (In single
+# precision, the slip along the dip is the largest deviation, up to 2% with the fvw law: it stays
+# four orders of magnitude below the slip along the strike, whose rounding it takes.)
+foreach (law aging:3 slip:4 svw:7 fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  set(fault fault-rs.yaml)
+  set(parameters ${SEISSOL_RS})
+  if (name STREQUAL "svw")
+    set(fault fault-rs-svw.yaml)
+  elseif (name STREQUAL "fvw")
+    set(fault fault-rs-fvw.yaml)
+    set(parameters ${SEISSOL_RS_FVW})
+  endif()
+  seissol_add_rupture(NAME rupture-rs-${name}-coupled FL ${number} FAULT ${fault}
+                      SET ${parameters} "DynamicRupture.rstimesolve='coupled'"
+                      NO_SNAPSHOT REQUIRE device-backend!=none)
+  seissol_add_comparison(
+      NAME identity-rupture-rs-${name}-coupled
+      REFERENCE rupture-rs-${name}
+      CANDIDATE rupture-rs-${name}-coupled
+      TOLERANCE 1e-6
+      SINGLE_TOLERANCE 5e-2
+      SCALE column
+      LABELS "identity;dr")
+endforeach()
+
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
