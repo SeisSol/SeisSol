@@ -348,8 +348,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               secondaryInformation[cell].group,
               neighborInformation.group,
               nearFault);
-          // count each face once, at the cell with the smaller global id
-          if (secondaryInformation[cell].globalId < neighborInformation.globalId) {
+          // count each face once, at the cell with the smaller global id: not at the duplicates of
+          // the cell in the copy layer, or at its copies which hold other simulations
+          if (secondaryInformation[cell].globalId < neighborInformation.globalId &&
+              secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
             const auto slot =
                 enforceGodunov ? faceCounts.size() - 1 : faceCountSlot(rule, nearFault);
 #pragma omp atomic
