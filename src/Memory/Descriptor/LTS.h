@@ -16,6 +16,7 @@
 #include "Equations/Datastructures.h"
 #include "GeneratedCode/tensor.h"
 #include "IO/Instance/Checkpoint/CheckpointManager.h"
+#include "Initializer/BasicTypedefs.h"
 #include "Initializer/CellLocalInformation.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Common.h"
@@ -27,6 +28,8 @@
 #include "Solver/Settings.h"
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 
 namespace seissol {
 
@@ -39,6 +42,7 @@ struct LTS {
     TimedofsConstant,
     ConstantShared,
     Timebucket,
+    TimebucketHalo,
     Plasticity,
     PlasticityData
   };
@@ -59,6 +63,8 @@ struct LTS {
       case AllocationPreset::PlasticityData:
         return AllocationMode::HostOnly;
       case AllocationPreset::Timebucket:
+        [[fallthrough]];
+      case AllocationPreset::TimebucketHalo:
         [[fallthrough]];
       case AllocationPreset::Timedofs:
         return (MaxOrder <= 7 ? AllocationMode::HostOnlyHBM : AllocationMode::HostOnly);
@@ -89,8 +95,11 @@ struct LTS {
         [[fallthrough]];
       case AllocationPreset::PlasticityData:
         return useUSM() ? AllocationMode::HostDeviceUnified : modeMaybeCompressPinned;
-      case AllocationPreset::Timebucket:
+      case AllocationPreset::TimebucketHalo:
+        // what MPI sends and receives
         return useMPIUSM() ? AllocationMode::HostDeviceUnified : modeMaybeCompress;
+      case AllocationPreset::Timebucket:
+        [[fallthrough]];
       default:
         return useUSM() ? AllocationMode::HostDeviceUnified : modeMaybeCompress;
       }
@@ -118,9 +127,7 @@ struct LTS {
   template <typename Cfg>
   using FaceBoundaryMappings = std::array<CellBoundaryMapping<Cfg>, Cell::NumFaces>;
   template <typename Cfg>
-  using EnergyDataOf = typename model::MaterialOf<Cfg>::template EnergyData<Cfg>;
-  template <typename Cfg>
-  using NormalStressWeightsOf = seissol::NormalStressWeights<Cfg>;
+  using EnergyDataOf = model::MaterialOf<Cfg>::template EnergyData<Cfg>;
 
   struct Dofs : public initializer::VariantVariable<DofsArray> {};
   struct DofsHalo : public initializer::VariantVariable<DofsArray> {};
@@ -136,9 +143,11 @@ struct LTS {
   struct LocalIntegration : public initializer::VariantVariable<LocalIntegrationData> {};
   struct NeighboringIntegration : public initializer::VariantVariable<NeighboringIntegrationData> {
   };
-  // for the cells of a fluid, the weights of the normal stress on each face for a neighbor of a
-  // solid in another configuration (see kernels::ConfigBoundary); empty for the others
-  struct NormalStress : public initializer::VariantVariable<NormalStressWeightsOf> {};
+  // per face towards a neighbor of another family in another configuration: the coupling matrix
+  // of the face, the contribution of the neighbor to the Godunov state in the quantities of the
+  // cell (see kernels::ConfigBoundary), in the bucket CouplingMatrices; null for the other faces
+  struct Coupling : public initializer::VariantVariable<FaceRealPtrs> {};
+  struct CouplingMatrices : public initializer::VariantBucket<Real> {};
   struct MaterialData : public initializer::VariantVariable<model::MaterialOf> {};
   struct Material : public initializer::Variable<CellMaterialData> {};
   struct Plasticity : public initializer::VariantVariable<seissol::model::PlasticityData> {};
@@ -146,13 +155,19 @@ struct LTS {
   struct BoundaryMapping : public initializer::VariantVariable<FaceBoundaryMappings> {};
   struct PStrain : public initializer::VariantVariable<PStrainArray> {};
   struct FaceDisplacements : public initializer::VariantVariable<FaceRealPtrs> {};
+  // The buffers and derivatives of the cells (see StepIntegrals, AccumulatedIntegrals and
+  // Derivatives): of the interior in Buffers; of the copy and ghost layers, which MPI sends and
+  // receives, in BuffersHalo, which SEISSOL_USM_MPI makes unified memory (see
+  // AllocationPreset::TimebucketHalo). withBuffersOf() picks the one of a layer.
   struct Buffers : public initializer::VariantBucket<Real> {};
+  struct BuffersHalo : public initializer::VariantBucket<Real> {};
 
   struct StepIntegralsDevice : public initializer::VariantVariable<RealPtr> {};
   struct AccumulatedIntegralsDevice : public initializer::VariantVariable<RealPtr> {};
   struct DerivativesDevice : public initializer::VariantVariable<RealPtr> {};
   struct FaceNeighborsDevice : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
   struct FaceDisplacementsDevice : public initializer::VariantVariable<FaceRealPtrs> {};
+  struct CouplingDevice : public initializer::VariantVariable<FaceRealPtrs> {};
   struct DRMappingDevice : public initializer::VariantVariable<FaceDRMappings> {};
   struct BoundaryMappingDevice : public initializer::VariantVariable<FaceBoundaryMappings> {};
 
@@ -187,7 +202,8 @@ struct LTS {
                                                         FaceNeighbors,
                                                         LocalIntegration,
                                                         NeighboringIntegration,
-                                                        NormalStress,
+                                                        Coupling,
+                                                        CouplingMatrices,
                                                         Material,
                                                         MaterialData,
                                                         Plasticity,
@@ -196,11 +212,13 @@ struct LTS {
                                                         PStrain,
                                                         FaceDisplacements,
                                                         Buffers,
+                                                        BuffersHalo,
                                                         StepIntegralsDevice,
                                                         AccumulatedIntegralsDevice,
                                                         DerivativesDevice,
                                                         FaceNeighborsDevice,
                                                         FaceDisplacementsDevice,
+                                                        CouplingDevice,
                                                         DRMappingDevice,
                                                         BoundaryMappingDevice,
                                                         IntegratedDofsScratch,
@@ -221,6 +239,17 @@ struct LTS {
   template <typename Cfg>
   using Ref = initializer::Layer<LTSVarmap>::CellRef<Cfg>;
   using Backmap = initializer::StorageBackmap<Cell::NumFaces>;
+
+  /// Calls `function` with the bucket that holds the buffers and derivatives of the cells of
+  /// `layer`: Buffers in the interior, BuffersHalo in the copy and ghost layers.
+  template <typename F>
+  static void withBuffersOf(const Layer& layer, F&& function) {
+    if (layer.getIdentifier().halo == HaloType::Interior) {
+      std::invoke(std::forward<F>(function), Buffers{});
+    } else {
+      std::invoke(std::forward<F>(function), BuffersHalo{});
+    }
+  }
 
   static void addTo(Storage& storage, const SimulationSettings& settings) {
     using namespace initializer;
@@ -269,7 +298,8 @@ struct LTS {
         LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::ConstantShared), true);
     storage.add<NeighboringIntegration>(
         LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::ConstantShared), true);
-    storage.add<NormalStress>(
+    storage.add<Coupling>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
+    storage.add<CouplingMatrices>(
         LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::ConstantShared), true);
     storage.add<MaterialData>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
     storage.add<Material>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
@@ -285,14 +315,21 @@ struct LTS {
 
     // TODO(David): remove/rename "constant" flag (the data is temporary; and copying it for IO is
     // handled differently)
-    storage.add<Buffers>(
-        LayerMask(), PagesizeHeap, allocationModeWP(AllocationPreset::Timebucket), true);
+    storage.add<Buffers>(LayerMask(Ghost) | LayerMask(Copy),
+                         PagesizeHeap,
+                         allocationModeWP(AllocationPreset::Timebucket),
+                         true);
+    storage.add<BuffersHalo>(LayerMask(Interior),
+                             PagesizeHeap,
+                             allocationModeWP(AllocationPreset::TimebucketHalo),
+                             true);
 
     storage.add<StepIntegralsDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
     storage.add<AccumulatedIntegralsDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
     storage.add<DerivativesDevice>(LayerMask(), Alignment, AllocationMode::HostOnly, true);
     storage.add<FaceDisplacementsDevice>(
         LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
+    storage.add<CouplingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
     storage.add<FaceNeighborsDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
     storage.add<DRMappingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);
     storage.add<BoundaryMappingDevice>(LayerMask(Ghost), Alignment, AllocationMode::HostOnly, true);

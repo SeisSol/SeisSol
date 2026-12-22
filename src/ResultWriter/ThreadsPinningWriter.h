@@ -9,17 +9,21 @@
 #define SEISSOL_SRC_RESULTWRITER_THREADSPINNINGWRITER_H_
 
 #include "Parallel/Pin.h"
+#include "Parallel/SystemInfo.h"
 
 #include <string>
+#include <utility>
 #include <utils/env.h>
 #include <vector>
 
 namespace seissol::writer {
 class ThreadsPinningWriter {
   public:
-  ThreadsPinningWriter(const std::string& outputDirectory, const std::string& runId)
-      : outputDirectory_(outputDirectory), runId_(runId) {}
-  void write(const seissol::parallel::Pinning& pinning, utils::Env& env);
+  ThreadsPinningWriter(std::string outputDirectory, std::string runId)
+      : outputDirectory_(std::move(outputDirectory)), runId_(std::move(runId)) {}
+  void write(const seissol::parallel::Pinning& pinning,
+             utils::Env& env,
+             const SystemInfo& systemInfo);
 
   private:
   std::string outputDirectory_;

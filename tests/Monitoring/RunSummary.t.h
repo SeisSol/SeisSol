@@ -7,11 +7,14 @@
 
 #include <doctest.h>
 
+#include "Common/Environment.h"
 #include "Common/Filesystem.h"
 #include "IO/Instance/Point/Csv.h"
+#include "Monitoring/Counters.h"
 #include "Monitoring/RunSummary.h"
 #include "Numerical/Statistics.h"
 #include "Parallel/MPI.h"
+#include "Parallel/SystemInfo.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -44,39 +47,44 @@ TEST_CASE("Run summary timestamps" * doctest::test_suite("monitoring")) {
   CHECK(std::regex_match(monitoring::utcTimestamp(), iso8601));
 }
 
-// NOLINTBEGIN(concurrency-mt-unsafe)
 TEST_CASE("Run summary environment" * doctest::test_suite("monitoring")) {
-  setenv("SEISSOL_SUMMARY_TEST_VARIABLE", "value", 1);
-  setenv("OMPI_MCA_orte_summary_test", "internal", 1);
-  setenv("UNRELATED_SUMMARY_TEST_VARIABLE", "value", 1);
+  setEnvironmentVariable("SEISSOL_SUMMARY_TEST_VARIABLE", "value");
+  setEnvironmentVariable("OMPI_MCA_orte_summary_test", "internal");
+  setEnvironmentVariable("UNRELATED_SUMMARY_TEST_VARIABLE", "value");
   const auto environment = monitoring::relevantEnvironment();
   REQUIRE(environment.find("SEISSOL_SUMMARY_TEST_VARIABLE") != nullptr);
   CHECK(environment.find("SEISSOL_SUMMARY_TEST_VARIABLE")->asString() == "value");
   CHECK(environment.find("OMPI_MCA_orte_summary_test") == nullptr);
   CHECK(environment.find("UNRELATED_SUMMARY_TEST_VARIABLE") == nullptr);
-  unsetenv("SEISSOL_SUMMARY_TEST_VARIABLE");
-  unsetenv("OMPI_MCA_orte_summary_test");
-  unsetenv("UNRELATED_SUMMARY_TEST_VARIABLE");
+  unsetEnvironmentVariable("SEISSOL_SUMMARY_TEST_VARIABLE");
+  unsetEnvironmentVariable("OMPI_MCA_orte_summary_test");
+  unsetEnvironmentVariable("UNRELATED_SUMMARY_TEST_VARIABLE");
 }
-// NOLINTEND(concurrency-mt-unsafe)
 
 TEST_CASE("Run summary files" * doctest::test_suite("monitoring")) {
   const std::string prefix = "runsummary-test";
   const std::string runId = "123e4567-e89b-42d3-a456-426614174000";
   const auto summaryPath = prefix + "-summary.json";
   const auto epochPath = prefix + "-epochs.csv";
-  seissol::filesystem::remove(summaryPath);
-  seissol::filesystem::remove(epochPath);
+  std::filesystem::remove(summaryPath);
+  std::filesystem::remove(epochPath);
+
+  // a counter whose rate and amount the epoch table gets
+  monitoring::Counters counters;
+  double work = 0;
+  counters.add(monitoring::CounterInfo{.name = "work", .rateName = "workPerSecond"},
+               [&] { return monitoring::CounterValue{.amount = work, .time = {}}; });
 
   monitoring::RunSummary summary;
+  summary.setCounters(counters);
   summary["invocation"]["parameterFile"] = "parameters.par";
   CHECK_FALSE(summary.started());
   // nothing is written before the start
   summary.setStage("init.mesh");
-  CHECK_FALSE(seissol::filesystem::exists(summaryPath));
+  CHECK_FALSE(std::filesystem::exists(summaryPath));
 
-  summary.start(prefix, runId);
-  REQUIRE(seissol::filesystem::exists(summaryPath));
+  summary.start(prefix, runId, SystemInfo{});
+  REQUIRE(std::filesystem::exists(summaryPath));
   {
     const auto text = readFile(summaryPath);
     // the header comes first, what was there before after it
@@ -95,9 +103,14 @@ TEST_CASE("Run summary files" * doctest::test_suite("monitoring")) {
   epoch.timeFrom = 0.0;
   epoch.timeTo = 0.5;
   epoch.wall = statistics::Summary(std::vector<double>{1.0, 3.0});
+  const auto first = counters.snapshot(0.0);
+  work = 4.0;
+  const auto second = counters.snapshot(2.0);
+  epoch.counters = counters.reduce(first, second);
   summary.addEpoch(epoch, 2.0);
   epoch.timeFrom = 0.5;
   epoch.timeTo = 1.0;
+  epoch.counters = {};
   summary.addEpoch(epoch, 2.0);
   CHECK(summary.content().find("simulation")->find("progress")->asDouble() == 0.5);
   CHECK(summary.content().find("simulation")->find("epochs")->asDouble() == 2);
@@ -113,20 +126,72 @@ TEST_CASE("Run summary files" * doctest::test_suite("monitoring")) {
   CHECK(std::stod(table.rows[1][table.column("timeTo")]) == 1.0);
   CHECK(std::stod(table.rows[0][table.column("wallMax")]) == 3.0);
   CHECK(table.rows[0][table.column("runId")] == runId);
+  // the rate and the amount of the counter, summed over the ranks; none where it did not count
+  const auto ranks = static_cast<double>(seissol::Mpi::mpi.size());
+  CHECK(std::stod(table.rows[0][table.column("work")]) == 4.0 * ranks);
+  CHECK(std::stod(table.rows[0][table.column("workPerSecond")]) == 2.0 * ranks);
+  CHECK(table.column("workPerSecond") < table.column("work"));
+  CHECK(table.rows[1][table.column("work")] == "nan");
+  CHECK(table.header.back() == "runId");
 
-  seissol::filesystem::remove(summaryPath);
-  seissol::filesystem::remove(epochPath);
+  std::filesystem::remove(summaryPath);
+  std::filesystem::remove(epochPath);
+}
+
+TEST_CASE("Run summary stages" * doctest::test_suite("monitoring")) {
+  const std::string prefix = "runsummary-stages-test";
+  const std::string runId = "123e4567-e89b-42d3-a456-426614174000";
+  const auto rankPath = prefix + "-ranks.csv";
+
+  // a counter given per stage, and one that is not
+  monitoring::Counters counters;
+  double energy = 0;
+  double work = 0;
+  counters.add(monitoring::CounterInfo{.name = "energy", .rateName = "power", .perStage = true},
+               [&] { return monitoring::CounterValue{.amount = energy, .time = {}}; });
+  counters.add(monitoring::CounterInfo{.name = "work", .rateName = "workPerSecond"},
+               [&] { return monitoring::CounterValue{.amount = work, .time = {}}; });
+
+  monitoring::RunSummary summary;
+  summary.setCounters(counters);
+  summary.start(prefix, runId, SystemInfo{});
+  energy = 2.0;
+  summary.setStage("init.mesh");
+  energy = 5.0;
+  work = 10.0;
+  summary.setStage("simulation");
+  energy = 9.0;
+  const auto run = summary.writeStages();
+  summary.writeRanks();
+
+  const auto ranks = static_cast<double>(seissol::Mpi::mpi.size());
+  const auto* stages = summary.content().find("stages");
+  REQUIRE(stages != nullptr);
+  CHECK(stages->find("init")->find("energy")->asDouble() == 2.0 * ranks);
+  CHECK(stages->find("init.mesh")->find("energy")->asDouble() == 3.0 * ranks);
+  CHECK(stages->find("simulation")->find("energy")->asDouble() == 4.0 * ranks);
+  CHECK(stages->find("simulation")->find("wallTime")->asDouble() >= 0.0);
+  CHECK(stages->find("simulation")->find("power") != nullptr);
+  // only what is given per stage
+  CHECK(stages->find("simulation")->find("work") == nullptr);
+  CHECK(run.find("energy")->asDouble() == 9.0 * ranks);
+
+  const auto table = io::instance::point::readCsv(rankPath);
+  CHECK(std::stod(table.rows[0][table.column("energy")]) == 9.0);
+
+  std::filesystem::remove(prefix + "-summary.json");
+  std::filesystem::remove(rankPath);
 }
 
 TEST_CASE("Run summary rank table" * doctest::test_suite("monitoring")) {
   const std::string prefix = "runsummary-ranks-test";
   const std::string runId = "123e4567-e89b-42d3-a456-426614174000";
   const auto rankPath = prefix + "-ranks.csv";
-  seissol::filesystem::remove(prefix + "-summary.json");
-  seissol::filesystem::remove(rankPath);
+  std::filesystem::remove(prefix + "-summary.json");
+  std::filesystem::remove(rankPath);
 
   monitoring::RunSummary summary;
-  summary.start(prefix, runId);
+  summary.start(prefix, runId, SystemInfo{});
   summary.setRankValue("cells", 1.0);
   const auto statistics = summary.overRanks("cellUpdates", 2.0);
   CHECK(statistics.find("min")->asDouble() == 2.0);
@@ -148,8 +213,8 @@ TEST_CASE("Run summary rank table" * doctest::test_suite("monitoring")) {
   CHECK(std::stod(table.rows[0][table.column("cellUpdates")]) == 2.0);
   CHECK(table.rows[0][table.column("runId")] == runId);
 
-  seissol::filesystem::remove(prefix + "-summary.json");
-  seissol::filesystem::remove(rankPath);
+  std::filesystem::remove(prefix + "-summary.json");
+  std::filesystem::remove(rankPath);
 }
 
 } // namespace seissol::unit_test

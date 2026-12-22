@@ -12,6 +12,8 @@
 
 #include "Geometry/MeshReader.h"
 #include "IO/Instance/Point/Hdf5Table.h"
+#include "IO/Writer/Instructions/FileAppend.h"
+#include "IO/Writer/Writer.h"
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Kernels/Receiver.h"
 #include "Memory/Descriptor/LTS.h"
@@ -23,7 +25,6 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace seissol {
@@ -36,7 +37,10 @@ Eigen::Vector3d parseReceiverLine(const std::string& line);
 std::vector<Eigen::Vector3d> parseReceiverFile(const std::string& receiverFileName);
 
 /**
- * \brief Writes out receiver data, either as one file per receiver or as a single HDF5 table.
+ * \brief Writes out receiver data, either as one text file per receiver or as a single HDF5 table.
+ *
+ * Both go through the IO module (see io::OutputManager), so the executors of the asynchronous
+ * output write the files; the ranks that compute only take the samples, and hand them over.
  */
 class ReceiverWriter : public seissol::Module {
   private:
@@ -74,8 +78,6 @@ class ReceiverWriter : public seissol::Module {
   //
   // Hooks
   //
-  /// Called at each synchronization point to flush data.
-  void syncPoint(double currentTime) override;
   /// Called at simulation start.
   void simulationStart(std::optional<double> checkpointTime) override;
 
@@ -103,6 +105,12 @@ class ReceiverWriter : public seissol::Module {
   //! @brief Moves the samples collected since the last write into the table.
   void collectSamples();
 
+  //! @brief Takes the samples collected since the last write, for the text files.
+  void takeSamples();
+
+  //! @brief The write of the samples taken to the text files, which the executor carries out.
+  [[nodiscard]] io::writer::Writer planText();
+
   // -- Members --
   seissol::initializer::parameters::ReceiverOutputFormat format_{
       seissol::initializer::parameters::ReceiverOutputFormat::Hdf5};
@@ -124,6 +132,20 @@ class ReceiverWriter : public seissol::Module {
 
   /// Stopwatch for timing receiver I/O only
   Stopwatch stopwatch_;
+
+  //! @brief The samples of a receiver taken at a synchronization point, for its text file.
+  struct TakenSamples {
+    std::size_t pointId{0};
+    std::size_t columns{0};
+    std::size_t simulations{1};
+    std::vector<double> samples;
+  };
+
+  /// The samples taken at the last synchronization point (text output)
+  std::vector<TakenSamples> taken_;
+
+  /// What the last write appends to the text files, until the executor is done with it
+  io::writer::FileRecords records_;
 };
 
 } // namespace seissol::writer

@@ -7,10 +7,8 @@
 
 #include "VtkHdf.h"
 
-#include "Common/Filesystem.h"
 #include "IO/Datatype/Datatype.h"
 #include "IO/Datatype/Inference.h"
-#include "IO/Datatype/MPIType.h"
 #include "IO/Instance/Geometry/Typedefs.h"
 #include "IO/Instance/Metadata/Pvd.h"
 #include "IO/Instance/Metadata/Xml.h"
@@ -33,7 +31,7 @@
 #include <vector>
 
 namespace seissol::io::instance::mesh {
-VtkHdfWriter::VtkHdfWriter(const std::string& name,
+VtkHdfWriter::VtkHdfWriter(std::string name,
                            std::size_t localElementCount,
                            geometry::Shape shape,
                            std::size_t targetDegree,
@@ -41,45 +39,21 @@ VtkHdfWriter::VtkHdfWriter(const std::string& name,
                            std::int32_t compress,
                            bool constFile,
                            std::optional<VertexMap> vertexMap)
-    : name_(name), localElementCount_(localElementCount), globalElementCount_(localElementCount),
+    : name_(std::move(name)), localElementCount_(localElementCount),
+      globalElementCount_(seissol::Mpi::mpi.allreduce(localElementCount, MPI_SUM)),
+      elementOffset_(seissol::Mpi::mpi.scan(localElementCount, MPI_SUM, false)),
       pointsPerElement_(
           geometry::numPoints(std::max(targetDegree, static_cast<std::size_t>(1)), shape)),
       type_(geometry::vtkType(shape)), targetDegree_(targetDegree), constFile_(constFile),
       temporal_(temporal), compress_(compress) {
-  MPI_Exscan(&localElementCount,
-             &elementOffset_,
-             1,
-             datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-             MPI_SUM,
-             seissol::Mpi::mpi.comm());
-  MPI_Allreduce(&localElementCount,
-                &globalElementCount_,
-                1,
-                datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-                MPI_SUM,
-                seissol::Mpi::mpi.comm());
-  // not a member initializer: elementOffset_ is only known once MPI_Exscan has written it
   // NOLINTNEXTLINE(cppcoreguidelines-prefer-member-initializer)
   connectivityOffset_ = elementOffset_ * pointsPerElement_;
   localPointCount_ =
       vertexMap.has_value() ? vertexMap->localPointCount : localElementCount * pointsPerElement_;
   if (vertexMap.has_value()) {
-    // shared points, so how many this rank has is no longer a multiple of the cell count.
-    // MPI_Exscan leaves the result untouched on rank 0, so it has to start at zero.
-    pointOffset_ = 0;
-    globalPointCount_ = localPointCount_;
-    MPI_Exscan(&localPointCount_,
-               &pointOffset_,
-               1,
-               datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-               MPI_SUM,
-               seissol::Mpi::mpi.comm());
-    MPI_Allreduce(&localPointCount_,
-                  &globalPointCount_,
-                  1,
-                  datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-                  MPI_SUM,
-                  seissol::Mpi::mpi.comm());
+    // shared points, so how many this rank has is no longer a multiple of the cell count
+    pointOffset_ = seissol::Mpi::mpi.scan(localPointCount_, MPI_SUM, false);
+    globalPointCount_ = seissol::Mpi::mpi.allreduce(localPointCount_, MPI_SUM);
     pointSourceCount_ = localPointCount_;
     pointsPerSource_ = 1;
   } else {
@@ -335,7 +309,7 @@ std::function<writer::Writer(const std::string&, std::size_t, double)> VtkHdfWri
         // the .pvd and the links between the files name them relative to the directory they are
         // in, which is the one of the file that refers to them
         const auto inDirectory = [](const std::string& path) {
-          return seissol::filesystem::path(path).filename().string();
+          return std::filesystem::path(path).filename().string();
         };
         // a time series is one file holding every step; a snapshot is one file per step
         const auto suffix = self.temporal_ ? std::string() : "-" + std::to_string(counter);
@@ -378,8 +352,8 @@ std::function<writer::Writer(const std::string&, std::size_t, double)> VtkHdfWri
         // A time series carries its own step list, and every step would enter the collection under
         // the same file name, so there is nothing for a pvd to say.
         if (!self.temporal_) {
-          writer.addInstructions(
-              pvu.add(filenamePvu, {metadata::makePvuDataset({filenameFile, time})}));
+          writer.addInstructions(pvu.add(
+              filenamePvu, {metadata::makePvuDataset({.file = filenameFile, .timestep = time})}));
         }
         return writer;
       };

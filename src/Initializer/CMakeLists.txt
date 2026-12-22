@@ -12,6 +12,7 @@ add_library(seissol-initializer OBJECT
     ParameterDB.cpp
     PointMapper.cpp
     Preflight.cpp
+    PreflightMesh.cpp
 
     BatchRecorders/DynamicRuptureRecorder.cpp
     BatchRecorders/LocalIntegrationRecorder.cpp
@@ -30,6 +31,7 @@ add_library(seissol-initializer OBJECT
     InitProcedure/Internal/FaceTypeCheck.cpp
     InitProcedure/Internal/LtsSetup.cpp
     InitProcedure/Internal/MeshLayout.cpp
+    InitProcedure/Internal/NeighborLinks.cpp
     InitProcedure/Internal/Recording.cpp
     InitProcedure/Internal/Scratchpads.cpp
 
@@ -61,6 +63,7 @@ add_library(seissol-initializer OBJECT
     Clustering/LatticeDpSearch.cpp
     Clustering/TimestepHistogram.cpp
     Clustering/VertexWeights/VertexWeightModel.cpp
+    Clustering/VertexWeights/MeasuredWeights.cpp
     Clustering/VertexWeights/WeightsModels.cpp
 
     TimeStepping/ClusterLayout.cpp

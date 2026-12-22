@@ -198,6 +198,7 @@ SLURM_KEYS = {
     "constraint",
     "exclusive",
     "cpus_per_task",
+    "gpus_per_node",
     "extra",
 }
 
@@ -372,6 +373,9 @@ def parse_machine(data: dict[str, Any], source: Path) -> Machine:
     # whether a job asks for the CPUs of a rank; where Slurm counts the hyperthreads of a node as
     # its CPUs and where it counts its cores differs between sites
     slurm.setdefault("cpus_per_task", True)
+    # whether a job asks for the GPUs of its nodes; sites that schedule nodes, not GPUs (TACC's
+    # Vista), refuse the request
+    slurm.setdefault("gpus_per_node", True)
     partition = slurm.get("partition")
     if isinstance(partition, list):
         rules = []

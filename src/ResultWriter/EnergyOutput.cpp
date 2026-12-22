@@ -25,11 +25,13 @@
 #include "IO/Writer/File/RunFiles.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Initializer/CellLocalInformation.h"
+#include "Initializer/MemoryManager.h"
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Initializer/PreProcessorMacros.h"
 #include "Initializer/Typedefs.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Descriptor/LTS.h"
+#include "Memory/Descriptor/Surface.h"
 #include "Memory/Tree/Layer.h"
 #include "Model/CommonDatastructures.h"
 #include "Modules/Modules.h"
@@ -148,16 +150,36 @@ constexpr std::string_view StaticFrictionalWork = "static_frictional_work";
 constexpr std::string_view Potency = "potency";
 
 constexpr std::array GlobalEnergies{
-    model::EnergyDescriptor{PlasticMoment, model::EnergyUnit::Moment, {}, {}, {}},
-    model::EnergyDescriptor{GravitationalPotentialEnergy,
-                            model::EnergyUnit::Energy,
-                            "gravitational",
-                            "Gravitational potential energy:",
-                            {}},
-    model::EnergyDescriptor{SeismicMoment, model::EnergyUnit::Moment, {}, {}, {}},
-    model::EnergyDescriptor{TotalFrictionalWork, model::EnergyUnit::Energy, {}, {}, {}},
-    model::EnergyDescriptor{StaticFrictionalWork, model::EnergyUnit::Energy, {}, {}, {}},
-    model::EnergyDescriptor{Potency, model::EnergyUnit::Scalar, {}, {}, {}},
+    model::EnergyDescriptor{.name = PlasticMoment,
+                            .unit = model::EnergyUnit::Moment,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {}},
+    model::EnergyDescriptor{.name = GravitationalPotentialEnergy,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = "gravitational",
+                            .groupLabel = "Gravitational potential energy:",
+                            .shortLabel = {}},
+    model::EnergyDescriptor{.name = SeismicMoment,
+                            .unit = model::EnergyUnit::Moment,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {}},
+    model::EnergyDescriptor{.name = TotalFrictionalWork,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {}},
+    model::EnergyDescriptor{.name = StaticFrictionalWork,
+                            .unit = model::EnergyUnit::Energy,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {}},
+    model::EnergyDescriptor{.name = Potency,
+                            .unit = model::EnergyUnit::Scalar,
+                            .group = {},
+                            .groupLabel = {},
+                            .shortLabel = {}},
 };
 static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
               "energy descriptors must be named, unique, and grouped consistently");
@@ -167,23 +189,35 @@ constexpr std::array MomentumComponents{
 
 /// Adds the frictional work, the seismic moment and the potency of the faces of `layer`, which
 /// compute in the configuration `Cfg`, and lowers the times since the slip rate fell below its
-/// threshold to the ones of these faces.
+/// threshold to the ones of these faces; for the `simulationCount` simulations of the run, which
+/// the copies of the faces hold.
 template <typename Cfg>
 void addFaultEnergies(const DynamicRupture::Layer& layer,
                       const GlobalData<Cfg>& global,
+                      std::size_t simulationCount,
                       EnergiesStorage& energies,
                       std::vector<double>& minTimeSinceSlipRateBelowThreshold) {
   using real = Real<Cfg>;
   using MaterialT = model::MaterialOf<Cfg>;
   constexpr auto SimCount = Cfg::NumSimulations;
 
-  double totalFrictionalWork[SimCount]{};
-  double staticFrictionalWork[SimCount]{};
-  double seismicMoment[SimCount]{};
-  double potency[SimCount]{};
+  // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
+  const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
+  const auto allCount = copyCount * SimCount;
 
-  real* const* timeDofsPlus = layer.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real* const* timeDofsMinus = layer.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  std::vector<double> totalFrictionalWorkData(allCount);
+  std::vector<double> staticFrictionalWorkData(allCount);
+  std::vector<double> seismicMomentData(allCount);
+  std::vector<double> potencyData(allCount);
+  auto* totalFrictionalWork = totalFrictionalWorkData.data();
+  auto* staticFrictionalWork = staticFrictionalWorkData.data();
+  auto* seismicMoment = seismicMomentData.data();
+  auto* potency = potencyData.data();
+
+  // the unknowns of the cells at the output time, when the slip is taken as well (those of cells on
+  // other ranks come from dofSync)
+  real* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>(Cfg());
+  real* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>(Cfg());
 
   const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
   const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
@@ -194,10 +228,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto layerSize = layer.size();
 
 #if !NVHPC_AVOID_OMP
-#pragma omp parallel for reduction(+ : totalFrictionalWork[ : SimCount],                           \
-                                       staticFrictionalWork[ : SimCount],                          \
-                                       seismicMoment[ : SimCount],                                 \
-                                       potency[ : SimCount])
+#pragma omp parallel for reduction(+ : totalFrictionalWork[ : allCount],                           \
+                                       staticFrictionalWork[ : allCount],                          \
+                                       seismicMoment[ : allCount],                                 \
+                                       potency[ : allCount])
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
@@ -208,11 +242,14 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
                                                                        drEnergyOutput[i].slip,
                                                                        global);
 
+      const auto offset = faceInformation[i].copy * SimCount;
+
 #pragma omp simd
       for (size_t sim = 0; sim < SimCount; sim++) {
-        staticFrictionalWork[sim] += staticFrictionalWorkIncrease[sim];
+        staticFrictionalWork[offset + sim] += staticFrictionalWorkIncrease[sim];
         for (std::size_t j = 0; j < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++j) {
-          totalFrictionalWork[sim] += drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
+          totalFrictionalWork[offset + sim] +=
+              drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
         }
 
         const double areaWeight = godunovData[i].doubledSurfaceArea;
@@ -261,7 +298,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double muMinus = project(gammaMinus);
 
             const double slipIncrease =
-                drEnergyOutput[i].accumulatedSlip[index] * init::quadweights<Cfg>::Values[k];
+                drEnergyOutput[i].accumulatedSlip[index] * init::quadweightsF64<Cfg>::Values[k];
             potencyIncrease += slipIncrease;
             momentIncrease += slipIncrease * 2.0 * muPlus * muMinus / (muPlus + muMinus);
           }
@@ -277,49 +314,49 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           const double mu = 2.0 * muPlus * muMinus / (muPlus + muMinus);
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             potencyIncrease += drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] *
-                               init::quadweights<Cfg>::Values[k];
+                               init::quadweightsF64<Cfg>::Values[k];
           }
           potencyIncrease *= areaWeight;
           momentIncrease = potencyIncrease * mu;
         }
 
-        potency[sim] += potencyIncrease;
-        seismicMoment[sim] += momentIncrease;
+        potency[offset + sim] += potencyIncrease;
+        seismicMoment[offset + sim] += momentIncrease;
       }
     }
   }
 
-  double localMin[SimCount]{};
-  for (std::size_t sim = 0; sim < SimCount; ++sim) {
-    localMin[sim] = std::numeric_limits<double>::max();
-  }
+  std::vector<double> localMinData(allCount, std::numeric_limits<double>::max());
+  auto* localMin = localMinData.data();
 
 #if !NVHPC_AVOID_OMP
-#pragma omp parallel for reduction(min : localMin[ : SimCount]) default(none)                      \
-    shared(layerSize, drEnergyOutput, faceInformation, SimCount)
+#pragma omp parallel for reduction(min : localMin[ : allCount]) default(none)                      \
+    shared(layerSize, drEnergyOutput, faceInformation, SimCount, allCount)
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
+      const auto offset = faceInformation[i].copy * SimCount;
 
 #pragma omp simd
       for (size_t sim = 0; sim < SimCount; sim++) {
         for (std::size_t j = 0; j < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++j) {
-          localMin[sim] = std::min(
+          localMin[offset + sim] = std::min(
               static_cast<double>(
                   drEnergyOutput[i]
                       .timeSinceSlipRateBelowThreshold[static_cast<size_t>(j * SimCount) + sim]),
-              localMin[sim]);
+              localMin[offset + sim]);
         }
       }
     }
   }
 
-  for (std::size_t sim = 0; sim < SimCount; ++sim) {
+  // the fused simulations past the last simulation of the run only fill up the last copy
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
     minTimeSinceSlipRateBelowThreshold[sim] =
         std::min(localMin[sim], minTimeSinceSlipRateBelowThreshold[sim]);
   }
 
-  for (std::size_t sim = 0; sim < SimCount; ++sim) {
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
     energies.energy(TotalFrictionalWork, sim) += totalFrictionalWork[sim];
     energies.energy(StaticFrictionalWork, sim) += staticFrictionalWork[sim];
     energies.energy(SeismicMoment, sim) += seismicMoment[sim];
@@ -327,13 +364,15 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   }
 }
 
-/// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`.
+/// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`; for the
+/// `simulationCount` simulations of the run, which the copies of the cells hold.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
                        double g,
                        bool isPlasticityEnabled,
+                       std::size_t simulationCount,
                        EnergiesStorage& energies) {
   using real = Real<Cfg>;
   using MaterialT = model::MaterialOf<Cfg>;
@@ -361,17 +400,24 @@ void addVolumeEnergies(const LTS::Layer& layer,
   const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
 
   constexpr auto EnergyCountSingle = EnergyComputeT::EnergyCount;
-  constexpr auto EnergyCount = EnergyCountSingle * SimCount;
 
-  double energyValues[EnergyCount]{};
-  double localPlasticMoment[SimCount]{};
-  double localGravitationalPotentialEnergy[SimCount]{};
+  // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
+  const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
+  const auto allCount = copyCount * SimCount;
+  const auto energyCount = EnergyCountSingle * allCount;
+
+  std::vector<double> energyValuesData(energyCount);
+  std::vector<double> localPlasticMomentData(allCount);
+  std::vector<double> localGravitationalPotentialEnergyData(allCount);
+  auto* energyValues = energyValuesData.data();
+  auto* localPlasticMoment = localPlasticMomentData.data();
+  auto* localGravitationalPotentialEnergy = localGravitationalPotentialEnergyData.data();
 
 #if !NVHPC_AVOID_OMP
 #pragma omp parallel for schedule(static)                                                          \
-    reduction(+ : localGravitationalPotentialEnergy[ : SimCount],                                  \
-                  energyValues[ : EnergyCount],                                                    \
-                  localPlasticMoment[ : SimCount])                                                 \
+    reduction(+ : localGravitationalPotentialEnergy[ : allCount],                                  \
+                  energyValues[ : energyCount],                                                    \
+                  localPlasticMoment[ : allCount])                                                 \
     shared(elements, vertices, quadratureWeightsTet)
 #endif
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -381,8 +427,10 @@ void addVolumeEnergies(const LTS::Layer& layer,
     }
     const auto elementId = secondaryInformation[cell].meshId;
     const double volume = MeshTools::volume(elements[elementId], vertices);
+    const auto offset = secondaryInformation[cell].copyId * SimCount;
 
-    // NOLINTNEXTLINE
+    // the layer holds materials of exactly this type
+    // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
     const auto& material = materialData[cell];
     const auto& cellInformation = cellInformationData[cell];
     const auto& faceDisplacements = faceDisplacementsData[cell];
@@ -411,8 +459,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
     for (size_t sim = 0; sim < SimCount; sim++) {
 
-      auto linSub = multisim::simtensor<Cfg>(lin, sim);
-      auto quadSub = multisim::simtensor<Cfg>(quad, sim);
+      const auto linSub = multisim::simtensor<Cfg>(lin, sim);
+      const auto quadSub = multisim::simtensor<Cfg>(quad, sim);
 
       // assume _constant_ material over a cell (will need adjustments for e.g. #1297)
 
@@ -420,7 +468,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
           material, energyData[cell], linSub, quadSub, moments, sim);
 
       for (std::size_t i = 0; i < localValues.size(); ++i) {
-        energyValues[localValues.size() * sim + i] += jacobiDet * localValues[i];
+        energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];
       }
     }
 
@@ -480,7 +528,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
         const auto squaredView = multisim::simtensor<Cfg>(squaredViewFused, sim);
 
         // contains an elided 0.5 * 2.0 (1/2 due to energy; 2 due to surface)
-        localGravitationalPotentialEnergy[sim] += rho * g * surface * squaredView(0);
+        localGravitationalPotentialEnergy[offset + sim] += rho * g * surface * squaredView(0);
       }
     }
 
@@ -510,12 +558,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
         for (size_t qp = 0; qp < NumQuadraturePointsTet; ++qp) {
           pMoment += quadratureWeightsTet[qp] * qEtaQuadSim(qp);
         }
-        localPlasticMoment[sim] += mu * jacobiDet * pMoment;
+        localPlasticMoment[offset + sim] += mu * jacobiDet * pMoment;
       }
     }
   }
 
-  for (std::size_t sim = 0; sim < SimCount; ++sim) {
+  // the fused simulations past the last simulation of the run only fill up the last copy
+  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
     for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
       const auto& descriptor = EnergyComputeT::Energies[i];
       energies.energy(descriptor.name, sim) += energyValues[sim * EnergyComputeT::EnergyCount + i];
@@ -552,7 +601,7 @@ size_t EnergiesStorage::addEnergy(const model::EnergyDescriptor& descriptor) {
     logError() << "Attempted to register an energy without a name. This usually means that an"
                << "EnergyCompute specialization declares more energies than it names.";
   }
-  if (handles_.find(descriptor.name) != handles_.end()) {
+  if (handles_.contains(descriptor.name)) {
     logError() << "Energy" << std::string(descriptor.name) << "registered twice.";
   }
   const auto index = descriptors_.size();
@@ -590,7 +639,7 @@ double& EnergiesStorage::energy(std::string_view name, size_t sim) {
 }
 
 [[nodiscard]] bool EnergiesStorage::has(std::string_view name) const {
-  return handles_.find(name) != handles_.end();
+  return handles_.contains(name);
 }
 
 [[nodiscard]] const std::vector<model::EnergyDescriptor>& EnergiesStorage::descriptors() const {
@@ -599,7 +648,7 @@ double& EnergiesStorage::energy(std::string_view name, size_t sim) {
 
 std::vector<double>& EnergiesStorage::values() { return values_; }
 
-void EnergiesStorage::reset() { std::fill(values_.begin(), values_.end(), 0); }
+void EnergiesStorage::reset() { std::ranges::fill(values_, 0); }
 
 void EnergyOutput::init(
     const DynamicRupture::Storage& newDynRuptTree,
@@ -634,23 +683,27 @@ void EnergyOutput::init(
   meshReader_ = &newMeshReader;
   ltsStorage_ = &newStorage;
 
+  // the unknowns of the cells, the friction energies, and the displacements of the free surfaces
+  // with gravity
+  auto& memoryManager = seissolInstance_.memoryManager();
+  hostData_.add<LTS::Dofs>(memoryManager.ltsStorage())
+      .add<LTS::DofsAne>(memoryManager.ltsStorage())
+      .add<LTS::PStrain>(memoryManager.ltsStorage())
+      .add<DynamicRupture::DREnergyOutputVar>(memoryManager.drStorage())
+      .add<SurfaceLTS::DisplacementDofs>(memoryManager.surfaceStorage());
+
   isPlasticityEnabled_ = newIsPlasticityEnabled;
 
-  Modules::registerHook(*this, ModuleHook::SimulationStart);
-  Modules::registerHook(*this, ModuleHook::SynchronizationPoint);
+  seissolInstance_.modules().registerHook(*this, ModuleHook::SimulationStart);
+  seissolInstance_.modules().registerHook(*this, ModuleHook::SynchronizationPoint);
   setSyncInterval(parameters.interval);
 
   // Every rank registers the same energies, in the same order: the ones of the materials of the
   // configurations the run has, each once, also when several of these configurations share a
   // material.
   const auto configs = ltsStorage_->configs();
-  simulationCount_ = 1;
-  for (const auto config : configs) {
-    dispatchConfig(config, [&](auto cfg) {
-      using Cfg = decltype(cfg);
-      simulationCount_ = std::max<std::size_t>(simulationCount_, Cfg::NumSimulations);
-    });
-  }
+  // the energies of every simulation of the run
+  simulationCount_ = seissolInstance_.memoryManager().simulationSettings().simulationCount;
 
   energiesStorage_.setSimcount(simulationCount_);
   minTimeSinceSlipRateBelowThreshold_.assign(simulationCount_, 0.0);
@@ -673,7 +726,7 @@ void EnergyOutput::init(
   }
 }
 
-void EnergyOutput::syncPoint(double time) {
+void EnergyOutput::processSyncPoint(double time) {
   assert(isEnabled_);
   const auto rank = Mpi::mpi.rank();
   logInfo() << "Writing energy output at time" << time;
@@ -738,9 +791,7 @@ void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
 EnergyOutput::~EnergyOutput() = default;
 
 void EnergyOutput::computeDynamicRuptureEnergies() {
-  std::fill(minTimeSinceSlipRateBelowThreshold_.begin(),
-            minTimeSinceSlipRateBelowThreshold_.end(),
-            std::numeric_limits<double>::max());
+  std::ranges::fill(minTimeSinceSlipRateBelowThreshold_, std::numeric_limits<double>::max());
 
   auto& memoryManager = seissolInstance_.memoryManager();
   for (const auto& layer : drStorage_->leaves()) {
@@ -748,6 +799,7 @@ void EnergyOutput::computeDynamicRuptureEnergies() {
       using Cfg = decltype(cfg);
       addFaultEnergies<Cfg>(layer,
                             *memoryManager.globalData<Cfg>().onHost,
+                            simulationCount_,
                             energiesStorage_,
                             minTimeSinceSlipRateBelowThreshold_);
     });
@@ -763,7 +815,8 @@ void EnergyOutput::computeVolumeEnergies() {
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addVolumeEnergies<Cfg>(layer, elements, vertices, g, isPlasticityEnabled_, energiesStorage_);
+      addVolumeEnergies<Cfg>(
+          layer, elements, vertices, g, isPlasticityEnabled_, simulationCount_, energiesStorage_);
     });
   }
 }
@@ -777,23 +830,11 @@ void EnergyOutput::computeEnergies() {
 }
 
 void EnergyOutput::reduceEnergies() {
-  const auto& comm = Mpi::mpi.comm();
-  MPI_Allreduce(MPI_IN_PLACE,
-                energiesStorage_.values().data(),
-                static_cast<int>(energiesStorage_.values().size()),
-                MPI_DOUBLE,
-                MPI_SUM,
-                comm);
+  Mpi::mpi.allreduceContainer(energiesStorage_.values(), MPI_SUM);
 }
 
 void EnergyOutput::reduceMinTimeSinceSlipRateBelowThreshold() {
-  const auto& comm = Mpi::mpi.comm();
-  MPI_Allreduce(MPI_IN_PLACE,
-                minTimeSinceSlipRateBelowThreshold_.data(),
-                static_cast<int>(minTimeSinceSlipRateBelowThreshold_.size()),
-                Mpi::castToMpiType<double>(),
-                MPI_MIN,
-                comm);
+  Mpi::mpi.allreduceContainer(minTimeSinceSlipRateBelowThreshold_, MPI_MIN);
 }
 
 void EnergyOutput::printEnergies() {
@@ -865,9 +906,8 @@ void EnergyOutput::printEnergies() {
                   << ", of total moment:" << ratioPlasticMoment << "%";
       }
 
-      if (std::all_of(MomentumComponents.begin(),
-                      MomentumComponents.end(),
-                      [&](std::string_view name) { return energiesStorage_.has(name); })) {
+      if (std::ranges::all_of(MomentumComponents,
+                              [&](std::string_view name) { return energiesStorage_.has(name); })) {
         logInfo()
             << std::setprecision(outputPrecision) << fusedPrefix.c_str() << " Total momentum: X"
             << printValue(energiesStorage_.energy(MomentumComponents[0], sim), UnitMomentum).c_str()
@@ -914,14 +954,16 @@ void EnergyOutput::checkAbortCriterion(const std::vector<double>& timeSinceThres
   // A simulation counts as "ready to abort" once it has been below the threshold
   // for longer than the configured time. Simulations that have not reached the
   // threshold at all are still running and must block the abort; simulations that
-  // never entered the observation window (timeSinceThreshold == 0 or infinite)
-  // carry no information and must *not* block it, or a single such simulation
-  // would keep a fused run alive indefinitely.
+  // never entered the observation window (timeSinceThreshold == 0, or the largest
+  // double with which the minimum over the faces starts, or infinite where every
+  // point still waits for its rupture) carry no information and must *not* block
+  // it, or a single such simulation would keep a fused run alive indefinitely --
+  // and must not count as ready either, or a run would abort before its rupture.
   size_t abortCount = 0;
   size_t decidableCount = 0;
   for (size_t sim = 0; sim < simulationCount_; sim++) {
     if ((timeSinceThreshold[sim] > 0) and
-        (timeSinceThreshold[sim] < std::numeric_limits<double>::infinity())) {
+        (timeSinceThreshold[sim] < std::numeric_limits<double>::max())) {
       ++decidableCount;
       if (static_cast<double>(timeSinceThreshold[sim]) < terminatorMaxTimePostRupture_) {
         logInfo() << prefixMessage.c_str() << "below threshold since" << timeSinceThreshold[sim]
@@ -937,27 +979,27 @@ void EnergyOutput::checkAbortCriterion(const std::vector<double>& timeSinceThres
   }
 
   bool abort = (decidableCount > 0) and (abortCount == decidableCount);
-  const auto& comm = Mpi::mpi.comm();
-  MPI_Bcast(reinterpret_cast<void*>(&abort), 1, MPI_CXX_BOOL, 0, comm);
+  Mpi::mpi.broadcast(&abort, 0);
   if (abort) {
     seissolInstance_.simulator().abort();
   }
 }
 
 void EnergyOutput::writeEnergies(double time) {
+  auto& table = table_.value();
   // iterate the descriptors, not the name->handle map: the map is ordered
   // alphabetically, the descriptors in registration order
   const auto& descriptors = energiesStorage_.descriptors();
   for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
     for (size_t sim = 0; sim < simulationCount_; sim++) {
-      table_->addCell<double>(time);
-      table_->addText(std::string(descriptors[handle].name));
-      table_->addCell<std::uint64_t>(sim);
-      table_->addCell<double>(energiesStorage_.energy(handle, sim));
-      table_->addText(seissolInstance_.runId());
+      table.addCell<double>(time);
+      table.addText(std::string(descriptors[handle].name));
+      table.addCell<std::uint64_t>(sim);
+      table.addCell<double>(energiesStorage_.energy(handle, sim));
+      table.addText(seissolInstance_.runId());
     }
   }
-  table_->appendFile(outputFileName_);
+  table.appendFile(outputFileName_);
 }
 
 bool EnergyOutput::shouldComputeVolumeEnergies() const {

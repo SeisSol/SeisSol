@@ -6,12 +6,15 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
+import json
+
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, ops, simpleParameterSpace
 from yateto.ast.node import Accumulate
 from yateto.input import parseJSONMatrixFile
 from yateto.memory import CSCMemoryLayout
+from yateto.type import Datatype
 
 # The face relation index of a dynamic rupture face: 0 selects the plus side, 1 the minus side.
 # The minus side carries the face orientation index of the shared face, which the canonical
@@ -19,13 +22,45 @@ from yateto.memory import CSCMemoryLayout
 NumFaceRelations = 2
 
 
+def quadratureRuleF64(path):
+    """Return the points and the weights of the rule on the faults in double precision.
+
+    They are so whatever the precision of the configuration, for what the host computes with them
+    in double precision. The fault output takes the point nearest to an output point
+    (assignNearestGaussianPoint): rounded to single precision, points that are as near would come
+    out nearer or farther by the rounding, which would then choose among them in place of the rule
+    for points as near, so that single precision would take other points than double precision.
+    """
+    tensors = {}
+    with open(path) as file:
+        for matrix in json.load(file):
+            if matrix["name"] not in ("quadpoints", "quadweights"):
+                continue
+            # as yateto reads the file: the shape in either form, the indices from 1, the value last
+            if "rows" in matrix:
+                shape = (matrix["rows"],) + (
+                    (matrix["columns"],) if "columns" in matrix else ()
+                )
+            else:
+                shape = tuple(matrix["shape"])
+            values = {
+                tuple(int(entry[dim]) - 1 for dim in range(len(shape))): entry[-1]
+                for entry in matrix["entries"]
+            }
+            tensors[matrix["name"]] = Tensor(
+                f"{matrix['name']}F64", shape, spp=values, datatype=Datatype.F64
+            )
+    return tensors["quadpoints"], tensors["quadweights"]
+
+
 def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInterface):
 
     clones = dict()
 
     # Load matrices
+    matricesFile = f"{matricesDir}/dr_{drQuadRule}_matrices_{aderdg.order}.json"
     db = parseJSONMatrixFile(
-        f"{matricesDir}/dr_{drQuadRule}_matrices_{aderdg.order}.json",
+        matricesFile,
         clones,
         alignStride=aderdg.alignStride,
         transpose=aderdg.transpose,
@@ -374,7 +409,12 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
     generator.add("computeImposedStateM", computeImposedStateM)
     generator.add("computeImposedStateP", computeImposedStateP)
 
-    return {db.resample, db.quadpoints, db.quadweights}
+    return {
+        db.resample,
+        db.quadpoints,
+        db.quadweights,
+        *quadratureRuleF64(matricesFile),
+    }
 
 
 def addKernelsGeneral(generator):

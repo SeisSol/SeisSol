@@ -49,6 +49,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   build-dependencies
   build-seissol
   gpus
+  gpu-time-stepping
   build-run
   a-first-example
   build-parameters
@@ -64,6 +65,8 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   supermuc
   shaheen
   frontier
+  horizon
+  vista
   heisenbug
   leonardo
   lumi
@@ -165,3 +168,5 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Developer Guide
 
   basic-code-structure
+  verification-suite
+  verification-exact-solutions

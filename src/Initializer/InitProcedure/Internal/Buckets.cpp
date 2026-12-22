@@ -16,11 +16,12 @@
 #include "Initializer/LtsSetup.h"
 #include "Initializer/TimeStepping/Halo.h"
 #include "Kernels/Common.h"
+#include "Kernels/ConfigBoundary.h"
 #include "Kernels/SolverSelector.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Backmap.h"
 #include "Memory/Tree/Layer.h"
-#include "Solver/TimeStepping/HaloCommunication.h"
+#include "Solver/TimeStepping/Halo/HaloCommunication.h"
 
 #include <array>
 #include <cassert>
@@ -49,8 +50,9 @@ class BucketManager {
     const uintptr_t offset = this->dataSize_;
     this->dataSize_ += size;
 
-    // the following "hack" was copied from the MemoryManager. Add +1 to pointers to differentiate
-    // from nullptr NOLINTNEXTLINE
+    // the following "hack" was copied from the MemoryManager: the offset goes into a pointer,
+    // plus 1 to differentiate it from nullptr
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     return reinterpret_cast<T*>(offset + 1);
   }
 
@@ -192,50 +194,50 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
   std::vector<solver::RemoteCluster> remoteClusters;
   remoteClusters.reserve(regions.size());
 
-  if (regions.empty()) {
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::AccumulatedIntegrals);
-    }
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::StepIntegrals);
-    }
-    for (std::size_t index = 0; index < layer.size(); ++index) {
-      allocate(index, BufferType::Derivatives);
-    }
-  } else {
-    std::size_t counter = 0;
+  std::size_t counter = 0;
 
-    // allocate all to-transfer buffers/derivatives contiguously (note: region.rank)
-    // (thus do non-relevant buffers before and non-relevant derivatives afterwards)
-    for (const auto& region : regions) {
-      allocationPass(counter, region, false, BufferType::AccumulatedIntegrals);
-      allocationPass(counter, region, false, BufferType::StepIntegrals);
+  // allocate all to-transfer buffers/derivatives contiguously (note: region.rank)
+  // (thus do non-relevant buffers before and non-relevant derivatives afterwards)
+  for (const auto& region : regions) {
+    allocationPass(counter, region, false, BufferType::AccumulatedIntegrals);
+    allocationPass(counter, region, false, BufferType::StepIntegrals);
 
-      // transfer allocation
-      manager.align();
-      auto startPosition = manager.position();
-      allocationPass(counter, region, true, BufferType::StepIntegrals);
-      allocationPass(counter, region, true, BufferType::AccumulatedIntegrals);
-      allocationPass(counter, region, true, BufferType::Derivatives);
-      manager.align();
-      auto endPosition = manager.position();
-      auto size = endPosition - startPosition;
-      assert(size % typeSize == 0);
+    // transfer allocation
+    manager.align();
+    const auto startPosition = manager.position();
+    allocationPass(counter, region, true, BufferType::StepIntegrals);
+    allocationPass(counter, region, true, BufferType::AccumulatedIntegrals);
+    allocationPass(counter, region, true, BufferType::Derivatives);
+    manager.align();
+    const auto endPosition = manager.position();
+    const auto size = endPosition - startPosition;
+    assert(size % typeSize == 0);
 
-      // NOLINTNEXTLINE
-      auto* startPtr = reinterpret_cast<void*>(startPosition);
+    // the offset into the buckets, which becomes a pointer once they are allocated
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    auto* startPtr = reinterpret_cast<void*>(startPosition);
 
-      remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
+    remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
 
-      allocationPass(counter, region, false, BufferType::Derivatives);
+    allocationPass(counter, region, false, BufferType::Derivatives);
 
-      counter += region.count;
-    }
-
-    assert(counter == layer.size());
+    counter += region.count;
   }
 
-  layer.setEntrySize<LTS::Buffers>(manager.size());
+  // the rest is interior: all cells without regions, or the cells of an interior layer combined
+  // into the copy layer
+  for (std::size_t index = counter; index < layer.size(); ++index) {
+    allocate(index, BufferType::AccumulatedIntegrals);
+  }
+  for (std::size_t index = counter; index < layer.size(); ++index) {
+    allocate(index, BufferType::StepIntegrals);
+  }
+  for (std::size_t index = counter; index < layer.size(); ++index) {
+    allocate(index, BufferType::Derivatives);
+  }
+
+  LTS::withBuffersOf(layer,
+                     [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });
 
   return remoteClusters;
 }
@@ -275,8 +277,12 @@ void setupBucketsOfCell(LTS::Layer& layer,
 
 template <typename Cfg>
 void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
-  auto* buffers = layer.var<LTS::Buffers>(Cfg());
-  auto* buffersDevice = layer.var<LTS::Buffers>(Cfg(), AllocationPlace::Device);
+  Real<Cfg>* buffers = nullptr;
+  Real<Cfg>* buffersDevice = nullptr;
+  LTS::withBuffersOf(layer, [&](auto bucket) {
+    buffers = layer.var<decltype(bucket)>(Cfg());
+    buffersDevice = layer.var<decltype(bucket)>(Cfg(), AllocationPlace::Device);
+  });
 
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
@@ -286,7 +292,9 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
 #ifndef NDEBUG
   // every pointer we handed out has to have been resolved against the bucket base by now
   const auto bucketBase = reinterpret_cast<std::uintptr_t>(buffers);
-  const auto bucketSize = layer.getEntrySize<LTS::Buffers>();
+  std::size_t bucketSize = 0;
+  LTS::withBuffersOf(layer,
+                     [&](auto bucket) { bucketSize = layer.getEntrySize<decltype(bucket)>(); });
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t type = 0; type < BufferCount; ++type) {
       callForBuffer<Cfg>(static_cast<BufferType>(type), [&](auto typeHelper) {
@@ -368,6 +376,61 @@ void setupFaceNeighbors(LTS::Storage& storage, LTS::Layer& layer) {
                              faceNeighborsDevice == nullptr ? nullptr : &faceNeighborsDevice[cell]);
   }
 }
+
+/// The bytes the coupling matrix of a face of a cell of the configuration `Cfg` towards a
+/// neighbor of the family `family` takes in the bucket, rounded up to the alignment.
+template <typename Cfg>
+constexpr std::size_t couplingBytes(std::size_t family) {
+  const auto bytes = kernels::couplingSize<Cfg>(family) * sizeof(Real<Cfg>);
+  return (bytes + Alignment - 1) / Alignment * Alignment;
+}
+
+/// Sizes the bucket of the coupling matrices of a layer: one per face of a cell towards a neighbor
+/// of another family in another configuration.
+template <typename Cfg>
+void sizeCouplingBucket(LTS::Layer& layer) {
+  std::size_t bytes = 0;
+  const auto* cellInformation = layer.var<LTS::CellInformation>();
+  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      std::size_t family = 0;
+      if (kernels::coupledFace<Cfg>(cellInformation[cell], face, &family)) {
+        bytes += couplingBytes<Cfg>(family);
+      }
+    }
+  }
+  layer.setEntrySize<LTS::CouplingMatrices>(bytes);
+}
+
+/// Points each face of the cells of a layer that converts the time integral of its neighbor with a
+/// coupling matrix to its matrix in the bucket, on the host and on the device; the other faces to
+/// null.
+template <typename Cfg>
+void setupCoupling(LTS::Layer& layer) {
+  auto* coupling = layer.var<LTS::Coupling>(Cfg());
+  auto* couplingDevice = layer.var<LTS::CouplingDevice>(Cfg());
+  const auto* cellInformation = layer.var<LTS::CellInformation>();
+  std::size_t offset = 0;
+  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      coupling[cell][face] = nullptr;
+      couplingDevice[cell][face] = nullptr;
+      std::size_t family = 0;
+      if (kernels::coupledFace<Cfg>(cellInformation[cell], face, &family)) {
+        // the offsets are aligned, and so a whole number of reals
+        const auto realOffset = offset / sizeof(Real<Cfg>);
+        coupling[cell][face] = layer.var<LTS::CouplingMatrices>(Cfg()) + realOffset;
+        if constexpr (isDeviceOn()) {
+          couplingDevice[cell][face] =
+              layer.var<LTS::CouplingMatrices>(Cfg(), AllocationPlace::Device) + realOffset;
+        }
+        offset += couplingBytes<Cfg>(family);
+      }
+    }
+  }
+  assert(offset == layer.getEntrySize<LTS::CouplingMatrices>());
+}
+
 } // namespace
 
 solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const MeshLayout& layout) {
@@ -380,11 +443,20 @@ solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const M
     });
   }
 
+  for (auto& layer : storage.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config,
+                   [&](auto cfg) { sizeCouplingBucket<decltype(cfg)>(layer); });
+  }
+
   storage.allocateBuckets();
 
   for (auto& layer : storage.leaves()) {
     dispatchConfig(layer.getIdentifier().config,
                    [&](auto cfg) { setupBuckets<decltype(cfg)>(layer, commInfo[layer.id()]); });
+  }
+  for (auto& layer : storage.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config,
+                   [&](auto cfg) { setupCoupling<decltype(cfg)>(layer); });
   }
   for (auto& layer : storage.leaves(Ghost)) {
     setupFaceNeighbors(storage, layer);

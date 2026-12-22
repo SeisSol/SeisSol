@@ -8,31 +8,24 @@
 #ifndef SEISSOL_SRC_COMMON_FILESYSTEM_H_
 #define SEISSOL_SRC_COMMON_FILESYSTEM_H_
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 
-#ifdef EXPERIMENTAL_FS
-#include <experimental/filesystem> // IWYU pragma: export
-#include <sys/stat.h>
-#include <sys/types.h>
-
 namespace seissol {
-namespace filesystem = std::experimental::filesystem;
-} // namespace seissol
 
-#else
+/// strftime format of the time stamps in the names of backup files
+constexpr auto BackupTimeStampFormat = "%Y-%m-%d_%H-%M-%S";
 
-#include <filesystem> // IWYU pragma: export
-namespace seissol {
-namespace filesystem = std::filesystem;
-} // namespace seissol
+auto directoryExists(const std::filesystem::directory_entry& entry) -> bool;
 
-#endif // EXPERIMENTAL_FS
+/**
+    Renames an existing file to a timestamped backup name.
 
-namespace seissol {
-auto directoryExists(const seissol::filesystem::directory_entry& entry) -> bool;
-
+    Purely local: it inspects and renames only files of the calling rank, and does not
+    communicate. Not for files which several ranks share.
+ */
 void generateBackupFileIfNecessary(const std::string& fileName,
                                    const std::string& fileExtension,
                                    const std::optional<std::string>& timeStamp = {});

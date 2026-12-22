@@ -12,7 +12,6 @@
 #include "DynamicRupture/Misc.h"
 #include "Geometry/MeshDefinition.h"
 #include "Geometry/MeshTools.h"
-#include "Initializer/ParameterDB.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Tree/Layer.h"
 #include "SeisSol.h"
@@ -45,23 +44,18 @@ void ImposedSlipRatesInitializer::initializeFault(DynamicRupture::Storage& drSto
       using VectorOfArraysT = std::vector<std::array<real, misc::NumPaddedPoints<Cfg>>>;
       VectorOfArraysT strikeSlip(layer.size());
       VectorOfArraysT dipSlip(layer.size());
-      parameterToStorageMap.insert({"strike_slip", strikeSlip.data()->data()});
-      parameterToStorageMap.insert({"dip_slip", dipSlip.data()->data()});
+      // the first value, which a layer without faces does not have
+      const auto firstValue = [](VectorOfArraysT& values) -> real* {
+        return values.empty() ? nullptr : values.front().data();
+      };
+      parameterToStorageMap.insert({"strike_slip", firstValue(strikeSlip)});
+      parameterToStorageMap.insert({"dip_slip", firstValue(dipSlip)});
       parameterToStorageMap.insert({"rupture_onset", reinterpret_cast<real*>(onsetTime)});
 
       // get additional parameters (for derived friction laws)
       addAdditionalParameters(parameterToStorageMap, layer);
 
-      for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
-        seissol::initializer::FaultParameterDB<real> faultParameterDB(i, Cfg::NumSimulations);
-        // read parameters from yaml file
-        for (const auto& parameterStoragePair : parameterToStorageMap) {
-          faultParameterDB.addParameter(parameterStoragePair.first,
-                                        static_cast<real*>(parameterStoragePair.second));
-        }
-        const auto faceIDs = getFaceIDsInIterator(layer);
-        queryModel<Cfg>(faultParameterDB, faceIDs, i);
-      }
+      queryParameters<Cfg>(layer, parameterToStorageMap);
 
       rotateSlipToFaultCS<Cfg>(
           layer, strikeSlip, dipSlip, imposedSlipDirection1, imposedSlipDirection2);

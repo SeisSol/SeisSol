@@ -11,21 +11,26 @@
 #include "IO/Datatype/Datatype.h"
 #include "IO/Datatype/Inference.h"
 #include "IO/Reader/File/Hdf5Reader.h"
+#include "IO/Writer/File/BinaryWriter.h"
+#include "IO/Writer/Instructions/Binary.h"
 #include "IO/Writer/Instructions/Data.h"
 #include "IO/Writer/Instructions/Instruction.h"
 #include "IO/Writer/Module/AsyncWriter.h"
 #include "IO/Writer/Writer.h"
+#include "TestHelper.h"
 
+#include <algorithm>
 #include <async/ExecInfo.h>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mpi.h>
 #include <set>
-#include <stdexcept>
 #include <string>
-#include <unistd.h>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test::io {
@@ -40,6 +45,9 @@ namespace seissol::unit_test::io {
  */
 class LocalExecInfo : public async::ExecInfo {
   public:
+  //! @param comm The ranks that execute, as ASYNC hands them to the executor
+  explicit LocalExecInfo(MPI_Comm comm = MPI_COMM_SELF) { setCommInternal(comm); }
+
   [[nodiscard]] const void* buffer(unsigned int id) const override { return buffers_[id].data(); }
 
   int addBuffer(std::size_t size) {
@@ -55,31 +63,36 @@ class LocalExecInfo : public async::ExecInfo {
 
   std::vector<char>& bufferData(int id) { return buffers_[id]; }
 
+  /**
+   * Let a buffer stand for the contributions of several ranks, as the executor of ASYNC mode NODE
+   * holds them: one after another, in @p parts bytes each
+   */
+  void setParts(int id, std::vector<std::size_t> parts) { parts_[id] = std::move(parts); }
+
+  [[nodiscard]] std::vector<std::size_t> bufferParts(unsigned int id) const override {
+    const auto it = parts_.find(static_cast<int>(id));
+    return it == parts_.end() ? async::ExecInfo::bufferParts(id) : it->second;
+  }
+
   private:
   std::vector<std::vector<char>> buffers_;
+  std::map<int, std::vector<std::size_t>> parts_;
 };
 
 /**
- * Materializes the managed buffers of @p writer , serializes the plan, parses it back and executes
- * it on @p comm . Returns the serialized plan, so that a test can inspect it as well.
- *
- * With @p runFiles , the parsed plan is carried out directly against that record of the files a
- * run has written, so that a test can play several runs one after another; otherwise it goes
- * through the executor, which keeps that record for the whole process.
+ * Materializes the managed buffers of @p writer in @p info and serializes the plan into it, as
+ * WriterModule does for the executor. Returns the serialized plan.
  */
-inline std::string runPlan(seissol::io::writer::Writer& writer,
-                           MPI_Comm comm,
-                           seissol::io::writer::file::RunFiles* runFiles = nullptr) {
+inline std::string preparePlan(seissol::io::writer::Writer& writer, LocalExecInfo& info) {
   using namespace seissol::io::writer;
 
-  LocalExecInfo info;
   // buffer 0 is where WriterModule puts the serialized plan; the executor reads it from there
   const auto planId = info.addBuffer(0);
 
   std::set<DataSource*> handled;
   for (const auto& instruction : writer.getInstructions()) {
     for (const auto& source : instruction->dataSources()) {
-      if (!source->distributed() || handled.count(source.get()) > 0) {
+      if (!source->distributed() || handled.contains(source.get())) {
         continue;
       }
       handled.emplace(source.get());
@@ -100,7 +113,25 @@ inline std::string runPlan(seissol::io::writer::Writer& writer,
   // ids are assigned by now, so the plan is final
   const auto plan = writer.serialize();
   info.resizeBuffer(planId, plan.size());
-  std::copy(plan.begin(), plan.end(), info.bufferData(planId).begin());
+  std::ranges::copy(plan, info.bufferData(planId).begin());
+  return plan;
+}
+
+/**
+ * Materializes the managed buffers of @p writer , serializes the plan, parses it back and executes
+ * it on @p comm . Returns the serialized plan, so that a test can inspect it as well.
+ *
+ * With @p runFiles , the parsed plan is carried out directly against that record of the files a
+ * run has written, so that a test can play several runs one after another; otherwise it goes
+ * through the executor, which keeps that record for the whole process.
+ */
+inline std::string runPlan(seissol::io::writer::Writer& writer,
+                           MPI_Comm comm,
+                           seissol::io::writer::file::RunFiles* runFiles = nullptr) {
+  using namespace seissol::io::writer;
+
+  LocalExecInfo info(comm);
+  const auto plan = preparePlan(writer, info);
 
   if (runFiles != nullptr) {
     WriteInstance instance(comm, runFiles);
@@ -112,29 +143,44 @@ inline std::string runPlan(seissol::io::writer::Writer& writer,
   // hand it to the real executor rather than writing the plan directly, so that the plan travels
   // the way it does in production
   module::AsyncWriter executor;
-  executor.setComm(comm);
   executor.execInit(info, module::AsyncWriterInit{});
   executor.exec(info, module::AsyncWriterExec{});
   executor.execWait(info);
   executor.closeFiles();
-  executor.finalize();
 
   return plan;
+}
+
+/**
+ * Carries out the binary writes of @p plan with @p binary , as WriteInstance does, so that a test
+ * can keep one writer over several plans (and choose how it writes). The plan takes the way to
+ * the executor as in runPlan().
+ */
+inline void writeBinaryPlan(seissol::io::writer::file::BinaryWriter& binary,
+                            seissol::io::writer::Writer& plan,
+                            MPI_Comm comm) {
+  using namespace seissol::io::writer;
+
+  LocalExecInfo info(comm);
+  const Writer parsed(preparePlan(plan, info));
+  std::vector<const instructions::BinaryWrite*> writes;
+  for (const auto& instruction : parsed.getInstructions()) {
+    const auto* write = dynamic_cast<const instructions::BinaryWrite*>(instruction.get());
+    REQUIRE(write != nullptr);
+    writes.push_back(write);
+  }
+  binary.beginWrite(info, writes);
+  for (const auto* write : writes) {
+    binary.write(info, *write);
+  }
+  binary.endWrite();
 }
 
 //! A temporary directory that removes itself again.
 struct TempDir {
   std::string path;
 
-  TempDir() {
-    // mkdtemp rewrites its argument, so it needs a fresh buffer on every call
-    std::string buffer = "/tmp/seissoliotestXXXXXX";
-    const char* created = mkdtemp(buffer.data());
-    if (created == nullptr) {
-      throw std::runtime_error("could not create a temporary directory");
-    }
-    path = created;
-  }
+  TempDir() : path(createTemporaryDirectory("seissoliotest")) {}
   ~TempDir() {
     std::error_code error;
     std::filesystem::remove_all(path, error);
@@ -158,8 +204,8 @@ inline std::vector<double> readSampleTable(seissol::io::reader::file::Hdf5Reader
   using namespace seissol::io::datatype;
   std::vector<StructDatatype::MemberInfo> members(quantities.size());
   for (std::size_t i = 0; i < quantities.size(); ++i) {
-    members[i] =
-        StructDatatype::MemberInfo{quantities[i], i * sizeof(double), inferDatatype<double>()};
+    members[i] = StructDatatype::MemberInfo{
+        .name = quantities[i], .offset = i * sizeof(double), .datatype = inferDatatype<double>()};
   }
   const auto rows = hdf5.dataCount(name);
   std::vector<double> values(rows * hdf5.dataRowSize(name) * quantities.size());

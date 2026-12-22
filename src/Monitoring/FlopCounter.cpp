@@ -11,24 +11,30 @@
 #include "FlopCounter.h"
 
 #include "Common/Json.h"
+#include "Monitoring/Counters.h"
 #include "Monitoring/Metric.h"
 #include "Numerical/Statistics.h"
 #include "Parallel/MPI.h"
 #include "Unit.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <mpi.h>
+#include <mutex>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utils/logger.h>
 #include <vector>
 
-// NOLINTNEXTLINE
+// counted into by the matrix kernels
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 long long libxsmm_num_total_flops = 0;
-// NOLINTNEXTLINE
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 long long pspamm_num_total_flops = 0;
 
 namespace seissol::monitoring {
@@ -52,17 +58,49 @@ void FlopCounter::init(const std::string& outputFileNamePrefix, const std::strin
     datasetHeaders("nz_epoch");
     datasetHeaders("kb_accumulated");
     datasetHeaders("kb_epoch");
-    out_ << "runId" << std::endl;
+    out_ << "runId" << '\n' << std::flush;
   }
 }
 
-EpochRates FlopCounter::printPerformanceUpdate(double wallTime) {
+void FlopCounter::registerCounters(Counters& counters) {
+  const auto total = [this](std::uint64_t PerformanceEstimate::* member) {
+    return [this, member]() -> std::optional<CounterValue> {
+      // (the kernels add to the metrics from the threads that run them)
+      const std::scoped_lock lock(mutex_);
+      std::uint64_t sum = 0;
+      for (const auto& metric : metrics_) {
+        sum += metric.estimate.*member;
+      }
+      return CounterValue{.amount = static_cast<double>(sum), .time = {}};
+    };
+  };
+  counters.add(CounterInfo{.name = "hardwareFlop",
+                           .rateName = "hardwareFlopPerSecond",
+                           .unit = &UnitFlop,
+                           .rateUnit = &UnitFlopPerS},
+               total(&PerformanceEstimate::hardwareFlop));
+  counters.add(CounterInfo{.name = "nonzeroFlop",
+                           .rateName = "nonzeroFlopPerSecond",
+                           .unit = &UnitFlop,
+                           .rateUnit = &UnitFlopPerS},
+               total(&PerformanceEstimate::nonzeroFlop));
+  counters.add(CounterInfo{.name = "kernelBytes",
+                           .rateName = "kernelBytesPerSecond",
+                           .unit = &UnitByte,
+                           .rateUnit = &UnitBytePerS},
+               total(&PerformanceEstimate::kernelBytes));
+}
+
+void FlopCounter::printPerformanceUpdate(double wallTime) {
   const int rank = seissol::Mpi::mpi.rank();
   const auto worldSize = static_cast<size_t>(seissol::Mpi::mpi.size());
 
   auto estimate = PerformanceEstimate{};
-  for (const auto& metric : metrics_) {
-    estimate = estimate + metric.estimate;
+  {
+    const std::scoped_lock lock(mutex_);
+    for (const auto& metric : metrics_) {
+      estimate = estimate + metric.estimate;
+    }
   }
 
   const auto diffHWFlops = estimate.hardwareFlop - previousEstimate_.hardwareFlop;
@@ -85,7 +123,6 @@ EpochRates FlopCounter::printPerformanceUpdate(double wallTime) {
     out_ << wallTime << ",";
   }
 
-  // returns the sum over the ranks, in units (not giga-units); on rank 0 only
   const auto handleFlopsDataset = [&](auto local, const SIUnit& unit, const std::string& message) {
     const auto localOnRanks = seissol::Mpi::mpi.collect(local);
 
@@ -99,27 +136,22 @@ EpochRates FlopCounter::printPerformanceUpdate(double wallTime) {
       for (size_t i = 0; i < worldSize; i++) {
         out_ << localOnRanks[i] << ",";
       }
-      return localSummary.sum * 1e9;
     }
-    return 0.0;
   };
 
   // make sure to keep it the same width. Otherwise, if may become confusing
-  EpochRates epoch;
   handleFlopsDataset(accumulatedHWGflopsPerSecond, UnitFlopPerS, "HW-FLOP/s since start:");
-  epoch.hardwareFlopPerSecond =
-      handleFlopsDataset(previousHWGflopsPerSecond, UnitFlopPerS, "HW-FLOP/s last epoch: ");
+  handleFlopsDataset(previousHWGflopsPerSecond, UnitFlopPerS, "HW-FLOP/s last epoch: ");
   handleFlopsDataset(accumulatedNZGflopsPerSecond, UnitFlopPerS, "NZ-FLOP/s since start:");
-  epoch.nonzeroFlopPerSecond =
-      handleFlopsDataset(previousNZGflopsPerSecond, UnitFlopPerS, "NZ-FLOP/s last epoch: ");
+  handleFlopsDataset(previousNZGflopsPerSecond, UnitFlopPerS, "NZ-FLOP/s last epoch: ");
   handleFlopsDataset(accumulatedKBPerSecond, UnitBytePerS, "Kernel B/s since start:");
-  epoch.kernelBytesPerSecond =
-      handleFlopsDataset(previousKBPerSecond, UnitBytePerS, "Kernel B/s last epoch: ");
+  handleFlopsDataset(previousKBPerSecond, UnitBytePerS, "Kernel B/s last epoch: ");
 
   if (rank == 0) {
-    out_ << runId_ << std::endl;
+    // a row per epoch, on disk at once: for reading the file during the run, and so that a run
+    // that ends in an abort keeps its last epochs
+    out_ << runId_ << '\n' << std::flush;
   }
-  return epoch;
 }
 
 /**
@@ -137,6 +169,7 @@ json::Value FlopCounter::printPerformanceSummary(double wallTime) const {
 
   // total first; then by category
   {
+    const std::scoped_lock lock(mutex_);
     auto estimate = PerformanceEstimate{};
     for (const auto& metric : metrics_) {
       estimate = estimate + metric.estimate;
@@ -144,20 +177,19 @@ json::Value FlopCounter::printPerformanceSummary(double wallTime) const {
     flops.push_back(estimate.nonzeroFlop);
     flops.push_back(estimate.hardwareFlop);
     flops.push_back(estimate.kernelBytes);
-  }
 
-  for (const auto& [_, handles] : metricCategories_) {
-    auto estimate = PerformanceEstimate{};
-    for (const auto& handle : handles) {
-      estimate = estimate + metrics_[handle].estimate;
+    for (const auto& [_, handles] : metricCategories_) {
+      auto estimate = PerformanceEstimate{};
+      for (const auto& handle : handles) {
+        estimate = estimate + metrics_[handle].estimate;
+      }
+      flops.push_back(estimate.nonzeroFlop);
+      flops.push_back(estimate.hardwareFlop);
+      flops.push_back(estimate.kernelBytes);
     }
-    flops.push_back(estimate.nonzeroFlop);
-    flops.push_back(estimate.hardwareFlop);
-    flops.push_back(estimate.kernelBytes);
   }
 
-  MPI_Allreduce(
-      MPI_IN_PLACE, flops.data(), flops.size(), MPI_DOUBLE, MPI_SUM, seissol::Mpi::mpi.comm());
+  Mpi::mpi.allreduceContainer(flops, MPI_SUM);
 
 #ifndef NDEBUG
   logInfo() << "Total    libxsmm HW-FLOP: " << UnitFlop.formatPrefix(flops[0]).c_str();
@@ -169,6 +201,12 @@ json::Value FlopCounter::printPerformanceSummary(double wallTime) const {
 
   const auto percentageUsefulFlops = totalNonZeroFlops / totalHardwareFlops * 100;
 
+#ifdef ACL_DEVICE
+  if constexpr (KernelHardwareFlopSource == HardwareFlopSource::HostKernels) {
+    logInfo() << "The HW-FLOP are those of the host kernels: the device code generator does not "
+                 "report the arithmetic it emits.";
+  }
+#endif
   logInfo() << "Total calculated HW-FLOP: " << UnitFlop.formatPrefix(totalHardwareFlops).c_str();
   logInfo() << "Total calculated NZ-FLOP: " << UnitFlop.formatPrefix(totalNonZeroFlops).c_str();
   logInfo() << "Total calculated Kernel B: " << UnitByte.formatPrefix(totalKernelBytes).c_str();
@@ -181,6 +219,8 @@ json::Value FlopCounter::printPerformanceSummary(double wallTime) const {
             << UnitBytePerS.formatPrefix(totalKernelBytes / wallTime).c_str();
 
   json::Value summary;
+  // whose hardware FLOP and kernel bytes these are: of the host kernels, or of the device kernels
+  summary["hardwareFlopOf"] = std::string(hardwareFlopSourceName(KernelHardwareFlopSource));
   summary["hardwareFlop"] = totalHardwareFlops;
   summary["nonzeroFlop"] = totalNonZeroFlops;
   summary["kernelBytes"] = totalKernelBytes;
@@ -210,13 +250,27 @@ json::Value FlopCounter::printPerformanceSummary(double wallTime) const {
 }
 
 void FlopCounter::incrementMetric(std::size_t handle, const PerformanceEstimate& data) {
+  const std::scoped_lock lock(mutex_);
   metrics_[handle].estimate = metrics_[handle].estimate + data;
 }
 
+PerformanceEstimate FlopCounter::estimate(const std::vector<std::string>& names) const {
+  const std::scoped_lock lock(mutex_);
+  auto estimate = PerformanceEstimate{};
+  for (const auto& metric : metrics_) {
+    if (std::ranges::find(names, metric.name) != names.end()) {
+      estimate = estimate + metric.estimate;
+    }
+  }
+  return estimate;
+}
+
 std::size_t FlopCounter::addMetric(const std::string& name, const std::string& category) {
+  const std::scoped_lock lock(mutex_);
   const auto handle = metrics_.size();
 
-  metrics_.emplace_back(Metric{PerformanceEstimate{}, name, category});
+  metrics_.emplace_back(
+      Metric{.estimate = PerformanceEstimate{}, .name = name, .category = category});
 
   metricCategories_[category].push_back(handle);
 

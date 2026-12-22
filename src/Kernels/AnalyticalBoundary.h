@@ -39,7 +39,7 @@ struct ApplyAnalyticalSolution {
 
   void operator()(const real* nodes,
                   double time,
-                  typename seissol::init::INodal<Cfg>::view::type& boundaryDofs) const {
+                  seissol::init::INodal<Cfg>::view::type& boundaryDofs) const {
     assert(initConditions_ != nullptr);
 
     constexpr auto NodeCount = seissol::tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>];
@@ -55,9 +55,12 @@ struct ApplyAnalyticalSolution {
     // NOTE: not yet tested for multisim setups
     // (only implemented to get the build to work)
 
+    // the copy of the cell holds the simulations from copyId * NumSimulations on
+    const auto firstSimulation =
+        localData_.template get<LTS::SecondaryInformation>().copyId * Cfg::NumSimulations;
     for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
       auto slicedBoundaryDofs = multisim::simtensor<Cfg>(boundaryDofs, s);
-      initConditions_->at(s % initConditions_->size())
+      initConditions_->at((firstSimulation + s) % initConditions_->size())
           ->evaluate(time,
                      nodesVec,
                      NodeCount,
@@ -82,7 +85,7 @@ class AnalyticalBoundary {
   using real = Real<Cfg>;
 
   AnalyticalBoundary() {
-    quadrature::GaussLegendre(quadPoints_.data(), quadWeights_.data(), Cfg::ConvergenceOrder);
+    quadrature::gaussLegendre(quadPoints_.data(), quadWeights_.data(), Cfg::ConvergenceOrder);
   }
 
   template <typename Func>

@@ -46,7 +46,7 @@ class GravitationalFreeSurfaceBc {
       : gravitationalAcceleration_(gravitationalAcceleration) {};
 
   constexpr static PerformanceEstimate metrics(int8_t face) {
-    return PerformanceEstimate::fromKernel<kernel::fsgKernel<Cfg>>(face);
+    return SEISSOL_KERNEL_ESTIMATE(kernel::fsgKernel<Cfg>, kernel::gpu_fsgKernel<Cfg>)(face);
   }
 
   template <typename MappingKrnl>
@@ -111,7 +111,7 @@ class GravitationalFreeSurfaceBc {
     auto* deviceStream = runtime.stream();
     const ConditionalKey key(
         *KernelNames::BoundaryConditions, *ComputationKind::FreeSurfaceGravity, faceIdx);
-    if (dataTable.find(key) != dataTable.end()) {
+    if (dataTable.contains(key)) {
       const size_t numElements{
           dataTable[key].get<real*>(inner_keys::Wp::Id::Derivatives)->getSize()};
 

@@ -19,7 +19,6 @@
 #include "Config.h"
 #include "DynamicRupture/Misc.h"
 #include "Equations/Datastructures.h"
-#include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "IO/Datatype/Datatype.h"
@@ -68,7 +67,7 @@ struct alignas(Alignment) LocalIntegrationData {
   Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
 
   // solver-specific data
-  typename seissol::kernels::SolverOf<Cfg>::LocalData specific;
+  seissol::kernels::SolverOf<Cfg>::LocalData specific;
 };
 
 // data for the neighboring boundary integration
@@ -78,25 +77,7 @@ struct alignas(Alignment) NeighboringIntegrationData {
   Real<Cfg> nAmNm1[4][seissol::tensor::AminusT<Cfg>::size()]{};
 
   // solver-specific data
-  typename seissol::kernels::SolverOf<Cfg>::NeighborData specific;
-};
-
-/**
- * @brief For a cell of a fluid in the configuration `Cfg`: per face, the weights of the stress
- * components of a solid in the normal stress on the face, in the quantities of the canonical form
- * of the solid and in the reals of the configuration. That is n_i n_j for the components ij of the
- * stress, with the off-diagonal ones counted twice, and zero for the velocities. Empty for the
- * configurations that read no such weights.
- */
-template <typename Cfg, bool = generated::ConfigBoundaryKernels<Cfg>::NormalStress>
-struct alignas(16) NormalStressWeights {
-  // (we currently need to enforce alignment for the empty struct)
-};
-
-template <typename Cfg>
-struct alignas(16) NormalStressWeights<Cfg, true> {
-  Real<Cfg> weights[Cell::NumFaces]
-                   [generated::ConfigBoundaryKernels<Cfg>::CoupledCanonicalQuantities]{};
+  seissol::kernels::SolverOf<Cfg>::NeighborData specific;
 };
 
 // material constants per cell
@@ -107,10 +88,14 @@ struct CellMaterialData {
 
 struct DRFaceInformation {
   std::size_t meshFace{};
+  std::size_t copy{};
   std::uint8_t plusSide{};
   std::uint8_t minusSide{};
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
+  //! whether one side of the face is a ghost cell, i.e. the face waits for the halo exchange (set
+  //! with the layout, before the clusters)
+  bool readsGhost{};
 };
 
 template <typename Cfg>
@@ -171,14 +156,17 @@ struct CellDRMapping {
   Real<Cfg>* fluxSolver{nullptr};
 };
 
+// The tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with
+// the fused simulations first, which a kernel of libxsmm loads aligned.
 template <typename Cfg>
 struct BoundaryFaceInformation {
   // nodes is an array of 3d-points in global coordinates.
-  Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
-  Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
-  Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
-  Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
-  Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
+  alignas(Alignment)
+      Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
+  alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
+  alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
   Real<Cfg> fsgData[3]{};
 };
 

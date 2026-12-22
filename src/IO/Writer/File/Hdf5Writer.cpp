@@ -12,17 +12,18 @@
 #include "FileProperties.h"
 #include "IO/Datatype/Datatype.h"
 #include "IO/Datatype/HDF5Type.h"
-#include "IO/Datatype/Inference.h"
-#include "IO/Datatype/MPIType.h"
 #include "IO/Writer/Instructions/Data.h"
 #include "IO/Writer/Instructions/Dimension.h"
 #include "IO/Writer/Instructions/Hdf5.h"
+#include "Parallel/MPI.h"
 #include "RunFiles.h"
 
 #include <algorithm>
 #include <async/ExecInfo.h>
 #include <cassert>
 #include <cstddef>
+#include <cstring>
+#include <filesystem>
 #include <hdf5.h>
 #include <memory>
 #include <mpi.h>
@@ -95,8 +96,7 @@ void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
 
   // Opening and creating are collective, so every rank has to make the same choice; rank 0 looks at
   // the file system for all of them, since the ranks may see it differently (e.g. stale caches).
-  int rank = 0;
-  MPI_Comm_rank(comm_, &rank);
+  const int rank = seissol::Mpi::rankOf(comm_);
   // The broadcast also keeps the other ranks from creating the file before rank 0 moved an earlier
   // one out of the way.
   int exists = 0;
@@ -104,10 +104,10 @@ void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
     if (fresh && backUp) {
       backUpFile(name);
     } else if (!fresh) {
-      exists = seissol::directoryExists(seissol::filesystem::directory_entry(name)) ? 1 : 0;
+      exists = seissol::directoryExists(std::filesystem::directory_entry(name)) ? 1 : 0;
     }
   }
-  MPI_Bcast(&exists, 1, MPI_INT, 0, comm_);
+  seissol::Mpi::mpi.broadcast(&exists, 0, comm_);
 
   if (exists != 0) {
     file_ = _eh(H5Fopen(name.c_str(), H5F_ACC_RDWR, h5falist));
@@ -121,7 +121,7 @@ void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
 }
 void Hdf5File::openGroup(const std::string& name) {
   // cf. https://stackoverflow.com/a/18468735
-  auto existenceTest = _eh(H5Lexists(handles_.top(), name.c_str(), H5P_DEFAULT));
+  const auto existenceTest = _eh(H5Lexists(handles_.top(), name.c_str(), H5P_DEFAULT));
   hid_t handle = 0;
   if (existenceTest > 0) {
     handle = _eh(H5Gopen(handles_.top(), name.c_str(), H5P_DEFAULT));
@@ -187,6 +187,8 @@ struct DatasetLayout {
   std::vector<hsize_t> globalSizesMax;
   std::vector<hsize_t> chunkSizes;
 
+  //! The dimension the ranks share, if any.
+  std::optional<std::size_t> distributedDim;
   //! The dimension a write extends, if any.
   std::optional<std::size_t> appendedDim;
   //! Entries the dataset gains along that dimension with this write; the same on every rank.
@@ -206,8 +208,6 @@ struct DatasetLayout {
 DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
                                 const std::shared_ptr<DataSource>& source,
                                 MPI_Comm comm) {
-  MPI_Datatype sizetype = datatype::convertToMPI(datatype::inferDatatype<std::size_t>());
-
   const auto& dimensions = source->dimensions();
 
   std::optional<std::size_t> distributedDim;
@@ -231,18 +231,18 @@ DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
   assert(declared > 0 ? total % declared == 0 : total == 0);
   const std::size_t localRows = declared > 0 ? total / declared : 0;
 
-  int rank = 0;
-  MPI_Comm_rank(comm, &rank);
+  const int rank = seissol::Mpi::rankOf(comm);
 
-  std::size_t count = localRows;
+  const std::size_t count = localRows;
   std::size_t allcount = localRows;
   std::size_t offset = 0;
   if (distributedDim.has_value()) {
-    MPI_Allreduce(&count, &allcount, 1, sizetype, MPI_SUM, comm);
-    MPI_Exscan(&count, &offset, 1, sizetype, MPI_SUM, comm);
+    allcount = seissol::Mpi::mpi.allreduce(count, MPI_SUM, comm);
+    offset = seissol::Mpi::mpi.scan(count, MPI_SUM, false, comm);
   }
 
   DatasetLayout layout;
+  layout.distributedDim = distributedDim;
   layout.starts.resize(dimensions.size(), 0);
   layout.blockSizes.resize(dimensions.size(), 0);
   layout.globalSizes.resize(dimensions.size(), 0);
@@ -291,9 +291,7 @@ DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
   // 0; the other ranks take part in the collective write with nothing. Otherwise every rank would
   // send its own copy of the same entries along -- for the few numbers a step of a time series adds
   // to its metadata, thousands of copies.
-  layout.empty = std::any_of(layout.blockSizes.begin(),
-                             layout.blockSizes.end(),
-                             [](hsize_t size) { return size == 0; }) ||
+  layout.empty = std::ranges::any_of(layout.blockSizes, [](hsize_t size) { return size == 0; }) ||
                  (!distributedDim.has_value() && rank != 0);
 
   // Rounds split the leading dimension: a block is contiguous along it in memory, so a round is
@@ -307,12 +305,68 @@ DatasetLayout DatasetLayout::of(const async::ExecInfo& info,
     layout.roundSize = std::max(1_UZ, 2'000'000'000_UZ / std::max(1_UZ, trailing));
     layout.roundSizes[0] = std::min<hsize_t>(layout.roundSize, layout.blockSizes[0]);
 
-    std::size_t localRounds = (layout.blockSizes[0] + layout.roundSize - 1) / layout.roundSize;
-    MPI_Allreduce(&localRounds, &layout.rounds, 1, sizetype, MPI_MAX, comm);
-    layout.rounds = std::max(1_UZ, layout.rounds);
+    const std::size_t localRounds =
+        (layout.blockSizes[0] + layout.roundSize - 1) / layout.roundSize;
+    layout.rounds = std::max(1_UZ, seissol::Mpi::mpi.allreduce(localRounds, MPI_MAX, comm));
   }
 
   return layout;
+}
+
+/**
+ * The block of @p layout, from the contributions the data of @p source is made of.
+ *
+ * The executor of ASYNC mode NODE holds the data of the ranks of its group one after another, the
+ * contribution of each a block of its own. Along the leading dimension, these blocks follow each
+ * other as the rows of one, and the data is the block already. Along any other dimension, the
+ * contributions are put together here, into @p block; the return value says whether they were.
+ */
+bool assembleBlock(const async::ExecInfo& info,
+                   const std::shared_ptr<DataSource>& source,
+                   const DatasetLayout& layout,
+                   const char* data,
+                   std::vector<char>& block) {
+  if (!layout.distributedDim.has_value() || layout.distributedDim.value() == 0 || layout.empty) {
+    return false;
+  }
+  const auto dim = layout.distributedDim.value();
+
+  // the entries of the dimensions in front of the distributed one, and the bytes of one entry
+  // along it
+  std::size_t leading = 1;
+  for (std::size_t i = 0; i < dim; ++i) {
+    leading *= layout.blockSizes[i];
+  }
+  std::size_t rowBytes = source->datatype()->size();
+  for (std::size_t i = dim + 1; i < layout.blockSizes.size(); ++i) {
+    rowBytes *= layout.blockSizes[i];
+  }
+
+  const auto parts = source->parts(info);
+  const auto contributing =
+      std::count_if(parts.begin(), parts.end(), [](std::size_t part) { return part > 0; });
+  if (leading <= 1 || contributing <= 1) {
+    return false;
+  }
+
+  const std::size_t rows = layout.blockSizes[dim];
+  block.resize(leading * rows * rowBytes);
+  std::size_t start = 0;
+  std::size_t row = 0;
+  for (const auto part : parts) {
+    const std::size_t bytes = part * source->datatype()->size();
+    const std::size_t partRows = bytes / (leading * rowBytes);
+    assert(partRows * leading * rowBytes == bytes);
+    for (std::size_t entry = 0; entry < leading; ++entry) {
+      std::memcpy(block.data() + (entry * rows + row) * rowBytes,
+                  data + start + entry * partRows * rowBytes,
+                  partRows * rowBytes);
+    }
+    start += bytes;
+    row += partRows;
+  }
+  assert(row == rows);
+  return true;
 }
 
 } // namespace
@@ -409,6 +463,13 @@ void Hdf5File::writeData(const async::ExecInfo& info,
     if (!layout.chunkSizes.empty() && chunked) {
       _eh(H5Pset_chunk(h5filter, layout.chunkSizes.size(), layout.chunkSizes.data()));
       if (compress > 0) {
+        // The shuffle filter groups the bytes of the values of a chunk by their significance, so
+        // that the bytes of sign and exponent, which change little from value to value, form runs
+        // for deflate. On the outputs of tpv5, it made the fields 2 % to 6 % smaller, and 16 % to
+        // 24 % in a run in single precision, whose values are written in double precision; the
+        // integers of the cells 11 % to 57 %. The connectivity and the points came out up to 11 %
+        // smaller, or up to 9 % larger.
+        _eh(H5Pset_shuffle(h5filter));
         const int deflateStrength = compress;
         _eh(H5Pset_deflate(h5filter, deflateStrength));
       }
@@ -445,6 +506,10 @@ void Hdf5File::writeData(const async::ExecInfo& info,
   const std::vector<hsize_t> nullstart(dimensionCount);
 
   const char* dataloc = reinterpret_cast<const char*>(source->getPointer(info));
+  std::vector<char> block;
+  if (assembleBlock(info, source, layout, dataloc, block)) {
+    dataloc = block.data();
+  }
 
   //! Bytes one entry of the leading dimension takes in the source buffer.
   std::size_t leadingStride = source->datatype()->size();
@@ -524,7 +589,7 @@ Hdf5Writer::Hdf5Writer(MPI_Comm comm, RunFiles* runFiles) : comm_(comm), runFile
 
 Hdf5File Hdf5Writer::file(const std::string& name) {
   written_.insert(name);
-  if (openFiles_.find(name) == openFiles_.end()) {
+  if (!openFiles_.contains(name)) {
     // a file this run has not written yet belongs to an earlier run, and is replaced; a run
     // resuming from a checkpoint keeps it as a backup, since it holds the output before that
     const bool fresh = runFiles_ != nullptr && runFiles_->firstWrite(name);
@@ -583,7 +648,7 @@ void Hdf5Writer::writeLinkExternal(const async::ExecInfo& /*info*/,
   if (write.location.dataset().has_value()) {
     file.closeDataset();
   }
-  for (auto _ [[maybe_unused]] : write.location.groups()) {
+  for (const auto& _ [[maybe_unused]] : write.location.groups()) {
     file.closeGroup();
   }
 }
@@ -591,7 +656,7 @@ void Hdf5Writer::writeLinkExternal(const async::ExecInfo& /*info*/,
 void Hdf5Writer::endWrite() {
   for (auto entry = openFiles_.begin(); entry != openFiles_.end();) {
     const auto& name = entry->first;
-    if (written_.count(name) > 0 && writtenBefore_.count(name) > 0) {
+    if (written_.contains(name) && writtenBefore_.contains(name)) {
       if (outputFlush()) {
         entry->second.flushFile();
       }
