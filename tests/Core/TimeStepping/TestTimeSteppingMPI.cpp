@@ -9,4 +9,5 @@
 
 #include "MPI/HaloCheck.t.h"
 #include "MPI/MeasuredCosts.t.h"
+#include "MPI/NeighborLinks.t.h"
 #include "MPI/StagedMpiHaloTransport.t.h"

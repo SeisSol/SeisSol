@@ -149,6 +149,34 @@ void reportClusterDependencies(LTS::Storage& ltsStorage, const HaloCommunication
   }
 }
 
+/// sets up the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
+  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+  auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
+  if (!priorities.has_value()) {
+    logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value
+                 << "; expected none, rate, copy, rate,copy, or a list such as 0:1,1:0.5,2-*:0.";
+    priorities = parallel::runtime::streamPrioritiesFromString("none", clusterCount);
+  }
+  if (priorities.value().mode == parallel::runtime::StreamPriorityMode::None) {
+    parallel::runtime::useStreamPriorities(priorities.value());
+    return;
+  }
+  if (!isDeviceOn()) {
+    logWarning() << "SEISSOL_STREAM_PRIORITIES only applies to the streams of a GPU.";
+    return;
+  }
+  if (parallel::runtime::hsaQueues().count > 0) {
+    logWarning() << "With HSA queues, their priorities apply (SEISSOL_HSA_QUEUE_PRIORITIES), not"
+                 << "SEISSOL_STREAM_PRIORITIES.";
+    return;
+  }
+  parallel::runtime::useStreamPriorities(priorities.value());
+  logInfo() << "The streams of the clusters have priorities:"
+            << parallel::runtime::describeStreamPriorities(priorities.value())
+            << "(SEISSOL_STREAM_PRIORITIES).";
+}
+
 } // namespace
 
 void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
@@ -160,6 +188,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   std::vector<std::unique_ptr<GhostCluster>> ghostClusters;
 
   setUpHostScheduling();
+  setUpStreamPriorities(run_.env(), clusterLayout.globalClusterCount);
   DeviceTimer::available() = DeviceTimer::canTimeEvents();
   DeviceTimer::enabled() = useDeviceLoopStatistics(run_.env());
 
@@ -269,7 +298,10 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   // The faces of the features are laid out along the same colors as the cells; the faces of an
   // interior layer lie between interior or copy cells, those of a copy layer between copy and ghost
   // cells. E.g. both sides of a dynamic rupture face lie in the same time cluster.
-  std::vector<std::vector<FaceCluster*>> faceClustersOfLayer(ltsStorage.getColorMap().size());
+  // By the color of the copy layer of a time cluster, the clusters of its faces that read ghost
+  // cells: those of the copy layer, and those of the interior layer where it took the faces of the
+  // copy layer (see FaceClusterFactory::readsGhostCells()).
+  std::vector<std::vector<FaceCluster*>> ghostReaders(ltsStorage.getColorMap().size());
   for (const auto& layer : ltsStorage.leaves(Ghost)) {
     const auto* cellCluster = cellClusterBackmap[layer.id()];
     for (auto* factory : faceClusterFactories) {
@@ -296,12 +328,17 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
                                           .duplicateCells = 0,
                                           .dynamicRuptureFaces = faces});
 
-      cluster->connect(*cellClusterBackmap[haloId(layer.getIdentifier(), HaloType::Copy)]);
+      const auto copyId = haloId(layer.getIdentifier(), HaloType::Copy);
+      cluster->connect(*cellClusterBackmap[copyId]);
       if (layer.getIdentifier().halo == HaloType::Interior) {
         cluster->connect(*cellClusterBackmap[haloId(layer.getIdentifier(), HaloType::Interior)]);
       }
 
-      faceClustersOfLayer[layer.id()].push_back(cluster.get());
+      if (factory->readsGhostCells(layer.id())) {
+        // (the faces of an interior layer then wait for the halo as those of a copy layer do)
+        cluster->setPriority(ActorPriority::High);
+        ghostReaders[copyId].push_back(cluster.get());
+      }
     }
   }
 
@@ -354,9 +391,9 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
         // Connect with previous copy layer.
         ghostClusters.back()->connect(*cellClusterBackmap[layer.id()]);
 
-        // the faces of the copy layer read the ghost cells of their own cluster
+        // the faces that read ghost cells read those of their own time cluster
         if (other.lts == layer.getIdentifier().lts) {
-          for (auto* faceCluster : faceClustersOfLayer[layer.id()]) {
+          for (auto* faceCluster : ghostReaders[layer.id()]) {
             faceCluster->observe(*ghostClusters.back());
           }
         }

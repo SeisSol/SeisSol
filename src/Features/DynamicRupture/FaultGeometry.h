@@ -8,8 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_FAULTGEOMETRY_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_FAULTGEOMETRY_H_
 
-#include "Core/Common/MultipleSimulations.h"
-#include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
@@ -23,15 +21,11 @@
 namespace seissol::dr {
 
 /// The quadrature point `point` of a fault face of the configuration `Cfg`, in the coordinates of
-/// its plus face.
+/// its plus face; in double precision whatever the precision of the configuration.
 template <typename Cfg>
 auto quadraturePoint(std::size_t point) -> geometry::FaceTransform::FaceVectorT {
-  // the view only reads, but takes its data mutable
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-  const auto points =
-      init::quadpoints<Cfg>::view::create(const_cast<Real<Cfg>*>(init::quadpoints<Cfg>::Values));
-  return {multisim::multisimTranspose<Cfg>(points, point, 0),
-          multisim::multisimTranspose<Cfg>(points, point, 1)};
+  const auto points = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
+  return {points(point, 0), points(point, 1)};
 }
 
 /**

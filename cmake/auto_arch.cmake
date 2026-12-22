@@ -233,75 +233,85 @@ endfunction()
 
 function(determine_nvidia_arch arch)
 
-    execute_process(COMMAND "nvptx-arch" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
+    # nvptx-arch (LLVM) prints the architecture of every GPU of the system, one per line; the first
+    # one counts
+    execute_process(COMMAND nvptx-arch OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+    string(REGEX MATCH "sm_[0-9]+" myarch "${premyarch}")
 
-    if (res EQUAL "0")
+    if (NOT (res EQUAL "0") OR NOT myarch)
 
-        string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-        set(${arch} "${myarch}" PARENT_SCOPE)
-
-    else()
-
-        execute_process(COMMAND "nvidia-smi --query-gpu=\"compute_cap\" --format=noheader --id=0"
-            OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-        if (res EQUAL "0")
-
-            string(REGEX REPLACE "\." "" myarch "${myarch}")
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${premyarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
-
+        # nvidia-smi prints the compute capability of every GPU, e.g. 9.0 for sm_90
+        execute_process(COMMAND nvidia-smi --query-gpu=compute_cap --format=csv,noheader
+            OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        set(myarch "")
+        if ((res EQUAL "0") AND (premyarch MATCHES "([0-9]+)\\.([0-9]+)"))
+            set(myarch "sm_${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
         endif()
 
+    endif()
+
+    if (myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()
 
 function(determine_amd_arch arch)
 
-    execute_process(COMMAND "amdgpu-arch" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-    if (res EQUAL "0")
-
-        string(REGEX MATCH "gfx[0-9a-f]+" myarch "${myarch}")
-        string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-        set(${arch} "${myarch}" PARENT_SCOPE)
-
-    else()
-
-        execute_process(COMMAND "rocm_agent_enumerator" OUTPUT_VARIABLE myarch RESULT_VARIABLE res)
-
-        if (res EQUAL "0")
-
-            string(REGEX MATCH "gfx[0-9a-f]+" myarch "${myarch}")
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
-
+    # amdgpu-arch (LLVM) prints the architecture of every GPU of the system, one per line; ROCm brings
+    # it in its llvm/bin, which need not be on the PATH
+    set(_ROCM_PATHS)
+    foreach (_ROCM_ROOT "$ENV{ROCM_PATH}" "$ENV{HIP_PATH}" "/opt/rocm")
+        if (_ROCM_ROOT)
+            list(APPEND _ROCM_PATHS "${_ROCM_ROOT}/bin" "${_ROCM_ROOT}/llvm/bin")
         endif()
+    endforeach()
+    find_program(_AMDGPU_ARCH amdgpu-arch PATHS ${_ROCM_PATHS})
+    find_program(_ROCM_AGENT_ENUMERATOR rocm_agent_enumerator PATHS ${_ROCM_PATHS})
+    mark_as_advanced(_AMDGPU_ARCH _ROCM_AGENT_ENUMERATOR)
 
+    set(myarchs)
+    if (_AMDGPU_ARCH)
+        execute_process(COMMAND "${_AMDGPU_ARCH}" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        if (res EQUAL "0")
+            string(REGEX MATCHALL "gfx[0-9a-f]+" myarchs "${premyarch}")
+        endif()
+    endif()
+    if (NOT myarchs AND _ROCM_AGENT_ENUMERATOR)
+        # (older versions of rocm_agent_enumerator list the CPUs as well, as gfx000)
+        execute_process(COMMAND "${_ROCM_AGENT_ENUMERATOR}" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
+        if (res EQUAL "0")
+            string(REGEX MATCHALL "gfx[0-9a-f]+" myarchs "${premyarch}")
+            list(REMOVE_ITEM myarchs "gfx000")
+        endif()
+    endif()
+
+    # the first GPU counts
+    if (myarchs)
+        list(GET myarchs 0 myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()
 
 function(determine_oneapi_arch arch)
 
-    execute_process(COMMAND "sycl-ls --verbose" OUTPUT_VARIABLE premyarch RESULT_VARIABLE res)
+    # sycl-ls --verbose describes every device: a GPU of Level Zero shows its IP version (e.g.
+    # "Version : 12.60.7" for PVC), the form DEVICE_ARCH prefers; where no IP version shows, the
+    # architecture line names the GPU (e.g. "Architecture: intel_gpu_pvc"). The first GPU counts.
+    execute_process(COMMAND sycl-ls --verbose OUTPUT_VARIABLE premyarch RESULT_VARIABLE res ERROR_QUIET)
 
+    set(myarch "")
     if (res EQUAL "0")
-
-        string(REGEX MATCH "Architecture: \s+_gpu_(\s+)" _ "${premyarch}")
-
-        if (CMAKE_MATCH_COUNT GREATER 1)
-            set(myarch ${CMAKE_MATCH_1})
-            string(REGEX REPLACE "[ \t\r\n]" "" myarch "${myarch}")
-
-            set(${arch} "${myarch}" PARENT_SCOPE)
+        if (premyarch MATCHES "Version[ \t]*: ([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+            set(myarch "${CMAKE_MATCH_1}_${CMAKE_MATCH_2}_${CMAKE_MATCH_3}")
+        elseif (premyarch MATCHES "Architecture:[ \t]*intel_gpu_([0-9a-z_]+)")
+            set(myarch "${CMAKE_MATCH_1}")
         endif()
+    endif()
 
+    if (myarch)
+        set(${arch} "${myarch}" PARENT_SCOPE)
     endif()
 
 endfunction()

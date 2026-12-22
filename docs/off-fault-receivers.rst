@@ -33,6 +33,11 @@ If ``receiverFormat = 'csv'`` (the default), each receiver trace is written to a
 file. If ``receiverFormat = 'hdf5'``, all of them go into a single file, ``-receivers.h5``; see
 `The HDF5 receiver file`_ below for what it holds.
 
+Either way, a write takes the samples since the last one, at the start of the run, every
+``ReceiverOutputInterval`` seconds and at its end. The files get written like those of the other
+outputs: with an asynchronous mode of the output (see :ref:`asynchronous-output`), by a thread or a
+rank of their own, and the time stepping does not wait for the file system.
+
 If pickDtType = 2, the output is generated every N time steps, where N is
 set by pickdt. If pickDtType = 1, output is generated every pickdt
 second.

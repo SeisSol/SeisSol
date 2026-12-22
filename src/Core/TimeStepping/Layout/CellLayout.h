@@ -46,24 +46,21 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
 
 /**
  * Lays out the cells of `meshReader` in `storage`, whose variables are registered and whose layers
- * are those of `colors` (fixated, see Storage::fixate()), with `copyCount` copies of every cell:
- * allocates the layers, maps the cells of the mesh and of the ghost layer to their places in
- * `backmap`, sets their cell information (the neighbors of their faces, the types and relations of
- * the faces, ...), checks with the other ranks that the halo matches, and derives what every cell
- * keeps for its neighbors (see deriveLtsSetups()). Collective.
- *
- * The cells of an interior layer follow each other in `cellOrder` (see CellOrder); those of the
- * copy and ghost layers in the order of their halo regions.
+ * are fixated (see Storage::fixate()), as `meshLayout` has them in these layers (see layoutCells()
+ * and combineCopyInterior()), with `copyCount` copies of every cell: allocates the layers, maps the
+ * cells of the mesh and of the ghost layer to their places in `backmap`, sets their cell
+ * information (the neighbors of their faces, the types and relations of the faces, ...), checks
+ * with the other ranks that the halo matches, and derives what every cell keeps for its neighbors
+ * (see deriveLtsSetups()). Collective.
  *
  * Returns the cells of the layers with the regions of the halo, those of the copies included (see
  * bucketsAndCommunication()).
  */
 MeshLayout setupCells(const geometry::MeshReader& meshReader,
-                      const CellColors& colors,
+                      const MeshLayout& meshLayout,
                       std::size_t copyCount,
                       LTS::Storage& storage,
-                      LTS::Backmap& backmap,
-                      CellOrder cellOrder = CellOrder::Morton);
+                      LTS::Backmap& backmap);
 
 } // namespace seissol::initializer
 

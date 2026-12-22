@@ -11,7 +11,6 @@
 
 #include "Config.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/MultipleSimulations.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/DataTable.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -24,6 +23,7 @@
 #include "Core/Geometry/QueryGenerator.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/tensor.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -41,6 +41,9 @@ namespace seissol::initializer {
 template <typename Cfg>
 data::DataTable FaultGPGenerator<Cfg>::generate() const {
   constexpr size_t NumPoints = dr::misc::NumPaddedPointsSingleSim<Cfg>;
+  // the points in double precision, also where the configuration computes in single precision: the
+  // parameters at a point do not depend on the precision then
+  static_assert(tensor::quadpointsF64<Cfg>::Shape[0] == dr::misc::NumBoundaryGaussPoints<Cfg>);
 
   // element, side and the face transform of each fault face managed by this generator (we have
   // one generator per LTS layer), set up once rather than per point and column
@@ -79,18 +82,17 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   bindPointSet(
       table,
       [faces](std::size_t first, std::size_t count, double* xyz) {
-        const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
+        const auto pointsView =
+            init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
         for (std::size_t i = 0; i < count; ++i) {
           const auto q = first + i;
           const auto n = q % NumPoints;
-          auto localPoints = seissol::geometry::FaceTransform::FaceVectorT(
-              seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 0),
-              seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 1));
           // padded points are in the middle of the tetrahedron
-          if (n >= dr::misc::NumBoundaryGaussPoints<Cfg>) {
-            localPoints =
-                seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
-          }
+          const auto localPoints =
+              n < dr::misc::NumBoundaryGaussPoints<Cfg>
+                  ? seissol::geometry::FaceTransform::FaceVectorT(pointsView(n, 0),
+                                                                  pointsView(n, 1))
+                  : seissol::geometry::FaceTransform::FaceVectorT(Face::ReferenceBarycenter.data());
           const auto point = (*faces)[q / NumPoints].transform->refToSpace(localPoints);
           for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
             xyz[i * Cell::Dim + dim] = point(dim);
@@ -152,7 +154,7 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
   const auto groups = std::make_shared<std::vector<std::int32_t>>();
   points->reserve(2 * NumPoints * fault.size());
   groups->reserve(2 * NumPoints * fault.size());
-  const auto pointsView = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
+  const auto pointsView = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
   for (const Fault& f : fault) {
     // the points as the fault places them (see FaultGPGenerator): through the face of the plus
     // side where that side is on this rank, otherwise through the face of the minus side, whose
@@ -180,9 +182,8 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
 
     for (const auto& cell : cells) {
       for (std::size_t n = 0; n < NumPoints; ++n) {
-        const auto onFace = face->refToSpace(seissol::geometry::FaceTransform::FaceVectorT(
-            seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 0),
-            seissol::multisim::multisimTranspose<Cfg>(pointsView, n, 1)));
+        const auto onFace = face->refToSpace(
+            seissol::geometry::FaceTransform::FaceVectorT(pointsView(n, 0), pointsView(n, 1)));
         points->push_back((1 - InwardPull) * onFace + InwardPull * cell.barycenter);
         groups->push_back(cell.group);
       }

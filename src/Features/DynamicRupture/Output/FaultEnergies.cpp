@@ -277,9 +277,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         const double areaWeight = Curvilinear<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
           if constexpr (Curvilinear<Cfg>) {
-            return init::quadweights<Cfg>::Values[point] * godunovData[i].surfaceJacobians[point];
+            return init::quadweightsF64<Cfg>::Values[point] *
+                   godunovData[i].surfaceJacobians[point];
           } else {
-            return init::quadweights<Cfg>::Values[point];
+            return init::quadweightsF64<Cfg>::Values[point];
           }
         };
         double potencyIncrease = 0.0;

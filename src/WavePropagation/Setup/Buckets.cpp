@@ -212,37 +212,35 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
   std::vector<solver::RemoteCluster> remoteClusters;
   remoteClusters.reserve(regions.size());
 
-  if (regions.empty()) {
-    localPass(0, layer.size(), [](std::size_t, std::size_t) { return false; });
-  } else {
-    std::size_t counter = 0;
+  std::size_t counter = 0;
 
-    // allocate all to-transfer buffers contiguously per region (note: region.rank)
-    for (const auto& region : regions) {
-      const auto crossing = [&](std::size_t index, std::size_t face) {
-        return crossesTo(storage, layer, index, face, region);
-      };
-      localPass(counter, counter + region.count, crossing);
+  // allocate all to-transfer buffers contiguously per region (note: region.rank)
+  for (const auto& region : regions) {
+    const auto crossing = [&](std::size_t index, std::size_t face) {
+      return crossesTo(storage, layer, index, face, region);
+    };
+    localPass(counter, counter + region.count, crossing);
 
-      // transfer allocation
-      manager.align();
-      const auto startPosition = manager.position();
-      transferPass(counter, counter + region.count, crossing);
-      manager.align();
-      const auto endPosition = manager.position();
+    // transfer allocation
+    manager.align();
+    const auto startPosition = manager.position();
+    transferPass(counter, counter + region.count, crossing);
+    manager.align();
+    const auto endPosition = manager.position();
 
-      const auto size = endPosition - startPosition;
-      assert(size % typeSize == 0);
-      // the offset into the buckets, which becomes a pointer once they are allocated
-      // NOLINTNEXTLINE(performance-no-int-to-ptr)
-      auto* startPtr = reinterpret_cast<void*>(startPosition);
-      remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
+    const auto size = endPosition - startPosition;
+    assert(size % typeSize == 0);
+    // the offset into the buckets, which becomes a pointer once they are allocated
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    auto* startPtr = reinterpret_cast<void*>(startPosition);
+    remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
 
-      counter += region.count;
-    }
-
-    assert(counter == layer.size());
+    counter += region.count;
   }
+
+  // the rest is interior: all cells without regions, or the cells of an interior layer combined
+  // into the copy layer
+  localPass(counter, layer.size(), [](std::size_t, std::size_t) { return false; });
 
   LTS::withBuffersOf(layer,
                      [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });

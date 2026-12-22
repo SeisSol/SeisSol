@@ -15,6 +15,7 @@
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Layout/CellLayout.h"
+#include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cstddef>
 #include <string>
@@ -27,7 +28,9 @@ class TimeManager;
  * What a feature lays out the faces of a storage of its own by (see Feature::layoutFaces()): the
  * cells of the mesh `mesh` in the storage `cells`, where `backmap` finds them, with the layers
  * `colors` gives them in `colorMap`, in `copyCount` copies each; on a device, the layers of a
- * storage share their scratchpads as `scratchpads` says.
+ * storage share their scratchpads as `scratchpads` says. `combined` tells which copy layers took
+ * the cells of the interior layer of their time cluster (see initializer::combineCopyInterior());
+ * its list is empty if the run does not combine its layers.
  */
 struct FaceLayout {
   const geometry::MeshReader& mesh;
@@ -37,6 +40,7 @@ struct FaceLayout {
   LTS::Backmap& backmap;
   std::size_t copyCount;
   initializer::ScratchpadSharing scratchpads;
+  const initializer::CombinedLayers& combined;
 };
 
 /**

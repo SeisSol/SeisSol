@@ -28,13 +28,14 @@ add_library(seissol-io OBJECT
     Instance/Point/Pytables.cpp
     Instance/Point/TableWriter.cpp
     Manager.cpp
-    PickpointWriter.cpp
     Reader/Distribution.cpp
     Reader/File/Hdf5Reader.cpp
+    Writer/File/AppendWriter.cpp
     Writer/File/BinaryWriter.cpp
     Writer/File/Hdf5Writer.cpp
     Writer/Instructions/Binary.cpp
     Writer/Instructions/Data.cpp
+    Writer/Instructions/FileAppend.cpp
     Writer/Instructions/Hdf5.cpp
     Writer/Instructions/Instruction.cpp
     Writer/Module/AsyncWriter.cpp
