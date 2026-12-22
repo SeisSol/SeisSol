@@ -74,18 +74,25 @@ class TestBasis:
         assert basis.orthonormal == (name == "dubiner-normalized")
 
 
-def nodes(name, pointSet, order):
-    """The entries of vNodes, the points of a plasticity point set, in the files
-    of a basis, plain or compressed."""
-    path = (
-        Path(directory(MATRICES, name)) / f"plasticity-{pointSet}-matrices-{order}.json"
-    )
+def read(name, filename, tensors):
+    """The shapes and the entries of some tensors in a file of a basis, plain or
+    compressed."""
+    path = Path(directory(MATRICES, name)) / filename
     if path.exists():
         content = path.read_text()
     else:
         content = lzma.open(f"{path}.xz", "rt").read()
-    (points,) = [m for m in json.loads(content) if m["name"] == "vNodes"]
-    return points["shape"], {(i, j): float(value) for i, j, value in points["entries"]}
+    matrices = {matrix["name"]: matrix for matrix in json.loads(content)}
+    result = []
+    for tensor in tensors:
+        matrix = matrices[tensor]
+        shape = matrix.get("shape") or [matrix["rows"], matrix["columns"]]
+        # some files give the entries of a vector a column as well
+        entries = {
+            tuple(entry[: len(shape)]): float(entry[-1]) for entry in matrix["entries"]
+        }
+        result.append((shape, entries))
+    return result
 
 
 @pytest.mark.parametrize("order", range(2, 9))
@@ -94,10 +101,24 @@ def nodes(name, pointSet, order):
 def test_the_points_do_not_depend_on_the_basis(name, pointSet, order):
     # SeisSol looks the points up in tables of its own, the same for every basis
     # (projection::identifyNodalSet3D)
-    shape, points = nodes(name, pointSet, order)
-    expectedShape, expected = nodes(NAMES[0], pointSet, order)
+    filename = f"plasticity-{pointSet}-matrices-{order}.json"
+    ((shape, points),) = read(name, filename, ["vNodes"])
+    ((expectedShape, expected),) = read(NAMES[0], filename, ["vNodes"])
     assert shape == expectedShape
     assert points == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("order", range(2, 9))
+@pytest.mark.parametrize("rule", ["dunavant", "stroud"])
+@pytest.mark.parametrize("name", NAMES[1:])
+def test_the_rule_on_the_faults_does_not_depend_on_the_basis(name, rule, order):
+    filename = f"dr_{rule}_matrices_{order}.json"
+    tensors = ["quadpoints", "quadweights"]
+    for (shape, entries), (expectedShape, expected) in zip(
+        read(name, filename, tensors), read(NAMES[0], filename, tensors)
+    ):
+        assert shape == expectedShape
+        assert entries == pytest.approx(expected, abs=1e-12)
 
 
 def test_count():
