@@ -9,18 +9,23 @@
 
 #include "ReceiverWriter.h"
 
+#include "Common/ConfigDispatch.h"
 #include "Equations/Datastructures.h"
 #include "Geometry/MeshReader.h"
+#include "IO/Datatype/Inference.h"
+#include "IO/Instance/Point/Grouping.h"
+#include "IO/Instance/Point/Hdf5Table.h"
+#include "IO/Instance/Point/TableWriter.h"
+#include "IO/Writer/Instructions/FileAppend.h"
+#include "IO/Writer/Writer.h"
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Initializer/PointMapper.h"
-#include "Initializer/Typedefs.h"
 #include "Kernels/Receiver.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Backmap.h"
 #include "Modules/Modules.h"
 #include "Parallel/MPI.h"
-#include "ParallelHdf5ReceiverWriter.h"
-#include "Solver/MultipleSimulations.h"
+#include "SeisSol.h"
 
 #include <algorithm>
 #include <cassert>
@@ -30,6 +35,7 @@
 #include <fstream>
 #include <iomanip>
 #include <ios>
+#include <limits>
 #include <memory>
 #include <mpi.h>
 #include <numeric>
@@ -74,7 +80,7 @@ std::vector<Eigen::Vector3d> parseReceiverFile(const std::string& receiverFileNa
   std::ifstream file{receiverFileName};
   std::string line{};
   while (std::getline(file, line)) {
-    const bool onlyWhiteSpace = std::all_of(line.begin(), line.end(), [](auto& c) {
+    const bool onlyWhiteSpace = std::ranges::all_of(line, [](auto& c) {
       return std::isspace(c); // This lambda is needed (opt. argument)
     });
     if (!onlyWhiteSpace) {
@@ -84,11 +90,19 @@ std::vector<Eigen::Vector3d> parseReceiverFile(const std::string& receiverFileNa
   return points;
 }
 
-// --------------------------------------------------------------------------
-// Helper function for HDF5 output file name
-std::string ReceiverWriter::hdf5FileName(const std::string& prefix) {
-  return prefix + "-receivers.h5";
+namespace {
+// The columns of a row of a text file. With fused simulations, a sample takes a row per
+// simulation, which a column of its own names.
+std::vector<std::string> textColumns(const kernels::ReceiverCluster& cluster) {
+  std::vector<std::string> names{"Time"};
+  if (cluster.simulationCount() > 1) {
+    names.emplace_back("SimulationIndex");
+  }
+  const auto quantities = cluster.quantityNames();
+  names.insert(names.end(), quantities.begin(), quantities.end());
+  return names;
 }
+} // namespace
 
 std::string ReceiverWriter::fileName(std::size_t pointId) const {
   std::stringstream fns;
@@ -97,31 +111,11 @@ std::string ReceiverWriter::fileName(std::size_t pointId) const {
   return fns.str();
 }
 
-std::vector<std::string> ReceiverWriter::variableNames() const {
-  std::vector<std::string> fullNames;
-  fullNames.emplace_back("Time");
-
-  std::vector<std::string> names(seissol::model::MaterialT::Quantities.begin(),
-                                 seissol::model::MaterialT::Quantities.end());
-  for (const auto& derived : derivedQuantities_) {
-    auto derivedNames = derived->quantities();
-    names.insert(names.end(), derivedNames.begin(), derivedNames.end());
-  }
-
-  for (auto sim = seissol::multisim::MultisimStart; sim < seissol::multisim::MultisimEnd; ++sim) {
-    for (const auto& name : names) {
-      if constexpr (seissol::multisim::MultisimEnabled) {
-        fullNames.push_back(name + std::to_string(sim));
-      } else {
-        fullNames.push_back(name);
-      }
-    }
-  }
-  return fullNames;
-}
-
-void ReceiverWriter::writeHeader(std::size_t pointId, const Eigen::Vector3d& point) {
-  auto name = fileName(pointId);
+void ReceiverWriter::writeHeader(std::size_t pointId,
+                                 const Eigen::Vector3d& point,
+                                 std::size_t globalId,
+                                 const std::vector<std::string>& names) {
+  const auto name = fileName(pointId);
 
   /// \todo Find a nicer solution that is not so hard-coded.
   struct stat fileStat{};
@@ -130,21 +124,24 @@ void ReceiverWriter::writeHeader(std::size_t pointId, const Eigen::Vector3d& poi
     std::ofstream file;
     file.open(name);
     file << "TITLE = \"Temporal Signal for receiver number " << std::setfill('0') << std::setw(5)
-         << (pointId + 1) << "\"" << std::endl;
+         << (pointId + 1) << "\"" << '\n';
     file << "VARIABLES = ";
 
-    auto names = variableNames();
     for (size_t i = 0; i < names.size(); ++i) {
       if (i > 0) {
         file << ",";
       }
       file << "\"" << names[i] << "\"";
     }
-    file << std::endl;
+    file << '\n';
+
+    // metadata header
     for (int d = 0; d < 3; ++d) {
       file << "# x" << (d + 1) << "       " << std::scientific << std::setprecision(12) << point[d]
-           << std::endl;
+           << '\n';
     }
+    file << "# cell-global-id " << globalId << '\n';
+    file << "# run-id " << seissolInstance_.runId() << '\n';
     file.close();
   }
 }
@@ -158,6 +155,7 @@ void ReceiverWriter::init(
   samplingInterval_ = parameters.samplingInterval;
   endTime_ = endTime;
   format_ = parameters.format;
+  sampleChunk_ = parameters.samplechunk;
 
   if (parameters.computeRotation) {
     derivedQuantities_.push_back(std::make_shared<kernels::ReceiverRotation>());
@@ -166,15 +164,15 @@ void ReceiverWriter::init(
     derivedQuantities_.push_back(std::make_shared<kernels::ReceiverStrain>());
   }
 
+  // the interval of the writes, which the outputs registered in addPoints take; they have the
+  // synchronization points, also for the text files
   setSyncInterval(std::min(endTime, parameters.writeInterval));
-  Modules::registerHook(*this, ModuleHook::SimulationStart);
-  Modules::registerHook(*this, ModuleHook::SynchronizationPoint);
-  Modules::registerHook(*this, ModuleHook::Shutdown);
+  seissolInstance_.modules().registerHook(*this, ModuleHook::SimulationStart);
+  seissolInstance_.modules().registerHook(*this, ModuleHook::Shutdown);
 }
 
 void ReceiverWriter::addPoints(const seissol::geometry::MeshReader& mesh,
-                               const LTS::Backmap& backmap,
-                               const CompoundGlobalData& global) {
+                               const LTS::Backmap& backmap) {
   std::vector<Eigen::Vector3d> points;
   // Only parse if we have a receiver file
   if (!receiverFileName_.empty()) {
@@ -188,25 +186,16 @@ void ReceiverWriter::addPoints(const seissol::geometry::MeshReader& mesh,
   const auto numberOfPoints = points.size();
   std::vector<std::size_t> meshIds(numberOfPoints);
 
-  // We want to plot all quantities except for the memory variables
-  std::vector<std::size_t> quantities(seissol::model::MaterialT::Quantities.size());
-  std::iota(quantities.begin(), quantities.end(), 0);
-
   logInfo() << "Finding meshIds for receivers...";
-  const auto contained =
-      initializer::findUniqueMeshIds(points.data(), mesh, numberOfPoints, meshIds.data(), 1e-3);
+  const auto contained = initializer::findUniqueMeshIds(
+      points.data(), mesh, numberOfPoints, meshIds.data(), initializer::ReceiverTolerance);
 
   std::vector<short> globalContained(contained.size());
   for (std::size_t i = 0; i < contained.size(); ++i) {
     globalContained[i] = contained[i] ? 1 : 0;
   }
 
-  MPI_Allreduce(MPI_IN_PLACE,
-                globalContained.data(),
-                globalContained.size(),
-                MPI_SHORT,
-                MPI_MAX,
-                seissol::Mpi::mpi.comm());
+  Mpi::mpi.allreduceContainer(globalContained, MPI_MAX);
 
   bool receiversMissing = false;
   for (std::size_t i = 0; i < numberOfPoints; ++i) {
@@ -223,208 +212,263 @@ void ReceiverWriter::addPoints(const seissol::geometry::MeshReader& mesh,
   logInfo() << "Mapping receivers to LTS cells...";
   receiverClusters_.clear();
 
-  size_t localReceiverCount = 0;
+  // the receivers of a layer are evaluated in the configuration of the layer
+  auto& memoryManager = seissolInstance_.memoryManager();
+  const auto makeCluster = [&](std::size_t layerId) {
+    const auto config = memoryManager.ltsStorage().layer(layerId).getIdentifier().config;
+    return dispatchConfig(config, [&](auto cfg) -> std::shared_ptr<kernels::ReceiverCluster> {
+      using Cfg = decltype(cfg);
+      // We want to plot all quantities except for the memory variables
+      std::vector<std::size_t> quantities(seissol::model::MaterialOf<Cfg>::Quantities.size());
+      std::iota(quantities.begin(), quantities.end(), 0);
+      return std::make_shared<kernels::ReceiverClusterImpl<Cfg>>(memoryManager.globalData<Cfg>(),
+                                                                 quantities,
+                                                                 samplingInterval_,
+                                                                 syncInterval(),
+                                                                 derivedQuantities_,
+                                                                 seissolInstance_);
+    });
+  };
 
   for (std::size_t point = 0; point < numberOfPoints; ++point) {
     if (contained[point]) {
       const std::size_t meshId = meshIds[point];
-      const auto id = backmap.get(meshId).color;
+      const auto id = backmap.get(meshId, 0).color; // 0 is enough; they all have the same color
 
       // Make sure that needed empty clusters are initialized.
       for (std::size_t c = receiverClusters_.size(); c <= id; ++c) {
-        receiverClusters_.emplace_back(
-            std::make_shared<kernels::ReceiverCluster>(global,
-                                                       quantities,
-                                                       samplingInterval_,
-                                                       syncInterval(),
-                                                       derivedQuantities_,
-                                                       seissolInstance_));
+        receiverClusters_.emplace_back(makeCluster(c));
       }
 
       if (format_ == seissol::initializer::parameters::ReceiverOutputFormat::Csv) {
-        writeHeader(point, points[point]);
+        writeHeader(point,
+                    points[point],
+                    mesh.getElements()[meshId].globalId,
+                    textColumns(*receiverClusters_[id]));
       }
-      localReceiverCount++;
 
       receiverClusters_[id]->addReceiver(meshId, point, points[point], mesh, backmap);
     }
   }
 
   if (format_ == seissol::initializer::parameters::ReceiverOutputFormat::Hdf5) {
-    // -------------------------------------------------------
-    // Now, sum up total # of receivers across ranks
-    auto localCountH = static_cast<hsize_t>(localReceiverCount);
-    hsize_t totalReceiversH = 0;
-    MPI_Allreduce(&localCountH,
-                  &totalReceiversH,
-                  1,
-                  seissol::Mpi::castToMpiType<hsize_t>(),
-                  MPI_SUM,
-                  seissol::Mpi::mpi.comm());
-    totalReceivers_ = static_cast<std::size_t>(totalReceiversH);
-
-    // We also need the offset in the "receivers" dimension for this rank
-    hsize_t localReceiverOffsetH = 0;
-    MPI_Exscan(&localCountH,
-               &localReceiverOffsetH,
-               1,
-               seissol::Mpi::castToMpiType<hsize_t>(),
-               MPI_SUM,
-               seissol::Mpi::mpi.comm());
-    if (seissol::Mpi::mpi.rank() == 0) {
-      localReceiverOffsetH = 0;
-    }
-    localReceiverOffset_ = static_cast<std::size_t>(localReceiverOffsetH);
-
-    // We can now open the single HDF5 file if not done yet:
-    if (hdf5Writer_ == nullptr) {
-
-      // Find the local maximum ncols
-      std::size_t localNcols = 0;
-      for (const auto& cluster : receiverClusters_) {
-        localNcols = std::max(localNcols, static_cast<std::size_t>(cluster->ncols()));
+    // A row of the table is one receiver of one simulation, as on the fault, so what a sample
+    // records is the time and the quantities of that simulation. What a receiver records follows
+    // from the material of the element it sits in, so the table is told for every row and gathers
+    // those that agree into a table of their own.
+    std::vector<std::vector<io::instance::point::TableQuantity>> pointQuantities;
+    // which receiver of the file and which simulation a row belongs to, and where it sits
+    std::vector<std::uint64_t> pointIds;
+    std::vector<std::uint64_t> simulations;
+    std::vector<double> coordinates;
+    for (const auto& entry : orderedReceivers()) {
+      std::vector<io::instance::point::TableQuantity> quantitySet;
+      quantitySet.push_back(io::instance::point::TableQuantity{
+          .name = "Time", .datatype = io::datatype::inferDatatype<double>()});
+      for (const auto& name : entry.cluster->quantityNames()) {
+        quantitySet.push_back(io::instance::point::TableQuantity{
+            .name = name, .datatype = io::datatype::inferDatatype<double>()});
       }
-
-      // Gather the global maximum ncols
-      std::size_t globalNcols = 0;
-      MPI_Allreduce(&localNcols,
-                    &globalNcols,
-                    1,
-                    seissol::Mpi::castToMpiType<std::size_t>(),
-                    MPI_MAX,
-                    seissol::Mpi::mpi.comm());
-
-      hdf5Writer_ =
-          std::make_unique<ParallelHdf5ReceiverWriter>(seissol::Mpi::mpi.comm(),
-                                                       hdf5FileName(fileNamePrefix_),
-                                                       static_cast<hsize_t>(totalReceivers_),
-                                                       static_cast<hsize_t>(globalNcols));
-
-      hdf5Writer_->writeVariableNames(variableNames());
+      for (std::size_t simulation = 0; simulation < entry.cluster->simulationCount();
+           ++simulation) {
+        pointQuantities.push_back(quantitySet);
+        pointIds.push_back(static_cast<std::uint64_t>(entry.receiver->pointId));
+        simulations.push_back(static_cast<std::uint64_t>(simulation));
+        for (int dimension = 0; dimension < 3; ++dimension) {
+          coordinates.push_back(entry.receiver->position[dimension]);
+        }
+      }
     }
 
-    hdf5Writer_->writeCoordinates(points);
+    table_ = std::make_unique<io::instance::point::Hdf5Table>(
+        "receivers", pointQuantities, seissol::Mpi::mpi.comm(), sampleChunk_);
+    table_->addPointData("PointId", {}, pointIds);
+    table_->addPointData("SimulationIndex", {}, simulations);
+    table_->addPointData("Coordinates", {3}, coordinates);
+
+    io::writer::ScheduledWriter scheduled;
+    scheduled.name = "receivers";
+    scheduled.interval = syncInterval();
+    // the receivers take their samples into buffers of their own
+    scheduled.hostData = {};
+    // the samples get taken into the table at the synchronization point, before the next epoch
+    // adds to them
+    scheduled.capture = [this](double /*time*/) {
+      stopwatch_.start();
+      collectSamples();
+      logInfo() << "Collected receivers in" << stopwatch_.stop() << "seconds.";
+    };
+    scheduled.planWrite = table_->makeWriter();
+    seissolInstance_.outputManager().addOutput(scheduled);
+  } else if (numberOfPoints > 0) {
+    // A file per receiver, which the executor of the rank holding the receiver appends to, rather
+    // than the rank itself, whose main thread would wait for the file system. Every rank takes
+    // part, also one without receivers: the output is set up collectively.
+    io::writer::ScheduledWriter scheduled;
+    scheduled.name = "receivers";
+    scheduled.interval = syncInterval();
+    // the receivers take their samples into buffers of their own
+    scheduled.hostData = {};
+    // the samples get taken at the synchronization point, before the next epoch adds to them
+    scheduled.capture = [this](double /*time*/) { takeSamples(); };
+    scheduled.planWrite = [this](const std::string& /*prefix*/,
+                                 std::size_t /*counter*/,
+                                 double /*time*/) { return planText(); };
+    seissolInstance_.outputManager().addOutput(scheduled);
   }
 }
 
-// --------------------------------------------------------------------------
-
-void ReceiverWriter::syncPoint(double /*currentTime*/) {
-
-  if (format_ == seissol::initializer::parameters::ReceiverOutputFormat::Csv) {
-    if (receiverClusters_.empty()) {
-      return;
-    }
-
-    stopwatch_.start();
-
-    for (auto& cluster : receiverClusters_) {
-      auto ncols = cluster->ncols();
-      for (auto& receiver : *cluster) {
-        assert(receiver.output.size() % ncols == 0);
-        const size_t nSamples = receiver.output.size() / ncols;
-
-        std::ofstream file;
-        file.open(fileName(receiver.pointId), std::ios::app);
-        file << std::scientific << std::setprecision(15);
-        for (size_t i = 0; i < nSamples; ++i) {
-          for (size_t q = 0; q < ncols; ++q) {
-            file << "  " << receiver.output[q + i * ncols];
-          }
-          file << std::endl;
-        }
-        file.close();
-        receiver.output.clear();
-      }
-    }
-
-    auto time = stopwatch_.stop();
-    logInfo() << "Wrote receivers in" << time << "seconds.";
-    return;
-  }
-
-  size_t totalNewSamples = 0;
-  size_t localReceiverCount = 0;
-
+std::vector<ReceiverWriter::OrderedReceiver> ReceiverWriter::orderedReceivers() {
+  std::vector<OrderedReceiver> receivers;
   for (const auto& cluster : receiverClusters_) {
-    for (const auto& receiver : *cluster) {
-      const size_t thisReceiverSamples = receiver.output.size() / cluster->ncols();
-      totalNewSamples = std::max(totalNewSamples, thisReceiverSamples);
-      localReceiverCount++;
-    }
-  }
-
-  const bool noData = (localReceiverCount == 0 || totalNewSamples == 0);
-  auto actualTimeCount = noData ? 0 : totalNewSamples;
-
-  struct LocalReceiverData {
-    kernels::Receiver* rcv;
-    kernels::ReceiverCluster* clus;
-  };
-  std::vector<LocalReceiverData> localReceivers;
-  localReceivers.reserve(localReceiverCount);
-
-  for (auto& cluster : receiverClusters_) {
     for (auto& receiver : *cluster) {
-      localReceivers.push_back({&receiver, cluster.get()});
+      receivers.push_back(OrderedReceiver{
+          .receiver = &receiver, .cluster = cluster.get(), .columns = cluster->ncols()});
     }
   }
+  // the rows of a rank are its receivers in the order of the file they were read from, which is
+  // the order the point map and the coordinates are written in as well
+  std::ranges::sort(receivers, [](const OrderedReceiver& a, const OrderedReceiver& b) {
+    return a.receiver->pointId < b.receiver->pointId;
+  });
+  return receivers;
+}
 
-  std::sort(localReceivers.begin(),
-            localReceivers.end(),
-            [](const LocalReceiverData& a, const LocalReceiverData& b) {
-              return a.rcv->pointId < b.rcv->pointId;
-            });
+void ReceiverWriter::collectSamples() {
+  for (const auto& cluster : receiverClusters_) {
+    cluster->waitForSamples();
+  }
+  const auto receivers = orderedReceivers();
+  const auto& grouping = table_->grouping();
 
-  std::vector<std::uint64_t> pointIds;
-  pointIds.reserve(localReceiverCount);
-  for (const auto& lr : localReceivers) {
-    pointIds.push_back(static_cast<std::uint64_t>(lr.rcv->pointId));
+  // the row of the first simulation of every receiver; those of the others follow it
+  std::vector<std::size_t> firstRow(receivers.size());
+  std::size_t rows = 0;
+  for (std::size_t i = 0; i < receivers.size(); ++i) {
+    firstRow[i] = rows;
+    rows += receivers[i].cluster->simulationCount();
   }
 
-  const auto ncols = localReceivers.empty() ? 0 : localReceivers[0].clus->ncols();
-  std::vector<double> hdf5Data(totalNewSamples * localReceiverCount * ncols);
+  // How far a table grows is the same on every rank, so the sample count is agreed on rather than
+  // taken from what this rank happens to hold -- a rank without receivers holds none at all.
+  std::vector<std::size_t> samples(grouping.groupCount(), 0);
+  for (std::size_t i = 0; i < receivers.size(); ++i) {
+    const auto held = receivers[i].receiver->output.size() / receivers[i].columns;
+    for (std::size_t simulation = 0; simulation < receivers[i].cluster->simulationCount();
+         ++simulation) {
+      const auto group = grouping.group[firstRow[i] + simulation];
+      samples[group] = std::max(samples[group], held);
+    }
+  }
+  if (!samples.empty()) {
+    seissol::Mpi::mpi.allreduceContainer(samples, MPI_MAX);
+  }
 
-  for (size_t lr = 0; lr < localReceivers.size(); ++lr) {
-    auto& rec = *localReceivers[lr].rcv;
-    const size_t nSamples = rec.output.size() / ncols;
+  std::vector<double*> storage(grouping.groupCount(), nullptr);
+  for (std::size_t group = 0; group < grouping.groupCount(); ++group) {
+    storage[group] = reinterpret_cast<double*>(table_->prepare(group, samples[group]));
+    // A receiver with fewer samples than the longest one of its table leaves the rest of its
+    // column unset, and a zero there is a value a reader cannot tell from a measurement.
+    const auto values = samples[group] * table_->localPointCount(group) *
+                        table_->sampleSize(group) / sizeof(double);
+    std::fill_n(storage[group], values, std::numeric_limits<double>::quiet_NaN());
+  }
 
-    for (size_t t = 0; t < nSamples; ++t) {
-      for (size_t v = 0; v < ncols; ++v) {
-        const double value = rec.output[t * ncols + v];
-        const size_t idx = t * (localReceiverCount * ncols) + lr * ncols + v;
-        hdf5Data[idx] = value;
+  for (std::size_t i = 0; i < receivers.size(); ++i) {
+    auto& receiver = *receivers[i].receiver;
+    const auto columns = receivers[i].columns;
+    const auto held = receiver.output.size() / columns;
+    const auto simulations = receivers[i].cluster->simulationCount();
+    // a sample holds the time, then the quantities of one simulation after the other
+    const auto quantities = (columns - 1) / simulations;
+
+    for (std::size_t simulation = 0; simulation < simulations; ++simulation) {
+      const auto point = firstRow[i] + simulation;
+      const auto group = grouping.group[point];
+      const auto row = table_->localRow(point);
+      const auto points = table_->localPointCount(group);
+      for (std::size_t sample = 0; sample < std::min(held, samples[group]); ++sample) {
+        const auto* source = receiver.output.data() + sample * columns;
+        auto* target = storage[group] + (sample * points + row) * (1 + quantities);
+        target[0] = source[0];
+        std::copy_n(source + 1 + simulation * quantities, quantities, target + 1);
       }
     }
-    rec.output.clear();
+    receiver.output.clear();
   }
+}
 
-  const std::vector<double> emptyBuffer;
-  const std::vector<std::uint64_t> emptyPointIds;
+void ReceiverWriter::takeSamples() {
+  // the samples move out of the receivers, which collect the next ones while the files get
+  // written
+  taken_.clear();
+  for (const auto& cluster : receiverClusters_) {
+    cluster->waitForSamples();
+    for (auto& receiver : *cluster) {
+      assert(receiver.output.size() % cluster->ncols() == 0);
+      auto& taken = taken_.emplace_back();
+      taken.pointId = receiver.pointId;
+      taken.columns = cluster->ncols();
+      taken.simulations = cluster->simulationCount();
+      taken.samples.swap(receiver.output);
+      // the receiver keeps the room it had (see its construction), instead of growing anew
+      receiver.output.reserve(taken.samples.capacity());
+    }
+  }
+}
 
-  hdf5Writer_->writeChunk(static_cast<hsize_t>(nextTimeOffset_),
-                          static_cast<hsize_t>(actualTimeCount),
-                          noData ? emptyPointIds : pointIds,
-                          noData ? emptyBuffer : hdf5Data);
+io::writer::Writer ReceiverWriter::planText() {
+  // the executor is done with the records of the last write (see WriterModule::processSyncPoint)
+  records_.clear();
 
-  hdf5Writer_->flush();
+  for (const auto& taken : taken_) {
+    const auto ncols = taken.columns;
+    const auto simulations = taken.simulations;
+    // a sample holds the time, then the quantities of one simulation after the other
+    const auto quantities = (ncols - 1) / simulations;
+    const std::size_t nSamples = taken.samples.size() / ncols;
+    if (nSamples == 0) {
+      continue;
+    }
 
-  nextTimeOffset_ += totalNewSamples;
+    std::ostringstream text;
+    text << std::scientific << std::setprecision(15);
+    for (std::size_t i = 0; i < nSamples; ++i) {
+      const auto* sample = taken.samples.data() + i * ncols;
+      // with fused simulations, a row per simulation, which the second column names
+      for (std::size_t simulation = 0; simulation < simulations; ++simulation) {
+        text << "  " << sample[0];
+        if (simulations > 1) {
+          text << "  " << simulation;
+        }
+        for (std::size_t q = 0; q < quantities; ++q) {
+          text << "  " << sample[1 + simulation * quantities + q];
+        }
+        text << '\n';
+      }
+    }
+    records_.add(fileName(taken.pointId), text.view());
+  }
+  taken_.clear();
+
+  io::writer::Writer writer;
+  writer.addInstruction(io::writer::instructions::FileAppendWrite::create(records_));
+  return writer;
 }
 
 // --------------------------------------------------------------------------
 void ReceiverWriter::simulationStart(std::optional<double> /*checkpointTime*/) {
-  for (auto& cluster : receiverClusters_) {
+  for (const auto& cluster : receiverClusters_) {
     cluster->allocateData();
   }
 }
 
 // --------------------------------------------------------------------------
 void ReceiverWriter::shutdown() {
-  for (auto& cluster : receiverClusters_) {
+  for (const auto& cluster : receiverClusters_) {
     cluster->freeData();
   }
-  hdf5Writer_.reset();
+  table_.reset();
 }
 
 // --------------------------------------------------------------------------

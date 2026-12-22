@@ -11,8 +11,8 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
-#include <set>
 #include <utils/logger.h>
+#include <vector>
 
 namespace seissol {
 Module::Module() : lastSyncPoint_(-std::numeric_limits<double>::infinity()) {}
@@ -23,35 +23,54 @@ double Module::potentialSyncPoint(double currentTime, double timeTolerance, bool
   if (std::abs(currentTime - lastSyncPoint_) < timeTolerance) {
     logDebug() << "Ignoring duplicate synchronization point at time" << currentTime
                << "; the last sync point was at " << lastSyncPoint_;
-  } else if (forceSyncPoint || std::abs(currentTime - nextSyncPoint_) < timeTolerance) {
+  } else if (dueAt(currentTime, timeTolerance, forceSyncPoint)) {
     syncPoint(currentTime);
-    lastSyncPoint_ = currentTime;
-    nextSyncPoint_ = nextCandidate(currentTime);
+    markSyncPoint(currentTime, timeTolerance);
   }
 
-  return nextSyncPoint_;
+  return nextSyncPoint();
 }
 
-double Module::nextCandidate(double time) const {
-  double nextTime = time + syncInterval_;
-  if (syncInterval_ > 0) {
-    // adjust to a (strict) multiple of the sync interval; just to be sure
-    nextTime = std::floor((time + syncInterval_) / syncInterval_) * syncInterval_;
+void Module::markSyncPoint(double currentTime, double timeTolerance) {
+  lastSyncPoint_ = currentTime;
+  // a synchronization point before the next one of the interval, i.e. an extra one, does not move
+  // the interval
+  if (nextSyncPoint_ - currentTime < timeTolerance) {
+    nextSyncPoint_ += isyncInterval_;
   }
+  // (one next to a point of the interval is over with it)
+  nextExtraSyncPoint_ = extraSyncPointAfter(currentTime + timeTolerance);
+}
 
-  for (const auto& extra : extraPoints_) {
-    if (extra > time) {
-      nextTime = std::min(extra, nextTime);
-    }
-  }
+double Module::extraSyncPointAfter(double time) const {
+  const auto next = std::ranges::upper_bound(extraSyncPoints_, time);
+  return next == extraSyncPoints_.end() ? std::numeric_limits<double>::infinity() : *next;
+}
 
-  return nextTime;
+bool Module::dueAt(double currentTime, double timeTolerance, bool forceSyncPoint) const {
+  // a duplicate of the last synchronization point is none
+  return std::abs(currentTime - lastSyncPoint_) >= timeTolerance &&
+         (forceSyncPoint || std::abs(currentTime - nextSyncPoint()) < timeTolerance);
 }
 
 void Module::setSimulationStartTime(double time) {
   lastSyncPoint_ = time;
 
-  nextSyncPoint_ = nextCandidate(time);
+  // take the next expected sync point TODO: forward tolerance
+  // (calculated from time point 0)
+  constexpr double Tolerance = 1e-6;
+  nextExtraSyncPoint_ = extraSyncPointAfter(time + Tolerance);
+  nextSyncPoint_ = 0;
+  while (nextSyncPoint_ - time < Tolerance) {
+    const auto currNextSyncPoint = nextSyncPoint_;
+    nextSyncPoint_ += isyncInterval_;
+    if (currNextSyncPoint == nextSyncPoint_) {
+      // no time advancement (i.e. 0 or too small)
+      // just jump to the init time
+      nextSyncPoint_ = time;
+      break;
+    }
+  }
 }
 
 /**
@@ -60,16 +79,14 @@ void Module::setSimulationStartTime(double time) {
  * This is only required for modules that register for {@link SYNCHRONIZATION_POINT}.
  */
 void Module::setSyncInterval(double interval) {
-  if (syncInterval_ != 0) {
+  if (isyncInterval_ != 0) {
     logError() << "Synchronization interval is already set";
   }
-  syncInterval_ = interval;
+  isyncInterval_ = interval;
 }
 
 void Module::addExtraSyncPoints(const std::vector<double>& points) {
-  std::set<double> allpoints(extraPoints_.begin(), extraPoints_.end());
-  allpoints.insert(points.begin(), points.end());
-  extraPoints_ = std::vector<double>(allpoints.begin(), allpoints.end());
+  extraSyncPoints_.insert(extraSyncPoints_.end(), points.begin(), points.end());
+  std::ranges::sort(extraSyncPoints_);
 }
-
 } // namespace seissol

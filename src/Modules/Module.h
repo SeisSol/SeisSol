@@ -9,6 +9,10 @@
 #ifndef SEISSOL_SRC_MODULES_MODULE_H_
 #define SEISSOL_SRC_MODULES_MODULE_H_
 
+#include "Memory/HostData.h"
+
+#include <algorithm>
+#include <limits>
 #include <optional>
 #include <vector>
 namespace seissol {
@@ -19,20 +23,22 @@ namespace seissol {
 class Module {
   private:
   /** The synchronization interval for this module */
-  double syncInterval_{0};
+  double isyncInterval_{0};
 
-  /** The next synchronization point for this module */
+  /** The next synchronization point of the interval */
   double nextSyncPoint_{0};
+
+  /** The synchronization points besides those of the interval, in ascending order */
+  std::vector<double> extraSyncPoints_;
+
+  /** The next one of them; infinity if there is none left */
+  double nextExtraSyncPoint_{std::numeric_limits<double>::infinity()};
 
   /** The last time when syncPoint was called */
   double lastSyncPoint_;
 
-  /** Extra time points (sorted) where this module will trigger */
-  std::vector<double> extraPoints_;
-
-  std::size_t extraIndex_{};
-
-  [[nodiscard]] double nextCandidate(double time) const;
+  /** The first of the extra synchronization points after `time`; infinity if there is none */
+  [[nodiscard]] double extraSyncPointAfter(double time) const;
 
   public:
   Module();
@@ -50,6 +56,39 @@ class Module {
   double potentialSyncPoint(double currentTime, double timeTolerance, bool forceSyncPoint);
 
   /**
+   * Whether potentialSyncPoint() would call {@link syncPoint} at `currentTime`; without side
+   * effects.
+   */
+  [[nodiscard]] bool dueAt(double currentTime, double timeTolerance, bool forceSyncPoint) const;
+
+  /**
+   * Notes that `currentTime` was a synchronization point of this module, as potentialSyncPoint()
+   * does after calling {@link syncPoint}.
+   */
+  void markSyncPoint(double currentTime, double timeTolerance);
+
+  /** The next synchronization point of this module. */
+  [[nodiscard]] double nextSyncPoint() const {
+    return std::min(nextSyncPoint_, nextExtraSyncPoint_);
+  }
+
+  /**
+   * Whether the second part of a synchronization point (processSyncPoint()) may run on the thread
+   * of the outputs (see Modules), while the device goes on with the next epoch. Then
+   * captureSyncPoint() takes all that changes in that epoch, and processSyncPoint() reads only
+   * what it took, and the host copies of the data (see hostData()).
+   */
+  [[nodiscard]] virtual bool processesAsynchronously() const { return false; }
+
+  /**
+   * The variables of the storages this module reads on the host at its synchronization points,
+   * which get copied there from the device before; all of them, unless the module says otherwise.
+   */
+  [[nodiscard]] virtual initializer::HostData hostData() const {
+    return initializer::HostData::everything();
+  }
+
+  /**
    * Called by {@link Modules} before the simulation starts to set the synchronization point.
    *
    * This is only called for modules that register for the SYNCHRONIZATION_POINT hook.
@@ -59,11 +98,6 @@ class Module {
   //
   // Potential hooks
   //
-
-  /**
-   * Called before initializing MPI
-   */
-  virtual void preMPI() {}
 
   /**
    * Called after MPI initialization
@@ -112,12 +146,27 @@ class Module {
   virtual void shutdown() {}
 
   /**
-   * Called at synchronization points
+   * Called at synchronization points; by default, the two parts of one, on the calling thread.
    */
-  virtual void syncPoint(double currentTime) {}
+  virtual void syncPoint(double currentTime) {
+    captureSyncPoint(currentTime);
+    processSyncPoint(currentTime);
+  }
+
+  /**
+   * The first part of a synchronization point, which runs on the main thread, with the data just
+   * copied to the host, before the next epoch starts.
+   */
+  virtual void captureSyncPoint(double /*currentTime*/) {}
+
+  /**
+   * The second part of a synchronization point; on the thread of the outputs if
+   * processesAsynchronously().
+   */
+  virtual void processSyncPoint(double /*currentTime*/) {}
 
   protected:
-  [[nodiscard]] double syncInterval() const { return syncInterval_; }
+  [[nodiscard]] double syncInterval() const { return isyncInterval_; }
 
   /**
    * Set the synchronization interval for this module
@@ -126,6 +175,10 @@ class Module {
    */
   void setSyncInterval(double interval);
 
+  /**
+   * Adds synchronization points besides those of the interval, in any order; to be called before
+   * setSimulationStartTime(). One that coincides with a point of the interval makes no second one.
+   */
   void addExtraSyncPoints(const std::vector<double>& points);
 };
 

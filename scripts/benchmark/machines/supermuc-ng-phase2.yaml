@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# SuperMUC-NG Phase 2 (LRZ): after the job script of docs/supermuc-ng-phase2.rst. Eight ranks per
+# node, one per GPU stack (ZE_FLAT_DEVICE_HIERARCHY=FLAT); Intel MPI pins each rank to an eighth of
+# the node, 14 cores next to its stack, of which 12 run the workers. Slurm schedules no GPUs there
+# and refuses --gpus-per-node. Give the project, and the line that sets up your installation, in the
+# campaign (the profile's set-up line comes first, since the campaign's replaces the list):
+#   machine: {profile: supermuc-ng-phase2, slurm: {account: <project>},
+#             setup: [module load slurm_setup, source <prefix>/env.sh]}
+name: supermuc-ng-phase2
+description: SuperMUC-NG Phase 2, four Intel Max 1550 (eight stacks) per node
+scheduler: slurm
+node:
+  cores: 112
+  threads_per_core: 2
+  gpus: 8
+  # Slurm's RealMemory of a node, 512000 MB
+  memory: 500G
+  numa_domains: 2
+layout:
+  ranks_per_node: 8
+  cpus_per_rank: 28
+  threads_per_rank: 12
+  gpus_per_rank: 1
+slurm:
+  # a job goes to the partition of its size (large takes 97 to 140 nodes)
+  partition:
+    - {max_nodes: 4, partition: test}
+    - {max_nodes: 96, partition: general}
+    - {max_nodes: 140, partition: large}
+  exclusive: true
+  # Intel MPI pins the ranks (I_MPI_PIN_DOMAIN)
+  cpus_per_task: false
+  gpus_per_node: false
+  extra:
+    - --export=NONE
+    - --get-user-env
+launcher: mpiexec -n {ranks} -ppn {ranks_per_node}
+# selects the stack of a rank by its local rank (ZE_AFFINITY_MASK); installed with SeisSol
+wrapper: seissol-launch
+setup:
+  - module load slurm_setup
+env:
+  ZE_FLAT_DEVICE_HIERARCHY: FLAT
+  I_MPI_PIN_DOMAIN: auto
+  OMP_PLACES: cores
+  OMP_PROC_BIND: close
+  # the host actor, without a communication thread (see docs/supermuc-ng-phase2.rst)
+  SEISSOL_HOST_ACTOR: "1"
+  SEISSOL_COMMTHREAD: "0"

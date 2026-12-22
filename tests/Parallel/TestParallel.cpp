@@ -7,4 +7,10 @@
 
 #include <doctest.h>
 
+#include "DataCollector.t.h"
 #include "PinTest.t.h"
+#include "Runtime/EventPool.t.h"
+#include "Runtime/HostActor.t.h"
+#include "Runtime/HostRuntime.t.h"
+#include "Runtime/StreamPriorities.t.h"
+#include "Runtime/StreamRuntime.t.h"

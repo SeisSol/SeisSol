@@ -14,10 +14,10 @@
 
 #include "Common/Constants.h"
 #include "Common/Marker.h"
-#include "Kernels/Precision.h"
 
 #include <cassert>
 #include <cstdlib>
+#include <memory>
 #include <vector>
 
 #ifdef USE_MEMKIND
@@ -31,13 +31,14 @@
 
 namespace seissol::memory {
 #ifdef ACL_DEVICE
-using AllocatorT = device::UsmAllocator<real>;
+template <typename T>
+using AllocatorT = device::UsmAllocator<T>;
 #else
-using AllocatorT = std::allocator<real>;
+template <typename T>
+using AllocatorT = std::allocator<T>;
 #endif
 template <typename T>
-using VectorT =
-    std::vector<T, typename std::allocator_traits<AllocatorT>::template rebind_alloc<T>>;
+using VectorT = std::vector<T, AllocatorT<T>>;
 
 template <typename T, std::size_t N>
 class AlignedArray {
@@ -64,6 +65,17 @@ enum class Memkind {
   PinnedMemory = 5,
   DeviceGlobalCompressed = 6,
 };
+
+/**
+ * The bytes past the end of a matrix that a kernel on the host may read: the GEMMs of PSpaMM load
+ * the rows of A of a whole block of registers also in the last block of rows, where fewer are
+ * left, and leave the rows past the end unused. That is 32 bytes past the DOFs of order 6 in double
+ * precision with AVX2 (12 rows for the last 8 of 56), and at most 192 bytes among all GEMMs of the
+ * order-6 configurations with AVX2; longer vectors read further. A buffer that holds such matrices
+ * on its own, such as the DOFs gathered for the receivers, has this much room past its end, lest
+ * the reads leave the memory that is mapped (e.g. at the end of a chunk of pinned memory).
+ */
+constexpr std::size_t KernelReadSlack = 4096;
 
 void* allocate(size_t size, size_t alignment = 1, Memkind memkind = Memkind::Standard);
 
@@ -179,6 +191,8 @@ class MemkindArray {
   }
   auto operator=(MemkindArray<T>&& source) noexcept -> MemkindArray& {
     if (&source != this) {
+      freeTyped(this->dataPtr_, this->memkind_);
+
       this->dataPtr_ = source.dataPtr_;
       this->memkind_ = source.memkind_;
       this->capacity_ = source.capacity_;
@@ -204,20 +218,25 @@ class MemkindArray {
   explicit MemkindArray(Memkind memkind) : memkind_(memkind) {}
 
   void resize(std::size_t capacity, Memkind newMemkind) {
-    this->capacity_ = capacity;
+    auto* newDataPtr = allocTyped<T>(capacity, Alignment, newMemkind);
     freeTyped(dataPtr_, memkind_);
-    dataPtr_ = allocTyped<T>(capacity, Alignment, newMemkind);
+
+    this->dataPtr_ = newDataPtr;
+    this->capacity_ = capacity;
     this->memkind_ = newMemkind;
   }
   void resize(std::size_t capacity) { resize(capacity, memkind_); }
 
   void copyFrom(const std::vector<T>& source) {
     assert(source.size() <= capacity_);
-    memcopyTyped<T>(dataPtr_, source.data(), capacity_, memkind_, Memkind::Standard);
+    const auto copyCount = std::min(capacity_, source.size());
+    memcopyTyped<T>(dataPtr_, source.data(), copyCount, memkind_, Memkind::Standard);
   }
+
   void copyFrom(const MemkindArray<T>& source) {
     assert(source.size() <= capacity_);
-    memcopyTyped<T>(dataPtr_, source.data(), capacity_, memkind_, source.memkind_);
+    const auto copyCount = std::min(capacity_, source.size());
+    memcopyTyped<T>(dataPtr_, source.data(), copyCount, memkind_, source.memkind_);
   }
 
   ~MemkindArray() { freeTyped(dataPtr_, memkind_); }
