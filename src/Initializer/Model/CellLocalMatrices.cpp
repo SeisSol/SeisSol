@@ -97,14 +97,23 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
-/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`.
+/// Where the faces that take the flux of a rule of the face map (of the parameter file without one)
+/// are counted, those near the fault and the others apart.
+std::size_t faceCountSlot(const std::optional<std::size_t>& rule, bool nearFault) {
+  const std::size_t source = rule.has_value() ? rule.value() + 1 : 0;
+  return 2 * source + (nearFault ? 1 : 0);
+}
+
+/// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`. Counts
+/// the regular faces by their flux in `faceCounts` (see faceCountSlot(); the last entry is for
+/// those that keep the Godunov flux at an interface).
 template <typename Cfg>
 void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                         const seissol::geometry::MeshReader& meshReader,
                                         LTS::Storage& ltsStorage,
                                         const ClusterLayout& clusterLayout,
                                         const parameters::ModelParameters& modelParameters,
-                                        std::vector<std::size_t>* faceCounts) {
+                                        std::vector<std::size_t>& faceCounts) {
   using real = Real<Cfg>;
   const std::vector<Element>& elements = meshReader.getElements();
   const std::vector<Vertex>& vertices = meshReader.getVertices();
@@ -340,20 +349,14 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
               neighborInformation.group,
               nearFault);
           // count each face once, at the cell with the smaller global id
-          if (faceCounts != nullptr &&
-              secondaryInformation[cell].globalId < neighborInformation.globalId) {
-            const auto slot = enforceGodunov ? faceCounts->size() - 1
-                                             : 2 * (rule.has_value() ? rule.value() + 1 : 0) +
-                                                   (nearFault ? 1 : 0);
+          if (secondaryInformation[cell].globalId < neighborInformation.globalId) {
+            const auto slot =
+                enforceGodunov ? faceCounts.size() - 1 : faceCountSlot(rule, nearFault);
 #pragma omp atomic
-            ++(*faceCounts)[slot];
+            ++faceCounts[slot];
           }
         }
-        const auto setting =
-            rule.has_value()
-                ? (nearFault ? modelParameters.fluxRules[rule.value()].fluxNearFault.value()
-                             : modelParameters.fluxRules[rule.value()].flux.value())
-                : modelParameters.fluxSetting(nearFault);
+        const auto setting = modelParameters.fluxOfRule(rule, nearFault);
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : setting.flux;
 
@@ -501,14 +504,15 @@ void logFluxes(const parameters::ModelParameters& modelParameters,
     if (faceCounts[slot] == 0) {
       continue;
     }
+    // as in faceCountSlot
     const bool nearFault = slot % 2 == 1;
-    const auto ruleSlot = slot / 2;
-    const auto setting =
-        ruleSlot == 0 ? modelParameters.fluxSetting(nearFault)
-                      : (nearFault ? modelParameters.fluxRules[ruleSlot - 1].fluxNearFault.value()
-                                   : modelParameters.fluxRules[ruleSlot - 1].flux.value());
-    const auto source = ruleSlot == 0 ? std::string("the parameter file")
-                                      : modelParameters.fluxRules[ruleSlot - 1].name;
+    std::optional<std::size_t> rule;
+    if (slot >= 2) {
+      rule = slot / 2 - 1;
+    }
+    const auto setting = modelParameters.fluxOfRule(rule, nearFault);
+    const auto source = rule.has_value() ? modelParameters.fluxRules[rule.value()].name
+                                         : std::string("the parameter file");
     const auto line = std::to_string(faceCounts[slot]) +
                       (nearFault ? " near the fault: " : " away from the fault: ") +
                       setting.describe() + " (" + source + ")";
@@ -538,7 +542,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       initializeCellLocalMatricesOfLayer<decltype(cfg)>(
-          layer, meshReader, ltsStorage, clusterLayout, modelParameters, &faceCounts);
+          layer, meshReader, ltsStorage, clusterLayout, modelParameters, faceCounts);
     });
   }
   logFluxes(modelParameters, faceCounts);

@@ -78,6 +78,10 @@ struct FaceFluxRule {
   std::string name;
 
   [[nodiscard]] bool selects(std::uint32_t tag, int group, int neighborGroup) const;
+  /// The flux that it sets for the faces near the fault, or for the others; none if it leaves them.
+  [[nodiscard]] const std::optional<FluxSetting>& fluxFor(bool nearFault) const {
+    return nearFault ? fluxNearFault : flux;
+  }
 };
 
 struct ModelParameters {
@@ -132,6 +136,9 @@ struct ModelParameters {
   /// a flux for it (near the fault, or not); none if the parameter file does.
   [[nodiscard]] std::optional<std::size_t>
       fluxRuleOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const;
+  /// The flux that `rule` (see fluxRuleOf()) sets, or that of the parameter file without one.
+  [[nodiscard]] FluxSetting fluxOfRule(const std::optional<std::size_t>& rule,
+                                       bool nearFault) const;
   /// The flux of such a face, by its rule or by the parameter file.
   [[nodiscard]] FluxSetting
       fluxOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const;

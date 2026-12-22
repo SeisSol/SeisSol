@@ -105,6 +105,22 @@ enum class FluxValue : std::uint8_t { Godunov, Rusanov, Centered, Mixed, Godunov
 constexpr std::array<double, 6> ShearCenteredDamping{1, 1, 1, 0, 1, 1};
 constexpr double ShearCenteredRusanovShare = 0.1;
 
+// the flux behind such a value
+NumericalFlux numericalFluxOf(FluxValue value) {
+  switch (value) {
+  case FluxValue::Rusanov:
+    return NumericalFlux::Rusanov;
+  case FluxValue::Centered:
+    return NumericalFlux::Centered;
+  case FluxValue::Mixed:
+  case FluxValue::GodunovShearCentered:
+    return NumericalFlux::Mixed;
+  case FluxValue::Godunov:
+    break;
+  }
+  return NumericalFlux::Godunov;
+}
+
 // four shares (vn vt tn tt), or six with those of a fluid (its normal velocity, its pressure),
 // which take vn and tn if not given
 std::array<double, 6> readDampingShares(ParameterReader* reader, const std::string& name) {
@@ -120,7 +136,7 @@ std::array<double, 6> readDampingShares(ParameterReader* reader, const std::stri
                << text;
   }
   std::array<double, 6> shares{};
-  std::copy(values.begin(), values.end(), shares.begin());
+  std::ranges::copy(values, shares.begin());
   if (values.size() == 4) {
     shares[4] = shares[0];
     shares[5] = shares[2];
@@ -158,16 +174,12 @@ FluxSetting readFluxSetting(ParameterReader* reader, const std::string& suffix) 
                    << "itself; to set the parts of the flux, take 'mixed'.";
       }
     }
-    return FluxSetting{.flux = NumericalFlux::Mixed,
+    return FluxSetting{.flux = numericalFluxOf(value),
                        .gpart = 1.0,
                        .rpart = ShearCenteredRusanovShare,
                        .damping = ShearCenteredDamping};
   }
-  const auto flux = value == FluxValue::Rusanov    ? NumericalFlux::Rusanov
-                    : value == FluxValue::Centered ? NumericalFlux::Centered
-                    : value == FluxValue::Mixed    ? NumericalFlux::Mixed
-                                                   : NumericalFlux::Godunov;
-  return FluxSetting{.flux = flux,
+  return FluxSetting{.flux = numericalFluxOf(value),
                      .gpart = reader->readWithDefault(gpartName, 0.0),
                      .rpart = reader->readWithDefault(rpartName, 0.0),
                      .damping = readDampingShares(reader, dampingName)};
@@ -195,21 +207,24 @@ std::optional<std::size_t> ModelParameters::fluxRuleOf(std::uint32_t tag,
                                                        bool nearFault) const {
   for (std::size_t i = 0; i < fluxRules.size(); ++i) {
     const auto& rule = fluxRules[i];
-    const bool sets = nearFault ? rule.fluxNearFault.has_value() : rule.flux.has_value();
-    if (sets && rule.selects(tag, group, neighborGroup)) {
+    if (rule.fluxFor(nearFault).has_value() && rule.selects(tag, group, neighborGroup)) {
       return i;
     }
   }
   return {};
 }
 
-FluxSetting
-    ModelParameters::fluxOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const {
-  const auto rule = fluxRuleOf(tag, group, neighborGroup, nearFault);
+FluxSetting ModelParameters::fluxOfRule(const std::optional<std::size_t>& rule,
+                                        bool nearFault) const {
   if (!rule.has_value()) {
     return fluxSetting(nearFault);
   }
-  return nearFault ? fluxRules[*rule].fluxNearFault.value() : fluxRules[*rule].flux.value();
+  return fluxRules[rule.value()].fluxFor(nearFault).value();
+}
+
+FluxSetting
+    ModelParameters::fluxOf(std::uint32_t tag, int group, int neighborGroup, bool nearFault) const {
+  return fluxOfRule(fluxRuleOf(tag, group, neighborGroup, nearFault), nearFault);
 }
 
 ConfigId readConfig(ParameterReader* baseReader) {
@@ -395,6 +410,8 @@ ModelParameters readModelParameters(ParameterReader* baseReader,
                          .fluxNearFaultGPart = fluxNearFault.gpart,
                          .fluxDamping = flux.damping,
                          .fluxNearFaultDamping = fluxNearFault.damping,
+                         // from the face map (see readSeisSolParameters)
+                         .fluxRules = {},
                          .config = config,
                          .groupConfigs = std::move(groupConfigs),
                          .simulationCount = simulationCount};
