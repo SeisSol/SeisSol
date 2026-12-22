@@ -44,7 +44,8 @@ CoordinateT getTrianglePointByCoords(const ExtTriangle& triangle,
 
 CoordinateT getMidPoint(const CoordinateT& p1, const CoordinateT& p2);
 
-/// The quadrature of a fault face of the configuration `Cfg`.
+/// The quadrature of a fault face of the configuration `Cfg`, in double precision whatever the
+/// precision of the configuration.
 template <typename Cfg>
 struct TriangleQuadratureData {
   static constexpr size_t Size{tensor::quadweights<Cfg>::Shape[0]};
@@ -56,9 +57,9 @@ template <typename Cfg>
 TriangleQuadratureData<Cfg> generateTriangleQuadrature();
 
 /// Assigns to the receiver the quadrature point of its face, of the configuration `Cfg`, that is
-/// nearest to it.
+/// nearest to it in space, where `transform` maps the reference cell of the receiver to its cell.
 template <typename Cfg>
-void assignNearestGaussianPoint(Receiver& geoPoint);
+void assignNearestGaussianPoint(Receiver& geoPoint, const geometry::CellTransform& transform);
 
 int getClosestInternalStroudGp(int nearestGpIndex, int nPoly);
 

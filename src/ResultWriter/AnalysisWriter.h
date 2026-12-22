@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_RESULTWRITER_ANALYSISWRITER_H_
 
 #include "Geometry/MeshReader.h"
+#include "Memory/HostData.h"
 #include "Numerical/BasisFunction.h"
 #include "Numerical/Quadrature.h"
 #include "Numerical/Transformation.h"
@@ -49,6 +50,15 @@ class AnalysisWriter {
   }
 
   void printAnalysis(double simulationTime);
+
+  /// Whether printAnalysis() compares the cells with the initial condition: for an initial
+  /// condition that is a solution (not zero, travelling or a pressure injection).
+  [[nodiscard]] bool analyses() const;
+
+  /// The variables printAnalysis() reads on the host, which get copied there from the device at the
+  /// end of the simulation (as the modules say theirs, cf. Module::hostData()): the unknowns of the
+  /// cells, if it analyses; their material and mesh data live on the host only.
+  [[nodiscard]] initializer::HostData hostData() const;
 }; // class AnalysisWriter
 
 } // namespace seissol::writer

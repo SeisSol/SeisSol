@@ -66,6 +66,8 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   shaheen
   frontera
   frontier
+  horizon
+  vista
   heisenbug
   leonardo
   lumi
@@ -168,4 +170,5 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Developer Guide
 
   basic-code-structure
+  verification-suite
   verification-exact-solutions

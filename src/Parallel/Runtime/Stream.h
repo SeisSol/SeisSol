@@ -133,6 +133,56 @@ int hsaQueueOf(const initializer::LayerIdentifier& identifier, bool faces = fals
 std::optional<double> hsaQueuePriorityOf(const initializer::LayerIdentifier& identifier,
                                          bool faces = false);
 
+/**
+ * How the streams of the clusters get priorities without HSA queues (SEISSOL_STREAM_PRIORITIES):
+ * none (all the default one of the device, its lowest); by the time step of their cluster, the
+ * shorter the higher (`Rate`); the copy layers higher than the interior layers (`Copy`); both, with
+ * the copy layer of a cluster just above its interior layer (`RateCopy`); or as listed per cluster
+ * (`List`). The device starts the blocks of the kernels of a higher priority first, so that the
+ * small kernels of the clusters with short time steps need not wait behind the blocks of large
+ * kernels of other clusters.
+ */
+enum class StreamPriorityMode { None, Rate, Copy, RateCopy, List };
+
+struct StreamPriorities {
+  StreamPriorityMode mode{StreamPriorityMode::None};
+
+  /// the number of time clusters (the same on all processes)
+  std::size_t clusterCount{0};
+
+  /// with StreamPriorityMode::List, the priority of each time cluster, from 0 to 1
+  std::vector<double> perCluster;
+};
+
+/**
+ * The priorities that SEISSOL_STREAM_PRIORITIES asks for, with `clusterCount` time clusters:
+ * `none`, `rate`, `copy`, `rate,copy`, or a list of time clusters and their priorities, e.g.
+ * `0:1,1:0.5,2-*:0`, with clusters as `2`, `1-3` or `4-*`, and priorities from 0 (the lowest the
+ * device offers) to 1 (the highest); clusters left out get 0. Nothing for a value it cannot read.
+ */
+std::optional<StreamPriorities> streamPrioritiesFromString(const std::string& value,
+                                                           std::size_t clusterCount);
+
+/// a description of the priorities for the log, e.g. "by the time steps of the clusters"
+std::string describeStreamPriorities(const StreamPriorities& priorities);
+
+/**
+ * The priorities of the streams of the clusters: none, unless useStreamPriorities() has set some.
+ * Nothing else changes them.
+ */
+const StreamPriorities& streamPriorities();
+
+/// sets up the priorities of the streams of the clusters, before any cluster exists
+void useStreamPriorities(const StreamPriorities& priorities);
+
+/**
+ * The priority of the streams of the work of a layer, of its cell cluster or of its dynamic rupture
+ * cluster: with HSA queues, that of its HSA queue (see hsaQueuePriorityOf()); otherwise as
+ * streamPriorities() say, or none.
+ */
+std::optional<double> streamPriorityOf(const initializer::LayerIdentifier& identifier,
+                                       bool faces = false);
+
 class ManagedStream {
   public:
   ManagedStream();
@@ -227,6 +277,12 @@ class StreamRuntime {
             .queue = FirstBranchHsaQueue -
                      static_cast<int>(i % static_cast<size_t>(hsaQueues().branchCount)),
             .priority = NAN});
+      }
+    } else if (priority.has_value() && hsaQueues().count <= 0) {
+      // the branches of the work of a stream of a priority run at the same priority
+      ringbufferPtr_.reserve(ringbufferSize);
+      for (size_t i = 0; i < ringbufferSize; ++i) {
+        ringbufferPtr_.emplace_back(priority.value());
       }
     } else {
       ringbufferPtr_.resize(ringbufferSize);

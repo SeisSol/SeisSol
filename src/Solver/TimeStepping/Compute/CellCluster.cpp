@@ -92,7 +92,7 @@ CellCluster<Cfg>::CellCluster(unsigned int clusterId,
       settings_(settings), seissolInstance_(seissolInstance),
       configBoundary_(seissolInstance.parameters().model.configs()),
       streamRuntime_(4,
-                     parallel::runtime::hsaQueuePriorityOf(clusterData->getIdentifier()),
+                     parallel::runtime::streamPriorityOf(clusterData->getIdentifier()),
                      parallel::runtime::hsaQueueOf(clusterData->getIdentifier())),
       globalData_(globalData), clusterData_(clusterData),
       sourceCluster_(seissol::kernels::PointSourceClusterPair{.host = nullptr, .device = nullptr}),
@@ -905,8 +905,6 @@ void CellCluster<Cfg>::computeNeighboringIntegrationImplementation(const StepPar
         if (data.template get<LTS::CellInformation>().plasticityEnabled) {
           yielding +=
               seissol::kernels::Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor,
-                                                                   timestep,
-                                                                   tV,
                                                                    globalData_.onHost,
                                                                    &plasticity[cell],
                                                                    data.template get<LTS::Dofs>(),

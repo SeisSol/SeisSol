@@ -22,10 +22,12 @@
 #include "Initializer/TimeStepping/ClusterLayout.h"
 #include "Kernels/Common.h"
 #include "Kernels/PointSourceCluster.h"
+#include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/HostData.h"
 #include "Memory/HostSnapshot.h"
 #include "Memory/Tree/Layer.h"
+#include "Monitoring/Counters.h"
 #include "Monitoring/DeviceTimeline.h"
 #include "Monitoring/DeviceTimer.h"
 #include "Monitoring/Instrumentation.h"
@@ -69,7 +71,9 @@
 #include <limits>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -150,6 +154,34 @@ void reportClusterDependencies(initializer::MemoryManager& memoryManager,
   }
 }
 
+/// sets up the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
+  const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
+  auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
+  if (!priorities.has_value()) {
+    logWarning() << "Ignoring SEISSOL_STREAM_PRIORITIES=" << value
+                 << "; expected none, rate, copy, rate,copy, or a list such as 0:1,1:0.5,2-*:0.";
+    priorities = parallel::runtime::streamPrioritiesFromString("none", clusterCount);
+  }
+  if (priorities.value().mode == parallel::runtime::StreamPriorityMode::None) {
+    parallel::runtime::useStreamPriorities(priorities.value());
+    return;
+  }
+  if (!isDeviceOn()) {
+    logWarning() << "SEISSOL_STREAM_PRIORITIES only applies to the streams of a GPU.";
+    return;
+  }
+  if (parallel::runtime::hsaQueues().count > 0) {
+    logWarning() << "With HSA queues, their priorities apply (SEISSOL_HSA_QUEUE_PRIORITIES), not"
+                 << "SEISSOL_STREAM_PRIORITIES.";
+    return;
+  }
+  parallel::runtime::useStreamPriorities(priorities.value());
+  logInfo() << "The streams of the clusters have priorities:"
+            << parallel::runtime::describeStreamPriorities(priorities.value())
+            << "(SEISSOL_STREAM_PRIORITIES).";
+}
+
 } // namespace
 
 void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
@@ -160,6 +192,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   std::vector<std::unique_ptr<GhostCluster>> ghostClusters;
 
   setUpHostScheduling();
+  setUpStreamPriorities(seissolInstance_.env(), clusterLayout.globalClusterCount);
   DeviceTimer::available() = DeviceTimer::canTimeEvents();
   DeviceTimer::enabled() = useDeviceLoopStatistics(seissolInstance_.env());
 
@@ -300,7 +333,13 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   // copy cells; the faces of a copy layer between copy and ghost cells.
   std::vector<DynamicRuptureClusterInterface*> faceClusterBackmap(
       memoryManager.drStorage().getColorMap().size(), nullptr);
+  // whether a layer holds faces that read ghost cells: those of the copy layers, and those of an
+  // interior layer that took the faces of its copy layer (see combineCopyInteriorDR)
+  std::vector<bool> faceLayerReadsGhost(memoryManager.drStorage().getColorMap().size(), false);
   for (auto& layer : memoryManager.drStorage().leaves(Ghost)) {
+    const std::span faces(layer.var<DynamicRupture::FaceInformation>(), layer.size());
+    faceLayerReadsGhost[layer.id()] =
+        std::ranges::any_of(faces, [](const auto& face) { return face.readsGhost; });
     if (layer.size() == 0) {
       continue;
     }
@@ -394,10 +433,21 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
         // Connect with previous copy layer.
         ghostClusters.back()->connect(*cellClusterBackmap[layer.id()]);
 
-        // the dynamic rupture faces of the copy layer read the ghost cells of their own cluster
-        auto* faceCluster = faceClusterBackmap[layer.id()];
-        if (faceCluster != nullptr && other.lts == layer.getIdentifier().lts) {
-          faceCluster->observe(*ghostClusters.back());
+        // the dynamic rupture faces that read ghost cells (both sides of a fault face lie in the
+        // same time cluster) wait for them: those of the copy layer, and those of the interior
+        // layer where it took the faces of the copy layer; the latter then wait for the halo like
+        // a copy layer
+        if (other.lts == layer.getIdentifier().lts) {
+          auto* copyFaces = faceClusterBackmap[layer.id()];
+          if (copyFaces != nullptr) {
+            copyFaces->observe(*ghostClusters.back());
+          }
+          const auto interiorId = haloId(layer.getIdentifier(), HaloType::Interior);
+          auto* interiorFaces = faceClusterBackmap[interiorId];
+          if (interiorFaces != nullptr && faceLayerReadsGhost[interiorId]) {
+            interiorFaces->observe(*ghostClusters.back());
+            interiorFaces->setPriority(ActorPriority::High);
+          }
         }
       }
     }
@@ -638,6 +688,36 @@ TimeManager::Updates TimeManager::updates() const {
         static_cast<double>(size.dynamicRuptureFaces) * steps;
   }
   return updates;
+}
+
+void TimeManager::registerCounters(monitoring::Counters& counters) const {
+  // the sum over the clusters of the updates that `select` takes from Updates (a function, not a
+  // pointer to the member: on that, the static analyzer of clang-tidy 23 crashes)
+  const auto total = [this](auto select) {
+    return [this, select]() -> std::optional<monitoring::CounterValue> {
+      const auto current = updates();
+      double sum = 0;
+      for (const auto value : select(current)) {
+        sum += value;
+      }
+      return monitoring::CounterValue{.amount = sum, .time = {}};
+    };
+  };
+  counters.add(monitoring::CounterInfo{.name = "cellUpdates",
+                                       .rateName = "cellUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.cells; }));
+  counters.add(monitoring::CounterInfo{.name = "duplicateCellUpdates",
+                                       .rateName = "duplicateCellUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.duplicateCells; }));
+  counters.add(monitoring::CounterInfo{.name = "dynamicRuptureFaceUpdates",
+                                       .rateName = "dynamicRuptureFaceUpdatesPerSecond",
+                                       .unit = &UnitScalar,
+                                       .rateUnit = &UnitScalar},
+               total([](const Updates& all) -> const auto& { return all.dynamicRuptureFaces; }));
 }
 
 void TimeManager::setFaultOutputManager(seissol::dr::output::OutputManager* faultOutputManager) {

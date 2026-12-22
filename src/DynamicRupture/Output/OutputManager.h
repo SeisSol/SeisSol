@@ -13,6 +13,8 @@
 #include "DynamicRupture/Output/DataTypes.h"
 #include "DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "IO/Instance/Point/Hdf5Table.h"
+#include "IO/Writer/Instructions/FileAppend.h"
+#include "IO/Writer/Writer.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Memory/Tree/Backmap.h"
 #include "Parallel/Runtime/Stream.h"
@@ -128,8 +130,11 @@ class OutputManager {
    * their cache for the next ones.
    */
   void takePickpointText();
-  /** Appends what takePickpointText() formatted to the files. */
-  void writePickpointText();
+  /**
+   * The write that appends what takePickpointText() formatted to the files, which the executor of
+   * the asynchronous output carries out.
+   */
+  [[nodiscard]] io::writer::Writer planPickpointText();
   /** Copies the data of the elementwise output from the device to the host, and waits for it. */
   void gatherElementwiseOutput();
   /** Evaluates the elementwise output from the data gathered, on the host. */
@@ -171,6 +176,8 @@ class OutputManager {
   std::unique_ptr<io::instance::point::Hdf5Table> ppTable_;
   //! what takePickpointText() formatted, by file
   std::vector<std::pair<std::string, std::string>> takenPickpointText_;
+  //! what the last write appends to the files, until the executor is done with it
+  io::writer::FileRecords ppRecords_;
   //! The layer and the receiver a row of the tables belongs to, in the order of the rows.
   std::vector<std::pair<std::size_t, std::size_t>> ppTableRows_;
 

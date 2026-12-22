@@ -27,6 +27,7 @@
 #include "Initializer/PreProcessorMacros.h"
 #include "Initializer/Typedefs.h"
 #include "Memory/Descriptor/LTS.h"
+#include "Memory/HostData.h"
 #include "Memory/Tree/Layer.h"
 #include "Numerical/Quadrature.h"
 #include "Parallel/MPI.h"
@@ -49,15 +50,28 @@
 
 namespace seissol::writer {
 
-void AnalysisWriter::printAnalysis(double simulationTime) {
+bool AnalysisWriter::analyses() const {
   const auto initialConditionType = seissolInstance_.parameters().initialization.type;
-  if (initialConditionType == seissol::initializer::parameters::InitializationType::Zero ||
-      initialConditionType == seissol::initializer::parameters::InitializationType::Travelling ||
-      initialConditionType ==
-          seissol::initializer::parameters::InitializationType::PressureInjection) {
+  return initialConditionType != seissol::initializer::parameters::InitializationType::Zero &&
+         initialConditionType != seissol::initializer::parameters::InitializationType::Travelling &&
+         initialConditionType !=
+             seissol::initializer::parameters::InitializationType::PressureInjection;
+}
+
+initializer::HostData AnalysisWriter::hostData() const {
+  initializer::HostData data;
+  if (analyses()) {
+    data.add<LTS::Dofs>(seissolInstance_.memoryManager().ltsStorage());
+  }
+  return data;
+}
+
+void AnalysisWriter::printAnalysis(double simulationTime) {
+  if (!analyses()) {
     return;
   }
 
+  const auto initialConditionType = seissolInstance_.parameters().initialization.type;
   logInfo() << "Print analysis for initial conditions" << static_cast<int>(initialConditionType)
             << " at time " << simulationTime;
 
