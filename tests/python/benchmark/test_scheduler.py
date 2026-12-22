@@ -84,6 +84,14 @@ def test_partitions_by_size():
     assert not any("cpus-per-task" in line for line in scheduler.header(spec(16)))
 
 
+def test_gpus_per_node():
+    gpus = JobSpec(**{**spec().__dict__, "gpus_per_node": 4})
+    assert "#SBATCH --gpus-per-node=4" in SlurmScheduler(machine()).header(gpus)
+    # where Slurm schedules nodes, not GPUs, a job may not ask for them
+    lines = SlurmScheduler(machine(gpus_per_node=False)).header(gpus)
+    assert not any("gpus-per-node" in line for line in lines)
+
+
 def test_submissions(fake_slurm, tmp_path):
     scheduler = SlurmScheduler(machine())
     script = tmp_path / "job.sh"

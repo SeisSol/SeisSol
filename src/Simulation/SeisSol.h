@@ -148,10 +148,6 @@ class SeisSol : public RunContext {
   /**
    * Get the receiver writer module
    */
-
-  /**
-   * Get the receiver writer module
-   */
   writer::DofSync& dofSync() { return dofSync_; }
 
   /**
@@ -291,8 +287,6 @@ class SeisSol : public RunContext {
 
   //! Receiver (off-fault) writer module
   std::list<writer::ReceiverWriter> receiverWriters_;
-
-  //! Receiver (on-fault) writer module
 
   //! Dof sync (for output) module
   writer::DofSync dofSync_;

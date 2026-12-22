@@ -69,7 +69,9 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   [[nodiscard]] const char* name() const override { return "dynamic rupture"; }
 
   /// the faces of the faults: of the plus side, in the layer of the copy cells where one of their
-  /// sides is a ghost cell (see layoutDR()), in the order of the faults and of the copies
+  /// sides is a ghost cell (see layoutDR()), in the order of the faults and of the copies; or all
+  /// faces of a time cluster in its interior layer (see combineCopyInteriorDR()), by default where
+  /// its cells are in one layer as well
   void layoutFaces(const solver::FaceLayout& layout) override;
 
   [[nodiscard]] solver::FaceClusterFactory* faceClusters() override { return &clusters_.value(); }
@@ -139,6 +141,9 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   friction_law::FrictionSolverFactory frictionLawDevice_;
   std::unique_ptr<output::OutputManager> output_;
   std::size_t copyCount_;
+  //! SEISSOL_ICCOMBINE_DR: below how many faces the two layers of a time cluster get combined;
+  //! unless it is set, the faces follow the cells
+  std::optional<std::size_t> combineThreshold_;
   // (made once the friction law and the outputs exist, which it keeps references to)
   std::optional<DynamicRuptureClusterFactory> clusters_;
 };

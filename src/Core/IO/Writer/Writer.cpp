@@ -7,10 +7,12 @@
 
 #include "Writer.h"
 
+#include "Core/IO/Writer/File/AppendWriter.h"
 #include "Core/IO/Writer/File/BinaryWriter.h"
 #include "Core/IO/Writer/File/Hdf5Writer.h"
 #include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/IO/Writer/Instructions/Binary.h"
+#include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 #include "Instructions/Instruction.h"
 
@@ -31,17 +33,16 @@ WriteInstance::WriteInstance(MPI_Comm comm, file::RunFiles* runFiles)
 void WriteInstance::write(
     const async::ExecInfo& info,
     const std::vector<std::shared_ptr<instructions::WriteInstruction>>& plan) {
-  // A binary file that takes no distributed data in the plan only takes what every rank holds
-  // alike, which rank 0 writes alone -- the XML of an Xdmf or PVD output. The others need not open
-  // it at all; opening is collective otherwise, and costs every rank a file system operation.
-  std::set<std::string> distributedFiles;
+  // the binary writer sees all of its writes first: which files rank 0 writes alone, and what it
+  // can open and lay out before any data goes out
+  std::vector<const instructions::BinaryWrite*> binaryWrites;
   for (const auto& instruction : plan) {
-    if (const auto* binary = dynamic_cast<instructions::BinaryWrite*>(instruction.get());
-        binary != nullptr && binary->dataSource->distributed()) {
-      distributedFiles.insert(binary->filename);
+    if (const auto* binary = dynamic_cast<const instructions::BinaryWrite*>(instruction.get());
+        binary != nullptr) {
+      binaryWrites.push_back(binary);
     }
   }
-  binary_.beginWrite(distributedFiles);
+  binary_.beginWrite(info, binaryWrites);
   for (const auto& instruction : plan) {
     write(info, instruction);
   }
@@ -63,6 +64,10 @@ void WriteInstance::write(const async::ExecInfo& info,
   }
   if (dynamic_cast<instructions::BinaryWrite*>(instruction.get()) != nullptr) {
     binary_.write(info, *dynamic_cast<instructions::BinaryWrite*>(instruction.get()));
+  }
+  if (const auto* append = dynamic_cast<instructions::FileAppendWrite*>(instruction.get());
+      append != nullptr) {
+    file::AppendWriter::write(info, *append);
   }
 }
 

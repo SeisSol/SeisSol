@@ -404,8 +404,9 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 
   constexpr auto DerivativesSize = kernels::SolverOf<Cfg>::DerivativesSize;
   const auto derivativesBytes = cellCount_ * DerivativesSize * sizeof(real);
-  faceDerivatives_ = static_cast<real*>(
-      allocator_.allocateMemory(derivativesBytes, PagesizeHeap, memory::Memkind::Standard));
+  // (with room past the end, which the kernels on the host may read; see KernelReadSlack)
+  faceDerivatives_ = static_cast<real*>(allocator_.allocateMemory(
+      derivativesBytes + memory::KernelReadSlack, PagesizeHeap, memory::Memkind::Standard));
 
 #pragma omp parallel
   {

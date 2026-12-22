@@ -322,8 +322,9 @@ void XdmfWriter::addData(const std::string& name,
       const auto trueFilename = filename + "-dataset" + std::to_string(datasetId);
       result.format = "Binary";
       result.location = trueFilename;
+      // a step holds the same cells as any other, so every rank writes as much in every step
       result.instruction = std::make_shared<writer::instructions::BinaryWrite>(
-          trueFilepath, data, alignment, step > 0);
+          trueFilepath, data, alignment, step > 0, std::nullopt, true);
     } else {
       const std::string datasetName = "dataset" + std::to_string(datasetId);
       result.format = "HDF";

@@ -43,6 +43,8 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
 
   [[nodiscard]] std::size_t faceCount(std::size_t layerId) const override;
 
+  [[nodiscard]] bool readsGhostCells(std::size_t layerId) const override;
+
   /// decides when the receivers of each output on the fault take their samples: at the multiples
   /// of its interval, which may follow the time step of the first time cluster with faces on any
   /// rank

@@ -253,7 +253,11 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   storage_.setName("box");
   storage_.setLayerCount(colorMap);
   storage_.fixate();
-  const auto meshLayout = setupCells(*mesh_, colors, settings.copyCount(), storage_, backmap_);
+  const auto meshLayout = setupCells(*mesh_,
+                                     layoutCells(colors.cells, colors.ghostCells, colorMap, *mesh_),
+                                     settings.copyCount(),
+                                     storage_,
+                                     backmap_);
   halo_ = bucketsAndCommunication(storage_, meshLayout);
 
   // the materials and the matrices of the cells, and the global data, also on a device

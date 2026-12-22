@@ -17,6 +17,7 @@
 #include "Core/IO/Instance/Point/Grouping.h"
 #include "Core/IO/Instance/Point/Hdf5Table.h"
 #include "Core/IO/Instance/Point/TableWriter.h"
+#include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -228,9 +229,6 @@ void PickpointOutput::init(const std::string& backupTimeStamp) {
     }
   }
 
-  writer_.enable(run_.modules(), parameters_.writeInterval);
-  writer_.setupWriter([&] { takeText(); }, [&] { writeText(); });
-
   if (parameters_.format == initializer::parameters::ReceiverOutputFormat::Hdf5) {
     initTable();
   } else {
@@ -322,6 +320,22 @@ void PickpointOutput::initFiles(const std::string& backupTimeStamp) {
       file << "# run-id\t" << run_.runId() << '\n';
     }
   }
+
+  // The files get appended to by the executor of the rank holding the receivers, rather than the
+  // rank itself, whose main thread would wait for the file system. Every rank takes part, also one
+  // without on-fault receivers: the output is set up collectively.
+  io::writer::ScheduledWriter scheduled;
+  scheduled.name = name_;
+  scheduled.interval = parameters_.writeInterval;
+  // the fault receivers take their samples into buffers of their own
+  scheduled.hostData = {};
+  // the samples cached since the last write get formatted at the synchronization point, before the
+  // next epoch adds to the cache
+  scheduled.capture = [this](double /*time*/) { takeText(); };
+  scheduled.planWrite = [this](const std::string& /*prefix*/,
+                               std::size_t /*counter*/,
+                               double /*time*/) { return planText(); };
+  run_.outputManager().addOutput(scheduled);
 }
 
 void PickpointOutput::initTable() {
@@ -622,11 +636,6 @@ void PickpointOutput::collectSamples() {
 }
 
 void PickpointOutput::takeText() {
-  if (table_ != nullptr) {
-    // the tables are filled and handed over by the writer they are registered with
-    return;
-  }
-
   waitForSamples(outputData_);
   const auto numSimulations = setup_.simulationCount;
   for (auto& [layerId, outputData] : outputData_) {
@@ -658,17 +667,19 @@ void PickpointOutput::takeText() {
   }
 }
 
-void PickpointOutput::writeText() {
+io::writer::Writer PickpointOutput::planText() {
+  // the executor is done with the records of the last write (see WriterModule::processSyncPoint)
+  records_.clear();
   for (const auto& [fileName, data] : takenText_) {
-    std::ofstream file(fileName, std::ios_base::app);
-    if (file.is_open()) {
-      file << data;
-    } else {
-      logError() << "cannot open" << fileName;
+    if (!data.empty()) {
+      records_.add(fileName, data);
     }
-    file.close();
   }
   takenText_.clear();
+
+  io::writer::Writer writer;
+  writer.addInstruction(io::writer::instructions::FileAppendWrite::create(records_));
+  return writer;
 }
 
 void PickpointOutput::ensureCacheLevel(ReceiverOutputData& outputData) {

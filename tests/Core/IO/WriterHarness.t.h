@@ -11,6 +11,8 @@
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
+#include "Core/IO/Writer/File/BinaryWriter.h"
+#include "Core/IO/Writer/Instructions/Binary.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Instruction.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
@@ -78,19 +80,12 @@ class LocalExecInfo : public async::ExecInfo {
 };
 
 /**
- * Materializes the managed buffers of @p writer , serializes the plan, parses it back and executes
- * it on @p comm . Returns the serialized plan, so that a test can inspect it as well.
- *
- * With @p runFiles , the parsed plan is carried out directly against that record of the files a
- * run has written, so that a test can play several runs one after another; otherwise it goes
- * through the executor, which keeps that record for the whole process.
+ * Materializes the managed buffers of @p writer in @p info and serializes the plan into it, as
+ * WriterModule does for the executor. Returns the serialized plan.
  */
-inline std::string runPlan(seissol::io::writer::Writer& writer,
-                           MPI_Comm comm,
-                           seissol::io::writer::file::RunFiles* runFiles = nullptr) {
+inline std::string preparePlan(seissol::io::writer::Writer& writer, LocalExecInfo& info) {
   using namespace seissol::io::writer;
 
-  LocalExecInfo info(comm);
   // buffer 0 is where WriterModule puts the serialized plan; the executor reads it from there
   const auto planId = info.addBuffer(0);
 
@@ -119,6 +114,24 @@ inline std::string runPlan(seissol::io::writer::Writer& writer,
   const auto plan = writer.serialize();
   info.resizeBuffer(planId, plan.size());
   std::ranges::copy(plan, info.bufferData(planId).begin());
+  return plan;
+}
+
+/**
+ * Materializes the managed buffers of @p writer , serializes the plan, parses it back and executes
+ * it on @p comm . Returns the serialized plan, so that a test can inspect it as well.
+ *
+ * With @p runFiles , the parsed plan is carried out directly against that record of the files a
+ * run has written, so that a test can play several runs one after another; otherwise it goes
+ * through the executor, which keeps that record for the whole process.
+ */
+inline std::string runPlan(seissol::io::writer::Writer& writer,
+                           MPI_Comm comm,
+                           seissol::io::writer::file::RunFiles* runFiles = nullptr) {
+  using namespace seissol::io::writer;
+
+  LocalExecInfo info(comm);
+  const auto plan = preparePlan(writer, info);
 
   if (runFiles != nullptr) {
     WriteInstance instance(comm, runFiles);
@@ -136,6 +149,31 @@ inline std::string runPlan(seissol::io::writer::Writer& writer,
   executor.closeFiles();
 
   return plan;
+}
+
+/**
+ * Carries out the binary writes of @p plan with @p binary , as WriteInstance does, so that a test
+ * can keep one writer over several plans (and choose how it writes). The plan takes the way to
+ * the executor as in runPlan().
+ */
+inline void writeBinaryPlan(seissol::io::writer::file::BinaryWriter& binary,
+                            seissol::io::writer::Writer& plan,
+                            MPI_Comm comm) {
+  using namespace seissol::io::writer;
+
+  LocalExecInfo info(comm);
+  const Writer parsed(preparePlan(plan, info));
+  std::vector<const instructions::BinaryWrite*> writes;
+  for (const auto& instruction : parsed.getInstructions()) {
+    const auto* write = dynamic_cast<const instructions::BinaryWrite*>(instruction.get());
+    REQUIRE(write != nullptr);
+    writes.push_back(write);
+  }
+  binary.beginWrite(info, writes);
+  for (const auto* write : writes) {
+    binary.write(info, *write);
+  }
+  binary.endWrite();
 }
 
 //! A temporary directory that removes itself again.

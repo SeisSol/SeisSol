@@ -17,7 +17,9 @@ if (("${DEVICE_BACKEND}" STREQUAL "hipsycl") OR ("${DEVICE_BACKEND}" STREQUAL "a
         option(SYCL_USE_NVHPC "For Nvidia GPUs, use nvhpc instead of CUDA/nvcc." ${SYCL_USE_NVHPC_DEFAULT})
         if (SYCL_USE_NVHPC)
             # we assume that hipsycl was compiled with nvhpc compiler collection
-            string(REPLACE sm_ cc NVCPP_ARCH ${DEVICE_ARCH})
+            # nvc++ takes the plain target (an arch- or family-specific one, e.g. sm_90a, would only
+            # matter for code that SeisSol generates with TensorForge for CUDA)
+            string(REGEX REPLACE "^sm_([0-9]+)[af]?$" "cc\\1" NVCPP_ARCH ${DEVICE_ARCH})
             set(HIPSYCL_TARGETS "cuda-nvcxx:${NVCPP_ARCH}" CACHE STRING "" FORCE)
             set(ACPP_TARGETS "cuda-nvcxx:${NVCPP_ARCH}" CACHE STRING "" FORCE)
         else()

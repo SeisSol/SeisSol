@@ -97,6 +97,14 @@ In a build without a GPU, the log warns about the GPU-only options that are set.
      - With ``SEISSOL_TIMESTEPPING_PLAN=1``: correct and do the face work of the copy layers before those of the
        interior layers, as when predicting, instead of after them (on by default: the copy layers wait for the halo,
        and with MPI on the host, the host waits for it in the order of the plan).
+   * - ``SEISSOL_STREAM_PRIORITIES``
+     - Experimental. GPU builds without HSA queues: the priorities of the streams of the clusters. ``rate`` gives the
+       clusters of shorter time steps higher priorities (cluster 0 the highest), ``copy`` the copy layers a higher one
+       than the interior layers, ``rate,copy`` both (the copy layer of a cluster just above its interior layer), and a
+       list such as ``0:1,1:0.5,2-*:0`` the given clusters priorities from 0 (the lowest, which all streams have by
+       default) to 1 (the highest the GPU offers); the GPU rounds them to the levels it has. ``none`` by default. The
+       GPU starts the blocks of kernels of a higher priority first: with ``rate``, the small kernels of the clusters
+       with short time steps no longer wait behind the blocks of the large kernels of the other clusters.
    * - ``SEISSOL_HSA_QUEUES``
      - Experimental, HIP only. The clusters run their GPU work on this many HSA queues, hardware queues outside of HIP
        (0 by default: none), and all other stream runtimes share one more (see below). Only on GPUs where programs

@@ -7,6 +7,7 @@
 #include "DataCollector.h"
 
 #include "Alignment.h"
+#include "Core/Common/Constants.h"
 #include "Core/Memory/MemoryAllocator.h"
 
 #include <cassert>
@@ -58,7 +59,9 @@ DataCollectorUntyped::DataCollectorUntyped(const std::vector<std::vector<void*>>
   if (!direct_ && indexCount_ > 0) {
     indexDataDevice_ =
         memory::allocTyped<void*>(indexCount_, 1, memory::Memkind::DeviceGlobalMemory);
-    copiedData_ = memory::allocate(gatheredBytes_, 1, gatherMemkind(hostAccessible_));
+    // with room past the end for the kernels that read the blocks (e.g. the DOFs of the receivers)
+    copiedData_ = memory::allocate(
+        gatheredBytes_ + memory::KernelReadSlack, 1, gatherMemkind(hostAccessible_));
 
     copiedDataDevice_ = memory::hostToDevicePointer(copiedData_, gatherMemkind(hostAccessible_));
     memory::memcopyTyped(indexDataDevice_,
