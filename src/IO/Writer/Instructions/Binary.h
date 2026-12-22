@@ -11,7 +11,9 @@
 #include "Data.h"
 #include "Instruction.h"
 
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <yaml-cpp/yaml.h>
 
@@ -21,10 +23,27 @@ struct BinaryWrite : public WriteInstruction {
   ~BinaryWrite() override = default;
   std::string filename;
   std::shared_ptr<writer::DataSource> dataSource;
+  std::size_t alignment;
+  bool append;
+  //! Where in the file data that is not distributed goes; the file stays as it is around it.
+  //! Without it, the data goes behind what the file holds.
+  std::optional<std::size_t> offset;
+  /**
+   * Whether every rank writes as many bytes with this write in every plan as in the first one --
+   * as the data of a mesh output does, which holds the same cells in every step. Then the ranks
+   * need to agree on where their data goes only once, and they write it later on without any
+   * collective operation for that. For distributed data only.
+   */
+  bool fixedLayout{false};
 
   YAML::Node serialize() override;
 
-  BinaryWrite(const std::string& filename, std::shared_ptr<writer::DataSource> dataSource);
+  BinaryWrite(std::string filename,
+              std::shared_ptr<writer::DataSource> dataSource,
+              std::size_t alignment,
+              bool append,
+              std::optional<std::size_t> offset = std::nullopt,
+              bool fixedLayout = false);
 
   explicit BinaryWrite(YAML::Node node);
 

@@ -7,7 +7,9 @@
 
 #include "CheckpointManager.h"
 
-#include "Common/Constants.h"
+#include "Common/ConfigRegistry.h"
+#include "Common/ConfigValue.h"
+#include "IO/Datatype/Datatype.h"
 #include "IO/Datatype/Inference.h"
 #include "IO/Datatype/MPIType.h"
 #include "IO/Reader/Distribution.h"
@@ -25,34 +27,68 @@
 #include <list>
 #include <map>
 #include <memory>
-#include <mpi.h>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
 namespace seissol::io::instance::checkpoint {
 
+namespace {
+/// the extents of a value of the given type, outermost first; empty unless it is an array
+std::vector<std::size_t> valueShape(const std::shared_ptr<datatype::Datatype>& type) {
+  if (const auto array = std::dynamic_pointer_cast<datatype::ArrayDatatype>(type)) {
+    return array->dimensions();
+  }
+  return {};
+}
+} // namespace
+
+void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) {
+  if (!reader.hasAttribute("__version")) {
+    logWarning()
+        << "The checkpoint does not state the version of its format, so an earlier version "
+           "of SeisSol wrote it. Reading it may fail.";
+    return;
+  }
+  const auto version = reader.readAttributeScalar<std::size_t>("__version");
+  if (version != FormatVersion) {
+    logWarning() << "The format of the checkpoint has the version" << version
+                 << ", but this build reads the version" << FormatVersion
+                 << ". Reading it will most likely fail.";
+  }
+}
+
+std::shared_ptr<datatype::Datatype>
+    CheckpointManager::perCellDatatype(const std::shared_ptr<datatype::Datatype>& type,
+                                       std::size_t count) {
+  if (count == 1) {
+    return type;
+  }
+  // stated as one array rather than an array of arrays, so that the values of a cell have the
+  // type they would have as one array variable
+  if (const auto array = std::dynamic_pointer_cast<datatype::ArrayDatatype>(type)) {
+    auto dimensions = array->dimensions();
+    dimensions.insert(dimensions.begin(), count);
+    return std::make_shared<datatype::ArrayDatatype>(array->base(), dimensions);
+  }
+  return std::make_shared<datatype::ArrayDatatype>(type, std::vector<std::size_t>{count});
+}
+
 std::function<writer::Writer(const std::string&, std::size_t, double)>
     CheckpointManager::makeWriter() {
-  auto dataRegistry = this->dataRegistry_;
+  const auto dataRegistry = this->dataRegistry_;
+  // the order of the configuration of the data
+  const std::size_t order = configValue(config_).convergenceOrder;
+  const std::size_t simulationCount = simulationCount_;
+  const std::size_t fusedCount = fusedCount_;
   return [=](const std::string& prefix, std::size_t counter, double time) -> writer::Writer {
     writer::Writer writer;
     const auto filename = prefix + std::string("-checkpoint-") + std::to_string(counter) + ".h5";
-
     for (const auto& [_, ckpStorage] : dataRegistry) {
-
-      const auto location =
-          writer::instructions::Hdf5Location(filename, {"checkpoint", ckpStorage.name});
-
+      const writer::instructions::Hdf5Location location(filename, {"checkpoint", ckpStorage.name});
       const std::size_t cells = ckpStorage.cells;
       assert(cells == ckpStorage.ids.size());
-      std::size_t totalCells = 0;
-      MPI_Allreduce(&cells,
-                    &totalCells,
-                    1,
-                    datatype::convertToMPI(datatype::inferDatatype<std::size_t>()),
-                    MPI_SUM,
-                    Mpi::mpi.comm());
       writer.addInstruction(std::make_shared<writer::instructions::Hdf5DataWrite>(
           location,
           "__ids",
@@ -86,24 +122,17 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
       }
     }
 
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__order",
-        writer::WriteInline::create(ConvergenceOrder)));
-
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__time",
-        writer::WriteInline::create(time)));
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__alignment",
-        writer::WriteInline::create(Alignment)));
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__version",
-        writer::WriteInline::create(FormatVersion)));
-
+    // (what these state is described in docs/checkpointing.rst)
+    const auto addAttribute = [&](const std::string& name,
+                                  const std::shared_ptr<writer::DataSource>& value) {
+      writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
+          writer::instructions::Hdf5Location(filename, {"checkpoint"}), name, value));
+    };
+    addAttribute("__version", writer::WriteInline::create(FormatVersion));
+    addAttribute("__time", writer::WriteInline::create(time));
+    addAttribute("__order", writer::WriteInline::create(order));
+    addAttribute("__simulations", writer::WriteInline::create(simulationCount));
+    addAttribute("__fused", writer::WriteInline::create(fusedCount));
     return writer;
   };
 }
@@ -118,72 +147,89 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
   auto reader = reader::file::Hdf5Reader(seissol::Mpi::mpi.comm());
   reader.openFile(file);
   reader.openGroup("checkpoint");
-  const auto versionRead = reader.readAttributeScalar<std::size_t>("__version");
-  if (versionRead != FormatVersion) {
-    logWarning() << "The checkpoint format version does not match. Read:" << versionRead
-                 << "vs build:" << FormatVersion << ". The checkpoint read will most likely fail.";
+  checkFormat(reader);
+  const auto convergenceOrderRead = reader.readAttributeScalar<int>("__order");
+  if (std::cmp_not_equal(convergenceOrderRead, configValue(config_).convergenceOrder)) {
+    logError() << "Convergence order does not match. Read:" << convergenceOrderRead;
   }
-  const auto convergenceOrderRead = reader.readAttributeScalar<std::size_t>("__order");
-  if (convergenceOrderRead != ConvergenceOrder) {
-    logWarning() << "Convergence order does not match. Read:" << convergenceOrderRead
-                 << "vs build:" << ConvergenceOrder
-                 << ". The checkpoint read will most likely fail.";
-  }
-  const auto alignmentRead = reader.readAttributeScalar<std::size_t>("__alignment");
-  if (alignmentRead != Alignment) {
-    logWarning() << "Memory alignment and padding does not match. Read:" << alignmentRead
-                 << "vs build:" << Alignment << ". The checkpoint read will most likely fail.";
+  // The data points of a cell or face are told apart by their copy, which the simulations of the
+  // run and the ones a cell fuses decide; other numbers would match the data of other copies to
+  // them. A checkpoint that does not state them holds one copy of the cells, which fuse the
+  // simulations of the run.
+  const auto simulationsRead = reader.hasAttribute("__simulations")
+                                   ? reader.readAttributeScalar<std::size_t>("__simulations")
+                                   : fusedCount_;
+  const auto fusedRead = reader.hasAttribute("__fused")
+                             ? reader.readAttributeScalar<std::size_t>("__fused")
+                             : fusedCount_;
+  if (simulationsRead != simulationCount_ || fusedRead != fusedCount_) {
+    logError()
+        << "The checkpoint was written by a run of" << simulationsRead << "simulations with"
+        << fusedRead << "fused in a cell, but this run computes" << simulationCount_
+        << "simulations with" << fusedCount_
+        << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
   }
 
-  // the distributors should not be moved (for the closures in the DistributionInstance not to point
-  // to invalid memory).
+  // The distributions, which complete at the end, point to the distributors: those have to stay
+  // where they are.
   std::list<reader::Distributor> distributors;
   std::vector<reader::Distributor::DistributionInstance> distributions;
 
-  for (auto& [_, ckpStorage] : dataRegistry_) {
-    if (reader.hasEntry(ckpStorage.name)) {
-      reader.openGroup(ckpStorage.name);
-
-      logInfo() << "Reading group IDs for" << ckpStorage.name;
-      auto groupIds = reader.readData<std::size_t>("__ids");
-      auto& distributor = distributors.emplace_back(seissol::Mpi::mpi.comm());
-      distributor.setup(groupIds, ckpStorage.ids);
-
-      for (auto& variable : ckpStorage.variables) {
-        if (reader.hasEntry(variable.name)) {
-          logInfo() << "Reading variable" << ckpStorage.name << "/" << variable.name;
-          const std::size_t count = reader.dataCount(variable.name);
-          const std::size_t currsize = count * variable.datatype->size();
-          if (currsize > storesize) {
-            std::free(datastore);
-            datastore = std::malloc(currsize);
-            if (datastore == nullptr) {
-              logError() << "Realloc failed; maybe you are reading too much (checkpoint) data?";
-            }
-            storesize = currsize;
-
-            // touch memory explicitly
-            std::memset(datastore, 0, storesize);
-          }
-          reader.readDataRaw(datastore, variable.name, count, variable.datatype);
-          const auto distribution =
-              distributor.distributeRaw(variable.data,
-                                        datastore,
-                                        datatype::convertToMPI(variable.datatype),
-                                        datatype::convertToMPI(variable.memoryDatatype),
-                                        variable.unpack);
-          distributions.push_back(distribution);
-        } else {
-          logWarning() << "The following variable was not found checkpoint file (instead, using "
-                          "default values):"
-                       << ckpStorage.name << "/" << variable.name;
-        }
-      }
-      reader.closeGroup();
-    } else {
-      logWarning() << "The following data storage was not found in the checkpoint file:"
-                   << ckpStorage.name;
+  for (const auto& [_, ckpStorage] : dataRegistry_) {
+    if (!reader.hasEntry(ckpStorage.name)) {
+      logWarning() << "The checkpoint does not hold" << ckpStorage.name
+                   << "; its data keep the values they start with.";
+      continue;
     }
+    reader.openGroup(ckpStorage.name);
+
+    logInfo() << "Reading group IDs for" << ckpStorage.name;
+    const auto groupIds = reader.readData<std::size_t>("__ids");
+    auto& distributor = distributors.emplace_back(seissol::Mpi::mpi.comm());
+    distributor.setup(groupIds, ckpStorage.ids);
+
+    for (const auto& variable : ckpStorage.variables) {
+      if (!reader.hasEntry(variable.name)) {
+        logWarning() << "The checkpoint does not hold" << ckpStorage.name << "/" << variable.name
+                     << "; it keeps the values it starts with.";
+        continue;
+      }
+      logInfo() << "Reading variable" << ckpStorage.name << "/" << variable.name;
+      // the shape of a value includes how many values a cell holds (see perCellDatatype), e.g.
+      // the number of grid points of the thermal pressurization: a checkpoint of another one
+      // describes another state, and is not to be read into this one
+      const auto storedShape = reader.dataValueShape(variable.name);
+      const auto expectedShape = valueShape(variable.datatype);
+      if (storedShape != expectedShape) {
+        logError() << "The checkpoint holds" << ckpStorage.name << "/" << variable.name
+                   << "with values of the shape" << storedShape << ", but this run needs"
+                   << expectedShape
+                   << "; it was written with other parameters (e.g. another tp_gridpoints).";
+      }
+      const std::size_t count = reader.dataCount(variable.name);
+      const std::size_t currsize = count * variable.datatype->size();
+      if (currsize > storesize) {
+        std::free(datastore);
+        datastore = std::malloc(currsize);
+        if (datastore == nullptr) {
+          logError() << "Realloc failed; maybe you are reading too much (checkpoint) data?";
+        }
+        storesize = currsize;
+
+        // touch memory explicitly
+        std::memset(datastore, 0, storesize);
+      }
+      reader.readDataRaw(datastore, variable.name, count, variable.datatype);
+      const auto distribution =
+          distributor.distributeRaw(variable.data,
+                                    datastore,
+                                    datatype::convertToMPI(variable.datatype),
+                                    datatype::convertToMPI(variable.memoryDatatype),
+                                    variable.unpack);
+      distributions.push_back(distribution);
+    }
+
+    reader.closeGroup();
   }
   const auto time = reader.readAttributeScalar<double>("__time");
   reader.closeGroup();

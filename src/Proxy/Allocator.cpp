@@ -9,14 +9,16 @@
 #include "Allocator.h"
 
 #include "Alignment.h"
+#include "Common/ConfigDispatch.h"
+#include "Common/ConfigRegistry.h"
 #include "Common/Constants.h"
 #include "Config.h"
 #include "GeneratedCode/tensor.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/Common.h"
-#include "Kernels/Precision.h"
 #include "Kernels/Solver.h"
+#include "Kernels/SolverSelector.h"
 #include "Kernels/Touch.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Descriptor/LTS.h"
@@ -25,62 +27,87 @@
 #include "Memory/Tree/Colormap.h"
 #include "Memory/Tree/Layer.h"
 #include "Parallel/OpenMP.h"
+#include "Proxy/Constants.h"
 #include "Solver/Settings.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <ios>
+#include <memory>
 #include <random>
-#include <stdlib.h>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 #ifdef ACL_DEVICE
+#include "Common/Real.h"
+#include "Common/Typedefs.h"
 #include "Initializer/BatchRecorders/Recorders.h"
-#include "Initializer/MemoryManager.h"
+#include "Initializer/InitProcedure/Internal/Scratchpads.h"
 
 #include <Device/device.h>
-#endif
-
-#ifdef USE_POROELASTIC
-#include "Proxy/Constants.h"
 #endif
 
 namespace seissol::proxy {
 
 namespace {
 
-void fakeData(LTS::Layer& layer, FaceType faceTp) {
-  real(*dofs)[tensor::Q::size()] = layer.var<LTS::Dofs>();
-  real** buffers = layer.var<LTS::Buffers>();
-  real** derivatives = layer.var<LTS::Derivatives>();
+/// The proxy's layer: random neighbors and relations, every face of type `faceTp`; or, with
+/// `mesh`, the neighbors and relations of a real mesh layer. There, a regular face takes `faceTp`
+/// and its neighbor, a ghost neighbor stands in by the cell itself (the proxy has one layer), and a
+/// boundary or fault face is a free surface, which reads the cell's own buffer as well.
+template <typename Cfg>
+void fakeData(LTS::Layer& layer, FaceType faceTp, const ProxyLayer* mesh) {
+  using real = Real<Cfg>;
+
+  real(*dofs)[tensor::Q<Cfg>::size()] = layer.var<LTS::Dofs>(Cfg());
+  real** buffers = layer.var<LTS::StepIntegrals>(Cfg());
+  real** derivatives = layer.var<LTS::Derivatives>(Cfg());
   auto* faceNeighbors = layer.var<LTS::FaceNeighbors>();
-  auto* localIntegration = layer.var<LTS::LocalIntegration>();
-  auto* neighboringIntegration = layer.var<LTS::NeighboringIntegration>();
+  auto* localIntegration = layer.var<LTS::LocalIntegration>(Cfg());
+  auto* neighboringIntegration = layer.var<LTS::NeighboringIntegration>(Cfg());
   auto* cellInformation = layer.var<LTS::CellInformation>();
   auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
   real* bucket =
-      static_cast<real*>(layer.var<LTS::BuffersDerivatives>(initializer::AllocationPlace::Host));
+      static_cast<real*>(layer.var<LTS::Buffers>(Cfg(), initializer::AllocationPlace::Host));
 
-  real** buffersDevice = layer.var<LTS::BuffersDevice>();
-  real** derivativesDevice = layer.var<LTS::DerivativesDevice>();
+  real** buffersDevice = layer.var<LTS::StepIntegralsDevice>(Cfg());
+  real** derivativesDevice = layer.var<LTS::DerivativesDevice>(Cfg());
   auto* faceNeighborsDevice = layer.var<LTS::FaceNeighborsDevice>();
   real* bucketDevice =
-      static_cast<real*>(layer.var<LTS::BuffersDerivatives>(initializer::AllocationPlace::Device));
+      static_cast<real*>(layer.var<LTS::Buffers>(Cfg(), initializer::AllocationPlace::Device));
 
   std::mt19937 rng(layer.size());
   std::uniform_int_distribution<unsigned> sideDist(0, 3);
-  std::uniform_int_distribution<unsigned> orientationDist(0, 2);
   std::uniform_int_distribution<std::size_t> cellDist(0, layer.size() - 1);
 
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    buffers[cell] = bucket + cell * kernels::Solver::BuffersSize;
+    buffers[cell] = bucket + cell * kernels::SolverOf<Cfg>::IntegralsSize;
     derivatives[cell] = nullptr;
-    buffersDevice[cell] = bucketDevice + cell * kernels::Solver::BuffersSize;
+    buffersDevice[cell] = bucketDevice + cell * kernels::SolverOf<Cfg>::IntegralsSize;
     derivativesDevice[cell] = nullptr;
 
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      cellInformation[cell].faceTypes[f] = faceTp;
-      cellInformation[cell].faceRelations[f][0] = sideDist(rng);
-      cellInformation[cell].faceRelations[f][1] = orientationDist(rng);
+      std::size_t neighbor = cell;
+      if (mesh == nullptr) {
+        cellInformation[cell].faceTypes[f] = faceTp;
+        cellInformation[cell].faceRelations[f][0] = sideDist(rng);
+        neighbor = cellDist(rng);
+      } else {
+        const auto meshNeighbor = mesh->neighbors[cell][f];
+        const bool regular = mesh->types[cell][f] == 0;
+        cellInformation[cell].faceTypes[f] = regular ? faceTp : FaceType::FreeSurface;
+        cellInformation[cell].faceRelations[f][0] = regular ? mesh->relations[cell][f] : 0;
+        if (regular && meshNeighbor >= 0 && static_cast<std::size_t>(meshNeighbor) < layer.size()) {
+          neighbor = static_cast<std::size_t>(meshNeighbor);
+        }
+      }
+      cellInformation[cell].faceRelations[f][1] = 0;
+      cellInformation[cell].neighborConfigIds[f] = configIdOf<Cfg>();
 
-      const auto neighbor = cellDist(rng);
       secondaryInformation[cell].faceNeighbors[f].global = neighbor;
       secondaryInformation[cell].faceNeighbors[f].color = 0;
       secondaryInformation[cell].faceNeighbors[f].cell = neighbor;
@@ -91,7 +118,7 @@ void fakeData(LTS::Layer& layer, FaceType faceTp) {
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      switch (faceTp) {
+      switch (cellInformation[cell].faceTypes[f]) {
       case FaceType::FreeSurface:
         faceNeighbors[cell][f] = buffers[cell];
         faceNeighborsDevice[cell][f] = buffersDevice[cell];
@@ -108,50 +135,58 @@ void fakeData(LTS::Layer& layer, FaceType faceTp) {
     }
   }
 
-  kernels::fillWithStuff(reinterpret_cast<real*>(dofs), tensor::Q::size() * layer.size(), false);
-  kernels::fillWithStuff(bucket, kernels::Solver::BuffersSize * layer.size(), false);
+  kernels::fillWithStuff(
+      reinterpret_cast<real*>(dofs), tensor::Q<Cfg>::size() * layer.size(), false);
+  kernels::fillWithStuff(bucket, kernels::SolverOf<Cfg>::IntegralsSize * layer.size(), false);
   kernels::fillWithStuff(reinterpret_cast<real*>(localIntegration),
-                         sizeof(LocalIntegrationData) / sizeof(real) * layer.size(),
+                         sizeof(LocalIntegrationData<Cfg>) / sizeof(real) * layer.size(),
                          false);
   kernels::fillWithStuff(reinterpret_cast<real*>(neighboringIntegration),
-                         sizeof(NeighboringIntegrationData) / sizeof(real) * layer.size(),
+                         sizeof(NeighboringIntegrationData<Cfg>) / sizeof(real) * layer.size(),
                          false);
 
-#ifdef USE_POROELASTIC
-
+  if constexpr (Cfg::Solver == SolverType::STP) {
 #pragma omp parallel for schedule(static)
-  for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    localIntegration[cell].specific.typicalTimeStepWidth = seissol::proxy::Timestep;
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      localIntegration[cell].specific.typicalTimeStepWidth = seissol::proxy::Timestep;
+    }
   }
-#endif
 
 #ifdef ACL_DEVICE
-  const auto& device = device::DeviceInstance::getInstance();
+  const auto& device = device::DeviceInstance::instance();
   layer.synchronizeTo(seissol::initializer::AllocationPlace::Device,
-                      device.api->getDefaultStream());
-  device.api->syncDefaultStreamWithHost();
+                      device.api().getDefaultStream());
+  device.api().syncDefaultStreamWithHost();
 #endif
 }
 } // namespace
 
-ProxyData::ProxyData(std::size_t cellCount, bool enableDR) : cellCount(cellCount) {
-  layerId =
-      initializer::LayerIdentifier(HaloType::Interior, initializer::ConfigVariant{Config()}, 0);
+ProxyData::ProxyData(std::size_t cellCount,
+                     ConfigId config,
+                     std::shared_ptr<const ProxyLayer> meshLayer)
+    : cellCount(cellCount), config(config), meshLayer(std::move(meshLayer)),
+      layerId(initializer::LayerIdentifier(HaloType::Interior, config, 0)) {}
 
+template <typename Cfg>
+ProxyDataImpl<Cfg>::ProxyDataImpl(std::size_t cellCount,
+                                  bool enableDR,
+                                  std::shared_ptr<const ProxyLayer> meshLayer)
+    : ProxyData(cellCount, configIdOf<Cfg>(), std::move(meshLayer)) {
   initGlobalData();
   initDataStructures(enableDR);
   initDataStructuresOnDevice(enableDR);
 }
 
-void ProxyData::initGlobalData() {
-  seissol::initializer::GlobalDataInitializerOnHost::init(
+template <typename Cfg>
+void ProxyDataImpl<Cfg>::initGlobalData() {
+  seissol::initializer::GlobalDataInitializerOnHost::init<Cfg>(
       globalDataOnHost, allocator, seissol::memory::Memkind::Standard);
 
-  CompoundGlobalData globalData{};
+  CompoundGlobalData<Cfg> globalData{};
   globalData.onHost = &globalDataOnHost;
   globalData.onDevice = nullptr;
   if constexpr (seissol::isDeviceOn()) {
-    seissol::initializer::GlobalDataInitializerOnDevice::init(
+    seissol::initializer::GlobalDataInitializerOnDevice::init<Cfg>(
         globalDataOnDevice, allocator, seissol::memory::Memkind::DeviceGlobalMemory);
     globalData.onDevice = &globalDataOnDevice;
   }
@@ -162,14 +197,15 @@ void ProxyData::initGlobalData() {
   dynRupKernel.setGlobalData(globalData);
 }
 
-void ProxyData::initDataStructures(bool enableDR) {
-  const initializer::LTSColorMap map(
-      initializer::EnumLayer<HaloType>({HaloType::Interior}),
-      initializer::EnumLayer<std::size_t>({0}),
-      initializer::TraitLayer<initializer::ConfigVariant>({initializer::ConfigVariant(Config())}));
+template <typename Cfg>
+void ProxyDataImpl<Cfg>::initDataStructures(bool enableDR) {
+  const initializer::LTSColorMap map(initializer::EnumLayer<HaloType>({HaloType::Interior}),
+                                     initializer::EnumLayer<std::size_t>({0}),
+                                     initializer::EnumLayer<ConfigId>({configIdOf<Cfg>()}));
 
   // init RNG
-  const auto nullSettings = SimulationSettings(false, false);
+  const auto nullSettings =
+      SimulationSettings(false, false, Cfg::NumSimulations, Cfg::NumSimulations);
   LTS::addTo(ltsStorage, nullSettings);
   ltsStorage.setLayerCount(map);
   ltsStorage.fixate();
@@ -177,8 +213,8 @@ void ProxyData::initDataStructures(bool enableDR) {
   ltsStorage.layer(layerId).setNumberOfCells(cellCount);
 
   LTS::Layer& layer = ltsStorage.layer(layerId);
-  layer.setEntrySize<LTS::BuffersDerivatives>(sizeof(real) * kernels::Solver::BuffersSize *
-                                              layer.size());
+  layer.setEntrySize<LTS::Buffers>(sizeof(real) * kernels::SolverOf<Cfg>::IntegralsSize *
+                                   layer.size());
 
   ltsStorage.allocateVariables();
   ltsStorage.touchVariables();
@@ -195,8 +231,10 @@ void ProxyData::initDataStructures(bool enableDR) {
     drStorage.allocateVariables();
     drStorage.touchVariables();
 
+    // (with room past the end, which the kernels on the host may read; see KernelReadSlack)
     fakeDerivativesHost = reinterpret_cast<real*>(allocator.allocateMemory(
-        cellCount * seissol::kernels::Solver::DerivativesSize * sizeof(real),
+        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real) +
+            seissol::memory::KernelReadSlack,
         PagesizeHeap,
         seissol::memory::Memkind::Standard));
 
@@ -205,68 +243,71 @@ void ProxyData::initDataStructures(bool enableDR) {
       const auto offset = OpenMP::threadId();
       std::mt19937 rng(cellCount + offset);
       std::uniform_real_distribution<real> urd;
+#pragma omp for schedule(static)
       for (std::size_t cell = 0; cell < cellCount; ++cell) {
-        for (std::size_t i = 0; i < seissol::kernels::Solver::DerivativesSize; i++) {
-          fakeDerivativesHost[cell * seissol::kernels::Solver::DerivativesSize + i] = urd(rng);
+        for (std::size_t i = 0; i < seissol::kernels::SolverOf<Cfg>::DerivativesSize; i++) {
+          fakeDerivativesHost[cell * seissol::kernels::SolverOf<Cfg>::DerivativesSize + i] =
+              urd(rng);
         }
       }
     }
 
 #ifdef ACL_DEVICE
     fakeDerivatives = reinterpret_cast<real*>(allocator.allocateMemory(
-        cellCount * seissol::kernels::Solver::DerivativesSize * sizeof(real),
+        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real),
         PagesizeHeap,
         seissol::memory::Memkind::DeviceGlobalMemory));
-    const auto& device = ::device::DeviceInstance::getInstance();
-    device.api->copyTo(fakeDerivatives,
-                       fakeDerivativesHost,
-                       cellCount * seissol::kernels::Solver::DerivativesSize * sizeof(real));
+    const auto& device = ::device::DeviceInstance::instance();
+    device.api().copyTo(fakeDerivatives,
+                        fakeDerivativesHost,
+                        cellCount * seissol::kernels::SolverOf<Cfg>::DerivativesSize *
+                            sizeof(real));
 #else
     fakeDerivatives = fakeDerivativesHost;
 #endif
   }
 
   /* cell information and integration data*/
-  fakeData(layer, enableDR ? FaceType::DynamicRupture : FaceType::Regular);
+  fakeData<Cfg>(layer, enableDR ? FaceType::DynamicRupture : FaceType::Regular, meshLayer.get());
 
   if (enableDR) {
     // From lts storage
     auto* drMapping =
-        isDeviceOn() ? ltsStorage.var<LTS::DRMappingDevice>() : ltsStorage.var<LTS::DRMapping>();
+        isDeviceOn() ? layer.var<LTS::DRMappingDevice>(Cfg()) : layer.var<LTS::DRMapping>(Cfg());
 
     constexpr initializer::AllocationPlace Place =
         isDeviceOn() ? initializer::AllocationPlace::Device : initializer::AllocationPlace::Host;
 
     // From dynamic rupture storage
-    auto& interior = drStorage.layer(layerId);
-    real(*imposedStatePlus)[seissol::tensor::QInterpolated::size()] =
-        interior.var<DynamicRupture::ImposedStatePlus>(Place);
-    real(*fluxSolverPlus)[seissol::tensor::fluxSolver::size()] =
-        interior.var<DynamicRupture::FluxSolverPlus>(Place);
-    real** timeDerivativeHostPlus = interior.var<DynamicRupture::TimeDerivativePlus>();
-    real** timeDerivativeHostMinus = interior.var<DynamicRupture::TimeDerivativeMinus>();
+    DynamicRupture::Layer& interior = drStorage.layer(layerId);
+    real(*imposedStatePlus)[seissol::tensor::QInterpolated<Cfg>::size()] =
+        interior.var<DynamicRupture::ImposedStatePlus>(Cfg(), Place);
+    real(*fluxSolverPlus)[seissol::tensor::fluxSolver<Cfg>::size()] =
+        interior.var<DynamicRupture::FluxSolverPlus>(Cfg(), Place);
+    real** timeDerivativeHostPlus = interior.var<DynamicRupture::TimeDerivativePlus>(Cfg());
+    real** timeDerivativeHostMinus = interior.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
     real** timeDerivativePlus = isDeviceOn()
-                                    ? interior.var<DynamicRupture::TimeDerivativePlusDevice>()
-                                    : interior.var<DynamicRupture::TimeDerivativePlus>();
-    real** timeDerivativeMinus = isDeviceOn()
-                                     ? interior.var<DynamicRupture::TimeDerivativeMinusDevice>()
-                                     : interior.var<DynamicRupture::TimeDerivativeMinus>();
+                                    ? interior.var<DynamicRupture::TimeDerivativePlusDevice>(Cfg())
+                                    : interior.var<DynamicRupture::TimeDerivativePlus>(Cfg());
+    real** timeDerivativeMinus =
+        isDeviceOn() ? interior.var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg())
+                     : interior.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
     DRFaceInformation* faceInformation = interior.var<DynamicRupture::FaceInformation>();
 
     std::mt19937 rng(cellCount);
     std::uniform_int_distribution<unsigned> sideDist(0, 3);
-    std::uniform_int_distribution<unsigned> orientationDist(0, 2);
+    std::uniform_int_distribution<unsigned> orientationDist(0, 1);
     std::uniform_int_distribution<std::size_t> drDist(0, interior.size() - 1);
     std::uniform_int_distribution<std::size_t> cellDist(0, cellCount - 1);
 
     /* init drMapping */
     for (std::size_t cell = 0; cell < cellCount; ++cell) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        CellDRMapping& drm = drMapping[cell][face];
-        const auto side = sideDist(rng);
+        auto& drm = drMapping[cell][face];
         const auto orientation = orientationDist(rng);
         const auto drFace = drDist(rng);
-        drm.side = side;
+        // as in the solver, the mapping of a face addresses that face
+        drm.side = face;
         drm.faceRelation = orientation;
         drm.godunov = imposedStatePlus[drFace];
         drm.fluxSolver = fluxSolverPlus[drFace];
@@ -278,53 +319,98 @@ void ProxyData::initDataStructures(bool enableDR) {
       const auto plusCell = cellDist(rng);
       const auto minusCell = cellDist(rng);
       timeDerivativeHostPlus[face] =
-          &fakeDerivativesHost[plusCell * seissol::kernels::Solver::DerivativesSize];
+          &fakeDerivativesHost[plusCell * seissol::kernels::SolverOf<Cfg>::DerivativesSize];
       timeDerivativeHostMinus[face] =
-          &fakeDerivativesHost[minusCell * seissol::kernels::Solver::DerivativesSize];
+          &fakeDerivativesHost[minusCell * seissol::kernels::SolverOf<Cfg>::DerivativesSize];
       timeDerivativePlus[face] =
-          &fakeDerivatives[plusCell * seissol::kernels::Solver::DerivativesSize];
+          &fakeDerivatives[plusCell * seissol::kernels::SolverOf<Cfg>::DerivativesSize];
       timeDerivativeMinus[face] =
-          &fakeDerivatives[minusCell * seissol::kernels::Solver::DerivativesSize];
+          &fakeDerivatives[minusCell * seissol::kernels::SolverOf<Cfg>::DerivativesSize];
 
       faceInformation[face].plusSide = sideDist(rng);
       faceInformation[face].minusSide = sideDist(rng);
-      faceInformation[face].faceRelation = orientationDist(rng);
+      // a fault face always addresses the minus side here
+      faceInformation[face].faceRelation = 1;
     }
   }
 }
 
-void ProxyData::initDataStructuresOnDevice(bool enableDR) {
+template <typename Cfg>
+void ProxyDataImpl<Cfg>::initDataStructuresOnDevice(bool enableDR) {
 #ifdef ACL_DEVICE
-  const auto& device = ::device::DeviceInstance::getInstance();
+  const auto& device = ::device::DeviceInstance::instance();
   ltsStorage.synchronizeTo(seissol::initializer::AllocationPlace::Device,
-                           device.api->getDefaultStream());
-  device.api->syncDefaultStreamWithHost();
+                           device.api().getDefaultStream());
+  device.api().syncDefaultStreamWithHost();
 
-  auto& layer = ltsStorage.layer(layerId);
+  LTS::Layer& layer = ltsStorage.layer(layerId);
 
-  seissol::initializer::MemoryManager::deriveRequiredScratchpadMemoryForWp(false, ltsStorage);
+  seissol::initializer::internal::deriveRequiredScratchpadMemoryForWp(false, ltsStorage);
   ltsStorage.allocateScratchPads();
 
   seissol::recording::CompositeRecorder<LTS::LTSVarmap> recorder;
-  recorder.addRecorder(new seissol::recording::LocalIntegrationRecorder);
-  recorder.addRecorder(new seissol::recording::NeighIntegrationRecorder);
+  recorder.addRecorder(new seissol::recording::LocalIntegrationRecorder<Cfg>(9.81));
+  recorder.addRecorder(new seissol::recording::NeighIntegrationRecorder<Cfg>);
 
-  recorder.addRecorder(new seissol::recording::PlasticityRecorder);
+  recorder.addRecorder(new seissol::recording::PlasticityRecorder<Cfg>);
   recorder.record(layer);
   if (enableDR) {
     drStorage.synchronizeTo(seissol::initializer::AllocationPlace::Device,
-                            device.api->getDefaultStream());
-    device.api->syncDefaultStreamWithHost();
-    seissol::initializer::MemoryManager::deriveRequiredScratchpadMemoryForDr(drStorage);
+                            device.api().getDefaultStream());
+    device.api().syncDefaultStreamWithHost();
+    seissol::initializer::internal::deriveRequiredScratchpadMemoryForDr(drStorage);
     drStorage.allocateScratchPads();
 
     seissol::recording::CompositeRecorder<DynamicRupture::DynrupVarmap> drRecorder;
-    drRecorder.addRecorder(new seissol::recording::DynamicRuptureRecorder);
+    drRecorder.addRecorder(new seissol::recording::DynamicRuptureRecorder<Cfg>);
 
     auto& drLayer = drStorage.layer(layerId);
     drRecorder.record(drLayer);
   }
 #endif // ACL_DEVICE
 }
+
+std::shared_ptr<const ProxyLayer> readProxyLayer(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::array<std::int64_t, 2> header{};
+  if (!file.read(reinterpret_cast<char*>(header.data()), sizeof(header)) || header[0] < 0 ||
+      header[1] < 0) {
+    throw std::runtime_error("The proxy layer " + path + " cannot be read.");
+  }
+  auto layer = std::make_shared<ProxyLayer>();
+  const auto cells = static_cast<std::size_t>(header[0]);
+  layer->ghosts = static_cast<std::size_t>(header[1]);
+  layer->neighbors.resize(cells);
+  layer->relations.resize(cells);
+  layer->types.resize(cells);
+  for (std::size_t cell = 0; cell < cells; ++cell) {
+    if (!file.read(reinterpret_cast<char*>(layer->neighbors[cell].data()),
+                   sizeof(layer->neighbors[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->relations[cell].data()),
+                   sizeof(layer->relations[cell])) ||
+        !file.read(reinterpret_cast<char*>(layer->types[cell].data()),
+                   sizeof(layer->types[cell]))) {
+      throw std::runtime_error("The proxy layer " + path + " ends early.");
+    }
+  }
+  return layer;
+}
+
+std::shared_ptr<ProxyData> makeProxyData(ConfigId config,
+                                         std::size_t cellCount,
+                                         bool enableDR,
+                                         std::shared_ptr<const ProxyLayer> meshLayer) {
+  if (meshLayer != nullptr) {
+    cellCount = meshLayer->neighbors.size();
+  }
+  return dispatchConfig(config, [&](auto cfg) -> std::shared_ptr<ProxyData> {
+    using Cfg = decltype(cfg);
+    return std::make_shared<ProxyDataImpl<Cfg>>(cellCount, enableDR, meshLayer);
+  });
+}
+
+#define SEISSOL_CONFIG_INSTANTIATE(Cfg) template struct ProxyDataImpl<Cfg>;
+SEISSOL_FOR_EACH_CONFIG(SEISSOL_CONFIG_INSTANTIATE)
+#undef SEISSOL_CONFIG_INSTANTIATE
 
 } // namespace seissol::proxy

@@ -11,6 +11,9 @@
 #define SEISSOL_SRC_RESULTWRITER_RECEIVERWRITER_H_
 
 #include "Geometry/MeshReader.h"
+#include "IO/Instance/Point/Hdf5Table.h"
+#include "IO/Writer/Instructions/FileAppend.h"
+#include "IO/Writer/Writer.h"
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Kernels/Receiver.h"
 #include "Memory/Descriptor/LTS.h"
@@ -22,23 +25,22 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace seissol {
-struct LocalIntegrationData;
-struct GlobalData;
 class SeisSol;
 } // namespace seissol
 
 namespace seissol::writer {
-class ParallelHdf5ReceiverWriter;
 
 Eigen::Vector3d parseReceiverLine(const std::string& line);
 std::vector<Eigen::Vector3d> parseReceiverFile(const std::string& receiverFileName);
 
 /**
- * \brief Writes out receiver data in a single parallel HDF5 file.
+ * \brief Writes out receiver data, either as one text file per receiver or as a single HDF5 table.
+ *
+ * Both go through the IO module (see io::OutputManager), so the executors of the asynchronous
+ * output write the files; the ranks that compute only take the samples, and hand them over.
  */
 class ReceiverWriter : public seissol::Module {
   private:
@@ -66,9 +68,7 @@ class ReceiverWriter : public seissol::Module {
    *        This setup is required for receiver recording; without it, no
    *        receiver traces are produced.
    */
-  void addPoints(const seissol::geometry::MeshReader& mesh,
-                 const LTS::Backmap& backmap,
-                 const CompoundGlobalData& global);
+  void addPoints(const seissol::geometry::MeshReader& mesh, const LTS::Backmap& backmap);
 
   /**
    * \brief Returns the ReceiverCluster for a given cluster ID.
@@ -78,8 +78,6 @@ class ReceiverWriter : public seissol::Module {
   //
   // Hooks
   //
-  /// Called at each synchronization point to flush data.
-  void syncPoint(double currentTime) override;
   /// Called at simulation start.
   void simulationStart(std::optional<double> checkpointTime) override;
 
@@ -87,10 +85,31 @@ class ReceiverWriter : public seissol::Module {
   void shutdown() override;
 
   private:
-  static std::string hdf5FileName(const std::string& prefix);
   [[nodiscard]] std::string fileName(std::size_t pointId) const;
-  [[nodiscard]] std::vector<std::string> variableNames() const;
-  void writeHeader(std::size_t pointId, const Eigen::Vector3d& point);
+  void writeHeader(std::size_t pointId,
+                   const Eigen::Vector3d& point,
+                   std::size_t globalId,
+                   const std::vector<std::string>& names);
+
+  //! @brief A receiver together with its cluster and the number of columns one of its samples
+  //! takes.
+  struct OrderedReceiver {
+    kernels::Receiver* receiver{nullptr};
+    kernels::ReceiverCluster* cluster{nullptr};
+    std::size_t columns{0};
+  };
+
+  //! @brief The receivers this rank holds, ordered the way their rows are written.
+  [[nodiscard]] std::vector<OrderedReceiver> orderedReceivers();
+
+  //! @brief Moves the samples collected since the last write into the table.
+  void collectSamples();
+
+  //! @brief Takes the samples collected since the last write, for the text files.
+  void takeSamples();
+
+  //! @brief The write of the samples taken to the text files, which the executor carries out.
+  [[nodiscard]] io::writer::Writer planText();
 
   // -- Members --
   seissol::initializer::parameters::ReceiverOutputFormat format_{
@@ -105,20 +124,28 @@ class ReceiverWriter : public seissol::Module {
 
   std::vector<std::shared_ptr<kernels::ReceiverCluster>> receiverClusters_;
 
-  /// Parallel HDF5 writer for receiver data
-  std::unique_ptr<ParallelHdf5ReceiverWriter> hdf5Writer_;
+  /// One HDF5 table per quantity set, with a row per receiver this rank holds and simulation
+  std::unique_ptr<io::instance::point::Hdf5Table> table_;
 
-  /// Current time offset for HDF5 writes
-  std::size_t nextTimeOffset_{0};
-
-  /// Total number of receivers across all ranks
-  std::size_t totalReceivers_{0};
-
-  /// This rank's offset in the receiver dimension
-  std::size_t localReceiverOffset_{0};
+  /// How far a storage chunk of the table reaches along the sample axis
+  std::size_t sampleChunk_{0};
 
   /// Stopwatch for timing receiver I/O only
   Stopwatch stopwatch_;
+
+  //! @brief The samples of a receiver taken at a synchronization point, for its text file.
+  struct TakenSamples {
+    std::size_t pointId{0};
+    std::size_t columns{0};
+    std::size_t simulations{1};
+    std::vector<double> samples;
+  };
+
+  /// The samples taken at the last synchronization point (text output)
+  std::vector<TakenSamples> taken_;
+
+  /// What the last write appends to the text files, until the executor is done with it
+  io::writer::FileRecords records_;
 };
 
 } // namespace seissol::writer

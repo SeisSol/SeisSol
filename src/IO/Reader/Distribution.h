@@ -37,9 +37,9 @@ private:
   Distributor(const Distributor&);
   auto operator=(const Distributor&) -> Distributor&;
 
-  // avoid moves (so that DistributionInstances always work)
+  // a DistributionInstance points to its distributor until it is complete, so none may move
   Distributor(Distributor&&) = delete;
-  auto operator=(Distributor&&) = delete;
+  auto operator=(Distributor&&) -> Distributor& = delete;
 
   void setup(const std::vector<std::size_t>& sourceIds, const std::vector<std::size_t>& targetIds);
 
