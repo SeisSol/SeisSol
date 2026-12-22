@@ -1355,14 +1355,22 @@ class ADERDGBase(ABC):
                 for a in range(len(self.fluxStructure))
             ]
         else:
-            mass = dense(self.db.M2, self.transpose(self.db.M2.name()))
+            # (the product in extended precision, which leaves the entries that
+            # are short decimals in the Dubiner basis so)
+            lift = tensor_collection_from_constant_expression(
+                "traceLift",
+                lambda i: self.db.rDivM[i][self.t("km")] * self.db.M2["mn"],
+                simpleParameterSpace(4),
+                target_indices=self.t("kn"),
+                zero_tolerance=1e-14,
+            )["traceLift"]
             self.traceLift = [
                 self._faceOperator(
-                    f"traceLift({i})",
-                    dense(lift, self.transpose(lift.name())) @ mass,
+                    lift[i].name(),
+                    dense(lift[i], self.transpose(lift[i].name())),
                     {"alignStride": self.alignStride("traceLift")},
                 )
-                for i, lift in ((i, self.db.rDivM[i]) for i in range(4))
+                for i in range(4)
             ]
             self.traceProduct = self.nodalTemporary(
                 "traceProduct", (modes, self.numExtendedQuantities())
