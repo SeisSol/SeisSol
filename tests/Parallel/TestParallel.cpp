@@ -13,4 +13,5 @@
 #include "Runtime/EventPool.t.h"
 #include "Runtime/HostActor.t.h"
 #include "Runtime/HostRuntime.t.h"
+#include "Runtime/StreamPriorities.t.h"
 #include "Runtime/StreamRuntime.t.h"

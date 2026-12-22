@@ -163,6 +163,15 @@ are renumbered so that every rank owns one run of each group, which is what
 makes the layout expressible as a single distributed dimension; without the map
 there would be no way back from a row to the point it belongs to.
 
+In the text format, every receiver has a file of its own instead. At a write,
+the rank that holds a receiver turns the samples taken since the last write into
+the lines of its file, and hands them over together with the name of the file:
+the plan of the write is the same on all ranks, and the executor of the
+asynchronous output (see :ref:`asynchronous-output`) appends the lines to the
+files of the ranks it writes for. A file takes lines from one rank only, so the
+executors do not coordinate, and every write opens the files, appends to them
+and closes them again, so that they are complete from one write to the next.
+
 See :ref:`off_fault_receivers` and :ref:`fault_receivers` for how to enable
 these and what the files hold.
 
@@ -189,5 +198,5 @@ ASYNC
 
 ASYNC is the backbone of the IO infrastructure, and enables the offloading of IO
 operations to dedicated threads or even processes. Internally, the IO system
-serializes all write requests (to binary or Hdf5 files) and sends them to the
-ASYNC executors. See :ref:`asynchronous-output` for more information.
+serializes all write requests (to binary, text or Hdf5 files) and sends them to
+the ASYNC executors. See :ref:`asynchronous-output` for more information.

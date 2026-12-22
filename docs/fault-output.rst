@@ -145,7 +145,11 @@ To generate ASCII receiver files, configure the **Pickpoint** namelist as in thi
 
 ``format`` chooses between one text file per receiver (``'csv'``, the default)
 and a single table holding all of them (``'hdf5'``), see `HDF5 fault
-receivers`_ below.
+receivers`_ below. Either way, a write takes the samples since the last one, at
+the start of the run, every **outputinterval** seconds (by default, never) and
+at its end. The files get written like those of the other outputs: with an
+asynchronous mode of the output (see :ref:`asynchronous-output`), by a thread or
+a rank of their own, and the time stepping does not wait for the file system.
 
 The receivers take a sample at the start of the simulation, every **pickdt** seconds after it
 (at the multiples of **pickdt**), and at its end. The time step of a fault face evaluates the

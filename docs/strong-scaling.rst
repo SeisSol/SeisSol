@@ -119,8 +119,9 @@ well:
     ``threads_per_rank`` (its OpenMP workers, ``OMP_NUM_THREADS``) and ``gpus_per_rank``.
 ``slurm``
     ``partition`` (one, or a list of ``{max_nodes, partition}`` by the size of a job), ``account``, ``qos``,
-    ``constraint``, ``exclusive``, ``cpus_per_task`` (whether a job asks for the CPUs of a rank) and ``extra``
-    sbatch options.
+    ``constraint``, ``exclusive``, ``cpus_per_task`` (whether a job asks for the CPUs of a rank), ``gpus_per_node``
+    (whether a job asks for the GPUs of its nodes; off where Slurm does not schedule GPUs, e.g. on Vista) and
+    ``extra`` sbatch options.
 ``launcher``
     The command that starts a run, in front of the wrapper and the executable; ``{nodes}``, ``{ranks}``,
     ``{ranks_per_node}``, ``{cpus_per_rank}``, ``{threads_per_rank}`` and ``{gpus_per_rank}`` stand for the values of
