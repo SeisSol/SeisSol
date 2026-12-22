@@ -707,6 +707,8 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
       constexpr auto Dim1 = misc::dimSize<init::resample<Cfg>, 1>();
       static_assert(Dim1 <= LaunchedPoints, "the resampling reads points without a thread");
       real resampled = 0;
+      // (in full, see resampleVariable)
+#pragma unroll
       for (std::uint32_t i = 0; i < Dim1; ++i) {
         resampled += args.resampleMatrix[pointIndex + i * Dim0] * resampleBuffer[i];
       }

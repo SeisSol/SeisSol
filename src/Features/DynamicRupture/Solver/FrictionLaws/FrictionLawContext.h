@@ -264,7 +264,11 @@ SEISSOL_DEVICE inline Real<Cfg>
   constexpr uint32_t DataPointStride =
       multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled ? 1U : Dim0;
 
+  // In full: ptxas (every version tried, 12.9 to 13.5) unrolls a loop that comes to it unrolled in
+  // part again, and may then read one wrong value of the shared memory, of the next face or behind
+  // the last one, as it did with 61 points in double precision (order 8).
   Real<Cfg> result{0};
+#pragma unroll
   for (uint32_t i = 0; i < Dim1; ++i) {
     result += ctx.args->resampleMatrix[simPointIndex * SimPointStride + i * DataPointStride] *
               ctx.sharedMemory[i * Cfg::NumSimulations + simId];
