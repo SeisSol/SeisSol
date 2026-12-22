@@ -345,4 +345,36 @@ TEST_CASE("readOutputParameters: the wave field output writes all groups by defa
   CHECK(params.waveFieldParameters.groups.empty());
 }
 
+TEST_CASE("readOutputParameters: a zero is a bound of the wave field output as any other" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputregionbounds: -5e3 5e3 -10e3 10e3 -8e3 0e0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK(bounds.enabled);
+  CHECK(bounds.contains(0, 0, -1e3));
+  CHECK_FALSE(bounds.contains(0, 0, 1e3));
+}
+
+TEST_CASE("readOutputParameters: six zeros, the default, do not bound the wave field output" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK_FALSE(bounds.enabled);
+  CHECK(bounds.contains(0, 0, 1e3));
+}
+
 } // namespace seissol::unit_test
