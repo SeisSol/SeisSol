@@ -14,8 +14,9 @@ generates itself (``minimesh.py``), in each configuration of the executable
 that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
-without it, which runs it holds against each other, and its cases of materials
-and plasticity; :doc:`verification-exact-solutions` describes those of dynamic
+without it, which runs it holds against each other, how it checks the outputs
+of the wave field and of the free surface, and its cases of materials and
+plasticity; :doc:`verification-exact-solutions` describes those of dynamic
 rupture.
 
 Running the suite
@@ -24,8 +25,8 @@ Running the suite
 The cases are tests of a build with ``TESTING=ON``, named after their
 configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
-``-L exact``, ``-L identity`` or ``-L plasticity`` a part of them, and
-``ctest -LE spectral`` leaves out the cases that take minutes each.
+``-L exact``, ``-L identity``, ``-L output`` or ``-L plasticity`` a part of
+them, and ``ctest -LE spectral`` leaves out the cases that take minutes each.
 
 The suite of an installation
 ----------------------------
@@ -96,6 +97,29 @@ The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
 does, would magnify a difference by rounding beyond any bound.
 
+The outputs of the wave field and of the free surface
+-----------------------------------------------------
+
+The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
+``output-box48-lts`` write each of the two outputs twice, as values per cell of
+the legacy output and as nodal values of the degree 8 (``OutputWaveField1``,
+``OutputSurface1``), with everything the material has for them: the unknowns,
+their time integrals (``int-*``), the integrated strain rate (``eps*``), the
+rotation (``rot*``) and, on the surface, the displacements; the integrals and
+the displacements continue from a checkpoint. Volume receivers record the same
+quantities at points of these outputs, one inside every cell and one inside
+every face of the free surface, eight times in each time step, and
+``run_case.py outputs`` holds one against the other. The unknowns and the
+rotation are read off directly. The time integrals add up the values at the end
+of every time step times its width, and so does the comparison; the
+displacements integrate the velocities of the predictor, a polynomial in time
+that the eight samples of a time step integrate exactly. All of them agree to
+rounding, but for the poroelastic material: its predictor meets the unknowns at
+the start of a time step only weakly, and the receivers sample the predictor.
+With local time stepping, a cell adds up its own, wider time steps, so the time
+integrals agree to the first order in the time step only. A quantity that the
+receivers record and no output holds is an error as well.
+
 Materials and plasticity
 ------------------------
 
@@ -121,8 +145,9 @@ where nothing sends out a wave: the stress relaxes towards the yield, by
 computes in closed form, to rounding; ``plasticity-relaxation-instant``
 relaxes within a step. The stress the relaxation releases, over :math:`2\mu`,
 is the plastic strain, whose accumulated measure :math:`\eta` the plastic
-moment of the energy output integrates; it and the strain energy hold to
-rounding as well.
+moment of the energy output integrates; it, the strain energy, and the plastic
+strain that the wave field output writes (``ep_*`` and ``eta``) hold to rounding
+as well.
 
 ``plasticity-wave`` sends the planar wave through Drucker-Prager parameters
 without cohesion, friction and initial stress (``plasticity-maxwell.yaml``):
