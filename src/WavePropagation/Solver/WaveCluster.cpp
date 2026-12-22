@@ -395,14 +395,13 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
           const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
           if (dataTable.contains(key)) {
             auto& entry = dataTable[key];
-            // NOTE: the integrated velocities are not stored separately; the recorded pointers
-            // point into the integrated dofs, at the first velocity column
-            // (model::MaterialT::VelocityOffset).
+            // NOTE: the integrated velocities are not stored separately; the kernel reads them as a
+            // slice of the integrated dofs, whose start the recorded pointers are.
 
             kernel::gpu_addVelocity<Cfg> displacementKrnl;
             displacementKrnl.faceDisplacement =
                 entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-            displacementKrnl.integratedVelocities = const_cast<const real**>(
+            displacementKrnl.I = const_cast<const real**>(
                 entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
             displacementKrnl.bindGlobals(*globalData_.onDevice);
 

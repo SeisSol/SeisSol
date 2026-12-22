@@ -172,19 +172,24 @@ def addKernels(generator, aderdg, include_tensors, targets):
     if "gpu" in targets:
         name_prefix = generate_kernel_name_prefix(target="gpu")
 
-        integratedVelocities = OptionalDimTensor(
-            "integratedVelocities",
-            aderdg.I.optName(),
-            aderdg.I.optSize(),
-            aderdg.I.optPos(),
-            (num3DBasisFunctions, 3),
-            alignStride=True,
-        )
+        # The three velocities are consecutive columns of I. A device kernel reads them as a slice
+        # of I, where the CPU one above multiplies with selectVelocity: the slice tells the
+        # generated code where they start and how that start is aligned, which a pointer into I
+        # handed over in their place would not.
+        selection = aderdg.mapToVelocities()[:, :3]
+        velocityRows = np.nonzero(selection.any(axis=1))[0]
+        velocityOffset = int(velocityRows[0])
+        # the slice is what selectVelocity picks: three consecutive quantities, in order
+        assert list(velocityRows) == list(
+            range(velocityOffset, velocityOffset + 3)
+        ) and (
+            np.array_equal(selection[velocityOffset : velocityOffset + 3], np.eye(3))
+        ), "the velocities are three consecutive quantities, in order"
 
-        addVelocity = (
-            lambda f: faceDisplacement["kp"]
-            <= faceDisplacement["kp"]
-            + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")] * integratedVelocities["lp"]
+        addVelocity = lambda f: faceDisplacement["kp"] <= faceDisplacement[
+            "kp"
+        ] + aderdg.db.V3mTo2nFace[f][aderdg.t("kl")] * aderdg.I["lp"].subslice(
+            "p", velocityOffset, velocityOffset + 3
         )
 
         generator.addFamily(

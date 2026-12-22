@@ -10,7 +10,6 @@
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Memory/Batch/Condition.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
@@ -19,10 +18,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "GeneratedCode/init.h"
-#include "GeneratedCode/tensor.h"
 #include "SolverRecording.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -32,7 +28,6 @@
 #include <cassert>
 #include <cstddef>
 #include <vector>
-#include <yateto.h>
 
 using namespace seissol::initializer;
 using namespace seissol::recording;
@@ -220,15 +215,9 @@ void LocalIntegrationRecorder<Cfg>::recordDisplacements() {
           FaceType::FreeSurfaceGravity;
 
       if (isRequired && notFreeSurfaceGravity) {
-        auto iview = init::I<Cfg>::view::create(idofsPtrs_[cell]);
-        // gpu_addVelocity reads the three integrated velocities as consecutive columns of I,
-        // starting at this pointer. Where they start depends on the equation (column 6 for the
-        // elastic ones, column 1 for the acoustic ones); a wrong column reads other quantities or,
-        // past the last one, the integrals of other cells, without any error at runtime.
-        static_assert(model::MaterialOf<Cfg>::VelocityOffset + Cell::Dim <=
-                      tensor::I<Cfg>::Shape[multisim::BasisDim<Cfg> + 1]);
-        iVelocitiesPtrs[face].push_back(
-            &multisim::multisimWrap<Cfg>(iview, 0, 0, model::MaterialOf<Cfg>::VelocityOffset));
+        // gpu_addVelocity reads the three integrated velocities as a slice of I, which the kernel
+        // places itself (see the codegen surface_displacement.py), so it takes I where it starts
+        iVelocitiesPtrs[face].push_back(idofsPtrs_[cell]);
         displacementsPtrs[face].push_back(deviceFaces_.displacements[surfaceSlots[cell][face]]);
       }
     }
