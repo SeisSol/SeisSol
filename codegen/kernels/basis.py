@@ -51,6 +51,21 @@ def dense(tensor, transposed=False):
     return matrix.T if transposed else matrix
 
 
+def withoutRounding(matrix, tolerance):
+    """A product of matrices of the files without its rounding: zeros for the
+    entries within `tolerance` of the largest of zero, and integers where every
+    entry is one up to that, as in many operators of the Bernstein basis. The
+    code of a device holds the entries as literals, of which an integer costs no
+    more than the instruction that uses it, while a double-precision number that
+    is just off one has to be loaded first."""
+    margin = tolerance * np.max(np.abs(matrix))
+    integers = np.rint(matrix)
+    if np.all(np.abs(matrix - integers) <= margin):
+        # (no negative zeros)
+        return integers + 0.0
+    return np.where(np.abs(matrix) <= margin, 0.0, matrix)
+
+
 def directory(matricesDir, name):
     """The directory of the matrix files of a basis."""
     if name not in NAMES:

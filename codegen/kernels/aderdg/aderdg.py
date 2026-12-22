@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 import numpy as np
 from kernels import coefficients, material
-from kernels.basis import Basis, count, dense, shared
+from kernels.basis import Basis, count, dense, shared, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
@@ -1355,14 +1355,15 @@ class ADERDGBase(ABC):
                 for a in range(len(self.fluxStructure))
             ]
         else:
-            self.traceLift = tensor_collection_from_constant_expression(
-                "traceLift",
-                lambda i: self.db.rDivM[i][self.t("km")] * self.db.M2["mn"],
-                simpleParameterSpace(4),
-                target_indices=self.t("kn"),
-                tensor_args={"alignStride": self.alignStride("traceLift")},
-                zero_tolerance=1e-14,
-            )["traceLift"]
+            mass = dense(self.db.M2, self.transpose(self.db.M2.name()))
+            self.traceLift = [
+                self._faceOperator(
+                    f"traceLift({i})",
+                    dense(lift, self.transpose(lift.name())) @ mass,
+                    {"alignStride": self.alignStride("traceLift")},
+                )
+                for i, lift in ((i, self.db.rDivM[i]) for i in range(4))
+            ]
             self.traceProduct = self.nodalTemporary(
                 "traceProduct", (modes, self.numExtendedQuantities())
             )
@@ -1370,6 +1371,23 @@ class ADERDGBase(ABC):
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
+
+    def _faceOperator(self, name, matrix, args):
+        """An operator of the traces formed from the matrix files, without the
+        rounding of its product (TraceZeroTolerance, withoutRounding), in the
+        orientation the kernels read a tensor of that name in."""
+        matrix = withoutRounding(matrix, self.TraceZeroTolerance)
+        stored = matrix.T if self.transpose(name) else matrix
+        return Tensor(
+            name,
+            stored.shape,
+            spp={
+                index: repr(float(value))
+                for index, value in np.ndenumerate(stored)
+                if value != 0.0
+            },
+            **args,
+        )
 
     def _configureTraceReflection(self):
         """R = M2^-1 fP(0), what the parametrisation of a face by one of its
@@ -1387,14 +1405,11 @@ class ADERDGBase(ABC):
         reflection = dense(self.db.M2inv, self.transpose(self.db.M2inv.name())) @ dense(
             self.db.fP[0], self.transpose(self.db.fP[0].name())
         )
-        scale = np.max(np.abs(reflection))
-        reflection[np.abs(reflection) <= self.TraceZeroTolerance * scale] = 0.0
         deviation = np.abs(reflection @ reflection - np.eye(modes)).max()
         if deviation > 1e-10:
             raise ValueError(
                 f"the reflection of a face is not its own inverse ({deviation})"
             )
-        stored = reflection.T if self.transpose(name) else reflection
         oldGpu = self.kwargs.get("old_gpu_interface", True) and "gpu" in (
             self.kwargs.get("targets") or []
         )
@@ -1403,16 +1418,7 @@ class ADERDGBase(ABC):
             if oldGpu
             else {"memoryLayoutClass": CSCMemoryLayout, "alignStride": False}
         )
-        return Tensor(
-            name,
-            stored.shape,
-            spp={
-                index: repr(float(value))
-                for index, value in np.ndenumerate(stored)
-                if value != 0.0
-            },
-            **args,
-        )
+        return self._faceOperator(name, reflection, args)
 
     def fusesFaces(self, target):
         """Whether the face kernels of a target take the four faces of a cell

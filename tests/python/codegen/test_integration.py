@@ -807,6 +807,19 @@ class TestTraceReflection:
         assert np.allclose(np.abs(reflection).sum(axis=1), 1.0)
         assert adg.traceReflection.memoryLayout().isSparse()
 
+    @pytest.mark.parametrize("order", range(2, 9))
+    def test_the_bernstein_operators_are_integers(self, order):
+        # exactly: the code of a device holds them as literals, and pays for a
+        # number just off an integer, or just off zero (basis.withoutRounding)
+        adg = self._elastic("bernstein", order)
+        for family in ("kDivM", "kDivMT", "rT", "kDivMTDegree"):
+            for tensor in getattr(adg.db, family).values():
+                values = self._dense(adg, tensor)
+                assert (values == np.rint(values)).all(), tensor.name()
+        for tensor in [*adg.traceMatrix.values(), *adg.traceLift, adg.traceReflection]:
+            values = self._dense(adg, tensor)
+            assert (values == np.rint(values)).all(), tensor.name()
+
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
     def test_the_operators_of_a_face_are_those_of_its_cell(self, basis):
         adg = self._elastic(basis, 6)
