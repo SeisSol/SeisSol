@@ -9,6 +9,7 @@
 (codegen/kernels/basis.py)."""
 
 import json
+import lzma
 import os
 from pathlib import Path
 
@@ -71,6 +72,32 @@ class TestBasis:
         assert basis.name == name
         assert basis.hierarchical == (name != "bernstein")
         assert basis.orthonormal == (name == "dubiner-normalized")
+
+
+def nodes(name, pointSet, order):
+    """The entries of vNodes, the points of a plasticity point set, in the files
+    of a basis, plain or compressed."""
+    path = (
+        Path(directory(MATRICES, name)) / f"plasticity-{pointSet}-matrices-{order}.json"
+    )
+    if path.exists():
+        content = path.read_text()
+    else:
+        content = lzma.open(f"{path}.xz", "rt").read()
+    (points,) = [m for m in json.loads(content) if m["name"] == "vNodes"]
+    return points["shape"], {(i, j): float(value) for i, j, value in points["entries"]}
+
+
+@pytest.mark.parametrize("order", range(2, 9))
+@pytest.mark.parametrize("pointSet", ["nb", "sq", "ip"])
+@pytest.mark.parametrize("name", NAMES[1:])
+def test_the_points_do_not_depend_on_the_basis(name, pointSet, order):
+    # SeisSol looks the points up in tables of its own, the same for every basis
+    # (projection::identifyNodalSet3D)
+    shape, points = nodes(name, pointSet, order)
+    expectedShape, expected = nodes(NAMES[0], pointSet, order)
+    assert shape == expectedShape
+    assert points == pytest.approx(expected, abs=1e-12)
 
 
 def test_count():
