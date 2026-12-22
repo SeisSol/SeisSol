@@ -111,6 +111,11 @@ struct FrictionLawContext {
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
   /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
+  /// the most parameters per point a law may keep in lawParameters
+  static constexpr std::size_t MaxLawParameters = 6;
+  /// on the device, the parameters of its law at the point of the thread, which a law loads once
+  /// for the step (so far the fast velocity weakening law, see its loadParameters)
+  real lawParameters[MaxLawParameters]{};
 };
 
 /// The first point of the range of `ctx`: the point of the thread on the device; on the host, where

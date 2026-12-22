@@ -366,6 +366,24 @@ Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisS
 This enforcement aimed at avoiding the state variable getting negative because of Gibbs effects when projecting the state increment onto the modal basis functions (resampling matrix).
 Since then, we realized that the state variable can get negative due to other factors, and, therefore, reverted this change.
 
+Time points of a step on GPUs
+-----------------------------
+A rate-and-state law evaluates the friction at the time points of each step of a fault face (the Gauss points of the step), one after the other: the state variable of a time point follows from the one before it and from the slip rate over the interval before it.
+On a GPU, this sequential solve is one long chain of dependent operations per point, which sets the duration of the friction kernel of a small layer.
+With
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  rstimesolve = 'coupled'
+
+a GPU build solves the time points of a step together: every time point gets a lane of its point, and one Newton iteration updates all of them, keeping the bracket of the sequential solve on each time point.
+The discretization stays the same, so the results agree with those of the sequential solve within its tolerance (:code:`rsslipratetolerance`).
+The friction kernel of a small layer gets several times faster; on layers that fill the GPU, the coupled solve can be faster or slower than the sequential one, depending on the order, the precision and the law.
+The default is :code:`'sequential'`.
+The coupled solve covers the laws FL=3, 4, 7 and 103 without thermal pressurization, in elastic and viscoelastic materials, without fused simulations, up to order 8.
+Other cases, and CPU builds, keep the sequential solve.
+
 .. _thermal-pressurization:
 
 Thermal Pressurization

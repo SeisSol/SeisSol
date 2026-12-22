@@ -75,6 +75,7 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &faceMap,
                                 .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
                                 .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
@@ -134,6 +135,7 @@ TEST_CASE("The cost of a cell follows its configuration" * doctest::test_suite("
                                   .vertexWeightFreeSurfaceWithGravity = 1,
                                   .faceMap = &faceMap,
                                   .configCostFactors = std::move(configCostFactors),
+                                  .ruptureFaceCostFactors = {},
                                   .weightAdjustedCostShares = {},
                                   .curvedCostShares = {},
                                   .ltsUnsupportedMaterial = {}};
@@ -212,6 +214,7 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &faceMap,
                                 .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
                                 .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
@@ -275,6 +278,7 @@ TEST_CASE("A cell takes the smallest time step of the materials of the simulatio
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &faceMap,
                                 .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
                                 .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
@@ -542,6 +546,7 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &faceMap,
                                 .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
                                 .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};

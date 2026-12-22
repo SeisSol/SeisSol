@@ -386,6 +386,8 @@ struct FrictionLawParameters {
   std::uint32_t rsNumberStateVariableUpdates{10};
   RealT rsSlipRateTolerance{1e-8};
   RealT rsStateTolerance{1e-8};
+  /// whether a rate-and-state law solves the time points of a step at once on the device
+  bool rsCoupledTimeSolve{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};

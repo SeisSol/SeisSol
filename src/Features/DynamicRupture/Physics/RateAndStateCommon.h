@@ -137,6 +137,38 @@ SEISSOL_HOSTDEVICE constexpr T arsinhexp(T x, T cExpLog, T cExp) {
 }
 
 /**
+  a * arsinhexp(cLin * slipRate, cExpLog, exp(cExpLog)) with the friction coefficient's slope q,
+  for a slip rate in a plain scalar: V times the derivative by V of the result is a * q, and its
+  derivative by cExpLog is a * q as well, since the argument of the inverse hyperbolic sine is
+  x * exp(c). The branch is taken as the inversion takes it, with the derivative cLin of the
+  argument in its bound (see arsinhexp), so that the value is the one of its residual. The
+  coupled solve of the time points of a step (GpuImpl/CoupledTimeSolve.h) takes its slopes from
+  here.
+ */
+template <typename T>
+SEISSOL_HOSTDEVICE void arsinhexpWithSlope(T a, T cLin, T slipRate, T cExpLog, T& value, T& slope) {
+  using std::asinh;
+  using std::hypot;
+  using std::log;
+  constexpr T Log2 = std::numbers::ln2_v<T>;
+  const T x = cLin * slipRate;
+  int xexp{};
+  int dexp{};
+  (void)std::frexp(x, &xexp);
+  (void)std::frexp(cLin, &dexp);
+  const int exponent = std::max({xexp, dexp, 0});
+  if (cExpLog + exponent * Log2 < logMaxExp<T>()) {
+    const T z = computeCExp(cExpLog) * x;
+    value = a * asinh(z);
+    slope = z / hypot(T(1), z);
+  } else {
+    // x > 0: the slip rates of the friction laws are clamped from below by almostZero()
+    value = a * (Log2 + cExpLog + log(x));
+    slope = T(1);
+  }
+}
+
+/**
   Compute log(sinh(c) / y), the companion of logsinh for an argument that enters as a reciprocal.
 
   A friction law whose steady state carries 2 V_0 / V has that quotient's derivative to carry with

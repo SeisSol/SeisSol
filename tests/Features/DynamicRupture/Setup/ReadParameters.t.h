@@ -92,6 +92,7 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
   CHECK(params.referencePoint[2] == doctest::Approx(0.0));
   CHECK(params.healingThreshold == doctest::Approx(-1.0));
   CHECK(params.nucleationCount == 1);
+  CHECK(params.rsTimeSolve == RsTimeSolve::Sequential);
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +172,27 @@ TEST_CASE("readDRParameters rate and state" * doctest::test_suite("initializer")
   CHECK(params.rsF0 == doctest::Approx(0.6));
   CHECK(params.rsB == doctest::Approx(0.012));
   CHECK(params.rsSr0 == doctest::Approx(1.0e-6));
+  CHECK(params.rsTimeSolve == RsTimeSolve::Sequential);
+}
+
+TEST_CASE("readDRParameters rate and state with the coupled time solve" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 3
+      rs_f0: 0.6
+      rs_b: 0.012
+      rs_sr0: 1.0e-6
+      rs_inisliprate1: 1.0e-16
+      rs_inisliprate2: 0.0
+      rstimesolve: coupled
+  )");
+  ParameterReader reader(node, "", false);
+  auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK(params.frictionLawType == FrictionLawType::RateAndStateAgingLaw);
+  CHECK(params.rsTimeSolve == RsTimeSolve::Coupled);
 }
 
 } // namespace seissol::unit_test

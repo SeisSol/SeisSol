@@ -93,6 +93,9 @@ auto drParametersOf(FrictionLaw frictionLaw)
   auto parameters = std::make_shared<initializer::parameters::DRParameters>();
   parameters->frictionLawType = static_cast<dr::misc::FrictionLawType>(frictionLaw.type);
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
+  parameters->rsTimeSolve = frictionLaw.coupledTimeSolve
+                                ? initializer::parameters::RsTimeSolve::Coupled
+                                : initializer::parameters::RsTimeSolve::Sequential;
   switch (frictionLaw.type) {
   case 3:
   case 4:

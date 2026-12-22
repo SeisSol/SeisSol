@@ -259,6 +259,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .vertexWeightFreeSurfaceWithGravity = 100,
                                           .faceMap = &faceMap_,
                                           .configCostFactors = {},
+                                          .ruptureFaceCostFactors = {},
                                           .weightAdjustedCostShares = {},
                                           .curvedCostShares = {},
                                           .ltsUnsupportedMaterial = {}};

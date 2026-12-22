@@ -122,6 +122,9 @@ class RateAndState {
 
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void preHook(FrictionLawContext<Cfg, Type>& ctx) {
+    if constexpr (requires { LawT::loadParameters(ctx); }) {
+      LawT::loadParameters(ctx);
+    }
     // copy state variable from last time step
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       ctx.stateVariableBuffer[pointIndex] = ctx.data->stateVariable[ctx.ltsFace][pointIndex];
@@ -440,13 +443,23 @@ class RateAndState {
     // precomputed from a supplied state have no meaning here.
     alignas(pointAlignment<Cfg, Type>()) const auto details = frozenMuDetails(ctx);
 
+    // With the state variable folded in, the solve has published mu at the slip rate it accepted,
+    // from the same state reference and the same time increment (invertSlipRateIterative), and
+    // every point passes through it at least once: the value is there already.
+    [[maybe_unused]] const bool muPublished =
+        ctx.data->drParameters.rsNumberStateVariableUpdates > 0;
+
     forEachPoint<rs_detail::VectorizeStrict>(ctx, [&](std::uint32_t pointIndex) {
       const real slipRateMagnitude = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
       // update LocMu for next strength determination, only needed for last update
       real mu{};
       if constexpr (LawT::FoldsStateVariable) {
-        mu = LawT::updateMuFolded(
-            ctx, pointIndex, slipRateMagnitude, step.stateVarReference[pointIndex], deltaT);
+        mu = muPublished ? ctx.data->mu[ltsFace][pointIndex]
+                         : LawT::updateMuFolded(ctx,
+                                                pointIndex,
+                                                slipRateMagnitude,
+                                                step.stateVarReference[pointIndex],
+                                                deltaT);
       } else {
         mu = LawT::updateMu(ctx, pointIndex, slipRateMagnitude, details);
       }

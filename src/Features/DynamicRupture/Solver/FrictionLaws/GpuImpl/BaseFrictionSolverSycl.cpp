@@ -9,6 +9,7 @@
 #include "BaseFrictionSolver.h"
 #include "Config.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "CoupledTimeSolve.h"
 #include "FastVelocityWeakeningLaw.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
@@ -22,7 +23,9 @@
 #include "ThermalPressurization/ThermalPressurization.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <sycl/sycl.hpp>
+#include <utils/logger.h>
 
 namespace seissol::dr::friction_law::gpu {
 
@@ -52,6 +55,58 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
   std::copy_n(frictionTime.deltaT.data(), misc::TimeSteps<Cfg>, args.deltaT);
   args.fullUpdateTime = fullUpdateTime;
   args.clock = this->clock_;
+
+  if constexpr (!coupled::Solvable<Cfg, T>) {
+    if (this->drParameters_.rsCoupledTimeSolve) {
+      static const bool Warned = [] {
+        logWarning() << "rstimesolve = 'coupled' does not cover this friction law in this "
+                        "configuration (only rate and state without thermal pressurization, in an "
+                        "elastic or viscoelastic material, without fused simulations); its faces "
+                        "solve the time points of a step one after the other.";
+        return true;
+      }();
+      (void)Warned;
+    }
+  }
+  if constexpr (coupled::Solvable<Cfg, T>) {
+    if (this->drParameters_.rsCoupledTimeSolve) {
+      // the time points of a step at once (see CoupledTimeSolve.h): the lanes of a point, the
+      // points of a face and the faces of a work-group, in this order of the local id; a sub-group
+      // holds whole points
+      constexpr std::uint32_t Lanes = coupled::lanesFor(misc::TimeSteps<Cfg>);
+      constexpr std::uint32_t Points = coupled::pointsOf<Cfg>();
+      constexpr std::uint32_t Faces = coupled::facesOf<Cfg>();
+      constexpr std::size_t PerFace = static_cast<std::size_t>(Lanes) * Points;
+      const std::size_t elements = this->currLayerSize_;
+      const std::size_t groups = (elements + Faces - 1) / Faces;
+      queue.submit([&](sycl::handler& cgh) {
+        // the kernel writes to the local memory through it
+        // NOLINTNEXTLINE(misc-const-correctness)
+        sycl::local_accessor<real> resampleBuffer(Faces * misc::NumPaddedPoints<Cfg>, cgh);
+        cgh.parallel_for(sycl::nd_range<1>{{groups * Faces * PerFace}, {Faces * PerFace}},
+                         [=](sycl::nd_item<1> item) {
+                           const std::size_t local = item.get_local_id(0);
+                           const auto lane = static_cast<std::uint32_t>(local % Lanes);
+                           const auto pointIndex =
+                               static_cast<std::uint32_t>((local / Lanes) % Points);
+                           const std::size_t face = local / PerFace;
+                           const std::size_t ltsFace = item.get_group(0) * Faces + face;
+                           const coupled::PointLanes<Lanes> lanes(item.get_sub_group());
+                           coupled::evaluatePoint<Cfg, T>(
+                               *args.data,
+                               args,
+                               ltsFace,
+                               elements,
+                               pointIndex,
+                               lane,
+                               lanes,
+                               &resampleBuffer[face * misc::NumPaddedPoints<Cfg>],
+                               [&] { item.barrier(sycl::access::fence_space::local_space); });
+                         });
+      });
+      return;
+    }
+  }
 
   sycl::nd_range rng{{this->currLayerSize_ * misc::NumPaddedPoints<Cfg>},
                      {misc::NumPaddedPoints<Cfg>}};

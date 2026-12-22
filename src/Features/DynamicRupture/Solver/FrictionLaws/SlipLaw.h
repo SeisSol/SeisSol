@@ -49,7 +49,6 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     using std::log;
     const real localSl0 = ctx.data->sl0[ctx.ltsFace][pointIndex];
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
-    const S exp1v = exp(preexp1);
     const S exp1m = -expm1(preexp1);
     // (L / V) (V Psi / L)^e is the weighted geometric mean of L / V and Psi, with the weights
     // 1 - e and e, so it is an exponential of logarithms and nothing else. Formed that way the
@@ -58,13 +57,59 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     // fourteen decades below it at a slip rate of a picometre a second, so in single precision the
     // derivative comes back as exactly zero for every slip rate under a millimetre a second and as
     // an infinity under 1e-22. Both the base and the exponent follow the slip rate, and here both
-    // do so through the sum in the exponent.
+    // do so through the exponent.
     //
-    // The first weight goes through expm1, because 1 - exp(-z) cancels wherever the relaxation is
-    // slight and the logarithm it multiplies reaches eighty: the error would land undivided in the
-    // exponent, five parts in a thousand of the state at a slip rate of a micrometre a second.
+    // The mean is the state times the exponential of the change of its logarithm,
+    // (1 - e) log(L / (V Psi)). As the sum of both logarithms, the exponent would carry the
+    // logarithm of the state itself, some ten to thirty, and single precision would round away
+    // every change of the state below a few parts in a million per step: much of the slow phase
+    // before a rupture. The first weight goes through expm1, because 1 - exp(-z) cancels wherever
+    // the relaxation is slight.
     const S logQuotient = S(std::log(localSl0)) - log(localSlipRate);
-    return exp(exp1m * logQuotient + exp1v * S(std::log(stateVarReference)));
+    return S(stateVarReference) * exp(exp1m * (logQuotient - S(std::log(stateVarReference))));
+  }
+  /// what the state of a time point takes from its slip rate (see stateVariableAt and
+  /// SlowVelocityWeakeningLaw::coupledFriction)
+  struct CoupledStateStep {
+    /// exp(-V dt / L), 1 - exp(-V dt / L), V dt / L, and log(L / V)
+    real decay{};
+    real relaxation{};
+    real slip{};
+    real logQuotient{};
+  };
+
+  template <typename ParametersT>
+  SEISSOL_HOSTDEVICE static CoupledStateStep
+      coupledStateStep(const ParametersT& p, real slipRate, real timeIncrement) {
+    using std::exp;
+    using std::expm1;
+    using std::log;
+    const real preexp1 = -slipRate * (timeIncrement / p.sl0);
+    CoupledStateStep step{};
+    step.decay = exp(preexp1);
+    step.relaxation = -expm1(preexp1);
+    step.slip = -preexp1;
+    step.logQuotient = static_cast<real>(std::log(p.sl0)) - log(slipRate);
+    return step;
+  }
+
+  SEISSOL_HOSTDEVICE static real coupledState(const CoupledStateStep& step,
+                                              real stateVarReference) {
+    using std::exp;
+    using std::log;
+    return stateVarReference * exp(step.relaxation * (step.logQuotient - log(stateVarReference)));
+  }
+
+  SEISSOL_HOSTDEVICE static void coupledStateDerivatives(const CoupledStateStep& step,
+                                                         real stateVarReference,
+                                                         real stateVariable,
+                                                         real& slope,
+                                                         real& decay) {
+    using std::log;
+    // log Psi = (1 - e^{-D}) log(L / V) + e^{-D} log Psi_before, D = V dt / L
+    decay = stateVariable * step.decay / stateVarReference;
+    slope = stateVariable * (step.slip * step.decay * (step.logQuotient - log(stateVarReference)) -
+                             step.relaxation);
   }
 };
 
