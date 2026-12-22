@@ -10,6 +10,7 @@
 
 #include "Model/Quantities.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -125,12 +126,7 @@ using DampingShares = std::array<double, 6>;
 inline constexpr DampingShares UpwindDamping{1, 1, 1, 1, 1, 1};
 
 constexpr bool isUpwindDamping(const DampingShares& shares) {
-  for (const auto share : shares) {
-    if (share != 1.0) {
-      return false;
-    }
-  }
-  return true;
+  return std::ranges::all_of(shares, [](double share) { return share == 1.0; });
 }
 
 /// The index in DampingShares of the share of a component of the jumps of the velocity

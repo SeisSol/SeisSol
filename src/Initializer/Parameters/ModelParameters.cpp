@@ -16,6 +16,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -439,7 +440,7 @@ std::string describeFlux(NumericalFlux flux,
                          const std::array<double, 6>& damping) {
   std::ostringstream text;
   const bool upwind = std::ranges::all_of(damping, [](double share) { return share == 1.0; });
-  const auto godunov = [&]() {
+  const auto godunov = [&] {
     text << "Godunov flux";
     if (!upwind) {
       text << " (shares of the damping";

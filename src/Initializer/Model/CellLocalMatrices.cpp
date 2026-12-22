@@ -100,7 +100,7 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
 /// Where the faces that take the flux of a rule of the face map (of the parameter file without one)
 /// are counted, those near the fault and the others apart.
 std::size_t faceCountSlot(const std::optional<std::size_t>& rule, bool nearFault) {
-  const std::size_t source = rule.has_value() ? rule.value() + 1 : 0;
+  const std::size_t source = rule.has_value() ? *rule + 1 : 0;
   return 2 * source + (nearFault ? 1 : 0);
 }
 
@@ -493,12 +493,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 /// The numbers of the regular faces of the run by their flux, in the log.
 void logFluxes(const parameters::ModelParameters& modelParameters,
                std::vector<std::size_t>& faceCounts) {
-  MPI_Allreduce(MPI_IN_PLACE,
-                faceCounts.data(),
-                static_cast<int>(faceCounts.size()),
-                seissol::Mpi::castToMpiType<std::size_t>(),
-                MPI_SUM,
-                seissol::Mpi::mpi.comm());
+  seissol::Mpi::mpi.allreduceContainer(faceCounts, MPI_SUM);
   logInfo() << "The regular faces by their flux:";
   for (std::size_t slot = 0; slot + 1 < faceCounts.size(); ++slot) {
     if (faceCounts[slot] == 0) {

@@ -30,7 +30,7 @@ namespace {
 // the ranges of a comma-separated list such as "1, 3-5, 65-": a number, or a range whose bounds
 // are inclusive and may be open
 template <typename F>
-void forEachRange(const std::string& list, F&& add) {
+void forEachRange(const std::string& list, const F& add) {
   auto strParts = utils::StringUtils::split(list, ',');
   if (utils::StringUtils::endsWith(list, ",")) {
     // FIXME: the StringUtils::split does not consider TRAILING '-'s in this case.
@@ -56,12 +56,12 @@ void forEachRange(const std::string& list, F&& add) {
       lower = std::stoi(subParts[0]);
       upper = lower;
     } else if (subParts.size() == 2) {
-      if (subParts[0] == "") {
+      if (subParts[0].empty()) {
         lower = {};
       } else {
         lower = std::stoi(subParts[0]);
       }
-      if (subParts[1] == "") {
+      if (subParts[1].empty()) {
         upper = {};
       } else {
         upper = std::stoi(subParts[1]);
@@ -76,7 +76,7 @@ void forEachRange(const std::string& list, F&& add) {
 
 // the ranges of a YAML value: such a list, or a sequence of them
 template <typename F>
-void forEachRangeOf(const YAML::Node& value, F&& add) {
+void forEachRangeOf(const YAML::Node& value, const F& add) {
   if (value.IsSequence()) {
     for (const auto& listEntry : value) {
       forEachRange(listEntry.as<std::string>(), add);
