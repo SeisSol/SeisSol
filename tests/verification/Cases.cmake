@@ -2008,6 +2008,32 @@ seissol_add_comparison(
     SCALE column
     LABELS "identity;dr;damage")
 
+# The damage and the breakage of a cell are unknowns of it, so a checkpoint holds them, while the
+# background is formed anew from the material: a restart in the middle of the rupture goes on as
+# the run does without one.
+seissol_add_minitest(
+    NAME damage-fault1d-background-held-restart
+    MESH fault1d
+    PARAMETERS rupture1d.par
+    MATERIAL material-damage-fault1d-background.yaml
+    STEPS 1536
+    RESTART 768
+    THREADS 4
+    REQUIRE equations=damage precision=double
+    SET "DynamicRupture.FL=16"
+        "DynamicRupture.ModelFileName='fault1d-lsw-nobackground.yaml'"
+        "equations.heldbackground=1"
+    FILES fault1d-lsw-nobackground.yaml faultreceiver.dat
+    NO_SNAPSHOT
+    LABELS "restart;dr;damage")
+seissol_add_comparison(
+    NAME bitwise-damage-fault1d-background-held-restart
+    REFERENCE damage-fault1d-background-held
+    CANDIDATE damage-fault1d-background-held-restart
+    TOLERANCE 0
+    RECEIVERS volume
+    LABELS "bitwise;restart;dr;damage")
+
 # The same two on fault1d-curved, whose fault bends with its cells (CURVILINEAR, the companion
 # damage-<o>-<p>-curved): the background of the fault file is turned into the frame of each point of
 # the fault, and the held one is formed in that frame from the strain of the material, so that the
