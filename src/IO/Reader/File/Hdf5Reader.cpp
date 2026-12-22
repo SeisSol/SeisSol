@@ -95,6 +95,19 @@ void Hdf5Reader::readAttributeRaw(void* data,
   _eh(H5Aread(attr, datatype::convertToHdf5(type), data));
   _eh(H5Aclose(attr));
 }
+std::string Hdf5Reader::readAttributeString(const std::string& name) {
+  checkExistence(name, "attribute");
+  const hid_t attr = _eh(H5Aopen(handles_.top(), name.c_str(), H5P_DEFAULT));
+  const hid_t type = _eh(H5Aget_type(attr));
+  if (H5Tget_class(type) != H5T_STRING || _eh(H5Tis_variable_str(type)) > 0) {
+    logError() << "The attribute" << name << "is no string of a fixed length.";
+  }
+  std::string value(H5Tget_size(type), '\0');
+  _eh(H5Aread(attr, type, value.data()));
+  _eh(H5Tclose(type));
+  _eh(H5Aclose(attr));
+  return value;
+}
 bool Hdf5Reader::hasEntry(const std::string& name) {
   return _eh(H5Lexists(handles_.top(), name.c_str(), H5P_DEFAULT)) > 0;
 }

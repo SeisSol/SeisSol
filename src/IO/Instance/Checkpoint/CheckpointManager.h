@@ -64,6 +64,10 @@ class CheckpointManager {
     fusedCount_ = fusedCount;
   }
 
+  /// The number of the friction law of the run; a checkpoint of another one restarts it only as
+  /// far as both have the same variables.
+  void setFrictionLaw(std::size_t frictionLaw) { frictionLaw_ = frictionLaw; }
+
   template <typename VarmapT>
   void registerStorage(const std::string& name,
                        initializer::Storage<VarmapT>& storage,
@@ -148,7 +152,7 @@ class CheckpointManager {
 
   private:
   /// Whether this build and this run can read what the open checkpoint states about its data.
-  static void checkFormat(reader::file::Hdf5Reader& reader);
+  void checkFormat(reader::file::Hdf5Reader& reader) const;
 
   /// The type of what a cell holds of a variable: `count` values of `type`, as one array whose
   /// leading extent is that count, so that a checkpoint records how many values a cell holds.
@@ -159,6 +163,7 @@ class CheckpointManager {
   ConfigId config_{};
   std::size_t simulationCount_{1};
   std::size_t fusedCount_{1};
+  std::size_t frictionLaw_{0};
 };
 
 } // namespace seissol::io::instance::checkpoint

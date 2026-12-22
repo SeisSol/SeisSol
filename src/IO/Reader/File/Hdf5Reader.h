@@ -40,6 +40,8 @@ class Hdf5Reader {
     readAttributeRaw(&attr, name, type);
     return attr;
   }
+  //! @brief The value of an attribute that holds one string.
+  std::string readAttributeString(const std::string& name);
   //! @brief Whether the open group or file carries the attribute @p name.
   bool hasAttribute(const std::string& name);
   std::size_t attributeCount(const std::string& name);

@@ -7,6 +7,7 @@
 
 #include "CheckpointManager.h"
 
+#include "Alignment.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
 #include "IO/Datatype/Datatype.h"
@@ -44,7 +45,7 @@ std::vector<std::size_t> valueShape(const std::shared_ptr<datatype::Datatype>& t
 }
 } // namespace
 
-void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) {
+void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) const {
   if (!reader.hasAttribute("__version")) {
     logWarning()
         << "The checkpoint does not state the version of its format, so an earlier version "
@@ -56,6 +57,27 @@ void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) {
     logWarning() << "The format of the checkpoint has the version" << version
                  << ", but this build reads the version" << FormatVersion
                  << ". Reading it will most likely fail.";
+    return;
+  }
+
+  const auto padding = reader.readAttributeScalar<std::size_t>("__padding");
+  if (padding != Vectorsize) {
+    // whether the sizes differ shows for each variable
+    logWarning() << "The data of the checkpoint are padded to" << padding
+                 << "bytes, but those of this build to" << Vectorsize
+                 << ". Reading it will fail unless both give the same sizes.";
+  }
+  const auto frictionLaw = reader.readAttributeScalar<std::size_t>("__friction_law");
+  if (frictionLaw != frictionLaw_) {
+    logWarning() << "The checkpoint was written with the friction law" << frictionLaw
+                 << ", but this run uses" << frictionLaw_ << ".";
+  }
+  const auto rule = reader.readAttributeString("__quadrature_rule");
+  const auto builtRule = drQuadRuleName(builtDRQuadRule());
+  if (rule != builtRule) {
+    // the padded sizes may agree nonetheless
+    logError() << "The checkpoint holds the fault at the points of the quadrature rule" << rule
+               << ", but this build computes at those of" << builtRule << "(DR_QUAD_RULE).";
   }
 }
 
@@ -82,6 +104,7 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
   const std::size_t order = configValue(config_).convergenceOrder;
   const std::size_t simulationCount = simulationCount_;
   const std::size_t fusedCount = fusedCount_;
+  const std::size_t frictionLaw = frictionLaw_;
   return [=](const std::string& prefix, std::size_t counter, double time) -> writer::Writer {
     writer::Writer writer;
     const auto filename = prefix + std::string("-checkpoint-") + std::to_string(counter) + ".h5";
@@ -133,6 +156,10 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
     addAttribute("__order", writer::WriteInline::create(order));
     addAttribute("__simulations", writer::WriteInline::create(simulationCount));
     addAttribute("__fused", writer::WriteInline::create(fusedCount));
+    addAttribute("__padding", writer::WriteInline::create(Vectorsize));
+    addAttribute("__friction_law", writer::WriteInline::create(frictionLaw));
+    addAttribute("__quadrature_rule",
+                 writer::WriteInline::createString(std::string(drQuadRuleName(builtDRQuadRule()))));
     return writer;
   };
 }

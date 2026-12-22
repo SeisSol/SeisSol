@@ -190,6 +190,8 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
       faceIdentifiers[i] =
           (fault.globalId * 4 + fault.side) * copyCount + drFaceInformation[i].copy;
     }
+    checkpoint.setFrictionLaw(
+        static_cast<std::size_t>(seissolInstance.parameters().drParameters.frictionLawType));
     checkpoint.registerStorage("dynrup", storage, faceIdentifiers);
     dynrup.registerCheckpointVariables(checkpoint, storage);
   }
