@@ -313,4 +313,36 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
   }
 }
 
+TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
+          doctest::test_suite("initializer")) {
+  // one text, as the converter of the parameter file makes of OutputGroups = 1 2
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputgroups: 1 2
+  )");
+  ParameterReader reader(node, "", false);
+  const auto groups = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.groups;
+
+  CHECK(groups.size() == 2);
+  CHECK(groups.contains(1));
+  CHECK(groups.contains(2));
+}
+
+TEST_CASE("readOutputParameters: the wave field output writes all groups by default" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.groups.empty());
+}
+
 } // namespace seissol::unit_test

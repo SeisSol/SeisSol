@@ -367,7 +367,7 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
       reader->readWithDefault("integrationmask", std::string("0 0 0 0 0 0 0 0 0"));
   const auto integrationMask = quantityMasks(integrationMaskString, configs);
 
-  const auto groupsRaw = reader->readWithDefault("outputgroups", std::vector<int>());
+  const auto groupsRaw = reader->readList<int>("outputgroups");
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
 
   const auto vtkorder = reader->readWithDefault("wavefieldvtkorder", -1);
