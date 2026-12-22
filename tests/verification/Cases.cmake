@@ -317,6 +317,74 @@ seissol_add_comparison(
     LABELS "identity;dr")
 
 # ---------------------------------------------------------------------------
+# Stage 1: numerical fluxes. The mixed flux with the parts of another flux is
+# that flux, and a face map whose rules give every regular face a flux
+# (facemap-rusanov.yaml) does what the parameter file does, bit for bit. The
+# snapshot of the Rusanov flux shows that the flux of the parameters counts.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_RUSANOV "equations.numflux='rusanov'" "equations.numfluxnearfault='rusanov'")
+
+seissol_add_minitest(
+    NAME smoke-skew48-rusanov
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    SET ${SEISSOL_RUSANOV}
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;flux")
+seissol_add_minitest(
+    NAME smoke-skew48-mixed-rusanov
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    SET "equations.numflux='mixed'" "equations.fluxrpart=1"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;flux")
+seissol_add_comparison(
+    NAME bitwise-skew48-mixed-rusanov
+    REFERENCE smoke-skew48-rusanov
+    CANDIDATE smoke-skew48-mixed-rusanov
+    TOLERANCE 0
+    LABELS "bitwise;flux")
+seissol_add_minitest(
+    NAME smoke-skew48-mixed-godunov
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    SET "equations.numflux='mixed'" "equations.fluxgpart=1"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;flux")
+seissol_add_comparison(
+    NAME bitwise-skew48-mixed-godunov
+    REFERENCE smoke-skew48
+    CANDIDATE smoke-skew48-mixed-godunov
+    TOLERANCE 0
+    LABELS "bitwise;flux")
+seissol_add_minitest(
+    NAME smoke-skew48-facemap-mpi4
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    SET "MeshNml.FaceMapFile='facemap-rusanov.yaml'"
+    FILES facemap-rusanov.yaml
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi;flux")
+seissol_add_comparison(
+    NAME bitwise-skew48-facemap-mpi4
+    REFERENCE smoke-skew48-rusanov
+    CANDIDATE smoke-skew48-facemap-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;flux")
+
+# ---------------------------------------------------------------------------
 # Stage 1: simulation copies. Twice as many simulations as the configuration
 # fuses are held by two copies of every cell. Each simulation has to carry a
 # wave of its own, a zero state has to stay zero in every copy, and the copies
@@ -1012,6 +1080,22 @@ seissol_add_comparison(
     CANDIDATE rupture-lsw-iccombine-faces-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
+
+# The numerical flux of the faces near the fault and of the others, by the parameter file and by a
+# face map (see the numerical fluxes above).
+seissol_add_rupture(NAME rupture-lsw-rusanov FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_RUSANOV}
+                    LABELS flux)
+seissol_add_rupture(NAME rupture-lsw-facemap-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
+                    SET "MeshNml.FaceMapFile='facemap-rusanov.yaml'"
+                    FILES facemap-rusanov.yaml
+                    LABELS "mpi;flux")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-facemap-mpi4
+    REFERENCE rupture-lsw-rusanov
+    CANDIDATE rupture-lsw-facemap-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;flux")
 
 # The energy output, which sums over the cells and the faces of a rank and then
 # over the ranks, in another order on another number of them or of threads; the
