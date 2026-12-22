@@ -80,6 +80,7 @@ struct Run {
 
   [[nodiscard]] std::vector<std::array<double, 2>> pairs() const {
     std::vector<std::array<double, 2>> values;
+    values.reserve(ids.size());
     for (std::size_t i = 0; i < ids.size(); ++i) {
       values.push_back({storage.var<Pair>()[i][0], storage.var<Pair>()[i][1]});
     }
