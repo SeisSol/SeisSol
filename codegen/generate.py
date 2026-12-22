@@ -534,6 +534,7 @@ def main():
             args.matricesDir,
             targets,
         )
+        kernels.vtkproject.addIntegration(generator, adg, targets)
         kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
 
         # Common kernels
