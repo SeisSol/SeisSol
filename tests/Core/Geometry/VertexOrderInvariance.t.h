@@ -208,6 +208,9 @@ TEST_CASE("PUMLReader does not depend on the vertex order within a cell" *
       seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  seissolParameters.wavePropagation.freqCentral = 0.5;
+  seissolParameters.wavePropagation.freqRatio = 100;
   // varies inside the cells, so that the clustering sees the vertex order if it can
   seissolParameters.model.materialFileNames = {tpath("Testing/material-graded.yaml")};
   seissolParameters.wavePropagation.useCellHomogenizedMaterial = true;

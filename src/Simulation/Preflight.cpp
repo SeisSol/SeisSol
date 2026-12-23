@@ -624,6 +624,11 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
       database.setMaterialVector(&materials);
       database.evaluate(material, *queryGen);
 
+#pragma omp parallel for schedule(static)
+      for (std::size_t i = 0; i < materials.size(); ++i) {
+        materials[i].initialize(parameters.wavePropagation);
+      }
+
       for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
         const auto cell = chunk.first + cells[i];
         const double speed = materials[i].getMaxWaveSpeed();

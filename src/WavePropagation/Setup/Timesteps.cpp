@@ -142,6 +142,13 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       seissol::initializer::MaterialParameterDB<Material> parameterDB;
       parameterDB.setMaterialVector(&materials[set]);
       parameterDB.evaluate(*models(materialFile, {"x", "y", "z"}), *queryGens[set]);
+
+      // as for the run (see initializeCellMaterial): the waves of an anelastic material travel
+      // with the moduli of the attenuation fit, which are higher than those of its file
+#pragma omp parallel for schedule(static)
+      for (std::size_t i = 0; i < materials[set].size(); ++i) {
+        materials[set][i].initialize(wavePropagation);
+      }
     }
 
     for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
