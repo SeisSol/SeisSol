@@ -51,8 +51,8 @@ class TimeCluster : public AbstractTimeCluster {
   // Last correction time of the neighboring cluster with higher dt
   double lastSubTime_{0};
 
-  // The timestep of the largest neighbor. Not well-defined (and not used) for the largest local
-  // timecluster.
+  // The size of the step of the neighboring cluster with higher dt that starts at lastSubTime_,
+  // which the space-time predictor scales its time basis with. Not used without such a neighbor.
   double neighborTimestep_{0};
 
   bool usePlasticity_;

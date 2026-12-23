@@ -684,7 +684,11 @@ ActResult TimeCluster::act() {
 
 void TimeCluster::handleAdvancedPredictionTimeMessage(const NeighborCluster& neighborCluster) {
   if (neighborCluster.ct.maxTimeStepSize > ct_.maxTimeStepSize) {
+    // The neighbor has predicted the step that starts at its correction time. It cannot correct it
+    // before this cluster has predicted all of its steps inside it. The last step before the
+    // synchronization point is cut off there.
     lastSubTime_ = neighborCluster.ct.correctionTime;
+    neighborTimestep_ = neighborCluster.ct.timeStepSize(syncTime_);
   }
 }
 void TimeCluster::handleAdvancedCorrectionTimeMessage(const NeighborCluster& /*...*/) {
@@ -854,11 +858,8 @@ void TimeCluster::correct() {
 
 void TimeCluster::reset() {
   AbstractTimeCluster::reset();
-  // note: redundant computation, but it needs to be done somewhere
+  // each prediction of a larger neighbor sets the size of its step; without one, it is not used
   neighborTimestep_ = timeStepSize();
-  for (auto& neighbor : neighbors_) {
-    neighborTimestep_ = std::max(neighbor.ct.getTimeStepSize(), neighborTimestep_);
-  }
 }
 
 unsigned int TimeCluster::getClusterId() const { return clusterId_; }
