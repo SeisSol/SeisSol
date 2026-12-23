@@ -20,7 +20,6 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "Core/TimeStepping/Layout/LtsSetup.h"
-#include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cassert>
 #include <cstddef>

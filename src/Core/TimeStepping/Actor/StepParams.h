@@ -59,7 +59,9 @@ struct StepParams {
   /// 0 if there is no such neighbor.
   double subTimeStart{0};
 
-  /// Time scale of the derivatives received from the next-larger neighbor.
+  /// Size of the enclosing step of the next-larger neighbor, which the space-time predictor scales
+  /// its time basis with; as `timeStepSize`, it is the one that is left before the synchronization
+  /// time. The size of the step itself if there is no such neighbor.
   double neighborTimeStepSize{0};
 
   /// Whether the integrals accumulated for the next-larger neighbor start anew with this step.
