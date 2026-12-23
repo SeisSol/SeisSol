@@ -138,9 +138,12 @@ which are cubic polynomials in space and time: every configuration of the order
 rounding, for which the cases allow :math:`10^{-10}`, or :math:`10^{-5}` with one
 of the halves in single precision. The cells of the near half are thin, which
 puts the two halves into different clusters under the local time stepping of
-``matched-lts-*``. The ends of the mesh are open, and the solution does not hold
-there; but a step carries what happens at an end across one cell only, which keeps
-it away from the receivers for the six steps of the cases.
+``matched-lts-*``. These cases synchronize halfway as well, which cuts off the
+last step of the slower clusters there; what a cell takes from a neighbor in such
+a step shows at the receivers only in the steps after it. The ends of the mesh are
+open, and the solution does not hold there; but a step carries what happens at an
+end across one cell only, which keeps it away from the receivers for the six steps
+of the cases.
 
 Materials and plasticity
 ------------------------

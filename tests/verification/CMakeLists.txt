@@ -716,8 +716,12 @@ function(seissol_add_matched_waves)
   foreach (stepping gts lts)
     set(name matched-${stepping}-${MW_NEAR}-${MW_FAR})
     set(options "")
+    set(synchronization "")
     if (stepping STREQUAL "lts")
       set(options LTS)
+      # halfway, all cells synchronize (three of the six steps below): the last step before that is
+      # cut off, and what a cell takes from a neighbor in it shows at the receivers afterwards
+      set(synchronization "Output.ReceiverOutputInterval=9.1552734375e-05")
     endif()
     seissol_add_minitest(
         NAME ${name}
@@ -733,6 +737,7 @@ function(seissol_add_matched_waves)
         SET "equations.ConfigMap='2:${MW_FAR}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
             "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
             "IniCondition.filename='inicondition-matched.yaml'"
+            ${synchronization}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "exact;interaction;${stepping}")
