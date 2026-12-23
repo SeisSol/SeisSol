@@ -149,7 +149,7 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 periodicx72 periodic162 open96
+                fault2d-periodic mat48 mat324-lts periodicx72 periodic162 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial)
@@ -692,6 +692,68 @@ function(seissol_add_output_check)
       LABELS "verification;output;${OC_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"outputs-${OC_NAME}\", \"mesh\": \"${OC_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>)
+#
+# Two waves along x that cross the plane between cells of the configuration NEAR and those of FAR,
+# in the media of cases/material-matched-<media>.yaml. These match, so that the waves cross the
+# plane as if it was none, and they are polynomials that each of the configurations holds (see
+# cases/inicondition-matched.yaml): a run follows the exact solution up to the rounding, to which
+# run_case.py waves holds its receivers. matched-gts-<near>-<far> takes global time stepping,
+# matched-lts-<near>-<far> a local one that has a cluster on each side of the plane (see mat324-lts
+# in minimesh.py): there, the faster cells evaluate the predictor of a neighbor over their part of
+# its step, in the time basis of its configuration, before they convert it, and the slower ones read
+# what the faster ones have added up over several steps.
+# ---------------------------------------------------------------------------
+function(seissol_add_matched_waves)
+  cmake_parse_arguments(MW "" "NEAR;FAR;MEDIA" "" ${ARGN})
+  set(tolerance 1e-10)
+  if ("${MW_NEAR}:${MW_FAR}" MATCHES "f32")
+    set(tolerance 1e-5)
+  endif()
+  foreach (stepping gts lts)
+    set(name matched-${stepping}-${MW_NEAR}-${MW_FAR})
+    set(options "")
+    if (stepping STREQUAL "lts")
+      set(options LTS)
+    endif()
+    seissol_add_minitest(
+        NAME ${name}
+        MESH mat324-lts
+        PARAMETERS wave.par
+        MATERIAL material-matched-${MW_MEDIA}.yaml
+        FILES inicondition-matched.yaml
+        TIMESTEP 3.0517578125e-05
+        STEPS 6
+        ${options}
+        REQUIRE configuration=${MW_NEAR} configurations=${MW_FAR}
+        # the relaxation frequencies are read where a configuration of the run is anelastic
+        SET "equations.ConfigMap='2:${MW_FAR}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+            "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+            "IniCondition.filename='inicondition-matched.yaml'"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "exact;interaction;${stepping}")
+    add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py waves
+                     --name ${name}
+                     --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
+                     --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
+                     --speed 4000
+                     --impedance 1e7
+                     --tolerance ${tolerance}
+                     --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
+    set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+        SKIP_RETURN_CODE 77
+        FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
+        TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+        LABELS "verification;exact;interaction;${stepping}")
+    set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+        "    {\"name\": \"exact-${name}\", \"mesh\": \"mat324-lts\", \"requires\": []},\n")
+  endforeach()
 endfunction()
 
 # ---------------------------------------------------------------------------

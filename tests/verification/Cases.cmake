@@ -897,6 +897,11 @@ foreach (pair
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+
+  # The same pair in two media that match, so that waves cross the plane as if it was none, held
+  # against their exact solution, with global and with local time stepping.
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched})
 endforeach()
 
 # The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,

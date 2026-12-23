@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fluid for x < -37 and a solid beyond.
+# Compressional waves have the same speed (4000 m/s) and impedance (1e7 Pa s/m)
+# in both, so that the plane is none for those that cross it at a right angle:
+# see inicondition-matched.yaml.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2500.0
+        mu:     0.0
+        lambda: 4.0e10
+        Qp:     1.0e15
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2500.0
+        mu:     1.0e10
+        lambda: 2.0e10
+        Qp:     1.0e15
+        Qs:     1.0e15
+        c11: 4.0e+10
+        c12: 2.0e+10
+        c13: 2.0e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 4.0e+10
+        c23: 2.0e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 4.0e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 1.0e+10
+        c45: 0
+        c46: 0
+        c55: 1.0e+10
+        c56: 0
+        c66: 1.0e+10

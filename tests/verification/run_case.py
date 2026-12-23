@@ -3908,6 +3908,95 @@ def _command_plastic(args):
 
 
 # --------------------------------------------------------------------------
+# two waves against receivers
+# --------------------------------------------------------------------------
+
+
+def read_polynomials(path):
+    """The lists of coefficients of an easi file by the name they belong to, as
+    a !PolynomialMap takes them: from the highest power down."""
+    entry = re.compile(r"^\s*(\w+):\s*\[([^\]]*)\]\s*$", re.MULTILINE)
+    return {
+        name: [float(value) for value in values.split(",")]
+        for name, values in entry.findall(Path(path).read_text(encoding="utf-8"))
+    }
+
+
+def _command_waves(args):
+    """Hold the receivers of a case against the two waves along x that its
+    initial state splits into where the media match, that is, have the speed c
+    and the impedance Z all over: v1 = f(x - c t) + g(x + c t), and s_xx, or the
+    pressure of a fluid, is Z (g - f). The state is one of polynomials in x, the
+    stresses along the plane are half of s_xx, and all else is zero. What the
+    fluid in the pores of a medium does is not compared."""
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    state = read_polynomials(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    velocity = np.poly1d(state["v1"])
+    stress = np.poly1d(state["s_xx"]) / args.impedance
+    ahead, back = (velocity - stress) / 2.0, (velocity + stress) / 2.0
+
+    prefix = Path(parameters.get("Output", "OutputFile"))
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    deviations = {}
+    scales = {"velocity": 0.0, "stress": 0.0}
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        x = float(read_receiver_header(path)["x1"][0])
+        way = args.speed * rows[:, names.index("Time")]
+        forward, backward = ahead(x - way), back(x + way)
+        normal = args.impedance * (backward - forward)
+        exact = dict.fromkeys(("v2", "v3", "s_xy", "s_yz", "s_xz"), 0.0)
+        exact.update(
+            {
+                "v1": forward + backward,
+                "s_xx": normal,
+                "s_yy": normal / 2.0,
+                "s_zz": normal / 2.0,
+                "pprime": normal,
+            }
+        )
+        scales["velocity"] = max(scales["velocity"], np.max(np.abs(exact["v1"])))
+        scales["stress"] = max(scales["stress"], np.max(np.abs(normal)))
+        for column, name in enumerate(map(quantity_of, names)):
+            if name in exact:
+                deviation = np.max(np.abs(rows[:, column] - exact[name]))
+                deviations[name] = _larger(deviations.get(name, 0.0), float(deviation))
+    deviations = {
+        name: float(value / scales["velocity" if name.startswith("v") else "stress"])
+        for name, value in deviations.items()
+    }
+    print(
+        "deviations from the two waves, relative to the largest velocity and stress: "
+        + ", ".join(f"{name}={value:.3g}" for name, value in deviations.items())
+    )
+    problems = [
+        f"{name} deviates by {value:.3g}, above {args.tolerance:.3g}"
+        for name, value in deviations.items()
+        if not value <= args.tolerance
+    ]
+    result["status"] = "run"
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
 # outputs against receivers
 # --------------------------------------------------------------------------
 
@@ -4465,6 +4554,24 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    waves = commands.add_parser(
+        "waves",
+        help="hold a state of polynomials in matching media against the two waves "
+        "along x it splits into",
+    )
+    waves.add_argument("--name", required=True)
+    waves.add_argument("--case-result", required=True)
+    waves.add_argument("--work", required=True)
+    waves.add_argument(
+        "--speed", type=float, required=True, help="of the waves, in all of the media"
+    )
+    waves.add_argument(
+        "--impedance", type=float, required=True, help="of all of the media"
+    )
+    waves.add_argument("--tolerance", type=float, required=True)
+    waves.add_argument("--result")
+    waves.set_defaults(func=_command_waves)
 
     outputs = commands.add_parser(
         "outputs",

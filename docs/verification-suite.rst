@@ -15,9 +15,9 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of materials and
-plasticity; :doc:`verification-exact-solutions` describes those of dynamic
-rupture.
+of the wave field and of the free surface, and its cases of several
+configurations, of materials and of plasticity;
+:doc:`verification-exact-solutions` describes those of dynamic rupture.
 
 Running the suite
 -----------------
@@ -119,6 +119,28 @@ the start of a time step only weakly, and the receivers sample the predictor.
 With local time stepping, a cell adds up its own, wider time steps, so the time
 integrals agree to the first order in the time step only. A quantity that the
 receivers record and no output holds is an error as well.
+
+Several configurations in one run
+---------------------------------
+
+A build that holds several configurations whose cells can be face neighbors, as
+those of the set ``ci-interaction`` (see :ref:`several_configurations`), runs the
+cases ``interaction-*``: the two halves of a mesh are in different
+configurations, so that the material, the order and the precision change across
+the plane between them.
+
+``matched-gts-*`` and ``matched-lts-*`` hold the receivers of such a run against an
+exact solution (``run_case.py waves``). The two halves have the same velocity of
+the P waves and the same impedance, so that a P wave crosses the plane as if it
+was none. The initial state splits into two such waves, one in either direction,
+which are cubic polynomials in space and time: every configuration of the order
+4 or above holds them and advances them without an error. What is left is the
+rounding, for which the cases allow :math:`10^{-10}`, or :math:`10^{-5}` with one
+of the halves in single precision. The cells of the near half are thin, which
+puts the two halves into different clusters under the local time stepping of
+``matched-lts-*``. The ends of the mesh are open, and the solution does not hold
+there; but a step carries what happens at an end across one cell only, which keeps
+it away from the receivers for the six steps of the cases.
 
 Materials and plasticity
 ------------------------

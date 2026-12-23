@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Two waves of compression along x, f(x - c t) and g(x + c t), in the media of
+# material-matched-*.yaml, which all have the speed c = 4000 m/s and the
+# impedance Z = 1e7 Pa s/m: v1 = f + g, and s_xx, or the pressure of a fluid, is
+# Z (g - f). Both are cubic in x and t, which a method of order 4 or above
+# solves for without an error: any difference to the solution is one of the
+# rounding, or a mistake. The stresses along the plane of the waves are half of
+# s_xx, as in a solid with lambda = 2 mu.
+!Switch
+[v1, s_xx, s_yy, s_zz, pprime]: !AffineMap
+  matrix:
+    x: [1.0, 0.0, 0.0]
+  translation:
+    x: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [-2.0e-10, 1.1e-7, 1.0e-6, 3.0e-4]
+      s_xx: [-2.2e-2, -1.0e-1, -70.0, 1000.0]
+      s_yy: [-1.1e-2, -5.0e-2, -35.0, 500.0]
+      s_zz: [-1.1e-2, -5.0e-2, -35.0, 500.0]
+      pprime: [-2.2e-2, -1.0e-1, -70.0, 1000.0]
+[s_xy, s_yz, s_xz, v2, v3, p, v1_f, v2_f, v3_f]: !ConstantMap
+  map:
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+    v2: 0.0
+    v3: 0.0
+    p: 0.0
+    v1_f: 0.0
+    v2_f: 0.0
+    v3_f: 0.0

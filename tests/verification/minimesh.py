@@ -330,6 +330,23 @@ PRESETS["box48-lts"] = replace(
     PRESETS["box48-relabel"], name="box48-lts", planes=(("x", (-50.0, -42.0, 50.0)),)
 )
 
+# two material groups separated by a plane, the cells of the near one so thin that
+# the plane also separates two clusters of local time stepping, whichever side is
+# of the higher order. A step carries what happens at the outer ends of the mesh
+# across one cell: three layers of cubes to each side of the plane keep it from
+# the receivers next to the plane for six steps. One of the receivers of the
+# cases lies in the near half, the others in the far one.
+PRESETS["mat324-lts"] = Spec(
+    name="mat324-lts",
+    cells=(6, 3, 3),
+    size=(186.0, 100.0, 100.0),
+    origin=(-52.0, -50.0, -50.0),
+    boundary=(("xmin", 5), ("xmax", 5)),
+    group_splits=(("x", None),),
+    periodic=(False, True, True),
+    planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of
