@@ -21,6 +21,9 @@ SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law o
 rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
 ``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
 
+It also stops if the hydraulic and the thermal diffusivity are equal, or nearly so, at a point of the
+fault. The pore pressure there used to be inaccurate, or not a number.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

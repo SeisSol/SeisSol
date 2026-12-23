@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace seissol::dr::friction_law::tp {
@@ -86,6 +87,24 @@ class GaussianHeatSource {
   private:
   std::vector<RealT> values_;
 };
+
+/**
+ * How far the hydraulic diffusivity has to lie from the thermal one, relative to it.
+ *
+ * ThermalPressurization takes the pore pressure out of
+ * \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$, where
+ * \f$\Lambda^\prime = \Lambda \alpha_{th} / (\alpha_{hy} - \alpha_{th})\f$. The closer the two
+ * diffusivities, the more digits of the pressure cancel, and if they are equal, it is not a number.
+ * Beyond this distance, its error stays below one per cent.
+ */
+template <typename RealT>
+constexpr RealT MinDiffusivityDistance = 10000 * std::numeric_limits<RealT>::epsilon();
+
+/// Whether the two diffusivities lie far enough apart; see MinDiffusivityDistance.
+template <typename RealT>
+bool diffusivitiesDiffer(RealT hydraulic, RealT thermal) {
+  return std::abs(hydraulic - thermal) > MinDiffusivityDistance<RealT> * thermal;
+}
 
 } // namespace seissol::dr::friction_law::tp
 
