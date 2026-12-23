@@ -386,6 +386,7 @@ void SyntheticData<Cfg>::initPlasticity() {
               cohesion);
     std::fill(std::begin(data.sinAngularFriction), std::end(data.sinAngularFriction), 0);
     std::fill(std::begin(data.mufactor), std::end(data.mufactor), muFactor);
+    data.updateYieldMargin();
   }
 }
 

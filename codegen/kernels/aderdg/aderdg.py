@@ -1687,7 +1687,15 @@ class ADERDGBase(ABC):
         term indexed by the face modes and the quantities, "mq"."""
         return self.traceReflection[self.t("mn")] * trace["nq"]
 
-    def traceCorrector(self, face, ownTrace=None, neighborTrace=None, operands=None):
+    def traceCorrector(
+        self,
+        face,
+        ownTrace=None,
+        neighborTrace=None,
+        operands=None,
+        target=None,
+        accumulate=True,
+    ):
         """What the corrector of one face adds to the field the faces lift into:
         the flux of the two traces of the face, lifted into the cell, less the
         normal flux of the cell's own trace, since the volume term is in the
@@ -1710,12 +1718,13 @@ class ADERDGBase(ABC):
 
         `operands` are the tensors of the face it reads the operator of the
         corrector from (faceOperands); the ones of the single face a kernel
-        applies otherwise.
+        applies otherwise. `target` takes the place of the field, and is
+        written instead of added to without `accumulate`.
         """
         own = self.faceTrace if ownTrace is None else ownTrace
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
         operands = operands or {}
-        target = self.extendedQTensor()
+        target = self.extendedQTensor() if target is None else target
         jump = self.definedOnce(self.traceJump)
         if self.nodalFaceFlux:
             statements = [jump["mq"] <= self.reflectedTrace(neighbor) - own["mq"]]
@@ -1726,14 +1735,15 @@ class ADERDGBase(ABC):
                 self.faceLift(face),
                 operands.get("coefficients", self.fluxCoefficients),
                 rotation=operands.get("rotation"),
+                accumulate=accumulate,
             )
         statements = [jump["mq"] <= own["mq"] - self.reflectedTrace(neighbor)]
         product = self.definedOnce(self.traceProduct)
         fluxMatrix = operands.get("fluxMatrix", self.AplusT)
+        lifted = self.traceLift[face][self.t("km")] * product["mp"]
         return statements + [
             product["mp"] <= jump["mq"] * fluxMatrix["qp"],
-            target["kp"]
-            <= target["kp"] + self.traceLift[face][self.t("km")] * product["mp"],
+            target["kp"] <= (target["kp"] + lifted if accumulate else lifted),
         ]
 
     def faceDerivativeTraces(self):
@@ -1834,7 +1844,21 @@ class ADERDGBase(ABC):
 
     def faceCorrectorsStatements(self):
         """The correctors of the four faces of a cell (traceCorrector), each
-        with the operands of its face (_configureFusedFaces)."""
+        with the operands of its face (_configureFusedFaces).
+
+        Where the faces lift into the field itself, they are summed among
+        themselves first and added to it once, as on the host. What a face adds
+        is the lift of a jump, some units of the last place of the field in
+        single precision, and most of it cancels between the faces of a cell.
+        Rounded to the field one by one, the faces leave an error behind that
+        adds up from step to step: a wave grows by 1e-8 of its size in each."""
+        target = self.extendedQTensor()
+        summed = target is self.Q
+        update = (
+            self.definedOnce(self.fieldUpdate("faceUpdate", self.numQuantities()))
+            if summed
+            else target
+        )
         statements = []
         for face in range(4):
             statements += self.traceCorrector(
@@ -1842,7 +1866,11 @@ class ADERDGBase(ABC):
                 ownTrace=self.faceTraces[face],
                 neighborTrace=self.faceTracesNeighbor[face],
                 operands=self.faceOperands(face),
+                target=update,
+                accumulate=not summed or face > 0,
             )
+        if summed:
+            statements.append(target["kp"] <= target["kp"] + update["kp"])
         return statements
 
     def faceCorrectorTables(self):
@@ -1992,6 +2020,7 @@ class ADERDGBase(ABC):
         structures=None,
         voigt=None,
         temporaries=None,
+        accumulate=True,
     ):
         """One face contribution where the operator varies along the face.
 
@@ -2012,7 +2041,8 @@ class ADERDGBase(ABC):
         those of the flux where not given, and `voigt` the inverse Voigt
         weights the field reaches the face with, all of them where not given.
         `temporaries` are the four the field passes through, the ones of the
-        flux where not given.
+        flux where not given. Without `accumulate`, the target is written
+        instead of added to.
         """
         rotation = self.faceRotation() if rotation is None else rotation
         structures = self.fluxStructure if structures is None else structures
@@ -2040,7 +2070,10 @@ class ADERDGBase(ABC):
             )
             first = False
         statements.append(faceBack["np"] <= faceProduct["nl"] * rotation[back])
-        statements.append(target["kp"] <= target["kp"] + lift * faceBack["np"])
+        lifted = lift * faceBack["np"]
+        statements.append(
+            target["kp"] <= (target["kp"] + lifted if accumulate else lifted)
+        )
         return statements
 
     def solverCoefficientCount(self):
@@ -2114,6 +2147,19 @@ class ADERDGBase(ABC):
             self.Q.optPos(),
             shape,
             spp=spp,
+            temporary=True,
+        )
+
+    def fieldUpdate(self, name, columns):
+        """A temporary of the modes of the cell by `columns` quantities: what a
+        kernel sums before it adds it to a field."""
+        return OptionalDimTensor(
+            name,
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.num3DBasisFunctions(), columns),
+            alignStride=True,
             temporary=True,
         )
 

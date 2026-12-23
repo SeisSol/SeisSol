@@ -945,7 +945,10 @@ class TestTraceReflection:
         assert set(recorder.kernels["gpu_faceDerivatives"]) == perFace
         traces = _written(recorder.kernels["gpu_faceTraces"])
         assert traces == [f"faceTraces({face})" for face in range(4)]
-        assert _written(recorder.kernels["gpu_faceCorrectors"]).count("Q") == 4
+        # the four corrections go into one sum
+        corrected = _written(recorder.kernels["gpu_faceCorrectors"])
+        sums = [name for name in corrected if name.startswith("faceUpdate")]
+        assert len(sums) == 4 and len(set(sums)) == 1
 
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
     @pytest.mark.parametrize("order", [4, 6])
@@ -982,6 +985,28 @@ class TestTraceReflection:
         adg.addTraces(recorder, ["cpu", "gpu"])
         traces = _written(recorder.kernels["gpu_faceTraces"])
         assert traces == [f"faceTraces({face})" for face in range(4)]
+
+
+class TestSumsBeforeTheField:
+    """What a step adds to the field is small against it. In single precision,
+    the terms of it below the last place of the field are lost where the device
+    adds them one by one, with the same sign in every step, so that a wave
+    gains or loses energy (chainVolume, faceCorrectorsStatements). Its kernels
+    sum them first and add the sum to the field at the end."""
+
+    @pytest.mark.parametrize("nodal", [False, True])
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    @pytest.mark.parametrize("kernel", ["gpu_derivative", "gpu_faceCorrectors"])
+    def test_the_field_takes_one_sum(self, kernel, basis, nodal):
+        adg = TestTraceReflection._elastic(basis, 4, nodal=nodal)
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        statements = recorder.kernels[kernel]
+        assert _written(statements).count("Q") == 1
+        field, *added = statements[-1].rightTerm()
+        assert field.name() == "Q"
+        assert len(added) == 1
 
 
 class TestOwnAddressing:

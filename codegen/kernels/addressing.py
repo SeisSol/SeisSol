@@ -18,6 +18,10 @@ the distance from one cell to the next. overLayer states the operands of such a
 kernel that way. The distance is an argument of the kernel, since SeisSol lays
 out what a cell holds: an operand may be a member of a larger struct.
 
+A kernel that runs over some of the cells only, e.g. those with plasticity,
+finds the data of all its operands by one list of the numbers of these cells:
+overCells states its operands that way.
+
 What a cell finds elsewhere -- the trace a neighbor wrote, a buffer that some
 cells have and others do not -- stays in a table. The code that starts a kernel
 hands it either form (see Core/Memory/Batch/BatchData.h).
@@ -26,7 +30,7 @@ hands it either form (see Core/Memory/Batch/BatchData.h).
 import copy
 
 from yateto.ast.node import IndexedTensor
-from yateto.type import RUNTIME, strided
+from yateto.type import RUNTIME, indexed, strided
 
 
 def supported(exporter):
@@ -41,6 +45,19 @@ def overLayer(statements, tables=()):
     order the layer stores them: with every operand that a cell holds itself
     addressed by the number of the cell, and the ones in `tables` through a
     table of pointers as before."""
+    return addressedBy(strided(stride=RUNTIME), statements, tables)
+
+
+def overCells(statements):
+    """The statements of a kernel that runs over some cells of a layer, given
+    by the list of their numbers (the elementIndices of the kernel), where the
+    cells hold all operands themselves."""
+    return addressedBy(indexed(stride=RUNTIME), statements)
+
+
+def addressedBy(addressing, statements, tables=()):
+    """The statements with every operand that differs from cell to cell
+    addressed as `addressing` states, except for those in `tables`."""
     tables = {tensor.name() for tensor in tables}
     # one tensor per operand, whatever the number of its occurrences
     addressed = {}
@@ -60,7 +77,7 @@ def overLayer(statements, tables=()):
             name = node.tensor.name()
             if name not in addressed:
                 addressed[name] = copy.copy(node.tensor)
-                addressed[name].addressing = strided(stride=RUNTIME)
+                addressed[name].addressing = addressing
             node.tensor = addressed[name]
         for child in node:
             address(child)

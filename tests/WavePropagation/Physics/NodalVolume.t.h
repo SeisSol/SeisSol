@@ -87,7 +87,7 @@ void compareAgainstModal() {
     double gradients[3][3];
     for (auto& row : gradients) {
       for (auto& value : row) {
-        value = gauss(rng);
+        value = gauss(rng) / CellSize;
       }
     }
 

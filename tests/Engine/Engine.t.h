@@ -21,8 +21,6 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Physics/CommonDatastructures.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/BoxSimulation.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -131,11 +129,10 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
 #endif
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
-    // (a box has no material for a poroelastic one, see solver::BoxSimulation; the unknowns of a
-    // damaged one are strains, so that the constant state is a uniform strain, which the rows of
-    // cubes of different stiffness answer with different stresses: no equilibrium)
-    if constexpr (model::MaterialOf<Cfg>::Type != model::MaterialType::Poroelastic &&
-                  model::MaterialOf<Cfg>::Type != model::MaterialType::Damage) {
+    // (the unknowns of a damaged solid are strains, so that the constant state is a uniform strain,
+    // which the rows of cubes of different stiffness answer with different stresses: that is no
+    // equilibrium)
+    if constexpr (model::MaterialOf<Cfg>::Type != model::MaterialType::Damage) {
       const auto config = configIdOf<Cfg>();
       CAPTURE(config);
       // twice in the same process: nothing of the first simulation may stay behind

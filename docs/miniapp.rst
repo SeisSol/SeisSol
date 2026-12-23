@@ -58,6 +58,7 @@ Kernel          Description
 
 Kernels can be chained with commas: ``local,neigh,neigh_dr`` runs ``local``, then ``neigh``, then ``neigh_dr`` in each repetition.
 ``plast`` and ``plast_yield`` need different cells, and cannot be chained with each other.
+The cells of ``plast`` are far from yielding, like most cells of a simulation: on the host, and on a GPU with one kernel for the correction (see ``DEVICE_CODEGEN`` in :ref:`build_parameters`), their correction ends with a bound of their stress, before the yield criterion at their nodes.
 
 Modes
 ~~~~~
@@ -70,7 +71,7 @@ The proxy runs the kernels in one of three modes (``--mode``):
   The cells are those of a periodic box of cubes, each cut into six tetrahedra, with about the given number of cells on each rank (a slab of the box along x).
   The rows of cubes along y alternate between four materials, whose wave speeds give three time clusters with a rate of 2, with a quarter, a half and a quarter of the cells.
   A step is a time step of the largest cluster, in which the others take two and four steps; the time is that of the slowest rank, and the FLOPs those of all ranks.
-  The engine mode runs on the device in a GPU build (with an MPI that reads the buffers on the device, for several ranks), and not for poroelastic configurations; run it with ``mpirun`` for several ranks, e.g. ``mpirun -n 4 ./proxyseissol 100000 10 all --mode=engine``.
+  The engine mode runs on the device in a GPU build (with an MPI that reads the buffers on the device, for several ranks); run it with ``mpirun`` for several ranks, e.g. ``mpirun -n 4 ./proxyseissol 100000 10 all --mode=engine``.
 
 The kernel and the cluster mode count the same FLOPs for the same kernels; the friction law counts none.
 Mini SeisSol runs in the cluster mode.

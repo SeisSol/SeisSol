@@ -252,6 +252,18 @@ PRESETS = {
         group_splits=(("x", None),),
         periodic=(False, True, True),
     ),
+    # fault1d with a third of the cells in a group of their own, on both sides
+    # of the fault, for a fault that crosses from one configuration to another:
+    # group 1 at y < -50/3, with a fault receiver in either group
+    "fault1d-across": Spec(
+        name="fault1d-across",
+        cells=(4, 3, 3),
+        size=(400.0 / 3.0, 100.0, 100.0),
+        boundary=(("xmin", 5), ("xmax", 5)),
+        faults=(("x", None),),
+        group_splits=(("y", 1),),
+        periodic=(False, True, True),
+    ),
     # fault1d drawn out across the fault, for anelastic and porous media: the
     # outflow planes absorb the shear wave of the unrelaxed impedance Z_U, and
     # reflect (Z_U - Z) / (Z_U + Z) of one that relaxes to Z. Six cells on

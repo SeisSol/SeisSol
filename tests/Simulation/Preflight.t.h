@@ -170,9 +170,13 @@ TEST_CASE("An error stops the check, and its report says which and where" *
   CHECK(WIFEXITED(status));
   CHECK(WEXITSTATUS(status) == 1);
 
-  const std::ifstream stream(reportPath);
   std::stringstream content;
-  content << stream.rdbuf();
+  {
+    // (closed again before the file is removed; a network file system keeps an open one under
+    // another name, and its directory stays)
+    const std::ifstream stream(reportPath);
+    content << stream.rdbuf();
+  }
   const auto report = content.str();
   CHECK(report.find("\"status\": \"failed\"") != std::string::npos);
   CHECK(report.find("\"stoppedAt\": \"parameters\"") != std::string::npos);

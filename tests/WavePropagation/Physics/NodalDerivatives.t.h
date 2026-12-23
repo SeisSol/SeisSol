@@ -375,7 +375,7 @@ inline auto randomGradients(std::mt19937& rng) -> Eigen::Matrix3d {
   Eigen::Matrix3d gradients;
   for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
     for (std::size_t component = 0; component < Cell::Dim; ++component) {
-      gradients(dim, component) = gauss(rng);
+      gradients(dim, component) = gauss(rng) / CellSize;
     }
   }
   return gradients;

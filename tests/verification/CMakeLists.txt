@@ -40,7 +40,8 @@ else()
 endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
-    "Timeout in seconds for a single verification case")
+    "Timeout in seconds for a single verification case; one of order 7 or 8, and one whose cells \
+hold a material that varies inside them or are curved, gets four times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -155,7 +156,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial)
+                fault1d-long fault1d-long-bimaterial fault1d-across)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -223,10 +224,11 @@ add_test(NAME verification.faultreceivers
                  ${SEISSOL_MINIMESH_DIR}/fault1d.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long.puml.h5
-                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5)
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5)
 set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
-                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial"
+                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
                      LABELS "verification;smoke;dr")
 
 # the receivers of the rupture front along y, spread out along it
@@ -466,7 +468,7 @@ function(seissol_add_minitest)
       FIXTURES_SETUP case.${SEISSOL_VERIFICATION_CONFIG}.${MT_NAME}
       FIXTURES_REQUIRED "minimesh.${MT_MESH};verification"
       PROCESSORS ${slots}
-      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      TIMEOUT ${SEISSOL_CASE_TIMEOUT}
       LABELS "verification;${MT_LABELS}")
 
   string(REPLACE ";" "\", \"" requires_json "${MT_REQUIRE}")
@@ -518,7 +520,7 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
-#                        [SCALE value|column] [ENERGIES tolerance]
+#                        [SCALE value|column|vector] [ENERGIES tolerance]
 #                        [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
@@ -531,7 +533,9 @@ endfunction()
 # the opposite sign of the candidate, for a candidate that states them in a
 # frame of the other orientation. SCALE column relates a difference to the
 # largest value of its column rather than to the two values, for runs that
-# differ by rounding, which a value that passes through zero would magnify.
+# differ by rounding, which a value that passes through zero would magnify, and
+# SCALE vector to the largest value of all components of the vector or tensor
+# the column belongs to, whose rounding even its smallest component takes.
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
@@ -1193,6 +1197,12 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
+  # a run of order 7 or 8 takes several times as long as one of order 6, and so does one that forms
+  # its operator at the points of a cell
+  set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7 OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
+    math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+  endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
   set(SEISSOL_VERIFICATION_SUFFIX "<${SEISSOL_VERIFICATION_CONFIG}>")
   set(SEISSOL_VERIFICATION_DIR ${CMAKE_CURRENT_BINARY_DIR}/${SEISSOL_VERIFICATION_CONFIG})

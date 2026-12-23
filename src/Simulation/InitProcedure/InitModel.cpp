@@ -57,9 +57,11 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utils/logger.h>
+#include <variant>
 #include <vector>
 
 namespace seissol::initializer::initprocedure {
@@ -86,6 +88,36 @@ std::vector<T> queryDB(const std::shared_ptr<seissol::initializer::QueryGenerato
   parameterDB.setMaterialVector(&vectorDB);
   parameterDB.evaluate(*seissol::data::buildReader(fileName, {"x", "y", "z"}, easi), *queryGen);
   return vectorDB;
+}
+
+/// Fits the materials `sets`, one set per material file, as the parameters `wavePropagation` ask.
+template <typename MaterialT>
+void initializeAll(std::vector<std::vector<MaterialT>>& sets,
+                   const parameters::WavePropagationParameters& wavePropagation) {
+  for (auto& materials : sets) {
+#pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < materials.size(); ++i) {
+      materials[i].initialize(wavePropagation);
+    }
+  }
+}
+
+/// The material of the cells `cells` at the points `points` of each of their faces (see
+/// FacePointGenerator), per material file of the simulations.
+template <typename MaterialT>
+std::vector<std::vector<MaterialT>>
+    materialAtFaces(seissol::SeisSol& seissolInstance,
+                    const seissol::initializer::CellToVertexArray& cells,
+                    const seissol::initializer::FacePoints& points) {
+  const auto& seissolParams = seissolInstance.parameters();
+  const auto generator = std::make_shared<seissol::initializer::FacePointGenerator>(cells, points);
+  std::vector<std::vector<MaterialT>> sets;
+  for (const auto& file :
+       parameters::SimulationFiles(seissolParams.model.materialFileNames).files) {
+    sets.push_back(queryDB<MaterialT>(generator, file, seissolInstance.easi()));
+  }
+  initializeAll(sets, seissolParams.wavePropagation);
+  return sets;
 }
 
 /// Sets the materials of the cells of the configuration `Cfg`. The cells of the mesh are given by
@@ -153,27 +185,12 @@ void initializeCellMaterialOfConfig(
   // inside the cells: the flux of a face is integrated at points of its own, and the two cells
   // sharing a face each see the material of their own side there.
   if constexpr (NodalFlux<Cfg>) {
-    const auto faceQueryGen = std::make_shared<seissol::initializer::FacePointGenerator>(
-        ctvOfConfig, seissol::initializer::fluxPoints<Cfg>());
-    for (const auto& materialFile : materialFiles.files) {
-      faceSamples.of<Cfg>().flux.push_back(
-          queryDB<MaterialT>(faceQueryGen, materialFile, seissolInstance.easi()));
-    }
+    faceSamples.of<Cfg>().flux = materialAtFaces<MaterialT>(
+        seissolInstance, ctvOfConfig, seissol::initializer::fluxPoints<Cfg>());
   }
 
-  const auto initializeAll = [&](std::vector<std::vector<MaterialT>>& sets) {
-    for (auto& materials : sets) {
-#pragma omp parallel for schedule(static)
-      for (size_t i = 0; i < materials.size(); ++i) {
-        materials[i].initialize(seissolParams.wavePropagation);
-      }
-    }
-  };
-  initializeAll(materialsDB);
-  initializeAll(nodalMaterialsDB);
-  if constexpr (NodalFlux<Cfg>) {
-    initializeAll(faceSamples.of<Cfg>().flux);
-  }
+  initializeAll(materialsDB, seissolParams.wavePropagation);
+  initializeAll(nodalMaterialsDB, seissolParams.wavePropagation);
   // the samples of the cell `queried` among the queried ones with the material file `file`
   const auto samplesOf = [&](std::size_t file, std::size_t queried) {
     return &nodalMaterialsDB[file][queried * LTS::MaterialNodes<Cfg>];
@@ -275,6 +292,67 @@ void initializeCellMaterialOfConfig(
   }
 }
 
+/// Queries the material of those cells of the configuration `Cfg` again that are next to a cell of
+/// another configuration whose faces carry their flux at other points (FaceSamplesOf::
+/// atOtherPoints), at the points of that cell. The cells of the configuration are given as in
+/// initializeCellMaterialOfConfig, which has set `faceSamples` up for all configurations before.
+template <typename Cfg>
+void sampleAtPointsOfNeighbors(seissol::SeisSol& seissolInstance,
+                               const seissol::initializer::CellToVertexArray& ctv,
+                               const std::vector<std::size_t>& cells,
+                               FaceSamples& faceSamples) {
+  if constexpr (NodalFlux<Cfg>) {
+    // by the number of points of a face: the points, and which of the queried cells need them
+    struct Request {
+      seissol::initializer::FacePoints points;
+      std::set<std::size_t> queried;
+    };
+    std::map<std::size_t, Request> requests;
+    forEachConfig([&](auto neighborCfg) {
+      using NeighborCfg = decltype(neighborCfg);
+      if constexpr (NodalFlux<NeighborCfg> && FluxFaceNodes<NeighborCfg> != FluxFaceNodes<Cfg>) {
+        std::set<std::size_t> queried;
+        for (const auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(Ghost)) {
+          if (layer.getIdentifier().config != configIdOf<NeighborCfg>()) {
+            continue;
+          }
+          const auto* cellInformation = layer.var<LTS::CellInformation>();
+          const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+          for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+            for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+              if (isInternalFaceType(cellInformation[cell].faceTypes[side]) &&
+                  cellInformation[cell].neighborConfigIds[side] == configIdOf<Cfg>()) {
+                const auto position = secondaryInformation[cell].faceNeighbors[side];
+                queried.insert(faceSamples.cellOf.at(position.color).at(position.cell));
+              }
+            }
+          }
+        }
+        if (!queried.empty()) {
+          auto& request = requests[FluxFaceNodes<NeighborCfg>];
+          request.points = seissol::initializer::fluxPoints<NeighborCfg>();
+          request.queried.merge(queried);
+        }
+      }
+    });
+
+    auto& samples = faceSamples.of<Cfg>();
+    for (const auto& [pointCount, request] : requests) {
+      auto& others = samples.atOtherPoints[pointCount];
+      std::vector<std::size_t> sampledCells;
+      sampledCells.reserve(request.queried.size());
+      for (const auto queried : request.queried) {
+        others.cellOf[queried] = sampledCells.size();
+        sampledCells.push_back(cells[queried]);
+      }
+      others.flux = materialAtFaces<typename FaceSamplesOf<Cfg>::MaterialT>(
+          seissolInstance,
+          seissol::initializer::CellToVertexArray::subset(ctv, sampledCells),
+          request.points);
+    }
+  }
+}
+
 FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
   const auto& meshReader = seissolInstance.meshReader();
   initializer::MemoryManager& memoryManager = seissolInstance.memoryManager();
@@ -332,6 +410,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
     cellConfigs[ghostOffset + ghost] =
         runConfigs.configOfCell(ghostGroups[ghost], ghostVariants[ghost]);
   }
+  std::vector<std::vector<std::size_t>> cellsOfConfig(std::variant_size_v<ConfigVariant>);
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     bool hasCells = false;
@@ -340,7 +419,7 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
           hasCells || (layer.getIdentifier().config == configIdOf<Cfg>() && layer.size() > 0);
     }
     if (hasCells) {
-      std::vector<std::size_t> cells;
+      auto& cells = cellsOfConfig[configIdOf<Cfg>()];
       for (std::size_t cell = 0; cell < ctv.size; ++cell) {
         if (cellConfigs[cell] == configIdOf<Cfg>()) {
           cells.push_back(cell);
@@ -349,6 +428,11 @@ FaceSamples initializeCellMaterial(seissol::SeisSol& seissolInstance) {
       initializeCellMaterialOfConfig<Cfg>(
           seissolInstance, ctv, cells, ghostOffset, ghostIdxMap, faceSamples);
     }
+  });
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    sampleAtPointsOfNeighbors<Cfg>(
+        seissolInstance, ctv, cellsOfConfig[configIdOf<Cfg>()], faceSamples);
   });
   return faceSamples;
 }

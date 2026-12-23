@@ -10,13 +10,19 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/Executor.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 
+#include <array>
 #include <cstddef>
 
 namespace seissol::solver {
+
+/// What a stage counts in the cells it works on, e.g. for the FLOPs it takes: two sums over the
+/// cells, whose meaning is up to the stage.
+using CellCounts = std::array<std::size_t, 2>;
 
 /// What a cell cluster sees of a cell stage, whatever the configuration of its cells.
 class CellStageBase {
@@ -36,7 +42,7 @@ class CellStageBase {
   virtual void beginCorrection(const StepParams& /*params*/) {}
 
   /// the correction ends, on the host, with the sum of the counts its cells returned
-  virtual void endCorrection(std::size_t /*count*/) {}
+  virtual void endCorrection(const CellCounts& /*counts*/) {}
 
   /// the work on all cells after the correction of the step `params`, on the device; `recurring`
   /// tells whether the width of the step recurs, so that a recording of its work pays off
@@ -44,8 +50,9 @@ class CellStageBase {
                              bool /*recurring*/,
                              parallel::runtime::StreamRuntime& /*runtime*/) {}
 
-  /// a correction gets planned, on the host and also for the device, e.g. to count its FLOPs
-  virtual void countCorrection() {}
+  /// a correction on `executor` gets planned, e.g. to count its FLOPs (also when a replay of a
+  /// recording does the work on the device, instead of correctDevice())
+  virtual void countCorrection(Executor /*executor*/) {}
 
   /// the end of a phase of the simulation, e.g. to collect what the device counted
   virtual void finishPhase() {}
@@ -62,8 +69,8 @@ class CellStage : public CellStageBase {
   [[nodiscard]] ConfigId config() const final { return configIdOf<Cfg>(); }
 
   /// the work on the cell `cell`, with its data `data`, after its correction on the host; returns
-  /// a count that the cluster sums up over the cells for endCorrection()
-  virtual std::size_t correctCell(std::size_t cell, LTS::Ref<Cfg>& data) = 0;
+  /// counts that the cluster sums up over the cells for endCorrection()
+  virtual CellCounts correctCell(std::size_t cell, LTS::Ref<Cfg>& data) = 0;
 };
 
 } // namespace seissol::solver

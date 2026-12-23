@@ -451,6 +451,10 @@ def main():
     # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
     # its number, rather than through a table of pointers per operand (see kernels.addressing).
     ownAddressing = False
+    # Whether TensorForge generates the plastic correction for the device as one kernel (see
+    # kernels.plasticity.wholeCorrection): the kernel reads the stress of a cell first and writes it
+    # last, and a TensorForge without the feature staged_writes leaves what it writes in a copy.
+    plasticityKernel = False
 
     if "gpu" in targets:
         device_codegen = re.split(r"[,;]", cmdLineArgs.device_codegen.replace(" ", ""))
@@ -480,6 +484,9 @@ def main():
             exporter = tensorforge.get_routine_generator(yateto)
             custom_routine_generators["gpu"] = exporter
             ownAddressing = kernels.addressing.supported(exporter)
+            plasticityKernel = ownAddressing and bool(
+                supports("staged_writes", cmdLineArgs.device_backend)
+            )
 
     routine_cache = GlobalRoutineCache()
 
@@ -683,6 +690,7 @@ def main():
             args.matricesDir,
             args.PlasticityMethod,
             targets,
+            deviceKernel=plasticityKernel,
         )
         kernels.plasticity.includeTensors(
             args.matricesDir, adg, args.PlasticityMethod, include_tensors
@@ -927,6 +935,10 @@ def main():
                 "gpu_damageStep",
                 "gpu_damageTransport",
                 "gpu_damageWeightAdjust",
+                # the plasticity on the device: one kernel, or a chain of them
+                "gpu_plasticity",
+                "gpu_plConvertToNodal",
+                "gpu_plConvertToModal",
             ],
             precompiled=[exchange["summary"] for exchange in exchanges],
         )

@@ -548,11 +548,11 @@ What is not done
   the others do and compile, but a viscoelastic build with that solver does not,
   weight or not (the energy output has no viscoelastic part for it), so none of
   it ran.
-- The device beyond the compiler. The host side of its code compiles against the
-  kernels generated for CUDA (``sm_80``), and the weight kernels the generator
-  writes compile to machine code for ``sm_80`` (clang to PTX, ``ptxas``); nothing
-  ran on a GPU. The generator for AMD GPUs stops in TensorForge for the nodal
-  elastic build, also without the weight kernel.
+- The device beyond elastic and acoustic media on NVIDIA GPUs, which ran there
+  (see the checks below). For the viscoelastic media, the host side of the code
+  compiles against the kernels generated for CUDA, but nothing ran. The generator
+  for AMD GPUs stops in TensorForge for the nodal elastic build, also without the
+  weight kernel.
 - The time step at orders 2, 7 and 8, which take the smallest :math:`c` of the
   orders measured.
 - ``weightadjustedjumpratio`` at orders 2 and 6 to 8: its default of 2 is
@@ -587,7 +587,13 @@ where the shear modulus vanishes at some samples only.
 
 The device code: its host side compiles against the kernels the generator writes
 for CUDA, for the elastic, the acoustic and the viscoelastic media with both
-solvers, and the weight kernels compile to machine code for ``sm_80``.
+solvers. On an NVIDIA A5000 (``sm_86``), the verification cases hold with the
+nodal material: those of the elastic medium at orders 4 and 6 in double precision
+and at order 6 in single precision, those of the acoustic medium at order 4 in
+double precision. Among them is ``smoke-box48-slab``, whose material jumps inside
+half of the cells. Its receivers deviate from those of the host in double
+precision by at most 4e-15 of the largest stress or velocity, and by 2e-6 in
+single precision; one rank and four give the same bits.
 
 End to end: the runs above -- a weight-adjusted run on a constant material
 against the plain one, elastic, acoustic, viscoelastic, viscoacoustic and

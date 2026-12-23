@@ -134,12 +134,14 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # Rusanov flux. A build with MATERIAL_NODAL weight-adjusts the cells the plane cuts. Their faces take
 # the Godunov flux, from both of their cells: also a cell behind them on another rank, which has to
 # know them as weight-adjusted, so that the run on four ranks has the bits of the one on one. The
-# state is one from easi, as a planar wave is set up from the material of one cell per rank.
+# state is one from easi, as a planar wave is set up from the material of one cell per rank. The
+# weight-adjusted cells of order 6 do not allow the time step of the other cases, so it is halved.
 set(SEISSOL_SLAB
     MESH box48
     PARAMETERS wave.par
     MATERIAL material-slab.yaml
-    STEPS 20
+    TIMESTEP 3.0517578125e-05
+    STEPS 40
     SET "equations.NumFlux='rusanov'" "equations.WeightAdjustedJumpRatio=1"
         "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
         "IniCondition.filename='inicondition-x.yaml'"
@@ -849,16 +851,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
@@ -915,8 +918,11 @@ endforeach()
 # largest value of a quantity, as one that passes through zero rounds in single precision far above
 # its value there); an error at the faces gives a difference of order one, and one in the
 # filtration of a poroelastic far half one of the order of its share in the traction. (Without an
-# anisotropic far half: a companion does not meet an anisotropic solid yet.)
+# anisotropic far half: a companion does not meet an anisotropic solid yet.) The far half in a
+# companion as well, both give their material at the points of the face, each of them at the points
+# of the other, which are others where the orders differ (FaceSamples::ofNeighbor).
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     acoustic-o4-f64:elastic-o6-f64:fluid-solid
@@ -951,8 +957,56 @@ foreach (pair
         TOLERANCE ${tolerance}
         SCALE column
         LABELS "identity;interaction")
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}-${variant}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+                configurations=${far}-${variant}
+        SET "equations.Configuration='${near}-${variant}'"
+            "equations.ConfigMap='2:${far}-${variant}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}-${variant}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}-${variant}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
   endforeach()
 endforeach()
+
+# A solid that stiffens along the plane between its two orders. A build with MATERIAL_NODAL samples
+# it inside the cells and at the points of the faces, where each side takes the material of the
+# other one at its own points; also that of a cell on another rank, so that the run on four ranks
+# has the bits of the one on one. (The state is one from easi, as a planar wave is set up from the
+# material of one cell per rank.)
+set(SEISSOL_GRADIENT
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME interaction-gradient ${SEISSOL_GRADIENT} LABELS "smoke;interaction")
+seissol_add_minitest(NAME interaction-gradient-mpi4 ${SEISSOL_GRADIENT} RANKS 4
+                     LABELS "smoke;interaction;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-gradient-mpi4
+    REFERENCE interaction-gradient
+    CANDIDATE interaction-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
@@ -1093,9 +1147,9 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
 
 # On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
-# the same equations, to the tolerance of the solve. The host always takes the latter. (In single
-# precision, the slip along the dip is the largest deviation, up to 2% with the fvw law: it stays
-# four orders of magnitude below the slip along the strike, whose rounding it takes.)
+# the same equations, to the tolerance of the solve: by up to 1.2e-8 in double precision, 8e-5 in
+# single, at the orders 4 to 8. The host always takes the latter. The slip along the dip stays four
+# orders of magnitude below the one along the strike, whose rounding it takes, hence the scale.
 foreach (law aging:3 slip:4 svw:7 fvw:103)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1116,8 +1170,8 @@ foreach (law aging:3 slip:4 svw:7 fvw:103)
       REFERENCE rupture-rs-${name}
       CANDIDATE rupture-rs-${name}-coupled
       TOLERANCE 1e-6
-      SINGLE_TOLERANCE 5e-2
-      SCALE column
+      SINGLE_TOLERANCE 1e-3
+      SCALE vector
       LABELS "identity;dr")
 endforeach()
 
@@ -1743,6 +1797,17 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 
+# A fault that crosses from one configuration to another: on both sides of it, two
+# thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
+# the fault slips alike, so the exact solution holds for the faces of either, and
+# the receivers, the elementwise output and the energies hold values of both.
+seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fault1d-across
+                    MATERIAL material-interaction-solid-uniform.yaml
+                    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                    SET "equations.ConfigMap='2:elastic-o4-f64'"
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;interaction")
+
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
 # their face (see docs/fault-output.rst)
@@ -1772,7 +1837,7 @@ seissol_add_fault1d(NAME fault2d-supershear FL 16 FAULT fault2d-supershear.yaml
                     LABELS convergence)
 # with twelve times the cells of fault1d, the case runs for a few minutes;
 # it gets four times the time the others get
-math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_CASE_TIMEOUT}")
 set_tests_properties(verification.fault2d-supershear${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
 

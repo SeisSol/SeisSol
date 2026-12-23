@@ -722,6 +722,17 @@ RECEIVER_KINDS = {
 }
 
 
+# the columns that hold the components of one vector or tensor
+COMPONENTS = (
+    ("SRs", "SRd"),
+    ("Sls", "Sld"),
+    ("T_s", "T_d"),
+    ("Ts0", "Td0"),
+    ("v1", "v2", "v3"),
+    ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
+)
+
+
 def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
     """The receiver files of a run of the kinds ``kinds``, by file name."""
     directory = root / Path(prefix).parent
@@ -731,6 +742,18 @@ def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
         for path in directory.glob(f"{name}-{kind}-*.dat"):
             found[path.name] = path
     return found
+
+
+def components_of(names, column):
+    """The columns of read_receiver with the components of the vector or tensor
+    that `column` belongs to, of the same simulation; else, `column` alone."""
+    quantity = quantity_of(names[column])
+    simulation = names[column].removeprefix(quantity)
+    for components in COMPONENTS:
+        if quantity in components:
+            labels = [f"{component}{simulation}" for component in components]
+            return [index for index, name in enumerate(names) if name in labels]
+    return [column]
 
 
 def compare_receivers(
@@ -755,7 +778,9 @@ def compare_receivers(
     orientation. A difference is relative to the larger of the two values,
     or with `scale` "column", to the largest value of the column in the
     reference file, so that rounding in a value that passes through zero does
-    not count as a difference of order one.
+    not count as a difference of order one. With `scale` "vector", it is
+    relative to the largest value of all components of the vector or tensor,
+    whose rounding even the smallest of them takes.
     """
     problems = []
     worst = {}
@@ -788,12 +813,17 @@ def compare_receivers(
             max((abs(row[column]) for row in rows_left), default=0.0)
             for column in range(len(names))
         ]
+        if scale == "vector":
+            largest = [
+                max(largest[other] for other in components_of(names, column))
+                for column in range(len(names))
+            ]
         for row_left, row_right in zip(rows_left, rows_right):
             for column, (a, b) in enumerate(zip(row_left, row_right)):
                 label = names[column] if column < len(names) else str(column)
                 if column < len(signs):
                     b *= signs[column]
-                if scale == "column" and column < len(largest):
+                if scale != "value" and column < len(largest):
                     denominator = max(largest[column], floor)
                 else:
                     denominator = max(abs(a), abs(b), floor)
@@ -1342,6 +1372,12 @@ def _command_run(args):
             # end time
             parameters.set("Discretization", "ClusteredLTS", "2")
             parameters.set("Discretization", "FixTimeStep", "5000.0")
+            if capabilities["order"] >= 7:
+                # the CFL number of the cases, 0.5, is beyond what these orders
+                # are stable with (0.3 to 0.4, by the mesh), and a wave blows up
+                # within some hundred steps; without LTS, the time step of the
+                # cases lies below that, or they are over before it shows
+                parameters.set("Discretization", "CFL", "0.25")
         else:
             parameters.set("Discretization", "FixTimeStep", repr(args.timestep))
         # one receiver sample per time step, at exactly its times
@@ -2034,8 +2070,8 @@ def _mirrored_along_y(spec):
 
 
 def _fault1d_groups(manifest):
-    """The material groups at x < 0 and at x > 0 of a fault1d mesh, which may
-    be periodic across the fault as well, and mirrored along y (see
+    """The material groups at x < 0 and those at x > 0 of a fault1d mesh, which
+    may be periodic across the fault as well, and mirrored along y (see
     _mirrored_along_y)."""
     spec = manifest["spec"]
     origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
@@ -2053,10 +2089,24 @@ def _fault1d_groups(manifest):
     splits = [list(plane) for plane in spec["group_splits"]]
     base = spec["group_base"]
     if not splits:
-        return base, base
+        return (base,), (base,)
     if splits == [["x", None]]:
-        return base, base + 1
-    raise SystemExit(f"{manifest['name']}: groups split elsewhere than at the fault")
+        return (base,), (base + 1,)
+    if len(splits) == 1 and splits[0][0] in ("y", "z"):
+        # at right angles to the fault, both groups lie on either side of it
+        return (base, base + 1), (base, base + 1)
+    raise SystemExit(f"{manifest['name']}: the groups split in more than one plane")
+
+
+def _uniform_group(materials, groups):
+    """A group that stands for all of `groups`, which hold the same medium in the
+    constant maps `materials` (see fault1d.read_constant_maps)."""
+    media = [
+        {**materials.get(None, {}), **materials.get(group, {})} for group in groups
+    ]
+    if any(medium != media[0] for medium in media):
+        raise SystemExit("the medium varies along the fault, which is not uniform then")
+    return groups[0]
 
 
 def _larger(first, second):
@@ -3267,7 +3317,9 @@ def _command_exact(args):
             ("xref", "yref", "zref"), turned_point(rupture, rotation.T)
         ):
             rupture[name] = repr(float(value))
-    left, right = _fault1d_groups(manifest)
+    left, right = (
+        _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
+    )
     if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]
@@ -4822,10 +4874,11 @@ def main(argv=None):
     )
     compare.add_argument(
         "--scale",
-        choices=("value", "column"),
+        choices=("value", "column", "vector"),
         default="value",
-        help="relate a difference to the larger of the two values, or to the "
-        "largest value of the column in the reference",
+        help="relate a difference to the larger of the two values, to the "
+        "largest value of the column in the reference, or to that of all "
+        "components of the vector the column belongs to",
     )
     compare.add_argument(
         "--energies",
