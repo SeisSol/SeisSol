@@ -16,22 +16,25 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <string>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
 
-namespace {
+namespace celltimesteptest {
 
-initializer::parameters::TimeSteppingParameters timeSteppingOf(const std::string& discretization) {
+inline initializer::parameters::TimeSteppingParameters
+    timeSteppingOf(const std::string& discretization) {
   const YAML::Node node = YAML::Load("{discretization: {clusteredlts: 1" + discretization + "}}");
   initializer::parameters::ParameterReader reader(node, "", false);
   return initializer::parameters::readTimeSteppingParameters(&reader, {defaultConfig()});
 }
 
-} // namespace
+} // namespace celltimesteptest
 
 TEST_CASE("The rule for the time step" * doctest::test_suite("initializer")) {
+  using celltimesteptest::timeSteppingOf;
   using initializer::parameters::CflRule;
 
   SUBCASE("without a CFL number") {
@@ -65,7 +68,7 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
                                                Eigen::Vector3d(1, -1, -1),
                                                Eigen::Vector3d(-1, 1, -1),
                                                Eigen::Vector3d(-1, -1, 1)};
-  const double insphere = 1 / std::sqrt(3.0);
+  constexpr double Insphere = std::numbers::inv_sqrt3;
   constexpr double Infinite = 1e30;
 
   initializer::parameters::TimeSteppingParameters parameters;
@@ -74,7 +77,7 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
   SUBCASE("by the insphere") {
     parameters.cflRule = CflRule::Insphere;
     const initializer::CellTimestep cellTimestep(parameters, 4);
-    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(insphere / 7 / 3));
+    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(Insphere / 7 / 3));
     CHECK(cellTimestep(regular, 3, 1e-3) == 1e-3);
   }
 
@@ -82,7 +85,7 @@ TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {
     parameters.cflRule = CflRule::TraceConstant;
     // linear functions: the trace constant is 5 / r here
     const initializer::CellTimestep cellTimestep(parameters, 2);
-    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(1.9 * insphere / 5 / 3));
+    CHECK(cellTimestep(regular, 3, Infinite) == doctest::Approx(1.9 * Insphere / 5 / 3));
     CHECK(cellTimestep(regular, 3, 1e-3) == 1e-3);
 
     // twice as large

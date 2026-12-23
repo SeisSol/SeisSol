@@ -40,6 +40,7 @@ TEST_CASE("Trace constant of the extreme shapes" * doctest::test_suite("numerica
 }
 
 TEST_CASE("Interpolated trace constant" * doctest::test_suite("numerical")) {
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(1);
   std::uniform_real_distribution<double> distribution(0, 1);
   for (std::size_t order = 2; order <= 6; ++order) {
@@ -51,7 +52,7 @@ TEST_CASE("Interpolated trace constant" * doctest::test_suite("numerical")) {
         for (auto& inverseHeight : inverseHeights) {
           inverseHeight = distribution(generator);
         }
-      } while (2 * *std::max_element(inverseHeights.begin(), inverseHeights.end()) >
+      } while (2 * *std::ranges::max_element(inverseHeights) >
                inverseHeights[0] + inverseHeights[1] + inverseHeights[2] + inverseHeights[3]);
       const auto exact = numerical::TraceConstant::exact(order, inverseHeights);
       const auto bound = constant(inverseHeights);

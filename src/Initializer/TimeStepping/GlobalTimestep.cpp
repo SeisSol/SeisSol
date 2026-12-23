@@ -11,6 +11,7 @@
 #include "Equations/Datastructures.h"
 #include "Initializer/ParameterDB.h"
 #include "Initializer/Parameters//SeisSolParameters.h"
+#include "Initializer/Parameters/LtsParameters.h"
 #include "Initializer/Parameters/ModelParameters.h"
 #include "Initializer/Parameters/SimulationFiles.h"
 #include "Parallel/MPI.h"
