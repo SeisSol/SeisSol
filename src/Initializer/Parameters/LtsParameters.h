@@ -110,9 +110,20 @@ class LtsParameters {
                 std::uint64_t maxRate = 0);
 };
 
+/// How the largest time step of a cell follows from its shape, its order and its wave speed (see
+/// CellTimestep).
+enum class CflRule {
+  /// by the radius of the insphere and the order
+  Insphere,
+  /// by the trace constant of the cell
+  TraceConstant
+};
+
 struct TimeSteppingParameters {
   VertexWeightParameters vertexWeight{};
+  /// the CFL number of the rule `cflRule`
   double cfl{};
+  CflRule cflRule{CflRule::Insphere};
   double maxTimestepWidth{};
   double endTime{};
   LtsParameters lts;
@@ -121,6 +132,7 @@ struct TimeSteppingParameters {
 
   TimeSteppingParameters(VertexWeightParameters vertexWeight,
                          double cfl,
+                         CflRule cflRule,
                          double maxTimestepWidth,
                          double endTime,
                          LtsParameters lts);

@@ -17,4 +17,5 @@
 #include "Quadrature.t.h"
 #include "RegularizedYoffe.t.h"
 #include "TimeBasis.t.h"
+#include "TraceConstant.t.h"
 #include "Transformations.t.h"

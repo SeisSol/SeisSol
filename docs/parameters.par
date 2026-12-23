@@ -146,7 +146,8 @@ facemapfile = '' ! filename name of the face tag file
 /
 
 &Discretization
-CFL = 0.5                            ! CFL number (<=1.0)
+TraceCFL = 0.5                       ! CFL number by the trace constant of a cell (see time-step-width in the documentation)
+!CFL = 0.5                           ! CFL number (<=1.0) by the insphere of a cell; only used without TraceCFL
 FixTimeStep = 5                      ! Manually chosen maximum time step
 ClusteredLTS = 2                     ! 1 for Global time stepping, 2,3,5,... Local time stepping (advised value 2)
 !ClusteredLTS defines the multi-rate for the time steps of the clusters 2 for Local time stepping
