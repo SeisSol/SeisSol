@@ -134,6 +134,13 @@ Example
    wavefieldtimeseries = 'snapshot'
    /
 
+Output times
+------------
+
+``wavefieldextratimes`` lists times (in s) to write the wavefield at besides the
+multiples of ``TimeInterval``, e.g. ``wavefieldextratimes = 0.25 1.3 2.75``; see
+:ref:`output_times`.
+
 File groupings
 --------------
 

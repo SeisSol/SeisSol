@@ -867,10 +867,10 @@ void TimeManager::setUpHostScheduling() {
   }
   if (OpenMP::threadCount() == 1 && Mpi::mpi.size() > 1 &&
       !HostRuntime::detachedTasksInSingleThread()) {
-    logWarning() << "With a single thread, the halo exchange in a task graph on the host"
-                 << "(SEISSOL_HOST_TASK_GRAPH=1) needs the OpenMP runtime of LLVM 19 or newer;"
-                 << "older ones fail an assertion after the first epoch. The loops keep a static"
-                 << "schedule.";
+    logWarning() << "With a single thread, the OpenMP runtimes of LLVM and Intel lose count of the"
+                 << "tasks of the halo exchange in a task graph on the host"
+                 << "(SEISSOL_HOST_TASK_GRAPH=1), and the run could abort or hang. The loops keep a"
+                 << "static schedule.";
     HostRuntime::setScheduling(HostScheduling::Static, taskSize);
     return;
   }

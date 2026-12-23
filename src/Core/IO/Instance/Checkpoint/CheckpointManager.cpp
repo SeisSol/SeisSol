@@ -7,6 +7,7 @@
 
 #include "CheckpointManager.h"
 
+#include "Alignment.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Typedefs.h"
@@ -25,10 +26,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <string>
-#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -43,6 +44,101 @@ std::vector<std::size_t> valueShape(const std::shared_ptr<datatype::Datatype>& t
   return {};
 }
 } // namespace
+
+void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) const {
+  if (!reader.hasAttribute("__version")) {
+    logWarning()
+        << "The checkpoint does not state the version of its format, so an earlier version "
+           "of SeisSol wrote it. Reading it may fail.";
+    return;
+  }
+  const auto version = reader.readAttributeScalar<std::size_t>("__version");
+  if (version != FormatVersion) {
+    logWarning() << "The format of the checkpoint has the version" << version
+                 << ", but this build reads the version" << FormatVersion
+                 << ". Reading it will most likely fail.";
+    return;
+  }
+
+  const auto padding = reader.readAttributeScalar<std::size_t>("__padding");
+  if (padding != Vectorsize) {
+    // whether the sizes differ shows for each variable
+    logWarning() << "The data of the checkpoint are padded to" << padding
+                 << "bytes, but those of this build to" << Vectorsize
+                 << ". Reading it will fail unless both give the same sizes.";
+  }
+  const auto frictionLaw = reader.readAttributeScalar<std::size_t>("__friction_law");
+  if (frictionLaw != frictionLaw_) {
+    logWarning() << "The checkpoint was written with the friction law" << frictionLaw
+                 << ", but this run uses" << frictionLaw_ << ".";
+  }
+  const auto rule = reader.readAttributeString("__quadrature_rule");
+  const auto builtRule = drQuadRuleName(builtDRQuadRule());
+  if (rule != builtRule) {
+    // the padded sizes may agree nonetheless
+    logError() << "The checkpoint holds the fault at the points of the quadrature rule" << rule
+               << ", but this build computes at those of" << builtRule << "(DR_QUAD_RULE).";
+  }
+}
+
+void CheckpointManager::checkBasis(reader::file::Hdf5Reader& reader) {
+  // The checkpoints of before the format versions state the number of their basis, if anything;
+  // one that states none was written in the Dubiner basis.
+  std::string basis(basisName(BasisType::Dubiner));
+  if (reader.hasAttribute("__basis")) {
+    basis = reader.hasAttribute("__version") ? reader.readAttributeString("__basis")
+                                             : std::string(basisName(static_cast<BasisType>(
+                                                   reader.readAttributeScalar<int>("__basis"))));
+  }
+  if (basis != basisName(builtBasis())) {
+    logError() << "The checkpoint holds the coefficients of the basis" << basis
+               << ", but this build computes in the basis" << basisName(builtBasis())
+               << "; a checkpoint is read by a build of the basis it was written in.";
+  }
+}
+
+void CheckpointManager::checkConfig(reader::file::Hdf5Reader& reader) const {
+  const auto& config = configValue(config_);
+  auto configRead = config;
+  if (reader.hasAttribute("__config")) {
+    const auto name = reader.readAttributeString("__config");
+    const auto value = parseConfigName(name);
+    if (!value.has_value()) {
+      logError() << "The checkpoint was written in the configuration" << name
+                 << ", which this version of SeisSol does not know.";
+    }
+    configRead = value.value();
+  } else {
+    // a checkpoint of before the format versions states no more of its configuration than this
+    configRead.convergenceOrder = reader.readAttributeScalar<std::size_t>("__order");
+    if (reader.hasAttribute("__fused")) {
+      configRead.numSimulations = reader.readAttributeScalar<std::size_t>("__fused");
+    }
+  }
+
+  if (configRead.convergenceOrder != config.convergenceOrder) {
+    logError() << "Convergence order does not match. Read:" << configRead.convergenceOrder;
+  }
+  // The data points of a cell or face are told apart by their copy, which the simulations of the
+  // run and the ones a cell fuses decide; other numbers would match the data of other copies to
+  // them. A checkpoint that does not state them holds one copy of the cells, which fuse the
+  // simulations of the run.
+  const auto simulationsRead = reader.hasAttribute("__simulations")
+                                   ? reader.readAttributeScalar<std::size_t>("__simulations")
+                                   : config.numSimulations;
+  if (simulationsRead != simulationCount_ || configRead.numSimulations != config.numSimulations) {
+    logError()
+        << "The checkpoint was written by a run of" << simulationsRead << "simulations with"
+        << configRead.numSimulations << "fused in a cell, but this run computes" << simulationCount_
+        << "simulations with" << config.numSimulations
+        << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
+  }
+  if (configRead != config) {
+    // another material or precision; whether the data fit shows for each variable
+    logWarning() << "The checkpoint was written in the configuration" << configName(configRead)
+                 << ", but this run computes in" << configName(config) << ".";
+  }
+}
 
 std::shared_ptr<datatype::Datatype>
     CheckpointManager::perCellDatatype(const std::shared_ptr<datatype::Datatype>& type,
@@ -63,36 +159,37 @@ std::shared_ptr<datatype::Datatype>
 std::function<writer::Writer(const std::string&, std::size_t, double)>
     CheckpointManager::makeWriter() {
   const auto dataRegistry = this->dataRegistry_;
-  // the order of the configuration of the data
-  const std::size_t order = configValue(config_).convergenceOrder;
+  const std::string config = configName(configValue(config_));
   const std::size_t simulationCount = simulationCount_;
-  const std::size_t fusedCount = fusedCount_;
+  const std::size_t frictionLaw = frictionLaw_;
   return [=](const std::string& prefix, std::size_t counter, double time) -> writer::Writer {
     writer::Writer writer;
     const auto filename = prefix + std::string("-checkpoint-") + std::to_string(counter) + ".h5";
-    for (const auto& [_, ckpTree] : dataRegistry) {
-      const std::size_t cells = ckpTree.cells;
-      assert(cells == ckpTree.ids.size());
+    for (const auto& [_, ckpStorage] : dataRegistry) {
+      const writer::instructions::Hdf5Location location(filename, {"checkpoint", ckpStorage.name});
+      const std::size_t cells = ckpStorage.cells;
+      assert(cells == ckpStorage.ids.size());
       writer.addInstruction(std::make_shared<writer::instructions::Hdf5DataWrite>(
-          writer::instructions::Hdf5Location(filename, {"checkpoint", ckpTree.name}),
+          location,
           "__ids",
-          writer::WriteBuffer::create(ckpTree.ids.data(), ckpTree.ids.size()),
+          writer::WriteBuffer::create(ckpStorage.ids.data(), ckpStorage.ids.size()),
           datatype::inferDatatype<std::size_t>()));
-      for (const auto& variable : ckpTree.variables) {
+      for (const auto& variable : ckpStorage.variables) {
         std::shared_ptr<writer::DataSource> dataSource;
         if (variable.pack.has_value()) {
           // data needs to be transformed, copy
           const auto elemSize = variable.memoryDatatype->size();
           const auto packFn = variable.pack.value();
-          dataSource = writer::GeneratedBuffer::createElementwise<char>(
+          dataSource = writer::GeneratedBuffer::createElementwise<std::byte>(
               elemSize,
               1,
               std::vector<std::size_t>(),
               [=](void* target, std::size_t index) {
-                std::invoke(packFn,
-                            target,
-                            reinterpret_cast<const void*>(
-                                reinterpret_cast<const char*>(variable.data) + index * elemSize));
+                std::invoke(
+                    packFn,
+                    target,
+                    reinterpret_cast<const void*>(
+                        reinterpret_cast<const std::byte*>(variable.data) + index * elemSize));
               },
               variable.datatype);
         } else {
@@ -101,33 +198,26 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
               variable.data, cells, variable.datatype, std::vector<std::size_t>());
         }
         writer.addInstruction(std::make_shared<writer::instructions::Hdf5DataWrite>(
-            writer::instructions::Hdf5Location(filename, {"checkpoint", ckpTree.name}),
-            variable.name,
-            dataSource,
-            variable.datatype));
+            location, variable.name, dataSource, variable.datatype));
       }
     }
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__time",
-        writer::WriteInline::create(time)));
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__order",
-        writer::WriteInline::create(order)));
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__simulations",
-        writer::WriteInline::create(simulationCount)));
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__fused",
-        writer::WriteInline::create(fusedCount)));
-    // the coefficients of the polynomials are those of the basis of the build
-    writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
-        writer::instructions::Hdf5Location(filename, {"checkpoint"}),
-        "__basis",
-        writer::WriteInline::create(static_cast<int>(builtBasis()))));
+
+    // (what these state is described in docs/checkpointing.rst)
+    const auto addAttribute = [&](const std::string& name,
+                                  const std::shared_ptr<writer::DataSource>& value) {
+      writer.addInstruction(std::make_shared<writer::instructions::Hdf5AttributeWrite>(
+          writer::instructions::Hdf5Location(filename, {"checkpoint"}), name, value));
+    };
+    addAttribute("__version", writer::WriteInline::create(FormatVersion));
+    addAttribute("__time", writer::WriteInline::create(time));
+    addAttribute("__config", writer::WriteInline::createString(config));
+    addAttribute("__simulations", writer::WriteInline::create(simulationCount));
+    addAttribute("__padding", writer::WriteInline::create(Vectorsize));
+    addAttribute("__friction_law", writer::WriteInline::create(frictionLaw));
+    addAttribute("__quadrature_rule",
+                 writer::WriteInline::createString(std::string(drQuadRuleName(builtDRQuadRule()))));
+    addAttribute("__basis",
+                 writer::WriteInline::createString(std::string(basisName(builtBasis()))));
     return writer;
   };
 }
@@ -142,55 +232,42 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
   auto reader = reader::file::Hdf5Reader(seissol::Mpi::mpi.comm());
   reader.openFile(file);
   reader.openGroup("checkpoint");
-  const auto convergenceOrderRead = reader.readAttributeScalar<int>("__order");
-  if (std::cmp_not_equal(convergenceOrderRead, configValue(config_).convergenceOrder)) {
-    logError() << "Convergence order does not match. Read:" << convergenceOrderRead;
-  }
-  // The data points of a cell or face are told apart by their copy, which the simulations of the
-  // run and the ones a cell fuses decide; other numbers would match the data of other copies to
-  // them. A checkpoint that does not state them holds one copy of the cells, which fuse the
-  // simulations of the run.
-  const auto simulationsRead = reader.hasAttribute("__simulations")
-                                   ? reader.readAttributeScalar<std::size_t>("__simulations")
-                                   : fusedCount_;
-  const auto fusedRead = reader.hasAttribute("__fused")
-                             ? reader.readAttributeScalar<std::size_t>("__fused")
-                             : fusedCount_;
-  if (simulationsRead != simulationCount_ || fusedRead != fusedCount_) {
-    logError()
-        << "The checkpoint was written by a run of" << simulationsRead << "simulations with"
-        << fusedRead << "fused in a cell, but this run computes" << simulationCount_
-        << "simulations with" << fusedCount_
-        << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
-  }
-  // a checkpoint that does not state its basis was written in the Dubiner basis
-  const auto basisRead = reader.hasAttribute("__basis")
-                             ? static_cast<BasisType>(reader.readAttributeScalar<int>("__basis"))
-                             : BasisType::Dubiner;
-  if (basisRead != builtBasis()) {
-    logError() << "The checkpoint holds the coefficients of the basis" << basisName(basisRead)
-               << ", but this build computes in the basis" << basisName(builtBasis())
-               << "; a checkpoint is read by a build of the basis it was written in.";
-  }
-  for (auto& [_, ckpTree] : dataRegistry_) {
-    reader.openGroup(ckpTree.name);
-    auto distributor = reader::Distributor(seissol::Mpi::mpi.comm());
+  checkFormat(reader);
+  checkBasis(reader);
+  checkConfig(reader);
 
-    logInfo() << "Reading group IDs for" << ckpTree.name;
+  // The distributions, which complete at the end, point to the distributors: those have to stay
+  // where they are.
+  std::list<reader::Distributor> distributors;
+  std::vector<reader::Distributor::DistributionInstance> distributions;
+
+  for (const auto& [_, ckpStorage] : dataRegistry_) {
+    if (!reader.hasEntry(ckpStorage.name)) {
+      logWarning() << "The checkpoint does not hold" << ckpStorage.name
+                   << "; its data keep the values they start with.";
+      continue;
+    }
+    reader.openGroup(ckpStorage.name);
+
+    logInfo() << "Reading group IDs for" << ckpStorage.name;
     const auto groupIds = reader.readData<std::size_t>("__ids");
-    distributor.setup(groupIds, ckpTree.ids);
+    auto& distributor = distributors.emplace_back(seissol::Mpi::mpi.comm());
+    distributor.setup(groupIds, ckpStorage.ids);
 
-    std::vector<reader::Distributor::DistributionInstance> distributions;
-    distributions.reserve(ckpTree.variables.size());
-    for (const auto& variable : ckpTree.variables) {
-      logInfo() << "Reading variable" << ckpTree.name << "/" << variable.name;
+    for (const auto& variable : ckpStorage.variables) {
+      if (!reader.hasEntry(variable.name)) {
+        logWarning() << "The checkpoint does not hold" << ckpStorage.name << "/" << variable.name
+                     << "; it keeps the values it starts with.";
+        continue;
+      }
+      logInfo() << "Reading variable" << ckpStorage.name << "/" << variable.name;
       // the shape of a value includes how many values a cell holds (see perCellDatatype), e.g.
       // the number of grid points of the thermal pressurization: a checkpoint of another one
       // describes another state, and is not to be read into this one
       const auto storedShape = reader.dataValueShape(variable.name);
       const auto expectedShape = valueShape(variable.datatype);
       if (storedShape != expectedShape) {
-        logError() << "The checkpoint holds" << ckpTree.name << "/" << variable.name
+        logError() << "The checkpoint holds" << ckpStorage.name << "/" << variable.name
                    << "with values of the shape" << storedShape << ", but this run needs"
                    << expectedShape
                    << "; it was written with other parameters (e.g. another tp_gridpoints).";
@@ -217,16 +294,17 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
                                     variable.unpack);
       distributions.push_back(distribution);
     }
-    logInfo() << "Finishing data distribution for" << ckpTree.name;
-    for (auto& distribution : distributions) {
-      distribution.complete();
-    }
 
     reader.closeGroup();
   }
   const auto time = reader.readAttributeScalar<double>("__time");
   reader.closeGroup();
   reader.closeFile();
+
+  logInfo() << "Finishing data distribution.";
+  for (auto& distribution : distributions) {
+    distribution.complete();
+  }
 
   logInfo() << "Checkpoint loading complete.";
 
