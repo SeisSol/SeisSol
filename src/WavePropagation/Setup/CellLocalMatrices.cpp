@@ -25,7 +25,6 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/operatorlayout.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
@@ -101,26 +100,6 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
         view(j, i) = matrix(i, j);
       }
     }
-  }
-}
-
-/// The material of both sides of a face, at the points of that face its flux is integrated at.
-///
-/// Each side was asked for the material at those points inside its own cell, in the numbering its
-/// own parametrisation of the face gives them. The neighbor sees the face with the other
-/// parametrisation, so its values are renumbered into this cell's ordering; then both give the same
-/// physical point at the same index, which is what the flux of a point is built from.
-template <typename Cfg, typename MaterialT>
-void faceMaterials(const MaterialT* ownSamples,
-                   const MaterialT* neighborSamples,
-                   std::uint8_t faceRelation,
-                   std::array<MaterialT, FluxFaceNodes<Cfg>>& own,
-                   std::array<MaterialT, FluxFaceNodes<Cfg>>& neighbor) {
-  const auto& renumbering =
-      generated::OperatorTables<Cfg>::FaceOrientationPermutations[faceRelation];
-  for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
-    own[node] = ownSamples[node];
-    neighbor[node] = neighborSamples[renumbering[node]];
   }
 }
 
@@ -569,48 +548,40 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           }
 
           using FaceMaterialT = FaceSamplesOf<Cfg>::MaterialT;
-          const auto* ownSamples =
-              faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side);
           std::array<FaceMaterialT, FluxFaceNodes<Cfg>> ownAtFace{};
-          std::array<FaceMaterialT, FluxFaceNodes<Cfg>> neighborAtFace{};
+          std::copy_n(faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side),
+                      FluxFaceNodes<Cfg>,
+                      ownAtFace.begin());
+          // a boundary face has no neighbor; the matrix form takes the cell's own material for
+          // both sides and so does this
+          auto neighborAtFace = ownAtFace;
           if (isInternalFaceType(cellInformation[cell].faceTypes[side])) {
             const auto neighborPosition = secondaryInformation[cell].faceNeighbors[side];
             const auto neighborConfig = cellInformation[cell].neighborConfigIds[side];
+            const auto& relation = cellInformation[cell].faceRelations[side];
             if (neighborConfig == configIdOf<Cfg>()) {
-              faceMaterials<Cfg>(
-                  ownSamples,
-                  faceSamples.atFace<Cfg>(neighborPosition,
-                                          cellInformation[cell].faceRelations[side][0]),
-                  cellInformation[cell].faceRelations[side][1],
-                  ownAtFace,
-                  neighborAtFace);
+              neighborAtFace = faceSamples.ofNeighbor<Cfg, Cfg>(neighborPosition, relation);
             } else {
-              // a neighbor in another variant of the configuration (see OperatorVariant): at the
-              // points of the face, its samples where it has them, else its one material
-              faceMaterials<Cfg>(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
+              // a neighbor in another configuration: at the points of the face, its samples where
+              // its material may vary inside it, else its one material
               dispatchConfig(neighborConfig, [&](auto neighborCfg) {
                 using NeighborCfg = decltype(neighborCfg);
                 using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
-                if constexpr (!std::is_same_v<NeighborMaterialT, FaceMaterialT>) {
+                std::array<NeighborMaterialT, FluxFaceNodes<Cfg>> neighborSamples{};
+                if constexpr (NodalFlux<NeighborCfg>) {
+                  neighborSamples =
+                      faceSamples.ofNeighbor<Cfg, NeighborCfg>(neighborPosition, relation);
+                } else {
+                  neighborSamples.fill(
+                      ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
+                }
+                if constexpr (std::is_same_v<NeighborMaterialT, FaceMaterialT>) {
+                  neighborAtFace = neighborSamples;
+                } else {
                   // A neighbor of another medium: at each point of the face, a material of the
                   // medium of the cell with the impedances of the neighbor there
-                  // (model::equivalentFaceMaterial), from its samples where it has them at the
-                  // same points, else from its one material; and, of another family, the matrix
-                  // that converts its trace into the quantities of the cell.
-                  std::array<NeighborMaterialT, FluxFaceNodes<Cfg>> neighborSamples{};
-                  if constexpr (NodalFlux<NeighborCfg> &&
-                                FluxFaceNodes<NeighborCfg> == FluxFaceNodes<Cfg>) {
-                    const auto& renumbering = generated::OperatorTables<Cfg>::
-                        FaceOrientationPermutations[cellInformation[cell].faceRelations[side][1]];
-                    const auto* samples = faceSamples.atFace<NeighborCfg>(
-                        neighborPosition, cellInformation[cell].faceRelations[side][0]);
-                    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
-                      neighborSamples[node] = samples[renumbering[node]];
-                    }
-                  } else {
-                    neighborSamples.fill(
-                        ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
-                  }
+                  // (model::equivalentFaceMaterial); and, of another family, the matrix that
+                  // converts its trace into the quantities of the cell.
                   for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
                     const auto equivalent =
                         model::equivalentFaceMaterial(ownAtFace[node], neighborSamples[node]);
@@ -647,26 +618,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                       }
                     }
                   }
-                } else if constexpr (NodalFlux<NeighborCfg>) {
-                  std::array<FaceMaterialT, FluxFaceNodes<Cfg>> unused{};
-                  faceMaterials<NeighborCfg>(
-                      ownSamples,
-                      faceSamples.atFace<NeighborCfg>(neighborPosition,
-                                                      cellInformation[cell].faceRelations[side][0]),
-                      cellInformation[cell].faceRelations[side][1],
-                      unused,
-                      neighborAtFace);
-                } else {
-                  neighborAtFace.fill(
-                      ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
                 }
               });
             }
-          } else {
-            // a boundary face has no neighbor; the matrix form takes the cell's own material for
-            // both sides and so does this
-            faceMaterials<Cfg>(ownSamples, ownSamples, 0, ownAtFace, neighborAtFace);
-            neighborAtFace = ownAtFace;
           }
 
           for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {

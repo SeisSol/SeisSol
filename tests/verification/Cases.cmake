@@ -134,12 +134,14 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # Rusanov flux. A build with MATERIAL_NODAL weight-adjusts the cells the plane cuts. Their faces take
 # the Godunov flux, from both of their cells: also a cell behind them on another rank, which has to
 # know them as weight-adjusted, so that the run on four ranks has the bits of the one on one. The
-# state is one from easi, as a planar wave is set up from the material of one cell per rank.
+# state is one from easi, as a planar wave is set up from the material of one cell per rank. The
+# weight-adjusted cells of order 6 do not allow the time step of the other cases, so it is halved.
 set(SEISSOL_SLAB
     MESH box48
     PARAMETERS wave.par
     MATERIAL material-slab.yaml
-    STEPS 20
+    TIMESTEP 3.0517578125e-05
+    STEPS 40
     SET "equations.NumFlux='rusanov'" "equations.WeightAdjustedJumpRatio=1"
         "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
         "IniCondition.filename='inicondition-x.yaml'"
@@ -915,8 +917,11 @@ endforeach()
 # largest value of a quantity, as one that passes through zero rounds in single precision far above
 # its value there); an error at the faces gives a difference of order one, and one in the
 # filtration of a poroelastic far half one of the order of its share in the traction. (Without an
-# anisotropic far half: a companion does not meet an anisotropic solid yet.)
+# anisotropic far half: a companion does not meet an anisotropic solid yet.) The far half in a
+# companion as well, both give their material at the points of the face, each of them at the points
+# of the other, which are others where the orders differ (FaceSamples::ofNeighbor).
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     acoustic-o4-f64:elastic-o6-f64:fluid-solid
@@ -951,8 +956,56 @@ foreach (pair
         TOLERANCE ${tolerance}
         SCALE column
         LABELS "identity;interaction")
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}-${variant}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+                configurations=${far}-${variant}
+        SET "equations.Configuration='${near}-${variant}'"
+            "equations.ConfigMap='2:${far}-${variant}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}-${variant}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}-${variant}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
   endforeach()
 endforeach()
+
+# A solid that stiffens along the plane between its two orders. A build with MATERIAL_NODAL samples
+# it inside the cells and at the points of the faces, where each side takes the material of the
+# other one at its own points; also that of a cell on another rank, so that the run on four ranks
+# has the bits of the one on one. (The state is one from easi, as a planar wave is set up from the
+# material of one cell per rank.)
+set(SEISSOL_GRADIENT
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME interaction-gradient ${SEISSOL_GRADIENT} LABELS "smoke;interaction")
+seissol_add_minitest(NAME interaction-gradient-mpi4 ${SEISSOL_GRADIENT} RANKS 4
+                     LABELS "smoke;interaction;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-gradient-mpi4
+    REFERENCE interaction-gradient
+    CANDIDATE interaction-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same

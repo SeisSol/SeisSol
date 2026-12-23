@@ -13,22 +13,32 @@
 
 #include <doctest.h>
 
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Data/DataTable.h"
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/MeshTools.h"
 #include "Core/Geometry/PointGenerators.h"
 #include "Core/IO/Easi/EasiContext.h"
 #include "Core/IO/Easi/ReaderBuilder.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -51,6 +61,23 @@ inline const data::DataEntry& column(const data::DataTable& table, const std::st
 /// The configurations whose material has plastic strain to ask the material for.
 template <typename Cfg>
 struct SupportsPlasticity : std::bool_constant<model::MaterialOf<Cfg>::SupportsPlasticity> {};
+
+/// A material at every point of the query `generator`, whose density tells the place: it differs
+/// between any two points of a face.
+template <typename MaterialT>
+std::vector<MaterialT> materialsOfPlace(const initializer::FacePointGenerator& generator) {
+  const auto query = generator.generate();
+  const auto& x = column(query, "x");
+  const auto& y = column(query, "y");
+  const auto& z = column(query, "z");
+  std::vector<MaterialT> materials(query.numPoints());
+  for (std::size_t i = 0; i < materials.size(); ++i) {
+    materials[i].rho = 100.0 + x.template getValue<double>(i) +
+                       std::sqrt(7.0) * y.template getValue<double>(i) +
+                       std::sqrt(50.0) * z.template getValue<double>(i);
+  }
+  return materials;
+}
 
 } // namespace facesampling
 
@@ -150,6 +177,111 @@ TEST_CASE_TEMPLATE("Material at the points of a face" * doctest::test_suite("ini
     CHECK(materials[i].rho == doctest::Approx(2500.0));
     CHECK(materials[generator.outputPerCell() + i].rho == doctest::Approx(1000.0));
   }
+}
+
+TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite("initializer")) {
+  using namespace seissol::initializer;
+  using Vertices = std::array<std::array<double, Cell::Dim>, Cell::NumVertices>;
+
+  const Vertices own{{{0.1, 0.0, 0.2}, {1.1, 0.1, 0.0}, {0.0, 0.9, 0.1}, {0.2, 0.3, 1.2}}};
+  // the point of the neighbor opposite to the common face, somewhere behind it
+  const auto behind = [&](std::size_t side) {
+    std::array<double, Cell::Dim> point{};
+    for (std::size_t d = 0; d < Cell::Dim; ++d) {
+      for (std::size_t vertex = 0; vertex < Cell::NumVertices; ++vertex) {
+        const auto& nodes = MeshTools::FACE2NODES[side];
+        const bool onFace =
+            std::find(std::begin(nodes), std::end(nodes), static_cast<int>(vertex)) !=
+            std::end(nodes);
+        point[d] += onFace ? own[vertex][d] * 0.7 : -own[vertex][d] * 1.1;
+      }
+    }
+    return point;
+  };
+
+  // every way in which the faces of two cells can meet: the vertex o + m of the neighbor's face is
+  // the one NEIGHBORFACENODE2LOCAL[m] of the own, for the orientation o
+  struct Meeting {
+    std::size_t side{};
+    std::array<std::uint8_t, 2> relation{};
+  };
+  std::vector<Meeting> meetings;
+  std::vector<Vertices> neighbors;
+  for (std::uint8_t side = 0; side < Cell::NumFaces; ++side) {
+    for (std::uint8_t neighborSide = 0; neighborSide < Cell::NumFaces; ++neighborSide) {
+      for (std::uint8_t orientation = 0; orientation < 3; ++orientation) {
+        Vertices neighbor{};
+        neighbor.fill(behind(side));
+        for (std::size_t m = 0; m < 3; ++m) {
+          neighbor[MeshTools::FACE2NODES[neighborSide][(orientation + m) % 3]] =
+              own[MeshTools::FACE2NODES[side][MeshTools::NEIGHBORFACENODE2LOCAL[m]]];
+        }
+        neighbors.push_back(neighbor);
+        meetings.push_back(Meeting{.side = side, .relation = {neighborSide, orientation}});
+      }
+    }
+  }
+  const std::vector<Vertices> ownVertices{own};
+  const std::vector<int> ownGroups{1};
+  const auto ownCell = CellToVertexArray::fromVectors(ownVertices, ownGroups);
+  const std::vector<int> groups(neighbors.size(), 1);
+  const auto neighborCells = CellToVertexArray::fromVectors(neighbors, groups);
+
+  // the neighbors in one layer of the storage, in reverse
+  FaceSamples samples;
+  samples.cellOf.resize(1);
+  samples.fileOf = {std::vector<std::size_t>(neighbors.size(), 0)};
+  for (std::size_t cell = 0; cell < neighbors.size(); ++cell) {
+    samples.cellOf[0].push_back(neighbors.size() - 1 - cell);
+  }
+
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    forEachConfig([&](auto neighborCfg) {
+      using NeighborCfg = decltype(neighborCfg);
+      if constexpr (NodalFlux<Cfg> && NodalFlux<NeighborCfg>) {
+        CAPTURE(configName(configValue(configIdOf<Cfg>())));
+        CAPTURE(configName(configValue(configIdOf<NeighborCfg>())));
+        using MaterialT = model::MaterialOf<Cfg>;
+        using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
+        const auto points = fluxPoints<Cfg>();
+        const auto ownMaterials =
+            facesampling::materialsOfPlace<MaterialT>(FacePointGenerator(ownCell, points));
+
+        auto& ofNeighbors = samples.of<NeighborCfg>();
+        ofNeighbors.flux = {facesampling::materialsOfPlace<NeighborMaterialT>(
+            FacePointGenerator(neighborCells, fluxPoints<NeighborCfg>()))};
+        if constexpr (FluxFaceNodes<Cfg> != FluxFaceNodes<NeighborCfg>) {
+          // the cells that were asked for these points come in an order of their own
+          auto& others = ofNeighbors.atOtherPoints[FluxFaceNodes<Cfg>];
+          std::vector<std::size_t> order;
+          for (std::size_t i = 0; i < neighbors.size(); ++i) {
+            const auto cell = (i * 5 + 3) % neighbors.size();
+            others.cellOf[cell] = i;
+            order.push_back(cell);
+          }
+          REQUIRE(others.cellOf.size() == neighbors.size());
+          others.flux = {facesampling::materialsOfPlace<NeighborMaterialT>(
+              FacePointGenerator(CellToVertexArray::subset(neighborCells, order), points))};
+        }
+
+        for (std::size_t i = 0; i < meetings.size(); ++i) {
+          const auto& meeting = meetings[i];
+          CAPTURE(meeting.side);
+          CAPTURE(static_cast<int>(meeting.relation[0]));
+          CAPTURE(static_cast<int>(meeting.relation[1]));
+          const auto position = StoragePosition(0, neighbors.size() - 1 - i, 0);
+          const auto materials = samples.ofNeighbor<Cfg, NeighborCfg>(position, meeting.relation);
+          for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+            // the same place but for the pull into the cells
+            CHECK(materials[node].rho ==
+                  doctest::Approx(ownMaterials[meeting.side * points.size() + node].rho)
+                      .epsilon(1e-6));
+          }
+        }
+      }
+    });
+  });
 }
 
 TEST_CASE_TEMPLATE_DEFINE("Material at the points of the plastic strain" *
