@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 /**
  * The linear slip weakening friction laws, once for the host and the device: the hooks of a law for
@@ -175,7 +176,11 @@ class LinearSlipWeakening {
       // calculate slip rates
       ctx.data->slipRateMagnitude[ltsFace][pointIndex] = slipRateMagnitude;
 
-      const auto divisor = strength + etaEff * slipRateMagnitude;
+      // The magnitude of dirTraction where the fault slips, and the strength where it does not.
+      // Both are zero on a fault without strength that carries no traction, which does not slip
+      // either.
+      const auto divisor =
+          std::max(strength + etaEff * slipRateMagnitude, std::numeric_limits<real>::min());
       ctx.data->slipRate1[ltsFace][pointIndex] = slipRateMagnitude * dirTraction1 / divisor;
       ctx.data->slipRate2[ltsFace][pointIndex] = slipRateMagnitude * dirTraction2 / divisor;
 

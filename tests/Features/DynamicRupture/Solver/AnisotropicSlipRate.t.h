@@ -22,6 +22,7 @@
 #include "TestConfigs.h"
 
 #include <cmath>
+#include <limits>
 
 namespace seissol::unit_test {
 
@@ -218,6 +219,38 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     CHECK(solution.slipRate == static_cast<real>(0.0));
     CHECK(std::isfinite(solution.direction1));
     CHECK(std::isfinite(solution.direction2));
+  }
+
+  SUBCASE("trial traction next to zero on a fault without strength") {
+    // what a wave brings to a fault that nothing has loaded yet, down to the subnormal numbers
+    const auto impedanceMatrices = testImpedance<Cfg>();
+    constexpr real Smallest = std::numeric_limits<real>::min();
+
+    for (const real magnitude : {std::numeric_limits<real>::denorm_min(),
+                                 Smallest / 1000,
+                                 Smallest,
+                                 Smallest * 1000,
+                                 std::sqrt(Smallest)}) {
+      for (const real angle : {0.0, 0.7, 2.4, 4.9}) {
+        CAPTURE(magnitude);
+        CAPTURE(angle);
+        SlipRateSolution<Cfg> solution{};
+        solveSlipRate<Cfg>(impAndEta,
+                           impedanceMatrices,
+                           magnitude * std::cos(angle),
+                           magnitude * std::sin(angle),
+                           magnitude,
+                           0.0,
+                           Slope,
+                           solution);
+
+        CHECK(std::isfinite(solution.slipRate));
+        CHECK(solution.slipRate >= 0);
+        CHECK(std::isfinite(solution.direction1));
+        CHECK(std::isfinite(solution.direction2));
+        CHECK(std::isfinite(solution.projectedTraction));
+      }
+    }
   }
 }
 

@@ -1367,6 +1367,9 @@ seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"
                     LABELS convergence)
+# neither strength nor traction before the nucleation loads the fault
+seissol_add_fault1d(NAME fault1d-lsw-unstressed FL 16 FAULT fault1d-lsw-unstressed.yaml
+                    LABELS convergence)
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox FL 1058 FAULT fault1d-lsw.yaml
                     LABELS convergence)
 # the radiation damping of two media; across a fault that slips uniformly, the
