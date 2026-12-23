@@ -324,6 +324,12 @@ PRESETS["fault1d-lts"] = replace(
     planes=(("x", (-48.0, -8.0, 0.0, 8.0, 48.0)),),
 )
 
+# box48-relabel with a layer of thin cells, which local time stepping puts in a
+# cluster of their own, as those of fault1d-lts.
+PRESETS["box48-lts"] = replace(
+    PRESETS["box48-relabel"], name="box48-lts", planes=(("x", (-50.0, -42.0, 50.0)),)
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of
