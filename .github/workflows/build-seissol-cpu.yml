@@ -12,7 +12,7 @@ on:
 env:
   # The release branch pins its containers by digest (they are the tags
   # davschneller-gpu-image of 2025-01-28, which master may update)
-  precomputed-hash: f59f622f1da50a76d0f5925d09fd941168714dc1
+  precomputed-hash: ac9003008fab8d88d98979ce2eabb90f641c346e
 
 jobs:
   seissol-build-test:
