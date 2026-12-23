@@ -1663,7 +1663,8 @@ seissol_add_fault1d(NAME fault2d-antiplane FL 16 FAULT fault2d-antiplane.yaml
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_RUPTURE_VELOCITY_OUTPUT}
                     LABELS convergence)
-# the comparison takes minutes as well, for the field at the volume receivers
+# the comparison takes a minute or two as well, for the field at the volume
+# receivers
 set_tests_properties(verification.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
