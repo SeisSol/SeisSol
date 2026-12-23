@@ -368,6 +368,10 @@ Two additional thermal pressurization parameters are space-dependent and therefo
     tp_hydraulicDiffusivity: 1e-4   # Hydraulic diffusivity [m^2/s]
     tp_halfWidthShearZone: 0.01     # Half width of shearing zone [m]
 
+SeisSol computes the pore pressure with the inverse of the difference between the hydraulic and the thermal diffusivity.
+The closer the two, the less accurate is the pressure, above all in single precision and in long runs.
+SeisSol stops with an error if they are closer than 12 % in single precision, or agree in about ten digits in double precision, at a point of the fault.
+
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
 

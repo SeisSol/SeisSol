@@ -7,6 +7,7 @@
 
 #include "RateAndStateInitializer.h"
 
+#include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Initializer/BaseDRInitializer.h"
 #include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -20,6 +21,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utils/logger.h>
 #include <vector>
@@ -189,9 +191,23 @@ void ThermalPressurizationInitializer::initializeFault(DynamicRupture::Storage& 
     real(*pressure)[misc::NumPaddedPoints] = layer.var<LTSThermalPressurization::Pressure>();
     auto* theta = layer.var<LTSThermalPressurization::Theta>();
     auto* sigma = layer.var<LTSThermalPressurization::Sigma>();
+    const real(*hydraulicDiffusivity)[misc::NumPaddedPoints] =
+        layer.var<LTSThermalPressurization::HydraulicDiffusivity>();
+    const real thermalDiffusivity = drParameters_->thermalDiffusivity;
 
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        if (!friction_law::tp::diffusivitiesDiffer(hydraulicDiffusivity[ltsFace][pointIndex],
+                                                   thermalDiffusivity)) {
+          logError() << utils::nospace << "A point of the fault has the hydraulic diffusivity "
+                     << hydraulicDiffusivity[ltsFace][pointIndex]
+                     << " (tp_hydraulicDiffusivity), which is too close to the thermal diffusivity "
+                     << thermalDiffusivity
+                     << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
+                        "of their difference. Let the two differ by more than "
+                     << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %"
+                     << (std::is_same_v<real, float> ? ", or use double precision." : ".");
+        }
         temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
         pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
         for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < misc::NumTpGridPoints;
