@@ -9,6 +9,7 @@
 #ifndef SEISSOL_SRC_CORE_MEMORY_TREE_LTSTREE_H_
 #define SEISSOL_SRC_CORE_MEMORY_TREE_LTSTREE_H_
 
+#include "Alignment.h"
 #include "Backmap.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <utils/logger.h>
@@ -122,6 +124,7 @@ class Storage {
     m.index = index;
     m.initialized = true;
     m.count = count;
+    m.variant = std::is_same_v<typename TraitT::Type, void>;
 
     if constexpr (std::is_same_v<typename TraitT::Type, void>) {
       m.bytes = 0;
@@ -167,6 +170,38 @@ class Storage {
   std::optional<LTSColorMap> map_;
 
   std::vector<Layer> layers_;
+
+  /**
+   * Where each layer begins in the memory of each variable, or bucket, and as the last entry, where
+   * the last layer ends. `addSizes` adds the sizes of a layer.
+   *
+   * A layer of another configuration than the one before begins at the alignment. The kernels of a
+   * configuration take from the sizes of its tensors how far each cell is aligned, which holds if
+   * the first one is; the cells of the configuration before may end anywhere. The layers of one
+   * configuration leave no gaps, since e.g. the checkpoints take a variable as one array over all
+   * layers; nor do the variables that have the same type in every configuration.
+   */
+  std::vector<std::vector<std::size_t>>
+      layerOffsets(void (Layer::*addSizes)(std::vector<std::size_t>&)) {
+    std::vector<std::vector<std::size_t>> offsets;
+    std::vector<std::size_t> end(memoryInfo_.size());
+    std::optional<ConfigId> previous;
+    for (auto& leaf : this->leaves()) {
+      const auto config = leaf.getIdentifier().config;
+      if (previous.has_value() && *previous != config) {
+        for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
+          if (memoryInfo_[var].variant || memoryInfo_[var].type == MemoryType::Bucket) {
+            end[var] = (end[var] + Alignment - 1) / Alignment * Alignment;
+          }
+        }
+      }
+      previous = config;
+      offsets.push_back(end);
+      (leaf.*addSizes)(end);
+    }
+    offsets.push_back(end);
+    return offsets;
+  }
 
   public:
   Storage() = default;
@@ -359,10 +394,8 @@ class Storage {
   }
 
   void allocateVariables() {
-    std::vector<std::size_t> sizes(memoryInfo_.size());
-    for (auto& leaf : this->leaves()) {
-      leaf.addVariableSizes(sizes);
-    }
+    const auto offsets = layerOffsets(&Layer::addVariableSizes);
+    const auto& sizes = offsets.back();
 
     std::size_t totalSize = 0;
     for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
@@ -396,18 +429,14 @@ class Storage {
                 << "; snapshots of the variables:" << UnitByte.formatPrefix(snapshotSize).c_str();
     }
 
-    std::ranges::fill(sizes, 0);
-    for (auto& leaf : this->leaves()) {
-      leaf.setMemoryRegionsForVariables(memoryContainer_, sizes);
-      leaf.addVariableSizes(sizes);
+    for (auto [i, leaf] : common::enumerate(this->leaves())) {
+      leaf.setMemoryRegionsForVariables(memoryContainer_, offsets[i]);
     }
   }
 
   void allocateBuckets() {
-    std::vector<std::size_t> sizes(memoryInfo_.size());
-    for (auto& leaf : this->leaves()) {
-      leaf.addBucketSizes(sizes);
-    }
+    const auto offsets = layerOffsets(&Layer::addBucketSizes);
+    const auto& sizes = offsets.back();
 
     std::size_t totalSize = 0;
     for (std::size_t var = 0; var < memoryInfo_.size(); ++var) {
@@ -429,10 +458,8 @@ class Storage {
       }
     }
 
-    std::ranges::fill(sizes, 0);
-    for (auto& leaf : this->leaves()) {
-      leaf.setMemoryRegionsForBuckets(memoryContainer_, sizes);
-      leaf.addBucketSizes(sizes);
+    for (auto [i, leaf] : common::enumerate(this->leaves())) {
+      leaf.setMemoryRegionsForBuckets(memoryContainer_, offsets[i]);
     }
     touchDevice(MemoryType::Bucket);
   }

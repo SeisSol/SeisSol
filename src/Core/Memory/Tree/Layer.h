@@ -378,6 +378,8 @@ struct MemoryInfo {
   bool constant{false};
   bool filtered{false};
   bool initialized{false};
+  // whether the type depends on the configuration of the layer (see StorageTypeOf)
+  bool variant{false};
 
   SizeFunction bytesLayer;
   FilterFunction filterLayer;
