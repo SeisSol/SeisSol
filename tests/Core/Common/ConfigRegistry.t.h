@@ -96,7 +96,8 @@ TEST_CASE("Built configurations" * doctest::test_suite("common")) {
       REQUIRE(face != nullptr);
       CHECK(face->shape[layout.basisFunctionDimension] == layout.drNumPoints);
       CHECK(face->shape[layout.basisFunctionDimension + 1] == layout.drNumQuantities);
-      CHECK(face->size == layout.drNumPaddedPoints * layout.drNumQuantities);
+      // a layout rule pads the tensor as a whole as well, beyond its last column
+      CHECK(face->size >= layout.drNumPaddedPoints * layout.drNumQuantities);
     }
   }
 
