@@ -209,6 +209,10 @@ def main():
     cmdLineParser.add_argument("--unit_tests", type=str, default="doctest")
     # the number of files the routines of the device are spread over
     cmdLineParser.add_argument("--device_shards", type=int, default=1)
+    # lay the tensors out by the rule that the device code generator states (DEVICE_LAYOUT_RULE)
+    cmdLineParser.add_argument(
+        "--device_layout_rule", action="store_true", default=False
+    )
 
     cmdLineArgs = cmdLineParser.parse_args()
 
@@ -274,6 +278,23 @@ def main():
             file=sys.stderr,
         )
 
+    # the device code generator whose rule lays the tensors out, if the build follows one
+    layoutExporter = None
+    if cmdLineArgs.device_layout_rule:
+        if "gpu" not in targets or "tensorforge" not in deviceCodegenList:
+            raise RuntimeError(
+                "The device layout rule is the one that TensorForge states for its kernels on GPUs: "
+                "it needs a GPU build with TensorForge."
+            )
+        if cmdLineArgs.vectorsize or cmdLineArgs.alignment:
+            raise RuntimeError(
+                "The device layout rule decides what the tensors are padded to and start on: it "
+                "cannot be combined with OVERRIDE_VECTORSIZE or OVERRIDE_ALIGNMENT."
+            )
+        import tensorforge
+
+        layoutExporter = tensorforge.get_routine_generator(yateto)
+
     def deriveWith(args, vectorsize):
         host = HostArchDefinition(args.host_arch, args.precision, vectorsize, None)
         device = None
@@ -291,6 +312,15 @@ def main():
 
     def deriveArchitectureOf(args):
         arch, host_arch, device_arch = deriveWith(args, args.vectorsize)
+
+        if layoutExporter is not None:
+            # before any tensor is declared, since its layout is built then
+            rule = kernels.arch.layout_rule(
+                layoutExporter, arch, args.multipleSimulations
+            )
+            arch.setLayoutRule(rule)
+            print(f"Laying the tensors out by {rule}.", file=sys.stderr)
+            return arch, host_arch, device_arch
 
         # The simulation index is the leading dimension of every fused tensor, and a
         # leading dimension is padded to the vector size. Padded simulation lanes

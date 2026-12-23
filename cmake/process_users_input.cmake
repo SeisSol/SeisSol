@@ -201,6 +201,8 @@ set(DEVICE_CODEGEN "auto" CACHE STRING "GPU code generators")
 set(DEVICE_CODEGEN_OPTIONS "auto" "gemmforge-chainforge" "tensorforge" "tinytc")
 set_property(CACHE DEVICE_CODEGEN PROPERTY STRINGS ${DEVICE_CODEGEN_OPTIONS})
 
+option(DEVICE_LAYOUT_RULE "Lay the tensors out as the GPU code generator asks for it: TensorForge has their columns start on 16 bytes and every tensor on 64, where the vector width of the architecture pads every column to 64 or 128. The cells take less memory then, on the host as well. Needs DEVICE_CODEGEN=tensorforge, and a TensorForge that states its rule" OFF)
+
 set(DEVICE_CODEGEN_SHARDS 0 CACHE STRING
     "Number of files the generated GPU routines are spread over, which compile at the same time (0: four per configuration)")
 
@@ -533,6 +535,19 @@ if (WITH_GPU)
     endif()
 endif()
 
+
+if (DEVICE_LAYOUT_RULE)
+    if (NOT WITH_GPU OR NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
+        message(FATAL_ERROR
+            "DEVICE_LAYOUT_RULE=ON lays the tensors out by the rule of TensorForge: it needs a GPU "
+            "build with DEVICE_CODEGEN=tensorforge.")
+    endif()
+    if (OVERRIDE_VECTORSIZE GREATER 0 OR OVERRIDE_ALIGNMENT GREATER 0)
+        message(FATAL_ERROR
+            "DEVICE_LAYOUT_RULE=ON decides what the tensors are padded to and start on: it cannot "
+            "be combined with OVERRIDE_VECTORSIZE or OVERRIDE_ALIGNMENT.")
+    endif()
+endif()
 
 # check compute sub architecture (relevant only for GPU)
 if (NOT ${DEVICE_ARCH} STREQUAL "none")

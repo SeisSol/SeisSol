@@ -167,6 +167,13 @@ GPU-specific parameters
     * ``tensorforge``: TensorForge
     * ``tinytc``: Tiny Tensor Compiler (for Intel)
 - ``DEVICE_CODEGEN_SHARDS``: the number of files the generated GPU routines are spread over, so that they compile at the same time; ``0`` (the default) takes four per configuration. The routines are spread by size, so the files take about the same time.
+- ``DEVICE_LAYOUT_RULE``: pad and align the tensors as the kernels of the GPU need it, instead of by the vector size of the
+  architecture; ``OFF`` by default. TensorForge asks for columns that start on 16 bytes and for tensors that start on 64 bytes, while the
+  vector size pads every column to 64 bytes (NVIDIA) or 128 bytes (AMD). The degrees of freedom of a cell shrink by a ninth in
+  single precision at order 6, for instance, and their higher time derivatives by up to two thirds. One layout holds for the
+  host and the GPU: the kernels of the host load unaligned columns then. Needs ``DEVICE_CODEGEN=tensorforge`` with a
+  TensorForge that states such a rule, and excludes ``OVERRIDE_VECTORSIZE`` and ``OVERRIDE_ALIGNMENT``. Checkpoints can be read
+  only by builds with the same setting.
 - ``DEVICE_KERNEL_INFOPRINT``: print register/resource usage info for each compiled kernel while compiling SeisSol.
 - ``DEVICE_KERNEL_SAVETEMPS``: store the temporary output (e.g. PTX, AMDGCN ISA) of the GPU compilers. Useful e.g. for kernel debugging.
 - ``SYCL_USE_NVHPC``: if AdaptiveCpp is compiled with NVHPC support, and we use NVHPC

@@ -48,9 +48,9 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
 
   constexpr auto GpuRange = friction_law::common::RangeType::GPU;
 
-  using QInterpolatedShapeT = real(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  auto* qIPlus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus));
-  auto* qIMinus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus));
+  // a block per time point, which a layout may round up past its columns
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, real> qIPlus(qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, real> qIMinus(qInterpolatedMinus[0]);
   using ImposedStateShapeT = real(*)[misc::NumPaddedPoints<Cfg>];
   auto* iSPlus = reinterpret_cast<ImposedStateShapeT>(imposedStatePlus);
   auto* iSMinus = reinterpret_cast<ImposedStateShapeT>(imposedStateMinus);

@@ -43,6 +43,7 @@ endif()
 # subtree — this gives ctest per-file granularity, parallelism via
 # `ctest -j`, and finer timeout control.
 set(_pytest_codegen_files
+    test_arch.py
     test_quantities.py
     test_memlayout.py
     test_aderdg_math.py
