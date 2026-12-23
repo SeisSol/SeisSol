@@ -26,10 +26,6 @@
 #include <omp.h>
 #endif
 
-#ifdef KMP_VERSION_MAJOR
-#include <dlfcn.h>
-#endif
-
 // tasks with dependencies on a list of runtime length (iterators), detached tasks, taskloop and
 // masked: OpenMP 5.1. The build tests whether the compiler has them (SEISSOL_OPENMP_TASK_GRAPH), as
 // _OPENMP cannot tell: GCC up to 15 reports 4.5 (201511), though it has them from 12 on, and NVHPC
@@ -114,17 +110,19 @@ class HostRuntime {
   }
 
   /**
-   * Whether the OpenMP runtime runs detached tasks in a team of a single thread. That of LLVM does
-   * not before version 19: after a parallel region of a single thread with such tasks (e.g. an
-   * epoch with a halo exchange), the next parallel region fails an assertion
-   * ("serial_team->t.t_task_team[this_thr->th.th_task_state] == NULL" in kmp_runtime.cpp). Version
-   * 19 is the first that has __kmpc_dispatch_deinit, which tells them apart at run time, also where
-   * an executable runs with another version than it was built with.
+   * Whether the OpenMP runtime runs detached tasks in a team of a single thread, whose events a
+   * thread outside of the team fulfills (e.g. the one that polls the halo exchange). LLVM's and
+   * Intel's do not (LLVM 23 neither): there, another task counts as an incomplete child of its
+   * parent only if that has incomplete children when the task is created, and the same is asked
+   * anew when it finishes. A detached task leaves the count when its event is fulfilled, but the
+   * tasks that depend on it still have to wait until the team gets to it. If one of them is created
+   * in between, it is not counted, but taken off the count later, which ends below zero: the next
+   * taskwait fails an assertion ("children >= 0" in kmp_tasking.cpp), or never returns. Besides, a
+   * task yield takes no tasks there, so that throttle() would wait forever.
    */
-  static bool detachedTasksInSingleThread() {
+  static constexpr bool detachedTasksInSingleThread() {
 #ifdef KMP_VERSION_MAJOR
-    static const bool Capable = dlsym(RTLD_DEFAULT, "__kmpc_dispatch_deinit") != nullptr;
-    return Capable;
+    return false;
 #else
     return true;
 #endif

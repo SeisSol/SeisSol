@@ -100,17 +100,23 @@ std::string jsonString(std::string_view text) {
   return result;
 }
 
-/// writes `count` bytes at `offset`, in pieces that MPI can count
-void writeAt(MPI_File file, MPI_Offset offset, const char* data, std::size_t count) {
+/// writes `count` bytes at `offset` of the file `path`, in pieces that MPI can count
+void writeAt(MPI_File file,
+             const std::string& path,
+             MPI_Offset offset,
+             const char* data,
+             std::size_t count) {
   constexpr std::size_t Piece = 1UL << 30U;
   for (std::size_t written = 0; written < count; written += Piece) {
     const auto size = std::min(Piece, count - written);
-    MPI_File_write_at(file,
-                      offset + static_cast<MPI_Offset>(written),
-                      data + written,
-                      static_cast<int>(size),
-                      MPI_BYTE,
-                      MPI_STATUS_IGNORE);
+    MPI_Status status{};
+    const int code = MPI_File_write_at(file,
+                                       offset + static_cast<MPI_Offset>(written),
+                                       data + written,
+                                       static_cast<int>(size),
+                                       MPI_BYTE,
+                                       &status);
+    Mpi::checkFileWrite(code, status, size, path);
   }
 }
 
@@ -299,17 +305,21 @@ void Trace::write(const std::string& path, MPI_Comm comm) {
   const auto total = Mpi::mpi.allreduce(size, MPI_SUM, comm);
 
   MPI_File file{};
-  MPI_File_open(comm, path.c_str(), MPI_MODE_CREATE | MPI_MODE_WRONLY, MPI_INFO_NULL, &file);
-  MPI_File_set_size(file, 0);
+  Mpi::checkFile(
+      MPI_File_open(comm, path.c_str(), MPI_MODE_CREATE | MPI_MODE_WRONLY, MPI_INFO_NULL, &file),
+      "open",
+      path);
+  Mpi::checkFile(MPI_File_set_size(file, 0), "truncate", path);
   // the size may be set on each process (OMPIO of Open MPI): no chunk goes in before all are done,
   // or a late truncation cuts out those written before it (on 512 ranks of Horizon, all but 172)
   Mpi::mpi.barrier(comm);
   if (rank == 0) {
-    writeAt(file, 0, header.data(), header.size());
-    writeAt(file, static_cast<MPI_Offset>(header.size() + total), footer.data(), footer.size());
+    writeAt(file, path, 0, header.data(), header.size());
+    writeAt(
+        file, path, static_cast<MPI_Offset>(header.size() + total), footer.data(), footer.size());
   }
-  writeAt(file, static_cast<MPI_Offset>(header.size() + offset), chunk.data(), chunk.size());
-  MPI_File_close(&file);
+  writeAt(file, path, static_cast<MPI_Offset>(header.size() + offset), chunk.data(), chunk.size());
+  Mpi::checkFile(MPI_File_close(&file), "close", path);
 
   std::array<unsigned long long, 2> counts{spans, state.truncated.load() ? 1ULL : 0ULL};
   Mpi::mpi.allreduceContainer(counts, MPI_SUM, comm);

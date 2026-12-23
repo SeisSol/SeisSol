@@ -218,8 +218,9 @@ void DynamicRuptureFeature::startOutputs(double time) {
 
 void DynamicRuptureFeature::registerCheckpoint(
     io::instance::checkpoint::CheckpointManager& checkpoint, LTS::Storage& cells) {
+  checkpoint.setFrictionLaw(static_cast<std::size_t>(parameters_->frictionLawType));
   // a face of the fault is identified by its plus side (see Faces), on every rank it is on
-  checkpoint.registerTree(
+  checkpoint.registerStorage(
       "dynrup", storage_, seissol::initializer::faceIdentifiers(cells, storage_, copyCount_));
   descriptor_->registerCheckpointVariables(checkpoint, storage_);
 }
