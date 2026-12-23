@@ -190,9 +190,7 @@ TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite
     for (std::size_t d = 0; d < Cell::Dim; ++d) {
       for (std::size_t vertex = 0; vertex < Cell::NumVertices; ++vertex) {
         const auto& nodes = MeshTools::FACE2NODES[side];
-        const bool onFace =
-            std::find(std::begin(nodes), std::end(nodes), static_cast<int>(vertex)) !=
-            std::end(nodes);
+        const bool onFace = std::ranges::find(nodes, static_cast<int>(vertex)) != std::end(nodes);
         point[d] += onFace ? own[vertex][d] * 0.7 : -own[vertex][d] * 1.1;
       }
     }

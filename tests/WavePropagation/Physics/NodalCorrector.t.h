@@ -496,8 +496,8 @@ void constantState() {
     auto viewLocal = init::Q<Cfg>::view::create(localOnly.data());
     auto viewQ = init::Q<Cfg>::view::create(update.data());
     for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
-      auto slicedLocal = multisim::simtensor<Cfg>(viewLocal, simulation);
-      auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
+      const auto slicedLocal = multisim::simtensor<Cfg>(viewLocal, simulation);
+      const auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
       // a source term acts on a constant state as on any other, so there is nothing that has to
       // vanish where the solver has one, at the sample points or as the one matrix of the cell
       if constexpr (!NodalSource<Cfg> && !volumeterm::ReadsCellSource<kernel::volume<Cfg>>::value) {
