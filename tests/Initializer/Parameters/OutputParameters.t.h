@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
@@ -120,6 +121,47 @@ TEST_CASE("readOutputParameters: the fault output follows the shared setting" *
   const auto params = readOutputParameters(&reader, {defaultConfig()});
 
   CHECK(params.elementwiseParameters.timeSeries == TimeSeriesMode::Incremental);
+}
+
+TEST_CASE("readOutputParameters: each mesh output lists further times of its own" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      wavefieldextratimes: '0.5 2'
+      surfaceextratimes: 1.25
+    elementwise:
+      extratimes: '3 4.5'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.extraTimes == std::vector<double>{0.5, 2});
+  CHECK(params.freeSurfaceParameters.extraTimes == std::vector<double>{1.25});
+  CHECK(params.elementwiseParameters.extraTimes == std::vector<double>{3, 4.5});
+}
+
+TEST_CASE("readOutputParameters: the fault output lists further times" *
+          doctest::test_suite("initializer")) {
+  const auto extraTimes = [](const std::string& elementwise) {
+    const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+)" + elementwise);
+    ParameterReader reader(node, "", false);
+    return readOutputParameters(&reader, {defaultConfig()}).elementwiseParameters.extraTimes;
+  };
+
+  CHECK(extraTimes("").empty());
+  CHECK(extraTimes("    elementwise:\n      extratimes: 1.25\n") == std::vector<double>{1.25});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5 1e-1  4'\n") ==
+        std::vector<double>{2.5, 0.1, 4});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5;1; 4;'\n") ==
+        std::vector<double>{2.5, 1, 4});
 }
 
 TEST_CASE("readOutputParameters: every configuration of the run masks its own quantities" *

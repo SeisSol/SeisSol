@@ -361,6 +361,7 @@ void OutputManager::initElementwiseOutput() {
 
   io::writer::ScheduledWriter schedWriter;
   schedWriter.interval = writeInterval;
+  schedWriter.extraTimes = seissolParameters.output.elementwiseParameters.extraTimes;
   schedWriter.name = "fault";
   schedWriter.planWrite = writer.makeWriter();
   // the data of the faces comes from the device at the synchronization point itself
