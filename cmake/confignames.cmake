@@ -12,8 +12,28 @@
 # material and the quadrature rule of the dynamic rupture faces are the same for all configurations
 # of an executable (SOLVER and DR_QUAD_RULE), so they are not part of a name.
 
-# The materials a configuration can have, by the name they have in a configuration name.
+# The materials a configuration can have, by the name they have in a configuration name. A material
+# has its folder in src/WavePropagation/Physics, named so, with its Datastructures.h, Energy.h and
+# Setup.h, which the build gathers (src/configprint.cmake), and its kind of material (MaterialType)
+# is named so as well, capitalized.
 set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic viscoacoustic)
+
+# The solvers that advance the cells of a configuration in time (SOLVER), by their names in the
+# build. A solver has its folder in src/WavePropagation/Solver, named after its kind of solver
+# (SolverType, SEISSOL_SOLVER_TYPE_<solver>), with its Solver.h (seissol::kernels::solver::<solver>
+# ::Solver), its Setup.h and maybe a Storage.h, which the build gathers (src/configprint.cmake).
+set(SEISSOL_SOLVERS linearck linearckanelastic stp)
+set(SEISSOL_SOLVER_TYPE_linearck LinearCK)
+set(SEISSOL_SOLVER_TYPE_linearckanelastic LinearCKAnelastic)
+set(SEISSOL_SOLVER_TYPE_stp STP)
+
+# The solvers each material can be built with, the one it takes by default first.
+set(SOLVERS_acoustic      linearck)
+set(SOLVERS_elastic       linearck)
+set(SOLVERS_anisotropic   linearck)
+set(SOLVERS_poroelastic   stp)
+set(SOLVERS_viscoelastic  linearckanelastic linearck)
+set(SOLVERS_viscoacoustic linearckanelastic linearck)
 
 # The named sets: SEISSOL_CONFIG_SETS lists their names, SEISSOL_CONFIG_SET_<name> the
 # configurations of each.
@@ -39,10 +59,11 @@ set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic visc
 # single and one in double precision; an anisotropic and an elastic solid of the same order meet as
 # well, which pose the Riemann problem in different materials, and the anisotropic solid meets a
 # fluid; the poroelastic solid of order 5 lifts the order 6 of the solids and pads the order 4 of
-# the fluids, which lift its order 5 and the solids pad it. Its unit tests, its verification cases
-# with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its sanitizer job check these
-# conversions, which no other set takes, since all of their configurations of one simulation share
-# their order.
+# the fluids, which lift its order 5 and the solids pad it. The elastic solid comes in a second
+# order, 4, as in a run that takes a lower order in a part of the mesh. Its unit tests, its
+# verification cases with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its
+# sanitizer job check these conversions, which no other set takes, since all of their configurations
+# of one simulation share their order.
 #
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
@@ -86,6 +107,7 @@ endforeach()
 
 set(SEISSOL_CONFIG_SET_ci-interaction
   elastic-o6-f64
+  elastic-o4-f64
   anisotropic-o6-f64
   viscoelastic-m3-o5-f32
   acoustic-o4-f64

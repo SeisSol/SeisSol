@@ -141,13 +141,13 @@ samplechunk = 0 ! (hdf5 only) as receiversamplechunk in the output section
 MeshFile = 'tpv33_gmsh'         ! Name of mesh file
 pumlboundaryformat = 'auto'      ! the boundary data type for PUML files ('auto', 'i32', 'i64', 'i32x4')
 pumltopologyformat = 'auto'      ! the topology type for PUML files ('auto', 'geometric', 'identify-face', 'identify-vertex')
-meshgenerator = 'PUML'          ! Name of meshgenerator (only PUML is supported)
-PartitioningLib = 'Default' ! name of the partitioning library (see src/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
+meshgenerator = 'PUML'          ! Name of meshgenerator ('PUML', or 'cubegenerator' for a box of cubes without a mesh file, see the &CubeGenerator section)
+PartitioningLib = 'Default' ! name of the partitioning library (see src/Core/Geometry/PartitioningLib.cpp for a list of possible options, you may need to enable additional libraries during the build process)
 facemapfile = '' ! filename name of the face tag file
 /
 
 &Discretization
-CFL = 0.5                            ! CFL number (<=1.0)
+CFL = 0.5                            ! CFL number (<=1.0); orders 7 and 8 need less, about 0.25
 FixTimeStep = 5                      ! Manually chosen maximum time step
 ClusteredLTS = 2                     ! 1 for Global time stepping, 2,3,5,... Local time stepping (advised value 2)
 !ClusteredLTS defines the multi-rate for the time steps of the clusters 2 for Local time stepping

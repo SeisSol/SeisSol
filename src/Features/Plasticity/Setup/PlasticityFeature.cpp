@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: 2026 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+#include "PlasticityFeature.h"
+
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
+#include "Core/Data/DataReader.h"
+#include "Core/Data/SimulationFiles.h"
+#include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Geometry/MeshReader.h"
+#include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/LTSTree.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Run/Context.h"
+#include "Core/TimeStepping/TimeManager.h"
+#include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/PlasticityParameters.h"
+#include "Features/Plasticity/Setup/PlasticityPointGenerator.h"
+#include "Features/Plasticity/Solver/PlasticityRecorder.h"
+#include "Features/Plasticity/Solver/PlasticityStage.h"
+#include "Features/Plasticity/Solver/Storage.h"
+#include "GeneratedCode/init.h"
+#include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Solver/Storage.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace seissol::kernels {
+
+namespace {
+
+/// The nodes of the plasticity of the configuration `Cfg`, in reference coordinates.
+template <typename Cfg>
+std::vector<std::array<double, Cell::Dim>> plasticityNodes() {
+  const auto nodes = init::vNodes<Cfg>::view::create(init::vNodes<Cfg>::Values);
+  std::vector<std::array<double, Cell::Dim>> points(model::PlasticityData<Cfg>::PointCount);
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    for (std::size_t j = 0; j < Cell::Dim; ++j) {
+      if (nodes.isInRange(i, j)) {
+        points[i][j] = nodes(i, j);
+      }
+    }
+  }
+  return points;
+}
+
+/**
+ * Sets the parameters of the plasticity of the cells of the configuration `Cfg` in `cells`: queries
+ * the easi files `files` at the nodes of the plasticity of the cells of the mesh `ctv` that the
+ * configuration holds (or at their barycenters, unless `pointwise`), each file once, with `loader`.
+ */
+template <typename Cfg>
+void initPlasticityOfConfig(LTS::Storage& cells,
+                            const initializer::CellToVertexArray& ctv,
+                            const initializer::parameters::SimulationFiles& files,
+                            const data::ModelLoader& loader,
+                            bool pointwise) {
+  // the cells of the mesh which the configuration holds (on this rank, without its ghost cells),
+  // in increasing order, and the position of each among them
+  std::vector<std::size_t> meshIds;
+  for (auto& layer : cells.leaves(Ghost)) {
+    if (layer.getIdentifier().config == configIdOf<Cfg>()) {
+      const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        meshIds.push_back(secondaryInformation[cell].meshId);
+      }
+    }
+  }
+  std::ranges::sort(meshIds);
+  const auto duplicates = std::ranges::unique(meshIds);
+  meshIds.erase(duplicates.begin(), duplicates.end());
+  if (meshIds.empty()) {
+    return;
+  }
+  std::vector<std::size_t> positions(ctv.size);
+  for (std::size_t i = 0; i < meshIds.size(); ++i) {
+    positions[meshIds[i]] = i;
+  }
+
+  const auto generator = std::make_shared<initializer::PlasticityPointGenerator>(
+      initializer::CellToVertexArray::subset(ctv, meshIds), plasticityNodes<Cfg>(), pointwise);
+  std::vector<std::vector<model::Plasticity>> parameters(files.files.size());
+  for (std::size_t i = 0; i < parameters.size(); ++i) {
+    initializer::MaterialParameterDB<model::Plasticity> parameterDB;
+    parameterDB.setMaterialVector(&parameters[i]);
+    parameterDB.evaluate(*loader(files.files[i], {"x", "y", "z"}), *generator);
+  }
+
+  const std::size_t pointsPerCell = pointwise ? model::PlasticityData<Cfg>::PointCount : 1;
+  for (auto& layer : cells.leaves(Ghost)) {
+    if (layer.getIdentifier().config != configIdOf<Cfg>()) {
+      continue;
+    }
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    const auto* materials = layer.var<LTS::Material>();
+    auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg());
+
+#pragma omp parallel for schedule(static)
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      const auto& information = secondaryInformation[cell];
+      // the copy of the cell holds the simulations from copyId * NumSimulations on
+      const auto firstSimulation = information.copyId * Cfg::NumSimulations;
+      std::array<const model::Plasticity*, Cfg::NumSimulations> localPlasticity{};
+      for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
+        const auto simulation = (firstSimulation + i) % files.fileOfSimulation.size();
+        localPlasticity[i] = &parameters[files.fileOfSimulation[simulation]]
+                                        [positions[information.meshId] * pointsPerCell];
+      }
+      initializer::initAssign(
+          plasticity[cell],
+          model::PlasticityData<Cfg>(localPlasticity, materials[cell].local, pointwise));
+    }
+  }
+}
+
+} // namespace
+
+PlasticityFeature::PlasticityFeature(RunContext& run,
+                                     initializer::parameters::PlasticityParameters parameters,
+                                     std::vector<std::string> files,
+                                     GlobalDataStore& globalData,
+                                     LTS::Storage& cells,
+                                     const geometry::MeshReader& mesh)
+    : run_(run), parameters_(std::move(parameters)), files_(std::move(files)),
+      globalData_(globalData), moment_(cells, mesh, parameters_.enabled) {}
+
+void PlasticityFeature::addStorage(LTS::Storage& cells) {
+  LTSPlasticity::addTo(cells, parameters_.enabled);
+}
+
+void PlasticityFeature::layoutCells(LTS::Storage& cells) {
+  if (!parameters_.enabled) {
+    return;
+  }
+  const auto& disabledGroups = parameters_.disabledGroups;
+  for (auto& layer : cells.leaves(Ghost)) {
+    const std::size_t size = layer.size();
+    auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+    const bool supported = dispatchConfig(layer.getIdentifier().config, [](auto config) {
+      return model::MaterialOf<decltype(config)>::SupportsPlasticity;
+    });
+
+#pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < size; ++i) {
+      cellInformation[i].plasticityEnabled =
+          supported && !disabledGroups.contains(secondaryInformation[i].group);
+    }
+  }
+}
+
+void PlasticityFeature::initModel(const geometry::MeshReader& mesh,
+                                  LTS::Storage& cells,
+                                  const LTS::Backmap& /*backmap*/) {
+  if (!parameters_.enabled) {
+    return;
+  }
+  // the cells of the mesh, of which every configuration queries those it holds: another material
+  // need not define the parameters in the mesh groups of the other configurations, and one without
+  // the stresses of a solid has none
+  const auto ctv = initializer::CellToVertexArray::fromMeshReader(mesh);
+  const initializer::parameters::SimulationFiles files(files_);
+  const auto loader = run_.modelLoader();
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+      initPlasticityOfConfig<Cfg>(cells, ctv, files, loader, parameters_.pointwise);
+    }
+  });
+}
+
+void PlasticityFeature::addStages(seissol::solver::TimeManager& timeManager, LTS::Storage& cells) {
+  if (!parameters_.enabled) {
+    return;
+  }
+  for (auto& layer : cells.leaves(Ghost)) {
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      timeManager.addCellStage(
+          layer.id(),
+          std::make_unique<PlasticityStage<Cfg>>(
+              run_.flopCounter(), parameters_.tv, globalData_.get<Cfg>(), layer));
+    });
+  }
+}
+
+void PlasticityFeature::sizeScratchpads(LTS::Storage& cells) {
+  if (parameters_.enabled) {
+    sizePlasticityScratchpads(cells);
+  }
+}
+
+void PlasticityFeature::recordBatches(LTS::Storage& cells) {
+  if (parameters_.enabled) {
+    recordPlasticity(cells);
+  }
+}
+
+void PlasticityFeature::registerCheckpoint(io::instance::checkpoint::CheckpointManager& checkpoint,
+                                           LTS::Storage& cells) {
+  LTSPlasticity::registerCheckpointVariables(checkpoint, cells);
+}
+
+} // namespace seissol::kernels

@@ -115,6 +115,17 @@ add_subdirectory(codegen)
 
 add_library(seissol-common-properties INTERFACE)
 
+# The external libraries that only some libraries of SeisSol use directly: an interface library
+# for each, which those link (PUBLIC, where their headers include it), and the others get from them
+# along with their headers. scripts/ci/layering.py checks that no other library includes one of
+# them. Their definitions (USE_ASAGI, USE_HDF, ...) stay with seissol-common-properties: they change
+# what headers of SeisSol declare, which every library has to see alike.
+foreach(dependency easi asagi netcdf hdf5 puml partitioning numa memkind yaml-cpp)
+  add_library(seissol-dep-${dependency} INTERFACE)
+endforeach()
+# PUML reads the meshes with HDF5, and partitions them with the partitioning libraries
+target_link_libraries(seissol-dep-puml INTERFACE seissol-dep-hdf5 seissol-dep-partitioning)
+
 if (WITH_GPU)
   set(SEISSOL_DEVICE_INCLUDE ${DEVICE_INCLUDE_DIRS})
 
@@ -173,14 +184,14 @@ target_compile_definitions(seissol-common-properties INTERFACE LOG_LEVEL=${LOG_L
 include(ExternalProject)
 
 find_package(easi 1.0.0 REQUIRED)
-target_link_libraries(seissol-common-properties INTERFACE easi::easi)
+target_link_libraries(seissol-dep-easi INTERFACE easi::easi)
 
 if (OPENMP)
   find_package(OpenMP REQUIRED)
   target_link_libraries(seissol-common-properties INTERFACE OpenMP::OpenMP_CXX)
   target_compile_definitions(seissol-common-properties INTERFACE OMP OMPI_SKIP_MPICXX)
 
-  # What the task graph on the host takes (see Parallel/Runtime/HostRuntime.h): tasks with
+  # What the task graph on the host takes (see Core/Parallel/Runtime/HostRuntime.h): tasks with
   # dependencies on a list of runtime length (iterators), detached tasks, taskloop and masked. The
   # version that _OPENMP reports cannot tell: GCC reports 4.5 up to version 15, though it has them
   # from 12 on, and NVHPC reports 5.1 without them.
@@ -267,7 +278,7 @@ if (NUMA_AWARE_PINNING)
   target_compile_definitions(seissol-common-properties INTERFACE USE_NUMA_AWARE_PINNING)
   find_package(NUMA REQUIRED)
 
-  target_link_libraries(seissol-common-properties INTERFACE NUMA::NUMA)
+  target_link_libraries(seissol-dep-numa INTERFACE NUMA::NUMA)
 endif()
 
 if (ASAGI)
@@ -278,15 +289,46 @@ if (ASAGI)
       add_library(asagi::asagi ALIAS PkgConfig::ASAGI)
   endif()
 
-  target_link_libraries(seissol-common-properties INTERFACE asagi::asagi)
+  target_link_libraries(seissol-dep-asagi INTERFACE asagi::asagi)
   target_compile_definitions(seissol-common-properties INTERFACE USE_ASAGI)
+endif()
+
+# A static library does not bring the libraries it needs along: CMake puts them after it on a link
+# line where it knows that it needs them. ASAGI reads its grids with NetCDF; its CMake package says
+# so, but pkg-config (which easi and the images of the CI use for ASAGI) only with --static, which
+# CMake does not use. And the target of pkg-config lists the library of ASAGI as a file, of which
+# CMake does not know what it needs: a static library of ASAGI becomes an imported library of its own
+# there, which needs the other files of the target and NetCDF (easi links the same target).
+if (TARGET PkgConfig::ASAGI)
+  get_target_property(asagiFiles PkgConfig::ASAGI INTERFACE_LINK_LIBRARIES)
+  set(asagiLibrary ${asagiFiles})
+  list(FILTER asagiLibrary INCLUDE REGEX
+    "/${CMAKE_STATIC_LIBRARY_PREFIX}asagi\\${CMAKE_STATIC_LIBRARY_SUFFIX}$")
+  if (asagiLibrary)
+    list(GET asagiLibrary 0 asagiLibrary)
+    list(REMOVE_ITEM asagiFiles ${asagiLibrary})
+    list(APPEND asagiFiles seissol-dep-netcdf)
+    add_library(seissol-asagi-library STATIC IMPORTED)
+    set_target_properties(seissol-asagi-library PROPERTIES
+      IMPORTED_LOCATION "${asagiLibrary}"
+      INTERFACE_LINK_LIBRARIES "${asagiFiles}")
+    set_property(TARGET PkgConfig::ASAGI PROPERTY INTERFACE_LINK_LIBRARIES seissol-asagi-library)
+  endif()
 endif()
 
 #set(HDF5_PREFER_PARALLEL True)
 if (NETCDF)
   find_package(NetCDF REQUIRED)
-  target_include_directories(seissol-common-properties INTERFACE ${NetCDF_INCLUDE_DIRS})
-  target_link_libraries(seissol-common-properties INTERFACE ${NetCDF_LIBRARY})
+  # NetCDF reads its files with HDF5, which a static library of it needs after it (see above): the
+  # library of NetCDF becomes an imported library that needs HDF5 (NetCDF::NetCDF of FindNetCDF
+  # lists it as a file of pkg-config). easi brings NetCDF along as such a file, too; this one comes
+  # after ASAGI and the libraries of SeisSol that need NetCDF, with HDF5 after it, which covers both.
+  add_library(seissol-netcdf-library UNKNOWN IMPORTED)
+  set_target_properties(seissol-netcdf-library PROPERTIES
+    IMPORTED_LOCATION "${NetCDF_LIBRARY}"
+    INTERFACE_LINK_LIBRARIES seissol-dep-hdf5)
+  target_include_directories(seissol-dep-netcdf INTERFACE ${NetCDF_INCLUDE_DIRS})
+  target_link_libraries(seissol-dep-netcdf INTERFACE seissol-netcdf-library)
   target_compile_definitions(seissol-common-properties INTERFACE USE_NETCDF)
 endif()
 
@@ -296,12 +338,12 @@ if (HDF5)
   endif()
   if (NETCDF)
     find_package(HDF5 REQUIRED COMPONENTS C HL)
-    target_include_directories(seissol-common-properties INTERFACE ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(seissol-common-properties INTERFACE ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES})
+    target_include_directories(seissol-dep-hdf5 INTERFACE ${HDF5_INCLUDE_DIRS})
+    target_link_libraries(seissol-dep-hdf5 INTERFACE ${HDF5_C_HL_LIBRARIES} ${HDF5_C_LIBRARIES})
   else()
     find_package(HDF5 REQUIRED COMPONENTS C)
-    target_include_directories(seissol-common-properties INTERFACE ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(seissol-common-properties INTERFACE ${HDF5_C_LIBRARIES})
+    target_include_directories(seissol-dep-hdf5 INTERFACE ${HDF5_INCLUDE_DIRS})
+    target_link_libraries(seissol-dep-hdf5 INTERFACE ${HDF5_C_LIBRARIES})
   endif()
   target_compile_definitions(seissol-common-properties INTERFACE USE_HDF)
 
@@ -318,17 +360,17 @@ if ("parmetis" IN_LIST GRAPH_PARTITIONING_LIBS)
       message(WARNING "Found METIS compiled with IDXTYPEWIDTH = 32. It is strongly recommend to compile METIS with IDXTYPEWIDTH = 64, because otherwise the partitioning of large meshes might fail.")
   endif()
   find_package(ParMETIS REQUIRED)
-  target_link_libraries(seissol-common-properties INTERFACE ParMETIS::ParMETIS)
+  target_link_libraries(seissol-dep-partitioning INTERFACE ParMETIS::ParMETIS)
   target_compile_definitions(seissol-common-properties INTERFACE USE_METIS USE_PARMETIS)
 endif()
 if ("parhip" IN_LIST GRAPH_PARTITIONING_LIBS)
   find_package(ParHIP REQUIRED)
-  target_link_libraries(seissol-common-properties INTERFACE ParHIP::ParHIP)
+  target_link_libraries(seissol-dep-partitioning INTERFACE ParHIP::ParHIP)
   target_compile_definitions(seissol-common-properties INTERFACE USE_PARHIP)
 endif()
 if ("ptscotch" IN_LIST GRAPH_PARTITIONING_LIBS)
   find_package(SCOTCH REQUIRED)
-  target_link_libraries(seissol-common-properties INTERFACE SCOTCH::ptscotch SCOTCH::ptscotcherr)
+  target_link_libraries(seissol-dep-partitioning INTERFACE SCOTCH::ptscotch SCOTCH::ptscotcherr)
   target_compile_definitions(seissol-common-properties INTERFACE USE_PTSCOTCH)
 endif()
 if (NOT GRAPH_PARTITIONING_LIBS)
@@ -337,8 +379,8 @@ endif()
 
 if (MEMKIND)
   find_package(Memkind REQUIRED)
-  target_include_directories(seissol-common-properties INTERFACE ${MEMKIND_INCLUDE_DIR})
-  target_link_libraries(seissol-common-properties INTERFACE ${MEMKIND_LIBRARIES})
+  target_include_directories(seissol-dep-memkind INTERFACE ${MEMKIND_INCLUDE_DIR})
+  target_link_libraries(seissol-dep-memkind INTERFACE ${MEMKIND_LIBRARIES})
   target_compile_definitions(seissol-common-properties INTERFACE USE_MEMKIND)
 endif()
 
@@ -352,7 +394,7 @@ endif()
 
 # TensorForge reports the arithmetic it emits for a kernel, which the run then counts as the
 # hardware FLOP of the device; the other device code generators report none (see
-# src/Monitoring/Metric.h)
+# src/Core/Monitoring/Metric.h)
 if (WITH_GPU AND DEVICE_CODEGEN STREQUAL "tensorforge")
   target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_DEVICE_CODEGEN_REPORTS_FLOP)
 endif()
@@ -375,20 +417,20 @@ endif()
 find_package(yaml-cpp REQUIRED)
 
 if ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.8")
-  target_link_libraries(seissol-common-properties INTERFACE yaml-cpp::yaml-cpp)
+  target_link_libraries(seissol-dep-yaml-cpp INTERFACE yaml-cpp::yaml-cpp)
 elseif ("${yaml-cpp_VERSION}" VERSION_GREATER_EQUAL "0.7")
-  target_link_libraries(seissol-common-properties INTERFACE yaml-cpp)
+  target_link_libraries(seissol-dep-yaml-cpp INTERFACE yaml-cpp)
 else()
   # fallback code for old versions
   if (YAML_CPP_INCLUDE_DIR AND EXISTS "${YAML_CPP_INCLUDE_DIR}")
-    target_include_directories(seissol-common-properties INTERFACE ${YAML_CPP_INCLUDE_DIR})
+    target_include_directories(seissol-dep-yaml-cpp INTERFACE ${YAML_CPP_INCLUDE_DIR})
   endif()
   if (YAML_CPP_LIBRARIES)
     # use the YAML_CPP_LIBRARIES, if available (though it may just say `yaml-cpp`)
-    target_link_libraries(seissol-common-properties INTERFACE ${YAML_CPP_LIBRARIES})
+    target_link_libraries(seissol-dep-yaml-cpp INTERFACE ${YAML_CPP_LIBRARIES})
   else()
     # fallback
-    target_link_libraries(seissol-common-properties INTERFACE yaml-cpp)
+    target_link_libraries(seissol-dep-yaml-cpp INTERFACE yaml-cpp)
   endif()
 endif()
 

@@ -115,7 +115,8 @@ A mesh output is written at every multiple of its interval, and at the start and
 the end of the run. Each of them can also list further times (in s), separated
 by spaces: ``wavefieldextratimes`` and ``surfaceextratimes`` in the ``output``
 section, and ``extratimes`` in the ``elementwise`` section, e.g.
-``wavefieldextratimes = 0.25 1.3 2.75``. By default, there are none.
+``wavefieldextratimes = 0.25 1.3 2.75``. An output with a section of its own (see
+:ref:`output-blocks`) lists them there, as ``extratimes``. By default, there are none.
 
 The output at the interval stays as it is; a time that coincides with it gives no
 second output. For output at the listed times (and the start and the end of the

@@ -105,6 +105,22 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# the time mirror makes the waves four times as fast from step 5 to step 15, and
+# the time steps four times as short: the 10 steps between become 40, so that
+# the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
+# four times the CFL limit.
+seissol_add_minitest(
+    NAME itm-box48
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
+        "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
+    ACTIVITY "v1:1e-12"
+    EXPECT_SUMMARY "simulation.cellUpdates=2400"
+    LABELS "smoke;itm")
+
 # without a fault file, the rupture is off, and the faces of the fault are
 # faces as any other
 seissol_add_minitest(
@@ -781,16 +797,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
@@ -998,6 +1015,21 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-mpi4
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
+# The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
+# flux by default), on all faces but those of the fault: a rank has to take it as well where only
+# the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
+seissol_add_rupture(NAME rupture-lsw-mixedflux FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'")
+seissol_add_rupture(NAME rupture-lsw-mixedflux-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-mixedflux-mpi4
+    REFERENCE rupture-lsw-mixedflux
+    CANDIDATE rupture-lsw-mixedflux-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
@@ -1594,6 +1626,17 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 
+# A fault that crosses from one configuration to another: on both sides of it, two
+# thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
+# the fault slips alike, so the exact solution holds for the faces of either, and
+# the receivers, the elementwise output and the energies hold values of both.
+seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fault1d-across
+                    MATERIAL material-interaction-solid-uniform.yaml
+                    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                    SET "equations.ConfigMap='2:elastic-o4-f64'"
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;interaction")
+
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
 # their face (see docs/fault-output.rst)
@@ -1623,7 +1666,7 @@ seissol_add_fault1d(NAME fault2d-supershear FL 16 FAULT fault2d-supershear.yaml
                     LABELS convergence)
 # with twelve times the cells of fault1d, the case runs for a few minutes;
 # it gets four times the time the others get
-math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_CASE_TIMEOUT}")
 set_tests_properties(verification.fault2d-supershear${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
 
@@ -1652,7 +1695,8 @@ seissol_add_fault1d(NAME fault2d-antiplane FL 16 FAULT fault2d-antiplane.yaml
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_RUPTURE_VELOCITY_OUTPUT}
                     LABELS convergence)
-# the comparison takes minutes as well, for the field at the volume receivers
+# the comparison takes a minute or two as well, for the field at the volume
+# receivers
 set_tests_properties(verification.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
@@ -1803,6 +1847,20 @@ seissol_add_minitest(
     PARAMETERS wave.par
     STEPS 256
     THRESHOLDS thresholds.json
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
+# The same planar wave on the same box, which SeisSol meshes itself (the cube
+# generator) rather than read periodic162.
+seissol_add_minitest(
+    NAME convergence-cubegenerator
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds.json
+    GENERATE_MESH
+    NO_SNAPSHOT
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS convergence)
