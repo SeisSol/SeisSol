@@ -303,13 +303,11 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
   }
 
   SUBCASE("projectEta is the quadratic form of the shear block") {
-    const auto [etaProj, invEtaProj] = common::projectEta<Cfg>(impAndEta,
-                                                               impedanceMatrices,
-                                                               FaultStresses<Cfg, Executor::Host>{},
-                                                               Point<Cfg>,
-                                                               V1,
-                                                               V2,
-                                                               magnitude);
+    const FaultStresses<Cfg, Executor::Host> noStresses{};
+    const real etaProj = common::projectEta<Cfg>(
+        impAndEta, impedanceMatrices, noStresses, Point<Cfg>, V1, V2, magnitude);
+    const real invEtaProj = common::projectInvEta<Cfg>(
+        impAndEta, impedanceMatrices, noStresses, Point<Cfg>, V1, V2, magnitude);
 
     const real expected =
         eta(1, 1) * n1 * n1 + (eta(1, 2) + eta(2, 1)) * n1 * n2 + eta(2, 2) * n2 * n2;

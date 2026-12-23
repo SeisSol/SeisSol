@@ -11,6 +11,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
@@ -62,17 +63,18 @@ class SevereVelocityWeakeningLaw
   /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
   /// the state variable by the very slip rate it is solving for
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S stateVariableAt(const FrictionLawContext<Cfg, Type>& ctx,
-                                              std::uint32_t pointIndex,
-                                              double stateVarReference,
-                                              double timeIncrement,
-                                              S localSlipRate) {
-    const double localSl0 = ctx.data->sl0[ctx.ltsFace][pointIndex];
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableAt(const RateAndStateParameters<Cfg, Type>& parameters,
+                      std::uint32_t pointIndex,
+                      double stateVarReference,
+                      double timeIncrement,
+                      S localSlipRate) {
+    const double localSl0 = parameters.sl0[pointIndex];
 
-    const S steadyStateStateVariable = localSlipRate * S(localSl0 / ctx.data->drParameters.rsSr0);
+    const S steadyStateStateVariable = localSlipRate * S(localSl0 / parameters.sr0);
 
-    const double preexp1 = -ctx.data->drParameters.rsSr0 * (timeIncrement / localSl0);
-    const double exp1m = -std::expm1(preexp1);
+    const double preexp1 = -parameters.sr0 * (timeIncrement / localSl0);
+    const double exp1m = -vmath::expm1(preexp1);
     // the relaxation towards the steady state with expm1 alone, which keeps it as its exact fixed
     // point (see FastVelocityWeakeningLaw::stateVariableAt)
     return S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * S(exp1m);
@@ -169,26 +171,23 @@ class SevereVelocityWeakeningLaw
   /// rate. Both dependencies travel through the scalar, so a dual number comes back carrying
   /// d(mu)/dV of the composition.
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S updateMuFolded(const FrictionLawContext<Cfg, Type>& ctx,
-                                             std::uint32_t pointIndex,
-                                             S slipRate,
-                                             real stateVarReference,
-                                             real timeIncrement) {
-    const auto ltsFace = ctx.ltsFace;
-    const auto stateVariable = stateVariableAt(ctx,
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMuFolded(const RateAndStateParameters<Cfg, Type>& parameters,
+                     std::uint32_t pointIndex,
+                     S slipRate,
+                     real stateVarReference,
+                     real timeIncrement) {
+    const auto stateVariable = stateVariableAt(parameters,
                                                pointIndex,
                                                static_cast<double>(stateVarReference),
                                                static_cast<double>(timeIncrement),
                                                dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localSl0 = S(ctx.data->sl0[ltsFace][pointIndex]);
-    const S c =
-        S(ctx.data->b[ltsFace][pointIndex]) * localStateVariable / (localStateVariable + localSl0);
-    return S(ctx.data->f0[ltsFace][pointIndex]) +
-           S(ctx.data->a[ltsFace][pointIndex]) * slipRate /
-               (slipRate + S(ctx.data->drParameters.rsSr0)) -
-           c;
+    const S localSl0 = S(parameters.sl0[pointIndex]);
+    const S c = S(parameters.b[pointIndex]) * localStateVariable / (localStateVariable + localSl0);
+    return S(parameters.f0[pointIndex]) +
+           S(parameters.a[pointIndex]) * slipRate / (slipRate + S(parameters.sr0)) - c;
   }
 
   template <common::RangeType Type>
@@ -201,32 +200,34 @@ class SevereVelocityWeakeningLaw
   /// the coefficients of mu precomputed from the state variable (ctx.stateVariableBuffer) of
   /// the points of the range
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static MuDetails<Type> getMuDetails(const FrictionLawContext<Cfg, Type>& ctx) {
+  SEISSOL_HOSTDEVICE static MuDetails<Type>
+      getMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
+                   const RateAndStateParameters<Cfg, Type>& parameters) {
     MuDetails<Type> details{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       const real localStateVariable = ctx.stateVariableBuffer[pointIndex];
-      const auto ltsFace = ctx.ltsFace;
-      const real localA = ctx.data->a[ltsFace][pointIndex];
-      const real localSl0 = ctx.data->sl0[ltsFace][pointIndex];
+      const real localA = parameters.a[pointIndex];
+      const real localSl0 = parameters.sl0[pointIndex];
       const real c =
-          ctx.data->b[ltsFace][pointIndex] * localStateVariable / (localStateVariable + localSl0);
+          parameters.b[pointIndex] * localStateVariable / (localStateVariable + localSl0);
 
       details.a[pointIndex] = localA;
       details.c[pointIndex] = c;
-      details.f0[pointIndex] = ctx.data->f0[ltsFace][pointIndex];
+      details.f0[pointIndex] = parameters.f0[pointIndex];
     });
     return details;
   }
 
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S updateMu(const FrictionLawContext<Cfg, Type>& ctx,
-                                       std::uint32_t pointIndex,
-                                       S localSlipRateMagnitude,
-                                       const MuDetails<Type>& details) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMu(const RateAndStateParameters<Cfg, Type>& parameters,
+               std::uint32_t pointIndex,
+               S localSlipRateMagnitude,
+               const MuDetails<Type>& details) {
     return S(details.f0[pointIndex]) +
            S(details.a[pointIndex]) * localSlipRateMagnitude /
-               (localSlipRateMagnitude + S(ctx.data->drParameters.rsSr0)) -
+               (localSlipRateMagnitude + S(parameters.sr0)) -
            S(details.c[pointIndex]);
   }
 

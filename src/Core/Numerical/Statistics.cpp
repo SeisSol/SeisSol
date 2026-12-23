@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <vector>
 
 seissol::statistics::Summary::Summary(double value)
@@ -57,4 +59,30 @@ auto seissol::statistics::parallelSummary(double value) -> Summary {
     return Summary(collect);
   }
   return Summary();
+}
+
+auto seissol::statistics::regression(const RegressionSums& sums) -> std::optional<Regression> {
+  const auto n = sums.n;
+  if (n <= 2) {
+    return {};
+  }
+
+  // the sums of the squared deviations from the means
+  const auto xx = sums.x2 - sums.x * sums.x / n;
+  const auto xy = sums.xy - sums.x * sums.y / n;
+  const auto yy = sums.y2 - sums.y * sums.y / n;
+
+  // the same x in all samples leaves the rounding of n additions here
+  if (xx <= 2 * n * std::numeric_limits<double>::epsilon() * sums.x2) {
+    return {};
+  }
+
+  // https://en.wikipedia.org/wiki/Simple_linear_regression
+  Regression result;
+  result.slope = xy / xx;
+  result.constant = (sums.y - result.slope * sums.x) / n;
+  const auto residual = std::max(yy - result.slope * xy, 0.0);
+  result.slopeError = std::sqrt(residual / (n - 2) / xx);
+  result.constantError = result.slopeError * std::sqrt(sums.x2 / n);
+  return result;
 }

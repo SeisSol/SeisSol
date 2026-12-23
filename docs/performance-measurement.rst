@@ -150,7 +150,9 @@ members of the summary are:
        face updates of the whole run
    * - ``kernels``
      - the time in the compute kernels per rank (``total``), the load imbalance (one minus mean over maximum), per
-       region its time per rank, iterations, samples, the regression of its time over the iterations and its
+       region its time per rank, iterations, samples, the ``regression`` of the time of its loops over their
+       iterations (what a loop takes at all (``constant``) and what per iteration (``perElement``), each with its
+       standard error (``constantError``, ``perElementError``); only where the loops differ in their size) and its
        throughput while it runs (``throughput``: hardware FLOP/s and kernel bytes/s per rank), and how busy the
        threads and the device were over the run (``activity``, see :ref:`activity`)
    * - ``performance``
