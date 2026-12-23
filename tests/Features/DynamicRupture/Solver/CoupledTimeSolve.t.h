@@ -99,6 +99,7 @@ void checkLaw(Face<Cfg>& face,
   const double slopeTolerance = Single ? 2e-3 : 1e-7;
   const double differenceTolerance = Single ? 5e-2 : 1e-5;
   const auto parameters = LawT::coupledParameters(face.data, 0, 0);
+  const auto lawParameters = LawT::loadParameters(face.ctx);
   for (const double slipRateValue : slipRates) {
     for (const double stateValue : states) {
       for (const double timeIncrementValue : timeIncrements) {
@@ -111,8 +112,8 @@ void checkLaw(Face<Cfg>& face,
 
         const auto step = LawT::coupledStateStep(parameters, v, dt);
         const real state = LawT::coupledState(step, reference);
-        const auto lawState =
-            LawT::stateVariableAt(face.ctx, 0, reference, dt, static_cast<LawT::StateScalar>(v));
+        const auto lawState = LawT::stateVariableAt(
+            lawParameters, 0, reference, dt, static_cast<LawT::StateScalar>(v));
         REQUIRE(std::isfinite(static_cast<double>(state)));
         CHECK(relative(state, static_cast<double>(static_cast<real>(lawState)), 1e-30) <=
               valueTolerance);
@@ -126,8 +127,12 @@ void checkLaw(Face<Cfg>& face,
         using ReferenceScalar = std::conditional_t<std::is_same_v<LawT, AgingLaw<Cfg, NoTP<Cfg>>>,
                                                    double,
                                                    typename LawT::StateScalar>;
-        const auto dualState = LawT::stateVariableAt(
-            face.ctx, 0, reference, dt, Dual<ReferenceScalar>(static_cast<ReferenceScalar>(v), 1));
+        const auto dualState =
+            LawT::stateVariableAt(lawParameters,
+                                  0,
+                                  reference,
+                                  dt,
+                                  Dual<ReferenceScalar>(static_cast<ReferenceScalar>(v), 1));
         const double lawSlope = static_cast<double>(dualState.derivative) * slipRateValue;
         CHECK(relative(slope, lawSlope, std::abs(static_cast<double>(state)) * 1e-6 + 1e-30) <=
               slopeTolerance);
@@ -145,15 +150,15 @@ void checkLaw(Face<Cfg>& face,
         real stateSlope{};
         LawT::coupledFriction(parameters, v, state, mu, muSlope, stateSlope);
         REQUIRE(std::isfinite(static_cast<double>(mu)));
-        const auto lawMu = LawT::updateMuFolded(face.ctx, 0, Dual<real>(v, 1), reference, dt);
+        const auto lawMu = LawT::updateMuFolded(lawParameters, 0, Dual<real>(v, 1), reference, dt);
         CHECK(relative(mu, lawMu.value, 1e-6) <= valueTolerance * 10);
 
         // V dmu / dV at the state: updateMu with the coefficients of that state
         for (auto& buffered : face.ctx.stateVariableBuffer) {
           buffered = state;
         }
-        const auto details = LawT::getMuDetails(face.ctx);
-        const auto dualMu = LawT::updateMu(face.ctx, 0, Dual<real>(v, 1), details);
+        const auto details = LawT::getMuDetails(face.ctx, lawParameters);
+        const auto dualMu = LawT::updateMu(lawParameters, 0, Dual<real>(v, 1), details);
         CHECK(relative(muSlope,
                        static_cast<double>(dualMu.derivative) * slipRateValue,
                        std::abs(static_cast<double>(mu)) * 1e-6 + 1e-12) <= slopeTolerance);

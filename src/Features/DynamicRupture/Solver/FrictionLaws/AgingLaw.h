@@ -10,13 +10,13 @@
 
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/SlowVelocityWeakeningLaw.h"
 
-#include <cmath>
 #include <cstdint>
 
 namespace seissol::dr::friction_law {
@@ -44,13 +44,14 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
    */
   /// generic over the scalar the slip rate arrives in; see SlowVelocityWeakeningLaw::StateScalar
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S stateVariableAt(const FrictionLawContext<Cfg, Type>& ctx,
-                                              std::uint32_t pointIndex,
-                                              real stateVarReference,
-                                              real timeIncrement,
-                                              S localSlipRate) {
-    using std::exp;
-    const real localSl0 = ctx.data->sl0[ctx.ltsFace][pointIndex];
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableAt(const RateAndStateParameters<Cfg, Type>& parameters,
+                      std::uint32_t pointIndex,
+                      real stateVarReference,
+                      real timeIncrement,
+                      S localSlipRate) {
+    using vmath::exp;
+    const real localSl0 = parameters.sl0[pointIndex];
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
     // (L / V) (1 - exp(-V t / L)) is t times the mean of the relaxation over the step. Stated that
     // way, neither L / V nor its derivative -L / V^2 appears: at the slip-rate floor the quotient

@@ -76,7 +76,7 @@ struct FrictionLaw {
  * cells runs the plasticity with them if they have one. The engine mode runs whole time steps
  * (the kernels all) of the wave propagation in a box of cells with the time manager of a
  * simulation, on all ranks: with local time stepping, the halo exchange and all (see
- * solver::BoxSimulation), in CPU builds; the cells are those of each rank.
+ * solver::BoxSimulation); the cells are those of each rank.
  */
 enum class Mode { Kernel, Cluster, Engine };
 

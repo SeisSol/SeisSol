@@ -259,6 +259,12 @@ TEST_CASE_TEMPLATE("DR Dual powers and roots", T, float, double) { // NOLINT
       [](auto d) { return cbrt(d); },
       [](double x) { return std::cbrt(x); },
       [](double x) { return 1.0 / (3.0 * std::cbrt(x) * std::cbrt(x)); });
+  unary<T>(
+      {1e-6, 0.25, 1.0, 256.0, 1e30},
+      [](auto d) { return eighthRoot(d); },
+      [](double x) { return std::pow(x, 0.125); },
+      [](double x) { return 0.125 * std::pow(x, -0.875); });
+  CHECK(seissol::dr::friction_law::eighthRoot(static_cast<T>(256)) == static_cast<T>(2));
 
   // a constant exponent, which is the shape the friction laws use
   for (const double exponent : {-1.5, 0.125, 3.0}) {

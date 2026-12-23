@@ -276,7 +276,7 @@ void sameWhereConstant() {
     addFaces(adjustedLocal, buffer.data());
     applyWeight<Cfg>(buffer.data(), adjusted.data(), adjustedLocal);
 
-    requireSameUpdate<Cfg>(adjusted.data(), plain.data());
+    requireSameUpdate<Cfg>(adjusted.data(), plain.data(), 1.0 / CellSize);
   }
 }
 
@@ -391,9 +391,11 @@ TEST_CASE_TEMPLATE("A jump inside a cell, against a material that varies smoothl
     for (std::size_t sample = 0; sample < Jump::Samples; ++sample) {
       jump.add(sample, materialAt(nodes[sample][0], nodes[sample][1], nodes[sample][2]));
     }
-    for (std::size_t point = 0; point < Jump::FacePoints; ++point) {
-      const auto xi = facePointAt(point);
-      jump.addFace(point, materialAt(xi[0], xi[1], xi[2]));
+    if constexpr (Jump::FacePoints > 0) {
+      for (std::size_t point = 0; point < Jump::FacePoints; ++point) {
+        const auto xi = facePointAt(point);
+        jump.addFace(point, materialAt(xi[0], xi[1], xi[2]));
+      }
     }
     return jump.ratio();
   };

@@ -90,15 +90,7 @@ class LinearCK(ADERDGBase):
         applies the volume term (predictorAppliesVolume) adds these where its
         chain does not form the term (chainFormsVolume)."""
         if self.nodalMaterial:
-            volumeUpdate = OptionalDimTensor(
-                "volumeUpdate",
-                self.Q.optName(),
-                self.Q.optSize(),
-                self.Q.optPos(),
-                (self.num3DBasisFunctions(), self.numQuantities()),
-                alignStride=True,
-                temporary=True,
-            )
+            volumeUpdate = self.fieldUpdate("volumeUpdate", self.numQuantities())
             statements = self.nodalApply(self.I, volumeUpdate, self.volumeDerivatives())
             statements += [self.Q["kp"] <= self.Q["kp"] + volumeUpdate["kp"]]
             return statements + self.sourceTerm(self.I, self.Q)
@@ -116,18 +108,28 @@ class LinearCK(ADERDGBase):
         mode where the chain narrows, and the time integral of the time
         derivative, power(k - 1) dQ(k) summed, where it drops a degree with
         every derivative -- by Horner's scheme where the derivatives are kept in
-        the bases of their degrees."""
+        the bases of their degrees.
+
+        The terms of the sum come together before they are added to `first`. In
+        single precision, the later ones lie below the last place of the field:
+        added to it one by one they would be lost in every step, and the waves
+        would lose 1e-8 of their size with them."""
         if self.nodalMaterial:
             projected = self.operatorProject["kn"] * volumeAtPoints["np"]
             return [target["kp"] <= (projected if first is None else first + projected)]
         shifted = [None] + powers[:-1]
         if self.derivativesByDegree():
             return self.hornerTaylor(target, first, derivatives, shifted, "volumeSum")
-        volumeSum = first
+        volumeSum = None
         for k in range(1, len(derivatives)):
             term = shifted[k] * derivatives[k]["kp"]
             volumeSum = term if volumeSum is None else volumeSum + term
-        return [target["kp"] <= volumeSum]
+        if first is None:
+            return [target["kp"] <= volumeSum]
+        update = self.definedOnce(
+            self.fieldUpdate("volumeUpdate", self.numQuantities())
+        )
+        return [update["kp"] <= volumeSum, target["kp"] <= first + update["kp"]]
 
     def volumeFused(self):
         """The volume term the predictor hands to the corrector, and the sum at

@@ -48,15 +48,13 @@ struct BoxSimulationSpec {
 /**
  * A simulation of the wave propagation alone, on all ranks, without a parameter file or a mesh
  * file: a periodic box of unit cubes (see geometry::readBoxMesh()) in the configuration `config`,
- * every row of cubes along y of an isotropic material of unit density and a wave speed of its own,
- * set up as a run sets up its cells: the time clusters from the time steps of the cells, the
- * partition (a slab of the box along x on every rank), the layers of the cells with their halo, and
- * their materials and matrices. The time manager of the simulation steps the clusters in the run
- * `run`: on the device of a GPU build (with the batches and scratchpads of the cells there; the
- * halo goes through the buffers on the device, which needs an MPI that reads them), on the host
- * otherwise. The engine test and the proxy run it.
- *
- * It does not run in the configurations with a poroelastic material.
+ * every row of cubes along y of an isotropic material of unit density (in a porous solid, of the
+ * grains) and a wave speed of its own, set up as a run sets up its cells: the time clusters from
+ * the time steps of the cells, the partition (a slab of the box along x on every rank), the layers
+ * of the cells with their halo, and their materials and matrices. The time manager of the
+ * simulation steps the clusters in the run `run`: on the device of a GPU build (with the batches
+ * and scratchpads of the cells there; the halo goes through the buffers on the device, which needs
+ * an MPI that reads them), on the host otherwise. The engine test and the proxy run it.
  */
 class BoxSimulation {
   public:

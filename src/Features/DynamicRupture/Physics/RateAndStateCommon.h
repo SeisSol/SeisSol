@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_PHYSICS_RATEANDSTATECOMMON_H_
 
 #include "Core/Common/Marker.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 
 #include <algorithm>
@@ -49,9 +50,8 @@ constexpr RealT almostZero() {
 }
 
 /**
-  The largest argument whose exponential is comfortably representable. The slack to log(max()) --
-  88.7 for float, 709.8 for double -- absorbs the one binade by which the bound on |x| in
-  arsinhexp may overshoot.
+  The largest argument whose exponential is comfortably representable: log(max()) is 88.7 for float
+  and 709.8 for double. The slack leaves the products in arsinhexp in range.
  */
 template <typename T>
 SEISSOL_HOSTDEVICE constexpr T logMaxExp() {
@@ -68,12 +68,31 @@ SEISSOL_HOSTDEVICE constexpr T logMaxExp() {
   It also survives the licence -ffast-math grants the compiler to assume that no infinities exist.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE constexpr T computeCExp(T cExpLog) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T computeCExp(T cExpLog) {
   // unqualified so that a dual number picks up the overload next to its own definition, while a
   // plain scalar keeps the standard one
-  using std::exp;
+  using vmath::exp;
   using Scalar = decltype(valueOf(T{}));
   return valueOf(cExpLog) < logMaxExp<Scalar>() ? exp(cExpLog) : T(0);
+}
+
+/// exp(logMaxExp<T>())
+template <typename T>
+SEISSOL_HOSTDEVICE constexpr T maxExp() {
+  return std::is_same_v<T, float> ? T(6.0760302e37) : T(1.0142320547350045e304);
+}
+
+/**
+  Whether exp(c) and its product with a number up to `factor` are representable, with c = cExpLog
+  and cExp = exp(c) precomputed by computeCExp. The test for the product compares `factor` with a
+  quotient, which stays in range for any argument: it never admits a product that overflows. A
+  quotient and not the exponent of `factor` from frexp, as the call of a library function would keep
+  the loops of the inversion from being vectorized.
+ */
+template <typename Scalar>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr bool
+    productInRange(Scalar cExpLog, Scalar cExp, Scalar factor) {
+  return cExpLog < logMaxExp<Scalar>() && factor < maxExp<Scalar>() / std::max(cExp, Scalar(1));
 }
 
 /**
@@ -81,10 +100,8 @@ SEISSOL_HOSTDEVICE constexpr T computeCExp(T cExpLog) {
   point is that exp(c) alone overflows long before asinh(x * exp(c)) does -- c reaches a few
   hundred for a locked point, while the result stays of the order of c itself.
 
-  frexp bounds log2|x| without evaluating a logarithm: |x| < 2^xexp, hence
-  cExp * x < exp(c + xexp * log 2). Clamping the exponent at zero also forces c < logMaxExp, which
-  covers |x| < 1, where exp(c) alone is the binding constraint. So the test never admits a product
-  that overflows, and wherever the product is representable the plain formula is what runs.
+  Wherever the product cExp * x is representable (see productInRange), the plain formula is what
+  runs.
 
   Where it is not, x * exp(c) lies far beyond 1 / sqrt(eps), and there asinh(z) = log(2z) holds to
   machine precision -- the asymptotic branch therefore needs neither exp nor asinh. It is odd in x,
@@ -103,17 +120,13 @@ SEISSOL_HOSTDEVICE constexpr T computeCExp(T cExpLog) {
   outside the domain the friction laws occupy.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE constexpr T arsinhexp(T x, T cExpLog, T cExp) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T arsinhexp(T x, T cExpLog, T cExp) {
   using std::abs;
-  using std::asinh;
-  using std::log;
+  using vmath::asinh;
+  using vmath::log;
   using Scalar = decltype(valueOf(T{}));
   constexpr Scalar Log2 = std::numbers::ln2_v<Scalar>;
 
-  int xexp{};
-  int dexp{};
-  (void)std::frexp(valueOf(x), &xexp);
-  (void)std::frexp(derivativeOf(x), &dexp);
   // The plain branch forms cExp * x, and where x carries a derivative it forms cExp * dx beside it.
   // Both have to be admitted: a bound on the value alone lets through a product whose derivative
   // overflows, and a value that comes back representable next to an infinite slope is the worst
@@ -121,12 +134,11 @@ SEISSOL_HOSTDEVICE constexpr T arsinhexp(T x, T cExpLog, T cExp) {
   // it, and the solve spends its whole budget halving. The derivative of the argument does not
   // shrink with the argument: the friction laws pass V / (2 V_0), whose derivative is the constant
   // 1 / (2 V_0), so in single precision the two bounds part company over a band of the state
-  // variable eleven wide. A plain scalar carries no derivative, so frexp reads zero there and this
-  // costs it nothing.
-  const int exponent = std::max({xexp, dexp, 0});
+  // variable eleven wide. A plain scalar carries no derivative, which is zero there.
+  const Scalar factor = std::max(std::abs(valueOf(x)), std::abs(derivativeOf(x)));
 
   // the branch selects a formula; the selected formula is what carries the derivative
-  if (valueOf(cExpLog) + exponent * Log2 < logMaxExp<Scalar>()) {
+  if (productInRange(valueOf(cExpLog), valueOf(cExp), factor)) {
     return asinh(cExp * x);
   }
   if (valueOf(x) == 0) {
@@ -152,13 +164,9 @@ SEISSOL_HOSTDEVICE void arsinhexpWithSlope(T a, T cLin, T slipRate, T cExpLog, T
   using std::log;
   constexpr T Log2 = std::numbers::ln2_v<T>;
   const T x = cLin * slipRate;
-  int xexp{};
-  int dexp{};
-  (void)std::frexp(x, &xexp);
-  (void)std::frexp(cLin, &dexp);
-  const int exponent = std::max({xexp, dexp, 0});
-  if (cExpLog + exponent * Log2 < logMaxExp<T>()) {
-    const T z = computeCExp(cExpLog) * x;
+  const T cExp = computeCExp(cExpLog);
+  if (productInRange(cExpLog, cExp, std::max(std::abs(x), std::abs(cLin)))) {
+    const T z = cExp * x;
     value = a * asinh(z);
     slope = z / hypot(T(1), z);
   } else {
@@ -177,13 +185,19 @@ SEISSOL_HOSTDEVICE void arsinhexpWithSlope(T a, T cLin, T slipRate, T cExpLog, T
   keeps the reciprocal out of the expression, and the derivative that comes back is -1 / V.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE T logsinhOver(T y, T c) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T logsinhOver(T y, T c) {
   using std::abs;
-  using std::expm1;
-  using std::log;
+  using vmath::expm1;
+  using vmath::log;
   const T sign = valueOf(c) >= 0 ? T(1) : T(-1);
   const T absC = abs(c);
   return absC + log(-sign * expm1(T(-2) * absC) / T(2)) - log(y);
+}
+
+/// max(x, 0) without std::fmax, whose call would keep a loop from being vectorized
+template <typename T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T positivePart(T x) {
+  return valueOf(x) > 0 ? x : T(0);
 }
 
 /**
@@ -201,8 +215,8 @@ SEISSOL_HOSTDEVICE T logsinhOver(T y, T c) {
   name and so cannot take a dual number.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE T relaxationWeight(T z) {
-  using std::expm1;
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T relaxationWeight(T z) {
+  using vmath::expm1;
   using Scalar = decltype(valueOf(T{}));
   if (valueOf(z) == Scalar(0)) {
     return T(Scalar(1));
@@ -224,7 +238,7 @@ SEISSOL_HOSTDEVICE T relaxationWeight(T z) {
   Both executors solve the same algebra, and it depends on nothing a friction law carries.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE T
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T
     effectiveNormalStress(T stick, decltype(valueOf(T{})) pressureSlope, T slipRate, T mu) {
   using Scalar = decltype(valueOf(T{}));
   const T divisor = T(static_cast<Scalar>(1.0)) - mu * slipRate * T(pressureSlope);
@@ -247,10 +261,10 @@ SEISSOL_HOSTDEVICE T
   log(x * sinh(c)) = |c| + log(x / 2 * -sign(c) * expm1(-2|c|))
  */
 template <typename T>
-SEISSOL_HOSTDEVICE constexpr T logsinh(T x, T c) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE constexpr T logsinh(T x, T c) {
   using std::abs;
-  using std::expm1;
-  using std::log;
+  using vmath::expm1;
+  using vmath::log;
   const T sign = valueOf(c) >= 0 ? T(1) : T(-1);
   const T absC = abs(c);
   return absC + log(x / T(2) * -sign * expm1(T(-2) * absC));

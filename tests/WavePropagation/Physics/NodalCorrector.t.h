@@ -58,9 +58,7 @@
 #include <random>
 #include <type_traits>
 
-namespace seissol::unit_test {
-
-namespace nodalcorrector {
+namespace seissol::unit_test::nodalcorrector {
 
 using VectorT = seissol::geometry::CellTransform::VectorEigenT;
 
@@ -73,10 +71,10 @@ struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAn
 /// a well-shaped cell that is not aligned with anything
 inline auto testCell() -> seissol::geometry::AffineTransform {
   return seissol::geometry::AffineTransform(
-      std::array<VectorT, Cell::NumVertices>{VectorT(0.1, 0.2, -0.3),
-                                             VectorT(2.1, 0.0, 0.4),
-                                             VectorT(-0.2, 1.7, 0.1),
-                                             VectorT(0.3, 0.1, 2.2)});
+      std::array<VectorT, Cell::NumVertices>{CellSize * VectorT(0.1, 0.2, -0.3),
+                                             CellSize * VectorT(2.1, 0.0, 0.4),
+                                             CellSize * VectorT(-0.2, 1.7, 0.1),
+                                             CellSize * VectorT(0.3, 0.1, 2.2)});
 }
 
 /// the point `node` of `side` the flux is integrated at, in the reference coordinates of the cell
@@ -101,7 +99,8 @@ auto samplePoint(std::size_t point) -> VectorT {
 
 /// `base`, with every parameter it binds varying smoothly in space by up to a fifth
 template <typename MaterialT>
-auto varying(const MaterialT& base, const VectorT& x) -> MaterialT {
+auto varying(const MaterialT& base, const VectorT& position) -> MaterialT {
+  const VectorT x = position / CellSize;
   MaterialT material = base;
   double phase = 0.0;
   for (const auto& [name, member] : MaterialT::ParameterMap) {
@@ -420,7 +419,7 @@ void weakEquivalence() {
       // measured against the size of its own column
       constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
       for (std::size_t column = 0; column < Columns; ++column) {
-        const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
+        const double scale = std::max(1.0 / CellSize, expected.col(column).cwiseAbs().maxCoeff());
         for (std::size_t row = 0; row < Basis; ++row) {
           REQUIRE(slicedQ(row, column) ==
                   doctest::Approx(expected(row, column)).epsilon(Tolerance).scale(scale));
@@ -495,8 +494,8 @@ void constantState() {
     auto viewLocal = init::Q<Cfg>::view::create(localOnly.data());
     auto viewQ = init::Q<Cfg>::view::create(update.data());
     for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
-      auto slicedLocal = multisim::simtensor<Cfg>(viewLocal, simulation);
-      auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
+      const auto slicedLocal = multisim::simtensor<Cfg>(viewLocal, simulation);
+      const auto slicedQ = multisim::simtensor<Cfg>(viewQ, simulation);
       // a source term acts on a constant state as on any other, so there is nothing that has to
       // vanish where the solver has one, at the sample points or as the one matrix of the cell
       if constexpr (!NodalSource<Cfg> && !volumeterm::ReadsCellSource<kernel::volume<Cfg>>::value) {
@@ -508,7 +507,7 @@ void constantState() {
           }
           for (std::size_t row = 0; row < Basis; ++row) {
             REQUIRE(std::abs(static_cast<double>(slicedQ(row, column))) <=
-                    Tolerance * std::max(scale, 1.0));
+                    Tolerance * std::max(scale, 1.0 / CellSize));
           }
         }
       }
@@ -525,9 +524,11 @@ constexpr bool StrongFormChecks =
 
 #endif
 
-} // namespace nodalcorrector
+} // namespace seissol::unit_test::nodalcorrector
 
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+namespace seissol::unit_test {
+
 TEST_CASE_TEMPLATE_DEFINE(
     "Strong-form corrector is the weak form where the material does not vary" *
         doctest::test_suite("model"),
@@ -548,8 +549,8 @@ TEST_CASE_TEMPLATE_DEFINE("Strong-form corrector keeps a constant state constant
   }
 }
 TEST_CASE_TEMPLATE_APPLY(StrongFormConstantState, ConfigsWhere<nodalcorrector::LiftsIntoField>);
-#endif
 
 } // namespace seissol::unit_test
+#endif
 
 #endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALCORRECTOR_T_H_

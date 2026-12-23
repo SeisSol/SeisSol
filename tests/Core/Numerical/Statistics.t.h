@@ -10,6 +10,7 @@
 #include "Core/Numerical/Statistics.h"
 
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -123,6 +124,64 @@ TEST_CASE("Summary single element vector" * doctest::test_suite("monitoring")) {
   CHECK(s.median == doctest::Approx(99.0));
   CHECK(s.sum == doctest::Approx(99.0));
   CHECK(s.std == doctest::Approx(0.0));
+}
+
+// ---------------------------------------------------------------------------
+// Regression of y over x
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Regression" * doctest::test_suite("monitoring")) {
+  const auto add = [](seissol::statistics::RegressionSums& sums, double x, double y) {
+    sums.x += x;
+    sums.x2 += x * x;
+    sums.xy += x * y;
+    sums.y += y;
+    sums.y2 += y * y;
+    sums.n += 1;
+  };
+  const auto over = [&add](const std::vector<double>& x, const std::vector<double>& y) {
+    seissol::statistics::RegressionSums sums;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      add(sums, x[i], y[i]);
+    }
+    return seissol::statistics::regression(sums);
+  };
+
+  SUBCASE("The coefficients and their errors") {
+    // the products of the deviations from the means add up to 5 (x x), 4.7 (x y), 4.5 (y y)
+    const auto result = over({1, 2, 3, 4}, {1.1, 1.9, 3.2, 3.8}).value();
+    CHECK(result.slope == doctest::Approx(4.7 / 5));
+    CHECK(result.constant == doctest::Approx(2.5 - 2.5 * 4.7 / 5));
+    const auto variance = (4.5 - 4.7 * 4.7 / 5) / 2;
+    CHECK(result.slopeError == doctest::Approx(std::sqrt(variance / 5)));
+    // the mean of the squares of x is 7.5
+    CHECK(result.constantError == doctest::Approx(std::sqrt(variance / 5 * 7.5)));
+  }
+
+  SUBCASE("No error for samples on a line") {
+    const auto result = over({100, 200, 300}, {1.5, 2.5, 3.5}).value();
+    CHECK(result.slope == doctest::Approx(0.01));
+    CHECK(result.constant == doctest::Approx(0.5));
+    CHECK(result.slopeError == doctest::Approx(0));
+    CHECK(result.constantError == doctest::Approx(0));
+  }
+
+  SUBCASE("None where all samples have the same x") {
+    CHECK_FALSE(over({3, 3, 3, 3}, {1, 2, 3, 4}).has_value());
+
+    // here, the sum of the squares is rounded in almost every addition
+    seissol::statistics::RegressionSums sums;
+    for (std::size_t i = 0; i < 1'000'000; ++i) {
+      add(sums, 1'000'003, static_cast<double>(i % 7));
+    }
+    CHECK_FALSE(seissol::statistics::regression(sums).has_value());
+  }
+
+  SUBCASE("None for up to two samples") {
+    CHECK_FALSE(over({}, {}).has_value());
+    CHECK_FALSE(over({1}, {1}).has_value());
+    CHECK_FALSE(over({1, 2}, {1, 2}).has_value());
+  }
 }
 
 } // namespace seissol::unit_test

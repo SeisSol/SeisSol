@@ -19,3 +19,4 @@
 #include "Statistics.t.h"
 #include "TimeBasis.t.h"
 #include "TraceConstant.t.h"
+#include "VectorMath.t.h"

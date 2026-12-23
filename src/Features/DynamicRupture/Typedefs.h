@@ -76,6 +76,9 @@ using PointScalarOf = PointScalar<Pointwise, misc::NumPaddedPoints<Cfg>, T>;
  */
 template <typename Cfg, bool Pointwise>
 struct ImpedancesAndEtaOf {
+  /// how many points of the face have their own (see PointScalar)
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
   PointScalarOf<Cfg, Pointwise> zp;
   PointScalarOf<Cfg, Pointwise> zs;
   PointScalarOf<Cfg, Pointwise> zpNeig;
@@ -144,6 +147,9 @@ class PointMatrix {
  */
 template <typename Cfg, bool Pointwise>
 struct ImpedanceMatricesOf {
+  /// how many points of the face have their own (see PointMatrix)
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
   PointMatrix<Cfg, Pointwise, tensor::Zplus<Cfg>::size()> impedance;
   PointMatrix<Cfg, Pointwise, tensor::Zminus<Cfg>::size()> impedanceNeig;
   PointMatrix<Cfg, Pointwise, tensor::eta<Cfg>::size()> eta;

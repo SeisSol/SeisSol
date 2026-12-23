@@ -137,8 +137,9 @@ from pathlib import Path
 import fault1d
 import numpy as np
 
-# Gauss-Legendre nodes and weights on [0, 1], for the weights of the kernels
-_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(6)
+# Gauss-Legendre nodes and weights on [0, 1], for the weights of the kernels:
+# over a radian of a Bessel function, they are exact to 6e-10
+_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(4)
 _NODES = 0.5 * (_NODES + 1.0)
 _WEIGHTS = 0.5 * _WEIGHTS
 
@@ -151,102 +152,132 @@ def _transfer_kernel(argument):
     return 1.0 - integral + special.j1(argument)
 
 
-def _delayed_weights(a, delay, step, count, kernels):
-    """The weights of kernels that start at the delay tau, per wave number
-    (a = c |k|) and node j step, j = 0 .. count - 1: the integral of each
-    kernel against the hat function of the node over t' >= tau, and against
-    the rising half of the hat alone, which the node at t' = t takes.
+def _delayed_kernels(a, delay):
+    """The kernels a wave of the speed c leaves at the distance d from its
+    arrival on, at the delay tau = d / c, for the wave numbers of a = c |k|
+    (see the description of the module), by name:
 
-    A kernel is a pair (f, measure): in R = sqrt(t'^2 - tau^2), in which the
-    kernels oscillate evenly, its integral is that of f(a, a R) over R, each
-    point R of the quadrature weighted by measure(weight, R, t'), or by its
-    weight where measure is None. The integration runs on pieces of at most
-    a radian of the fastest mode: right after tau, a step of t' spans many of
-    them.
-    """
-    weights = [(np.zeros((a.size, count)), np.zeros((a.size, count))) for _ in kernels]
-    nodes = np.arange(int(math.floor(delay / step)), count - 1)
-    if nodes.size == 0:
+        image       G_d = J0(a R), R = sqrt(t'^2 - tau^2),
+        slope       G_d' = -a J1(a R) t' / R,
+        propagator  a tau J1(a R) / R, of P_d,
+        Q           c t' [F(c R) - 1 / d], c times the part of the wave in Q_d,
+        E           -d t' F(c R), its part in E_d, with the F of E_d.
+
+    Each is a pair (terms, start). In R, in which the kernels oscillate
+    evenly, a term (n, factor, function) stands for the integrand
+    factor function(R, t') J_n(a R) dR, with the factor per wave number, and
+    the terms add up to the kernel times dt', where `start` is None, or else
+    to dF, with the kernel t' F and F = start at the arrival."""
+    return {
+        "image": (((0, 1.0, lambda r, t: r / t),), None),
+        "slope": (((1, -a, lambda r, t: np.ones(r.size)),), None),
+        "propagator": (((1, a * delay, lambda r, t: 1.0 / t),), None),
+        "Q": (
+            (
+                (0, 1.0, lambda r, t: r / t**3),
+                (1, a * delay * delay, lambda r, t: 1.0 / t**3),
+            ),
+            -1.0 / delay,
+        ),
+        "E": (((0, -delay, lambda r, t: r / t**3),), 0.0),
+    }
+
+
+def _delayed_weights(a, delay, step, count, names, chunk=32):
+    """The weights of the kernels `names` of _delayed_kernels, per kernel an
+    array (2, wave numbers, count): the integrals of the kernel against the
+    hat functions of the nodes j step, j = 0 .. count - 1, and against their
+    rising halves alone, which the node at t' = t takes.
+
+    The integration runs in R on pieces of at most a radian of the fastest
+    mode, of which a step of t' spans many right after the arrival. All the
+    kernels take the same points, and so the same Bessel functions. Where the
+    kernel is t' F, every dF counts with the integral of t' against the hats
+    over the rest of its step, and F as it is at the start of a step with
+    that over the whole step."""
+    from scipy import sparse, special
+
+    kernels = _delayed_kernels(a, delay)
+    weights = [np.zeros((2, a.size, count)) for _ in names]
+    first = int(math.floor(delay / step))
+    if first >= count - 1:
         return weights
-    lower = nodes * step
+    lower = np.arange(first, count - 1) * step
     upper = lower + step
-    radius_low = np.sqrt(np.maximum(np.maximum(lower, delay) ** 2 - delay**2, 0.0))
-    radius_high = np.sqrt(upper**2 - delay**2)
+    arrival = np.maximum(lower, delay)
+    radius_low = np.sqrt(arrival**2 - delay**2)
+    radius_high = np.sqrt(np.maximum(upper**2 - delay**2, 0.0))
     pieces = np.ceil(float(np.max(a)) * (radius_high - radius_low)).astype(int)
     pieces = np.maximum(pieces, 1)
-    owner = np.repeat(np.arange(nodes.size), pieces)
+    owner = np.repeat(np.arange(lower.size), pieces)
     within = np.arange(owner.size) - np.repeat(np.cumsum(pieces) - pieces, pieces)
-    width = ((radius_high - radius_low) / pieces)[owner]
-    radius = (radius_low[owner] + within * width)[:, None] + _NODES * width[:, None]
-    weight = _WEIGHTS * width[:, None]
+    width = ((radius_high - radius_low) / pieces)[owner, None]
+    radius = (radius_low[owner, None] + (within[:, None] + _NODES) * width).ravel()
+    weight = (_WEIGHTS * width).ravel()
+    owner = np.repeat(owner, _NODES.size)
     time = np.sqrt(radius * radius + delay * delay)
-    rising = (time - lower[owner, None]) / step
-    falling = (upper[owner, None] - time) / step
-    # in chunks of pieces, which bounds the memory of the modes times the points
-    for chunk in range(0, owner.size, 256):
-        part = slice(chunk, chunk + 256)
-        x = a[:, None, None] * radius[None, part]
-        columns = nodes[owner[part]]
-        for (full, halves), (function, measure) in zip(weights, kernels):
-            if measure is None:
-                kernel = function(a, x) * weight[None, part]
-            else:
-                kernel = function(a, x)
-                kernel = kernel * measure(weight, radius, time)[None, part]
-            up = np.einsum("kpg,pg->kp", kernel, rising[part])
-            np.add.at(full, (slice(None), columns + 1), up)
-            np.add.at(halves, (slice(None), columns + 1), up)
-            np.add.at(
-                full,
-                (slice(None), columns),
-                np.einsum("kpg,pg->kp", kernel, falling[part]),
+
+    def hats(t, low, high):
+        """The rising and the falling half of the hats at t."""
+        return (t - low) / step, (high - t) / step
+
+    def rest(t, low, high):
+        """The integrals of t' against both from t to the end of the step."""
+        since, left = hats(t, low, high)
+        square = 1.0 + since * (1.0 + since)
+        return (
+            step * left * (0.5 * low * (1.0 + since) + step * square / 3.0),
+            step * left * left * (0.5 * high - step * left / 3.0),
+        )
+
+    def per_step(values):
+        """The sums over the points of each step, as a matrix."""
+        points = np.arange(owner.size)
+        return sparse.csr_matrix(
+            (values, (owner, points)), shape=(lower.size, owner.size)
+        )
+
+    prepared = []
+    for name in names:
+        terms, start = kernels[name]
+        measures = hats if start is None else rest
+        rising, falling = measures(time, lower[owner], upper[owner])
+        matrices = []
+        for order, factor, function in terms:
+            values = weight * function(radius, time)
+            matrices.append(
+                (
+                    order,
+                    np.broadcast_to(factor, a.shape),
+                    per_step(values * rising),
+                    per_step(values * falling),
+                    per_step(values),
+                )
             )
+        prepared.append((matrices, start))
+    whole = rest(arrival, lower, upper)
+
+    # in chunks of modes, which bounds the memory of the modes times the points
+    for part in (slice(low, low + chunk) for low in range(0, a.size, chunk)):
+        x = radius[:, None] * a[None, part]
+        bessel = (special.j0(x), special.j1(x))
+        for target, (matrices, start) in zip(weights, prepared):
+            rising = falling = gain = 0.0
+            for order, factor, by_rising, by_falling, by_step in matrices:
+                rising = rising + factor[part] * (by_rising @ bessel[order])
+                falling = falling + factor[part] * (by_falling @ bessel[order])
+                if start is not None:
+                    gain = gain + factor[part] * (by_step @ bessel[order])
+            if start is not None:
+                # F at the start of the steps
+                before = np.full(gain.shape, start)
+                before[1:] += np.cumsum(gain[:-1], axis=0)
+                rising = rising + before * whole[0][:, None]
+                falling = falling + before * whole[1][:, None]
+            target[0, part, first + 1 :] += rising.T
+            target[1, part, first + 1 :] += rising.T
+            target[0, part, first:-1] += falling.T
     return weights
-
-
-def _image_weights(a, delay, step, count):
-    """The weights of the image at the delay tau (see _delayed_weights):
-    those of the slip rate, from G'(t') = -a J1(a R) t' / R, and those of the
-    slip, from a^2 G(t') = a^2 J0(a R), with G'(t') dt' = -a J1(a R) dR and
-    G(t') dt' = J0(a R) R / t' dR; each as the weights of the whole hats and
-    of their rising halves."""
-    from scipy import special
-
-    (rate_weights, rate_rising), (slip_weights, slip_rising) = _delayed_weights(
-        a,
-        delay,
-        step,
-        count,
-        (
-            (lambda a, x: -a[:, None, None] * special.j1(x), None),
-            (
-                lambda a, x: (a * a)[:, None, None] * special.j0(x),
-                lambda weight, radius, time: weight * radius / time,
-            ),
-        ),
-    )
-    return rate_weights, slip_weights, rate_rising, slip_rising
-
-
-def _propagator_weights(a, delay, step, count):
-    """The weights of a tau J1(a R) / R, the kernel of the propagator of the
-    delay tau (see _delayed_weights), with dt' = R / t' dR: those of the whole
-    hats and of their rising halves."""
-    from scipy import special
-
-    ((weights, rising),) = _delayed_weights(
-        a,
-        delay,
-        step,
-        count,
-        (
-            (
-                lambda a, x: (a * delay)[:, None, None] * special.j1(x),
-                lambda weight, radius, time: weight / time,
-            ),
-        ),
-    )
-    return weights, rising
 
 
 def _hat_halves(kernel, step, count):
@@ -268,36 +299,31 @@ def _hat_halves(kernel, step, count):
     return up, down
 
 
-def _convolve(weights, rising, values):
-    """sum_j w_j f(t - j step) per mode and node of time, with the node at
-    t' = t weighted by the rising half of its hat; f is zero before t = 0."""
-    from scipy import signal
+def _convolve(weights, values):
+    """sum_j w_j f(t - j step) per node of time, summed over the modes, with
+    the weights and the rising halves of _delayed_weights, of which the node
+    at t' = t takes the latter; f is zero before t = 0."""
+    from scipy import fft
 
+    whole, rising = weights
     count = values.shape[1]
-    result = np.empty(values.shape, dtype=complex)
+    size = fft.next_fast_len(2 * count - 1, real=True)
+    spectrum = np.zeros(size // 2 + 1, dtype=complex)
     # in chunks of modes, which bounds the memory of the transforms
-    for chunk in range(0, values.shape[0], 64):
-        part = slice(chunk, chunk + 64)
-        result[part] = signal.fftconvolve(weights[part], values[part], axes=1)[
-            :, :count
-        ]
-    return result + (rising - weights) * values[:, :1]
+    for part in (slice(low, low + 64) for low in range(0, values.shape[0], 64)):
+        spectrum += np.einsum(
+            "km,km->m",
+            fft.rfft(whole[part], size, axis=1),
+            fft.rfft(values[part], size, axis=1),
+        )
+    return fft.irfft(spectrum, size)[:count] + values[:, 0] @ (rising - whole)
 
 
 def _delayed(values, delay, step):
-    """f(t - tau) per mode and node of time, linear between the nodes and
-    zero before t = 0."""
-    count = values.shape[1]
-    position = np.arange(count) - delay / step
-    lower = np.floor(position).astype(int)
-    fraction = position - lower
-    result = np.zeros(values.shape, dtype=complex)
-    inside = position >= 0.0
-    low = lower[inside]
-    high = np.minimum(low + 1, count - 1)
-    result[:, inside] = (1.0 - fraction[inside]) * values[:, low]
-    result[:, inside] += fraction[inside] * values[:, high]
-    return result
+    """f(t - tau) per node of time, linear between the nodes and zero before
+    t = 0."""
+    time = np.arange(values.size) * step
+    return np.interp(time - delay, time, values, left=0.0)
 
 
 def _smooth_step(t, rise):
@@ -413,6 +439,9 @@ class Antiplane:
     # the direction of the slip, in its y and z components
     axis = "z"
     direction = np.array((0.0, 1.0))
+    # the nodes of time of the shortest blocks of the past (see _memory), a
+    # power of two
+    block = 32
 
     def __init__(self, medium, length, width=None, count=512, offset=0.0):
         if not medium.is_isotropic():
@@ -425,38 +454,95 @@ class Antiplane:
         self.length, self.width, self.count = length, width, count
         self.y = -0.5 * length + offset + np.arange(count) * (length / count)
         self.k = 2.0 * math.pi / length * np.arange(count // 2 + 1)
+        # what a slip that has come to rest takes from the traction, per slip
+        self.stiffness = 0.5 * self.mu * self.k
+
+    def _direct_kernel(self, argument):
+        """The transfer kernel at the arguments c |k| t'."""
+        return _transfer_kernel(argument)
+
+    def _image_weights(self, distance, step, count):
+        """The weights of an image of the fault at `distance`, those of the
+        slip rate after the wave has arrived and those of the slip, each as
+        _delayed_weights, for -mu / c times what they add to the traction."""
+        a = self.speed * self.k
+        slope, image = _delayed_weights(
+            a, distance / self.speed, step, count, ("slope", "image")
+        )
+        return slope, (a * a)[:, None] * image
 
     def _weights(self, step, steps):
-        a = self.speed * self.k[:, None]
+        """The weights of what the slip of the past transfers, of the fault
+        and all its images: per mode, of the slip rate and the slip, and node
+        of time before the current one."""
+        count = steps + 1
         rising, falling = _hat_halves(
-            lambda t: _transfer_kernel(a * t[None, :]), step, steps + 1
+            lambda t: self._direct_kernel(self.speed * self.k[:, None] * t), step, count
         )
+        direct = np.stack((rising + falling, rising))
+        # the weight of t' = 0, which the slip rate of the current node takes
+        self.current = direct[0, :, 0]
+        kinds = 1 if self.width is None else 2
         # the hat of the node at t' = t counts with its rising half only
-        self.direct, self.direct_end = rising + falling, rising
-        self.images = []
-        if self.width is None:
-            return
-        if not self.width / self.speed > step:
-            raise fault1d.Unsupported(
-                "the step is not shorter than the time a wave takes across the period"
-            )
-        n = 1
-        while n * self.width / self.speed < steps * step:
-            delay = n * self.width / self.speed
-            self.images.append(
-                (delay, *_image_weights(a[:, 0], delay, step, steps + 1))
-            )
-            n += 1
+        weights = np.zeros((2, self.k.size, kinds, count))
+        weights[:, :, 0] = self.stiffness[:, None] * direct
+        self.delays = []
+        if self.width is not None:
+            if not self.width / self.fastest > step:
+                raise fault1d.Unsupported(
+                    "the step is not shorter than the time a wave takes across the period"
+                )
+            n = 1
+            while n * self.width / self.fastest < steps * step:
+                image = self._image_weights(n * self.width, step, count)
+                self.delays.append(n * self.width / self.speed)
+                for kind, each in enumerate(image):
+                    weights[:, :, kind] -= (self.mu / self.speed) * each
+                n += 1
+        self.weights, self.ends = weights
+        # the slip rate and the slip so far, their real and imaginary parts,
+        # and what they transfer to the nodes to come (see _memory)
+        self.past = np.zeros((self.k.size, kinds, 2, count))
+        self.later = np.zeros((self.k.size, 2, count))
+        self.spectra = {}
 
     def _memory(self, rate_k, slip_k, n, step):
-        """What the slip up to t_n transfers to t_{n+1}, per mode: the
-        convolution with the transfer kernel without the weight of t' = 0,
-        which the slip rate of t_{n+1} takes, and the images."""
-        t = (n + 1) * step
-        past = np.einsum("km,km->k", self.direct[:, 1 : n + 1], rate_k[:, n:0:-1])
-        past = past + self.direct_end[:, n + 1] * rate_k[:, 0]
-        history = np.zeros(self.k.size, dtype=complex)
-        for delay, rate_weights, slip_weights, rate_end, slip_end in self.images:
+        """What the slip up to t_n transfers to t_{n+1}, per mode, but for the
+        weight of t' = 0; to be called for n = 0, 1, ...
+
+        The latest nodes add up directly, and all before them in blocks, by
+        Fourier transforms (Hairer, Lubich and Schlichte, 1985): once the
+        first half of a block of 2, 4, 8, ... times `block` nodes is known,
+        what it transfers to all of the second half goes to self.later."""
+        from scipy import fft
+
+        node = n + 1
+        count = self.past.shape[-1]
+        for past, values in zip(self.past.swapaxes(0, 1), (rate_k, slip_k)):
+            past[:, 0, n], past[:, 1, n] = values[:, n].real, values[:, n].imag
+        latest = node - node % self.block
+        if latest == node:
+            half = node & -node
+            size = 2 * half
+            if size not in self.spectra:
+                self.spectra[size] = fft.rfft(self.weights[..., :size], size)
+            known = fft.rfft(self.past[..., node - half : node], size)
+            sent = fft.irfft(
+                np.einsum("kqf,kqcf->kcf", self.spectra[size], known), size
+            )
+            end = min(node + half, count)
+            self.later[..., node:end] += sent[..., half : half + end - node]
+        parts = self.later[..., node] + np.einsum(
+            "kqm,kqcm->kc",
+            self.weights[..., node - latest : 0 : -1],
+            self.past[..., latest:node],
+        )
+        # the hat of the node at t' = t counts with its rising half only
+        surplus = self.weights[..., node] - self.ends[..., node]
+        parts -= np.einsum("kq,kqc->kc", surplus, self.past[..., 0])
+        memory = parts[:, 0] + 1j * parts[:, 1]
+        t = node * step
+        for delay in self.delays:
             if delay >= t:
                 break
             # V at t - delay, linear between the steps
@@ -464,23 +550,15 @@ class Antiplane:
             lower = min(int(math.floor(position)), n)
             fraction = position - lower
             upper = min(lower + 1, n)
-            delayed_rate = (1.0 - fraction) * rate_k[:, lower]
-            delayed_rate = delayed_rate + fraction * rate_k[:, upper]
-            # the hat of the node at t' = t counts with its rising half only
-            convolution = (
-                np.einsum("km,km->k", rate_weights[:, 1 : n + 1], rate_k[:, n:0:-1])
-                + rate_end[:, n + 1] * rate_k[:, 0]
-                + np.einsum("km,km->k", slip_weights[:, 1 : n + 1], slip_k[:, n:0:-1])
-                + slip_end[:, n + 1] * slip_k[:, 0]
+            memory -= (self.mu / self.speed) * (
+                (1.0 - fraction) * rate_k[:, lower] + fraction * rate_k[:, upper]
             )
-            history = history - (self.mu / self.speed) * (delayed_rate + convolution)
-        return past, history
+        return memory
 
-    def _transfer(self, slip_k, rate_k, past, history):
+    def _transfer(self, slip_k, rate_k, memory):
         """The stress the slip transfers at t_{n+1}, per mode, from the slip
         and the slip rate of t_{n+1} and what _memory gives."""
-        damping = 0.5 * self.mu * self.k
-        return -damping * (slip_k - (self.direct[:, 0] * rate_k + past)) + history
+        return memory - self.stiffness * (slip_k - self.current * rate_k)
 
     def transfer(self, rate_k, slip_k, step):
         """The stress that a given slip transfers along the fault, per mode
@@ -490,9 +568,9 @@ class Antiplane:
         self._weights(step, steps)
         result = np.zeros_like(rate_k)
         for n in range(steps):
-            past, history = self._memory(rate_k, slip_k, n, step)
+            memory = self._memory(rate_k, slip_k, n, step)
             result[:, n + 1] = self._transfer(
-                slip_k[:, n + 1], rate_k[:, n + 1], past, history
+                slip_k[:, n + 1], rate_k[:, n + 1], memory
             )
         return result
 
@@ -555,7 +633,7 @@ class Antiplane:
 
         for n in range(steps):
             t = time[n + 1]
-            past, history = self._memory(rate_k, slip_k, n, step)
+            memory = self._memory(rate_k, slip_k, n, step)
             shear, normal = loading(t)
             # what rounding leaves of the traction, which the slip rate takes
             # divided by eta, bounds how closely the iteration can settle
@@ -575,7 +653,7 @@ class Antiplane:
                 new_slip = slip[n] + 0.5 * step * (rate[n] + guess)
                 new_state = friction.advance(state, rate[n], guess, step, t, normal)
                 transfer_k = self._transfer(
-                    np.fft.rfft(new_slip), np.fft.rfft(guess), past, history
+                    np.fft.rfft(new_slip), np.fft.rfft(guess), memory
                 )
                 transfer = np.fft.irfft(transfer_k, self.count)
                 if thermal is not None:
@@ -658,71 +736,62 @@ class Antiplane:
             n += 1
         return sources
 
-    def radiated(self, solution, x, y):
-        """The particle velocity (x, y, z) and the stress (ordered as
-        fault1d.VOIGT) that the slip of `solution` leaves at the point (x, y),
-        per time of the solution, as the receivers record them: without the
-        initial stress. Off the fault, the field is smooth along y, as the
-        modes of the front decay away from it, so that its Fourier series
-        holds at any y."""
-        time = solution["time"]
-        step = time[1] - time[0]
-        rate_k = np.fft.rfft(solution["slip-rate"], axis=1).T
-        slip_k = np.fft.rfft(solution["slip"], axis=1).T
-        a = self.speed * self.k
-        shape = rate_k.shape
-        propagator, propagator_end = np.zeros(shape), np.zeros(shape)
-        image_rate, image_rate_end = np.zeros(shape), np.zeros(shape)
-        image_slip, image_slip_end = np.zeros(shape), np.zeros(shape)
-        velocity_k = np.zeros(shape, dtype=complex)
-        displacement_k = np.zeros(shape, dtype=complex)
-        arrivals = np.zeros(shape, dtype=complex)
-        for distance, sign in self._sources(x, time[-1]):
-            delay = distance / self.speed
-            if not delay > step:
-                raise fault1d.Unsupported(
-                    "the point lies closer to the fault than a wave travels in a step"
-                )
-            weights, rising = _propagator_weights(a, delay, step, time.size)
-            propagator += sign * weights
-            propagator_end += sign * rising
-            rate_weights, slip_weights, rate_end, slip_end = _image_weights(
-                a, delay, step, time.size
-            )
-            image_rate += rate_weights
-            image_rate_end += rate_end
-            image_slip += slip_weights
-            image_slip_end += slip_end
-            arrived = _delayed(rate_k, delay, step)
-            velocity_k += 0.5 * sign * arrived
-            displacement_k += 0.5 * sign * _delayed(slip_k, delay, step)
-            arrivals += arrived
-        velocity_k -= 0.5 * _convolve(propagator, propagator_end, rate_k)
-        displacement_k -= 0.5 * _convolve(propagator, propagator_end, slip_k)
-        shear_k = -(0.5 * self.mu / self.speed) * (
-            arrivals
-            + _convolve(image_rate, image_rate_end, rate_k)
-            + _convolve(image_slip, image_slip_end, slip_k)
-        )
-
+    def _modes_at(self, solution, y):
+        """The modes of the slip rate, the slip and their derivatives along y
+        at y, per wave number and time of the solution, which add up to them:
+        off the fault, the field is smooth along y, as the modes of the front
+        decay away from it, so that its Fourier series holds at any y."""
         # the real Fourier series at y, of the modes of numpy.fft.rfft
         factor = np.full(self.k.size, 2.0)
         factor[0] = 1.0
         if self.count % 2 == 0:
             factor[-1] = 1.0
         factor = factor * np.exp(1j * self.k * (y - self.y[0])) / self.count
+        modes = []
+        for name in ("slip-rate", "slip"):
+            values = factor[:, None] * np.fft.rfft(solution[name], axis=1).T
+            modes += [values.real, -self.k[:, None] * values.imag]
+        return modes
 
-        def at_y(values):
-            return (factor @ values).real
+    def radiated(self, solution, x, y):
+        """The particle velocity (x, y, z) and the stress (ordered as
+        fault1d.VOIGT) that the slip of `solution` leaves at the point (x, y),
+        per time of the solution, as the receivers record them: without the
+        initial stress."""
+        time = solution["time"]
+        step = time[1] - time[0]
+        rate, _, slip, slip_along = self._modes_at(solution, y)
+        rate_sum, along_sum = rate.sum(axis=0), slip_along.sum(axis=0)
+        a = self.speed * self.k
+        # the weights of all the faults add up, with the sign of what is odd in x
+        propagator, slope, image = (np.zeros((2, *rate.shape)) for _ in range(3))
+        velocity, along, across = (np.zeros(time.size) for _ in range(3))
+        for distance, sign in self._sources(x, time[-1]):
+            delay = distance / self.speed
+            if not delay > step:
+                raise fault1d.Unsupported(
+                    "the point lies closer to the fault than a wave travels in a step"
+                )
+            weights = _delayed_weights(
+                a, delay, step, time.size, ("propagator", "slope", "image")
+            )
+            propagator += sign * weights[0]
+            slope += weights[1]
+            image += weights[2]
+            arrived = _delayed(rate_sum, delay, step)
+            velocity += 0.5 * sign * arrived
+            along += 0.5 * sign * _delayed(along_sum, delay, step)
+            across += arrived
+        velocity -= 0.5 * _convolve(propagator, rate)
+        along -= 0.5 * _convolve(propagator, slip_along)
+        across += _convolve(slope, rate) + _convolve((a * a)[:, None] * image, slip)
 
-        velocity = np.zeros((time.size, 3))
-        velocity[:, 2] = at_y(velocity_k)
+        velocities = np.zeros((time.size, 3))
+        velocities[:, 2] = velocity
         stress = np.zeros((time.size, 6))
-        stress[:, fault1d.VOIGT.index("yz")] = self.mu * at_y(
-            1j * self.k[:, None] * displacement_k
-        )
-        stress[:, fault1d.VOIGT.index("xz")] = at_y(shear_k)
-        return velocity, stress
+        stress[:, fault1d.VOIGT.index("yz")] = self.mu * along
+        stress[:, fault1d.VOIGT.index("xz")] = -(0.5 * self.mu / self.speed) * across
+        return velocities, stress
 
 
 def _inplane_transfer_kernel(argument, ratio):
@@ -754,120 +823,6 @@ def _inplane_transfer_kernel(argument, ratio):
     return 1.0 + special.j1(argument) / (2.0 * kappa) - bracket / kappa
 
 
-def _near_field_weights(k, speeds, distance, step, count, kinds, chunk=48):
-    """The weights of the near fields of an in-plane slip at `distance`
-    against the hat functions of the nodes j step, j = 0 .. count - 1, whole
-    and their rising halves, per wave number k >= 0, with the wave speeds
-    (c_s, c_p), by kind, for the `kinds` among "Q" and "E": from the arrival
-    of the P wave on, of
-
-        Q_d(t') = t' [F(w_P) - F(w_S)] - t' / d before the S wave arrives,
-        F' = [w J0(k w) + k d^2 J1(k w)] / (w^2 + d^2)^(3/2),
-
-    the kernel of (beta e^(-beta d) - alpha e^(-alpha d)) / s^2, for "Q",
-    and of E_d(t') = -d t' [F(w_P) - F(w_S)], F' = w J0(k w) /
-    (w^2 + d^2)^(3/2), the kernel of (e^(-beta d) - e^(-alpha d)) / s^2, for
-    "E" (see the description of the module); w_P = sqrt(c_p^2 t'^2 - d^2),
-    and w_S = sqrt(c_s^2 t'^2 - d^2) once the S wave has arrived, 0 before.
-    Between the arrivals, the integration runs in R = sqrt(t'^2 - tau_P^2),
-    after them in R = sqrt(t'^2 - tau_S^2), on pieces of at most a radian of
-    the fastest mode; F between the values of w the pieces take, in order,
-    which lie within a fifth of a radian of that mode of each other, where
-    three points integrate F' as six do, to 1e-13.
-    """
-    from scipy import sparse, special
-
-    c_s, c_p = speeds
-    tau_p, tau_s = distance / c_p, distance / c_s
-    weights = {
-        kind: (np.zeros((k.size, count)), np.zeros((k.size, count))) for kind in kinds
-    }
-    first = int(math.floor(tau_p / step))
-    if first >= count - 1:
-        return weights
-    fastest = max(float(np.max(k)) * c_p, 1.0 / step)
-    pieces = []
-    for window, (start, stop, delay) in enumerate(
-        ((tau_p, tau_s, tau_p), (tau_s, math.inf, tau_s))
-    ):
-        nodes = np.arange(max(first, int(math.floor(start / step))), count - 1)
-        lower = np.maximum(nodes * step, start)
-        upper = np.minimum((nodes + 1) * step, stop)
-        inside = upper > lower
-        nodes, lower, upper = nodes[inside], lower[inside], upper[inside]
-        if nodes.size == 0:
-            continue
-        radius_low = np.sqrt(np.maximum(lower**2 - delay**2, 0.0))
-        radius_high = np.sqrt(upper**2 - delay**2)
-        parts = np.maximum(np.ceil(fastest * (radius_high - radius_low)), 1).astype(int)
-        owner = np.repeat(np.arange(nodes.size), parts)
-        within = np.arange(owner.size) - np.repeat(np.cumsum(parts) - parts, parts)
-        width = ((radius_high - radius_low) / parts)[owner]
-        radius = (
-            (radius_low[owner] + within * width)[:, None] + _NODES * width[:, None]
-        ).ravel()
-        weight = (_WEIGHTS * width[:, None]).ravel()
-        time = np.sqrt(radius * radius + delay * delay)
-        if window == 0:
-            w_p, w_s = c_p * radius, np.zeros_like(radius)
-        else:
-            w_p = c_p * np.sqrt(np.maximum(time * time - tau_p * tau_p, 0.0))
-            w_s = c_s * radius
-        pieces.append(
-            (
-                np.repeat(nodes[owner], _NODES.size),
-                time,
-                weight * radius / time,
-                w_p,
-                w_s,
-                np.full(radius.size, window == 0),
-            )
-        )
-    node, time, measure, w_p, w_s, between = (
-        np.concatenate(part) for part in zip(*pieces)
-    )
-    # the sums of a kernel at the points of the pieces into the weights of
-    # their nodes, the whole hats and their rising halves
-    rising = measure * (time - node * step) / step
-    falling = measure * ((node + 1) * step - time) / step
-    point = np.arange(node.size)
-    whole = sparse.csr_matrix(
-        (
-            np.concatenate((rising, falling)),
-            (np.concatenate((node + 1, node)), np.concatenate((point, point))),
-        ),
-        shape=(count, node.size),
-    )
-    rise = sparse.csr_matrix((rising, (node + 1, point)), shape=(count, node.size))
-    # F at every w the pieces take, from w = 0 on
-    values = np.unique(np.concatenate((w_p, w_s, [0.0])))
-    half = 0.5 * np.diff(values)
-    abscissae, rule = np.polynomial.legendre.leggauss(3)
-    u = (0.5 * (values[1:] + values[:-1]))[:, None] + half[:, None] * abscissae
-    rule = half[:, None] * rule
-    index_p = np.searchsorted(values, w_p)
-    index_s = np.searchsorted(values, w_s)
-    square = distance * distance
-    scale = rule / (u * u + square) ** 1.5
-    for part in range(0, k.size, chunk):
-        modes = k[part : part + chunk][:, None, None]
-        x = modes * u[None]
-        bessel = u * special.j0(x)
-        for kind in kinds:
-            slope = bessel + modes * square * special.j1(x) if kind == "Q" else bessel
-            primitive = np.zeros((modes.shape[0], values.size))
-            primitive[:, 1:] = np.cumsum(np.einsum("kgn,gn->kg", slope, scale), axis=1)
-            difference = primitive[:, index_p] - primitive[:, index_s]
-            if kind == "Q":
-                kernel = time * difference - np.where(between, time / distance, 0.0)
-            else:
-                kernel = -distance * time * difference
-            full, halves = weights[kind]
-            full[part : part + chunk] += (whole @ kernel.T).T
-            halves[part : part + chunk] += (rise @ kernel.T).T
-    return weights
-
-
 class Inplane(Antiplane):
     """The spectral boundary integral method of an in-plane rupture on the
     plane x = 0, which slips along y (see the description of the module), in
@@ -881,196 +836,84 @@ class Inplane(Antiplane):
         self.lam = float(medium.stiffness[0, 1])
         self.fastest = math.sqrt((self.lam + 2.0 * self.mu) / medium.rho)
         self.ratio = self.fastest / self.speed
-        self.kappa = 1.0 - 1.0 / (self.ratio * self.ratio)
+        kappa = 1.0 - 1.0 / (self.ratio * self.ratio)
+        self.stiffness = self.mu * kappa * self.k
 
-    def _weights(self, step, steps):
-        from scipy import special
+    def _direct_kernel(self, argument):
+        return _inplane_transfer_kernel(argument, self.ratio)
 
-        a = self.speed * self.k[:, None]
-        rising, falling = _hat_halves(
-            lambda t: _inplane_transfer_kernel(a * t[None, :], self.ratio),
-            step,
-            steps + 1,
+    def _waves(self, distance, step, count, shear, pressure):
+        """The weights of the kernels `shear` of the S wave from `distance`
+        and `pressure` of its P wave (see _delayed_weights)."""
+        return (
+            _delayed_weights(c * self.k, distance / c, step, count, names)
+            for c, names in ((self.speed, shear), (self.fastest, pressure))
         )
-        self.direct, self.direct_end = rising + falling, rising
-        self.images = []
-        if self.width is None:
-            return
-        if not self.width / self.fastest > step:
-            raise fault1d.Unsupported(
-                "the step is not shorter than the time a wave takes across the period"
-            )
-        speeds = (self.speed, self.fastest)
-        factor = (4.0 * self.k * self.k * self.speed**3)[:, None]
-        n = 1
-        while n * self.width / self.fastest < steps * step:
-            distance = n * self.width
-            delay = distance / self.speed
-            ((rate_weights, rate_end),) = _delayed_weights(
-                a[:, 0],
-                delay,
-                step,
-                steps + 1,
-                ((lambda a, x: -a[:, None, None] * special.j1(x), None),),
-            )
-            slip_weights, slip_end = _near_field_weights(
-                self.k, speeds, distance, step, steps + 1, ("Q",)
-            )["Q"]
-            self.images.append(
-                (
-                    delay,
-                    distance / self.fastest,
-                    rate_weights,
-                    factor * slip_weights,
-                    rate_end,
-                    factor * slip_end,
-                )
-            )
-            n += 1
 
-    def _memory(self, rate_k, slip_k, n, step):
-        """As Antiplane._memory; the slip of an image transfers from the
+    def _image_weights(self, distance, step, count):
+        """As Antiplane._image_weights; the slip of an image transfers from the
         arrival of its P wave on, its slip rate from that of its S wave."""
-        t = (n + 1) * step
-        past = np.einsum("km,km->k", self.direct[:, 1 : n + 1], rate_k[:, n:0:-1])
-        past = past + self.direct_end[:, n + 1] * rate_k[:, 0]
-        history = np.zeros(self.k.size, dtype=complex)
-        for delay, early, rate_weights, slip_weights, rate_end, slip_end in self.images:
-            if early >= t:
-                break
-            convolution = (
-                np.einsum("km,km->k", slip_weights[:, 1 : n + 1], slip_k[:, n:0:-1])
-                + slip_end[:, n + 1] * slip_k[:, 0]
-            )
-            if delay < t:
-                # V at t - delay, linear between the steps
-                position = (t - delay) / step
-                lower = min(int(math.floor(position)), n)
-                fraction = position - lower
-                upper = min(lower + 1, n)
-                convolution = convolution + (1.0 - fraction) * rate_k[:, lower]
-                convolution = convolution + fraction * rate_k[:, upper]
-                convolution = convolution + (
-                    np.einsum("km,km->k", rate_weights[:, 1 : n + 1], rate_k[:, n:0:-1])
-                    + rate_end[:, n + 1] * rate_k[:, 0]
-                )
-            history = history - (self.mu / self.speed) * convolution
-        return past, history
-
-    def _transfer(self, slip_k, rate_k, past, history):
-        damping = self.mu * self.kappa * self.k
-        return -damping * (slip_k - (self.direct[:, 0] * rate_k + past)) + history
+        (slope, near_s), (near_p,) = self._waves(
+            distance, step, count, ("slope", "Q"), ("Q",)
+        )
+        near = near_p / self.fastest - near_s / self.speed
+        return slope, (4.0 * self.k**2 * self.speed**3)[:, None] * near
 
     def radiated(self, solution, x, y):
-        """The particle velocity (x, y, z) and the stress (ordered as
-        fault1d.VOIGT) that the slip of `solution` leaves at the point (x, y),
-        per time of the solution, as the receivers record them: without the
-        initial stress (see the description of the module)."""
-        from scipy import special
-
+        """As Antiplane.radiated (see the description of the module)."""
         time = solution["time"]
         step = time[1] - time[0]
-        count = time.size
-        rate_k = np.fft.rfft(solution["slip-rate"], axis=1).T
-        slip_k = np.fft.rfft(solution["slip"], axis=1).T
-        k = self.k[:, None]
+        rate, rate_along, slip, slip_along = self._modes_at(solution, y)
+        rate_sum, along_sum = rate.sum(axis=0), slip_along.sum(axis=0)
         c_s, c_p, mu, lam = self.speed, self.fastest, self.mu, self.lam
-        a, b = c_s * self.k, c_p * self.k
-        shape = rate_k.shape
-
-        def zero():
-            return [np.zeros(shape), np.zeros(shape)]
-
-        # the weights of all the faults sum up, with the sign of what is odd in x
-        shear_wave, pressure_wave, near_e, near_q, bessel, slope = (
-            zero() for _ in range(6)
+        # the weights of all the faults add up, with the sign of what is odd in x
+        shear_wave, pressure_wave, near_e, near_q, image, slope = (
+            np.zeros((2, *rate.shape)) for _ in range(6)
         )
-        velocity_y = np.zeros(shape, dtype=complex)
-        displacement_y = np.zeros(shape, dtype=complex)
-        divergence = np.zeros(shape, dtype=complex)
-        shear = np.zeros(shape, dtype=complex)
-
-        def add(target, weights, sign=1.0):
-            target[0] += sign * weights[0]
-            target[1] += sign * weights[1]
-
+        # the velocity along y, du_y/dy, div u and sigma_xy
+        velocity_y, along, divergence, across = (np.zeros(time.size) for _ in range(4))
         for distance, sign in self._sources(x, time[-1]):
             delay, early = distance / c_s, distance / c_p
             if not early > step:
                 raise fault1d.Unsupported(
                     "the point lies closer to the fault than a wave travels in a step"
                 )
-            add(shear_wave, _propagator_weights(a, delay, step, count), sign)
-            add(pressure_wave, _propagator_weights(b, early, step, count), sign)
-            near_field = _near_field_weights(
-                self.k, (c_s, c_p), distance, step, count, ("E", "Q")
+            of_shear, of_pressure = self._waves(
+                distance,
+                step,
+                time.size,
+                ("propagator", "E", "Q", "image", "slope"),
+                ("propagator", "E", "Q"),
             )
-            add(near_e, near_field["E"], sign)
-            add(near_q, near_field["Q"])
-            kernels = (
-                (
-                    lambda a, x: special.j0(x),
-                    lambda weight, radius, t: weight * radius / t,
-                ),
-                (lambda a, x: -a[:, None, None] * special.j1(x), None),
-            )
-            for target, weights in zip(
-                (bessel, slope), _delayed_weights(a, delay, step, count, kernels)
-            ):
-                add(target, weights)
-            arrived = _delayed(rate_k, delay, step)
+            shear_wave += sign * of_shear[0]
+            pressure_wave += sign * of_pressure[0]
+            near_e += sign * (of_pressure[1] - of_shear[1])
+            near_q += of_pressure[2] / c_p - of_shear[2] / c_s
+            image += of_shear[3]
+            slope += of_shear[4]
+            arrived = _delayed(rate_sum, delay, step)
             velocity_y += 0.5 * sign * arrived
-            displacement_y += 0.5 * sign * _delayed(slip_k, delay, step)
-            divergence += sign * _delayed(slip_k, early, step)
-            shear += arrived
-        near = k * k * c_s * c_s
-        velocity_y += near * _convolve(*near_e, rate_k) - 0.5 * _convolve(
-            *shear_wave, rate_k
-        )
-        displacement_y += near * _convolve(*near_e, slip_k) - 0.5 * _convolve(
-            *shear_wave, slip_k
-        )
-        velocity_x = (
-            1j
-            * k
-            * (
-                c_s * c_s * _convolve(*near_q, rate_k)
-                - 0.5 * c_s * _convolve(*bessel, rate_k)
-            )
-        )
-        divergence = (1j * k * c_s * c_s / (c_p * c_p)) * (
-            divergence - _convolve(*pressure_wave, slip_k)
-        )
-        shear = (
-            -0.5
-            * mu
-            * (
-                (shear + _convolve(*slope, rate_k)) / c_s
-                + 4.0 * near * _convolve(*near_q, slip_k)
-            )
-        )
+            along += 0.5 * sign * _delayed(along_sum, delay, step)
+            divergence += sign * _delayed(along_sum, early, step)
+            across += arrived / c_s
+        near = (self.k * c_s)[:, None] ** 2
+        odd = near * near_e - 0.5 * shear_wave
+        velocity_y += _convolve(odd, rate)
+        along += _convolve(odd, slip_along)
+        velocity_x = _convolve(c_s * c_s * near_q - 0.5 * c_s * image, rate_along)
+        divergence -= _convolve(pressure_wave, slip_along)
+        divergence *= c_s * c_s / (c_p * c_p)
+        across += _convolve(slope / c_s, rate) + _convolve(4.0 * near * near_q, slip)
 
-        # the real Fourier series at y, of the modes of numpy.fft.rfft
-        factor = np.full(self.k.size, 2.0)
-        factor[0] = 1.0
-        if self.count % 2 == 0:
-            factor[-1] = 1.0
-        factor = factor * np.exp(1j * self.k * (y - self.y[0])) / self.count
-
-        def at_y(values):
-            return (factor @ values).real
-
-        velocity = np.zeros((count, 3))
-        velocity[:, 0] = at_y(velocity_x)
-        velocity[:, 1] = at_y(velocity_y)
-        normal_y = lam * divergence + 2.0 * mu * 1j * k * displacement_y
-        stress = np.zeros((count, 6))
-        stress[:, fault1d.VOIGT.index("xx")] = at_y(
-            2.0 * (lam + mu) * divergence - normal_y
-        )
-        stress[:, fault1d.VOIGT.index("yy")] = at_y(normal_y)
-        stress[:, fault1d.VOIGT.index("zz")] = at_y(lam * divergence)
-        stress[:, fault1d.VOIGT.index("xy")] = at_y(shear)
+        velocity = np.zeros((time.size, 3))
+        velocity[:, 0] = velocity_x
+        velocity[:, 1] = velocity_y
+        normal_y = lam * divergence + 2.0 * mu * along
+        stress = np.zeros((time.size, 6))
+        stress[:, fault1d.VOIGT.index("xx")] = 2.0 * (lam + mu) * divergence - normal_y
+        stress[:, fault1d.VOIGT.index("yy")] = normal_y
+        stress[:, fault1d.VOIGT.index("zz")] = lam * divergence
+        stress[:, fault1d.VOIGT.index("xy")] = -0.5 * mu * across
         return velocity, stress
 
 
@@ -1466,19 +1309,11 @@ def _log_sinh(x):
 
 
 def _arsinh_exp(log_z):
-    """asinh(exp(log_z)), also where exp(log_z) overflows."""
-    large = log_z > 20.0
-    safe = np.where(large, 0.0, log_z)
-    return np.where(
-        large,
-        log_z + math.log(2.0) + np.exp(-2.0 * np.where(large, log_z, 20.0)) / 4.0,
-        np.arcsinh(np.exp(safe)),
-    )
-
-
-def _arsinh_exp_slope(log_z):
-    """The derivative of _arsinh_exp."""
-    return 1.0 / np.sqrt(1.0 + np.exp(-2.0 * np.clip(log_z, -350.0, 350.0)))
+    """asinh(exp(log_z)), also where exp(log_z) overflows, and its derivative."""
+    z = np.exp(np.minimum(log_z, 300.0))
+    root = np.sqrt(1.0 + z * z)
+    value = np.log1p(z + z * z / (1.0 + root))
+    return np.where(log_z > 300.0, log_z + math.log(2.0), value), z / root
 
 
 def _solve_slip_rate(friction, shear, sigma, eta, start=None):
@@ -1486,7 +1321,9 @@ def _solve_slip_rate(friction, shear, sigma, eta, start=None):
     of shear >= 0, by Newton in u = ln V within a bracket, from `start` where
     it lies inside; friction(u) gives f and df/du at V = exp(u). f grows with
     V, so that there is at most one root, and none where sigma f(0) holds the
-    shear: the fault is locked there, and the slip rate 0."""
+    shear: the fault is locked there, and the slip rate 0. A point is done
+    where rounding alone, of the tractions and of u, can make up what is left
+    of the shear."""
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
 
         def residual(u):
@@ -1501,25 +1338,31 @@ def _solve_slip_rate(friction, shear, sigma, eta, start=None):
             return rate
         upper = np.where(moving, np.log(np.where(moving, shear, 1.0) / eta), 0.0)
         lower = upper - 1.0
+        if start is not None:
+            guess = np.log(np.abs(start))
+            lower = np.where((-np.inf < guess) & (guess < upper), guess, lower)
+        u = lower
         for _ in range(64):
             high = moving & (residual(lower)[0] > 0.0)
             if not high.any():
                 break
-            lower = np.where(high, lower - 2.0 * (upper - lower), lower)
-        u = 0.5 * (lower + upper)
-        if start is not None:
-            guess = np.log(np.abs(start))
-            u = np.where((lower < guess) & (guess < upper), guess, u)
+            lower, upper = (
+                np.where(high, lower - 2.0 * (upper - lower), lower),
+                np.where(high, lower, upper),
+            )
+        rounding = 8.0 * np.finfo(float).eps
         for _ in range(200):
             value, slope = residual(u)
             upper = np.where(value > 0.0, u, upper)
             lower = np.where(value < 0.0, u, lower)
-            candidate = np.where(value == 0.0, u, u - value / slope)
-            outside = (value != 0.0) & ~((lower < candidate) & (candidate < upper))
+            size = np.maximum(1.0, np.abs(u))
+            done = np.abs(value) <= rounding * (shear + size * slope)
+            candidate = np.where(done, u, u - value / slope)
+            outside = ~done & ~((lower < candidate) & (candidate < upper))
             candidate = np.where(outside, 0.5 * (lower + upper), candidate)
-            change = np.abs(candidate - u)
+            settled = np.abs(candidate - u) <= 1e-15 * size
             u = candidate
-            if np.all(change[moving] <= 1e-15 * np.maximum(1.0, np.abs(u[moving]))):
+            if np.all(settled[moving]):
                 break
         else:
             raise fault1d.Unsupported("the slip rate does not settle")
@@ -1621,7 +1464,7 @@ class _RateAndState:
             big_psi = self.f0 + self.b * np.log(self.v0 * state / self.length)
         with np.errstate(divide="ignore"):
             log_z = big_psi / self.a - np.log(2.0 * self.v0) + np.log(speed)
-        return self.a * _arsinh_exp(log_z)
+        return self.a * _arsinh_exp(log_z)[0]
 
     def weakened(self, solution):
         """As fault1d.RateAndState.weakened, per point: when the friction
@@ -1671,8 +1514,8 @@ class _RateAndState:
             offset = big_psi / self.a - np.log(2.0 * self.v0)
 
             def friction(u):
-                log_z = offset + u
-                return self.a * _arsinh_exp(log_z), self.a * _arsinh_exp_slope(log_z)
+                value, slope = _arsinh_exp(offset + u)
+                return self.a * value, self.a * slope
 
         magnitude = _solve_slip_rate(friction, np.abs(shear), sigma, eta, start)
         return np.sign(shear) * magnitude
