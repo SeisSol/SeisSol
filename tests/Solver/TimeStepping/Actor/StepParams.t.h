@@ -12,6 +12,7 @@
 #include "Solver/TimeStepping/Actor/ActorState.h"
 #include "Solver/TimeStepping/Actor/StepParams.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <vector>
@@ -38,6 +39,7 @@ class RecordingCluster : public AbstractTimeCluster {
     StepParams params;
     bool resetFromProgress{true};
     double subTimeStartFromProgress{0};
+    double neighborSizeFromProgress{0};
     bool hasLargerNeighbor{false};
   };
 
@@ -58,6 +60,8 @@ class RecordingCluster : public AbstractTimeCluster {
         // all of its steps inside it; hence its correction time is the start of that step
         record.hasLargerNeighbor = true;
         record.subTimeStartFromProgress = ct_.correctionTime - neighbor.ct.correctionTime;
+        record.neighborSizeFromProgress =
+            std::min(syncTime_ - neighbor.ct.correctionTime, neighbor.ct.maxTimeStepSize);
         if (ct_.stepsSinceLastSync > neighbor.ct.stepsSinceLastSync) {
           record.resetFromProgress = false;
         }
@@ -167,6 +171,32 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
     CHECK(params.timeStepSize == doctest::Approx(0.5));
     CHECK(params.subTimeStart == 1.0);
     CHECK_FALSE(params.resetBuffers);
+    // so is the step of the neighbor, which began at 5.5
+    CHECK(params.neighborTimeStepSize == doctest::Approx(1.5));
+  }
+
+  SUBCASE("The neighbor's step may be cut off inside its first part") {
+    auto times = clusterTimes(1.0, 1);
+    times.correctionTime = 8.0;
+    times.stepsSinceLastSync = 4;
+    times.stepsUntilSync = 5;
+    const auto params = computeStepParams(
+        times, 8.25, StepContext{.largerNeighborRate = 2, .largestTimeStepSize = 2.0});
+    CHECK(params.timeStepSize == doctest::Approx(0.25));
+    CHECK(params.subTimeStart == 0.0);
+    CHECK(params.neighborTimeStepSize == doctest::Approx(0.25));
+  }
+
+  SUBCASE("Before the last step of the neighbor, its steps are complete") {
+    auto times = clusterTimes(1.0, 1);
+    times.stepsUntilSync = 5;
+    for (long step = 0; step < 4; ++step) {
+      times.stepsSinceLastSync = step;
+      times.correctionTime = static_cast<double>(step);
+      const auto params = computeStepParams(
+          times, 4.5, StepContext{.largerNeighborRate = 2, .largestTimeStepSize = 2.0});
+      CHECK(params.neighborTimeStepSize == 2.0);
+    }
   }
 }
 
@@ -189,11 +219,14 @@ TEST_CASE("Step parameters follow the progress of the neighbors" * doctest::test
       CHECK(record.params.resetBuffers == record.resetFromProgress);
       CHECK(record.params.subTimeStart ==
             doctest::Approx(record.subTimeStartFromProgress).epsilon(1e-12));
+      CHECK(record.params.neighborTimeStepSize ==
+            doctest::Approx(record.neighborSizeFromProgress).epsilon(1e-12));
     }
     for (const auto& record : large.records()) {
       CHECK_FALSE(record.hasLargerNeighbor);
       CHECK(record.params.resetBuffers);
       CHECK(record.params.subTimeStart == 0.0);
+      CHECK(record.params.neighborTimeStepSize == record.params.timeStepSize);
     }
   };
 
