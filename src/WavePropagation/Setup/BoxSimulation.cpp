@@ -79,7 +79,8 @@ initializer::parameters::WavePropagationParameters wavePropagationParameters() {
 
 /**
  * The material of the type `MaterialT` of unit density with the wave speed `waveSpeed`: a Poisson
- * solid (or a fluid), with quality factors of 100 (P) and 50 (S) where it attenuates.
+ * solid (or a fluid), with quality factors of 100 (P) and 50 (S) where it attenuates. A porous
+ * solid is a sandstone whose grains have unit density, and whose fastest wave has that speed.
  */
 template <typename MaterialT>
 MaterialT materialOf(double waveSpeed,
@@ -101,6 +102,25 @@ MaterialT materialOf(double waveSpeed,
     material = MaterialT(elastic);
   } else if constexpr (std::is_constructible_v<MaterialT, const model::AcousticMaterial&>) {
     material = MaterialT(acoustic);
+  } else if constexpr (std::is_same_v<MaterialT, model::PoroElasticMaterial>) {
+    material.rho = 1.0;
+    material.rhoFluid = 0.4;
+    material.porosity = 0.2;
+    material.tortuosity = 3.0;
+    // the friction between the fluid and the skeleton slows a flow down within a time of one,
+    // rhoFluid * tortuosity * permeability / (porosity * viscosity)
+    material.permeability = 1.0;
+    material.viscosity = 6.0;
+    // the moduli relative to the one of the grains, then scaled to the wave speed
+    material.bulkSolid = 1.0;
+    material.bulkFluid = 0.06;
+    material.lambda = 0.3;
+    material.mu = 0.3;
+    const double speedRatio = waveSpeed / material.getPWaveSpeed();
+    for (double* modulus :
+         {&material.bulkSolid, &material.bulkFluid, &material.lambda, &material.mu}) {
+      *modulus *= speedRatio * speedRatio;
+    }
   } else {
     logError() << "A box simulation has no material for" << MaterialT::Text.c_str() << ".";
   }
