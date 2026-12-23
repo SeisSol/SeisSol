@@ -203,6 +203,7 @@ Case                                                   What it adds
 ``fault1d-lsw-oblique-*``                              a turned fault (``fault1d-dip60``, ``-dip30``, ``-flat``)
 ``fault1d-rs-fvw-tp-dip30``                            rate and state with thermal pressurization on it
 ``fault1d-lsw-traction``, ``-traction-*``              the stresses as tractions along the strike and the dip
+``fault1d-lsw-unstressed``                             a fault without strength and traction at the start
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

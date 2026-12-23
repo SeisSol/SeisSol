@@ -13,6 +13,8 @@
 #include "GeneratedCode/kernel.h"
 #include "Initializer/Typedefs.h"
 
+#include <algorithm>
+#include <limits>
 #include <utils/logger.h>
 
 namespace seissol::dr::friction_law::cpu {
@@ -140,7 +142,11 @@ class LinearSlipWeakeningLaw
       // calculate slip rates
       this->slipRateMagnitude_[ltsFace][pointIndex] = slipRateMagnitude;
 
-      const auto divisor = strength[pointIndex] + etaEff * slipRateMagnitude;
+      // The magnitude of dirTraction where the fault slips, and the strength where it does not.
+      // Both are zero on a fault without strength that carries no traction, which does not slip
+      // either.
+      const auto divisor = std::max(strength[pointIndex] + etaEff * slipRateMagnitude,
+                                    std::numeric_limits<real>::min());
       this->slipRate1_[ltsFace][pointIndex] = slipRateMagnitude * dirTraction1 / divisor;
       this->slipRate2_[ltsFace][pointIndex] = slipRateMagnitude * dirTraction2 / divisor;
 

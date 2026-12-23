@@ -192,6 +192,17 @@ SEISSOL_HOSTDEVICE constexpr T magnitude(T t1, Tn... tn) {
   return std::sqrt(square(t1, tn...));
 }
 
+/**
+ * The factor that scales a vector of the given magnitude to a unit vector. It is zero for a vector
+ * that vanishes, and also for a subnormal magnitude, whose reciprocal can overflow.
+ */
+#pragma omp declare simd
+template <typename T>
+SEISSOL_HOSTDEVICE constexpr T inverseMagnitude(T magnitude) {
+  return magnitude >= std::numeric_limits<T>::min() ? static_cast<T>(1.0) / magnitude
+                                                    : static_cast<T>(0.0);
+}
+
 #pragma omp declare simd
 template <typename T>
 SEISSOL_HOSTDEVICE constexpr T clamp(T value, T minval, T maxval) {
