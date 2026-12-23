@@ -40,7 +40,8 @@ else()
 endif()
 
 set(SEISSOL_MINITEST_TIMEOUT 300 CACHE STRING
-    "Timeout in seconds for a single verification case; one of order 7 or 8 gets four times as much")
+    "Timeout in seconds for a single verification case; one of order 7 or 8, and one whose cells \
+hold a material that varies inside them or are curved, gets four times as much")
 set(SEISSOL_MINITEST_MPIEXEC_FLAGS "" CACHE STRING
     "Extra launcher flags for the verification cases, e.g. --oversubscribe on a \
 machine with fewer cores than the rank counts the cases ask for")
@@ -1066,9 +1067,10 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})
-  # a run of order 7 or 8 takes several times as long as one of order 6
+  # a run of order 7 or 8 takes several times as long as one of order 6, and so does one that forms
+  # its operator at the points of a cell
   set(SEISSOL_CASE_TIMEOUT ${SEISSOL_MINITEST_TIMEOUT})
-  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7)
+  if (SEISSOL_CAP_ORDERS GREATER_EQUAL 7 OR SEISSOL_VERIFICATION_CONFIG MATCHES "-(nodal|curved)$")
     math(EXPR SEISSOL_CASE_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
   set(SEISSOL_BUILD_CONFIGURATION ${SEISSOL_VERIFICATION_CONFIG})
