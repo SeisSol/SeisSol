@@ -12,11 +12,13 @@
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
 #include <algorithm>
@@ -125,8 +127,9 @@ class LinearSlipWeakening {
                                                          uint32_t timeIndex) {
     const auto deltaT{ctx.args->deltaT[timeIndex]};
     const auto ltsFace = ctx.ltsFace;
-    const auto& impAndEta = ctx.data->impAndEta[ltsFace];
-    const auto& impedanceMatrices = ctx.data->impedanceMatrices[ltsFace];
+    FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
+    FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
+        ctx.data->impedanceMatrices[ltsFace];
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       const real strength = ctx.strengthBuffer[pointIndex];
@@ -138,20 +141,18 @@ class LinearSlipWeakening {
           ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
 
-      const auto [eta, invEta] = common::projectEta<Cfg>(impAndEta,
-                                                         impedanceMatrices,
-                                                         pointIndex,
-                                                         totalTraction1,
-                                                         totalTraction2,
-                                                         absoluteTraction);
-
       // the direction along which the slip rate is decomposed further down; scaled such that
       // dividing by `divisor` yields the unit slip direction. Only the anisotropic branch below
       // changes them, which the check does not see in the other materials.
       // NOLINTBEGIN(misc-const-correctness)
       real dirTraction1 = totalTraction1;
       real dirTraction2 = totalTraction2;
-      real etaEff = eta;
+      real etaEff = common::projectEta<Cfg>(impAndEta,
+                                            impedanceMatrices,
+                                            pointIndex,
+                                            totalTraction1,
+                                            totalTraction2,
+                                            absoluteTraction);
       // NOLINTEND(misc-const-correctness)
       real slipRateMagnitude{};
 
@@ -173,6 +174,12 @@ class LinearSlipWeakening {
         dirTraction1 = solution.direction1 * solution.projectedTraction;
         dirTraction2 = solution.direction2 * solution.projectedTraction;
       } else {
+        const real invEta = common::projectInvEta<Cfg>(impAndEta,
+                                                       impedanceMatrices,
+                                                       pointIndex,
+                                                       totalTraction1,
+                                                       totalTraction2,
+                                                       absoluteTraction);
         slipRateMagnitude =
             std::max(static_cast<real>(0.0), (absoluteTraction - strength) * invEta);
       }
@@ -235,6 +242,7 @@ class LinearSlipWeakening {
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       auto& stateVariable = ctx.stateVariableBuffer[pointIndex];
+      const real forcedRuptureTime = ctx.data->forcedRuptureTime[ltsFace][pointIndex];
 
       // integrate slip rate to get slip = state variable
       const auto update = resampledSlipRate[pointIndex] * deltaT;
@@ -252,11 +260,10 @@ class LinearSlipWeakening {
       if (riseTime == 0) {
         // avoid branching
         // if time > forcedRuptureTime, then f2 = 1.0, else f2 = 0.0
-        f2 = static_cast<real>(time >= ctx.data->forcedRuptureTime[ltsFace][pointIndex]);
+        f2 = static_cast<real>(time >= forcedRuptureTime);
       } else {
-        f2 = misc::clamp((time - ctx.data->forcedRuptureTime[ltsFace][pointIndex]) / riseTime,
-                         static_cast<real>(0.0),
-                         static_cast<real>(1.0));
+        f2 = misc::clamp(
+            (time - forcedRuptureTime) / riseTime, static_cast<real>(0.0), static_cast<real>(1.0));
       }
       stateVariable = std::max(stateVariable, f2);
     });
@@ -272,16 +279,16 @@ class LinearSlipWeakening {
     const auto ltsFace = ctx.ltsFace;
 
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      auto& stateVariable = ctx.stateVariableBuffer[pointIndex];
-      ctx.data->mu[ltsFace][pointIndex] =
-          ctx.data->muS[ltsFace][pointIndex] -
-          (ctx.data->muS[ltsFace][pointIndex] - ctx.data->muD[ltsFace][pointIndex]) * stateVariable;
+      const real stateVariable = ctx.stateVariableBuffer[pointIndex];
+      const real muS = ctx.data->muS[ltsFace][pointIndex];
+      const real muD = ctx.data->muD[ltsFace][pointIndex];
+      const real peakSlipRate = ctx.data->peakSlipRate[ltsFace][pointIndex];
+      const real slipRateMagnitude = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
+
       // instantaneous healing
-      if ((ctx.data->peakSlipRate[ltsFace][pointIndex] > healingThreshold) &&
-          (ctx.data->slipRateMagnitude[ltsFace][pointIndex] < healingThreshold)) {
-        ctx.data->mu[ltsFace][pointIndex] = ctx.data->muS[ltsFace][pointIndex];
-        stateVariable = 0.0;
-      }
+      const bool healed = peakSlipRate > healingThreshold && slipRateMagnitude < healingThreshold;
+      ctx.data->mu[ltsFace][pointIndex] = healed ? muS : muS - (muS - muD) * stateVariable;
+      ctx.stateVariableBuffer[pointIndex] = healed ? static_cast<real>(0.0) : stateVariable;
     });
   }
 
@@ -416,16 +423,17 @@ class BiMaterialFault {
   /// modify strength according to Prakash-Clifton
   /// see e.g.: Pelties - Verification of an ADER-DG method for complex dynamic rupture problems
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static real strengthHook(FrictionLawContext<Cfg, Type>& ctx,
-                                              real faultStrength,
-                                              real localSlipRate,
-                                              real deltaT,
-                                              real vStar,
-                                              real prakashLength,
-                                              std::uint32_t pointIndex) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
+      strengthHook(FrictionLawContext<Cfg, Type>& ctx,
+                   real faultStrength,
+                   real localSlipRate,
+                   real deltaT,
+                   real vStar,
+                   real prakashLength,
+                   std::uint32_t pointIndex) {
     const auto expval =
         -(std::max(static_cast<real>(0.0), localSlipRate) + vStar) * deltaT / prakashLength;
-    const real exp1mterm = -std::expm1(expval);
+    const real exp1mterm = -vmath::expm1(expval);
 
     // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
     // fixed point in any precision (see FastVelocityWeakeningLaw::updateStateVariable)
@@ -443,11 +451,11 @@ class BiMaterialFault {
    * regularizedStrength carries the previous step and does not depend on the current normal
    * stress, hence it drops out of the derivative.
    */
-  SEISSOL_HOSTDEVICE static real
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
       strengthHookSlope(real localSlipRate, real deltaT, real vStar, real prakashLength) {
     const auto expval =
         -(std::max(static_cast<real>(0.0), localSlipRate) + vStar) * deltaT / prakashLength;
-    return -std::expm1(expval);
+    return -vmath::expm1(expval);
   }
 };
 
@@ -476,10 +484,11 @@ class TPApprox {
     });
   }
 
-  SEISSOL_HOSTDEVICE static real
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
       stateVariableHook(real localAccumulatedSlip, real localDc, real tpProxyExponent) {
     const real factor = (static_cast<real>(1.0) + std::fabs(localAccumulatedSlip) / localDc);
-    return static_cast<real>(1.0) - std::pow(factor, -tpProxyExponent);
+    // 1 - factor^(-tpProxyExponent)
+    return -vmath::expm1(-tpProxyExponent * vmath::log(factor));
   }
 
   template <common::RangeType Type>

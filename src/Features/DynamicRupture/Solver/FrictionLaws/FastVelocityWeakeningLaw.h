@@ -11,6 +11,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
@@ -21,7 +22,6 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -44,45 +44,15 @@ class FastVelocityWeakeningLaw
     data->srW = layerData.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg(), place);
   }
 
-  /// the parameters of a point the law keeps in FrictionLawContext::lawParameters
-  enum class Parameter : std::uint32_t { MuW = 0, SrW, A, Sl0, F0, B, Count };
-
-  /// where a parameter lies in FrictionLawContext::lawParameters
-  SEISSOL_HOSTDEVICE static constexpr std::uint32_t slot(Parameter which) {
-    return static_cast<std::uint32_t>(which);
-  }
-
-  /// On the device, the parameters of the point of the thread, once for the step: read in every
-  /// evaluation of the law, from global memory, they would be loaded again after every store, as
-  /// the compiler cannot tell that the store leaves them alone.
+  /// also the weakened friction coefficient and the slip rate where the fault weakens
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void loadParameters(FrictionLawContext<Cfg, Type>& ctx) {
-    static_assert(slot(Parameter::Count) <= FrictionLawContext<Cfg, Type>::MaxLawParameters,
-                  "FrictionLawContext::lawParameters holds too few parameters for this law");
-    if constexpr (Type == common::RangeType::GPU) {
-      const auto ltsFace = ctx.ltsFace;
-      const auto i = firstPoint(ctx);
-      ctx.lawParameters[slot(Parameter::MuW)] = ctx.data->muW[ltsFace][i];
-      ctx.lawParameters[slot(Parameter::SrW)] = ctx.data->srW[ltsFace][i];
-      ctx.lawParameters[slot(Parameter::A)] = ctx.data->a[ltsFace][i];
-      ctx.lawParameters[slot(Parameter::Sl0)] = ctx.data->sl0[ltsFace][i];
-      ctx.lawParameters[slot(Parameter::F0)] = ctx.data->f0[ltsFace][i];
-      ctx.lawParameters[slot(Parameter::B)] = ctx.data->b[ltsFace][i];
-    }
-  }
-
-  /// a parameter of a point: on the device the one loadParameters keeps, on the host from the layer
-  template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static real
-      parameter(const FrictionLawContext<Cfg, Type>& ctx,
-                Parameter which,
-                const real (*__restrict values)[misc::NumPaddedPoints<Cfg>],
-                std::uint32_t pointIndex) {
-    if constexpr (Type == common::RangeType::GPU) {
-      return ctx.lawParameters[slot(which)];
-    } else {
-      return values[ctx.ltsFace][pointIndex];
-    }
+  SEISSOL_HOSTDEVICE static RateAndStateParameters<Cfg, Type>
+      loadParameters(const FrictionLawContext<Cfg, Type>& ctx) {
+    auto parameters =
+        RateAndState<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod>::loadParameters(ctx);
+    parameters.muW = pointParameter(ctx, ctx.data->muW);
+    parameters.srW = pointParameter(ctx, ctx.data->srW);
+    return parameters;
   }
 
   /// the precision the state variable of this law is stated in
@@ -107,40 +77,35 @@ class FastVelocityWeakeningLaw
   /// generic over the scalar the slip rate arrives in, so that the inversion can differentiate
   /// the state variable by the very slip rate it is solving for
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S stateVariableAt(const FrictionLawContext<Cfg, Type>& ctx,
-                                              std::uint32_t pointIndex,
-                                              real stateVarReference,
-                                              real timeIncrement,
-                                              S localSlipRate) {
-    using std::expm1;
-    using std::fmax;
-    using std::log;
-    using std::pow;
-    const real localMuW = parameter(ctx, Parameter::MuW, ctx.data->muW, pointIndex);
-    const real localSrW = parameter(ctx, Parameter::SrW, ctx.data->srW, pointIndex);
-    const real localA = parameter(ctx, Parameter::A, ctx.data->a, pointIndex);
-    const real localSl0 = parameter(ctx, Parameter::Sl0, ctx.data->sl0, pointIndex);
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stateVariableAt(const RateAndStateParameters<Cfg, Type>& parameters,
+                      std::uint32_t pointIndex,
+                      real stateVarReference,
+                      real timeIncrement,
+                      S localSlipRate) {
+    using vmath::expm1;
+    using vmath::log;
+    const real localMuW = parameters.muW[pointIndex];
+    const real localSrW = parameters.srW[pointIndex];
+    const real localA = parameters.a[pointIndex];
+    const real localSl0 = parameters.sl0[pointIndex];
 
     // low-velocity steady state friction coefficient
     const S lowVelocityFriction =
-        fmax(S(static_cast<real>(0)),
-             S(parameter(ctx, Parameter::F0, ctx.data->f0, pointIndex)) -
-                 S(parameter(ctx, Parameter::B, ctx.data->b, pointIndex) - localA) *
-                     log(localSlipRate / S(ctx.data->drParameters.rsSr0)));
+        rs::positivePart(S(parameters.f0[pointIndex]) - S(parameters.b[pointIndex] - localA) *
+                                                            log(localSlipRate / S(parameters.sr0)));
     const S steadyStateFrictionCoefficient =
         S(localMuW) +
         (lowVelocityFriction - S(localMuW)) /
-            pow(S(static_cast<real>(1.0)) + misc::power<8>(localSlipRate / S(localSrW)),
-                static_cast<real>(1.0 / 8.0));
+            eighthRoot(S(static_cast<real>(1.0)) + misc::power<8>(localSlipRate / S(localSrW)));
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation
     // issues)
     // stated over V / (2 V_0) rather than under 2 V_0 / V: the reciprocal's derivative is
     // -2 V_0 / V^2, which at the slip-rate floor is 2e64 and leaves single precision, while the
     // state variable it belongs to is perfectly well behaved there
     const S steadyStateStateVariable =
-        S(localA) *
-        rs::logsinhOver(localSlipRate * S(static_cast<real>(0.5) / ctx.data->drParameters.rsSr0),
-                        steadyStateFrictionCoefficient / S(localA));
+        S(localA) * rs::logsinhOver(localSlipRate * S(static_cast<real>(0.5) / parameters.sr0),
+                                    steadyStateFrictionCoefficient / S(localA));
 
     // Exact integration over the step with the slip rate held fixed. Written as psi0 + (psi_ss -
     // psi0) * (1 - exp(p)), it keeps psi_ss as its exact fixed point in any precision. The form
@@ -150,32 +115,26 @@ class FastVelocityWeakeningLaw
     // point.
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
-    const S localStateVariable =
-        S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * exp1m;
-    if constexpr (Type == common::RangeType::CPU) {
-      assert((std::isfinite(valueOf(localStateVariable)) ||
-              pointIndex >= misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations) &&
-             "Inf/NaN detected");
-    }
-    return localStateVariable;
+    return S(stateVarReference) + (steadyStateStateVariable - S(stateVarReference)) * exp1m;
   }
 
   /// The friction coefficient at a slip rate, with the state variable evaluated at that very slip
   /// rate. Both dependencies travel through the scalar, so a dual number comes back carrying
   /// d(mu)/dV of the composition.
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S updateMuFolded(const FrictionLawContext<Cfg, Type>& ctx,
-                                             std::uint32_t pointIndex,
-                                             S slipRate,
-                                             real stateVarReference,
-                                             real timeIncrement) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMuFolded(const RateAndStateParameters<Cfg, Type>& parameters,
+                     std::uint32_t pointIndex,
+                     S slipRate,
+                     real stateVarReference,
+                     real timeIncrement) {
     const auto stateVariable = stateVariableAt(
-        ctx, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
+        parameters, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(parameter(ctx, Parameter::A, ctx.data->a, pointIndex));
+    const S localA = S(parameters.a[pointIndex]);
     const S cExpLog = localStateVariable / localA;
-    const S cLin = S(static_cast<real>(0.5) / ctx.data->drParameters.rsSr0);
+    const S cLin = S(static_cast<real>(0.5) / parameters.sr0);
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
   }
 
@@ -190,13 +149,15 @@ class FastVelocityWeakeningLaw
   /// the coefficients of mu precomputed from the state variable (ctx.stateVariableBuffer) of
   /// the points of the range
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static MuDetails<Type> getMuDetails(const FrictionLawContext<Cfg, Type>& ctx) {
+  SEISSOL_HOSTDEVICE static MuDetails<Type>
+      getMuDetails(const FrictionLawContext<Cfg, Type>& ctx,
+                   const RateAndStateParameters<Cfg, Type>& parameters) {
     MuDetails<Type> details{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       const real localStateVariable = ctx.stateVariableBuffer[pointIndex];
-      const real localA = ctx.data->a[ctx.ltsFace][pointIndex];
+      const real localA = parameters.a[pointIndex];
 
-      const real cLin = static_cast<real>(0.5) / ctx.data->drParameters.rsSr0;
+      const real cLin = static_cast<real>(0.5) / parameters.sr0;
       const real cExpLog = localStateVariable / localA;
       const real cExp = rs::computeCExp(cExpLog);
 
@@ -218,10 +179,11 @@ class FastVelocityWeakeningLaw
    */
   /// generic over the scalar: a dual slip rate carries the derivative out with the value
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S updateMu(const FrictionLawContext<Cfg, Type>& /*ctx*/,
-                                       std::uint32_t pointIndex,
-                                       S localSlipRateMagnitude,
-                                       const MuDetails<Type>& details) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      updateMu(const RateAndStateParameters<Cfg, Type>& /*parameters*/,
+               std::uint32_t pointIndex,
+               S localSlipRateMagnitude,
+               const MuDetails<Type>& details) {
     const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
     return S(details.a[pointIndex]) *
            rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));

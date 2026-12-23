@@ -8,7 +8,9 @@
 #ifndef SEISSOL_SRC_CORE_NUMERICAL_GAUSSIANNUCLEATIONFUNCTION_H_
 #define SEISSOL_SRC_CORE_NUMERICAL_GAUSSIANNUCLEATIONFUNCTION_H_
 
+#include "Core/Common/Marker.h"
 #include "Core/Numerical/Functions.h"
+#include "Core/Numerical/VectorMath.h"
 
 #include <cmath>
 
@@ -25,7 +27,7 @@ namespace seissol::gaussian_nucleation_function {
  * numbers there. It is the other way round for the difference of two exponents, see below.
  */
 template <typename T>
-SEISSOL_HOSTDEVICE inline T smoothStepExponent(T currentTime, T t0) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T smoothStepExponent(T currentTime, T t0) {
   const T tau = currentTime - t0;
   return tau * tau / (currentTime * (currentTime - static_cast<T>(2) * t0));
 }
@@ -34,11 +36,11 @@ SEISSOL_HOSTDEVICE inline T smoothStepExponent(T currentTime, T t0) {
  * For reference, see: https://strike.scec.org/cvws/download/SCEC_validation_slip_law.pdf
  */
 template <typename T>
-SEISSOL_HOSTDEVICE inline T smoothStep(T currentTime, T t0) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T smoothStep(T currentTime, T t0) {
   if (currentTime <= 0) {
     return static_cast<T>(0);
   } else if (currentTime < t0) {
-    return std::exp(smoothStepExponent(currentTime, t0));
+    return vmath::exp(smoothStepExponent(currentTime, t0));
   } else {
     return static_cast<T>(1);
   }

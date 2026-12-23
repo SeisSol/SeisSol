@@ -34,3 +34,12 @@ target_link_libraries(seissol-dynamicrupture PUBLIC seissol-common-properties)
 # a feature uses the wave propagation, and the core below it
 target_link_libraries(seissol-dynamicrupture PUBLIC seissol-wavepropagation)
 target_link_libraries(seissol-lib PUBLIC seissol-dynamicrupture)
+
+# The loops of the friction laws over the points of a face: GCC vectorizes them only if it may
+# evaluate both sides of a selection (which could raise a floating-point exception that the source
+# does not), and GCC and Clang the ones with square roots only if these need not set errno; see
+# Core/Numerical/VectorMath.h. The factory instantiates the friction laws.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(Setup/Factory.cpp PROPERTIES
+        COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
+endif()
