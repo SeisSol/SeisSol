@@ -276,7 +276,7 @@ void sameWhereConstant() {
     addFaces(adjustedLocal, buffer.data());
     applyWeight<Cfg>(buffer.data(), adjusted.data(), adjustedLocal);
 
-    requireSameUpdate<Cfg>(adjusted.data(), plain.data());
+    requireSameUpdate<Cfg>(adjusted.data(), plain.data(), 1.0 / CellSize);
   }
 }
 

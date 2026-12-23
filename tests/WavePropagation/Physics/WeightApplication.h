@@ -108,8 +108,9 @@ Eigen::MatrixXd fieldOf(ViewT view, std::size_t simulation) {
 /// velocity by the inverse density, and within a group they mix as a face turns them. A fluid shows
 /// why the group and not the column: the isotropic stress a face lifts in its own coordinates comes
 /// back with a shear component of roundoff, which the weight, without shear modulus, makes zero.
+/// `floor` is the size a group is given at least.
 template <typename Cfg>
-void requireSameUpdate(Real<Cfg>* candidate, Real<Cfg>* reference) {
+void requireSameUpdate(Real<Cfg>* candidate, Real<Cfg>* reference, double floor = 1.0) {
   using Material = model::MaterialOf<Cfg>;
   constexpr std::size_t Quantities = Lifted<Cfg>::Quantities;
   std::array<std::size_t, Quantities> groupOf{};
@@ -129,7 +130,7 @@ void requireSameUpdate(Real<Cfg>* candidate, Real<Cfg>* reference) {
   for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
     const auto got = fieldOf<Cfg>(viewCandidate, simulation);
     const auto expected = fieldOf<Cfg>(viewReference, simulation);
-    std::vector<double> scaleOfGroup(groups, 1.0);
+    std::vector<double> scaleOfGroup(groups, floor);
     for (std::size_t column = 0; column < Quantities; ++column) {
       scaleOfGroup[groupOf[column]] =
           std::max(scaleOfGroup[groupOf[column]], expected.col(column).cwiseAbs().maxCoeff());

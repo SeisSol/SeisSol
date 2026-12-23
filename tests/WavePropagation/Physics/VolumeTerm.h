@@ -24,6 +24,11 @@
 
 namespace seissol::unit_test {
 
+/// The size of the cells of the checks that form a volume term, in m. In a cell of rock of one
+/// meter, the last time derivatives of order 8 are beyond the range of single precision. What an
+/// operator of a cell adds goes with the inverse of its size.
+constexpr double CellSize = 100.0;
+
 namespace volumeterm {
 /// Whether a kernel takes the volume term the predictor of a cell forms for its corrector
 /// (LocalTmp::volumeFused): the predictor writes it, the corrector reads it.
