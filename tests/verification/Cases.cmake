@@ -1103,6 +1103,24 @@ seissol_add_comparison(
 # receivers, which see the rupture radiate, are compared.
 # ---------------------------------------------------------------------------
 
+# Without a fault, a checkpoint still has the datasets of the state of a fault;
+# they hold no entry then.
+seissol_add_minitest(
+    NAME smoke-box48-restart
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RESTART 10
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;restart")
+seissol_add_comparison(
+    NAME bitwise-box48-restart
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-restart
+    TOLERANCE 0
+    LABELS "bitwise;restart")
+
 seissol_add_rupture(NAME rupture-lsw-restart FL 16 FAULT fault-lsw.yaml RESTART 32
                     LABELS restart)
 seissol_add_comparison(
