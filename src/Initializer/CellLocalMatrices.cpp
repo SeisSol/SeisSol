@@ -429,9 +429,8 @@ void initializeBoundaryMappings(const seissol::geometry::MeshReader& meshReader,
           double nodeReference[2];
           for (std::size_t d = 0; d < 2; ++d) {
             nodeReference[d] = multisim::multisimTranspose(
-                [&](std::size_t a, std::size_t b) {
-                  return nodesReference.isInRange(a, b) ? static_cast<double>(nodesReference(a, b))
-                                                        : 0.0;
+                [&](std::size_t a, std::size_t b) -> double {
+                  return nodesReference.isInRange(a, b) ? nodesReference(a, b) : 0.0;
                 },
                 i,
                 d);

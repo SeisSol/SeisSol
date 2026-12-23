@@ -39,6 +39,7 @@
 #include <mpi.h>
 #include <string>
 #include <utility>
+#include <utils/logger.h>
 #include <vector>
 
 #ifdef ACL_DEVICE

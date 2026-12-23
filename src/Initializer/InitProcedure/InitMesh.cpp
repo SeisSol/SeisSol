@@ -18,6 +18,7 @@
 #include "Initializer/Parameters/MeshParameters.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
 #include "Initializer/TimeStepping/LtsWeights/LtsWeights.h"
+#include "Model/CommonDatastructures.h"
 #include "Solver/Estimator.h"
 
 #include <Eigen/Core>
@@ -81,7 +82,7 @@ const char* faceTypeName(FaceType faceType) {
 }
 
 // the boundary conditions that the local kernels apply with a nodal flux
-constexpr bool requiresNodalFlux(FaceType faceType) {
+[[maybe_unused]] constexpr bool requiresNodalFlux(FaceType faceType) {
   return faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet ||
          faceType == FaceType::Analytical;
 }

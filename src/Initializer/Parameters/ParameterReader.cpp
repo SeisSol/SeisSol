@@ -24,7 +24,7 @@ std::optional<std::string> ParameterReader::readPath(const std::string& field) {
   const auto fileName = read<std::string>(field);
   if (fileName.has_value() && fileName->empty()) {
     // no file; relative to the directory of the parameter file, it would name that directory
-    return fileName;
+    return "";
   }
   if (fileName.has_value()) {
     const auto lastPath = filesystem::path(rootPath_);
