@@ -211,7 +211,15 @@ PRESETS = {
     "periodic324": Spec(
         name="periodic324", cells=(6, 3, 3), periodic=(True, True, True)
     ),
-    # the same with its cells curved, by up to 2 on the 100 of the box, for a
+    # periodic324 with its two halves along x in groups of their own, for two media
+    # that meet at two planes: x = 0, and the ends of the period
+    "periodic324-halves": Spec(
+        name="periodic324-halves",
+        cells=(6, 3, 3),
+        periodic=(True, True, True),
+        group_splits=(("x", None),),
+    ),
+    # periodic324 with its cells curved, by up to 2 on the 100 of the box, for a
     # build with CURVILINEAR: the box is still periodic, its faces curved
     "periodic324-curved": Spec(
         name="periodic324-curved",

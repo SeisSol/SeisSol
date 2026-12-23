@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# In group 1, a damaged solid under sigma_xx = sigma_yy = 40 MPa f(z), with
+# f(z) = 1 + sin(2 pi z / 100) / 4, and no other stress: in equilibrium, as
+# sigma_xx does not vary along x, but its traction on a plane across x varies
+# along the plane and inside the cells. In group 2, an elastic solid. (With
+# lambda0 = mu0, the solid has a Poisson ratio of 1/4 and Young's modulus of
+# 5/2 mu0 = 80 GPa: the pre-strain is 3/4 and -1/2 of 40 MPa f(z) / 80 GPa.)
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !Switch
+      [rho, xi0, Cd, lambda0, mu0, gammaR, eps_xy0, eps_yz0, eps_xz0]: !ConstantMap
+        map:
+          rho: 2760.0
+          xi0: 0.75
+          Cd: 0.0
+          lambda0: 3.2e10
+          mu0: 3.2e10
+          gammaR: 3.7e10
+          eps_xy0: 0.0
+          eps_yz0: 0.0
+          eps_xz0: 0.0
+      [eps_xx0, eps_yy0, eps_zz0]: !FunctionMap
+        map:
+          eps_xx0: return 0.000375 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
+          eps_yy0: return 0.000375 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
+          eps_zz0: return -0.000250 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2760.0
+        mu:     3.2e10
+        lambda: 3.2e10

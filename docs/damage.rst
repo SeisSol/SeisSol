@@ -458,10 +458,17 @@ flux; the boundary of the region should therefore lie where the damage does not
 reach. The stress of a damaged cell is the total one, the background of its
 initial strain included, while the other materials carry the perturbation of a
 background: a face between them takes the neighbor to carry the background stress
-of the undamaged damaged cell, which the conversions take off and put back. A
-fault between a damaged cell and a cell of another configuration is not
-supported, nor is a face between two damaged configurations of different orders
-or precisions.
+of the undamaged damaged cell, which the conversions take off and put back. That
+is one value per cell, the one of the material of the cell. For a cell whose
+material varies inside it (see below), it is the background of its mean material,
+which is the right one if the background stress is uniform inside the cell,
+whatever its moduli do. A background stress that varies along such a face, as one
+that grows with depth, leaves a part behind that drives waves there from the
+first time step on (``damage-rest-beside-graded``); the setup warns about it.
+``heldbackground = 1`` avoids it: the damaged cells then transport a perturbation
+as well, and nothing has to be taken off (``damage-rest-beside-held``). A fault
+between a damaged cell and a cell of another configuration is not supported, nor
+is a face between two damaged configurations of different orders or precisions.
 
 *A material that varies inside a cell* computes in the companion
 ``<name>-nodal`` of a build with ``MATERIAL_NODAL`` (see

@@ -2174,10 +2174,48 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-6"
     LABELS "smoke;damage")
 
-# The same background through the box of curved cells of periodic324-curved, which has no boundary:
-# a uniform stress has no divergence, and the volume term and the faces of a cell take it off to
-# rounding only where the rules integrate the divergence theorem of the cell exactly -- in the
-# weak form, the cofactor of the map at the points of the cell against the normals of its faces
+# A pre-stressed damaged solid whose material varies inside its cells, next to an elastic solid, on a
+# periodic box. The damaged cells transport their total stress, the elastic ones a perturbation, and
+# a face between them takes the background stress of the mean material of the damaged cell off (see
+# docs/damage.rst). Where the background is uniform, that is all of it, whatever the moduli do, and
+# the two solids stay at rest (damage-rest-beside). Where its traction varies along the plane
+# between them, a part is left and drives waves (damage-rest-beside-graded), unless the boundaries
+# hold the background and the damaged cells transport a perturbation as well
+# (damage-rest-beside-held).
+foreach (order o4 o6)
+  set(beside
+      MESH periodic324-halves
+      PARAMETERS wave.par
+      STEPS 20
+      TIMESTEP 3.0517578125e-05
+      REQUIRE configuration=damage-${order}-f64-nodal configurations=elastic-${order}-f64
+      NO_SNAPSHOT
+      LABELS "smoke;damage;interaction")
+  set(far "equations.ConfigMap='2:elastic-${order}-f64'")
+  seissol_add_minitest(
+      NAME damage-rest-beside-${order}
+      ${beside}
+      MATERIAL material-damage-beside.yaml
+      SET ${SEISSOL_ZERO_STATE} ${far}
+      ACTIVITY "v1|v2|v3:<1e-12")
+  seissol_add_minitest(
+      NAME damage-rest-beside-graded-${order}
+      ${beside}
+      MATERIAL material-damage-beside-graded.yaml
+      SET ${SEISSOL_ZERO_STATE} ${far}
+      ACTIVITY "v1:1e-6")
+  seissol_add_minitest(
+      NAME damage-rest-beside-held-${order}
+      ${beside}
+      MATERIAL material-damage-beside-graded.yaml
+      SET ${SEISSOL_ZERO_STATE} ${far} "equations.heldbackground=1"
+      ACTIVITY "v1|v2|v3:<1e-12")
+endforeach()
+
+# The background of damage-rest-held through the box of curved cells of periodic324-curved, which has
+# no boundary: a uniform stress has no divergence, and the volume term and the faces of a cell take
+# it off to rounding only where the rules integrate the divergence theorem of the cell exactly -- in
+# the weak form, the cofactor of the map at the points of the cell against the normals of its faces
 # and their surface Jacobians at the points of their rule (7e-15 m/s at order 4); where the two
 # disagree, the background drives waves of its own, as it does at the free surfaces of
 # damage-rest-free.

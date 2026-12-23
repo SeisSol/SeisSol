@@ -151,7 +151,8 @@ endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
                 fault2d-periodic mat48 mat324-lts periodicx72 periodic162 periodic324
-                periodic324-curved fault1d-curved fault1d-periodic-curved
+                periodic324-curved periodic324-halves fault1d-curved
+                fault1d-periodic-curved
                 column1296 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 box48-lts

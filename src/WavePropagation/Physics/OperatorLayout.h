@@ -239,6 +239,10 @@ struct IsNodalMaterial {
   static constexpr bool Value = OperatorLayout<Cfg>::NodalMaterial;
 };
 template <typename Cfg>
+struct IsNodalParameters {
+  static constexpr bool Value = OperatorLayout<Cfg>::NodalParameters;
+};
+template <typename Cfg>
 struct IsWeightAdjustable {
   static constexpr bool Value = OperatorLayout<Cfg>::WeightAdjustable;
 };
@@ -252,6 +256,8 @@ inline constexpr bool AnyCurvilinear = anyConfiguration<operator_layout_detail::
 inline constexpr bool AnyMayBeCurved = anyConfiguration<operator_layout_detail::IsMayBeCurved>();
 inline constexpr bool AnyNodalMaterial =
     anyConfiguration<operator_layout_detail::IsNodalMaterial>();
+inline constexpr bool AnyNodalParameters =
+    anyConfiguration<operator_layout_detail::IsNodalParameters>();
 inline constexpr bool AnyWeightAdjustable =
     anyConfiguration<operator_layout_detail::IsWeightAdjustable>();
 

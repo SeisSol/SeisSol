@@ -23,6 +23,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/operatorlayout.h"
@@ -55,6 +56,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <mpi.h>
 #include <string>
 #include <utils/logger.h>
 #include <vector>
@@ -63,8 +65,6 @@ namespace seissol::initializer {
 
 namespace {
 
-/// Whether the solver of the configuration `Cfg` builds the flux solvers of a face from a table of
-/// its own rather than from a Godunov state (see SolverSetup::assembleTabulatedFaceFlux).
 /// Whether the material of the configuration `Cfg` keeps the geometry of a cell in place of its
 /// star matrices, from which its solver assembles the operator per step (see
 /// MaterialSetup::fillStarMatrices).
@@ -147,7 +147,7 @@ constexpr bool TraceConversionTakesNormal = FluidConfig<Cfg> && !FluidConfig<Nei
 /// rest of its impedance). A damaged solid carries its background stress, which the cell does not:
 /// a row more takes it off. The neighbor is given by its material at the points of the face,
 /// `neighborSamples`; the matrix is one for the face, so it takes the mean of Z_n4 over them (a
-/// damaged solid has one material per cell).
+/// damaged solid gives the one material of its cell).
 template <typename Cfg, typename NeighborCfg, std::size_t SampleCount>
 void writeTraceConversion(
     Real<Cfg>* data,
@@ -225,6 +225,55 @@ void writeTraceConversion(
         contribution += background[j] * view(NeighborTraction + j, p);
       }
       view(row, p) = static_cast<Real<Cfg>>(-contribution);
+    }
+  }
+}
+
+/// The faces of damaged cells towards another medium at which the background stress the cell
+/// transports varies inside it, and by how much (see countVaryingBackgrounds).
+struct VaryingBackgrounds {
+  std::size_t faces{0};
+  /// the largest difference to the one of the cell, in Pa
+  double difference{0};
+};
+
+/// Counts the faces of the cells of a layer of the configuration `Cfg` towards another medium whose
+/// background stress varies inside the cell. Both sides of such a face take the background of the
+/// one material of the cell off and put it back (writeTraceConversion), which leaves what a
+/// background that varies differs from it by; that drives waves at the face.
+template <typename Cfg>
+void countVaryingBackgrounds(LTS::Layer& layer, VaryingBackgrounds& found) {
+  if constexpr (NodalParameters<Cfg> && model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
+    // more than the rounding of the mean of a material that does not vary
+    constexpr double Tolerance = 1e-3;
+
+    const auto* cellInformation = layer.var<LTS::CellInformation>();
+    const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
+    const auto* samples = layer.var<LTS::NodalMaterialData>(Cfg());
+    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+      std::size_t faces = 0;
+      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+        faces += kernels::coupledFace<Cfg>(cellInformation[cell], side) ? 1 : 0;
+      }
+      if (faces == 0) {
+        continue;
+      }
+      // the layer holds materials of exactly this type
+      // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
+      const auto background = materialData[cell].transportedBackground();
+      double size = 0;
+      double difference = 0;
+      for (const auto& sample : samples[cell]) {
+        const auto atPoint = sample.transportedBackground();
+        for (std::size_t i = 0; i < background.size(); ++i) {
+          size = std::max(size, std::abs(atPoint[i]));
+          difference = std::max(difference, std::abs(atPoint[i] - background[i]));
+        }
+      }
+      if (difference > Tolerance * size) {
+        found.faces += faces;
+        found.difference = std::max(found.difference, difference);
+      }
     }
   }
 }
@@ -871,6 +920,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
                   "A build with CURVILINEAR=ON takes them as they are.";
   }
 
+  VaryingBackgrounds varyingBackgrounds;
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
@@ -911,7 +961,23 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
       }
       initializeCellLocalMatricesOfLayer<Cfg>(
           layer, meshReader, ltsStorage, boundaryStorages, clusterLayout, parameters, faceSamples);
+      countVaryingBackgrounds<Cfg>(layer, varyingBackgrounds);
     });
+  }
+
+  if constexpr (AnyNodalParameters) {
+    const auto faces = Mpi::mpi.allreduce(varyingBackgrounds.faces, MPI_SUM);
+    const auto difference = Mpi::mpi.allreduce(varyingBackgrounds.difference, MPI_MAX);
+    if (faces > 0) {
+      logWarning()
+          << "At" << faces
+          << "faces between a damaged cell and another medium, the background stress of the "
+             "initial strain varies inside the damaged cell, by up to"
+          << difference
+          << "Pa from the one of its mean material. Such a face takes only the latter off, "
+             "and the rest drives waves from the first time step on. The option "
+             "heldbackground = 1 keeps the background out of what the cells transport.";
+    }
   }
 }
 

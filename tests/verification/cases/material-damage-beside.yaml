@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# In group 1, the damaged solid of material-damage-varying.yaml, whose moduli and
+# pre-strain vary inside the cells so that its undamaged stress is uniform; in
+# group 2, an elastic solid. At a face between the two, both sides take the
+# background stress of the damaged cell for that of its mean material, whose mean
+# compliance and mean pre-strain give the uniform stress again.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !Switch
+      [rho, xi0, Cd]: !ConstantMap
+        map:
+          rho: 2760.0
+          xi0: 0.75
+          Cd: 0.0
+      [lambda0, mu0, gammaR, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !FunctionMap
+        map:
+          lambda0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          mu0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          gammaR: return 37000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_xx0: return 0.0007500000000000001 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_yy0: return 0.00024999999999999995 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_zz0: return 0.0;
+          eps_xy0: return 0.0004330127018922193 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_yz0: return 0.0;
+          eps_xz0: return 0.0;
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2760.0
+        mu:     3.2e10
+        lambda: 3.2e10
