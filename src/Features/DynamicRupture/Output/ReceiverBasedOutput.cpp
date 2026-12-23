@@ -390,6 +390,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     const auto sourceCount = stressSourceCount(*drParameters_);
     const auto* stressSources =
         local.layer->template var<DynamicRupture::StressSourceInFaultCS>(Cfg());
+    const auto* stressSourcePressure =
+        local.layer->template var<DynamicRupture::StressSourcePressure>(Cfg());
     const auto* stressSourceOnset =
         local.layer->template var<DynamicRupture::StressSourceOnset>(Cfg());
     const auto* stressSourceRiseTime =
@@ -450,6 +452,13 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.iniTraction1 = initialStress[QuantityIndices::XY];
         local.iniTraction2 = initialStress[QuantityIndices::XZ];
         local.iniNormalTraction = initialStress[QuantityIndices::XX];
+        local.iniPorePressure =
+            pressureAtTime<Cfg>(&stressSourcePressure[local.ltsId * sourceCount],
+                                &stressSourceRiseTime[local.ltsId * sourceCount],
+                                &stressSourceOnset[local.ltsId * sourceCount],
+                                sourceCount,
+                                static_cast<std::uint32_t>(local.gpIndex),
+                                static_cast<real>(local.time));
         local.fluidPressure = derived().computeFluidPressure(local);
 
         for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>];
@@ -684,6 +693,9 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     local.transientNormalTraction = traction[0];
     local.faceAlignedStress12 = traction[1];
     local.faceAlignedStress13 = traction[2];
+    if constexpr (Count == 4) {
+      local.transientPorePressure = traction[3];
+    }
 
     std::array<real, Count> tractionDiff{};
     for (std::size_t k = 0; k < Count; ++k) {

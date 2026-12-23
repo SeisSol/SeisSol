@@ -223,8 +223,9 @@ Case                                                   What it adds
                                                        and state with thermal pressurization, an imposed slip
                                                        rate
 ``fault1d-poroelastic-*``                              porous media (``fault1d-long``), the same, with the
-                                                       frequency of Biot within the band of the rupture, and
-                                                       slip weakening with it at 17 kHz (``-stiff``)
+                                                       frequency of Biot within the band of the rupture and a
+                                                       pore pressure on the fault, and slip weakening with
+                                                       that frequency at 17 kHz (``-stiff``)
 ``fault1d-plastic-*``                                  plasticity without a yield (``fault1d-long``), with
                                                        :math:`T_v` = 1/16 s: slip weakening and rate and state
 ====================================================== =========================================================
@@ -281,7 +282,8 @@ to their time. Where the receivers report something else than the physical
 quantity, they are compared with what they report: the traction of an imposed
 slip rate is that of the Godunov state, i.e. of the welded fault; with thermal
 pressurization, the normal stress is the effective one, and the pore pressure
-a stress, negative where it pushes the faces apart. Where slip weakening
+a stress, negative where it pushes the faces apart; in a porous medium, the
+normal stress is the one without the pore pressure of the medium. Where slip weakening
 heals, the slip rate, the traction and the friction coefficient jump; the time
 it heals, where the friction coefficient first rises, is compared as an event,
 and the jumps themselves are left out. The jump of the slip rate runs along the

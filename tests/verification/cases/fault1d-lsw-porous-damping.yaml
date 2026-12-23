@@ -5,24 +5,24 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# fault1d-lsw-damping.yaml for a porous medium, with the pore pressure on the
-# fault that its stresses take there as well.
+# fault1d-lsw-damping.yaml for a porous medium, with a pore pressure on the fault
+# as in fault1d-lsw-porous.yaml.
 !ConstantMap
 map:
-  s_xx:   -120.0e6
+  s_xx:   -140.0e6
   s_yy:   0.0
   s_zz:   0.0
   s_xy:   70.0e6
   s_yz:   0.0
   s_xz:   0.0
-  p:      0.0
-  nuc_xx: 0.0
+  p:      20.0e6
+  nuc_xx: -5.0e6
   nuc_yy: 0.0
   nuc_zz: 0.0
   nuc_xy: 20.0e6
   nuc_yz: 0.0
   nuc_xz: 0.0
-  nuc_p:  0.0
+  nuc_p:  5.0e6
   mu_s:     0.677
   mu_d:     0.525
   d_c:      0.08

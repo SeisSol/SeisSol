@@ -95,11 +95,14 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
       // beginning of the simulation and not only the initial state
       const auto sourceCount = stressSourceCount(*drParameters_);
       const auto* stressSources = layer.var<LTSLinearSlipWeakening::StressSourceInFaultCS>(Cfg());
+      const auto* stressSourcePressure =
+          layer.var<LTSLinearSlipWeakening::StressSourcePressure>(Cfg());
       const auto* stressSourceOnset = layer.var<LTSLinearSlipWeakening::StressSourceOnset>(Cfg());
       const auto* stressSourceRiseTime =
           layer.var<LTSLinearSlipWeakening::StressSourceRiseTime>(Cfg());
-      // the friction law acts on the effective normal stress, from which thermal pressurization
-      // takes the pore pressure; it starts at tp_iniPressure
+      // the friction law acts on the effective normal stress, from which the pore pressure of a
+      // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+      // starts at tp_iniPressure
       const auto initialPorePressure = static_cast<real>(
           drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0);
 
@@ -112,10 +115,18 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
                                                        sourceCount,
                                                        pointIndex,
                                                        static_cast<real>(0.0));
+          const auto mediumPressure =
+              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
+                                  &stressSourceRiseTime[ltsFace * sourceCount],
+                                  &stressSourceOnset[ltsFace * sourceCount],
+                                  sourceCount,
+                                  pointIndex,
+                                  static_cast<real>(0.0));
           regularizedStrength[ltsFace][pointIndex] =
               -cohesion[ltsFace][pointIndex] -
               mu[ltsFace][pointIndex] *
-                  std::min(static_cast<real>(0.0), initialStress[XX] - initialPorePressure);
+                  std::min(static_cast<real>(0.0),
+                           initialStress[XX] + mediumPressure - initialPorePressure);
         }
       }
     });
