@@ -37,6 +37,8 @@
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/damage/Datastructures.h"
+#include "WavePropagation/Physics/damage/FaultImpedance.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -84,6 +86,27 @@ constexpr model::IsotropicWaveSpeeds FaultMaterial{
 
 /// the normal stress on the fault faces, a compression
 constexpr double NormalStress = -120.0e6;
+
+/// The damaged solid on both sides of the fault faces: undamaged, it is FaultMaterial. Its damage
+/// parameters and the strain that it carries from the start (here in the frame of a face) are
+/// those of the TPV3 with damage of Niu, Gabriel and Ben-Zion (2025). Unused where no configuration
+/// has damage.
+[[maybe_unused]] auto damagedFaultMaterial() -> model::DamageMaterial {
+  model::DamageMaterial material;
+  material.rho = FaultMaterial.density;
+  material.mu0 = FaultMaterial.density * FaultMaterial.sWaveVelocity * FaultMaterial.sWaveVelocity;
+  material.lambda0 =
+      FaultMaterial.density * FaultMaterial.pWaveVelocity * FaultMaterial.pWaveVelocity -
+      2.0 * material.mu0;
+  material.gammaR = 3.72e10;
+  material.xi0 = 0.75;
+  material.aB = {1.263e10, 0.0, 2.09e10, 0.0};
+  material.epsInitXX = -1.1225e-3;
+  material.epsInitYY = -1.8738e-4;
+  material.epsInitZZ = -1.8738e-4;
+  material.epsInitXY = 1.0909e-3;
+  return material;
+}
 
 /// The parameters of the parameter file for the friction law `frictionLaw`, from a benchmark of it:
 /// TPV101 for the aging law and its siblings, TPV104 for the fast velocity weakening, TPV105 for
@@ -416,6 +439,11 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
   // (with room past the end, which the kernels on the host may read; see KernelReadSlack)
   faceDerivatives_ = static_cast<real*>(allocator_.allocateMemory(
       derivativesBytes + memory::KernelReadSlack, PagesizeHeap, memory::Memkind::Standard));
+  // The traces of a damaged solid hold its strain and its damage as well, and the fault forms its
+  // impedance from them. Values of about one would lie far beyond the states in which the solid
+  // carries waves; the impedance would not be a number, and the solve for the slip rate of a
+  // rate-and-state law would take all the iterations it may.
+  const auto amplitude = static_cast<real>(dr::NodalImpedance<Cfg> ? 1e-6 : 1.0);
 
 #pragma omp parallel
   {
@@ -424,7 +452,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
 #pragma omp for schedule(static)
     for (std::size_t cell = 0; cell < cellCount_; ++cell) {
       for (std::size_t i = 0; i < DerivativesSize; ++i) {
-        faceDerivatives_[cell * DerivativesSize + i] = urd(rng);
+        faceDerivatives_[cell * DerivativesSize + i] = amplitude * urd(rng);
       }
     }
   }
@@ -524,6 +552,20 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
     dr::setWaveSpeeds<Cfg>(waveSpeedsPlus[face], FaultMaterial);
     dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
     dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
+  }
+  if constexpr (dr::NodalImpedance<Cfg>) {
+    // the impedances belong to the points of the faces, and come from the material and the state
+    auto* parameters = faults.var<DynamicRupture::NodalImpedanceParams>(Cfg());
+    const auto material = damagedFaultMaterial();
+    constexpr std::array<double, 3> Normal{1.0, 0.0, 0.0};
+    constexpr std::array<double, 3> Tangent1{0.0, 1.0, 0.0};
+    constexpr std::array<double, 3> Tangent2{0.0, 0.0, 1.0};
+    for (std::size_t face = 0; face < faults.size(); ++face) {
+      for (auto& values : parameters[face].values) {
+        model::damage::setNodalImpedanceParameters(
+            material, material, Normal, Tangent1, Tangent2, values);
+      }
+    }
   }
 
   // the initial state, the last stress source of a face, which is in effect from the start (its
