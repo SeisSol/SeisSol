@@ -14,7 +14,6 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Colormap.h"
 #include "Core/TimeStepping/Layout/Halo.h"
-#include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cstddef>
 #include <vector>
