@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstddef>
+#include <vector>
 
 namespace seissol::numerical {
 
@@ -23,13 +24,23 @@ namespace seissol::numerical {
  *
  * It depends on the four heights of the tetrahedron alone, as the largest eigenvalue of a matrix
  * that is linear in the inverse heights. So it is a convex function of them. The class computes it
- * for the five extreme shapes (all of them except for the regular one flat or thin without bound)
- * and interpolates in between. By the convexity, the result is never too small; it is too large by
- * 4 % on average, and by at most 8 % (orders 2 to 9).
+ * for the points of a grid over all shapes and interpolates linearly in between. By the convexity,
+ * the result is never too small; it is too large by 0.4 % on average, and by at most 1 % (orders 2
+ * to 9).
+ *
+ * The grid: the constant scales with the inverse heights, so the ones with the sum 1 cover all
+ * shapes. Sorted, a >= b >= c >= d, they lie in the region 1 >= 2b + c + d >= 3c + d >= 4d >= 0,
+ * and each of these three coordinates is divided into the same number of steps. The corners of the
+ * region are the regular tetrahedron (1, 1, 1), one with a vertex far above a small face (1, 1, 0),
+ * a flat one of which two vertices coincide (1, 0, 0), which has the largest constant of all, and a
+ * single face (0, 0, 0), which no tetrahedron reaches.
  */
 class TraceConstant {
   public:
   explicit TraceConstant(std::size_t convergenceOrder);
+
+  /// The constant of this order, computed when it is asked for the first time.
+  [[nodiscard]] static const TraceConstant& ofOrder(std::size_t convergenceOrder);
 
   /// The constant for the tetrahedron with these inverse heights, in any order. It scales with
   /// them.
@@ -40,17 +51,8 @@ class TraceConstant {
                                     const std::array<double, 4>& inverseHeights);
 
   private:
-  // the constants for the inverse heights ...
-  // 1/4, 1/4, 1/4, 1/4 (the regular tetrahedron; also flat ones with four such heights)
-  double regular_;
-  // 1/2, 1/4, 1/4, 0
-  double wedge_;
-  // 1/2, 1/2, 0, 0 (two vertices of a flat tetrahedron coincide); the largest one of all shapes
-  double blade_;
-  // 1/2, 1/6, 1/6, 1/6 (a vertex right above the middle of the opposite face)
-  double cap_;
-  // 1/3, 1/3, 1/3, 0 (a vertex far above a small face)
-  double needle_;
+  // at the points of the grid, the last coordinate the fastest
+  std::vector<double> values_;
 };
 
 } // namespace seissol::numerical

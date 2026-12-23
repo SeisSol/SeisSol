@@ -14,6 +14,7 @@
 #include "Initializer/Parameters/LtsParameters.h"
 #include "Initializer/Parameters/ModelParameters.h"
 #include "Initializer/Parameters/SimulationFiles.h"
+#include "Numerical/TraceConstant.h"
 #include "Parallel/MPI.h"
 
 #include <Eigen/Core>
@@ -32,7 +33,7 @@ CellTimestep::CellTimestep(const parameters::TimeSteppingParameters& timeSteppin
                            std::size_t convergenceOrder)
     : cfl_(timeStepping.cfl), convergenceOrder_(convergenceOrder) {
   if (timeStepping.cflRule == parameters::CflRule::TraceConstant) {
-    traceConstant_.emplace(convergenceOrder);
+    traceConstant_ = &numerical::TraceConstant::ofOrder(convergenceOrder);
   }
 }
 
@@ -50,9 +51,9 @@ double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
   const double nacd = (x[2] - x[0]).cross(x[3] - x[0]).norm();
   const double nbcd = (x[2] - x[1]).cross(x[3] - x[1]).norm();
 
-  if (traceConstant_.has_value()) {
+  if (traceConstant_ != nullptr) {
     // the inverse heights are the norms over |alpha|, with which the constant scales
-    const double constant = traceConstant_.value()({nabc, nabd, nacd, nbcd});
+    const double constant = (*traceConstant_)({nabc, nabd, nacd, nbcd});
     return std::fmin(maximumAllowedTimeStep, cfl_ * 3.8 * std::fabs(alpha) / (constant * pWaveVel));
   }
 

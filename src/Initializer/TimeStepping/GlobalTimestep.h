@@ -15,7 +15,6 @@
 #include <array>
 #include <cstddef>
 #include <limits>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,7 +57,7 @@ class CellTimestep {
   double cfl_;
   std::size_t convergenceOrder_;
   // only for the rule that uses it
-  std::optional<numerical::TraceConstant> traceConstant_;
+  const numerical::TraceConstant* traceConstant_{nullptr};
 };
 
 GlobalTimestep
