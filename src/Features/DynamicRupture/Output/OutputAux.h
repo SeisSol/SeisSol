@@ -96,6 +96,14 @@ PlusMinusBasisFunctions<Cfg>
                                const geometry::CellTransform& plusTransform,
                                const geometry::CellTransform& minusTransform);
 
+/**
+ * @brief The averages of the basis functions of a cell over its side @p side, weighted with the
+ * quadrature rule of the faces of the fault: multiplied with the coefficients of a cell, they give
+ * the averages of its values over that side.
+ */
+template <typename Cfg>
+const BasisFunctionValues<Cfg>& getAverageBasisFunctions(std::size_t side);
+
 double computeTriangleArea(ExtTriangle& triangle);
 
 /**

@@ -30,11 +30,13 @@
 #include "Features/DynamicRupture/Output/LinearSlipWeakening.h"
 #include "Features/DynamicRupture/Output/LinearSlipWeakeningBimaterial.h"
 #include "Features/DynamicRupture/Output/NoFault.h"
+#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
 #include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
@@ -55,6 +57,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -407,21 +410,49 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         runtime::init::reducedFaceAlignedMatrix::view(Variant,
                                                       transform.stressFaceAlignedToGlb.data());
 
-    for (const auto pointId : topology.pointsOf(faceId)) {
-      const auto& outPoint = topology.points[pointId];
-      const auto& basisFunctions = std::get<PlusMinusBasisFunctions<Cfg>>(outPoint.basisFunctions);
-
+    // the values of both sides of the fault with these basis functions, for all fused simulations
+    const auto evaluateSides = [&](const BasisFunctionValues<Cfg>& plusSide,
+                                   const BasisFunctionValues<Cfg>& minusSide) {
       kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
       kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
+          runtime::init::basisFunctionsAtPoint::view(Variant, plusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesPlus);
       kernel.execute(Variant);
 
       kernel.Q = runtime::init::Q::view(Variant, dofsMinus);
       kernel.basisFunctionsAtPoint =
-          runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
+          runtime::init::basisFunctionsAtPoint::view(Variant, minusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
       kernel.execute(Variant);
+    };
+    // the values of the simulation `local` stands for
+    const auto takeSimulation = [&] {
+      for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]; ++j) {
+        local.faceAlignedValuesPlus[j] =
+            faceAlignedValuesPlus[j * Cfg::NumSimulations + local.fusedIndex];
+        local.faceAlignedValuesMinus[j] =
+            faceAlignedValuesMinus[j * Cfg::NumSimulations + local.fusedIndex];
+      }
+    };
+
+    // The stresses are linear in the values of both sides: those of the averages over the face are
+    // the averages of the stresses.
+    std::array<std::optional<real>, Cfg::NumSimulations> averageOfWaves{};
+    if (CanAverageNormalStress<Cfg> && drParameters_->isNormalStressAveraged) {
+      evaluateSides(getAverageBasisFunctions<Cfg>(faultInfo.side),
+                    getAverageBasisFunctions<Cfg>(faultInfo.neighborSide));
+      for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
+        local.fusedIndex = i;
+        takeSimulation();
+        this->computeLocalStresses(local);
+        averageOfWaves[i] = local.transientNormalTraction + local.transientPorePressure;
+      }
+    }
+
+    for (const auto pointId : topology.pointsOf(faceId)) {
+      const auto& outPoint = topology.points[pointId];
+      const auto& basisFunctions = std::get<PlusMinusBasisFunctions<Cfg>>(outPoint.basisFunctions);
+      evaluateSides(basisFunctions.plusSide, basisFunctions.minusSide);
 
       local.nearestGpIndex = static_cast<int>(outPoint.nearestGpIndex);
       local.nearestInternalGpIndex = static_cast<int>(outPoint.nearestInternalGpIndex);
@@ -430,6 +461,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.index = i;
         // the simulation among the fused ones of the copy of the face
         local.fusedIndex = outputData->receivers[i].simIndex % Cfg::NumSimulations;
+        local.averageOfWaves = averageOfWaves[local.fusedIndex];
 
         assert(outputData->receivers[i].isInside == true &&
                "a receiver is not within any tetrahedron adjacent to a fault");
@@ -461,13 +493,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
                                 static_cast<real>(local.time));
         local.fluidPressure = derived().computeFluidPressure(local);
 
-        for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>];
-             ++j) {
-          local.faceAlignedValuesPlus[j] =
-              faceAlignedValuesPlus[j * Cfg::NumSimulations + local.fusedIndex];
-          local.faceAlignedValuesMinus[j] =
-              faceAlignedValuesMinus[j * Cfg::NumSimulations + local.fusedIndex];
-        }
+        takeSimulation();
 
         derived().handleNonConvergence(local);
 

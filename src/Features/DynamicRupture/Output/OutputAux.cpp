@@ -27,6 +27,7 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -296,6 +297,31 @@ PlusMinusBasisFunctions<Cfg>
   return basisFunctions;
 }
 
+template <typename Cfg>
+const BasisFunctionValues<Cfg>& getAverageBasisFunctions(std::size_t side) {
+  static const auto Averages = [] {
+    std::array<BasisFunctionValues<Cfg>, Cell::NumFaces> ofSides;
+    const auto rule = generateTriangleQuadrature<Cfg>();
+    const auto weightSum = std::accumulate(rule.weights.begin(), rule.weights.end(), 0.0);
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      const geometry::ReferenceFaceMap faceMap(side);
+      std::vector<double> average(basis_function::basisFunctionsForOrder(Cfg::ConvergenceOrder));
+      for (std::size_t point = 0; point < TriangleQuadratureData<Cfg>::Size; ++point) {
+        const auto position = faceMap.faceToCell(geometry::ReferenceFaceMap::FaceVectorT(
+            rule.points[2 * point], rule.points[2 * point + 1]));
+        const basis_function::SampledBasisFunctions<double> sampler(
+            Cfg::ConvergenceOrder, position[0], position[1], position[2]);
+        for (std::size_t i = 0; i < average.size(); ++i) {
+          average[i] += rule.weights[point] / weightSum * sampler.data()[i];
+        }
+      }
+      ofSides[side].assign(average.begin(), average.end());
+    }
+    return ofSides;
+  }();
+  return Averages[side];
+}
+
 double computeTriangleArea(ExtTriangle& triangle) {
   const auto p0 = Eigen::Vector3d(triangle.point(0).data());
   const auto p1 = Eigen::Vector3d(triangle.point(1).data());
@@ -335,7 +361,8 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
-      const geometry::CellTransform& minusTransform);
+      const geometry::CellTransform& minusTransform);                                              \
+  template const BasisFunctionValues<Cfg>& getAverageBasisFunctions<Cfg>(std::size_t side);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

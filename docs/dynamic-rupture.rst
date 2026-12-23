@@ -146,6 +146,24 @@ SeisSol mitigates such artifacts by projecting the state variable (e.g. cumulati
 This implementation lowers the required h-refinement across the fault in comparison to earlier implementations (cf. Pelties et al. , JGR 2012; GMD 2014)
 
 
+.. _average-normal-stress:
+
+Averaging the normal stress over the faces (linear slip weakening)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In an unstructured mesh, the cells on the two sides of a fault face are no mirror images of each other, so that their polynomials represent the near field of the slip differently.
+The normal stress on the fault then has a spurious part on the scale of the faces, even on a planar fault in a homogeneous medium, where slip does not change the normal stress at all.
+With linear slip weakening, the strength of the fault is proportional to the normal stress at each point and feeds this part back into the slip.
+At the usual coefficients of friction, it grows with the slip: it lowers the strength on average, so that the fault slips too much, and it leaves a checkerboard-like pattern in the final slip.
+A finer mesh does not remove it, and neither does a higher order.
+
+With :code:`lsw_averageNormalStress = 1` in the :code:`DynamicRupture` namelist, the linear slip weakening laws (:code:`FL=16`, :code:`FL=6` and :code:`FL=1058`) take what the waves change of the normal stress, and of the pore pressure in a :ref:`poroelastic medium<faults-in-porous-media>`, as its average over the face.
+The initial stress, the slip weakening and the pressure of :ref:`thermal pressurization<thermal-pressurization>` still belong to the point, and so does the normal stress in the fault output.
+Changes of the normal stress within a face then no longer change the strength within it, which matters where they are real and the mesh is coarse, as at the rupture front on a bimaterial interface.
+In an anisotropic medium, where the slip itself changes the normal stress at its point, the strength always takes the normal stress at the point.
+By default (:code:`lsw_averageNormalStress = 0`), it does so everywhere.
+
+
 Visualization: SlipRateOutputType (default =1)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -169,6 +187,7 @@ The fault strength is determined by
 
 where :math:`S(t) = \int_0^t |V(s)| ds` is the accumulated fault slip, and the other variables are parameters of the friction, detailed below.
 With :ref:`thermal pressurization<thermal-pressurization>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers as the fault slips; so it is in a :ref:`poroelastic medium<faults-in-porous-media>`.
+With :ref:`lsw_averageNormalStress = 1<average-normal-stress>`, the changes that the waves bring enter :math:`\sigma_n` as their averages over the faces.
 
 Friction parameters:
 

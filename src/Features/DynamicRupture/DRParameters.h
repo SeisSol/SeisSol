@@ -37,6 +37,9 @@ struct DRParameters {
   SlipRateOutputType slipRateOutputType{SlipRateOutputType::TractionsAndFailure};
   seissol::dr::misc::FrictionLawType frictionLawType{seissol::dr::misc::FrictionLawType::NoFault};
   double healingThreshold{-1.0};
+  /// linear slip weakening: whether the strength takes what the waves change of the normal stress
+  /// as its average over the face
+  bool isNormalStressAveraged{false};
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
   double tpProxyExponent{1.0 / 3.0};

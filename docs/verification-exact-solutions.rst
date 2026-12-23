@@ -246,6 +246,8 @@ Case                                        FL     What it adds
 ``fault2d-antiplane-imposed-*``             33, 34 an imposed slip that runs out along y
 ``fault2d-inplane``                         16     a spontaneous in-plane rupture
 ``fault2d-inplane-supershear``              16     its transition to supershear
+``fault2d-inplane-average``                 16     the first one with the average of the
+                                                   normal stress over the faces
 ``fault2d-antiplane-relabel``               16     other faces of the cells
 ``fault2d-antiplane-surface``               16     a rupture that breaks a free surface
 =========================================== ====== ==========================================

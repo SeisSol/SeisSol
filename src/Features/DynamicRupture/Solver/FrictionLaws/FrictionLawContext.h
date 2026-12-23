@@ -117,6 +117,9 @@ struct FrictionLawContext {
   FaultStresses<Cfg, Exec> initialStress{};
   TractionResults<Cfg, Exec> tractionResults{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
+  /// the effective normal stress that the strength of slip weakening faults takes, before the
+  /// friction solve of a sub-step
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> normalStressBuffer{};
   /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
   /// it at the slip rate
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
@@ -320,6 +323,44 @@ SEISSOL_HOSTDEVICE inline void resample(FrictionLawContext<Cfg, Type>& ctx,
     resampleOnHost<Cfg>(ctx.args->resampleMatrix, values.data(), resampled);
   } else {
     resampled[ctx.pointIndex] = resampleVariable(ctx, values[ctx.pointIndex]);
+  }
+}
+
+/**
+ * The averages of the values `values` over the face of `ctx`, weighted with its quadrature rule;
+ * one for each fused simulation, which the points of the range that belong to it get in `averages`.
+ * All points of the face take part: on the device, the threads of a face meet in its shared memory.
+ */
+template <typename Cfg, common::RangeType Type>
+SEISSOL_HOSTDEVICE inline void averageOverFace(FrictionLawContext<Cfg, Type>& ctx,
+                                               const PointValues<Cfg, Type>& values,
+                                               PointValues<Cfg, Type>& averages) {
+  using real = Real<Cfg>;
+  constexpr std::uint32_t NumSimulations = Cfg::NumSimulations;
+  const real* __restrict spaceWeights = ctx.args->spaceWeights;
+
+  const auto averageOf = [&](const real* __restrict facePoints, std::uint32_t simulation) {
+    real sum{0};
+    real weightSum{0};
+    for (std::uint32_t i = 0; i < misc::NumBoundaryGaussPoints<Cfg>; ++i) {
+      sum += spaceWeights[i] * facePoints[i * NumSimulations + simulation];
+      weightSum += spaceWeights[i];
+    }
+    return sum / weightSum;
+  };
+
+  if constexpr (Type == common::RangeType::CPU) {
+    for (std::uint32_t simulation = 0; simulation < NumSimulations; ++simulation) {
+      const real average = averageOf(values.data(), simulation);
+      for (std::uint32_t i = simulation; i < misc::NumPaddedPoints<Cfg>; i += NumSimulations) {
+        averages[i] = average;
+      }
+    }
+  } else {
+    ctx.sharedMemory[ctx.pointIndex] = values[ctx.pointIndex];
+    deviceBarrier(ctx);
+    averages[ctx.pointIndex] = averageOf(ctx.sharedMemory, ctx.pointIndex % NumSimulations);
+    deviceBarrier(ctx);
   }
 }
 

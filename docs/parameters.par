@@ -97,6 +97,8 @@ nonlinearRadiationDamping = 0 ! 1: a shear traction that grows with the slip rat
                               ! Needs nrd_stress and nrd_slipRate in the yaml file of the fault
 nrd_exponent = 16             ! exponent (at least 1) of the nonlinear radiation damping; the larger, the sharper
                               ! it sets in at the slip rate nrd_slipRate
+lsw_averageNormalStress = 0   ! 1: the strength takes the normal stress of the waves as its average over the
+                              ! face instead of the one at the point (linear slip weakening only)
 
 rsmaxsliprateupdates = 60 ! maximum amount of Newton-Raphson steps for finding the slip-rate fixed-point (RSF only)
 rsstateupdates = 10 ! maximum amount of (outer) iterations the slip-rate and state fixed-point (RSF only). Each iteration includes a Newton-Raphson search for the slip rate.

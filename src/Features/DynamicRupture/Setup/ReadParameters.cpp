@@ -7,11 +7,15 @@
 
 #include "ReadParameters.h"
 
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
 #include "Core/Geometry/FaultOrientation.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Typedefs.h"
 
 #include <Eigen/Core>
 #include <array>
@@ -83,6 +87,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
+  const auto normalStressAverageRequested =
+      reader->readWithDefault("lsw_averagenormalstress", defaults.isNormalStressAveraged);
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
   if (nucleationCount > MaxNucleations) {
     logError() << "You requested more nucleations than supported by this build of SeisSol. Either "
@@ -118,6 +124,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   // for the laws that do not take a term, see the checks further down
   const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
+  const bool isNormalStressAveraged = normalStressAverageRequested && isSlipWeakening;
 
   const auto rsF0 = reader->readIfRequired<double>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<double>("rs_b", isRateAndState);
@@ -194,6 +201,27 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set nonlinearRadiationDamping = 0, or choose another friction law.";
   }
+  if (isDynamicRuptureEnabled && normalStressAverageRequested && !isSlipWeakening) {
+    logError() << utils::nospace
+               << "The average of the normal stress over the faces of the fault "
+                  "(lsw_averageNormalStress = 1) needs a linear slip weakening friction law (FL = "
+                  "16, 6 or 1058) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set lsw_averageNormalStress = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && isNormalStressAveraged) {
+    for (const auto config : runConfigs.configs()) {
+      const bool isAveraged = dispatchConfig(
+          config, [](auto cfg) { return seissol::dr::CanAverageNormalStress<decltype(cfg)>; });
+      if (!isAveraged) {
+        logWarning() << "The strength of the fault takes the normal stress at each point in the"
+                     << "configuration" << configName(configValue(config))
+                     << "since its impedance couples the normal stress to the slip rate;"
+                     << "lsw_averageNormalStress = 1 has no effect there.";
+      }
+    }
+  }
 
   auto* outputReader = baseReader->readSubNode("output");
   const bool isFrictionEnergyRequired =
@@ -265,6 +293,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .slipRateOutputType = slipRateOutputType,
                       .frictionLawType = frictionLawType,
                       .healingThreshold = healingThreshold,
+                      .isNormalStressAveraged = isNormalStressAveraged,
                       .t0 = t0,
                       .s0 = s0,
                       .tpProxyExponent = tpProxyExponent,

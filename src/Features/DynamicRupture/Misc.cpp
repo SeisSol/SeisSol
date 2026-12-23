@@ -97,7 +97,8 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       rsStateTolerance(parameters.rsStateTolerance),
       isFrictionEnergyRequired(parameters.isFrictionEnergyRequired),
       isCheckAbortCriteraEnabled(parameters.isCheckAbortCriteraEnabled),
-      energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities) {}
+      energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities),
+      isNormalStressAveraged(parameters.isNormalStressAveraged) {}
 
 template struct FrictionLawParameters<float>;
 template struct FrictionLawParameters<double>;

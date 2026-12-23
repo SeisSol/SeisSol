@@ -274,4 +274,49 @@ TEST_CASE("readDRParameters needs no nonlinear radiation damping without a fault
   CHECK_FALSE(params.isNonlinearDampingOn);
 }
 
+// ---------------------------------------------------------------------------
+// readDRParameters: average of the normal stress over the face
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes the average of the normal stress with slip weakening" *
+          doctest::test_suite("initializer")) {
+  for (const int law : {16, 2, 6, 1058}) {
+    for (const bool isAveraged : {false, true}) {
+      CAPTURE(law);
+      YAML::Node node = YAML::Load(R"(
+        dynamicrupture:
+          modelfilename: fault.yaml
+          pc_vstar: 1.0
+          pc_prakashlength: 0.2
+      )");
+      node["dynamicrupture"]["fl"] = law;
+      if (isAveraged) {
+        node["dynamicrupture"]["lsw_averagenormalstress"] = 1;
+      }
+      ParameterReader reader(node, "", false);
+      const auto params = readDRParameters(
+          &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+      CHECK(params.isDynamicRuptureEnabled);
+      CHECK(params.isNormalStressAveraged == isAveraged);
+    }
+  }
+}
+
+TEST_CASE("readDRParameters needs no average of the normal stress without a fault" *
+          doctest::test_suite("initializer")) {
+  // an error with another law than slip weakening if there is a fault
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 0
+      lsw_averagenormalstress: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK_FALSE(params.isNormalStressAveraged);
+}
+
 } // namespace seissol::unit_test

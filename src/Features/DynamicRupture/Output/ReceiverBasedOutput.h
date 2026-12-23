@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -180,10 +181,17 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
     real fluidPressure{};
 
+    /// the normal stress and the pore pressure of the waves together, averaged over the face, if
+    /// the strength takes them so (friction_law::LinearSlipWeakening::averagesNormalStress)
+    std::optional<real> averageOfWaves;
+
     /// The normal stress that the friction acts on, negative in compression: the total one, of
     /// which the pore pressure of the medium and that of the shear zone take a part (cf.
-    /// friction_law::LinearSlipWeakening::normalStressAtRest).
+    /// friction_law::LinearSlipWeakening::calcNormalStress).
     [[nodiscard]] real effectiveNormalStress() const {
+      if (averageOfWaves.has_value()) {
+        return iniNormalTraction + iniPorePressure + averageOfWaves.value() - fluidPressure;
+      }
       return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
              fluidPressure;
     }

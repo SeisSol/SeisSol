@@ -4184,6 +4184,20 @@
       "traction": 0.032,
       "velocity": 0.05
     },
+    "fault2d-inplane-average/elastic/o6/double": {
+      "accumulated-slip": 0.013,
+      "direction": 1e-06,
+      "dynamic-stress-time": 0.00083,
+      "friction": 0.0011,
+      "normal-stress": 0.0018,
+      "peak-slip-rate": 0.17,
+      "rupture-time": 0.011,
+      "slip": 0.013,
+      "slip-rate": 0.19,
+      "stress": 0.029,
+      "traction": 0.019,
+      "velocity": 0.037
+    },
     "fault2d-inplane-supershear/anisotropic/o6/double": {
       "accumulated-slip": 0.0013,
       "direction": 3.6e-06,

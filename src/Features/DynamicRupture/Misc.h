@@ -348,6 +348,8 @@ struct FrictionLawParameters {
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
+  /// see LinearSlipWeakening::averagesNormalStress
+  bool isNormalStressAveraged{false};
 
   FrictionLawParameters() = default;
   explicit FrictionLawParameters(const seissol::initializer::parameters::DRParameters& parameters);

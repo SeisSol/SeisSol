@@ -75,8 +75,10 @@ class LinearSlipWeakening {
         tpStep{};
     TPMethod::prepareFluidPressure(ctx, timeIndex, tpStep);
 
+    // computes the normal stress that the fault strength takes
+    calcNormalStress(ctx, tpStep);
     // computes fault strength, which is the critical value whether active slip exists.
-    calcStrengthHook(ctx, tpStep, timeIndex);
+    calcStrengthHook(ctx, timeIndex);
     // computes resulting slip rates, traction and slip dependent on current friction
     // coefficient and strength
     calcSlipRateAndTraction(ctx, tpStep, timeIndex);
@@ -97,17 +99,53 @@ class LinearSlipWeakening {
     frictionFunctionHook(ctx);
   }
 
-  /// The effective normal stress of a point before the fault slips in the sub-step, negative in
-  /// compression.
+  /**
+   * Whether the strength takes what the waves change of the effective normal stress as its average
+   * over the face (lsw_averageNormalStress) instead of the value at the point.
+   *
+   * On a fault in an unstructured mesh, the cells on the two sides of a face are no mirror images
+   * of each other. Their polynomials represent the near field of the slip differently, so that the
+   * normal stress on the fault has a spurious part on the scale of the faces, even where slip does
+   * not change it in the continuum. A strength in proportion to the normal stress at the point
+   * feeds that part back into the slip, and lets it grow with the slip if the friction is high
+   * enough. The average over the face cuts this loop.
+   */
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static real
-      normalStressAtRest(const FrictionLawContext<Cfg, Type>& ctx,
-                         const TPMethod::template StepCoefficients<Type>& tpStep,
-                         std::uint32_t pointIndex) {
-    return ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
-           ctx.initialStress.fluidPressure[pointIndex] +
-           ctx.faultStresses.fluidPressure[pointIndex] -
-           TPMethod::fluidPressureOffset(tpStep, pointIndex);
+  SEISSOL_HOSTDEVICE static bool averagesNormalStress(const FrictionLawContext<Cfg, Type>& ctx) {
+    return CanAverageNormalStress<Cfg> && ctx.data->drParameters.isNormalStressAveraged;
+  }
+
+  /**
+   * The effective normal stress that the strength takes, before the fault slips in the sub-step;
+   * negative in compression. See averagesNormalStress for the part of it that the waves bring.
+   */
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void
+      calcNormalStress(FrictionLawContext<Cfg, Type>& ctx,
+                       const TPMethod::template StepCoefficients<Type>& tpStep) {
+    if (averagesNormalStress(ctx)) {
+      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> ofWaves{};
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ofWaves[pointIndex] = ctx.faultStresses.normalStress[pointIndex] +
+                              ctx.faultStresses.fluidPressure[pointIndex];
+      });
+      alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> average{};
+      averageOverFace(ctx, ofWaves, average);
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ctx.normalStressBuffer[pointIndex] = ctx.initialStress.normalStress[pointIndex] +
+                                             ctx.initialStress.fluidPressure[pointIndex] +
+                                             average[pointIndex] -
+                                             TPMethod::fluidPressureOffset(tpStep, pointIndex);
+      });
+    } else {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ctx.normalStressBuffer[pointIndex] = ctx.initialStress.normalStress[pointIndex] +
+                                             ctx.faultStresses.normalStress[pointIndex] +
+                                             ctx.initialStress.fluidPressure[pointIndex] +
+                                             ctx.faultStresses.fluidPressure[pointIndex] -
+                                             TPMethod::fluidPressureOffset(tpStep, pointIndex);
+      });
+    }
   }
 
   /**
@@ -117,10 +155,8 @@ class LinearSlipWeakening {
    * in calcSlipRateAndTraction, using the slope filled in below.
    */
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void
-      calcStrengthHook(FrictionLawContext<Cfg, Type>& ctx,
-                       const TPMethod::template StepCoefficients<Type>& tpStep,
-                       uint32_t timeIndex) {
+  SEISSOL_HOSTDEVICE static void calcStrengthHook(FrictionLawContext<Cfg, Type>& ctx,
+                                                  uint32_t timeIndex) {
     const auto deltaT{ctx.args->deltaT[timeIndex]};
     const auto vStar{ctx.data->drParameters.vStar};
     const auto prakashLength{ctx.data->drParameters.prakashLength};
@@ -129,7 +165,7 @@ class LinearSlipWeakening {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       auto& strength = ctx.strengthBuffer[pointIndex];
 
-      const real totalNormalStress = normalStressAtRest(ctx, tpStep, pointIndex);
+      const real totalNormalStress = ctx.normalStressBuffer[pointIndex];
 
       strength =
           -ctx.data->cohesion[ltsFace][pointIndex] -
@@ -195,8 +231,7 @@ class LinearSlipWeakening {
         strength.slope = ctx.strengthSlopeBuffer[pointIndex];
         if constexpr (TPMethod::Active) {
           strength.pressurization = -TPMethod::fluidPressureSlope(tpStep, pointIndex);
-          strength.floor =
-              strength.atRest + strength.slope * normalStressAtRest(ctx, tpStep, pointIndex);
+          strength.floor = strength.atRest + strength.slope * ctx.normalStressBuffer[pointIndex];
         }
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
