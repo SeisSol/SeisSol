@@ -17,18 +17,20 @@
 
 namespace seissol::unit_test {
 
-namespace {
+namespace ltsparameterstest {
 
-initializer::parameters::TimeSteppingParameters timeSteppingOf(const std::string& discretization) {
+inline initializer::parameters::TimeSteppingParameters
+    timeSteppingOf(const std::string& discretization) {
   const YAML::Node node = YAML::Load("{discretization: {clusteredlts: 1" + discretization + "}}");
   initializer::parameters::ParameterReader reader(node, "", false);
   return initializer::parameters::readTimeSteppingParameters(&reader, {defaultConfig()});
 }
 
-} // namespace
+} // namespace ltsparameterstest
 
 TEST_CASE("The rule for the time step" * doctest::test_suite("initializer")) {
   using initializer::parameters::CflRule;
+  using ltsparameterstest::timeSteppingOf;
 
   SUBCASE("without a CFL number") {
     const auto parameters = timeSteppingOf("");
