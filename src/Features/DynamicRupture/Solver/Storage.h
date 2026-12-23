@@ -305,7 +305,7 @@ struct LTSThermalPressurization {
   /// one spectral coefficient of a face, per point; the grid points share one array, indexed by
   /// ltsFace * tpGridPointCount + tpGridPoint
   struct Theta : public initializer::VariantVariable<PointReals> {};
-  struct Sigma : public initializer::VariantVariable<PointReals> {};
+  struct PressureSpectrum : public initializer::VariantVariable<PointReals> {};
   struct HalfWidthShearZone : public initializer::VariantVariable<PointReals> {};
   struct HydraulicDiffusivity : public initializer::VariantVariable<PointReals> {};
 
@@ -314,7 +314,7 @@ struct LTSThermalPressurization {
     storage.add<Temperature>(mask, Alignment, allocationModeDR());
     storage.add<Pressure>(mask, Alignment, allocationModeDR());
     storage.add<Theta>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
-    storage.add<Sigma>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
+    storage.add<PressureSpectrum>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
     storage.add<HalfWidthShearZone>(mask, Alignment, allocationModeDR(), true);
     storage.add<HydraulicDiffusivity>(mask, Alignment, allocationModeDR(), true);
   }
@@ -324,7 +324,7 @@ struct LTSThermalPressurization {
     manager.registerData<Temperature>("temperature", storage);
     manager.registerData<Pressure>("pressure", storage);
     manager.registerData<Theta>("theta", storage);
-    manager.registerData<Sigma>("sigma", storage);
+    manager.registerData<PressureSpectrum>("pressureSpectrum", storage);
   }
 };
 

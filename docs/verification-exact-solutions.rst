@@ -203,6 +203,8 @@ Case                                                   What it adds
 ====================================================== =========================================================
 ``fault1d-lsw-oblique-*``                              a turned fault (``fault1d-dip60``, ``-dip30``, ``-flat``)
 ``fault1d-rs-fvw-tp-dip30``                            rate and state with thermal pressurization on it
+``fault1d-rs-fvw-tp-equal``                            thermal pressurization with one diffusivity for the heat
+                                                       and the fluid
 ``fault1d-lsw-traction``, ``-traction-*``              the stresses as tractions along the strike and the dip
 ``fault1d-lsw-unstressed``                             a fault without strength and traction at the start
 ``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,

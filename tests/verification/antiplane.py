@@ -1172,10 +1172,6 @@ class _ThermalPressurization:
         self.pore_pressure = float(_given(fault, "tp_iniPressure", "iniPressure"))
         self.a_hy = np.asarray(_given(fault, "tp_hydraulicDiffusivity"), dtype=float)
         self.width = np.asarray(_given(fault, "tp_halfWidthShearZone"), dtype=float)
-        if np.any(
-            np.abs(self.a_hy - self.a_th) <= 1e-9 * np.maximum(self.a_hy, self.a_th)
-        ):
-            raise fault1d.Unsupported("equal hydraulic and thermal diffusivity")
         # along the fault, or one for all of it
         self.uniform = np.ptp(self.a_hy) == 0.0 and np.ptp(self.width) == 0.0
         if self.uniform:
@@ -1193,12 +1189,12 @@ class _ThermalPressurization:
             2.0 * scale * (high - low) / (root(self.a_th, high) + root(self.a_th, low))
         )
         pressure = (
-            scale
+            2.0
+            * scale
             * (
-                (root(self.a_hy, high) - root(self.a_hy, low))
-                - (root(self.a_th, high) - root(self.a_th, low))
+                high / (root(self.a_hy, high) + root(self.a_th, high))
+                - low / (root(self.a_hy, low) + root(self.a_th, low))
             )
-            / (self.a_hy - self.a_th)
         )
         return thermal, pressure
 

@@ -1301,10 +1301,11 @@ class ThermalPressurization:
         p = p_0 + Lambda / (rho c) int tau V(t')
                   (a_hy G_hy - a_th G_th)(t - t') / (a_hy - a_th) dt',
 
-    with G_a(s) = 1 / sqrt(2 pi (w^2 + 2 a s)). The heating is integrated as a
-    product rule over the steps of the integration, with the kernels integrated
-    exactly over each step; on steps of equal width, the kernels depend on the
-    distance in steps only and are tabulated once.
+    with G_a(s) = 1 / sqrt(2 pi (w^2 + 2 a s)); for equal diffusivities, the
+    second kernel is the derivative of a G_a(s) by a. The heating is integrated
+    as a product rule over the steps of the integration, with the kernels
+    integrated exactly over each step; on steps of equal width, the kernels
+    depend on the distance in steps only and are tabulated once.
 
     SeisSol keeps the pore pressure as a stress, -p, so that tp_iniPressure is
     -p_0, and the friction acts on the effective normal stress sigma_n + p
@@ -1320,8 +1321,6 @@ class ThermalPressurization:
         self.pore_pressure = inputs.get("tp_iniPressure", "iniPressure")
         self.a_hy = inputs.get("tp_hydraulicDiffusivity")
         self.width = inputs.get("tp_halfWidthShearZone")
-        if abs(self.a_hy - self.a_th) <= 1e-9 * max(self.a_hy, self.a_th):
-            raise Unsupported("equal hydraulic and thermal diffusivity")
 
     def _root(self, diffusivity, lag):
         return np.sqrt(self.width * self.width + 2.0 * diffusivity * lag)
@@ -1336,10 +1335,12 @@ class ThermalPressurization:
         )
         scale = 1.0 / math.sqrt(2.0 * math.pi)
         thermal = 2.0 * scale * (high - low) / (root_th_high + root_th_low)
+        # the integral of a G_a over the lags up to s is sqrt(w^2 + 2 a s) - w, and
+        # the difference of two of these roots 2 (a_hy - a_th) s over their sum
         pressure = (
-            scale
-            * ((root_hy_high - root_hy_low) - (root_th_high - root_th_low))
-            / (self.a_hy - self.a_th)
+            2.0
+            * scale
+            * (high / (root_hy_high + root_th_high) - low / (root_hy_low + root_th_low))
         )
         return thermal, pressure
 
@@ -2127,55 +2128,66 @@ def self_test():
     # the kernels of thermal pressurization, tabulated per step, against a
     # direct quadrature of the convolution for a prescribed heating
     fault = {"tp_hydraulicDiffusivity": 4.0e-4, "tp_halfWidthShearZone": 0.005}
-    parameters = {
-        "tp_thermalDiffusivity": 1.0e-6,
-        "tp_heatCapacity": 2.7e6,
-        "tp_undrainedTPResponse": 0.1e6,
-        "tp_iniTemp": 483.15,
-        "tp_iniPressure": 0.0,
-    }
-    thermal = ThermalPressurization(Inputs(parameters, fault))
     step, count = 1e-4, 1000
-    thermal.prepare(step, count)
 
     def heating(t):
         return 1.0e8 * math.sin(math.pi * t / 0.1) ** 2
 
-    for index in range(count):
-        # the average of the heating over the step, by Gauss-Legendre
-        start = index * step
-        nodes = start + 0.5 * step * (_GAUSS_NODES + 1.0)
-        thermal.record(0.5 * float(np.dot(_GAUSS_WEIGHTS, [heating(t) for t in nodes])))
-    temperature, pressure = thermal.changes()
     lags = np.linspace(0.0, count * step, 400001)
     weights = np.full(lags.size, lags[1] - lags[0])
     weights[[0, -1]] *= 0.5
     history = np.array([heating(count * step - lag) for lag in lags])
 
-    def green(diffusivity):
-        return 1.0 / np.sqrt(
-            2.0 * math.pi * (thermal.width**2 + 2.0 * diffusivity * lags)
-        )
+    for thermal_diffusivity, kind in ((1.0e-6, ""), (4.0e-4, ", equal diffusivities")):
+        parameters = {
+            "tp_thermalDiffusivity": thermal_diffusivity,
+            "tp_heatCapacity": 2.7e6,
+            "tp_undrainedTPResponse": 0.1e6,
+            "tp_iniTemp": 483.15,
+            "tp_iniPressure": 0.0,
+        }
+        thermal = ThermalPressurization(Inputs(parameters, fault))
+        thermal.prepare(step, count)
+        for index in range(count):
+            # the average of the heating over the step, by Gauss-Legendre
+            start = index * step
+            nodes = start + 0.5 * step * (_GAUSS_NODES + 1.0)
+            thermal.record(
+                0.5 * float(np.dot(_GAUSS_WEIGHTS, [heating(t) for t in nodes]))
+            )
+        temperature, pressure = thermal.changes()
 
-    exact_temperature = (
-        float(np.dot(weights, history * green(thermal.a_th))) / thermal.rho_c
-    )
-    kernel = (
-        thermal.a_hy * green(thermal.a_hy) - thermal.a_th * green(thermal.a_th)
-    ) / (thermal.a_hy - thermal.a_th)
-    exact_pressure = (
-        thermal.lam * float(np.dot(weights, history * kernel)) / thermal.rho_c
-    )
-    check(
-        "temperature of thermal pressurization",
-        abs(temperature - exact_temperature) / exact_temperature,
-        1e-6,
-    )
-    check(
-        "pore pressure of thermal pressurization",
-        abs(pressure - exact_pressure) / exact_pressure,
-        1e-6,
-    )
+        def spread(diffusivity):
+            return thermal.width**2 + 2.0 * diffusivity * lags
+
+        def green(diffusivity):
+            return 1.0 / np.sqrt(2.0 * math.pi * spread(diffusivity))
+
+        exact_temperature = (
+            float(np.dot(weights, history * green(thermal.a_th))) / thermal.rho_c
+        )
+        if thermal.a_hy == thermal.a_th:
+            # the derivative of a G_a(s) by a
+            kernel = green(thermal.a_th) * (
+                1.0 - thermal.a_th * lags / spread(thermal.a_th)
+            )
+        else:
+            kernel = (
+                thermal.a_hy * green(thermal.a_hy) - thermal.a_th * green(thermal.a_th)
+            ) / (thermal.a_hy - thermal.a_th)
+        exact_pressure = (
+            thermal.lam * float(np.dot(weights, history * kernel)) / thermal.rho_c
+        )
+        check(
+            f"temperature of thermal pressurization{kind}",
+            abs(temperature - exact_temperature) / exact_temperature,
+            1e-6,
+        )
+        check(
+            f"pore pressure of thermal pressurization{kind}",
+            abs(pressure - exact_pressure) / exact_pressure,
+            1e-6,
+        )
 
     # the integration of a rate-and-state law has converged
     fault = {

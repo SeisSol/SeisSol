@@ -8,11 +8,12 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_PHYSICS_TPCOMMON_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_PHYSICS_TPCOMMON_H_
 
+#include "Core/Common/Marker.h"
 #include "Features/DynamicRupture/Misc.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 #include <vector>
 
 namespace seissol::dr::friction_law::tp {
@@ -89,24 +90,54 @@ class GaussianHeatSource {
 };
 
 /**
- * How far the hydraulic diffusivity has to lie from the thermal one, relative to it.
+ * What a step in time does to one wavenumber of the temperature and of the pore pressure.
  *
- * ThermalPressurization takes the pore pressure out of
- * \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$, where
- * \f$\Lambda^\prime = \Lambda \alpha_{th} / (\alpha_{hy} - \alpha_{th})\f$. The closer the two
- * diffusivities, the more digits of the pressure cancel, and if they are equal, it is not a number.
- * The rounding errors add up over the updates of the state, of which each time step has one per
- * point of the time quadrature: at this distance, in tests with random parameters in single
- * precision, the error of the pressure reached 0.3 per cent after 20,000 updates, and 6 per cent
- * after a million.
+ * Their Fourier transforms \f$\Theta\f$ and \f$\Pi\f$ follow
+ * \f[ \Theta^\prime = -a \Theta + q, \qquad \Pi^\prime = -h \Pi + \Lambda \Theta^\prime, \f]
+ * where \f$a\f$ and \f$h\f$ are the rates at which the wavenumber decays by the conduction of heat
+ * and by the flow of the fluid, and \f$q\f$ is the heating, constant over the step. The temperature
+ * changes at the rate \f$r = q - a \Theta\f$ when the step begins, and after the time
+ * \f$\Delta t\f$,
+ * \f[ \begin{aligned}
+ * \Theta(\Delta t) &= \Theta + r \int_0^{\Delta t} e^{-a s} ds,\\
+ * \Pi(\Delta t) &= \Pi e^{-h \Delta t}
+ *   + \Lambda r \int_0^{\Delta t} e^{-h (\Delta t - s)} e^{-a s} ds.
+ * \end{aligned} \f]
+ * This is exact for any two rates, also for equal ones and for zero.
  */
 template <typename RealT>
-constexpr RealT MinDiffusivityDistance = 1000000 * std::numeric_limits<RealT>::epsilon();
+struct SpectralStep {
+  /// \f$e^{-a \Delta t} - 1\f$ and \f$e^{-h \Delta t} - 1\f$
+  RealT thermalDecay;
+  RealT hydraulicDecay;
+  /// the two integrals: the change of the temperature and of the pressure per unit of \f$r\f$ (of
+  /// \f$\Lambda r\f$)
+  RealT thermalResponse;
+  RealT hydraulicResponse;
+};
 
-/// Whether the two diffusivities lie far enough apart; see MinDiffusivityDistance.
+/// The mean of \f$e^{-s}\f$ over \f$[0, x]\f$ for \f$x \geq 0\f$, from `decay` =
+/// \f$e^{-x} - 1\f$.
 template <typename RealT>
-bool diffusivitiesDiffer(RealT hydraulic, RealT thermal) {
-  return std::abs(hydraulic - thermal) > MinDiffusivityDistance<RealT> * thermal;
+SEISSOL_HOSTDEVICE inline RealT meanDecay(RealT x, RealT decay) {
+  return x > 0 ? -decay / x : static_cast<RealT>(1.0);
+}
+
+/// The SpectralStep of the width `deltaT` for the rates a (thermal) and h (hydraulic) >= 0.
+template <typename RealT>
+SEISSOL_HOSTDEVICE inline SpectralStep<RealT>
+    spectralStep(RealT thermalRate, RealT hydraulicRate, RealT deltaT) {
+  const RealT thermalDecay = std::expm1(-thermalRate * deltaT);
+  const RealT hydraulicDecay = std::expm1(-hydraulicRate * deltaT);
+
+  // the second integral is (exp(-a dt) - exp(-h dt)) / (h - a); with the slower decay taken out,
+  // nothing cancels
+  const RealT difference = std::abs(hydraulicRate - thermalRate) * deltaT;
+  const RealT slowerDecay = static_cast<RealT>(1.0) + std::max(thermalDecay, hydraulicDecay);
+  return {thermalDecay,
+          hydraulicDecay,
+          deltaT * meanDecay(thermalRate * deltaT, thermalDecay),
+          deltaT * slowerDecay * meanDecay(difference, std::expm1(-difference))};
 }
 
 } // namespace seissol::dr::friction_law::tp

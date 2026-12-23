@@ -91,7 +91,7 @@ struct FrictionLawData {
   real (*__restrict pressure)[misc::NumPaddedPoints<Cfg>]{};
   /// the grid points of a face follow each other; see LTSThermalPressurization::Theta
   real (*__restrict theta)[misc::NumPaddedPoints<Cfg>]{};
-  real (*__restrict sigma)[misc::NumPaddedPoints<Cfg>]{};
+  real (*__restrict pressureSpectrum)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict halfWidthShearZone)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict hydraulicDiffusivity)[misc::NumPaddedPoints<Cfg>]{};
 

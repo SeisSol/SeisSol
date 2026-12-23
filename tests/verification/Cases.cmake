@@ -996,18 +996,14 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
-# thermal pressurization has no effect on slip weakening, nonlinear radiation damping none on rate
-# and state, and SeisSol divides by the difference of the two diffusivities; none may pass unnoticed
+# thermal pressurization has no effect on slip weakening, and nonlinear radiation damping none on
+# rate and state; neither may pass unnoticed
 seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
                     SET ${SEISSOL_TP}
                     EXPECT_FAILURE "needs a rate-and-state friction law")
 seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
-seissol_add_rupture(NAME rupture-rs-fvw-tp-equal-diffusivities FL 103 FAULT fault-rs-fvw-tp.yaml
-                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
-                        "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
-                    EXPECT_FAILURE "too close to the thermal diffusivity")
 
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield
@@ -1445,6 +1441,11 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-pressurized FL 103
                     FAULT fault1d-rs-fvw-tp-pressurized.yaml STEPS 2048
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} "DynamicRupture.tp_iniPressure=-80.0e6"
                         ${SEISSOL_FAULT1D_TP_OUTPUT}
+                    LABELS convergence)
+# heat and fluid that diffuse alike
+seissol_add_fault1d(NAME fault1d-rs-fvw-tp-equal FL 103 FAULT fault1d-rs-fvw-tp.yaml
+                    STEPS 2048 SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+                        "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
                     LABELS convergence)
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})

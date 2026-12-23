@@ -14,10 +14,10 @@
 #include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "TestHelper.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <type_traits>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -313,30 +313,196 @@ TEST_CASE_TEMPLATE("DR TPCommon in working precision" * doctest::test_suite("dyn
 }
 
 // ---------------------------------------------------------------------------
-// diffusivitiesDiffer
+// spectralStep
 // ---------------------------------------------------------------------------
 
-TEST_CASE_TEMPLATE("DR TPCommon diffusivitiesDiffer" * doctest::test_suite("dynamicrupture"),
+namespace tptest {
+
+/// The two rates and the width of a step, and its tp::SpectralStep to 18 digits, from an evaluation
+/// in 60 digits.
+struct StepSample {
+  double thermalRate{};
+  double hydraulicRate{};
+  double deltaT{};
+  tp::SpectralStep<double> step{};
+};
+
+inline std::vector<StepSample> stepSamples() {
+  // thermalRate, hydraulicRate, deltaT, and the thermalDecay, hydraulicDecay, thermalResponse and
+  // hydraulicResponse of the step
+  static const std::vector<std::array<double, 7>> Rows = {
+      // the diffusivities of TPV105, and a shear zone of 5 mm: the wavenumbers 1, 0.01 and 10 over
+      // its half width
+      {0.04,
+       16,
+       5e-4,
+       -1.99998000013333267e-5,
+       -7.96808516293936966e-3,
+       4.99995000033333167e-4,
+       4.98000336023686487e-4},
+      {4e-6,
+       1.6e-3,
+       5e-4,
+       -1.999999998e-9,
+       -7.99999680000085333e-7,
+       4.999999995e-4,
+       4.99999799500053467e-4},
+      {4,
+       1600,
+       5e-4,
+       -1.99800133266693324e-3,
+       -5.50671035882778409e-1,
+       4.99500333166733311e-4,
+       3.43780096835909446e-4},
+      // heat is conducted better than the fluid flows
+      {16,
+       0.04,
+       5e-4,
+       -7.96808516293936966e-3,
+       -1.99998000013333267e-5,
+       4.98005322683710604e-4,
+       4.98000336023686487e-4},
+      // equal rates, and nearly equal ones
+      {16,
+       16,
+       5e-4,
+       -7.96808516293936966e-3,
+       -7.96808516293936966e-3,
+       4.98005322683710604e-4,
+       4.96015957418530315e-4},
+      {1600,
+       1600,
+       5e-4,
+       -5.50671035882778409e-1,
+       -5.50671035882778409e-1,
+       3.44169397426736505e-4,
+       2.24664482058610796e-4},
+      {16,
+       16.000001,
+       5e-4,
+       -7.96808516293936966e-3,
+       -7.96808565895532695e-3,
+       4.98005322683710604e-4,
+       4.96015957294526326e-4},
+      {1.000000001,
+       1,
+       0.5,
+       -3.93469340590631906e-1,
+       -3.93469340287366576e-1,
+       3.93469340197162566e-1,
+       3.03265329780500379e-1},
+      // no conduction, no flow, and neither
+      {0, 16, 5e-4, 0, -7.96808516293936966e-3, 5e-4, 4.98005322683710604e-4},
+      {16, 0, 5e-4, -7.96808516293936966e-3, 0, 4.98005322683710604e-4, 4.98005322683710604e-4},
+      {0, 0, 5e-4, 0, 0, 5e-4, 5e-4},
+      // a step that leaves nothing of the state
+      {20,
+       30,
+       1,
+       -9.99999997938846378e-1,
+       -9.99999999999906424e-1,
+       4.99999998969423189e-2,
+       2.06106004620886943e-10},
+  };
+  std::vector<StepSample> samples;
+  samples.reserve(Rows.size());
+  for (const auto& row : Rows) {
+    samples.push_back({.thermalRate = row[0],
+                       .hydraulicRate = row[1],
+                       .deltaT = row[2],
+                       .step = {.thermalDecay = row[3],
+                                .hydraulicDecay = row[4],
+                                .thermalResponse = row[5],
+                                .hydraulicResponse = row[6]}});
+  }
+  return samples;
+}
+
+/// The transforms of the temperature and of the pressure at one wavenumber, and their advance over
+/// a step with the heating `heating`, as the solver does it.
+template <typename RealT>
+struct Mode {
+  RealT theta{};
+  RealT pressure{};
+
+  void
+      advance(const tp::SpectralStep<RealT>& step, RealT thermalRate, RealT heating, RealT lambda) {
+    const RealT rate = heating - thermalRate * theta;
+    theta += rate * step.thermalResponse;
+    pressure += pressure * step.hydraulicDecay + lambda * rate * step.hydraulicResponse;
+  }
+};
+
+} // namespace tptest
+
+TEST_CASE_TEMPLATE("DR TPCommon spectralStep" * doctest::test_suite("dynamicrupture"),
                    RealT,
                    float,
                    double) {
   using namespace tptest;
-  const auto thermal = static_cast<RealT>(1.0e-6);
+  constexpr auto Eps = static_cast<double>(std::numeric_limits<RealT>::epsilon());
 
-  // no pressure can be computed from equal diffusivities, and hardly one from neighboring values
-  CHECK_FALSE(tp::diffusivitiesDiffer(thermal, thermal));
-  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(1)), thermal));
-  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(0)), thermal));
+  SUBCASE("Against reference values") {
+    for (const auto& sample : stepSamples()) {
+      CAPTURE(sample.thermalRate);
+      CAPTURE(sample.hydraulicRate);
+      const auto step = tp::spectralStep(static_cast<RealT>(sample.thermalRate),
+                                         static_cast<RealT>(sample.hydraulicRate),
+                                         static_cast<RealT>(sample.deltaT));
+      // the decays to their last digits, and the responses to those of the width of the step
+      const auto deviation = [](RealT value, double expected) {
+        return std::abs(static_cast<double>(value) - expected);
+      };
+      CHECK(deviation(step.thermalDecay, sample.step.thermalDecay) <=
+            4 * Eps * std::abs(sample.step.thermalDecay));
+      CHECK(deviation(step.hydraulicDecay, sample.step.hydraulicDecay) <=
+            4 * Eps * std::abs(sample.step.hydraulicDecay));
+      CHECK(deviation(step.thermalResponse, sample.step.thermalResponse) <=
+            4 * Eps * sample.deltaT);
+      CHECK(deviation(step.hydraulicResponse, sample.step.hydraulicResponse) <=
+            4 * Eps * sample.deltaT);
+    }
+  }
 
-  // 20 per cent apart, on either side, is far enough in any precision, one per cent in double only
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.2e-6), thermal));
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(0.8e-6), thermal));
-  constexpr bool Double = std::is_same_v<RealT, double>;
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.01e-6), thermal) == Double);
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(0.99e-6), thermal) == Double);
-  // TPV105, and a fault that conducts heat better than fluid
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(4.0e-4), thermal));
-  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.0e-7), thermal));
+  SUBCASE("A step is as good as many") {
+    // the heating being constant, a step is exact whatever its width
+    constexpr RealT Heating = 4;
+    constexpr RealT Lambda = 1e5;
+    constexpr std::size_t Parts = 64;
+    for (const auto& sample : stepSamples()) {
+      CAPTURE(sample.thermalRate);
+      CAPTURE(sample.hydraulicRate);
+      const auto thermalRate = static_cast<RealT>(sample.thermalRate);
+      const auto hydraulicRate = static_cast<RealT>(sample.hydraulicRate);
+      const auto deltaT = static_cast<RealT>(sample.deltaT);
+
+      Mode<RealT> once{.theta = 0.1, .pressure = 2e3};
+      once.advance(
+          tp::spectralStep(thermalRate, hydraulicRate, deltaT), thermalRate, Heating, Lambda);
+      Mode<RealT> often{.theta = 0.1, .pressure = 2e3};
+      const auto part = tp::spectralStep(thermalRate, hydraulicRate, deltaT / Parts);
+      for (std::size_t i = 0; i < Parts; ++i) {
+        often.advance(part, thermalRate, Heating, Lambda);
+      }
+      CHECK(std::abs(often.theta - once.theta) <= Parts * Eps * 0.2);
+      CHECK(std::abs(often.pressure - once.pressure) <= Parts * Eps * 2e4);
+    }
+  }
+
+  SUBCASE("The steady state is one") {
+    // where the conduction takes what the heating brings, neither of the two changes any more, also
+    // not by the rounding of very many steps
+    constexpr RealT ThermalRate = 16;
+    constexpr RealT Heating = 4.7;
+    constexpr RealT Lambda = 1e5;
+    const auto step = tp::spectralStep<RealT>(ThermalRate, 1600, 5e-4);
+    Mode<RealT> mode{.theta = Heating / ThermalRate, .pressure = 0};
+    for (std::size_t i = 0; i < 100000; ++i) {
+      mode.advance(step, ThermalRate, Heating, Lambda);
+    }
+    CHECK(std::abs(mode.theta * ThermalRate / Heating - 1) <= 4 * Eps);
+    CHECK(std::abs(mode.pressure) <= 4 * Eps * Lambda * mode.theta);
+  }
 }
 
 } // namespace seissol::unit_test
