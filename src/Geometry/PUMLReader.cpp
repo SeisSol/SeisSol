@@ -105,7 +105,7 @@ template <PUML::TopoType Topo>
 inline bool
     checkMeshCorrectnessLocally(const typename PUML::PUML<Topo>::face_t& face,
                                 const std::array<int, seissol::Cell::NumFaces>& cellNeighbors,
-                                uint8_t side,
+                                std::size_t side,
                                 uint32_t sideBC,
                                 uint64_t cellIdAsInFile,
                                 const FaceMap& faceMap) {

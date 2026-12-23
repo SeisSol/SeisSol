@@ -298,32 +298,35 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
       }
     }
 
-    const auto topologyFormatStr = checkAttribute("topology-format");
+    if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
+      const auto topologyFormatStr = checkAttribute("topology-format");
 
-    if (topologyFormatStr.has_value()) {
-      logInfo() << "Topology format given in PUML file.";
+      if (topologyFormatStr.has_value()) {
+        logInfo() << "Topology format given in PUML file.";
 
-      if (topologyFormatStr.value() == "geometric") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
-      } else if (topologyFormatStr.value() == "identify-face") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
-      } else if (topologyFormatStr.value() == "identify-vertex") {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
+        if (topologyFormatStr.value() == "geometric") {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
+        } else if (topologyFormatStr.value() == "identify-face") {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
+        } else if (topologyFormatStr.value() == "identify-vertex") {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
+        } else {
+          logError() << "Unkown topology format given in PUML file:" << topologyFormatStr.value();
+        }
       } else {
-        logError() << "Unkown topology format given in PUML file:" << topologyFormatStr.value();
-      }
-    } else {
-      logInfo() << "Topology format not given in PUML file; inferring from data present.";
+        logInfo() << "Topology format not given in PUML file; inferring from data present.";
 
-      const hid_t vertexIdentifyTest = _eh(H5Aexists(dataFile, "identify"));
-      const hid_t cellIdentifyTest = _eh(H5Aexists(dataFile, "topology"));
+        // both are datasets, unlike the format
+        const auto vertexIdentifyTest = _eh(H5Lexists(dataFile, "identify", H5P_DEFAULT));
+        const auto cellIdentifyTest = _eh(H5Lexists(dataFile, "topology", H5P_DEFAULT));
 
-      if (vertexIdentifyTest > 0) {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
-      } else if (cellIdentifyTest > 0) {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
-      } else {
-        topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
+        if (vertexIdentifyTest > 0) {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyVertex;
+        } else if (cellIdentifyTest > 0) {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::IdentifyFace;
+        } else {
+          topologyFormat = seissol::initializer::parameters::TopologyFormat::Geometric;
+        }
       }
     }
 
