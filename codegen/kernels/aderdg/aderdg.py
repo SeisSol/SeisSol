@@ -50,10 +50,14 @@ def cloneOperand(tensor, name):
     stores one of them."""
     clone = Tensor(name, tensor.shape(), spp=tensor.spp().as_ndarray())
     layout = tensor.memoryLayout()
-    clone.setMemoryLayout(type(layout), alignStride=layout.alignedStride())
-    if clone.memoryLayout().requiredReals() != layout.requiredReals():
-        raise ValueError(f"{name} is not laid out as {tensor.name()}")
-    return clone
+    # columns that fit the alignment were not necessarily padded to it: those of
+    # a tensor that does not align may do so as well, and a layout rule then
+    # leaves its storage as long as its values are
+    for alignStride in (layout.alignedStride(), False):
+        clone.setMemoryLayout(type(layout), alignStride=alignStride)
+        if clone.memoryLayout() == layout:
+            return clone
+    raise ValueError(f"{name} is not laid out as {tensor.name()}")
 
 
 def negateFamily(db, baseName, alignStride):

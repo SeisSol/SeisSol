@@ -14,6 +14,7 @@ TensorForge need not be installed: a class that states a rule as it does takes i
 import re
 
 import pytest
+from kernels.aderdg.aderdg import cloneOperand
 from kernels.arch import cacheline, emit_header, layout_rule, vector_size
 from yateto import Tensor
 from yateto.arch import (
@@ -103,6 +104,20 @@ class TestLayoutRule:
         assert layout.stridei(1) == 56
         # 504 values, up to the next 64 bytes
         assert layout.requiredReals() == 512
+
+    @pytest.mark.parametrize("aligned,reals", [(False, 20), (True, 32)])
+    def test_the_copy_of_an_operand_is_laid_out_as_the_operand(self, aligned, reals):
+        # the flux matrix of a viscoacoustic cell: its columns of four values fill
+        # the 16 bytes as they are, but it is rounded up only where it aligns
+        arch = architecture()
+        arch.setLayoutRule(layout_rule(StatesARule, arch))
+        fixArchitectureGlobal(arch)
+        operand = Tensor("AplusT", (4, 5), alignStride=aligned)
+        assert operand.memoryLayout().alignedStride()
+        assert operand.memoryLayout().requiredReals() == reals
+
+        copy = cloneOperand(operand, "faceAplusT(0)")
+        assert copy.memoryLayout() == operand.memoryLayout()
 
 
 class TestAlignmentHeader:

@@ -59,13 +59,13 @@ std::size_t
   alignas(Alignment) real qStressNodal[tensor::QStressNodal<Cfg>::size()]{};
 
   // the nodes of all simulations of the cell; the stress components of a node lie this far apart
-  constexpr std::size_t NumNodes = init::QStressNodal<Cfg>::Stop[multisim::BasisDim<Cfg>] -
-                                   init::QStressNodal<Cfg>::Start[multisim::BasisDim<Cfg>];
-  constexpr auto NumTotalPoints = NumNodes * Cfg::NumSimulations;
-  static_assert(tensor::yieldFactor<Cfg>::size() == NumTotalPoints &&
-                    tensor::meanStress<Cfg>::size() == NumTotalPoints,
-                "the yield factor and the mean stress have one value per node");
-  static_assert(tensor::QStressNodal<Cfg>::size() ==
+  // (a tensor may be longer than its columns, since a layout rule rounds it up as a whole, see
+  // DEVICE_LAYOUT_RULE)
+  constexpr auto NumTotalPoints = multisim::linearDim<Cfg, init::QStressNodal<Cfg>>();
+  static_assert(tensor::meanStress<Cfg>::size() >= NumTotalPoints &&
+                    tensor::QEtaNodal<Cfg>::size() >= NumTotalPoints,
+                "the parameters of the plasticity and eta have one value per node");
+  static_assert(tensor::QStressNodal<Cfg>::size() >=
                     NumTotalPoints * model::plasticity::StressComponents,
                 "the nodal stresses hold the six stress components of every node");
 
@@ -237,6 +237,9 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   PerformanceEstimate check;
   PerformanceEstimate yield;
 
+  // (the nodes the kernels go over, not the storage of the tensors, which may be longer)
+  constexpr auto NumTotalPoints = multisim::linearDim<Cfg, init::QStressNodal<Cfg>>();
+
   // flops from checking, i.e. outside if (adjust) {}
   check +=
       SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToNodal<Cfg>, kernel::gpu_plConvertToNodal<Cfg>)();
@@ -251,8 +254,8 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   check += PerformanceEstimate::fromKernel<kernel::plComputeSecondInvariant<Cfg>>();
 
   // compute taulim (1 add, 1 mul, max NOT counted)
-  check.nonzeroFlop += static_cast<std::uint64_t>(2 * tensor::meanStress<Cfg>::size());
-  check.hardwareFlop += static_cast<std::uint64_t>(2 * tensor::meanStress<Cfg>::size());
+  check.nonzeroFlop += static_cast<std::uint64_t>(2 * NumTotalPoints);
+  check.hardwareFlop += static_cast<std::uint64_t>(2 * NumTotalPoints);
 
   // check for yield (NOT counted, as it would require counting the number of yielding points)
 
@@ -261,10 +264,11 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
       SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToModal<Cfg>, kernel::gpu_plConvertToModal<Cfg>)();
 
   // manually counted
-  yield.nonzeroFlop += static_cast<std::uint64_t>(tensor::QStressNodal<Cfg>::size() * 6);
-  yield.hardwareFlop += static_cast<std::uint64_t>(tensor::QStressNodal<Cfg>::size() * 6);
-  yield.nonzeroFlop += static_cast<std::uint64_t>(tensor::QEtaNodal<Cfg>::size() * 3);
-  yield.hardwareFlop += static_cast<std::uint64_t>(tensor::QEtaNodal<Cfg>::size() * 3);
+  constexpr auto NumStresses = NumTotalPoints * model::plasticity::StressComponents;
+  yield.nonzeroFlop += static_cast<std::uint64_t>(NumStresses * 6);
+  yield.hardwareFlop += static_cast<std::uint64_t>(NumStresses * 6);
+  yield.nonzeroFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
+  yield.hardwareFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
 
   return {check, yield};
 }
