@@ -59,6 +59,15 @@ The pore pressure is accurate for any hydraulic and thermal diffusivity now. It 
 where the two are close to each other, above all in single precision and in long runs, and was not a
 number where they are equal. Elsewhere, the results change by rounding.
 
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a rank knows the types of all faces of its ghost cells)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

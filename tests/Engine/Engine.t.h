@@ -21,8 +21,6 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Physics/CommonDatastructures.h"
-#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/BoxSimulation.h"
 #include "WavePropagation/Solver/Storage.h"
 
@@ -131,28 +129,25 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
 #endif
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
-    // (a box has no material for them, see solver::BoxSimulation)
-    if constexpr (model::MaterialOf<Cfg>::Type != model::MaterialType::Poroelastic) {
-      const auto config = configIdOf<Cfg>();
-      CAPTURE(config);
-      // twice in the same process: nothing of the first simulation may stay behind
-      const auto first = enginetest::simulate(config);
-      const auto second = enginetest::simulate(config);
+    const auto config = configIdOf<Cfg>();
+    CAPTURE(config);
+    // twice in the same process: nothing of the first simulation may stay behind
+    const auto first = enginetest::simulate(config);
+    const auto second = enginetest::simulate(config);
 
-      // the time clusters take the steps their time steps give
-      CHECK(first.updates == first.expectedUpdates);
-      for (const auto updates : first.expectedUpdates) {
-        CHECK(updates > 0);
-      }
-
-      // the constant state stays, up to rounding
-      const double tolerance = std::is_same_v<Real<Cfg>, float> ? 1e-4 : 1e-10;
-      CHECK(first.maxDeviation < tolerance);
-
-      CHECK(second.globalIds == first.globalIds);
-      CHECK(second.dofs == first.dofs);
-      CHECK(second.updates == first.updates);
+    // the time clusters take the steps their time steps give
+    CHECK(first.updates == first.expectedUpdates);
+    for (const auto updates : first.expectedUpdates) {
+      CHECK(updates > 0);
     }
+
+    // the constant state stays, up to rounding
+    const double tolerance = std::is_same_v<Real<Cfg>, float> ? 1e-4 : 1e-10;
+    CHECK(first.maxDeviation < tolerance);
+
+    CHECK(second.globalIds == first.globalIds);
+    CHECK(second.dofs == first.dofs);
+    CHECK(second.updates == first.updates);
   });
 }
 

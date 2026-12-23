@@ -59,10 +59,11 @@ set(SOLVERS_viscoacoustic linearckanelastic linearck)
 # single and one in double precision; an anisotropic and an elastic solid of the same order meet as
 # well, which pose the Riemann problem in different materials, and the anisotropic solid meets a
 # fluid; the poroelastic solid of order 5 lifts the order 6 of the solids and pads the order 4 of
-# the fluids, which lift its order 5 and the solids pad it. Its unit tests, its verification cases
-# with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its sanitizer job check these
-# conversions, which no other set takes, since all of their configurations of one simulation share
-# their order.
+# the fluids, which lift its order 5 and the solids pad it. The elastic solid comes in a second
+# order, 4, as in a run that takes a lower order in a part of the mesh. Its unit tests, its
+# verification cases with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its
+# sanitizer job check these conversions, which no other set takes, since all of their configurations
+# of one simulation share their order.
 #
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
@@ -106,6 +107,7 @@ endforeach()
 
 set(SEISSOL_CONFIG_SET_ci-interaction
   elastic-o6-f64
+  elastic-o4-f64
   anisotropic-o6-f64
   viscoelastic-m3-o5-f32
   acoustic-o4-f64

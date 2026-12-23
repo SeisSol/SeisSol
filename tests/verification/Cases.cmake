@@ -783,16 +783,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
@@ -1027,6 +1028,21 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-mpi4
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
+# The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
+# flux by default), on all faces but those of the fault: a rank has to take it as well where only
+# the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
+seissol_add_rupture(NAME rupture-lsw-rusanov FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'")
+seissol_add_rupture(NAME rupture-lsw-rusanov-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-rusanov-mpi4
+    REFERENCE rupture-lsw-rusanov
+    CANDIDATE rupture-lsw-rusanov-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
