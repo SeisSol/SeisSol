@@ -81,7 +81,7 @@ if (TESTING)
         )
     endforeach()
     # the friction laws: alone in the kernel mode, with the faces in the cluster mode
-    foreach(law 0 16 6 1058 3 4 7 103 103tp 33 34 35)
+    foreach(law 0 16 16tp 6 6tp 1058 3 4 7 103 103tp 33 34 35)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (friction law ${law}): fl"
             TARGET seissol-proxy-exe
@@ -90,7 +90,7 @@ if (TESTING)
             LABELS proxy
         )
     endforeach()
-    foreach(law 16 3tp 7)
+    foreach(law 16 16tp 3tp 7)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters, friction law ${law}): all_dr"
             TARGET seissol-proxy-exe
@@ -161,9 +161,9 @@ if (TESTING)
         LABELS proxy
     )
     seissol_add_smoke_test(
-        NAME "Proxy: thermal pressurization without rate and state"
+        NAME "Proxy: thermal pressurization next to its approximation"
         TARGET seissol-proxy-exe
-        ARGS 10 1 fl --friction-law=16tp
+        ARGS 10 1 fl --friction-law=1058tp
         EXPECT_FAILURE
         LABELS proxy
     )

@@ -82,25 +82,21 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
 
 // the argument is a type, which the check takes for an expression in template arguments
 // NOLINTBEGIN(bugprone-macro-parentheses)
+// a slip weakening law, with and without the nonlinear radiation damping
+#define SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, SpecializationT, TPMethod)                         \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, TPMethod<Cfg>, Undamped<Cfg>>>;            \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, SpecializationT<Cfg>, TPMethod<Cfg>, NonlinearDamping<Cfg>>>;
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>, Undamped<Cfg>>>;                          \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>, NonlinearDamping<Cfg>>>;                  \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>, Undamped<Cfg>>>;                           \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>, NonlinearDamping<Cfg>>>;                   \
-  template class BaseFrictionSolver<Cfg,                                                           \
-                                    LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>, Undamped<Cfg>>>;    \
-  template class BaseFrictionSolver<                                                               \
-      Cfg,                                                                                         \
-      LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>, NonlinearDamping<Cfg>>>;                          \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, NoTP)                                  \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, NoSpecialization, ThermalPressurization)                 \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, NoTP)                                   \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, BiMaterialFault, ThermalPressurization)                  \
+  SEISSOL_INSTANTIATE_SLIP_WEAKENING(Cfg, TPApprox, NoTP)                                          \
   template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, NoTP<Cfg>>>;                                \
   template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, NoTP<Cfg>>>;                                 \
   template class BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;                \
@@ -117,5 +113,6 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
 // NOLINTEND(bugprone-macro-parentheses)
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
+#undef SEISSOL_INSTANTIATE_SLIP_WEAKENING
 
 } // namespace seissol::dr::friction_law::gpu

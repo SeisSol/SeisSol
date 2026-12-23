@@ -28,8 +28,10 @@ Thermal pressurization
 (since SeisSol refuses thermal pressurization where it has no effect)
 
 SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
-rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
-``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
+rate-and-state ones (FL=3, 4, 7 and 103) and linear slip weakening (FL=2, 16 and 6). With linear
+slip weakening, the pore pressure now lowers the strength. SeisSol used to ignore the parameter with
+all laws but the rate-and-state ones, although the log said ``Thermal pressurization: on``;
+``thermalPress = 0`` gives the results of before.
 
 The state of the thermal pressurization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

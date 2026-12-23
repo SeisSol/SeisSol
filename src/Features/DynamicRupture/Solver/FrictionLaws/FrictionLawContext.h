@@ -111,7 +111,8 @@ struct FrictionLawContext {
   /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
   /// it at the slip rate
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
-  /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
+  /// d(strength)/d(-sigma_eff); only used where the slip rate changes the effective normal stress,
+  /// i.e. for the anisotropic normal/shear coupling and the thermal pressurization
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
 };
 

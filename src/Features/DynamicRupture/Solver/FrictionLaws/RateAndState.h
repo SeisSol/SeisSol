@@ -147,7 +147,11 @@ class RateAndState {
     updateStateVariableIterative(ctx, step, tpStep, timeIndex);
 
     // compute final thermal pressure and normalStress
-    TPMethod::finalizeFluidPressure(ctx, step.normalStress, step.localSlipRate, timeIndex, tpStep);
+    TPMethod::finalizeFluidPressure(
+        ctx,
+        [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
+        timeIndex,
+        tpStep);
     updateDirectionAndProjections(ctx, step);
     updateNormalStress(ctx, step);
     // compute final slip rates and traction from average of the iterative solution and initial
@@ -352,7 +356,10 @@ class RateAndState {
       // the pressure and the normal stress of a converged point stay as well: with the thermal
       // pressurization, they would go on following each other
       TPMethod::applyShearHeating(
-          ctx, step.normalStress, step.localSlipRate, tpStep, &convergedOuter);
+          ctx,
+          [&](std::uint32_t pointIndex) { return shearHeating(ctx, step, pointIndex); },
+          tpStep,
+          &convergedOuter);
 
       updateDirectionAndProjections(ctx, step, &convergedOuter);
       updateNormalStress(ctx, step, &convergedOuter);
@@ -768,6 +775,15 @@ class RateAndState {
           step.normalStressStick[pointIndex] - TPMethod::getFluidPressure(ctx, pointIndex) -
               ctx.data->slipRateMagnitude[ltsFace][pointIndex] * step.etaNormal[pointIndex]);
     });
+  }
+
+  /// tau * V, the shear heating a point produces at the state of the step
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static real shearHeating(const FrictionLawContext<Cfg, Type>& ctx,
+                                              const RateAndStateStep<Cfg, Type>& step,
+                                              std::uint32_t pointIndex) {
+    return -ctx.data->mu[ctx.ltsFace][pointIndex] * step.normalStress[pointIndex] *
+           step.localSlipRate[pointIndex];
   }
 
   /**

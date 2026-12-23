@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault1d-lsw.yaml with thermal pressurization, in the shear zone of
+# fault1d-rs-fvw-tp.yaml, across which the pore fluid diffuses within the run
+# (w^2 / a_hy = 62.5 ms). Beneath 132 MPa and an initial pore pressure of 20 MPa
+# (tp_iniPressure of the parameter file), the cohesion of 4 MPa carries a part of
+# the traction, and heats the shear zone all the same. While the fault slips by
+# half a metre, the pore pressure rises by 53 MPa, and the strength goes on
+# falling after d_c, from 55 to 35 MPa.
+!ConstantMap
+map:
+  s_xx:   -132.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   70.0e6
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 20.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  mu_s:     0.677
+  mu_d:     0.525
+  d_c:      0.08
+  cohesion: -4.0e6
+  tp_halfWidthShearZone:   0.005
+  tp_hydraulicDiffusivity: 4.0e-4

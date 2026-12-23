@@ -109,9 +109,14 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       (frictionLawType == FrictionLawType::LinearSlipWeakeningBimaterial) or
       (frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox);
 
-  // only the rate-and-state laws take the pore pressure, and only the slip weakening ones the
-  // damping; for the others, see the checks further down
-  const bool isThermalPressureOn = thermalPressureRequested && isRateAndState;
+  // the approximation of the thermal pressurization is a law of its own, which does not take the
+  // full one in addition
+  const bool takesThermalPressure =
+      isRateAndState or
+      (isSlipWeakening and frictionLawType != FrictionLawType::LinearSlipWeakeningTPApprox);
+
+  // for the laws that do not take a term, see the checks further down
+  const bool isThermalPressureOn = thermalPressureRequested && takesThermalPressure;
   const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
 
   const auto rsF0 = reader->readIfRequired<double>("rs_f0", isRateAndState);
@@ -171,13 +176,15 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   isDynamicRuptureEnabled &= explicitEnabled.value_or(true);
 
   // a run without the thermal pressurization that was asked for would pass for one with it
-  if (isDynamicRuptureEnabled && thermalPressureRequested && !isRateAndState) {
-    logError() << utils::nospace
-               << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
-                  "(FL = 3, 4, 7 or 103) and has no effect with "
-               << seissol::dr::misc::frictionLawName(frictionLawType)
-               << " (FL = " << static_cast<int>(frictionLawType)
-               << "). Set thermalPress = 0, or choose another friction law.";
+  if (isDynamicRuptureEnabled && thermalPressureRequested && !takesThermalPressure) {
+    logError()
+        << utils::nospace
+        << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
+           "(FL = 3, 4, 7 or 103) or a linear slip weakening one (FL = 16 or 6) and does not "
+           "go together with "
+        << seissol::dr::misc::frictionLawName(frictionLawType)
+        << " (FL = " << static_cast<int>(frictionLawType)
+        << "). Set thermalPress = 0, or choose another friction law.";
   }
   if (isDynamicRuptureEnabled && nonlinearDampingRequested && !isSlipWeakening) {
     logError() << utils::nospace

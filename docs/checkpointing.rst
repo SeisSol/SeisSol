@@ -70,6 +70,8 @@ For the friction laws, the following is the case:
 * 16,1058,33,34 to 16,1058,33,34
 * 3,4,103 to 3,4,103
 * 3,4,103 with Thermal Pressurization to 3,4,103 without Thermal Pressurization
+* 6 with Thermal Pressurization to 6,16,1058,33,34 without Thermal Pressurization
+* 16 with Thermal Pressurization to 16,1058,33,34 without Thermal Pressurization
 
 
 Note however, that the following restrictions apply.

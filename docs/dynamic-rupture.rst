@@ -168,6 +168,7 @@ The fault strength is determined by
   \tau = -C - \min\left(0, \sigma_n\right) \left( \mu_s - \frac{\mu_s - \mu_d}{d_c} \min\left(S, d_c\right)\right),
 
 where :math:`S(t) = \int_0^t |V(s)| ds` is the accumulated fault slip, and the other variables are parameters of the friction, detailed below.
+With :ref:`thermal pressurization<thermal-pressurization>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers as the fault slips.
 
 Friction parameters:
 
@@ -225,6 +226,7 @@ TP proxy slip-weakening friction (:code:`FL=1058`)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The TP proxy slip-weakening friction has been proposed by Herrera et al. (2024), GJI, to approximate thermal pressurization in a computationally efficient way.
+As it stands for the pressurization already, it does not go together with :ref:`thermal pressurization<thermal-pressurization>` itself, which the laws :code:`16` and :code:`6` take.
 The fault strength is determined by
 
 .. math::
@@ -376,7 +378,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103) and with linear slip weakening (FL=16 and 6); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran
@@ -402,6 +404,11 @@ SeisSol keeps the pore pressure in the sign convention of the stresses, where co
 A pore pressure of 80 MPa is thus :code:`tp_iniPressure = -80.0e6`, and :math:`P_f` decreases as the shear heating pressurizes the fluid.
 The friction acts on the effective normal stress :math:`\sigma_n - P_f`, where :math:`\sigma_n` is the total normal stress.
 The normal stress of the initial stress yaml file is the total one, which is why the initial pore pressure has to be added to it there.
+
+What heats the shear zone is the strength of the fault times the slip rate.
+The strength of linear slip weakening contains the cohesion, which heats as the friction does, but which the pore pressure does not lower.
+The traction of the :ref:`nonlinear radiation damping<nonlinear-radiation-damping>` does not heat: it stands for what yields off the fault.
+With the Prakash-Clifton regularization (FL=6), a change of the pore pressure reaches the strength like one of the normal stress, that is, over the time :math:`L / (|V| + v^*)`.
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 

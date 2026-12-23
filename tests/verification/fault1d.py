@@ -1018,18 +1018,24 @@ class NonlinearDamping:
 
 class SlipWeakening:
     """Linear slip weakening (FL=16, FL=6) and its TP proxy (FL=1058),
-    optionally with a NonlinearDamping.
+    optionally with a NonlinearDamping, and, but for the proxy, with thermal
+    pressurization.
 
-    The strength is -C - min(0, sigma_n) mu, with mu a function of the
-    accumulated slip S, and of the time where a forced rupture time is given.
-    The friction coefficient does not depend on the slip rate, so the slip rate
-    is explicit: with the normal stress sigma_n - k V of a slip rate V,
-    V = max(0, tau - strength(sigma_n)) / (eta + mu k), for the traction tau
-    and the radiation damping eta along the slip; a nonlinear damping adds its
-    traction to (eta + mu k) V. With FL=6, the strength
+    The strength is -C - min(0, sigma) mu, with mu a function of the
+    accumulated slip S, and of the time where a forced rupture time is given,
+    and sigma the normal stress sigma_n, or with thermal pressurization the
+    effective one, sigma_n + p. The friction coefficient does not depend on the
+    slip rate, so the slip rate is explicit: with the normal stress sigma - k V
+    of a slip rate V, V = max(0, tau - strength(sigma)) / (eta + mu k), for the
+    traction tau and the radiation damping eta along the slip; a nonlinear
+    damping adds its traction to (eta + mu k) V. With FL=6, the strength
     itself relaxes towards that of the slip-weakening law at the rate
     (|V| + v*) / L, the form of the Prakash-Clifton regularization that Cochard
     and Rice (2000) use for faults between different media.
+
+    All of the strength heats the shear zone of thermal pressurization, the
+    cohesion included, but not the nonlinear damping, which stands for the
+    dissipation in the rock beside it.
     """
 
     def __init__(self, law, inputs, damping=None):
@@ -1050,6 +1056,10 @@ class SlipWeakening:
                 inputs.get("t_0", default=0.0),
             )
         self.exponent = inputs.get("TpProxyExponent", default=1.0 / 3.0)
+        # the initial pore pressure as SeisSol states it, -p_0
+        self.pore_pressure = 0.0
+        if int(inputs.get("thermalPress", default=0)):
+            self.pore_pressure = inputs.get("tp_iniPressure", "iniPressure")
         if law == 6:
             self.v_star = inputs.get("pc_vstar", "v_star")
             self.length = inputs.get("pc_prakashLength", "L")
@@ -1058,7 +1068,8 @@ class SlipWeakening:
         # slip along y and z, accumulated slip, and with FL=6 the strength
         state = [0.0, 0.0, 0.0]
         if self.law == 6:
-            state.append(self.strength(0.0, state, loading(0.0)[0]))
+            normal = loading(0.0)[0] - self.pore_pressure
+            state.append(self.strength(0.0, state, normal))
         return state
 
     def strength(self, t, state, normal):
@@ -1081,30 +1092,32 @@ class SlipWeakening:
 
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
         friction = self.friction(t, state)
+        effective = normal + pressure
         if self.law == 6:
             strength, divisor = state[3], eta
         else:
-            strength = self.strength(t, state, normal)
+            strength = self.strength(t, state, effective)
             # the strength grows by mu k V as the slip rate clamps the fault
-            divisor = eta + (friction * coupling if normal < 0.0 else 0.0)
+            divisor = eta + (friction * coupling if effective < 0.0 else 0.0)
             if divisor <= 0.0:
                 raise Unsupported("the fault loses its strength faster than it slips")
         if self.damping is None:
             rate = max(0.0, shear - strength) / divisor
         else:
             rate = self.damping.slip_rate(shear - strength, divisor)
-        normal_stress = normal - coupling * rate
-        if (normal_stress < 0.0) != (normal < 0.0):
+        slipping = effective - coupling * rate
+        if (slipping < 0.0) != (effective < 0.0):
             raise Unsupported("the slip rate opens or closes the fault")
         result = {
             "slip-rate": rate,
             "friction": friction,
             "traction": shear - eta * rate,
-            "normal-stress": normal_stress,
+            "normal-stress": normal - coupling * rate,
+            "heating": (strength + (divisor - eta) * rate) * rate,
         }
         extra = []
         if self.law == 6:
-            strength = self.strength(t, state, normal_stress)
+            strength = self.strength(t, state, slipping)
             extra.append(-(rate + self.v_star) / self.length * (state[3] - strength))
         return result, extra
 
@@ -1271,6 +1284,7 @@ class RateAndState:
             "friction": friction,
             "traction": traction,
             "normal-stress": normal - coupling * rate,
+            "heating": traction * rate,
             "state": psi,
         }
         return result, [self.state_rate(rate, psi)]
@@ -1293,7 +1307,8 @@ class RateAndState:
 class ThermalPressurization:
     """Temperature and pore pressure at the centre of a Gaussian shear zone.
 
-    The heat tau V is released over a shear zone of the profile
+    The heat tau V, with the traction tau that the friction takes up, is
+    released over a shear zone of the profile
     exp(-y^2 / (2 w^2)) / (sqrt(2 pi) w) and diffuses across it, as the pore
     pressure does, which the heating drives with Lambda dT/dt. At the centre,
 
@@ -1536,6 +1551,12 @@ class Problem:
         if front is not None:
             self._run_along(*front)
         self.thermal = None
+        if int(self.inputs.get("thermalPress", default=0)):
+            if self.law not in (2, 16, 6, 3, 4, 7, 103):
+                raise Unsupported(
+                    "thermal pressurization takes slip weakening or rate and state"
+                )
+            self.thermal = ThermalPressurization(self.inputs)
         damping = None
         if int(self.inputs.get("nonlinearRadiationDamping", default=0)):
             if self.law not in (2, 16, 6, 1058):
@@ -1547,8 +1568,6 @@ class Problem:
             )
         elif self.law in (3, 4, 7, 103):
             self.friction = RateAndState(self.law, self.inputs, self.loading)
-            if int(self.inputs.get("thermalPress", default=0)):
-                self.thermal = ThermalPressurization(self.inputs)
         elif self.law in (33, 34):
             self.friction = ImposedSlipRate(self.law, self.inputs, self.loading)
         else:
@@ -1721,7 +1740,7 @@ class Problem:
             heating = []
             slopes = []
             changes = []
-            current = rows[-1]["traction"] * rows[-1]["slip-rate"]
+            current = rows[-1]["heating"]
             for fraction, previous in ((0.0, None), (0.5, 0), (0.5, 1), (1.0, 2)):
                 probe_memory = memory
                 if previous is None:
@@ -1738,7 +1757,7 @@ class Problem:
                 rates, result, _, change = self._rates(
                     t + fraction * step, probe, pressure, probe_memory
                 )
-                current = result["traction"] * result["slip-rate"]
+                current = result["heating"]
                 slopes.append(rates)
                 changes.append(change)
                 heating.append(current)
@@ -2098,6 +2117,61 @@ def self_test():
         "the slip rate of the weakened fault with a quadratic damping",
         abs(series["slip-rate"][-1] - exact_rate) / exact_rate,
         1e-14,
+    )
+
+    # thermal pressurization of a shear zone that neither the heat nor the fluid
+    # leaves: the strength S falls by k S per slip, k = mu Lambda /
+    # (sqrt(2 pi) w rho c), and hence as S_0 exp(-k D) for a constant friction
+    # coefficient. The slip under a constant traction tau follows from
+    # W dD/dt = tau - S, with the damping W of the waves and of the nonlinear
+    # damping, which does not heat the shear zone, for n = 1.
+    fault = {"s_xx": -sigma, "s_xy": tau, "mu_s": 0.6, "mu_d": 0.6, "d_c": 1.0}
+    fault.update({"cohesion": -2.0e6, "nrd_stress": 9.0e6, "nrd_slipRate": 1.5})
+    fault.update({"tp_hydraulicDiffusivity": 0.0, "tp_halfWidthShearZone": 0.02})
+    parameters = {
+        "thermalPress": 1,
+        "tp_thermalDiffusivity": 0.0,
+        "tp_heatCapacity": 2.7e6,
+        "tp_undrainedTPResponse": 0.1e6,
+        "tp_iniTemp": 483.15,
+        "tp_iniPressure": -20.0e6,
+    }
+    start = 2.0e6 + 0.6 * (sigma - 20.0e6)
+    k = 0.6 * 0.1e6 / (math.sqrt(2.0 * math.pi) * 0.02 * 2.7e6)
+    for law, damped in (
+        ({"FL": 16}, eta),
+        ({"FL": 16, "nonlinearRadiationDamping": 1, "nrd_exponent": 1.0}, eta + 6.0e6),
+    ):
+        problem = Problem({**parameters, **law}, fault, medium, medium)
+        series = problem.solve(0.2, 1e-4)
+        ratio = start / tau
+        growth = np.exp(k * tau * series["time"] / damped)
+        exact = np.log(ratio + (1.0 - ratio) * growth) / k
+        check(
+            "slip weakening by thermal pressurization alone"
+            + (", with a linear damping" if damped != eta else ""),
+            float(np.max(np.abs(series["slip"] - exact)) / np.max(exact)),
+            1e-8,
+        )
+    # with FL=6 and v* = 0, the strength R that holds the fault and the one it
+    # relaxes to, S, change with the slip by dR = -(R - S) / L, dS = -k R
+    length = 0.15
+    problem = Problem(
+        {**parameters, "FL": 6, "pc_vstar": 0.0, "pc_prakashLength": length},
+        fault,
+        medium,
+        medium,
+    )
+    series = problem.solve(0.2, 1e-4)
+    slow, fast = np.roots((1.0, 1.0 / length, k / length))[::-1]
+    exact = (
+        start
+        * (fast * np.exp(slow * series["slip"]) - slow * np.exp(fast * series["slip"]))
+    ) / (fast - slow)
+    check(
+        "the regularized strength under thermal pressurization",
+        float(np.max(np.abs(series["traction"] - exact)) / start),
+        1e-8,
     )
 
     # the imposed slip is the integral of the imposed slip rate, and all of it

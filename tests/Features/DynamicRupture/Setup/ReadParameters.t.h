@@ -178,9 +178,9 @@ TEST_CASE("readDRParameters rate and state" * doctest::test_suite("initializer")
 // readDRParameters: thermal pressurization
 // ---------------------------------------------------------------------------
 
-TEST_CASE("readDRParameters takes thermal pressurization with rate and state" *
+TEST_CASE("readDRParameters takes thermal pressurization with rate and state and slip weakening" *
           doctest::test_suite("initializer")) {
-  for (const int law : {3, 4, 7, 103}) {
+  for (const int law : {3, 4, 7, 103, 16, 2, 6}) {
     CAPTURE(law);
     YAML::Node node = YAML::Load(R"(
       dynamicrupture:
@@ -191,6 +191,8 @@ TEST_CASE("readDRParameters takes thermal pressurization with rate and state" *
         rs_muw: 0.2
         rs_inisliprate1: 1.0e-16
         rs_inisliprate2: 0.0
+        pc_vstar: 1.0
+        pc_prakashlength: 0.2
         thermalpress: 1
         tp_initemp: 483.15
         tp_inipressure: -80.0e6
@@ -212,11 +214,12 @@ TEST_CASE("readDRParameters takes thermal pressurization with rate and state" *
 
 TEST_CASE("readDRParameters needs no thermal pressurization without a fault" *
           doctest::test_suite("initializer")) {
-  // Slip weakening takes no thermal pressurization, which is an error if there is a fault. Without
-  // a fault file there is none, and the parameters of the pressurization are not asked for either.
+  // The law with the approximate pressurization does not take the full one, which is an error if
+  // there is a fault. Without a fault file there is none, and the parameters of the pressurization
+  // are not asked for either.
   const YAML::Node node = YAML::Load(R"(
     dynamicrupture:
-      fl: 16
+      fl: 1058
       thermalpress: 1
   )");
   ParameterReader reader(node, "", false);

@@ -39,18 +39,19 @@ traction tau_load + f and the images in place of tau_load, here with linear
 slip weakening (FL=16, or FL=2), its proxy of thermal pressurization
 (FL=1058) and its Prakash-Clifton regularization (FL=6), each with the
 instantaneous healing of SeisSol, one of the rate-and-state laws FL=3, 4, 7
-and 103, with thermal pressurization or without, or an imposed slip rate,
-FL=33 and 34. The slip rate is linear between the steps of the integration,
-and the slip its integral; the images take the slip as linear between the
-steps as well, which differs from that integral by the square of the step. A
-step advances the state of the law, the accumulated slip of slip weakening,
-with FL=6 also the regularized strength, or psi of rate and state, in closed
-form at the mean slip rate of the step, as SeisSol does, and solves the
-friction law together with the transfer, which depends on the slip rate of
-the step through delta_k(t) and the first weight of the convolution, by
-fixed-point iteration; with thermal pressurization, together with the pore
-pressure, from the frictional heating of fault1d.ThermalPressurization, mean
-over the step. Besides the slip rate, the slip and the traction, the solution
+and 103, or an imposed slip rate, FL=33 and 34; slip weakening, but for the
+proxy, and rate and state with thermal pressurization or without. The slip
+rate is linear between the steps of the integration, and the slip its
+integral; the images take the slip as linear between the steps as well, which
+differs from that integral by the square of the step. A step advances the
+state of the law, the accumulated slip of slip weakening, with FL=6 also the
+regularized strength, or psi of rate and state, in closed form at the mean
+slip rate of the step, as SeisSol does, and solves the friction law together
+with the transfer, which depends on the slip rate of the step through
+delta_k(t) and the first weight of the convolution, by fixed-point iteration;
+with thermal pressurization, together with the pore pressure, from the
+frictional heating of fault1d.ThermalPressurization, mean over the step.
+Besides the slip rate, the slip and the traction, the solution
 holds what the fault receivers take from their Gauss point: the friction
 coefficient, the accumulated slip, the largest slip rate so far, the state,
 the pore pressure and the temperature, and the times of the rupture and of
@@ -518,8 +519,10 @@ class Antiplane:
         loading = _Loading(fault, self.axis)
         thermal = None
         if int(fault[None].get("thermalpress", 0)):
-            if not isinstance(friction, _RateAndState):
-                raise fault1d.Unsupported("thermal pressurization takes rate and state")
+            if not friction.takes_pore_pressure:
+                raise fault1d.Unsupported(
+                    "thermal pressurization takes slip weakening or rate and state"
+                )
             thermal = _ThermalPressurization(fault)
             thermal.prepare(step, steps, self.count)
 
@@ -573,7 +576,9 @@ class Antiplane:
             guess = rate[n]
             for _ in range(iterations):
                 new_slip = slip[n] + 0.5 * step * (rate[n] + guess)
-                new_state = friction.advance(state, rate[n], guess, step, t, normal)
+                new_state = friction.advance(
+                    state, rate[n], guess, step, t, normal + pressure
+                )
                 transfer_k = self._transfer(
                     np.fft.rfft(new_slip), np.fft.rfft(guess), past, history
                 )
@@ -592,7 +597,7 @@ class Antiplane:
                 raise fault1d.Unsupported(f"the step at t = {t:.6g} does not settle")
             rate[n + 1] = guess
             slip[n + 1] = slip[n] + 0.5 * step * (rate[n] + guess)
-            state = friction.advance(state, rate[n], guess, step, t, normal)
+            state = friction.advance(state, rate[n], guess, step, t, normal + pressure)
             rate_k[:, n + 1] = np.fft.rfft(rate[n + 1])
             slip_k[:, n + 1] = np.fft.rfft(slip[n + 1])
             traction[n + 1] = shear + transfer - self.eta * rate[n + 1]
@@ -1284,6 +1289,8 @@ class _ImposedSlipRate:
     at the rate of the time since rupture_onset, whatever the traction, along
     `axis`. It has no state, and no friction coefficient."""
 
+    takes_pore_pressure = False
+
     def __init__(self, fault, law, axis="z"):
         self.law = law
         along = dict(zip("yz", imposed_slip(fault)))
@@ -1336,6 +1343,8 @@ class _SlipWeakening:
 
     def __init__(self, fault, law):
         self.law = law
+        # the proxy stands in for the pore pressure
+        self.takes_pore_pressure = law != 1058
         parameters = fault[None]
         threshold = float(parameters.get("lsw_healingthreshold", -1.0))
         # the slip rate is never below a threshold of zero or less
@@ -1533,6 +1542,8 @@ class _RateAndState:
     L / V with aging law, ln(V psi / L) towards 0 with slip law, and psi
     towards the steady state of V with FL=103, all at the rate V / L, and
     with FL=7, psi towards V L / V_0 at the rate V_0 / L."""
+
+    takes_pore_pressure = True
 
     def __init__(self, fault, law):
         self.law = law
@@ -2241,26 +2252,6 @@ def self_test():
     given = {"s_xx": -120.0e6, "s_xy": 72.0e6, "nuc_xy": 14.0e6}
     given.update({"mu_s": 0.677, "mu_d": 0.525, "d_c": 0.08})
     uniform(16, {"FL": 16, "t_0": 0.02, "XRef": -1.0e5}, given, Inplane)
-    for law, extra in (
-        (6, {"pc_vstar": 0.1, "pc_prakashLength": 0.01}),
-        (1058, {}),
-    ):
-        given = {"s_xx": -120.0e6, "s_xz": 72.0e6, "nuc_xz": 14.0e6}
-        given.update({"mu_s": 0.677, "mu_d": 0.525, "d_c": 0.08})
-        if law == 1058:
-            given.update({"d_c": 0.01, "s_xz": 75.0e6})
-        rupture = {"FL": law, "t_0": 0.02, "XRef": -1.0e5, **extra}
-        uniform(law, rupture, given)
-    parameters = {
-        "rs_f0": 0.6,
-        "rs_sr0": 1e-6,
-        "rs_b": 0.012,
-        "rs_iniSlipRate1": 1e-16,
-        "rs_iniSlipRate2": 0.0,
-        "t_0": 0.02,
-        "XRef": -1.0e5,
-    }
-    loading = {"s_xx": -120.0e6, "s_xz": 75.0e6, "nuc_xz": 40.0e6}
     # thermal pressurization, of fault1d-rs-fvw-tp.yaml and SEISSOL_TP, with an
     # initial pore pressure
     thermal = {
@@ -2272,6 +2263,32 @@ def self_test():
         "tp_undrainedTPResponse": 0.1e6,
     }
     shear_zone = {"tp_halfWidthShearZone": 0.005, "tp_hydraulicDiffusivity": 4.0e-4}
+    regularized = {"pc_vstar": 0.1, "pc_prakashLength": 0.01}
+    for law, extra, pressurized in (
+        (6, regularized, False),
+        (1058, {}, False),
+        (16, {}, True),
+        (6, regularized, True),
+    ):
+        given = {"s_xx": -120.0e6, "s_xz": 72.0e6, "nuc_xz": 14.0e6}
+        given.update({"mu_s": 0.677, "mu_d": 0.525, "d_c": 0.08})
+        if law == 1058:
+            given.update({"d_c": 0.01, "s_xz": 75.0e6})
+        rupture = {"FL": law, "t_0": 0.02, "XRef": -1.0e5, **extra}
+        if pressurized:
+            given.update({"s_xx": -132.0e6, "cohesion": -4.0e6, **shear_zone})
+            rupture.update(thermal)
+        uniform(law, rupture, given)
+    parameters = {
+        "rs_f0": 0.6,
+        "rs_sr0": 1e-6,
+        "rs_b": 0.012,
+        "rs_iniSlipRate1": 1e-16,
+        "rs_iniSlipRate2": 0.0,
+        "t_0": 0.02,
+        "XRef": -1.0e5,
+    }
+    loading = {"s_xx": -120.0e6, "s_xz": 75.0e6, "nuc_xz": 40.0e6}
     for law, extra, changes, pressurized in (
         (3, {"rs_a": 0.008, "rs_sl0": 0.02}, {}, False),
         (4, {"rs_a": 0.008, "rs_sl0": 0.1}, {}, False),

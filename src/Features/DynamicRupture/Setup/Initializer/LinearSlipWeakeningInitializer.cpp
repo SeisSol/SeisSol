@@ -98,6 +98,10 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
       const auto* stressSourceOnset = layer.var<LTSLinearSlipWeakening::StressSourceOnset>(Cfg());
       const auto* stressSourceRiseTime =
           layer.var<LTSLinearSlipWeakening::StressSourceRiseTime>(Cfg());
+      // the friction law acts on the effective normal stress, from which thermal pressurization
+      // takes the pore pressure; it starts at tp_iniPressure
+      const auto initialPorePressure = static_cast<real>(
+          drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0);
 
       using namespace dr::misc::quantity_indices;
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
@@ -110,7 +114,8 @@ void LinearSlipWeakeningBimaterialInitializer::deriveInitialState(
                                                        static_cast<real>(0.0));
           regularizedStrength[ltsFace][pointIndex] =
               -cohesion[ltsFace][pointIndex] -
-              mu[ltsFace][pointIndex] * std::min(static_cast<real>(0.0), initialStress[XX]);
+              mu[ltsFace][pointIndex] *
+                  std::min(static_cast<real>(0.0), initialStress[XX] - initialPorePressure);
         }
       }
     });

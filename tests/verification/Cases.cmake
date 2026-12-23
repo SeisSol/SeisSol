@@ -959,6 +959,15 @@ seissol_add_rupture(NAME rupture-lsw-damping FL 16 FAULT fault-lsw-damping.yaml 
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4")
 seissol_add_rupture(NAME rupture-lsw-undamped FL 16 FAULT fault-lsw-undamped.yaml NO_SNAPSHOT
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4")
+# thermal pressurization, which fault1d holds against its exact solution as well; and all that a
+# slip weakening law takes at once
+set(SEISSOL_LSW_TERMS
+    "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.002"
+    ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4" ${SEISSOL_TP})
+seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw-tp.yaml NO_SNAPSHOT
+                    SET ${SEISSOL_TP})
+seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping FL 6 FAULT fault-lsw-tp-damping.yaml
+                    NO_SNAPSHOT SET ${SEISSOL_LSW_TERMS})
 
 foreach (law aging:3 slip:4)
   string(REPLACE ":" ";" law ${law})
@@ -996,11 +1005,11 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
-# thermal pressurization has no effect on slip weakening, and nonlinear radiation damping none on
-# rate and state; neither may pass unnoticed
-seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
+# the proxy of thermal pressurization does not take the pressurization itself in addition, and rate
+# and state has no nonlinear radiation damping; neither may pass unnoticed
+seissol_add_rupture(NAME rupture-lsw-tpapprox-tp FL 1058 FAULT fault-lsw-tp.yaml
                     SET ${SEISSOL_TP}
-                    EXPECT_FAILURE "needs a rate-and-state friction law")
+                    EXPECT_FAILURE "or a linear slip weakening one")
 seissol_add_rupture(NAME rupture-rs-fvw-damping FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
                     EXPECT_FAILURE "needs a linear slip weakening friction law")
@@ -1154,6 +1163,17 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-damping-restart
     REFERENCE rupture-lsw-damping
     CANDIDATE rupture-lsw-damping-restart
+    TOLERANCE 0
+    RECEIVERS volume
+    LABELS "bitwise;restart;dr")
+# the regularized strength together with the state of the thermal pressurization
+seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-restart FL 6
+                    FAULT fault-lsw-tp-damping.yaml SET ${SEISSOL_LSW_TERMS} RESTART 32 NO_SNAPSHOT
+                    LABELS restart)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-bimaterial-tp-damping-restart
+    REFERENCE rupture-lsw-bimaterial-tp-damping
+    CANDIDATE rupture-lsw-bimaterial-tp-damping-restart
     TOLERANCE 0
     RECEIVERS volume
     LABELS "bitwise;restart;dr")
@@ -1419,6 +1439,22 @@ seissol_add_fault1d(NAME fault1d-lsw-bimaterial-damping FL 6 FAULT fault1d-lsw-d
                     SET ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=2"
                         "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
                     LABELS convergence)
+# thermal pressurization: the strength heats the shear zone, the cohesion included, and the
+# nonlinear radiation damping does not; with FL=6, the strength follows the pressure with a delay
+set(SEISSOL_PRESSURIZED ${SEISSOL_TP} "DynamicRupture.tp_iniPressure=-20.0e6"
+                        ${SEISSOL_FAULT1D_TP_OUTPUT})
+seissol_add_fault1d(NAME fault1d-lsw-tp FL 16 FAULT fault1d-lsw-tp.yaml
+                    SET ${SEISSOL_PRESSURIZED}
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_TP_MASK}
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-tp-damping FL 16 FAULT fault1d-lsw-tp-damping.yaml
+                    SET ${SEISSOL_PRESSURIZED} ${SEISSOL_DAMPING} "DynamicRupture.nrd_exponent=4"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-lsw-bimaterial-tp FL 6 FAULT fault1d-lsw-tp.yaml
+                    MESH fault1d-bimaterial
+                    SET ${SEISSOL_PRESSURIZED}
+                        "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
+                    LABELS convergence)
 foreach (law aging:3 slip:4 svw:7)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1472,6 +1508,10 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw-regularized FL 6
                     FAULT fault1d-lsw-oblique.yaml
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     SET "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
+                    LABELS convergence)
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-tp FL 16 FAULT fault1d-lsw-oblique-tp.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET ${SEISSOL_PRESSURIZED}
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging FL 3 FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS}
@@ -1783,6 +1823,13 @@ seissol_add_fault1d(NAME fault2d-antiplane-rs-fvw-tp FL 103
 set_tests_properties(verification.fault2d-antiplane-rs-fvw-tp${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane-rs-fvw-tp${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
+# Linear slip weakening with thermal pressurization, which goes on weakening
+# the fault after d_c (see fault2d-antiplane-lsw-tp.yaml).
+seissol_add_fault1d(NAME fault2d-antiplane-lsw-tp FL 16
+                    FAULT fault2d-antiplane-lsw-tp.yaml MESH fault2d-periodic STEPS 2560
+                    FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
+                    SET ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT} ${SEISSOL_ANTIPLANE}
+                    LABELS convergence)
 # The Prakash-Clifton regularization of FL=6, which acts on its own here,
 # between two halves of the same solid: the strength the slip rate sees
 # follows that of linear slip weakening at the rate (|V| + v*) / L, which
@@ -1815,7 +1862,7 @@ seissol_add_fault1d(NAME fault2d-antiplane-lsw-healing FL 16 FAULT fault2d-antip
                     SET "DynamicRupture.lsw_healingThreshold=1.0" ${SEISSOL_ANTIPLANE}
                         "DynamicRupture.SlipRateOutputType=1"
                     LABELS convergence)
-foreach (name bimaterial tpapprox healing)
+foreach (name tp bimaterial tpapprox healing)
   set_tests_properties(verification.fault2d-antiplane-lsw-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        verification.exact.fault2d-antiplane-lsw-${name}${SEISSOL_VERIFICATION_SUFFIX}
                        PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

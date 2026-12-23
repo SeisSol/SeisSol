@@ -87,7 +87,8 @@ Real<Cfg>
 
 /// Residual of tau0 = ((S + D) I + V eta_ss) n with S = strength + slope * V * (eta n)_n and the
 /// traction D of a damping, relative to the trial traction. Zero for the exact solution, whatever
-/// route produced it.
+/// route produced it. `fluidPressure` is the rise of the pressure of the pore fluid, which takes
+/// compression off the fault.
 template <typename Cfg>
 Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
                            const seissol::dr::friction_law::common::SlipRateSolution<Cfg>& solution,
@@ -95,15 +96,17 @@ Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
                            Real<Cfg> traction2,
                            Real<Cfg> strength,
                            Real<Cfg> strengthSlope,
-                           Real<Cfg> dampingTraction = 0) {
+                           Real<Cfg> dampingTraction = 0,
+                           Real<Cfg> fluidPressure = 0) {
   using real = Real<Cfg>;
   const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
   const real slip1 = solution.slipRate * solution.direction1;
   const real slip2 = solution.slipRate * solution.direction2;
 
-  const real localStrength = strength +
-                             strengthSlope * normalTractionOf<Cfg>(impedanceMatrices, solution) +
-                             dampingTraction;
+  const real localStrength =
+      strength +
+      strengthSlope * (normalTractionOf<Cfg>(impedanceMatrices, solution) - fluidPressure) +
+      dampingTraction;
 
   const real residual1 =
       traction1 - (eta(1, 1) * slip1 + eta(1, 2) * slip2) - localStrength * solution.direction1;
@@ -128,6 +131,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
   using real = Real<Cfg>;
 
   using seissol::dr::friction_law::FaultStrength;
+  using seissol::dr::friction_law::PressurizedStrength;
   using seissol::dr::friction_law::common::SlipRateSolution;
   using seissol::dr::friction_law::common::solveSlipRate;
   using seissol::dr::friction_law::nrd::Damping;
@@ -215,6 +219,51 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                                dampingTraction(damping, solution.slipRate).value) < ResidualBar);
       }
     }
+  }
+
+  SUBCASE("solves its defining equations with thermal pressurization") {
+    // the heating of the step presses the fluid by up to 23 MPa, which weakens the fault while the
+    // coupling strengthens it
+    const auto impedanceMatrices = testImpedance<Cfg>();
+    constexpr real Pressurization = 0.05;
+    const PressurizedStrength<real> strength{Strength, Slope, Pressurization, 5e6};
+
+    const auto check = [&](const auto& damping, const auto& tractionOf) {
+      for (const real overshoot : {0.02, 0.1, 0.5, 1.0}) {
+        for (const real angle : {0.0, 0.7, 2.4, 4.9}) {
+          CAPTURE(overshoot);
+          CAPTURE(angle);
+          const real magnitude = Strength * (1 + overshoot);
+          const real traction1 = magnitude * std::cos(angle);
+          const real traction2 = magnitude * std::sin(angle);
+
+          SlipRateSolution<Cfg> solution{};
+          solveSlipRate<Cfg>(impAndEta,
+                             impedanceMatrices,
+                             traction1,
+                             traction2,
+                             magnitude,
+                             strength,
+                             damping,
+                             solution);
+
+          REQUIRE(solution.slipRate > 0);
+          REQUIRE(solution.strength > 5e6);
+          CHECK(slipRateResidual<Cfg>(impedanceMatrices,
+                                      solution,
+                                      traction1,
+                                      traction2,
+                                      Strength,
+                                      Slope,
+                                      tractionOf(solution.slipRate),
+                                      Pressurization * solution.strength * solution.slipRate) <
+                ResidualBar);
+        }
+      }
+    };
+    check(NoDamping{}, [](real /*slipRate*/) { return static_cast<real>(0); });
+    const Damping<real> damping{16e6, 1.2, 4};
+    check(damping, [&](real slipRate) { return dampingTraction(damping, slipRate).value; });
   }
 
   SUBCASE("the normal coupling is what closes the equations") {

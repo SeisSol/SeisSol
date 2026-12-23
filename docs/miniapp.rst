@@ -78,7 +78,7 @@ Mini SeisSol runs in the cluster mode.
 Friction laws
 ~~~~~~~~~~~~~
 
-The fault faces have the friction law of ``--friction-law``, by its number in the parameter file, with ``tp`` after it for thermal pressurization: one of ``0`` (no friction, the default), ``3``, ``4``, ``6``, ``7``, ``16``, ``33``, ``34``, ``35``, ``103``, ``1058``, and ``3tp``, ``4tp``, ``7tp``, ``103tp``.
+The fault faces have the friction law of ``--friction-law``, by its number in the parameter file, with ``tp`` after it for thermal pressurization: one of ``0`` (no friction, the default), ``3``, ``4``, ``6``, ``7``, ``16``, ``33``, ``34``, ``35``, ``103``, ``1058``, and ``3tp``, ``4tp``, ``6tp``, ``7tp``, ``16tp``, ``103tp``.
 All faces have the same parameters, those of a benchmark of the law, under a normal stress of 120 MPa (the parameters of the friction law of the parameter file, and those that the fault files give per point; from these, the initializer of the law derives its initial state, as in a simulation):
 
 =============================== ====================================================================================

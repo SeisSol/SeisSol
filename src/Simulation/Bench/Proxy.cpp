@@ -61,7 +61,7 @@ constexpr std::array<KernelName, 11> KernelNames{{
 
 /// the friction laws the proxy has parameters for, and those of them with thermal pressurization
 constexpr std::array<std::uint32_t, 11> FrictionLawTypes{0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058};
-constexpr std::array<std::uint32_t, 4> ThermalPressurizationTypes{3, 4, 7, 103};
+constexpr std::array<std::uint32_t, 6> ThermalPressurizationTypes{3, 4, 6, 7, 16, 103};
 
 /// Whether only the kernel mode runs `kernel`: a part of the loops of a cluster.
 constexpr auto kernelModeOnly(Kernel kernel) -> bool {
@@ -430,8 +430,8 @@ void checkConfig(const ProxyConfig& config) {
   if (config.frictionLaw.thermalPressurization &&
       std::ranges::find(ThermalPressurizationTypes, config.frictionLaw.type) ==
           ThermalPressurizationTypes.end()) {
-    throw std::invalid_argument("Only the friction laws of rate and state have thermal "
-                                "pressurization (3, 4, 7, 103).");
+    throw std::invalid_argument("Only the friction laws of rate and state (3, 4, 7, 103) and of "
+                                "linear slip weakening (6, 16) have thermal pressurization.");
   }
   if (!config.layer.empty() &&
       (config.mode == Mode::Engine || needsDynamicRupture(config.kernels))) {

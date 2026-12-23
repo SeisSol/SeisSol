@@ -1049,15 +1049,15 @@ struct SlipRateSolution {
  *   tau0 = ((S(V) + D(V)) I + V eta_ss) n ,   |n| = 1
  *
  * for the slip rate V and the slip direction n, where S is the strength `strength` of the fault
- * (FaultStrength) and D the traction of the nonlinear radiation damping `damping` (nrd::Damping, or
- * nrd::NoDamping for none). With an anisotropic impedance the slip is not parallel to the trial
- * traction, and the strength follows the fault-normal traction, which in turn follows the slip
- * rate. Sweeping n -> V -> n twice resolves both: the scalar equation for V that is left for a
- * given direction is solved to rounding, in closed form without damping, so only the direction has
- * to be iterated, and the first sweep alone reproduces the isotropic formula.
+ * (FaultStrength or PressurizedStrength) and D the traction of the nonlinear radiation damping
+ * `damping` (nrd::Damping, or nrd::NoDamping for none). With an anisotropic impedance the slip is
+ * not parallel to the trial traction, and the strength follows the fault-normal traction, which in
+ * turn follows the slip rate. Sweeping n -> V -> n twice resolves both: the scalar equation for V
+ * that is left for a given direction is solved to rounding, in closed form without damping, so only
+ * the direction has to be iterated, and the first sweep alone reproduces the isotropic formula.
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
- * result without damping reduces to V = (|tau0| - S) / eta.
+ * result without damping and pressurization reduces to V = (|tau0| - S) / eta.
  *
  * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
  * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a

@@ -24,18 +24,20 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 /**
  * The linear slip weakening friction laws, once for the host and the device: the hooks of a law for
  * FrictionLawDriver, which the solvers of the host (cpu::LinearSlipWeakeningLaw) and of the device
  * (gpu::LinearSlipWeakeningLaw) run. The specialization `SpecializationT` adapts the strength, the
  * state variable and the resampling of the slip rate (NoSpecialization, BiMaterialFault, TPApprox);
- * the damping `DampingT` adds a traction that depends on the slip rate (NonlinearDamping), or none
- * (Undamped).
+ * the thermal pressurization `TPMethod` supplies the pressure of the pore fluid (NoTP,
+ * ThermalPressurization); the damping `DampingT` adds a traction that depends on the slip rate
+ * (NonlinearDamping), or none (Undamped).
  */
 namespace seissol::dr::friction_law {
 
-template <typename Cfg, typename SpecializationT, typename DampingT>
+template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
 class LinearSlipWeakening {
   public:
   using real = Real<Cfg>;
@@ -53,6 +55,7 @@ class LinearSlipWeakening {
     data->forcedRuptureTime =
         layerData.var<LTSLinearSlipWeakening::ForcedRuptureTime>(Cfg(), place);
     SpecializationT::copyStorageToLocal(data, layerData, place);
+    TPMethod::copyStorageToLocal(data, layerData, place);
     DampingT::copyStorageToLocal(data, layerData, place);
   }
 
@@ -65,27 +68,57 @@ class LinearSlipWeakening {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void updateFrictionAndSlip(FrictionLawContext<Cfg, Type>& ctx,
                                                        uint32_t timeIndex) {
+    // the pressurization of this step of this face
+    alignas(pointAlignment<Cfg, Type>()) typename TPMethod::template StepCoefficients<Type>
+        tpStep{};
+    TPMethod::prepareFluidPressure(ctx, timeIndex, tpStep);
+
     // computes fault strength, which is the critical value whether active slip exists.
-    calcStrengthHook(ctx, timeIndex);
+    calcStrengthHook(ctx, tpStep, timeIndex);
     // computes resulting slip rates, traction and slip dependent on current friction
     // coefficient and strength
-    calcSlipRateAndTraction(ctx, timeIndex);
+    calcSlipRateAndTraction(ctx, tpStep, timeIndex);
     SpecializationT::storeStrength(ctx);
+    // All of the strength heats the fault, the cohesion included, but not the damping, which stands
+    // for the dissipation in the rock beside it.
+    TPMethod::finalizeFluidPressure(
+        ctx,
+        [&](std::uint32_t pointIndex) {
+          return ctx.strengthBuffer[pointIndex] *
+                 ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
+        },
+        timeIndex,
+        tpStep);
     // integrate state variable in time
     calcStateVariableHook(ctx, timeIndex);
     // compute friction coefficient based on state variable and slip
     frictionFunctionHook(ctx);
   }
 
+  /// The effective normal stress of a point before the fault slips in the sub-step, negative in
+  /// compression.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static real
+      normalStressAtRest(const FrictionLawContext<Cfg, Type>& ctx,
+                         const TPMethod::template StepCoefficients<Type>& tpStep,
+                         std::uint32_t pointIndex) {
+    return ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
+           ctx.initialStress.fluidPressure[pointIndex] +
+           ctx.faultStresses.fluidPressure[pointIndex] -
+           TPMethod::fluidPressureOffset(tpStep, pointIndex);
+  }
+
   /**
    * calculate fault strength (Uphoff eq 2.44) with addition cohesion term.
    * This is the strength at rest: how the slip rate of the sub-step changes the normal stress in an
-   * anisotropic medium is resolved exactly in calcSlipRateAndTraction, using the slope filled in
-   * below.
+   * anisotropic medium and the pressure of the pore fluid by the shear heating is resolved exactly
+   * in calcSlipRateAndTraction, using the slope filled in below.
    */
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void calcStrengthHook(FrictionLawContext<Cfg, Type>& ctx,
-                                                  uint32_t timeIndex) {
+  SEISSOL_HOSTDEVICE static void
+      calcStrengthHook(FrictionLawContext<Cfg, Type>& ctx,
+                       const TPMethod::template StepCoefficients<Type>& tpStep,
+                       uint32_t timeIndex) {
     const auto deltaT{ctx.args->deltaT[timeIndex]};
     const auto vStar{ctx.data->drParameters.vStar};
     const auto prakashLength{ctx.data->drParameters.prakashLength};
@@ -94,9 +127,7 @@ class LinearSlipWeakening {
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       auto& strength = ctx.strengthBuffer[pointIndex];
 
-      const real totalNormalStress =
-          ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
-          ctx.initialStress.fluidPressure[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+      const real totalNormalStress = normalStressAtRest(ctx, tpStep, pointIndex);
 
       strength =
           -ctx.data->cohesion[ltsFace][pointIndex] -
@@ -110,7 +141,8 @@ class LinearSlipWeakening {
                                                prakashLength,
                                                pointIndex);
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (TPMethod::Active ||
+                    model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
         // d(strength) / d(-sigma_eff). Zero while the normal stress is clamped -- note that the
         // clamp is evaluated at the uncorrected normal stress, which is second order in the
         // coupling and only matters right at the opening threshold.
@@ -127,8 +159,10 @@ class LinearSlipWeakening {
    *  also updates the directional slip1 and slip2, and the strength to the one at the slip rate
    */
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static void calcSlipRateAndTraction(FrictionLawContext<Cfg, Type>& ctx,
-                                                         uint32_t timeIndex) {
+  SEISSOL_HOSTDEVICE static void
+      calcSlipRateAndTraction(FrictionLawContext<Cfg, Type>& ctx,
+                              const TPMethod::template StepCoefficients<Type>& tpStep,
+                              uint32_t timeIndex) {
     const auto deltaT{ctx.args->deltaT[timeIndex]};
     const auto ltsFace = ctx.ltsFace;
     const auto& impAndEta = ctx.data->impAndEta[ltsFace];
@@ -150,11 +184,17 @@ class LinearSlipWeakening {
       real dirTraction2{};
       real divisor{};
 
-      if constexpr (DampingT::Active ||
+      if constexpr (TPMethod::Active || DampingT::Active ||
                     model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-        FaultStrength<real> strength{};
+        std::conditional_t<TPMethod::Active, PressurizedStrength<real>, FaultStrength<real>>
+            strength{};
         strength.atRest = ctx.strengthBuffer[pointIndex];
         strength.slope = ctx.strengthSlopeBuffer[pointIndex];
+        if constexpr (TPMethod::Active) {
+          strength.pressurization = -TPMethod::fluidPressureSlope(tpStep, pointIndex);
+          strength.floor =
+              strength.atRest + strength.slope * normalStressAtRest(ctx, tpStep, pointIndex);
+        }
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
@@ -167,8 +207,9 @@ class LinearSlipWeakening {
         slipRateMagnitude = solution.slipRate;
         dirTraction1 = solution.direction1 * solution.projectedTraction;
         dirTraction2 = solution.direction2 * solution.projectedTraction;
-        divisor = DampingT::Active ? solution.projectedTraction
-                                   : strength.atRest + solution.etaEff * slipRateMagnitude;
+        divisor = (TPMethod::Active || DampingT::Active)
+                      ? solution.projectedTraction
+                      : strength.atRest + solution.etaEff * slipRateMagnitude;
         ctx.strengthBuffer[pointIndex] = solution.strength;
       } else {
         const real strength = ctx.strengthBuffer[pointIndex];
@@ -371,9 +412,10 @@ class NoSpecialization {
   /**
    * d(strengthHook output) / d(its faultStrength argument).
    *
-   * Only needed for the anisotropic normal/shear coupling, where the fault strength depends on the
-   * slip rate of the sub-step through the normal stress. Has to be evaluated with the same
-   * localSlipRate and deltaT as the corresponding strengthHook call.
+   * Only needed where the fault strength depends on the slip rate of the sub-step, through the
+   * normal stress (the anisotropic normal/shear coupling) or the pressure of the pore fluid (the
+   * thermal pressurization). Has to be evaluated with the same localSlipRate and deltaT as the
+   * corresponding strengthHook call.
    */
   SEISSOL_HOSTDEVICE static real strengthHookSlope(real /*localSlipRate*/,
                                                    real /*deltaT*/,
@@ -387,8 +429,9 @@ class NoSpecialization {
  * Law for bimaterial faults, implements strength regularization (according to Prakash-Clifton)
  *
  * The regularized strength is a state of the fault: it relaxes towards the strength of the slip
- * weakening law in the course of a sub-step. The latter is the one under the normal stress that the
- * slip rate of the sub-step leaves, so the state is stored once that is known.
+ * weakening law in the course of a sub-step. The latter is the one under the normal stress and the
+ * pressure of the pore fluid that the slip rate of the sub-step leaves, so the state is stored once
+ * that is known.
  */
 template <typename Cfg>
 class BiMaterialFault {
