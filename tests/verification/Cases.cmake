@@ -73,6 +73,43 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;threads;taskgraph")
 
+# The outputs of the wave field and of the free surface, against receivers at
+# their points; on box48-relabel, where the free surface takes every side of a
+# cell. On two ranks, each writes its part of the output.
+seissol_add_output_check(
+    NAME output-box48
+    MESH box48-relabel
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS smoke)
+seissol_add_output_check(
+    NAME output-box48-mpi2
+    MESH box48-relabel
+    RANKS 2
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;mpi")
+# a checkpoint carries the time integrals and the displacements
+seissol_add_output_check(
+    NAME output-box48-restart
+    MESH box48-relabel
+    RESTART 8
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;checkpoint")
+# with local time stepping, every cell adds up its own time steps
+seissol_add_output_check(
+    NAME output-box48-lts
+    MESH box48-lts
+    LTS
+    TOLERANCE 0.1
+    SINGLE_TOLERANCE 0.1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;lts")
+
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
 # reaches less than 1 Pa, where the material yields at about 5 MPa. The case

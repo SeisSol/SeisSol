@@ -773,10 +773,10 @@ def read_energies(path):
 
 
 def read_elementwise(path):
-    """The elementwise fault output of a run (prefix-fault.xdmf, written with
-    the posix backend): the times of its steps, the centroids of its
-    triangles and, per attribute, its values, a row per step and a column per
-    triangle."""
+    """An output of values per cell, of the fault, the free surface or the wave
+    field (e.g. prefix-fault.xdmf, written with the posix backend): the times
+    of its steps, the centroids of its triangles or tetrahedra and, per
+    attribute, its values, a row per step and a column per cell."""
     import xml.etree.ElementTree as ElementTree
 
     import numpy as np
@@ -793,7 +793,9 @@ def read_elementwise(path):
         return np.fromfile(path.parent / item.text.strip(), dtype=dtype)
 
     first = grids[0]
-    triangles = binary(first.find("Topology/DataItem")).reshape(-1, 3)
+    topology = first.find("Topology")
+    corners = {"Triangle": 3, "Tetrahedron": 4}[topology.get("TopologyType")]
+    cells = binary(topology.find("DataItem")).reshape(-1, corners)
     vertices = binary(first.find("Geometry/DataItem")).reshape(-1, 3)
     attributes = {}
     for attribute in first.findall("Attribute"):
@@ -802,10 +804,40 @@ def read_elementwise(path):
         if items[0].get("ItemType") != "HyperSlab":
             continue
         values = binary(items[-1])
-        attributes[attribute.get("Name")] = values.reshape(-1, triangles.shape[0])[
+        attributes[attribute.get("Name")] = values.reshape(-1, cells.shape[0])[
             : len(times)
         ]
-    return times, vertices[triangles].mean(axis=1), attributes
+    return times, vertices[cells].mean(axis=1), attributes
+
+
+def read_field_output(path):
+    """An output of the wave field or of the free surface: the times of its
+    steps, its points, by cell, and per field its values by step, cell and
+    point. One of values per cell (Xdmf) has a single point in each, its
+    centroid; one of nodal values (VTKHDF) is read from a file that holds all
+    of its steps."""
+    import numpy as np
+
+    path = Path(path)
+    if path.suffix == ".xdmf":
+        times, centroids, attributes = read_elementwise(path)
+        fields = {name: values[:, :, None] for name, values in attributes.items()}
+        return np.array(times), centroids[:, None, :], fields
+
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        grid = handle["VTKHDF"]
+        times = grid["Steps/Values"][:]
+        cells = int(grid["NumberOfCells"][0])
+        points = grid["Points"][:].reshape(cells, -1, 3)
+        # (the group holds the types of the fields as well)
+        fields = {
+            name: values[:].reshape(times.size, cells, -1)
+            for name, values in grid["PointData"].items()
+            if isinstance(values, h5py.Dataset)
+        }
+    return times, points, fields
 
 
 def elementwise_receivers(times, attributes, simulation, count):
@@ -1158,6 +1190,12 @@ def _command_run(args):
         return SKIP_RETURN_CODE
     for name in files:
         shutil.copy(case_dir / name, work / Path(name).name)
+    if args.output_points is not None:
+        points = output_points(args.mesh, args.output_points)
+        (work / "receiver.dat").write_text(
+            "".join(" ".join(map(repr, map(float, p))) + "\n" for p in points),
+            encoding="utf-8",
+        )
 
     # what the run was computed from, so that a snapshot comparison can tell a
     # change of the inputs from a change of the numerics. The absolute mesh
@@ -3079,6 +3117,33 @@ def judge_deviations(thresholds, key, deviations, record_them, unavailable=None)
     return problems
 
 
+def case_to_judge(args, result):
+    """The record of the case that `args` names and the command judges; or
+    None and the return code to end with, where there is nothing to judge: a
+    skipped case skips the judgement as well, and one that failed fails it."""
+    path = Path(args.case_result)
+    case = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            (
+                f"the case was skipped: {'; '.join(case['reason'])}"
+                if case
+                else "the case left no result behind"
+            )
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return None, SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return None, 1
+    return case, 0
+
+
 def _command_exact(args):
     """Hold a rupture on a fault1d mesh against the exact solution of its 0D
     problem, a forced rupture front on fault2d against the one of the
@@ -3088,26 +3153,9 @@ def _command_exact(args):
     import fault1d
 
     result = {"name": f"exact-{args.name}"}
-    case_path = Path(args.case_result)
-    if not case_path.exists():
-        result["status"] = "skipped"
-        result["reason"] = ["the case left no result behind"]
-        record(args.result, result)
-        print("skipped: the case did not report")
-        return SKIP_RETURN_CODE
-    case = json.loads(case_path.read_text(encoding="utf-8"))
-    if case["status"] != "run":
-        result["status"] = "skipped"
-        result["reason"] = [f"the case was skipped: {'; '.join(case['reason'])}"]
-        record(args.result, result)
-        print(result["reason"][0])
-        return SKIP_RETURN_CODE
-    if case.get("problems"):
-        print(
-            "error: the case itself failed; there is nothing to compare",
-            file=sys.stderr,
-        )
-        return 1
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
 
     work = Path(args.work)
     parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
@@ -3547,26 +3595,9 @@ def _command_plastic(args):
     import numpy as np
 
     result = {"name": f"exact-{args.name}"}
-    case_path = Path(args.case_result)
-    case = (
-        json.loads(case_path.read_text(encoding="utf-8"))
-        if case_path.exists()
-        else None
-    )
-    if case is None or case["status"] != "run":
-        result["status"] = "skipped"
-        result["reason"] = [
-            "the case was skipped" if case else "the case left no result behind"
-        ]
-        record(args.result, result)
-        print(f"skipped: {result['reason'][0]}")
-        return SKIP_RETURN_CODE
-    if case.get("problems"):
-        print(
-            "error: the case itself failed; there is nothing to compare",
-            file=sys.stderr,
-        )
-        return 1
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
 
     work = Path(args.work)
     parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
@@ -3645,6 +3676,32 @@ def _command_plastic(args):
                     worst["velocity"] = _larger(
                         worst["velocity"],
                         float(np.max(np.abs(recorded))) * impedance / scale,
+                    )
+        for path in field_outputs(work, prefix, "wavefield"):
+            # what the stress loses is 2 mu times the plastic strain, whose eta is that of tau
+            times, _, fields = read_field_output(path)
+            stress, _, _ = plastic_relaxation(
+                values,
+                float(values["plastCo"]),
+                float(values["bulkFriction"]),
+                relaxation,
+                times,
+            )
+            strains = {f"ep_{c}": -stress[:, i, j] / (2.0 * mu) for i, j, c in pairs}
+            strains["eta"] = -np.expm1(-times / relaxation) * scale / (2.0 * mu)
+            for name, exact in strains.items():
+                written = [
+                    recorded
+                    for field, recorded in fields.items()
+                    if re.fullmatch(name + r"(-\d+)?", field)
+                ]
+                if not written:
+                    raise SystemExit(f"{path.name} holds no {name}")
+                for recorded in written:
+                    deviation = np.max(np.abs(recorded - exact[:, None, None]))
+                    worst["plastic-strain"] = _larger(
+                        worst.get("plastic-strain", 0.0),
+                        float(deviation) * 2.0 * mu / scale,
                     )
         if energies is not None:
             # the relaxation releases tau - tau_c along the deviator, and turns it into the
@@ -3779,6 +3836,246 @@ def _command_plastic(args):
     return 1 if problems else 0
 
 
+# --------------------------------------------------------------------------
+# outputs against receivers
+# --------------------------------------------------------------------------
+
+
+def output_points(mesh, degree):
+    """Points at which receivers can be held against the outputs of the wave
+    field and of the free surface: one strictly inside every cell of the file
+    `mesh`, and one strictly inside every face of them on the free surface.
+    There, a point has a single value, whereas the cells that share a face
+    differ on it.
+
+    Every other one is a node of an output of nodal values of the degree
+    `degree` (a vtkorder), going through its inner nodes from cell to cell,
+    and the others are centers of the subcells of an output of values per
+    cell which splits every cell, or face, into four."""
+    import itertools
+
+    import h5py
+    import minimesh
+    import numpy as np
+
+    with h5py.File(mesh, "r") as handle:
+        coords = handle["geometry"][:]
+        connect = handle["connect"][:].astype(np.int64)
+        boundary_format, _, _ = minimesh.infer_formats(handle)
+        tags = minimesh.decode_boundary(handle["boundary"][:], boundary_format)
+
+    def nodes(corners):
+        inner = itertools.product(range(1, degree), repeat=corners)
+        return [np.array(node) / degree for node in inner if sum(node) == degree]
+
+    # a tetrahedron is split at its centroid, a triangle at the middles of its edges
+    centers = {
+        4: [(np.full(4, 5.0) - 4.0 * corner) / 16.0 for corner in np.eye(4)],
+        3: [(np.ones(3) + 3.0 * corner) / 6.0 for corner in np.eye(3)]
+        + [np.full(3, 1.0 / 3.0)],
+    }
+    surface = np.nonzero(tags == minimesh.FACE_TYPES["free-surface"])
+    faces = [
+        connect[cell, list(minimesh.FACE_VERTICES[side])]
+        for cell, side in zip(*surface)
+    ]
+    points = []
+    for simplices, corners in ((connect, 4), (faces, 3)):
+        choices = (nodes(corners), centers[corners])
+        for index, simplex in enumerate(simplices):
+            choice = choices[index % 2]
+            points.append(choice[index // 2 % len(choice)] @ coords[simplex])
+    return np.array(points)
+
+
+def integration_weights(count):
+    """The weights with which the values at the first `count` of the points
+    0, 1/n, ..., 1 (n = `count`) give the integral over [0, 1], exactly for
+    polynomials of a degree below `count`."""
+    import numpy as np
+
+    nodes = np.arange(count) / count
+    powers = np.arange(count)
+    return np.linalg.solve(nodes[None, :] ** powers[:, None], 1.0 / (powers + 1.0))
+
+
+def expected_outputs(names, samples, step, substeps, global_steps):
+    """What the outputs of the wave field and of the free surface hold at the
+    receivers, by the name of the field: its values at the start of every time
+    step, by receiver, and the kind of quantity it is, which gives it a scale.
+
+    `samples` are those of the receivers (by receiver, sample and column),
+    `substeps` of them per time step, whose first one is at its start. That
+    is all there is to the unknowns and to the rotation, which the receivers
+    record as well. The outputs int-* and eps* integrate the unknowns, and the
+    strain rate, by adding up their values at the end of every time step times
+    the time step, and the displacements integrate the velocities exactly, as
+    their expansion within the time step is a polynomial in time. With time
+    steps of their own (not `global_steps`), the cells add up others, and both
+    are integrated by the trapezoidal rule."""
+    import numpy as np
+
+    starts = samples[:, ::substeps]
+    steps = samples.shape[1] // substeps
+    zero = np.zeros_like(starts[:, :1])
+    if global_steps:
+        added = step * np.cumsum(starts[:, 1:], axis=1)
+        within = samples[:, : steps * substeps].reshape(
+            samples.shape[0], steps, substeps, samples.shape[2]
+        )
+        weights = integration_weights(substeps)
+        moved = step * np.cumsum(np.einsum("j,rnjc->rnc", weights, within), axis=1)
+    else:
+        between = 0.5 * (samples[:, 1:] + samples[:, :-1]) * (step / substeps)
+        added = moved = np.cumsum(between, axis=1)[:, substeps - 1 :: substeps]
+    added = np.concatenate((zero, added), axis=1)
+    moved = np.concatenate((zero, moved), axis=1)
+
+    fields = {}
+    for column, label in enumerate(names):
+        quantity, _, simulation = label.rstrip("]").partition("[")
+        # the outputs count the fused simulations from one, the receivers from zero
+        suffix = f"-{int(simulation) + 1}" if simulation else ""
+        if quantity.startswith("eps"):
+            fields[f"{quantity}{suffix}"] = ("strain", added[:, :, column])
+        elif quantity.startswith("rot"):
+            fields[f"{quantity}{suffix}"] = ("rotation", starts[:, :, column])
+        elif quantity != "Time":
+            kind = "velocity" if quantity.startswith("v") else "stress"
+            fields[f"{quantity}{suffix}"] = (kind, starts[:, :, column])
+            fields[f"int-{quantity}{suffix}"] = (f"int-{kind}", added[:, :, column])
+            if quantity in ("v1", "v2", "v3"):
+                name = f"u{quantity[1:]}{suffix}"
+                fields[name] = ("displacement", moved[:, :, column])
+    return fields
+
+
+def field_outputs(work, prefix, kind):
+    """The outputs of the run in `work` of the kind `kind`, wavefield or
+    surface."""
+    prefix = Path(prefix)
+    pattern = re.escape(f"{prefix.name}-{kind}") + r"\.(xdmf|vtkhdf)"
+    return sorted(
+        path
+        for path in (work / prefix.parent).iterdir()
+        if re.fullmatch(pattern, path.name)
+    )
+
+
+def _command_outputs(args):
+    """Hold the outputs of the wave field and of the free surface of a case
+    against its receivers, which its run put at points of both (see
+    output_points)."""
+    import numpy as np
+
+    result = {"name": f"outputs-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    directory = work / prefix.parent
+    paths = sorted(directory.glob(f"{prefix.name}-receiver-*.dat"))
+    headers = [read_receiver_header(path) for path in paths]
+    positions = np.array(
+        [[float(header[f"x{axis}"][0]) for axis in (1, 2, 3)] for header in headers]
+    )
+    recorded = [read_receiver(path) for path in paths]
+    names = recorded[0][0]
+    samples = np.array([rows for _, rows in recorded])
+
+    step = args.timestep
+    substeps = round(step / float(parameters.get("Output", "pickdt")))
+    expected_times = np.arange(samples.shape[1]) * (step / substeps)
+    if not np.array_equal(
+        samples[:, :, 0], np.broadcast_to(expected_times, samples.shape[:2])
+    ):
+        raise SystemExit("the receivers do not sample at the parts of the time steps")
+    expected = expected_outputs(
+        names,
+        samples,
+        step,
+        substeps,
+        parameters.get("Discretization", "ClusteredLTS") == "1",
+    )
+    tolerance = (
+        args.tolerance_single
+        if case["capabilities"].get("precision") == "single"
+        else args.tolerance_double
+    )
+    # A poroelastic cell predicts a time step by a polynomial that meets the unknowns at its start
+    # only weakly. The receivers sample the predictor, and so do not record the unknowns there; the
+    # displacements integrate it as well.
+    weak_start = case["capabilities"]["equations"] == "poroelastic"
+
+    worst = {}
+    problems = []
+    outputs = []
+    missing = set(expected)
+    for kind in ("wavefield", "surface"):
+        found = field_outputs(work, prefix, kind)
+        if not found:
+            problems.append(f"the case wrote no output of the {kind}")
+        outputs += found
+    for path in outputs:
+        times, points, fields = read_field_output(path)
+        distances = np.linalg.norm(points[:, :, None] - positions, axis=3)
+        cell, point = np.unravel_index(
+            np.argmin(distances.reshape(-1, len(positions)), axis=0), points.shape[:2]
+        )
+        extent = np.max(np.ptp(points, axis=(0, 1)))
+        here = np.min(distances, axis=(0, 1)) <= 1e-9 * extent
+        label = path.name[len(prefix.name) + 1 :]
+        print(
+            f"{label}: {int(np.count_nonzero(here))} of {len(positions)} receivers at its "
+            f"points, {len(fields)} fields at {len(times)} times"
+        )
+        steps = np.rint(times / step).astype(int)
+        compared = {}
+        for name in fields.keys() & expected.keys():
+            kind, reference = expected[name]
+            # (the receivers do not sample the end of the run, which has no time step after it)
+            known = steps < reference.shape[1]
+            if not np.any(here) or not np.any(known):
+                continue
+            missing.discard(name)
+            written = fields[name][known][:, cell[here], point[here]]
+            exact = reference[here][:, steps[known]].T
+            largest, scale = compared.get(kind, (0.0, 0.0))
+            compared[kind] = (
+                _larger(largest, float(np.max(np.abs(written - exact)))),
+                max(scale, float(np.max(np.abs(exact)))),
+            )
+        if not compared:
+            problems.append(f"{label}: no value at a point and a time of the receivers")
+        for kind, (largest, scale) in compared.items():
+            deviation = largest / scale if scale > 0.0 else largest
+            worst[f"{label}:{kind}"] = deviation
+            allowed = tolerance
+            if weak_start and kind != "displacement":
+                allowed = max(tolerance, args.tolerance_weak_start)
+            if not deviation <= allowed:
+                problems.append(
+                    f"{label}: the {kind} deviates from the receivers by {deviation:.3g}, above "
+                    f"{allowed:.3g}"
+                )
+    if missing:
+        problems.append(f"nothing to compare for {', '.join(sorted(missing))}")
+    print(
+        "largest deviations from the receivers, relative to the largest value of the kind: "
+        + ", ".join(f"{key}={value:.3g}" for key, value in sorted(worst.items()))
+    )
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _command_coverage(args):
     """Check that every declared case was run somewhere, not just skipped."""
     declared = json.loads(Path(args.declared).read_text(encoding="utf-8"))
@@ -3842,6 +4139,13 @@ def main(argv=None):
     run.add_argument("--mesh", required=True)
     run.add_argument("--mesh-manifest", help="the generator's manifest of the mesh")
     run.add_argument("--parameters", required=True)
+    run.add_argument(
+        "--output-points",
+        type=int,
+        metavar="DEGREE",
+        help="put the volume receivers at points of the outputs of the wave field and of the "
+        "free surface, of nodal values of this degree and of values per cell",
+    )
     run.add_argument("--result")
     run.add_argument("--ranks", type=int, default=1)
     run.add_argument("--threads", type=int, default=1)
@@ -4078,6 +4382,27 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    outputs = commands.add_parser(
+        "outputs",
+        help="hold the outputs of the wave field and of the free surface against receivers "
+        "at their points",
+    )
+    outputs.add_argument("--name", required=True)
+    outputs.add_argument("--case-result", required=True)
+    outputs.add_argument("--work", required=True)
+    outputs.add_argument("--timestep", type=float, required=True)
+    outputs.add_argument("--tolerance-double", type=float, required=True)
+    outputs.add_argument("--tolerance-single", type=float, required=True)
+    outputs.add_argument(
+        "--tolerance-weak-start",
+        type=float,
+        default=1e-2,
+        help="the tolerance of the unknowns of a poroelastic material, whose predictor misses "
+        "them at the start of a time step",
+    )
+    outputs.add_argument("--result")
+    outputs.set_defaults(func=_command_outputs)
 
     coverage = commands.add_parser(
         "coverage", help="account for declared versus run cases"
