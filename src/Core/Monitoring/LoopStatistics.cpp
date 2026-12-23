@@ -17,12 +17,12 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <ctime>
 #include <iterator>
 #include <mpi.h>
 #include <mutex>
+#include <optional>
 #include <string>
 // clock_gettime is POSIX and only declared by the C header
 #include <time.h> // NOLINT(modernize-deprecated-headers)
@@ -184,34 +184,16 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
 
   seissol::Mpi::mpi.allreduceContainer(sums, MPI_SUM, comm);
 
-  auto regressionCoeffs = std::vector<double>(2 * nRegions);
-  auto stderror = std::vector<double>(nRegions, 0.0);
+  // time = constant + slope * numIters, over the samples of all ranks
+  std::vector<std::optional<seissol::statistics::Regression>> regressions;
+  regressions.reserve(nRegions);
   for (unsigned region = 0; region < nRegions; ++region) {
-    const double x = getNumIters(region);
-    const double x2 = getNumItersSquared(region);
-    const double xy = getTimeTimesNumIters(region);
-    const double y = getTime(region);
-    const double y2 = getTimeSquared(region);
-    const double n = getNumberOfSamples(region);
-
-    const double det = n * x2 - x * x;
-    const double constant = (x2 * y - x * xy) / det;
-    const double slope = (-x * y + n * xy) / det;
-    regressionCoeffs[2 * region + 0] = constant;
-    regressionCoeffs[2 * region + 1] = slope;
-
-    // for each sample, do:
-    // error = time - (constant + slope * numIters)
-    // stderror[region] += error * error
-    // sum up over all samples over all ranks (i.e. MPI_Reduce)
-
-    // that can be replaced by (including the MPI operation):
-    // error * error = constant * constant + slope * slope * numIters * numIters + time * time - 2 *
-    // constant * time - 2 * slope * numIters * time + 2 * constant * slope * numIters thus, by
-    // summing up error * error over all samples (and using x, x2, xy, y, y2):
-
-    stderror[region] = constant * constant + slope * slope * x2 + y2 - 2 * constant * y -
-                       2 * slope * xy + 2 * constant * slope * x;
+    regressions.push_back(seissol::statistics::regression({.x = getNumIters(region),
+                                                           .x2 = getNumItersSquared(region),
+                                                           .xy = getTimeTimesNumIters(region),
+                                                           .y = getTime(region),
+                                                           .y2 = getTimeSquared(region),
+                                                           .n = getNumberOfSamples(region)}));
   }
 
   if (rank == 0) {
@@ -221,24 +203,25 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
       if (!regions_[region].includeInSummary) {
         continue;
       }
-      const double x = getNumIters(region);
-      const double x2 = getNumItersSquared(region);
       const double y = getTime(region);
       const double n = getNumberOfSamples(region);
 
-      const double xm = x / n;
-      const double xv = x2 - 2 * x * xm + xm * xm;
-
-      // https://en.wikipedia.org/wiki/Simple_linear_regression#Normality_assumption
-      const double se = std::sqrt((stderror[region] / (n - 2)) / xv);
-
-      const auto names = std::vector<std::string>{"constant", "per element"};
       logInfo() << regions_[region].name << "(total time):" << y
                 << "s ( =" << UnitTime.formatTime(y).c_str() << ")";
-      for (unsigned c = 0; c < 2; ++c) {
-        logInfo() << regions_[region].name << "(" << names[c]
-                  << "):" << regressionCoeffs[2 * region + c] << "(sample size:" << n
-                  << ", standard error:" << se << ")";
+
+      const std::string constant = "constant";
+      const std::string perElement = "per element";
+      if (const auto& regression = regressions[region]; regression.has_value()) {
+        logInfo() << regions_[region].name << "(" << constant << "):" << regression->constant
+                  << "(sample size:" << n << ", standard error:" << regression->constantError
+                  << ")";
+        logInfo() << regions_[region].name << "(" << perElement << "):" << regression->slope
+                  << "(sample size:" << n << ", standard error:" << regression->slopeError << ")";
+      } else if (n > 0) {
+        // e.g. one cluster on one rank: all loops run over the same elements
+        logInfo() << regions_[region].name << "(" << perElement << "):" << y / getNumIters(region)
+                  << "(sample size:" << n
+                  << ", no regression: the loops do not differ in their size)";
       }
       totalTime += y;
     }
@@ -252,21 +235,18 @@ json::Value LoopStatistics::printSummary(MPI_Comm comm) {
   result["loadImbalance"] = loadImbalance;
   auto& regions = result["regions"] = json::Value::object();
   for (unsigned region = 0; region < nRegions; ++region) {
-    const double x = getNumIters(region);
-    const double x2 = getNumItersSquared(region);
-    const double n = getNumberOfSamples(region);
-    const double xm = x / n;
-    const double xv = x2 - 2 * x * xm + xm * xm;
     auto& entry = regions[regions_[region].name];
     entry["includedInTotal"] = regions_[region].includeInSummary;
     entry["time"] = monitoring::toJson(regionTimes[region]);
-    entry["iterations"] = x;
-    entry["samples"] = n;
+    entry["iterations"] = getNumIters(region);
+    entry["samples"] = getNumberOfSamples(region);
     // the regions outside of the total time count no elements, but states
-    if (regions_[region].includeInSummary) {
-      entry["regression"]["constant"] = regressionCoeffs[2 * region + 0];
-      entry["regression"]["perElement"] = regressionCoeffs[2 * region + 1];
-      entry["regression"]["standardError"] = std::sqrt((stderror[region] / (n - 2)) / xv);
+    const auto& regression = regressions[region];
+    if (regions_[region].includeInSummary && regression.has_value()) {
+      entry["regression"]["constant"] = regression->constant;
+      entry["regression"]["constantError"] = regression->constantError;
+      entry["regression"]["perElement"] = regression->slope;
+      entry["regression"]["perElementError"] = regression->slopeError;
     }
   }
   return result;

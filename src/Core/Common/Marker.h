@@ -19,6 +19,19 @@
 #endif
 #define SEISSOL_HOSTDEVICE SEISSOL_DEVICE SEISSOL_HOST
 
+// For loops that are to be vectorized, which a call that remains in them prevents: a function that
+// is inlined into every caller, however large, and one that everything it calls is inlined into.
+#if defined(__GNUC__) || defined(__clang__)
+#define SEISSOL_ALWAYS_INLINE __attribute__((always_inline)) inline
+#else
+#define SEISSOL_ALWAYS_INLINE inline
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__CUDACC__) && !defined(__HIP__)
+#define SEISSOL_FLATTEN __attribute__((flatten))
+#else
+#define SEISSOL_FLATTEN
+#endif
+
 // unused for CPU-only builds
 #ifdef ACL_DEVICE
 #define SEISSOL_GPU_PARAM

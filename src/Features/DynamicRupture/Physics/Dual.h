@@ -9,8 +9,10 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_PHYSICS_DUAL_H_
 
 #include "Core/Common/Marker.h"
+#include "Core/Numerical/VectorMath.h"
 
 #include <cmath>
+#include <concepts>
 #include <numbers>
 #include <type_traits>
 
@@ -32,11 +34,12 @@ namespace seissol::dr::friction_law {
  * variable is a small perturbation on a large constant and differencing it loses every digit in
  * single precision.
  *
- * The type is trivially copyable and every operation is inlined, so it goes through device code
- * and vectorised loops as a pair of scalars. Inlined is also the only way it goes through them: a
- * SIMD clone (`omp declare simd`) can neither take nor return a struct, so a function that a dual
- * number passes through carries no such declaration -- GCC would warn at every instantiation with
- * a dual -- and is vectorised as part of the loop it is inlined into.
+ * The type is trivially copyable (but for x86-64 with Clang, see below) and every operation is
+ * inlined, so it goes through device code and vectorised loops as a pair of scalars. Inlined is
+ * also the only way it goes through them: a SIMD clone (`omp declare simd`) can neither take nor
+ * return a struct, so a function that a dual number passes through carries no such declaration --
+ * GCC would warn at every instantiation with a dual -- and is vectorised as part of the loop it is
+ * inlined into.
  *
  * First order only: nesting a dual inside a dual would give second derivatives, but the elementary
  * functions below reach for the standard library by qualified name, which a nested value would not
@@ -52,6 +55,21 @@ struct Dual {
   T derivative{};
 
   Dual() = default;
+
+#if defined(__clang__) && defined(__x86_64__) && !defined(__clang_analyzer__)
+  // Two floats that are trivial to copy come back from a function in one vector register, as Clang
+  // has it even in a function that it inlines. Where they come from different branches, they stay
+  // such a vector, and the loop around them is not vectorized any more. With copy operations of its
+  // own, a dual number comes back in memory, and turns into two variables where it is inlined.
+  // (clang-tidy, which defines __clang_analyzer__, is to see a type that is passed by value.)
+  SEISSOL_HOSTDEVICE constexpr Dual(const Dual& other)
+      : value(other.value), derivative(other.derivative) {}
+  SEISSOL_HOSTDEVICE constexpr Dual& operator=(const Dual& other) {
+    value = other.value;
+    derivative = other.derivative;
+    return *this;
+  }
+#endif
 
   /// a constant: it carries no dependence on the differentiation variable
   // NOLINTNEXTLINE(misc-explicit-constructor)
@@ -200,8 +218,8 @@ SEISSOL_HOSTDEVICE bool isinf(Dual<T> a) {
 // ---------------------------------------------------------------------------
 
 template <typename T>
-SEISSOL_HOSTDEVICE Dual<T> exp(Dual<T> a) {
-  const T e = std::exp(a.value);
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Dual<T> exp(Dual<T> a) {
+  const T e = vmath::exp(a.value);
   return {e, e * a.derivative};
 }
 template <typename T>
@@ -214,14 +232,14 @@ SEISSOL_HOSTDEVICE Dual<T> exp2(Dual<T> a) {
 /// exponentially small and, in the state variable it integrates, multiplies a bounded steady state;
 /// a second exp for the sake of it would cost one transcendental per Newton step.
 template <typename T>
-SEISSOL_HOSTDEVICE Dual<T> expm1(Dual<T> a) {
-  const T e = std::expm1(a.value);
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Dual<T> expm1(Dual<T> a) {
+  const T e = vmath::expm1(a.value);
   return {e, (e + T(1)) * a.derivative};
 }
 
 template <typename T>
-SEISSOL_HOSTDEVICE Dual<T> log(Dual<T> a) {
-  return {std::log(a.value), a.derivative / a.value};
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Dual<T> log(Dual<T> a) {
+  return {vmath::log(a.value), a.derivative / a.value};
 }
 template <typename T>
 SEISSOL_HOSTDEVICE Dual<T> log2(Dual<T> a) {
@@ -240,6 +258,16 @@ template <typename T>
 SEISSOL_HOSTDEVICE Dual<T> sqrt(Dual<T> a) {
   const T s = std::sqrt(a.value);
   return {s, a.derivative / (T(2) * s)};
+}
+/// the eighth root, of a scalar and of a dual number
+template <std::floating_point T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE T eighthRoot(T a) {
+  return std::sqrt(std::sqrt(std::sqrt(a)));
+}
+template <typename T>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Dual<T> eighthRoot(Dual<T> a) {
+  const T r = eighthRoot(a.value);
+  return {r, r / (T(8) * a.value) * a.derivative};
 }
 template <typename T>
 SEISSOL_HOSTDEVICE Dual<T> cbrt(Dual<T> a) {
@@ -339,8 +367,8 @@ SEISSOL_HOSTDEVICE Dual<T> tanh(Dual<T> a) {
 /// range, where 1 + v*v has long overflowed and would hand the inversion a zero derivative -- and
 /// with it an infinite step. hypot costs about a fifth of the asinh it accompanies.
 template <typename T>
-SEISSOL_HOSTDEVICE Dual<T> asinh(Dual<T> a) {
-  return {std::asinh(a.value), a.derivative / std::hypot(T(1), a.value)};
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Dual<T> asinh(Dual<T> a) {
+  return {vmath::asinh(a.value), a.derivative / vmath::hypot1(a.value)};
 }
 /// two square roots rather than sqrt(v*v - 1): the product form neither overflows at a large
 /// argument nor cancels as the argument approaches one
