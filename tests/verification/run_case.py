@@ -1994,8 +1994,8 @@ def _mirrored_along_y(spec):
 
 
 def _fault1d_groups(manifest):
-    """The material groups at x < 0 and at x > 0 of a fault1d mesh, which may
-    be periodic across the fault as well, and mirrored along y (see
+    """The material groups at x < 0 and those at x > 0 of a fault1d mesh, which
+    may be periodic across the fault as well, and mirrored along y (see
     _mirrored_along_y)."""
     spec = manifest["spec"]
     origin = spec["origin"] or [-0.5 * length for length in spec["size"]]
@@ -2013,10 +2013,24 @@ def _fault1d_groups(manifest):
     splits = [list(plane) for plane in spec["group_splits"]]
     base = spec["group_base"]
     if not splits:
-        return base, base
+        return (base,), (base,)
     if splits == [["x", None]]:
-        return base, base + 1
-    raise SystemExit(f"{manifest['name']}: groups split elsewhere than at the fault")
+        return (base,), (base + 1,)
+    if len(splits) == 1 and splits[0][0] in ("y", "z"):
+        # at right angles to the fault, both groups lie on either side of it
+        return (base, base + 1), (base, base + 1)
+    raise SystemExit(f"{manifest['name']}: the groups split in more than one plane")
+
+
+def _uniform_group(materials, groups):
+    """A group that stands for all of `groups`, which hold the same medium in the
+    constant maps `materials` (see fault1d.read_constant_maps)."""
+    media = [
+        {**materials.get(None, {}), **materials.get(group, {})} for group in groups
+    ]
+    if any(medium != media[0] for medium in media):
+        raise SystemExit("the medium varies along the fault, which is not uniform then")
+    return groups[0]
 
 
 def _larger(first, second):
@@ -3217,7 +3231,9 @@ def _command_exact(args):
             ("xref", "yref", "zref"), turned_point(rupture, rotation.T)
         ):
             rupture[name] = repr(float(value))
-    left, right = _fault1d_groups(manifest)
+    left, right = (
+        _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
+    )
     if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]

@@ -146,7 +146,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault2d-periodic mat48 periodicx72 periodic162 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial)
+                fault1d-long fault1d-long-bimaterial fault1d-across)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -214,10 +214,11 @@ add_test(NAME verification.faultreceivers
                  ${SEISSOL_MINIMESH_DIR}/fault1d.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long.puml.h5
-                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5)
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5)
 set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
-                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial"
+                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
                      LABELS "verification;smoke;dr")
 
 # the receivers of the rupture front along y, spread out along it
