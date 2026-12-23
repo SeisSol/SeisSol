@@ -11,9 +11,10 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/MultipleSimulations.h"
-#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -28,12 +29,15 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
+#include <type_traits>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "Core/Memory/Tree/Layer.h"
 #include "DeviceAux/PlasticityAux.h"
+#include "Features/Plasticity/Solver/Storage.h"
+#include "WavePropagation/Solver/Storage.h"
 using namespace device;
 #endif
 
@@ -43,7 +47,7 @@ using namespace device;
 
 namespace seissol::kernels {
 template <typename Cfg>
-std::size_t
+PlasticityOutcome
     Plasticity<Cfg>::computePlasticity(real oneMinusIntegratingFactor,
                                        const GlobalData<Cfg>* global,
                                        const seissol::model::PlasticityData<Cfg>* plasticityData,
@@ -51,10 +55,26 @@ std::size_t
                                        real* pstrain) {
   // a material without the stresses of a solid has nothing that yields
   if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
-    return 0;
+    return {};
   }
 
   assert(reinterpret_cast<uintptr_t>(degreesOfFreedom) % Vectorsize == 0);
+
+  // The stress of the waves is far below what most cells can take; a bound of it at the nodes takes
+  // a small part of the time of the nodes themselves.
+  alignas(Alignment) real stressBound[tensor::stressBound<Cfg>::size()]{};
+  kernel::plBoundStress<Cfg> boundKrnl;
+  boundKrnl.bindGlobals(*global);
+  boundKrnl.QStress = degreesOfFreedom;
+  boundKrnl.stressBound = stressBound;
+  boundKrnl.execute();
+  bool mayYield = false;
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    mayYield = mayYield || stressBound[sim] > plasticityData->yieldMargin[sim];
+  }
+  if (!mayYield) {
+    return {};
+  }
 
   alignas(Alignment) real qStressNodal[tensor::QStressNodal<Cfg>::size()]{};
 
@@ -145,46 +165,83 @@ std::size_t
     for (std::size_t i = 0; i < tensor::QStress<Cfg>::size(); ++i) {
       degreesOfFreedom[i] += stressUpdate[i];
     }
-
-    return 1;
   }
-  return 0;
+  return {.checked = true, .yielded = adjust != 0};
 }
 
 template <typename Cfg>
 void Plasticity<Cfg>::computePlasticityBatched(
-    SEISSOL_GPU_PARAM real timeStepWidth,
-    SEISSOL_GPU_PARAM real tV,
+    SEISSOL_GPU_PARAM double timeStepWidth,
+    SEISSOL_GPU_PARAM double tV,
     SEISSOL_GPU_PARAM const GlobalData<Cfg>* global,
-    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM seissol::model::PlasticityData<Cfg>* plasticityData,
-    SEISSOL_GPU_PARAM std::size_t* yieldCounter,
-    SEISSOL_GPU_PARAM unsigned* isAdjustableVector,
+    SEISSOL_GPU_PARAM LTS::Layer& layer,
+    SEISSOL_GPU_PARAM std::int32_t* steps,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
-  // a material without the stresses of a solid has nothing that yields
-  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+  using namespace seissol::recording;
+  constexpr auto OnDevice = initializer::AllocationPlace::Device;
+
+  auto& table = layer.getConditionalTable();
+  const ConditionalKey key(*KernelNames::Plasticity);
+  if (!table.contains(key)) {
     return;
   }
+  auto& entry = table[key];
 
-  using namespace seissol::recording;
+  // the batch holds only the cells with plasticity, by their number in the layer
+  auto* batch = entry.get<unsigned>(inner_keys::Indices::Id::Cells);
+  const unsigned* cells = batch->getDeviceDataPtr();
+  const std::size_t numElements = batch->getSize();
+  const auto* plasticity = layer.var<LTSPlasticity::Plasticity>(Cfg(), OnDevice);
+  const auto oneMinusIntegratingFactor = static_cast<real>(computeRelaxTime(tV, timeStepWidth));
 
-  // the number of nodes is that of the plasticity point set and need not be the number of basis
-  // functions; buffers and kernels take it from QStressNodal
-  static_assert(tensor::QStressNodal<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
-                    tensor::v<Cfg>::Shape[0],
-                "nodal stresses and Vandermonde matrix must have the same number of nodes");
-  static_assert(tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>] == tensor::v<Cfg>::Shape[1],
-                "modal dofs and Vandermonde matrix must have the same number of basis functions");
+  // (the generator writes neither for a material without the stresses of a solid)
+  if constexpr (!std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
+    using CellPlasticity = seissol::model::PlasticityData<Cfg>;
+    static_assert(sizeof(CellPlasticity) % sizeof(real) == 0,
+                  "the parameters of the next cell lie a whole number of values further on");
+    constexpr std::size_t ParameterDistance = sizeof(CellPlasticity) / sizeof(real);
+    constexpr std::size_t StrainDistance = sizeof(LTSPlasticity::PStrainArray<Cfg>) / sizeof(real);
+    auto* strains = reinterpret_cast<real*>(layer.var<LTSPlasticity::PStrain>(Cfg(), OnDevice));
 
-  const ConditionalKey key(*KernelNames::Plasticity);
-  auto* defaultStream = runtime.stream();
+    kernel::gpu_plasticity<Cfg> krnl;
+    krnl.bindGlobals(*global);
+    krnl.oneMinusIntegratingFactor = oneMinusIntegratingFactor;
+    krnl.QStress = reinterpret_cast<real*>(layer.var<LTS::Dofs>(Cfg(), OnDevice));
+    krnl.stride_QStress = tensor::Q<Cfg>::size();
+    krnl.pstrain = strains;
+    krnl.stride_pstrain = StrainDistance;
+    krnl.QEtaNodal = strains + tensor::QStressNodal<Cfg>::size();
+    krnl.stride_QEtaNodal = StrainDistance;
+    krnl.initialLoading = plasticity->initialLoading;
+    krnl.stride_initialLoading = ParameterDistance;
+    krnl.cohesionTimesCosAngularFriction = plasticity->cohesionTimesCosAngularFriction;
+    krnl.stride_cohesionTimesCosAngularFriction = ParameterDistance;
+    krnl.sinAngularFriction = plasticity->sinAngularFriction;
+    krnl.stride_sinAngularFriction = ParameterDistance;
+    krnl.mufactor = plasticity->mufactor;
+    krnl.stride_mufactor = ParameterDistance;
+    krnl.yieldMargin = plasticity->yieldMargin;
+    krnl.stride_yieldMargin = ParameterDistance;
+    krnl.checkedSteps = steps;
+    krnl.stride_checkedSteps = 1;
+    krnl.yieldedSteps = steps + layer.size();
+    krnl.stride_yieldedSteps = 1;
+    krnl.elementIndices = cells;
+    krnl.numElements = numElements;
+    krnl.streamPtr = runtime.stream();
+    krnl.execute();
+  } else if constexpr (!std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>) {
+    // the number of nodes is that of the plasticity point set and need not be the number of basis
+    // functions; buffers and kernels take it from QStressNodal
+    static_assert(tensor::QStressNodal<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
+                      tensor::v<Cfg>::Shape[0],
+                  "nodal stresses and Vandermonde matrix must have the same number of nodes");
+    static_assert(tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>] == tensor::v<Cfg>::Shape[1],
+                  "modal dofs and Vandermonde matrix must have the same number of basis functions");
 
-  if (table.contains(key)) {
-    const auto oneMinusIntegratingFactor = computeRelaxTime(tV, timeStepWidth);
-
-    auto& entry = table[key];
-    const size_t numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+    auto* stream = runtime.stream();
+    auto* isAdjustableVector = layer.var<LTSPlasticity::FlagScratch>(OnDevice);
 
     // Convert modal to nodal
     real** modalStressTensors = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
@@ -198,30 +255,27 @@ void Plasticity<Cfg>::computePlasticityBatched(
     m2nKrnl.QStress = const_cast<const real**>(modalStressTensors);
     m2nKrnl.QStressNodal = nodalStressTensors;
     m2nKrnl.initialLoading = const_cast<const real**>(initLoad);
-    m2nKrnl.streamPtr = defaultStream;
+    m2nKrnl.streamPtr = stream;
     m2nKrnl.numElements = numElements;
     m2nKrnl.execute();
 
     real** pstrains = entry.get<real*>(inner_keys::Wp::Id::Pstrains)->getDeviceDataPtr();
-    // the batch holds only the plastic cells; plasticityData is indexed by the layer cell
-    const unsigned* cellIndices =
-        table[key].get<unsigned>(inner_keys::Indices::Id::Cells)->getDeviceDataPtr();
 
     device::aux::plasticity::plasticityNonlinear(nodalStressTensors,
                                                  pstrains,
                                                  isAdjustableVector,
-                                                 yieldCounter,
-                                                 plasticityData,
-                                                 cellIndices,
+                                                 steps + layer.size(),
+                                                 plasticity,
+                                                 cells,
                                                  oneMinusIntegratingFactor,
                                                  numElements,
-                                                 defaultStream);
+                                                 stream);
 
     kernel::gpu_plConvertToModal<Cfg> n2mKrnl;
     n2mKrnl.bindGlobals(*global);
     n2mKrnl.QStressNodal = const_cast<const real**>(nodalStressTensors);
     n2mKrnl.QStress = modalStressTensors;
-    n2mKrnl.streamPtr = defaultStream;
+    n2mKrnl.streamPtr = stream;
     n2mKrnl.flags = isAdjustableVector;
     n2mKrnl.numElements = numElements;
     n2mKrnl.execute();
@@ -232,7 +286,7 @@ void Plasticity<Cfg>::computePlasticityBatched(
 }
 
 template <typename Cfg>
-std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
+PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor) {
   // reset flops
   PerformanceEstimate check;
   PerformanceEstimate yield;
@@ -240,9 +294,16 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   // (the nodes the kernels go over, not the storage of the tensors, which may be longer)
   constexpr auto NumTotalPoints = multisim::linearDim<Cfg, init::QStressNodal<Cfg>>();
 
+  // the chain of kernels on the device, if there is one (see computePlasticityBatched)
+  constexpr bool DeviceChain = !std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>;
+
   // flops from checking, i.e. outside if (adjust) {}
-  check +=
-      SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToNodal<Cfg>, kernel::gpu_plConvertToNodal<Cfg>)();
+  if constexpr (DeviceChain) {
+    check +=
+        SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToNodal<Cfg>, kernel::gpu_plConvertToNodal<Cfg>)();
+  } else {
+    check += PerformanceEstimate::fromKernel<kernel::plConvertToNodal<Cfg>>();
+  }
 
   // compute mean stress
   check += PerformanceEstimate::fromKernel<kernel::plComputeMean<Cfg>>();
@@ -260,8 +321,12 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   // check for yield (NOT counted, as it would require counting the number of yielding points)
 
   // flops from plastic yielding, i.e. inside if (adjust) {}
-  yield +=
-      SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToModal<Cfg>, kernel::gpu_plConvertToModal<Cfg>)();
+  if constexpr (DeviceChain) {
+    yield +=
+        SEISSOL_KERNEL_ESTIMATE(kernel::plConvertToModal<Cfg>, kernel::gpu_plConvertToModal<Cfg>)();
+  } else {
+    yield += PerformanceEstimate::fromKernel<kernel::plConvertToModal<Cfg>>();
+  }
 
   // manually counted
   constexpr auto NumStresses = NumTotalPoints * model::plasticity::StressComponents;
@@ -270,8 +335,14 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   yield.nonzeroFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
   yield.hardwareFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
 
-  return {check, yield};
+  if (executor == Executor::Device && DeviceChain) {
+    return {.cell = check, .check = {}, .yield = yield};
+  }
+  return {.cell = PerformanceEstimate::fromKernel<kernel::plBoundStress<Cfg>>(),
+          .check = check,
+          .yield = yield};
 }
+
 #define SEISSOL_INSTANTIATE(Cfg) template class Plasticity<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

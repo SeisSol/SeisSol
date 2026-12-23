@@ -105,8 +105,9 @@ class KernelBench : public LoopBench {
   kernels::DynamicRupture<Cfg> dynRupKernel_;
 
   parallel::runtime::StreamRuntime runtime_;
-  //! the cells that yielded (on the device)
-  memory::MemkindArray<std::size_t> yielded_;
+  //! for each cell, the steps in which the device checked its nodes for yielding, and behind them,
+  //! those in which it yielded
+  memory::MemkindArray<std::int32_t> plasticSteps_;
   //! the friction law on the host and on the device, which reads the time from the clock there
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolverDevice_;
@@ -122,7 +123,9 @@ class KernelBench : public LoopBench {
 template <typename Cfg>
 KernelBench<Cfg>::KernelBench(const BenchSetup& setup)
     : onDevice_(setup.executor == Executor::Device), data_(setup),
-      yielded_(1, isDeviceOn() ? memory::Memkind::DeviceGlobalMemory : memory::Memkind::Standard) {
+      plasticSteps_(2 * setup.cells,
+                    isDeviceOn() ? memory::Memkind::DeviceGlobalMemory
+                                 : memory::Memkind::Standard) {
   const auto globalData = data_.globalData().template get<Cfg>();
   spacetimeKernel_.setGlobalData(globalData);
   timeKernel_.setGlobalData(globalData);
@@ -165,10 +168,11 @@ void KernelBench<Cfg>::computeEstimates() {
   }
 
   if (data_.plasticity() != CellPlasticity::None) {
-    const auto [check, yield] = kernels::Plasticity<Cfg>::metrics();
-    plasticityEstimate_ = check * layer.size();
+    const auto estimate =
+        kernels::Plasticity<Cfg>::metrics(onDevice_ ? Executor::Device : Executor::Host);
+    plasticityEstimate_ = estimate.cell * layer.size();
     if (data_.plasticity() == CellPlasticity::Yield) {
-      plasticityEstimate_ += yield * layer.size();
+      plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
 }
@@ -509,23 +513,12 @@ template <typename Cfg>
 void KernelBench<Cfg>::runPlasticityDevice() {
 #ifdef ACL_DEVICE
   LTS::Layer& layer = data_.cells();
-  auto& dataTable = layer.getConditionalTable();
-  auto* plasticity =
-      layer.var<LTSPlasticity::Plasticity>(Cfg(), initializer::AllocationPlace::Device);
-  auto* isAdjustableVector =
-      layer.var<LTSPlasticity::FlagScratch>(initializer::AllocationPlace::Device);
   const auto* global = &data_.globalData().template onDevice<Cfg>();
 
   const auto key = initializer::GraphKey(ComputeGraphType::Plasticity, Timestep);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    kernels::Plasticity<Cfg>::computePlasticityBatched(Timestep,
-                                                       RelaxationTime,
-                                                       global,
-                                                       dataTable,
-                                                       plasticity,
-                                                       yielded_.data(),
-                                                       isAdjustableVector,
-                                                       runtime);
+    kernels::Plasticity<Cfg>::computePlasticityBatched(
+        Timestep, RelaxationTime, global, layer, plasticSteps_.data(), runtime);
   });
 #endif
 }

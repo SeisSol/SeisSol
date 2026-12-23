@@ -120,11 +120,11 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : executor_(setup.execu
   if (data_.plasticity() != CellPlasticity::None) {
     waveCluster_->addCellStage(std::make_unique<kernels::PlasticityStage<Cfg>>(
         flopCounter_, RelaxationTime, data_.globalData().template get<Cfg>(), layer));
-    // every cell is checked, and yields with the data that make it yield
-    const auto [check, yield] = kernels::Plasticity<Cfg>::metrics();
-    plasticityEstimate_ = check * layer.size();
+    // with the data that make the cells yield, every cell does
+    const auto estimate = kernels::Plasticity<Cfg>::metrics(executor_);
+    plasticityEstimate_ = estimate.cell * layer.size();
     if (data_.plasticity() == CellPlasticity::Yield) {
-      plasticityEstimate_ += yield * layer.size();
+      plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
 
