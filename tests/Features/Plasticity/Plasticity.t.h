@@ -176,7 +176,9 @@ class ShearedPlasticityCell {
     model::ElasticMaterial material;
     material.mu = Mu;
     material.lambda = Mu;
-    const model::PlasticityData<Cfg> plasticityData(perSimulation, &material, true);
+    std::array<double, model::PlasticityData<Cfg>::PointCount> muBar{};
+    muBar.fill(material.getMuBar());
+    const model::PlasticityData<Cfg> plasticityData(perSimulation, muBar, true);
 
     dofs_.fill(0);
     pstrain_.fill(0);

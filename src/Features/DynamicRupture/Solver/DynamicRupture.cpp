@@ -21,28 +21,31 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <vector>
 #include <yateto.h>
 #include <yateto/InitTools.h>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <Device/device.h>
 #include <cstddef>
-#include <vector>
 #endif
 
 #ifndef ACL_DEVICE
 #include <utils/logger.h>
 #endif
 
-GENERATE_HAS_MEMBER(I)
+GENERATE_HAS_MEMBER(faceTraceNeighbor)
 
 namespace seissol::kernels {
 
@@ -56,7 +59,6 @@ void DynamicRupture<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   krnlPrototype_.bindGlobals(*global.onHost);
 #ifdef ACL_DEVICE
   assert(global.onDevice != nullptr);
-  gpuKrnlPrototype_.bindGlobals(*global.onDevice);
   gpuCombinedKrnlPrototype_.bindGlobals(*global.onDevice);
 #endif
 
@@ -65,170 +67,128 @@ void DynamicRupture<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
 
 template <typename Cfg>
 void DynamicRupture<Cfg>::spaceTimeInterpolation(
-    const DRFaceInformation& faceInfo,
     const DRGodunovData<Cfg>* godunovData,
     const real* timeDerivativePlus,
     const real* timeDerivativeMinus,
     real qInterpolatedPlus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
     real qInterpolatedMinus[dr::misc::TimeSteps<Cfg>][seissol::tensor::QInterpolated<Cfg>::size()],
-    const real* timeDerivativePlusPrefetch,
-    const real* timeDerivativeMinusPrefetch,
-    const real* coeffs) {
-  // The dynamic rupture families are indexed by the side and the face relation. Relation 0
+    const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs) {
+  // The lift of the fault into a cell is indexed by the side and the face relation. Relation 0
   // addresses the plus side, relation 1 the minus side at a zero face orientation index, which the
   // canonical vertex numbering guarantees on every interior face.
   static_assert(std::size(dynamicRupture::kernel::nodalFlux<Cfg>::ExecutePtrs) ==
                 Cell::NumFaces * dr::misc::NumFaceRelations);
-  static_assert(
-      std::size(
-          dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg>::ExecutePtrs) ==
-      Cell::NumFaces * dr::misc::NumFaceRelations);
-  static_assert(std::size(tensor::V3mTo2n<Cfg>::Size) ==
-                Cell::NumFaces * dr::misc::NumFaceRelations);
   static_assert(std::size(tensor::V3mTo2nTWDivM<Cfg>::Size) ==
                 Cell::NumFaces * dr::misc::NumFaceRelations);
 
-  // assert alignments
   assert(timeDerivativePlus != nullptr);
   assert(timeDerivativeMinus != nullptr);
-  assert((reinterpret_cast<uintptr_t>(timeDerivativePlus)) % Vectorsize == 0);
-  assert((reinterpret_cast<uintptr_t>(timeDerivativeMinus)) % Vectorsize == 0);
   assert((reinterpret_cast<uintptr_t>(&qInterpolatedPlus[0])) % Vectorsize == 0);
   assert((reinterpret_cast<uintptr_t>(&qInterpolatedMinus[0])) % Vectorsize == 0);
-  static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size(),
-                "The tensors Q and I need to match in size");
 
-  alignas(PagesizeStack) real degreesOfFreedomPlus[tensor::Q<Cfg>::size()];
-  alignas(PagesizeStack) real degreesOfFreedomMinus[tensor::Q<Cfg>::size()];
+  // the trace of a side at one point in time, in its own parametrisation of the face: the member
+  // of the evaluation is the side, which reads the minus side through the reflection of the face
+  alignas(PagesizeStack) real tracePlus[tensor::faceTraceNeighbor<Cfg>::size()];
+  alignas(PagesizeStack) real traceMinus[tensor::faceTraceNeighbor<Cfg>::size()];
 
-  dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg> krnl = krnlPrototype_;
+  dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl = krnlPrototype_;
+  kernels::bindFaultRotation<Cfg>(krnl, godunovData->dataTinvT);
   for (std::size_t timeInterval = 0; timeInterval < dr::misc::TimeSteps<Cfg>; ++timeInterval) {
-    timeKernel_.evaluate(
-        &coeffs[timeInterval * Cfg::ConvergenceOrder], timeDerivativePlus, degreesOfFreedomPlus);
-    timeKernel_.evaluate(
-        &coeffs[timeInterval * Cfg::ConvergenceOrder], timeDerivativeMinus, degreesOfFreedomMinus);
-
-    const real* plusPrefetch = (timeInterval + 1 < dr::misc::TimeSteps<Cfg>)
-                                   ? &qInterpolatedPlus[timeInterval + 1][0]
-                                   : timeDerivativePlusPrefetch;
-    const real* minusPrefetch = (timeInterval + 1 < dr::misc::TimeSteps<Cfg>)
-                                    ? &qInterpolatedMinus[timeInterval + 1][0]
-                                    : timeDerivativeMinusPrefetch;
+    timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativePlus, tracePlus);
+    timeKernel_.evaluateTrace(coeffs[timeInterval], timeDerivativeMinus, traceMinus);
 
     krnl.QInterpolated = &qInterpolatedPlus[timeInterval][0];
-    krnl.Q = degreesOfFreedomPlus;
-    krnl.TinvT = godunovData->dataTinvT;
-    krnl._prefetch.QInterpolated = plusPrefetch;
-    krnl.execute(faceInfo.plusSide, 0);
+    krnl.faceTraceNeighbor = tracePlus;
+    krnl.execute(0);
 
     krnl.QInterpolated = &qInterpolatedMinus[timeInterval][0];
-    krnl.Q = degreesOfFreedomMinus;
-    krnl.TinvT = godunovData->dataTinvT;
-    krnl._prefetch.QInterpolated = minusPrefetch;
-    krnl.execute(faceInfo.minusSide, faceInfo.faceRelation);
+    krnl.faceTraceNeighbor = traceMinus;
+    krnl.execute(1);
   }
 }
 
 template <typename Cfg>
 void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM const real* coeffs,
+    SEISSOL_GPU_PARAM const std::vector<kernels::TimeCoefficients<Cfg>>& coeffs,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
 
-  // interpolate all timesteps in a single kernel
+  // all points in time of a side of every face in one kernel, a batch per side: a side writes its
+  // traces in its own parametrisation of the face, and the member of the kernel is the side, which
+  // reads the minus side through the reflection of the face. The two batches write apart, so they
+  // run as branches of their own, side by side.
+  const auto keyOf = [](std::size_t side) {
+    return ConditionalKey(*KernelNames::DrSpaceMap, *ComputationKind::None, side);
+  };
+  runtime.envMany(
+      dr::misc::NumFaceRelations,
+      [&](void* stream, std::size_t side) {
+        const ConditionalKey key = keyOf(side);
+        auto& entry = table[key];
+        const auto numElements = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getSize();
 
-  // only the face relations with faces get a branch, and so a node in a graph
-  std::vector<std::size_t> branches;
-  for (std::size_t i = 0; i < Cell::NumFaces * dr::misc::NumFaceRelations; ++i) {
-    const ConditionalKey key(
-        *KernelNames::DrSpaceMap, i / dr::misc::NumFaceRelations, i % dr::misc::NumFaceRelations);
-    if (table.contains(key)) {
-      branches.push_back(i);
-    }
-  }
+        auto krnl = gpuCombinedKrnlPrototype_;
+        auto* tmpMem =
+            reinterpret_cast<real*>(device::DeviceInstance::instance().api().allocMemAsync(
+                krnl.TmpMaxMemRequiredInBytes * numElements, stream));
+        krnl.linearAllocator.initialize(tmpMem);
+        krnl.streamPtr = stream;
+        krnl.numElements = numElements;
 
-  runtime.envMany(branches.size(), [&](void* stream, size_t branch) {
-    const auto i = branches[branch];
-    const auto side = i / dr::misc::NumFaceRelations;
-    const auto faceRelation = i % dr::misc::NumFaceRelations;
-
-    const ConditionalKey minusSideKey(*KernelNames::DrSpaceMap, side, faceRelation);
-    if (table.contains(minusSideKey)) {
-      auto& entry = table[minusSideKey];
-      const size_t numElements = entry.get<real*>(inner_keys::Dr::Id::IdofsMinus)->getSize();
-
-      auto krnl = gpuCombinedKrnlPrototype_;
-      real* tmpMem = reinterpret_cast<real*>(
-          device_.api().allocMemAsync(krnl.TmpMaxMemRequiredInBytes * numElements, stream));
-      krnl.linearAllocator.initialize(tmpMem);
-      krnl.streamPtr = stream;
-      krnl.numElements = numElements;
-
-      std::size_t offsetQDR = 0;
-      for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-        krnl.QDR(s) = entry.get<real*>(inner_keys::Dr::Id::QInterpolatedMinus)->getDeviceDataPtr();
-        krnl.extraOffset_QDR(s) = offsetQDR;
-        offsetQDR += tensor::QDR<Cfg>::size(s);
-      }
-
-      std::size_t offsetDQ = 0;
-      for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
-        krnl.dQ(p) = const_cast<const real**>(
-            entry.get<real*>(inner_keys::Dr::Id::DerivativesMinus)->getDeviceDataPtr());
-        krnl.extraOffset_dQ(p) = offsetDQ;
-        offsetDQ += tensor::dQ<Cfg>::size(p);
-      }
-
-      for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
-        for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
-          krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s * Cfg::ConvergenceOrder + p];
+        std::size_t offsetQDR = 0;
+        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
+          krnl.QDR(s) = entry.get<real*>(inner_keys::Dr::Id::QInterpolated)->getDeviceDataPtr();
+          krnl.extraOffset_QDR(s) = offsetQDR;
+          offsetQDR += tensor::QDR<Cfg>::size(s);
         }
-      }
 
-      set_I(krnl, entry.get<real*>(inner_keys::Dr::Id::IdofsMinus)->getDeviceDataPtr());
+        kernels::bindFaceDerivativesBatched<Cfg>(
+            krnl,
+            const_cast<const real**>(
+                entry.get<real*>(inner_keys::Dr::Id::FaceDerivatives)->getDeviceDataPtr()));
 
-      krnl.TinvT =
-          const_cast<const real**>(entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
-      krnl.execute(side, faceRelation);
+        for (std::size_t s = 0; s < dr::misc::TimeSteps<Cfg>; ++s) {
+          for (std::size_t p = 0; p < Cfg::ConvergenceOrder; ++p) {
+            krnl.coeffDR(s * Cfg::ConvergenceOrder + p) = coeffs[s].state[p];
+          }
+        }
 
-      device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
-    }
-  });
+        // where the kernel forms the trace at a point in time apart
+        set_faceTraceNeighbor(krnl,
+                              entry.get<real*>(inner_keys::Dr::Id::Trace)->getDeviceDataPtr());
+
+        krnl.TinvT = const_cast<const real**>(
+            entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
+        krnl.execute(side);
+        device::DeviceInstance::instance().api().freeMemAsync(reinterpret_cast<void*>(tmpMem),
+                                                              stream);
+      },
+      [&](std::size_t side) { return table.contains(keyOf(side)); });
 #else
   logError() << "No GPU implementation provided";
 #endif
 }
 
 template <typename Cfg>
-PerformanceEstimate DynamicRupture<Cfg>::metrics(const DRFaceInformation& faceInfo) const {
+PerformanceEstimate DynamicRupture<Cfg>::metrics() const {
   if (isDeviceOn()) {
-    return SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::projectToDR<Cfg>,
-                                   dynamicRupture::kernel::gpu_projectToDR<Cfg>)(faceInfo.plusSide,
-                                                                                 0) +
-           SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::projectToDR<Cfg>,
-                                   dynamicRupture::kernel::gpu_projectToDR<Cfg>)(
-               faceInfo.minusSide, faceInfo.faceRelation);
+    return PerformanceEstimate::fromKernel<dynamicRupture::kernel::projectTracesToDR<Cfg>>(0) +
+           PerformanceEstimate::fromKernel<dynamicRupture::kernel::projectTracesToDR<Cfg>>(1);
   } else {
-    auto estimate = timeKernel_.metrics();
-
-    // 2x evaluateTaylorExpansion
-    estimate *= 2;
-
+    auto estimate = PerformanceEstimate::fromKernel<kernel::faceDerivativesAtTime<Cfg>>();
+    // both sides cost the same
     estimate += PerformanceEstimate::fromKernel<
-        dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg>>(faceInfo.plusSide, 0);
+        dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg>>(0);
 
-    estimate += PerformanceEstimate::fromKernel<
-        dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg>>(
-        faceInfo.minusSide, faceInfo.faceRelation);
-
-    estimate *= dr::misc::TimeSteps<Cfg>;
+    // both sides, every point in time
+    estimate *= 2 * dr::misc::TimeSteps<Cfg>;
 
     // legacy CPU memory estimate
-    estimate.bytes = (tensor::TinvT<Cfg>::size() +
+    estimate.bytes = (sizeof(DRGodunovData<Cfg>::dataTinvT) / sizeof(real) +
                       tensor::QInterpolated<Cfg>::size() * 2 * dr::misc::TimeSteps<Cfg> +
-                      yateto::computeFamilySize<tensor::dQ<Cfg>>() * 2) *
+                      kernels::SolverOf<Cfg>::FaceDerivativesSize * 2) *
                      sizeof(real);
 
     return estimate;

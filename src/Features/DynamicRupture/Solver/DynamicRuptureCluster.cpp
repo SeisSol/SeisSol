@@ -34,12 +34,13 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
-#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -153,7 +154,6 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
 
   const auto loopBegin = LoopStatistics::begin();
 
-  const DRFaceInformation* faceInformation = layerData.var<DynamicRupture::FaceInformation>();
   const DRGodunovData<Cfg>* godunovData = layerData.var<DynamicRupture::GodunovData>(Cfg());
   real* const* timeDerivativePlus = layerData.var<DynamicRupture::TimeDerivativePlus>(Cfg());
   real* const* timeDerivativeMinus = layerData.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
@@ -182,17 +182,12 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   parallel::runtime::HostRuntime::forRange(
       layerData.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t face = begin; face < end; ++face) {
-          // the next face of the range comes next on this thread
-          const std::size_t prefetchFace = (face + 1 < end) ? face + 1 : face;
-          dynamicRuptureKernel_.spaceTimeInterpolation(faceInformation[face],
-                                                       &godunovData[face],
+          dynamicRuptureKernel_.spaceTimeInterpolation(&godunovData[face],
                                                        timeDerivativePlus[face],
                                                        timeDerivativeMinus[face],
                                                        qInterpolatedPlus[face],
                                                        qInterpolatedMinus[face],
-                                                       timeDerivativePlus[prefetchFace],
-                                                       timeDerivativeMinus[prefetchFace],
-                                                       pointsCollocate.data());
+                                                       pointsCollocate);
         }
       });
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -259,7 +254,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
         layerData,
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
-              table, pointsCollocate.data(), streamRuntime_);
+              table, pointsCollocate, streamRuntime_);
           if (frictionOnDevice) {
             solver->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
           }
@@ -295,16 +290,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
 
 template <typename Cfg>
 PerformanceEstimate DynamicRuptureCluster<Cfg>::computeFlops() {
-  const auto& layerData = *layerData_;
-  const DRFaceInformation* faceInformation = layerData.var<DynamicRupture::FaceInformation>();
-
-  PerformanceEstimate estimate{};
-
-  for (std::size_t face = 0; face < layerData.size(); ++face) {
-    estimate += dynamicRuptureKernel_.metrics(faceInformation[face]);
-  }
-
-  return estimate;
+  // every face takes the same
+  return dynamicRuptureKernel_.metrics() * static_cast<std::uint64_t>(layerData_->size());
 }
 
 template <typename Cfg>

@@ -61,6 +61,43 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;taskgraph")
 
+# The outputs of the wave field and of the free surface, against receivers at
+# their points; on box48-relabel, where the free surface takes every side of a
+# cell. On two ranks, each writes its part of the output.
+seissol_add_output_check(
+    NAME output-box48
+    MESH box48-relabel
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS smoke)
+seissol_add_output_check(
+    NAME output-box48-mpi2
+    MESH box48-relabel
+    RANKS 2
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;mpi")
+# a checkpoint carries the time integrals and the displacements
+seissol_add_output_check(
+    NAME output-box48-restart
+    MESH box48-relabel
+    RESTART 8
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;checkpoint")
+# with local time stepping, every cell adds up its own time steps
+seissol_add_output_check(
+    NAME output-box48-lts
+    MESH box48-lts
+    LTS
+    TOLERANCE 0.1
+    SINGLE_TOLERANCE 0.1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;lts")
+
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
 # reaches less than 1 Pa, where the material yields at about 5 MPa. The case
@@ -96,13 +133,16 @@ seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 # the time mirror makes the waves four times as fast from step 5 to step 15, and
 # the time steps four times as short: the 10 steps between become 40, so that
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at
-# four times the CFL limit.
+# four times the CFL limit. It rescales the material of a cell, not the samples
+# of a material that varies inside the cell, which a build with MATERIAL_NODAL
+# forms its operator from, as one with CURVILINEAR does for its curved cells,
+# and such a build stops a run that asks for it.
 seissol_add_minitest(
     NAME itm-box48
     MESH box48
     PARAMETERS wave.par
     STEPS 20
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic material-nodal=false
     SET "equations.itmenable=1" "equations.itmstartingtime=3.0517578125e-04"
         "equations.itmtime=6.103515625e-04" "equations.itmvelocityscalingfactor=4"
     ACTIVITY "v1:1e-12"
@@ -833,6 +873,56 @@ foreach (pair
       LABELS "null;interaction")
 endforeach()
 
+# The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
+# CURVILINEAR), named by the parameter file, which takes precedence over the configuration the case
+# runs in: its material is constant in each cell, so the companion computes what its
+# configuration does, its faces towards the far half of another configuration included. There it
+# takes the far half at the points of the face as a half space of its own medium with the impedances
+# of the far half (model::equivalentFaceMaterial) and converts the trace of the far half into its own
+# quantities (kernels::CoupledIntoNeighborTrace). Compared with the run of its configuration, the
+# receivers differ by rounding, of the single precision where a half computes in it (against the
+# largest value of a quantity, as one that passes through zero rounds in single precision far above
+# its value there); an error at the faces gives a difference of order one, and one in the
+# filtration of a poroelastic far half one of the order of its share in the traction. (Without an
+# anisotropic far half: a companion does not meet an anisotropic solid yet.)
+foreach (pair
+    elastic-o6-f64:acoustic-o4-f64:solid-fluid
+    elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
+    acoustic-o4-f64:elastic-o6-f64:fluid-solid
+    elastic-o6-f64:poroelastic-o5-f64:solid-poro
+    viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
+    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  set(tolerance 1e-10)
+  if (near MATCHES "-f32" OR far MATCHES "-f32")
+    set(tolerance 1e-4)
+  endif()
+  foreach (variant nodal curved)
+    seissol_add_minitest(
+        NAME interaction-${near}-${variant}-${far}
+        MESH mat48
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${media}.yaml
+        STEPS 20
+        REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
+        SET "equations.Configuration='${near}-${variant}'" "equations.ConfigMap='2:${far}'"
+            "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-${near}-${variant}-${far}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-${near}-${variant}-${far}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+  endforeach()
+endforeach()
+
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
 # problem as one with both halves elastic, apart from rounding, the Riemann problem at the plane
@@ -970,6 +1060,35 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
                     SET ${SEISSOL_RS_FVW})
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
+
+# On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
+# the same equations, to the tolerance of the solve. The host always takes the latter. (In single
+# precision, the slip along the dip is the largest deviation, up to 2% with the fvw law: it stays
+# four orders of magnitude below the slip along the strike, whose rounding it takes.)
+foreach (law aging:3 slip:4 svw:7 fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  set(fault fault-rs.yaml)
+  set(parameters ${SEISSOL_RS})
+  if (name STREQUAL "svw")
+    set(fault fault-rs-svw.yaml)
+  elseif (name STREQUAL "fvw")
+    set(fault fault-rs-fvw.yaml)
+    set(parameters ${SEISSOL_RS_FVW})
+  endif()
+  seissol_add_rupture(NAME rupture-rs-${name}-coupled FL ${number} FAULT ${fault}
+                      SET ${parameters} "DynamicRupture.rstimesolve='coupled'"
+                      NO_SNAPSHOT REQUIRE device-backend!=none)
+  seissol_add_comparison(
+      NAME identity-rupture-rs-${name}-coupled
+      REFERENCE rupture-rs-${name}
+      CANDIDATE rupture-rs-${name}-coupled
+      TOLERANCE 1e-6
+      SINGLE_TOLERANCE 5e-2
+      SCALE column
+      LABELS "identity;dr")
+endforeach()
 
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})

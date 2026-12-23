@@ -110,6 +110,10 @@ struct WaveFieldOutputParameters {
       false, false, false, false, false, false, true};
   // as outputMask
   std::vector<std::vector<bool>> integrationMask;
+  // whether the material parameters are written alongside the quantities: where the material is
+  // sampled inside the cells, as they vary inside the cell; otherwise as the one value the cell
+  // carries
+  bool material{false};
   std::unordered_set<int> groups;
   bool computeRotation{false};
   bool computeStrain{false};

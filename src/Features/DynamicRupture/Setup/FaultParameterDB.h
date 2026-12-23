@@ -13,6 +13,7 @@
 #include "Core/Data/DataReader.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/QueryGenerator.h"
+#include "Features/DynamicRupture/Misc.h"
 
 #include <cstddef>
 #include <optional>
@@ -37,6 +38,26 @@ class FaultGPGenerator : public QueryGenerator {
   private:
   const seissol::geometry::MeshReader& meshReader_;
   const std::vector<std::size_t>& faceIDs_;
+};
+
+/**
+ * Both sides of every fault face of the mesh at the points of the fault rule of the configuration
+ * `Cfg`: per fault face, in the order of MeshReader::getFault(), the points on its plus side, then
+ * the same points on its minus side, each pulled by InwardPull into the cell of that side and asked
+ * for with the group of that cell, which may be a ghost cell.
+ */
+template <typename Cfg>
+class FaultSidesGenerator : public QueryGenerator {
+  public:
+  explicit FaultSidesGenerator(const seissol::geometry::MeshReader& meshReader)
+      : meshReader_(meshReader) {}
+  [[nodiscard]] data::DataTable generate() const override;
+
+  /// how many points one side of a fault face is sampled at
+  static constexpr std::size_t PointsPerSide = dr::misc::NumBoundaryGaussPoints<Cfg>;
+
+  private:
+  const seissol::geometry::MeshReader& meshReader_;
 };
 
 /**

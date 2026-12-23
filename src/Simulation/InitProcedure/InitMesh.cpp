@@ -7,6 +7,8 @@
 
 #include "InitMesh.h"
 
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Geometry/CellToVertexArray.h"
@@ -16,16 +18,22 @@
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
+#include "Features/DynamicRupture/DRParameters.h"
+#include "Features/DynamicRupture/Misc.h"
+#include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/SeisSolParameters.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Timesteps.h"
+#include "WavePropagation/Setup/Variants.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mpi.h>
@@ -85,13 +93,19 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
         parameters.runConfigs,
         parameters.wavePropagation,
         parameters.timeStepping,
+        parameters.plasticity.enabled,
         parameters.model.materialFileNames,
         seissolInstance.modelLoader());
-    meshReader.setTimesteps(timesteps.cellTimeStepWidths);
+    meshReader.setTimesteps(timesteps.cellTimeStepWidths,
+                            timesteps.weightAdjusted,
+                            timesteps.curved,
+                            timesteps.variants);
   }
 
   logInfo() << "Exchanging ghostlayer metadata.";
   meshReader.exchangeGhostlayerMetadata();
+  // the companions the cells compute in, once their neighbours are known
+  seissol::initializer::closeVariants(meshReader);
 
   meshReader.linearizeGhostlayer();
 
@@ -267,15 +281,44 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     logInfo() << "Skipping mini SeisSol for the node weights (disabled).";
   }
 
-  // In a run with several configurations, a cell costs according to its configuration. Measuring
-  // that only matters with several ranks; a single one gets by with the estimate for the
+  // In a run with several configurations, a cell costs according to its configuration; the
+  // companions of a configuration count as configurations of their own (see OperatorVariant).
+  // Measuring that only matters with several ranks; a single one gets by with the estimate for the
   // clustering.
-  const auto configs = seissolParams.runConfigs.configs();
+  const auto configs = seissolParams.runConfigs.configsWithCompanions();
   std::vector<double> configCostFactors;
   if (configs.size() > 1) {
     const bool measure = measureConfigs && seissol::Mpi::mpi.size() > 1;
     configCostFactors =
         seissol::solver::configCostFactors(configs, seissolParams.runConfigs.config, measure);
+  }
+
+  // What a face of dynamic rupture costs the cells at it, from the loops of the friction law of the
+  // run, where it asks for that (SEISSOL_MINISEISSOL_DR); otherwise, it weighs
+  // vertexWeightDynamicRupture. Measured with Mini SeisSol even on a single rank, as asked for.
+  std::vector<double> ruptureFaceCostFactors;
+  const auto& drParameters = seissolParams.drParameters;
+  if (seissolInstance.env().get<bool>("MINISEISSOL_DR", false) &&
+      drParameters.isDynamicRuptureEnabled &&
+      drParameters.frictionLawType != seissol::dr::misc::FrictionLawType::NoFault) {
+    const seissol::proxy::FrictionLaw frictionLaw{
+        .type = static_cast<std::uint32_t>(drParameters.frictionLawType),
+        .thermalPressurization = drParameters.isThermalPressureOn,
+        .coupledTimeSolve =
+            drParameters.rsTimeSolve == seissol::initializer::parameters::RsTimeSolve::Coupled};
+    ruptureFaceCostFactors = seissol::solver::ruptureFaceCostFactors(
+        configs, seissolParams.runConfigs.config, frictionLaw, miniSeisSolEnabled);
+    const auto weightElement = seissolParams.timeStepping.vertexWeight.weightElement;
+    for (std::size_t config = 0; config < ruptureFaceCostFactors.size(); ++config) {
+      if (ruptureFaceCostFactors[config] > 0) {
+        logInfo() << "A face of dynamic rupture weighs"
+                  << std::llround(static_cast<double>(weightElement) *
+                                  ruptureFaceCostFactors[config])
+                  << "at a cell of" << configName(configValue(static_cast<ConfigId>(config)))
+                  << "(vertexWeightElement" << weightElement << ", vertexWeightDynamicRupture"
+                  << seissolParams.timeStepping.vertexWeight.weightDynamicRupture << ").";
+      }
+    }
   }
 
   seissol::Stopwatch watch;
@@ -298,6 +341,12 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
           seissolParams.timeStepping.vertexWeight.weightFreeSurfaceWithGravity,
       .faceMap = &faceMap,
       .configCostFactors = std::move(configCostFactors),
+      .ruptureFaceCostFactors = std::move(ruptureFaceCostFactors),
+      .weightAdjustedCostShares = AnyWeightAdjustable
+                                      ? seissol::solver::weightAdjustedCostShares(configs)
+                                      : std::vector<double>{},
+      .curvedCostShares =
+          AnyCurvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
       .ltsUnsupportedMaterial =
           seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 
@@ -311,6 +360,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
                                                       seissolParams.runConfigs,
                                                       seissolParams.wavePropagation,
                                                       seissolParams.timeStepping,
+                                                      seissolParams.plasticity.enabled,
                                                       seissolParams.model.materialFileNames,
                                                       models);
       });

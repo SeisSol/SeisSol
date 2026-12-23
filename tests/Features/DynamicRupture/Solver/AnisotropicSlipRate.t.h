@@ -22,26 +22,35 @@
 #include "TestConfigs.h"
 
 #include <cmath>
+#include <cstddef>
 
 namespace seissol::unit_test {
 
 namespace anisotropicsliprate {
 
 using seissol::dr::ImpedanceMatrices;
+using seissol::dr::ImpedancePoints;
 using seissol::dr::ImpedancesAndEta;
+
+/// The point the checks below read the impedance at. A fault that carries one impedance per point
+/// has to be read at the point that is asked for, so this is deliberately not the first one.
+template <typename Cfg>
+constexpr std::size_t Point = ImpedancePoints<Cfg> / 2;
 
 /// eta = (Y+ + Y-)^-1 of a homogeneous fault in a VTI tilted out of the fault plane, rounded.
 /// Symmetric positive definite, with both a shear/shear and a normal/shear coupling.
 template <typename Cfg>
 ImpedanceMatrices<Cfg> testImpedance() {
   ImpedanceMatrices<Cfg> impedanceMatrices;
-  auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
-  eta(0, 0) = 3.818e6;
-  eta(1, 1) = 2.106e6;
-  eta(2, 2) = 2.337e6;
-  eta(0, 1) = eta(1, 0) = 2.11e5;
-  eta(0, 2) = eta(2, 0) = 1.9e4;
-  eta(1, 2) = eta(2, 1) = -2.1e4;
+  for (std::size_t point = 0; point < ImpedancePoints<Cfg>; ++point) {
+    auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(point));
+    eta(0, 0) = 3.818e6;
+    eta(1, 1) = 2.106e6;
+    eta(2, 2) = 2.337e6;
+    eta(0, 1) = eta(1, 0) = 2.11e5;
+    eta(0, 2) = eta(2, 0) = 1.9e4;
+    eta(1, 2) = eta(2, 1) = -2.1e4;
+  }
   return impedanceMatrices;
 }
 
@@ -50,26 +59,30 @@ ImpedanceMatrices<Cfg> testImpedance() {
 template <typename Cfg>
 ImpedanceMatrices<Cfg> asymmetricImpedance() {
   ImpedanceMatrices<Cfg> impedanceMatrices;
-  auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
-  eta(0, 0) = 3.8e6;
-  eta(0, 1) = 1.1e5;
-  eta(0, 2) = 2.2e5;
-  eta(1, 0) = 3.3e5;
-  eta(1, 1) = 2.1e6;
-  eta(1, 2) = 4.4e5;
-  eta(2, 0) = 5.5e5;
-  eta(2, 1) = 6.6e5;
-  eta(2, 2) = 2.3e6;
+  for (std::size_t point = 0; point < ImpedancePoints<Cfg>; ++point) {
+    auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(point));
+    eta(0, 0) = 3.8e6;
+    eta(0, 1) = 1.1e5;
+    eta(0, 2) = 2.2e5;
+    eta(1, 0) = 3.3e5;
+    eta(1, 1) = 2.1e6;
+    eta(1, 2) = 4.4e5;
+    eta(2, 0) = 5.5e5;
+    eta(2, 1) = 6.6e5;
+    eta(2, 2) = 2.3e6;
+  }
   return impedanceMatrices;
 }
 
 template <typename Cfg>
 ImpedanceMatrices<Cfg> isotropicImpedance(Real<Cfg> etaS) {
   ImpedanceMatrices<Cfg> impedanceMatrices;
-  auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
-  eta(0, 0) = 3.818e6;
-  eta(1, 1) = etaS;
-  eta(2, 2) = etaS;
+  for (std::size_t point = 0; point < ImpedancePoints<Cfg>; ++point) {
+    auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(point));
+    eta(0, 0) = 3.818e6;
+    eta(1, 1) = etaS;
+    eta(2, 2) = etaS;
+  }
   return impedanceMatrices;
 }
 
@@ -83,7 +96,7 @@ Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
                            Real<Cfg> strength,
                            Real<Cfg> strengthSlope) {
   using real = Real<Cfg>;
-  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
+  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(Point<Cfg>));
   const real slip1 = solution.slipRate * solution.direction1;
   const real slip2 = solution.slipRate * solution.direction2;
 
@@ -134,6 +147,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
         SlipRateSolution<Cfg> solution{};
         solveSlipRate<Cfg>(impAndEta,
                            impedanceMatrices,
+                           Point<Cfg>,
                            traction1,
                            traction2,
                            magnitude,
@@ -161,6 +175,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     SlipRateSolution<Cfg> uncoupled{};
     solveSlipRate<Cfg>(impAndEta,
                        impedanceMatrices,
+                       Point<Cfg>,
                        traction1,
                        traction2,
                        Strength * 1.5,
@@ -183,8 +198,15 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     const real traction2 = magnitude * std::sin(angle);
 
     SlipRateSolution<Cfg> solution{};
-    solveSlipRate<Cfg>(
-        impAndEta, impedanceMatrices, traction1, traction2, magnitude, Strength, Slope, solution);
+    solveSlipRate<Cfg>(impAndEta,
+                       impedanceMatrices,
+                       Point<Cfg>,
+                       traction1,
+                       traction2,
+                       magnitude,
+                       Strength,
+                       Slope,
+                       solution);
 
     CHECK(solution.slipRate == doctest::Approx((magnitude - Strength) / EtaS).epsilon(1e-5));
     CHECK(solution.direction1 == doctest::Approx(std::cos(angle)).epsilon(1e-6));
@@ -199,6 +221,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     SlipRateSolution<Cfg> solution{};
     solveSlipRate<Cfg>(impAndEta,
                        impedanceMatrices,
+                       Point<Cfg>,
                        magnitude * std::cos(0.7),
                        magnitude * std::sin(0.7),
                        magnitude,
@@ -213,7 +236,8 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     const auto impedanceMatrices = testImpedance<Cfg>();
 
     SlipRateSolution<Cfg> solution{};
-    solveSlipRate<Cfg>(impAndEta, impedanceMatrices, 0.0, 0.0, 0.0, Strength, Slope, solution);
+    solveSlipRate<Cfg>(
+        impAndEta, impedanceMatrices, Point<Cfg>, 0.0, 0.0, 0.0, Strength, Slope, solution);
 
     CHECK(solution.slipRate == static_cast<real>(0.0));
     CHECK(std::isfinite(solution.direction1));
@@ -239,7 +263,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
 
   const ImpedancesAndEta<Cfg> impAndEta{};
   auto impedanceMatrices = asymmetricImpedance<Cfg>();
-  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
+  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(Point<Cfg>));
 
   constexpr real V1 = 0.37;
   constexpr real V2 = -0.91;
@@ -248,21 +272,21 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
   const real n2 = V2 / magnitude;
 
   SUBCASE("matmulEta applies eta, not its transpose") {
-    const auto [w1, w2] = common::matmulEta<Cfg>(impAndEta, impedanceMatrices, V1, V2);
+    const auto [w1, w2] = common::matmulEta<Cfg>(impAndEta, impedanceMatrices, Point<Cfg>, V1, V2);
 
     CHECK(w1 == doctest::Approx(eta(1, 1) * V1 + eta(1, 2) * V2).epsilon(1e-5));
     CHECK(w2 == doctest::Approx(eta(2, 1) * V1 + eta(2, 2) * V2).epsilon(1e-5));
   }
 
   SUBCASE("the normal coupling reads the fault-normal row") {
-    const auto wn = common::matmulEtaNormal<Cfg>(impAndEta, impedanceMatrices, V1, V2);
+    const auto wn = common::matmulEtaNormal<Cfg>(impAndEta, impedanceMatrices, Point<Cfg>, V1, V2);
 
     CHECK(wn == doctest::Approx(eta(0, 1) * V1 + eta(0, 2) * V2).epsilon(1e-5));
   }
 
   SUBCASE("projectEta is the quadratic form of the shear block") {
     const auto [etaProj, invEtaProj] =
-        common::projectEta<Cfg>(impAndEta, impedanceMatrices, V1, V2, magnitude);
+        common::projectEta<Cfg>(impAndEta, impedanceMatrices, Point<Cfg>, V1, V2, magnitude);
 
     const real expected =
         eta(1, 1) * n1 * n1 + (eta(1, 2) + eta(2, 1)) * n1 * n2 + eta(2, 2) * n2 * n2;

@@ -34,14 +34,31 @@ namespace seissol::initializer::parameters {
 
 namespace {
 /**
- * A mask over the quantities of the material of every configuration in `configs`, by its id: the
- * first entries of `mask`, as many as the material has quantities; those `mask` does not give are
- * off.
+ * The configurations `configs` of a run together with the companions of each (see
+ * OperatorVariant): a cell of a configuration computes in a companion of it where it needs one,
+ * with the material of the configuration, so the outputs of the companion are the ones of the
+ * configuration.
+ */
+std::vector<ConfigId> withCompanions(const std::vector<ConfigId>& configs) {
+  std::vector<ConfigId> result;
+  for (ConfigId config = 0; config < builtConfigCount(); ++config) {
+    if (std::ranges::any_of(
+            configs, [&](ConfigId given) { return baseConfig(given) == baseConfig(config); })) {
+      result.push_back(config);
+    }
+  }
+  return result;
+}
+
+/**
+ * A mask over the quantities of the material of every configuration in `configs` and of its
+ * companions (withCompanions), by its id: the first entries of `mask`, as many as the material has
+ * quantities; those `mask` does not give are off.
  */
 std::vector<std::vector<bool>> quantityMasks(const std::string& mask,
                                              const std::vector<ConfigId>& configs) {
   std::vector<std::vector<bool>> masks(builtConfigCount());
-  for (const auto config : configs) {
+  for (const auto config : withCompanions(configs)) {
     masks[config] = convertStringToVector<bool>(mask, configLayout(config).numQuantities, false);
   }
   return masks;
@@ -91,6 +108,7 @@ struct WaveFieldFields {
   const char* mask;
   const char* plasticityMask;
   const char* integrationMask;
+  const char* material;
   const char* groups;
   const char* vtkorder;
   const char* computeRotation;
@@ -105,6 +123,7 @@ constexpr WaveFieldFields LegacyWaveFieldFields{.interval = "timeinterval",
                                                 .mask = "ioutputmask",
                                                 .plasticityMask = "iplasticitymask",
                                                 .integrationMask = "integrationmask",
+                                                .material = "materialoutput",
                                                 .groups = "outputgroups",
                                                 .vtkorder = "wavefieldvtkorder",
                                                 .computeRotation = "wavefieldcomputerotation",
@@ -118,6 +137,7 @@ constexpr WaveFieldFields BlockWaveFieldFields{.interval = "interval",
                                                .mask = "mask",
                                                .plasticityMask = "plasticitymask",
                                                .integrationMask = "integrationmask",
+                                               .material = "material",
                                                .groups = "groups",
                                                .vtkorder = "vtkorder",
                                                .computeRotation = "computerotation",
@@ -280,6 +300,8 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
       reader->readWithDefault(fields.integrationMask, std::string("0 0 0 0 0 0 0 0 0"));
   const auto integrationMask = quantityMasks(integrationMaskString, configs);
 
+  const auto material = reader->readWithDefault(fields.material, defaults.material);
+
   const auto groupsRaw = reader->readWithDefault(
       fields.groups, std::vector<int>(defaults.groups.begin(), defaults.groups.end()));
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
@@ -303,6 +325,7 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
                                    .outputMask = outputMask,
                                    .plasticityMask = plasticityMask,
                                    .integrationMask = integrationMask,
+                                   .material = material,
                                    .groups = groups,
                                    .computeRotation = computeRotation,
                                    .computeStrain = computeStrain,
@@ -335,7 +358,7 @@ FreeSurfaceOutputParameters readSurface(ParameterReader* reader,
   // the velocities by default, wherever the material has them (e.g. acoustic or elastic)
   const auto surfaceOutputMaskString = reader->read<std::string>(fields.mask);
   std::vector<std::vector<bool>> surfaceOutputMask(builtConfigCount());
-  for (const auto config : configs) {
+  for (const auto config : withCompanions(configs)) {
     const auto& layout = configLayout(config);
     std::string velocities;
     for (std::size_t i = 0; i < layout.velocityOffset; ++i) {

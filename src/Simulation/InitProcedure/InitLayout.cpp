@@ -30,8 +30,10 @@
 #include "Core/TimeStepping/Layout/NeighborLinks.h"
 #include "Simulation/Estimator.h"
 #include "Simulation/InitProcedure/Features.h"
+#include "Simulation/InitProcedure/Internal/Boundary.h"
 #include "Simulation/Parameters/OutputParameters.h"
 #include "Simulation/SeisSol.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Buckets.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -86,10 +88,10 @@ json::Value ltsSection(const ClusterLayout& layout) {
  * otherwise overlap: apart, the interior cells compute while the copy cells wait for the halo; in
  * one layer, all of them wait. What a layer costs comes from the proxy, for each configuration of
  * the run (see solver::measureLayerCost); how long the halo takes, from the links to the neighbor
- * ranks (see measureNeighborLinks) and the size of an integral of a ghost cell. A saving
- * counts only beyond the noise of the measurements, a few percent of the time of the combined
- * layer. The choice is the rank's own: combining leaves the halo as it is. Records the measurements
- * in `summary`. Collective.
+ * ranks (see measureNeighborLinks) and the size of the trace of an integral of a ghost cell. A
+ * saving counts only beyond the noise of the measurements, a few percent of the time of the
+ * combined layer. The choice is the rank's own: combining leaves the halo as it is. Records the
+ * measurements in `summary`. Collective.
  */
 CombinedLayers combineByMeasurement(MeshLayout& layout,
                                     const LTSColorMap& colorMap,
@@ -123,12 +125,12 @@ CombinedLayers combineByMeasurement(MeshLayout& layout,
   }
 
   const auto links = measureNeighborLinks(layout);
-  // a ghost cell sends an integral at least, of each copy of the cells
+  // a ghost cell sends the trace of its integral on a face at least, of each copy of the cells
   std::vector<std::size_t> bytesPerCell(colorMap.size(), 0);
   for (std::size_t color = 0; color < colorMap.size(); ++color) {
     bytesPerCell[color] = dispatchConfig(colorMap.argument(color).config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      return kernels::SolverOf<Cfg>::IntegralsSize * sizeof(Real<Cfg>) * copyCount;
+      return kernels::SolverOf<Cfg>::FaceTraceSize * sizeof(Real<Cfg>) * copyCount;
     });
   }
   const auto halo = haloTimes(layout, colorMap, links, bytesPerCell);
@@ -256,9 +258,11 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   seissolInstance.memoryManager().setClusterLayout(clusterLayout);
   seissolInstance.runSummary()["lts"] = ltsSection(clusterLayout);
 
-  // every cell computes in the configuration of its mesh group, ghost cells included
+  // every cell computes in the configuration of its mesh group or in a companion of it, ghost
+  // cells included
   const auto& runConfigs = seissolParams.runConfigs;
-  const auto colorMap = cellColorMap(clusterLayout.globalClusterCount, runConfigs.configs());
+  const auto colorMap =
+      cellColorMap(clusterLayout.globalClusterCount, runConfigs.configsWithCompanions());
   const auto colors = colorCells(meshReader, colorMap, runConfigs);
 
   // the time integrals of the cells, for the wave field outputs that write them or the strain
@@ -270,8 +274,16 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
              return std::ranges::find(mask, true) != mask.end();
            });
   });
-  const auto settings = SimulationSettings(
+  auto settings = SimulationSettings(
       needsIntegration, runConfigs.simulationCount, configValue(runConfigs.config).numSimulations);
+  // the samples of the material inside the cells, where the run takes them
+  settings.materialNodal = seissolParams.wavePropagation.materialNodal;
+  // a flux buffer for every cell where one of this rank is weight-adjusted: the cells that are and
+  // the ones that are not then share their clusters (see WeightAdjustable)
+  settings.weightAdjusted =
+      AnyWeightAdjustable && std::ranges::any_of(meshReader.getElements(), [](const auto& element) {
+        return element.weightAdjusted;
+      });
 
   seissolInstance.memoryManager().setSimulationSettings(settings);
 
@@ -352,6 +364,10 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
                                             .combined = combinedLayers});
   }
 
+  // the faces of the boundary conditions that keep data of their own, a storage per face type,
+  // before the clusters, which compute with them
+  internal::initBoundaryStorages(memoryManager.boundaryStorages(), ltsStorage);
+
   // pass 4: correct LTS setup, again. Do bucket setup, determine communication datastructures
   logInfo() << "Setting up data exchange and face displacements (buckets)...";
   const auto haloCommunication = bucketsAndCommunication(ltsStorage, meshLayoutCopy);
@@ -368,9 +384,11 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   seissol::solver::WaveClusterFactory cellClusters(
       seissolInstance,
       memoryManager.globalDataStore(),
-      seissolParams.runConfigs.configs(),
+      seissolParams.runConfigs.configsWithCompanions(),
       memoryManager.initialConditions(),
       seissolParams.wavePropagation.gravitationalAcceleration,
+      &memoryManager.boundaryStorages(),
+      &memoryManager.surfaceStorage(),
       [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });
   seissolInstance.timeManager().addClusters(
       clusterLayout, haloCommunication, ltsStorage, cellClusters, faceClusters);

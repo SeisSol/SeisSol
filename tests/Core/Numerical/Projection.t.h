@@ -8,6 +8,7 @@
 #include "doctest.h"
 
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
@@ -17,6 +18,7 @@
 #include "Core/Numerical/Functions.h"
 #include "Core/Numerical/Projection.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
@@ -269,7 +271,9 @@ TEST_CASE_TEMPLATE("Numerical/Projection: all volume nodal sets round-trip",
     for (std::size_t coefficient = 0; coefficient < indices.size(); ++coefficient) {
       std::vector<double> nodalValues(points.size());
       for (std::size_t n = 0; n < points.size(); ++n) {
-        nodalValues[n] = functions::dubinerP<3>(indices[coefficient], points[n]);
+        // the functions of the basis of the build, which the transforms are of
+        nodalValues[n] = functions::basisP<BuildBasis, 3>(
+            Cfg::ConvergenceOrder - 1, indices[coefficient], points[n]);
       }
       for (std::size_t b = 0; b < indices.size(); ++b) {
         double value = 0;
@@ -376,9 +380,10 @@ TEST_CASE_TEMPLATE("Numerical/Projection: the table matches build() in the gener
   subcells =
       io::instance::geometry::subdivideMaps(subcells, io::instance::geometry::TetrahedronRefine4);
 
-  const auto index = tensor::collvv<Cfg>::index(Cfg::ConvergenceOrder, Degree);
-  const std::size_t stride =
-      tensor::collvv<Cfg>::Size[index] / tensor::collvv<Cfg>::Shape[index][1];
+  const auto* layout =
+      runtime::init::collvv::descriptor(configIdOf<Cfg>(), Cfg::ConvergenceOrder, Degree);
+  REQUIRE(layout != nullptr);
+  const std::size_t stride = layout->stride[1];
   REQUIRE(stride >= points.size());
 
   const projection::Spec spec;

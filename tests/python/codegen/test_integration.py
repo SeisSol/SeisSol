@@ -300,6 +300,601 @@ class TestViscoelasticConstruction:
             assert adg.starMatrix(dim).shape() == (nq, nq)
 
 
+class TestNarrowedDerivatives:
+    """Where the material varies inside a cell, the k-th time derivative of
+    the predictor keeps the modes up to the degree order - 1 - k, unless the
+    build says otherwise or a source term keeps the degree."""
+
+    def _make(self, equation, solver, narrow, numMechanisms=0):
+        import importlib
+
+        kwargs = dict(
+            equations=equation,
+            order=4,
+            multipleSimulations=1,
+            matricesDir=str(MATRICES_DIR),
+            memLayout=_default_memLayout(),
+            numMechanisms=numMechanisms,
+            solver=solver,
+            factored_star=True,
+            material_nodal=True,
+            material_points="sq",
+            material_operator="assembled",
+            material_narrow_derivatives=narrow,
+            targets=["cpu"],
+            old_gpu_interface=False,
+        )
+        module = importlib.import_module(f"kernels.equations.{equation}")
+        return module.kernel_class(**kwargs)(**kwargs)
+
+    @pytest.mark.parametrize("equation", ["elastic", "acoustic"])
+    def test_keeps_the_modes_of_a_constant_operator(self, equation):
+        adg = self._make(equation, "linearck", narrow=True)
+        assert adg.narrowsDerivatives()
+        assert [adg.derivativeModes(k) for k in range(1, 4)] == [10, 4, 1]
+
+    def test_projection_is_the_leading_rows(self):
+        """The basis is ordered by degree, so projecting onto the modes a
+        derivative keeps is the projection cut to its leading rows."""
+        adg = self._make("elastic", "linearck", narrow=True)
+        full = adg.operatorProject.values()
+        for k in range(1, 4):
+            modes = adg.derivativeModes(k)
+            cut = adg.derivativeProjection(k).values()
+            assert cut == {i: v for i, v in full.items() if i[0] < modes}
+
+    def test_switch_off_keeps_every_mode(self):
+        adg = self._make("elastic", "linearck", narrow=False)
+        assert not adg.narrowsDerivatives()
+        assert all(adg.derivativeModes(k) == 20 for k in range(1, 4))
+        assert all(
+            adg.derivativeProjection(k) is adg.operatorProject for k in range(1, 4)
+        )
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms",
+        [
+            ("viscoelastic", "linearck", 3),
+            ("viscoelastic", "linearckanelastic", 3),
+            ("poroelastic", "stp", 0),
+        ],
+    )
+    def test_source_term_keeps_every_mode(self, equation, solver, mechanisms):
+        adg = self._make(equation, solver, narrow=True, numMechanisms=mechanisms)
+        assert not adg.narrowsDerivatives()
+
+
+class _KernelRecorder:
+    """Stands in for the generator: records the statements of every kernel a
+    solver adds, every member of a family by its parameters."""
+
+    def __init__(self):
+        self.kernels = {}
+
+    @staticmethod
+    def _statements(ast):
+        return ast if isinstance(ast, list) else [ast]
+
+    def add(self, name, ast, prefetch=None, namespace=None, target="cpu", attrs=None):
+        self.kernels[name] = self._statements(ast)
+
+    def addFamily(
+        self,
+        name,
+        parameterSpace,
+        astGenerator,
+        prefetchGenerator=None,
+        namespace=None,
+        target="cpu",
+        attrs=None,
+    ):
+        self.kernels[name] = {
+            parameters: self._statements(astGenerator(*parameters))
+            for parameters in parameterSpace
+        }
+
+
+def _written(statements):
+    """The tensors a list of statements writes, in order."""
+    return [statement.leftTerm().viewed().name() for statement in statements]
+
+
+class TestFusedVolume:
+    """Where the operator is one per cell, the predictor of the host hands the
+    corrector its volume term, the field at the end of the step less the one at
+    its start, where it forms that exactly: the Taylor expansion of a chain
+    without a source term, and the space-time predictor. A material that
+    varies inside a cell and a chain with a source term keep the volume term in
+    the corrector of the host. The device has no volume kernel: its predictor
+    applies the volume term, whichever way it forms it."""
+
+    def _make(self, equation, solver, numMechanisms=0, nodal=False, targets=("cpu",)):
+        import importlib
+
+        kwargs = dict(
+            equations=equation,
+            order=4,
+            multipleSimulations=1,
+            matricesDir=str(MATRICES_DIR),
+            memLayout=_default_memLayout(),
+            numMechanisms=numMechanisms,
+            solver=solver,
+            factored_star=True,
+            material_nodal=nodal,
+            material_points="sq",
+            material_operator="assembled",
+            material_narrow_derivatives=False,
+            targets=list(targets),
+            old_gpu_interface=False,
+        )
+        module = importlib.import_module(f"kernels.equations.{equation}")
+        return module.kernel_class(**kwargs)(**kwargs)
+
+    @pytest.mark.parametrize("equation", ["elastic", "acoustic", "anisotropic"])
+    def test_one_operator_without_source(self, equation):
+        adg = self._make(equation, "linearck")
+        assert adg.chainDropsDegree()
+        assert adg.fusesVolume("cpu")
+        assert not adg.fusesVolume("gpu")
+
+    def test_varying_material(self):
+        adg = self._make("elastic", "linearck", nodal=True)
+        assert not adg.fusesVolume("cpu")
+
+    def test_source_term_in_the_chain(self):
+        adg = self._make("viscoelastic", "linearck", numMechanisms=3)
+        assert not adg.chainDropsDegree()
+        assert not adg.fusesVolume("cpu")
+
+    def test_space_time_predictor(self):
+        """The predictor that solves its time system hands on the field at the
+        end of the step less the one at its start, source term and all, where
+        it solves the system exactly."""
+        adg = self._make("poroelastic", "stp")
+        assert adg.fusesVolume("cpu")
+        assert not adg.fusesVolume("gpu")
+        # its derivative chain has a source term, and forms none
+        assert not adg.chainFormsVolume()
+        assert not self._make("poroelastic", "stp", nodal=True).fusesVolume("cpu")
+
+    @pytest.mark.parametrize(
+        "equation,solver,mechanisms,nodal",
+        [
+            ("elastic", "linearck", 0, False),
+            ("elastic", "linearck", 0, True),
+            ("viscoelastic", "linearck", 3, False),
+            ("viscoelastic", "linearckanelastic", 3, False),
+            ("viscoelastic", "linearckanelastic", 3, True),
+            ("poroelastic", "stp", 0, False),
+            ("poroelastic", "stp", 0, True),
+        ],
+    )
+    def test_device_predictor_applies_volume(self, equation, solver, mechanisms, nodal):
+        """The device has no volume kernel: its predictor applies the volume
+        term once it has formed the time integral, to the field, or to the
+        extended field the local kernel hands on, for every solver and every
+        way of forming the term. The host keeps its volume kernel."""
+        adg = self._make(
+            equation,
+            solver,
+            numMechanisms=mechanisms,
+            nodal=nodal,
+            targets=("cpu", "gpu"),
+        )
+        assert adg.predictorAppliesVolume("gpu")
+        assert not adg.predictorAppliesVolume("cpu")
+        recorder = _KernelRecorder()
+        adg.addLocal(recorder, ["cpu", "gpu"])
+        adg.addTime(recorder, ["cpu", "gpu"])
+        volume = "volumeExt" if solver == "linearckanelastic" else "volume"
+        assert volume in recorder.kernels
+        assert f"gpu_{volume}" not in recorder.kernels
+        predictor = "gpu_spaceTimePredictor" if solver == "stp" else "gpu_derivative"
+        target = "Qext" if solver == "linearckanelastic" else "Q"
+        assert _written(recorder.kernels[predictor])[-1] == target
+
+
+class TestLeftFactor:
+    """On a straight-sided cell the operator of a direction is a constant
+    operator followed by the material, U_j L(c): U_j sends each row to its
+    group, L(c) says what a group gives in each column. That has to be the
+    operator the decomposition states, for any coefficients."""
+
+    def _make(self, equation, solver, numMechanisms=0, curvilinear=False):
+        import importlib
+
+        kwargs = dict(
+            equations=equation,
+            order=4,
+            multipleSimulations=1,
+            matricesDir=str(MATRICES_DIR),
+            memLayout=_default_memLayout(),
+            numMechanisms=numMechanisms,
+            solver=solver,
+            factored_star=True,
+            material_nodal=True,
+            material_points="sq",
+            material_operator="assembled",
+            material_narrow_derivatives=True,
+            curvilinear=curvilinear,
+            targets=["cpu"],
+            old_gpu_interface=False,
+        )
+        module = importlib.import_module(f"kernels.equations.{equation}")
+        return module.kernel_class(**kwargs)(**kwargs)
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms",
+        [
+            ("elastic", "linearck", 0),
+            ("acoustic", "linearck", 0),
+            ("anisotropic", "linearck", 0),
+            ("viscoelastic", "linearck", 3),
+            ("viscoelastic", "linearckanelastic", 3),
+            ("poroelastic", "stp", 0),
+        ],
+    )
+    def test_groups_give_the_operator(self, equation, solver, mechanisms):
+        adg = self._make(equation, solver, numMechanisms=mechanisms)
+        assert adg.leftFactor
+        groups = adg.leftGroups
+        _, rows, _ = adg.leftUnit.shape()
+        columns = adg.leftStructure[0].shape()[1]
+
+        unit = np.zeros((3, rows, groups))
+        for index, value in adg.leftUnit.values().items():
+            unit[index] = float(value)
+        # every row belongs to one group at most
+        assert np.all(unit.sum(axis=2) <= 1)
+
+        rng = np.random.default_rng(20261015)
+        for _ in range(3):
+            coefficients = rng.standard_normal(len(adg.leftStructure))
+            expected = np.zeros((3, rows, columns))
+            for entry in adg.solverCoefficientEntries():
+                expected[entry.dim, entry.row, entry.column] += (
+                    coefficients[entry.coefficient] * entry.factor
+                )
+            material = np.zeros((groups, columns))
+            for a, structure in enumerate(adg.leftStructure):
+                for index, value in structure.values().items():
+                    material[index] += coefficients[a] * float(value)
+            for dim in range(3):
+                np.testing.assert_allclose(
+                    unit[dim] @ material, expected[dim], rtol=0, atol=1e-13
+                )
+
+    def test_curved_cell_forms_the_operator_at_the_points(self):
+        adg = self._make("elastic", "linearck", curvilinear=True)
+        assert not adg.leftFactor
+        assert len(adg.starAtPoint) == 3
+
+
+class TestWeightAdjustable:
+    """A cell can lift its fluxes without material and apply the inverse weight
+    of its medium afterwards where the material varies inside it and the medium
+    states its weight; a medium with memory variables takes the one of its base
+    material. The kernel that applies the weight writes every quantity of the
+    medium, and adds the rows a face lifts beyond them -- for the memory
+    variables, or into the extended field of the solver that keeps them apart --
+    as they are."""
+
+    _make = TestLeftFactor._make
+
+    @staticmethod
+    def _check(adg, weighted, lifted):
+        assert adg.weightAdjustable()
+        assert adg.fluxBuffer.shape() == (20, lifted)
+        reached = np.zeros((weighted, weighted), dtype=bool)
+        for structure in adg._weightStructure.values():
+            assert structure.shape() == (weighted, weighted)
+            for index in structure.values():
+                reached[index] = True
+        # the weight leaves no quantity of the medium out
+        assert reached.diagonal().all()
+        if lifted == weighted:
+            assert adg._weightPassThrough is None
+            return
+        passed = {index for index in adg._weightPassThrough.values()}
+        assert passed == {(q, q) for q in range(weighted, lifted)}
+        injected = {index for index in adg._weightInject.values()}
+        assert injected == {(q, q) for q in range(weighted)}
+
+    @pytest.mark.parametrize("equation, quantities", [("elastic", 9), ("acoustic", 4)])
+    def test_media_that_state_their_weight(self, equation, quantities):
+        for curvilinear in (False, True):
+            adg = self._make(equation, "linearck", curvilinear=curvilinear)
+            self._check(adg, quantities, quantities)
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms, weighted, lifted",
+        [
+            ("viscoelastic", "linearck", 3, 9, 27),
+            ("viscoelastic", "linearckanelastic", 3, 9, 15),
+            ("viscoacoustic", "linearck", 3, 4, 7),
+            ("viscoacoustic", "linearckanelastic", 3, 4, 5),
+            ("poroelastic", "stp", 0, 13, 13),
+        ],
+    )
+    def test_media_that_take_a_weight(
+        self, equation, solver, mechanisms, weighted, lifted
+    ):
+        adg = self._make(equation, solver, numMechanisms=mechanisms)
+        self._check(adg, weighted, lifted)
+
+    def test_anisotropic_medium(self):
+        # its weight reaches every pair of stress components, a normal strain
+        # gives a shear stress; its flux is one matrix per side, so it has no
+        # curved cells to check
+        adg = self._make("anisotropic", "linearck")
+        self._check(adg, 9, 9)
+        reached = np.zeros((9, 9), dtype=bool)
+        for structure in adg._weightStructure.values():
+            for index in structure.values():
+                reached[index] = True
+        assert reached[:6, :6].all()
+
+
+class TestCurvedSplit:
+    """A curved cell forms its volume term in the split form: the columns of
+    the momentum from the field against the operator, the others from its
+    derivative. Together the two parts are the operator without material, and
+    the own traction of a face is its normal direction in the momentum columns,
+    in the coordinates of the face. A medium with a source term takes no curved
+    cells yet."""
+
+    _make = TestLeftFactor._make
+
+    @staticmethod
+    def _dense(structures, shape):
+        out = np.zeros(shape)
+        for a, structure in structures.items():
+            for index, value in structure.values().items():
+                out[(a,) + tuple(index)] += float(value)
+        return out
+
+    @pytest.mark.parametrize("equation", ["elastic", "acoustic"])
+    def test_parts_make_the_operator(self, equation):
+        adg = self._make(equation, "linearck", curvilinear=True)
+        momentum = adg.momentumColumns()
+        assert momentum
+        count = len(adg.splitCoefficients)
+        shape = (count,) + adg.splitStrongStructure[
+            next(iter(adg.splitStrongStructure))
+        ].shape()
+        strong = self._dense(adg.splitStrongStructure, shape)
+        weak = self._dense(adg.splitWeakStructure, shape)
+        expected = np.zeros(shape)
+        for entry in adg.solverCoefficientEntries():
+            expected[
+                entry.coefficient, entry.dim, entry.row, entry.column
+            ] += entry.factor
+        np.testing.assert_allclose(strong + weak, expected, rtol=0, atol=1e-14)
+        columns = np.arange(shape[-1])
+        isMomentum = np.isin(columns, sorted(momentum))
+        assert not strong[..., isMomentum].any()
+        assert not weak[..., ~isMomentum].any()
+
+    @pytest.mark.parametrize("equation", ["elastic", "acoustic"])
+    def test_own_traction_is_the_normal_flux_of_the_momentum(self, equation):
+        adg = self._make(equation, "linearck", curvilinear=True)
+        momentum = adg.momentumColumns()
+        indices = adg.ownTractionCoefficientIndices()
+        assert indices == sorted(adg.ownTractionStructure)
+        for entry in adg.solverCoefficientEntries():
+            if entry.dim == 0 and entry.column in momentum:
+                assert entry.coefficient in indices
+
+    def test_source_term_takes_no_curved_cells(self):
+        with pytest.raises(ValueError, match="source term"):
+            self._make("viscoelastic", "linearckanelastic", 3, curvilinear=True)
+
+
+class TestFaceTraceLayout:
+    """Where the trace of every function of the basis on a face is a function
+    of the face basis or zero (Bernstein), a face trace selects modes of the
+    cell: its matrices are sparse, one entry per row on every face, and so are
+    the traces of the derivatives kept in the bases of their degrees. Where it is not (Dubiner), a trace fills its bounding box and its
+    matrices stay dense; so do they for the old GPU interface, which reads its
+    operands as dense."""
+
+    @staticmethod
+    def _elastic(basis, order, **kwargs):
+        from kernels.equations.elastic import ElasticADERDG
+
+        matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
+        return ElasticADERDG(
+            order=order,
+            multipleSimulations=1,
+            matricesDir=str(matrices),
+            memLayout=_default_memLayout(),
+            **kwargs,
+        )
+
+    @pytest.mark.parametrize("order", [4, 6, 8])
+    def test_bernstein_traces_select_one_mode_per_row(self, order):
+        adg = self._elastic("bernstein", order)
+        assert adg.tracesSelectModes()
+        for matrix in adg.traceMatrix.values():
+            assert matrix.memoryLayout().isSparse()
+            pattern = matrix.spp().as_ndarray()
+            assert pattern.shape[0] == adg.num2DBasisFunctions()
+            assert (np.count_nonzero(pattern, axis=1) == 1).all()
+
+    def test_bernstein_traces_of_lower_degrees_are_sparse(self):
+        adg = self._elastic("bernstein", 6)
+        for face in range(4):
+            for degree in range(adg.order - 1):
+                matrix = adg.faceTraceOfDegree(face, degree)
+                assert matrix.memoryLayout().isSparse()
+
+    @pytest.mark.parametrize("order", [4, 6])
+    def test_dubiner_traces_stay_dense(self, order):
+        adg = self._elastic("dubiner", order)
+        assert not adg.tracesSelectModes()
+        for matrix in adg.traceMatrix.values():
+            assert not matrix.memoryLayout().isSparse()
+
+    def test_the_old_gpu_interface_reads_bernstein_traces_dense(self):
+        adg = self._elastic("bernstein", 4, targets=["cpu", "gpu"])
+        for matrix in adg.traceMatrix.values():
+            assert not matrix.memoryLayout().isSparse()
+
+
+class TestTraceReflection:
+    """Every cell writes its traces in its own parametrisation of a face, and
+    the corrector reads the neighbour's through the reflection
+    R = M2^-1 fP(0), which relates the parametrisations of the two cells of an
+    interior face (whose orientation index is zero) and is its own inverse.
+    So the families of the traces, of the traces of the derivatives, of the
+    correctors and of the lifts are indexed by the face alone, and the device
+    takes the four faces of a cell in one kernel without a side."""
+
+    @staticmethod
+    def _elastic(basis, order, nodal=False, trace_blocks=False, simulations=1):
+        import importlib
+
+        matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
+        kwargs = dict(
+            equations="elastic",
+            order=order,
+            multipleSimulations=simulations,
+            matricesDir=str(matrices),
+            memLayout=_default_memLayout(),
+            numMechanisms=0,
+            solver="linearck",
+            factored_star=True,
+            material_nodal=nodal,
+            material_points="sq",
+            material_operator="factored",
+            material_narrow_derivatives=False,
+            targets=["cpu", "gpu"],
+            old_gpu_interface=False,
+            trace_blocks=trace_blocks,
+        )
+        module = importlib.import_module("kernels.equations.elastic")
+        return module.kernel_class(**kwargs)(**kwargs)
+
+    @staticmethod
+    def _dense(adg, tensor):
+        from kernels.basis import dense
+
+        return dense(tensor, adg.transpose(tensor.name()))
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    @pytest.mark.parametrize("order", [4, 6, 8])
+    def test_the_reflection_is_its_own_inverse(self, basis, order):
+        adg = self._elastic(basis, order)
+        reflection = self._dense(adg, adg.traceReflection)
+        modes = adg.num2DBasisFunctions()
+        assert reflection.shape == (modes, modes)
+        # to the rounding of the matrix files, as the generator checks it
+        assert np.abs(reflection @ reflection - np.eye(modes)).max() < 1e-10
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    def test_the_reflection_is_the_reparametrisation_of_a_face(self, basis):
+        adg = self._elastic(basis, 6)
+        reflection = self._dense(adg, adg.traceReflection)
+        expected = self._dense(adg, adg.db.M2inv) @ self._dense(adg, adg.db.fP[0])
+        scale = np.abs(expected).max()
+        assert np.abs(reflection - expected).max() < 1e-12 * scale
+
+    @pytest.mark.parametrize("order", [4, 6, 8])
+    def test_bernstein_reflection_renumbers_the_face_modes(self, order):
+        adg = self._elastic("bernstein", order)
+        reflection = self._dense(adg, adg.traceReflection)
+        assert (np.count_nonzero(reflection, axis=1) == 1).all()
+        assert np.allclose(np.abs(reflection).sum(axis=1), 1.0)
+        assert adg.traceReflection.memoryLayout().isSparse()
+
+    @pytest.mark.parametrize("order", range(2, 9))
+    def test_the_bernstein_operators_are_integers(self, order):
+        # exactly: the code of a device holds them as literals, and pays for a
+        # number just off an integer, or just off zero (basis.withoutRounding)
+        adg = self._elastic("bernstein", order)
+        for family in ("kDivM", "kDivMT", "rT", "kDivMTDegree"):
+            for tensor in getattr(adg.db, family).values():
+                values = self._dense(adg, tensor)
+                assert (values == np.rint(values)).all(), tensor.name()
+        for tensor in [*adg.traceMatrix.values(), *adg.traceLift, adg.traceReflection]:
+            values = self._dense(adg, tensor)
+            assert (values == np.rint(values)).all(), tensor.name()
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    def test_the_operators_of_a_face_are_those_of_its_cell(self, basis):
+        adg = self._elastic(basis, 6)
+        for face in range(4):
+            trace = self._dense(adg, adg.traceMatrix[face])
+            expected = self._dense(adg, adg.db.rT[face])
+            assert np.abs(trace - expected).max() < 1e-12 * np.abs(expected).max()
+            lift = self._dense(adg, adg.traceLift[face])
+            expected = self._dense(adg, adg.db.rDivM[face]) @ self._dense(
+                adg, adg.db.M2
+            )
+            assert np.abs(lift - expected).max() < 1e-12 * np.abs(expected).max()
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    def test_the_points_of_a_face_are_read_in_the_cell_s_parametrisation(self, basis):
+        adg = self._elastic(basis, 4, nodal=True)
+        assert adg.nodalFaceFlux
+        points = self._dense(adg, adg.traceToFace)
+        expected = self._dense(adg, adg.db.V2mToFaceQuad)
+        assert np.abs(points - expected).max() < 1e-12 * np.abs(expected).max()
+
+    @pytest.mark.parametrize("nodal", [False, True])
+    def test_the_device_takes_four_faces_at_once(self, nodal):
+        adg = self._elastic("bernstein", 4, nodal=nodal)
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        perFace = {(face,) for face in range(4)}
+        for kernel in ("faceTrace", "faceDerivatives", "faceCorrector"):
+            assert set(recorder.kernels[kernel]) == perFace
+            assert (
+                f"gpu_{kernel}" not in recorder.kernels or kernel == "faceDerivatives"
+            )
+        assert set(recorder.kernels["gpu_faceDerivatives"]) == perFace
+        traces = _written(recorder.kernels["gpu_faceTraces"])
+        assert traces == [f"faceTraces({face})" for face in range(4)]
+        assert _written(recorder.kernels["gpu_faceCorrectors"]).count("Q") == 4
+
+    @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
+    @pytest.mark.parametrize("order", [4, 6])
+    def test_the_device_writes_the_block_where_tensorforge_stores_it(
+        self, basis, order
+    ):
+        """Where TensorForge stores a stacked product as the block of the four
+        traces of a cell (trace_blocks), the device writes them as one product
+        with the four trace matrices stacked, dense and without padding, which
+        is what TensorForge recognises."""
+        adg = self._elastic(basis, order, trace_blocks=True)
+        assert adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        assert _written(recorder.kernels["gpu_faceTraces"]) == ["faceTracesBlock"]
+        modes = adg.num2DBasisFunctions()
+        assert adg.faceTracesBlock.shape() == (modes, adg.numQuantities(), 4)
+        stack = adg.faceTraceStack
+        assert not stack.memoryLayout().isSparse()
+        assert not stack.memoryLayout().alignedStride()
+        values = self._dense(adg, stack)
+        for face in range(4):
+            expected = self._dense(adg, adg.traceMatrix[face])
+            assert np.array_equal(values[:, face, :], expected)
+        # the host keeps a trace per face
+        assert set(recorder.kernels["faceTrace"]) == {(face,) for face in range(4)}
+
+    def test_fused_simulations_keep_four_outputs(self):
+        adg = self._elastic("dubiner", 4, trace_blocks=True, simulations=2)
+        assert not adg.blocksFaceTraces()
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, ["cpu", "gpu"])
+        adg.addTraces(recorder, ["cpu", "gpu"])
+        traces = _written(recorder.kernels["gpu_faceTraces"])
+        assert traces == [f"faceTraces({face})" for face in range(4)]
+
+
 # =============================================================================
 # Matrix-file inventory — catches missing files for supported orders
 # =============================================================================

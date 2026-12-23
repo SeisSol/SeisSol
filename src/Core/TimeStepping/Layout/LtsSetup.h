@@ -27,5 +27,14 @@ LtsSetup getLtsSetup(const CellLocalInformation& ownPrimary,
                      const std::array<std::uint64_t, Cell::NumFaces>& neighborClusters);
 
 void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage);
+
+/**
+ * Checks that every face a cell of this rank shares with a neighbor, a fault face included, has
+ * the face orientation index zero, which the canonical vertex numbering of the mesh ensures. The
+ * face traces rely on it: a cell writes its traces in its own parametrisation of a face and reads
+ * the neighbor's through the one reflection of the face (see docs/face-traces.rst), which relates
+ * the two parametrisations at that index alone.
+ */
+void checkFaceOrientations(LTS::Storage& storage);
 } // namespace seissol::initializer
 #endif // SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_LTSSETUP_H_

@@ -102,6 +102,78 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
     return moments;
   }
 
+  /// The same, point by point, for a material that varies inside the cell: the
+  /// anelastic variables at the points of the volume quadrature (next to the
+  /// quantities there, see `evalAtQP`), and the products at one of them, which
+  /// are what the cell moments integrate.
+  template <typename Cfg, bool Anelastic = Cfg::Solver == SolverType::LinearCKAnelastic>
+  struct AnelasticAtPoints {};
+
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+  template <typename Cfg>
+  struct AnelasticAtPoints<Cfg, true> {
+    alignas(Alignment) Real<Cfg> values[tensor::dofsAneQP<Cfg>::size()]{};
+  };
+#endif
+
+  template <typename Cfg>
+  static AnelasticAtPoints<Cfg> evaluateAnelastic([[maybe_unused]] const Real<Cfg>* dofsAne) {
+    AnelasticAtPoints<Cfg> anelastic{};
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+    if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
+      constexpr auto Variant = configIdOf<Cfg>();
+      runtime::kernel::evalAneAtQP krnl;
+      krnl.Qane = runtime::init::Qane::view(Variant, dofsAne);
+      krnl.dofsAneQP = runtime::init::dofsAneQP::view(Variant, anelastic.values);
+      krnl.execute(Variant);
+    }
+#endif
+    return anelastic;
+  }
+
+  template <typename Cfg>
+  static Moments<Cfg> pointMoments([[maybe_unused]] const Real<Cfg>* dofsAtPoints,
+                                   [[maybe_unused]] const AnelasticAtPoints<Cfg>& anelastic,
+                                   [[maybe_unused]] std::size_t point) {
+    Moments<Cfg> moments{};
+#ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
+    if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
+      // the views only read, but take their data mutable
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+      const auto dofsFused = init::dofsQP<Cfg>::view::create(const_cast<Real<Cfg>*>(dofsAtPoints));
+      const auto dofsAneFused =
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+          init::dofsAneQP<Cfg>::view::create(const_cast<Real<Cfg>*>(anelastic.values));
+      auto aneFused = init::momentQaneQane<Cfg>::view::create(moments.ane);
+      auto crossFused = init::momentQQane<Cfg>::view::create(moments.cross);
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        const auto dofs = multisim::simtensor<Cfg>(dofsFused, sim);
+        const auto dofsAne = multisim::simtensor<Cfg>(dofsAneFused, sim);
+        auto ane = multisim::simtensor<Cfg>(aneFused, sim);
+        auto cross = multisim::simtensor<Cfg>(crossFused, sim);
+
+        for (std::size_t m = 0; m < ane.shape(2); ++m) {
+          for (std::size_t n = 0; n < ane.shape(3); ++n) {
+            for (std::size_t i = 0; i < ane.shape(0); ++i) {
+              for (std::size_t j = 0; j < ane.shape(1); ++j) {
+                ane(i, j, m, n) = dofsAne(point, i, m) * dofsAne(point, j, n);
+              }
+            }
+          }
+        }
+        for (std::size_t m = 0; m < cross.shape(2); ++m) {
+          for (std::size_t i = 0; i < cross.shape(0); ++i) {
+            for (std::size_t j = 0; j < cross.shape(1); ++j) {
+              cross(i, j, m) = dofs(point, i) * dofsAne(point, j, m);
+            }
+          }
+        }
+      }
+    }
+#endif
+    return moments;
+  }
+
   template <typename Cfg>
   static ViscoMaterial::template EnergyData<Cfg> initEnergyData(const ViscoMaterial& /*material*/) {
     return {};

@@ -44,12 +44,17 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         // without a neighbor, the face has no configuration on the other side
         const auto neighborConfig = cellInformation[cell].neighborConfigIds[face];
-        if (neighborConfig != config && neighborConfig < configCount) {
-          auto& boundary = boundaries[config * configCount + neighborConfig];
+        if (neighborConfig == config || neighborConfig >= configCount) {
+          continue;
+        }
+        auto& boundary = boundaries[config * configCount + neighborConfig];
+        // a fault lies between cells of one configuration, a variant of it included
+        if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
+          boundary |= DynamicRuptureFace;
+        }
+        // a variant of the configuration reads the cell as it is (kernels::traceCompatible)
+        if (!kernels::traceCompatible(config, neighborConfig)) {
           boundary |= AnyFace;
-          if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
-            boundary |= DynamicRuptureFace;
-          }
         }
       }
     }
@@ -71,7 +76,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
     for (ConfigId second = first + 1; second < configCount; ++second) {
       const auto boundary =
           boundaries[first * configCount + second] | boundaries[second * configCount + first];
-      if ((boundary & AnyFace) == 0) {
+      if (boundary == 0) {
         continue;
       }
 
@@ -80,7 +85,14 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       const auto pair = "between " + configName(firstValue) + " and " + configName(secondValue);
       // the cells of any two materials can be face neighbors (see model::coupledGodunov)
       const bool sameSimulations = firstValue.numSimulations == secondValue.numSimulations;
-      if (!sameSimulations) {
+      if ((boundary & AnyFace) != 0 && baseConfig(first) == baseConfig(second)) {
+        // the companions of a configuration read its traces as they are, which needs the same
+        // traces of the time derivatives (MATERIAL_NARROW_DERIVATIVES=ON)
+        ++problemCount;
+        problems << "\n  faces " << pair
+                 << ": the traces of their time derivatives differ (MATERIAL_NARROW_DERIVATIVES)";
+      }
+      if ((boundary & AnyFace) != 0 && !sameSimulations) {
         ++problemCount;
         problems << "\n  faces " << pair << ": they fuse a different number of simulations";
       }
@@ -88,7 +100,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
         ++problemCount;
         problems << "\n  dynamic rupture faces " << pair << ": not supported";
       }
-      if (isDeviceOn() && sameSimulations &&
+      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations &&
           !(kernels::deviceConvertible(first, second) &&
             kernels::deviceConvertible(second, first))) {
         ++problemCount;

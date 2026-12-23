@@ -10,6 +10,7 @@
 
 #include "Core/Numerical/Eigenvalues.h"
 #include "Core/Numerical/Transformation.h"
+#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/elastic/Setup.h"
@@ -17,7 +18,9 @@
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 
 #include <Eigen/Dense>
+#include <array>
 #include <cassert>
+#include <cstddef>
 #include <yateto.h>
 
 namespace seissol::model {
@@ -26,6 +29,73 @@ namespace seissol::model {
 
 template <>
 struct MaterialSetup<PoroElasticMaterial> : public MaterialSetupDefaults<PoroElasticMaterial> {
+  /// The frame is isotropic, so cBar holds three distinct values and alpha
+  /// one; the 6x6 and the 6-vector in AdditionalPoroelasticParameters are
+  /// therefore nine scalars, all of them derived. Deriving them once is
+  /// cheaper than carrying the primitives: there are ten of those, and the
+  /// derivation divides.
+  static constexpr std::size_t NumCoefficients = generated::PoroElasticNumCoefficients;
+
+  static std::array<double, NumCoefficients> getCoefficients(const PoroElasticMaterial& material) {
+    const AdditionalPoroelasticParameters params = getAdditionalParameters(material);
+    return {params.cBar(0, 0),
+            params.cBar(1, 0),
+            params.cBar(3, 3),
+            params.M * params.alpha(0),
+            params.M,
+            1.0 / params.rho1,
+            1.0 / params.rho2,
+            params.beta1 / params.rho1,
+            params.beta2 / params.rho2};
+  }
+
+  static constexpr auto CoefficientEntries = generated::PoroElasticCoefficientEntries;
+
+  /// W^-1 (see WeightEntry): on the strain, with its tensor components as for an elastic medium,
+  /// and the increment of fluid content the undrained stiffness cBar, coupled to the pressure by
+  /// -M alpha, and M; on the velocities of solid and fluid the inverse of the density matrix
+  /// [[rhoBar, rhoFluid], [rhoFluid, m]] per direction, whose entries are 1/rho1, 1/rho2 (which
+  /// equals -beta1/rho1) and -beta2/rho2.
+  static constexpr auto WeightEntries = generated::PoroElasticWeightEntries;
+
+  /// The coefficients of the operator without material, A_d = W^-1 B_d: the rate of the strain is
+  /// the symmetric part of the gradient of the velocity of the solid and the one of the fluid
+  /// content the divergence of the velocity of the fluid; the momenta are the divergence of the
+  /// stress and the gradient of the pressure. The drag stays in the source term.
+  static std::array<double, NumCoefficients>
+      getUnweightedCoefficients(const PoroElasticMaterial& /*material*/) {
+    std::array<double, NumCoefficients> coefficients{};
+    std::ranges::copy(generated::PoroElasticUnweightedCoefficients, coefficients.begin());
+    return coefficients;
+  }
+
+  /// The two drag scalars of the Biot source, one per density.
+  static constexpr std::size_t NumSourceCoefficients = generated::PoroElasticNumSourceCoefficients;
+
+  static std::array<double, NumSourceCoefficients>
+      getSourceCoefficients(const PoroElasticMaterial& material, std::size_t /*mech*/ = 0) {
+    const AdditionalPoroelasticParameters params = getAdditionalParameters(material);
+    const double drag = material.viscosity / material.permeability;
+    return {params.beta1 * drag / params.rho1, params.beta2 * drag / params.rho2};
+  }
+
+  static constexpr auto SourceEntries = generated::PoroElasticSourceEntries;
+
+  /// The source entries of one mechanism, which a poroelastic material has
+  /// exactly one of: the Biot drag between fluid and solid.
+  template <typename F>
+  static void forEachSourceEntry(const PoroElasticMaterial& material,
+                                 std::size_t /*mech*/,
+                                 const F& write) {
+    const auto coefficients = getSourceCoefficients(material);
+    write(10, 6, coefficients[0]);
+    write(11, 7, coefficients[0]);
+    write(12, 8, coefficients[0]);
+    write(10, 10, coefficients[1]);
+    write(11, 11, coefficients[1]);
+    write(12, 12, coefficients[1]);
+  }
+
   template <typename T>
   static void setToZero(T& matM) {
     matM.setZero();

@@ -112,14 +112,15 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
                       const parameters::RunConfigs& runConfigs) {
   const auto rank = seissol::Mpi::mpi.rank();
 
-  // every cell computes in the configuration of its mesh group, ghost cells included
+  // every cell computes in the configuration of its mesh group, or in a companion of it where it
+  // needs one (Element::variant), ghost cells included
   CellColors colors;
   colors.cells.resize(meshReader.getElements().size());
   for (std::size_t i = 0; i < colors.cells.size(); ++i) {
     const auto& element = meshReader.getElements()[i];
     const auto halo = geometry::isCopy(element, rank) ? HaloType::Copy : HaloType::Interior;
-    colors.cells[i] =
-        colorMap.color(halo, element.clusterId, runConfigs.configOfGroup(element.group));
+    colors.cells[i] = colorMap.color(
+        halo, element.clusterId, runConfigs.configOfCell(element.group, element.variant));
   }
 
   colors.ghostCells.resize(meshReader.linearGhostlayer().size());
@@ -127,8 +128,10 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
     const auto& element =
         meshReader.getGhostlayerMetadata().at(linearGhost.rank)[linearGhost.inRankIndices[0]];
     const auto halo = HaloType::Ghost;
-    colors.ghostCells[i] =
-        colorMap.color(halo, element.clusterId, runConfigs.configOfGroup(element.group));
+    colors.ghostCells[i] = colorMap.color(
+        halo,
+        element.clusterId,
+        runConfigs.configOfCell(element.group, static_cast<std::uint8_t>(element.variant)));
   }
   return colors;
 }
@@ -234,6 +237,9 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
         secondaryCellInformation[index].rank = rank;
         secondaryCellInformation[index].globalId = element.globalId;
         secondaryCellInformation[index].group = element.group;
+        // decided where its time step is (see WeightAdjustable)
+        cellInformation[index].weightAdjusted = element.weightAdjusted;
+        cellInformation[index].curved = element.curved;
         for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
           secondaryCellInformation[index].neighborRanks[face] = element.neighborRanks[face];
           cellInformation[index].faceTypes[face] = element.boundaries[face];
@@ -308,9 +314,10 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
   logInfo() << "Verify the halo setup...";
   verifyHaloSetup(ltsStorage, meshLayoutCopy);
 
-  // pass 3: LTS setup
+  // pass 3: LTS setup, and the orientation of the faces the face traces rely on
   logInfo() << "Setting up LTS configuration...";
   deriveLtsSetups(meshLayoutCopy, ltsStorage);
+  checkFaceOrientations(ltsStorage);
 
   return meshLayoutCopy;
 }

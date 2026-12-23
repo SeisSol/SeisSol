@@ -90,8 +90,10 @@ class AnalyticalBoundary {
     quadrature::gaussLegendre(quadPoints_.data(), quadWeights_.data(), Cfg::ConvergenceOrder);
   }
 
+  /// The state of the boundary at the nodes `nodes` of a face (in global coordinates, see
+  /// AnalyticalFace), integrated over the step of the width `timeStepWidth` from `startTime`.
   template <typename Func>
-  void evaluate(const CellBoundaryMapping<Cfg>& boundaryMapping,
+  void evaluate(const real* nodes,
                 const Func& evaluateBoundaryCondition,
                 real* dofsFaceBoundaryNodal,
                 double startTime,
@@ -102,7 +104,7 @@ class AnalyticalBoundary {
                       tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>],
                   "Need evaluation at all nodes!");
 
-    assert(boundaryMapping.nodes != nullptr);
+    assert(nodes != nullptr);
 
     // Compute quad points/weights for interval [t, t+dt]
     double timePoints[Cfg::ConvergenceOrder];
@@ -125,7 +127,7 @@ class AnalyticalBoundary {
 
     for (unsigned i = 0; i < Cfg::ConvergenceOrder; ++i) {
       boundaryDofsTmp.setZero();
-      evaluateBoundaryCondition(boundaryMapping.nodes, timePoints[i], boundaryDofsTmp);
+      evaluateBoundaryCondition(nodes, timePoints[i], boundaryDofsTmp);
 
       updateKernel.factor = timeWeights[i];
       updateKernel.execute();

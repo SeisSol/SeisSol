@@ -18,7 +18,9 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Parallel/Runtime/Stream.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Interface.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cassert>
 #include <limits>
@@ -30,8 +32,14 @@ template <typename Cfg>
 class SpacetimeKernel : public Kernel<Cfg> {
   public:
   using real = Real<Cfg>;
+  /// what the predictor of a step takes, as the solver of `Cfg` says (see StepCoefficients)
+  using Step = StepCoefficients<Cfg>;
 
   ~SpacetimeKernel() override = default;
+
+  /// The data of the faces of the boundary conditions of the layer the kernel computes (see
+  /// Boundary), on the host: the free surface with gravity integrates its displacement there.
+  void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }
 
   /**
    * @brief Compute the space-time evolution (a.k.a. "derivatives") from the given DOFs.
@@ -42,7 +50,8 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * for computing the space-time evolution may vary (e.g. CK vs STP); see the respective subfolder
    * names for more infos.
    *
-   * @param coeffs The time basis coefficients used for the integrated integration.
+   * @param coeffs What the predictor of a step takes (StepCoefficients: for the solvers that expand
+   * their state alone, the coefficients of the integral over the step).
    * @param timeStepWidth The size of the current timestep
    * @param data Cell data reference object (contains references to all stored data arrays for that
    * cell)
@@ -52,7 +61,7 @@ class SpacetimeKernel : public Kernel<Cfg> {
    * @param timeDerivativesOrSTP Output: space-time evoluion.
    * @param updateDisplacement Update the face displacement (needed for elastic-acoustic)
    */
-  virtual void computeAder(const real* coeffs,
+  virtual void computeAder(const Step& coeffs,
                            double timeStepWidth,
                            LTS::Ref<Cfg>& data,
                            LocalTmp<Cfg>& tmp,
@@ -60,7 +69,13 @@ class SpacetimeKernel : public Kernel<Cfg> {
                            real* timeDerivativesOrSTP,
                            bool updateDisplacement) = 0;
 
-  virtual void computeBatchedAder(const real* coeffs,
+  /**
+   * @brief computeAder for the batch the recorder noted (see recording::LocalIntegrationRecorder),
+   * which also applies the volume term of the corrector once it has formed the time integral: to
+   * the field, or to the extended field where a solver keeps one. The device has no volume kernel,
+   * so LocalKernel::computeBatchedIntegral starts from there.
+   */
+  virtual void computeBatchedAder(const Step& coeffs,
                                   double timeStepWidth,
                                   LTS::Layer& layer,
                                   LocalTmp<Cfg>& tmp,
@@ -68,7 +83,33 @@ class SpacetimeKernel : public Kernel<Cfg> {
                                   bool updateDisplacement,
                                   seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
+  /**
+   * @brief Write the traces of the space-time evolution on one face: what a neighbor that evaluates
+   * it over intervals of its own reads of the cell there, or the fault.
+   *
+   * @param timeDerivativesOrSTP The space-time evolution computeAder wrote.
+   * @param face The face, in whose parametrisation by the cell the traces are written.
+   * @param faceDerivatives Output: the traces, as the TimeKernel evaluates them (evaluateTrace).
+   */
+  virtual void computeFaceDerivatives(const real* timeDerivativesOrSTP,
+                                      std::size_t face,
+                                      real* faceDerivatives) = 0;
+
+  /**
+   * @brief computeFaceDerivatives for the batches the recorder noted by face, from the space-time
+   * evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
+   */
+  virtual void
+      computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                    seissol::parallel::runtime::StreamRuntime& runtime) = 0;
+
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;
+
+  /// The cost of computeFaceDerivatives on one face.
+  [[nodiscard]] virtual PerformanceEstimate faceDerivativesMetrics() const = 0;
+
+  protected:
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
 };
 
 } // namespace seissol::kernels

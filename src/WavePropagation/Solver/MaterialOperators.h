@@ -80,6 +80,61 @@ void getTransposedSourceCoefficientTensor(const Tmaterial& material, T& mE) {
                                                                                        mE);
 }
 
+/// Builds the star matrix of one reference direction from the material's
+/// scalar coefficients and the corresponding row of the Jacobian, so that a
+/// cell can carry the two apart and put them together where the operator is
+/// applied (FACTORED_STAR).
+template <typename Cfg,
+          typename Tmaterial,
+          typename Tcoefficient,
+          typename Tgradient,
+          typename Tmatrix>
+void assembleStarMatrix(const Tcoefficient* coefficients,
+                        const Tgradient* gradient,
+                        Tmatrix& starMatrix) {
+  using Setup = SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>;
+  static_assert(Setup::NumCoefficients > 0,
+                "the material does not declare its coefficient decomposition");
+  starMatrix.setZero();
+  Setup::forEachCoefficientEntry([&](std::size_t coefficient,
+                                     std::size_t dim,
+                                     std::size_t row,
+                                     std::size_t column,
+                                     double factor) {
+    starMatrix(row, column) += gradient[dim] * factor * coefficients[coefficient];
+  });
+}
+
+/// The coefficients of the operator a cell applies, as the solver of `Cfg` composes them.
+template <typename Cfg, typename Tmaterial>
+auto getStarCoefficients(const Tmaterial& material) {
+  return SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>::getCoefficients(material);
+}
+
+/// The same for the operator without material, A_d = W^-1 B_d (see WeightEntry).
+template <typename Cfg, typename Tmaterial>
+auto getUnweightedCoefficients(const Tmaterial& material) {
+  return SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>::getUnweightedCoefficients(material);
+}
+
+/// The transposed coefficient matrix of one direction without material, B_d^T, in the layout of
+/// getTransposedCoefficientMatrix.
+template <typename Cfg, typename Tmaterial, typename Tmatrix>
+void getTransposedUnweightedCoefficientMatrix(const Tmaterial& material,
+                                              unsigned dim,
+                                              Tmatrix& matM) {
+  const auto coefficients = getUnweightedCoefficients<Cfg>(material);
+  std::array<double, 3> gradient{};
+  gradient[dim] = 1.0;
+  assembleStarMatrix<Cfg, Tmaterial>(coefficients.data(), gradient.data(), matM);
+}
+
+/// The same for the source term the solver of `Cfg` applies.
+template <typename Cfg, typename Tmaterial>
+auto getSourceCoefficients(const Tmaterial& material) {
+  return SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>::getSourceCoefficients(material);
+}
+
 template <typename Cfg, typename T>
 void getPlaneWaveOperator(const T& material,
                           const double n[3],

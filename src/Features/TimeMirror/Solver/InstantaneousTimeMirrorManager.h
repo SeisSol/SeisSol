@@ -19,6 +19,7 @@
 #include "Core/TimeStepping/Halo/GhostCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Features/TimeMirror/ITMParameters.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <vector>
@@ -43,6 +44,8 @@ class InstantaneousTimeMirrorManager : public Module {
 
   seissol::geometry::MeshReader* meshReader_{nullptr};
   LTS::Storage* ltsStorage_{nullptr};
+  // the data of the faces of the boundary conditions, which the setup of the cells reads again
+  Boundary::Storages* boundaryStorages_{nullptr};
   const initializer::ClusterLayout* clusterLayout_{nullptr};
 
   std::vector<seissol::solver::AbstractTimeCluster*> clusters_;
@@ -67,6 +70,7 @@ class InstantaneousTimeMirrorManager : public Module {
             double triggerTime,
             seissol::geometry::MeshReader* meshReader,
             LTS::Storage& ltsStorage,
+            Boundary::Storages& boundaryStorages,
             const initializer::ClusterLayout* clusterLayout,
             const std::vector<seissol::solver::AbstractTimeCluster*>& clusters);
 
@@ -83,6 +87,7 @@ void initializeTimeMirrorManagers(
     double triggerTime,
     seissol::geometry::MeshReader* meshReader,
     LTS::Storage& ltsStorage,
+    Boundary::Storages& boundaryStorages,
     InstantaneousTimeMirrorManager& increaseManager,
     InstantaneousTimeMirrorManager& decreaseManager,
     const initializer::parameters::ITMParameters& itm,

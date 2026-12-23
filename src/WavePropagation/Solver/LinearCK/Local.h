@@ -13,6 +13,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
+#include "WavePropagation/Solver/CurvedSplit.h"
 #include "WavePropagation/Solver/Local.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
 
@@ -49,17 +50,23 @@ class Local : public LocalKernel<Cfg> {
   [[nodiscard]] PerformanceEstimate
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override;
 
+  [[nodiscard]] PerformanceEstimate
+      curvedMetrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override {
+    return decltype(curvedSplit_)::metrics(faceTypes);
+  }
+
   protected:
   kernel::volume<Cfg> volumeKernelPrototype_;
-  kernel::localFlux<Cfg> localFluxKernelPrototype_;
+  kernel::faceTrace<Cfg> faceTraceKernelPrototype_;
+  // the volume term of a curved cell and what its momentum rows take back on its faces
+  kernels::CurvedSplitT<Cfg> curvedSplit_;
 
   //! the boundary conditions that the local integral computes
   LocalBoundary<Cfg> boundary_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_volume<Cfg> deviceVolumeKernelPrototype_;
-  kernel::gpu_localFlux<Cfg> deviceLocalFluxKernelPrototype_;
-  kernel::gpu_localFluxAll<Cfg> deviceLocalFluxAllKernelPrototype_;
+  // the traces of the four faces of a cell at once, with the side of each face as data
+  kernel::gpu_faceTraces<Cfg> deviceFaceTracesKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };

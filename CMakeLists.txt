@@ -45,7 +45,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # 'process_users_input' returns the following:
 #
 #       switches: HDF5, NETCDF, GRAPH_PARTITIONING_LIBS, MPI, OPENMP, ASAGI, MEMKIND,
-#                 PROXY_PYBINDING, ENABLE_PIC_COMPILATION, PREMULTIPLY_FLUX, SHARED
+#                 PROXY_PYBINDING, ENABLE_PIC_COMPILATION, SHARED
 #
 #       user input:   HOST_ARCH, DEVICE_ARCH, DEVICE_SUB_ARCH,
 #                     ORDER, NUMBER_OF_MECHANISMS, EQUATIONS,
@@ -384,14 +384,6 @@ if (MEMKIND)
   target_compile_definitions(seissol-common-properties INTERFACE USE_MEMKIND)
 endif()
 
-if (USE_DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS)
-  target_compile_definitions(seissol-common-properties INTERFACE DEVICE_EXPERIMENTAL_EXPLICIT_KERNELS)
-endif()
-
-if (DEVICE_COMBINE_LOCAL_FLUX)
-  target_compile_definitions(seissol-common-properties INTERFACE SEISSOL_DEVICE_COMBINE_LOCAL_FLUX)
-endif()
-
 # TensorForge reports the arithmetic it emits for a kernel, which the run then counts as the
 # hardware FLOP of the device; the other device code generators report none (see
 # src/Core/Monitoring/Metric.h)
@@ -493,6 +485,8 @@ else()
     # one executable for all configurations of the list; a run chooses its own
     set(NAME_SUFFIX "")
   endif()
+  # (the basis and the quadrature rule of the faults are the same for all configurations of an
+  # executable, and its help states them, so a name does not carry them)
   if(NOT ${CUSTOM_BINARY_SUFFIX} STREQUAL "")
     set(NAME_SUFFIX "${NAME_SUFFIX}-${CUSTOM_BINARY_SUFFIX}")
   endif()

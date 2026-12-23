@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <type_traits>
 #include <vector>
 #include <yateto.h>
@@ -88,6 +89,51 @@ InterfaceImpedance faceImpedance(const MaterialT& material) {
     impedance = ImpedanceCompute<PoroElasticMaterial>::impedance(material);
   }
   return impedance;
+}
+
+/// A material of the medium of `own` with the impedances of the neighbor `neighbor` at a face, in
+/// place of the neighbor in the Godunov state of a face whose flux takes a material of one medium
+/// on both sides (a companion whose faces carry their flux at their points, see
+/// initializer::initializeCellLocalMatrices). The state at a face between two isotropic half
+/// spaces depends on their impedances alone, the normal one and the shear one (see
+/// interfaceGodunov), so the neighbor becomes a half space of the medium of `own`, whose other
+/// parameters it keeps, with the density of the neighbor and the moduli that give its impedances:
+/// a fluid has no shear impedance, so as a solid it has no shear modulus, and a solid as a fluid
+/// keeps its normal impedance. Empty where the neighbor is no such half space: an anisotropic
+/// solid, whose impedance couples the directions of the face, and a poroelastic solid next to a
+/// fluid, which meet in the pore pressure and the filtration as well. A solid without pores seals
+/// the face and meets the frame of a poroelastic solid, whose impedance couples its normal
+/// traction to the filtration that stops there: that part of the impedance comes with the trace of
+/// the neighbor, which the companion converts (see initializer::initializeCellLocalMatrices).
+template <typename MaterialT, typename NeighborT>
+std::optional<MaterialT> equivalentFaceMaterial(const MaterialT& own, const NeighborT& neighbor) {
+  constexpr bool OwnFluid = std::is_same_v<RiemannQuantitiesOf<MaterialT>, AcousticMaterial>;
+  if constexpr (std::is_same_v<RiemannMaterialOf<NeighborT>, AnisotropicMaterial> ||
+                (OwnFluid && std::is_same_v<RiemannQuantitiesOf<NeighborT>, PoroElasticMaterial>)) {
+    return std::nullopt;
+  } else {
+    const InterfaceImpedance impedance = faceImpedance(neighbor);
+    const double normal = impedance(0, 0);
+    const double shear = impedance(1, 1);
+    // isotropic in the face: no coupling between its directions, the same shear both ways
+    const Eigen::Matrix3d block = impedance.topLeftCorner<3, 3>();
+    const double scale = block.cwiseAbs().maxCoeff();
+    Eigen::Matrix3d offDiagonal = block;
+    offDiagonal.diagonal().setZero();
+    if (offDiagonal.cwiseAbs().maxCoeff() > 1e-12 * scale ||
+        std::abs(impedance(2, 2) - shear) > 1e-12 * scale) {
+      return std::nullopt;
+    }
+    MaterialT equivalent = own;
+    equivalent.rho = neighbor.rho;
+    if constexpr (OwnFluid) {
+      equivalent.lambda = normal * normal / neighbor.rho;
+    } else {
+      equivalent.mu = shear * shear / neighbor.rho;
+      equivalent.lambda = normal * normal / neighbor.rho - 2 * equivalent.mu;
+    }
+    return equivalent;
+  }
 }
 
 /// The hydraulic conductance of one side of a face of a cell of the material `material`: zero for

@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREFEATURE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_DYNAMICRUPTUREFEATURE_H_
 
+#include "Core/Data/DataReader.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
@@ -25,6 +26,7 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
 #include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cstddef>
 #include <memory>
@@ -64,7 +66,8 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
                         writer::DofSync& dofSync,
                         std::size_t copyCount,
                         GlobalDataStore& globalData,
-                        double endTime);
+                        double endTime,
+                        seissol::initializer::MaterialSource materialSource);
 
   [[nodiscard]] const char* name() const override { return "dynamic rupture"; }
 
@@ -144,6 +147,9 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   //! SEISSOL_ICCOMBINE_DR: below how many faces the two layers of a time cluster get combined;
   //! unless it is set, the faces follow the cells
   std::optional<std::size_t> combineThreshold_;
+  // where the material at the points of the faces comes from, where it varies inside a cell
+  seissol::initializer::MaterialSource materialSource_;
+  data::ModelLoader loader_;
   // (made once the friction law and the outputs exist, which it keeps references to)
   std::optional<DynamicRuptureClusterFactory> clusters_;
 };

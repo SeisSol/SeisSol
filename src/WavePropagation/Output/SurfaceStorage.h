@@ -51,6 +51,17 @@ struct SurfaceLTS {
 
     storage.add<DisplacementDofs>(ghostMask, PagesizeHeap, allocationModeBoundary());
   }
+
+  /// Where the displacements of the faces of the layer of the color `color` of `storage` start,
+  /// which compute in the configuration `Cfg`, on the host or on the device (where a build for the
+  /// host alone has none); a cell finds the face of one of its sides at the index it keeps for it
+  /// (LTS::SurfaceSlots).
+  template <typename Cfg>
+  static FaceDisplacementArray<Cfg>* displacementsOfLayer(Storage& storage,
+                                                          std::size_t color,
+                                                          initializer::AllocationPlace place) {
+    return storage.layer(color).var<DisplacementDofs>(Cfg(), place);
+  }
 };
 
 } // namespace seissol

@@ -91,13 +91,19 @@ set(SEISSOL_ANELASTIC_RATIO 100.0)
 # parameters, so one build covers most of the matrix.
 # ---------------------------------------------------------------------------
 
-foreach (flag MPI OPENMP)
+foreach (flag MPI OPENMP MATERIAL_NODAL)
   if (${flag})
     set(SEISSOL_CAP_${flag} "true")
   else()
     set(SEISSOL_CAP_${flag} "false")
   endif()
 endforeach()
+# A curved cell samples its material as a cell of MATERIAL_NODAL does, and SeisSol treats a build
+# with either alike (AnyNodalMaterial): what a case asks of a build without a material that varies
+# inside a cell, a build with curved cells lacks as well.
+if (CURVILINEAR)
+  set(SEISSOL_CAP_MATERIAL_NODAL "true")
+endif()
 if (DEVICE_BACKEND)
   set(SEISSOL_CAP_DEVICE "${DEVICE_BACKEND}")
 else()
@@ -144,7 +150,7 @@ endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
                 fault2d-periodic mat48 periodicx72 periodic162 open96
-                box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
+                box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
@@ -187,10 +193,10 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
                      LABELS "verification;smoke;dr")
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
-# receivers of their own (below), as it is the half y > 0 of fault2d-periodic; see minimesh.py
-# locate
+# receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and of box48-lts,
+# whose case puts them at points of its outputs; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface)
+list(REMOVE_ITEM meshes fault2d-surface box48-lts)
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -286,7 +292,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [ACTIVITY column:threshold ...]
 #                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [LABELS label ...])
+#                      [OUTPUT_POINTS degree] [LABELS label ...])
 #
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
@@ -313,12 +319,16 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #
 # A case with GENERATE_MESH has SeisSol generate its mesh, a plain box, with
 # the cube generator rather than read it: MESH then only gives the box.
+#
+# A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
+# the wave field and of the free surface instead of those of receiver.dat (see
+# seissol_add_output_check, which sets up such cases).
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
       "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
@@ -384,6 +394,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_GENERATE_MESH)
     list(APPEND arguments --generate-mesh)
+  endif()
+  if (MT_OUTPUT_POINTS)
+    list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
@@ -582,6 +595,106 @@ function(seissol_add_comparison)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# seissol_add_output_check(NAME <name> MESH <mesh> [RANKS n] [THREADS n] [LTS]
+#                          [RESTART step] TOLERANCE r SINGLE_TOLERANCE r
+#                          [REQUIRE key=value ...] [SET ...] [LABELS ...])
+#
+# A wave whose outputs of the wave field and of the free surface are held
+# against volume receivers at points of both, with every field they know: the
+# unknowns, their time integrals, the rotation, the integrated strain rate and
+# the displacements. Each of the two is written twice, as nodal values of the
+# degree 8, projected onto the output points in L2, which is exact for an order
+# of convergence up to 9, and as values per cell, evaluated at the centers of
+# four subcells. The receivers sample every time step eight times, from which
+# run_case.py outputs integrates exactly what the outputs integrate, for time
+# steps that are the same everywhere. With LTS, the time integrals only agree
+# to the first order in the time step of a cell, in which the outputs add them
+# up. The case then runs longer, sampled once per TIMESTEP, with time steps a
+# quarter of what they would be, and the tolerances have to leave room for the
+# rest.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_output_check)
+  cmake_parse_arguments(OC "LTS" "NAME;MESH;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
+                        "REQUIRE;SET;LABELS" ${ARGN})
+  set(options "")
+  foreach (option RANKS THREADS RESTART)
+    if (OC_${option})
+      list(APPEND options ${option} ${OC_${option}})
+    endif()
+  endforeach()
+  if (OC_LTS)
+    list(APPEND options LTS)
+    list(APPEND OC_SET "Discretization.CFL=0.125")
+    set(steps 128)
+    set(interval 3.90625e-03)
+    set(sampling 6.103515625e-05)
+  else()
+    set(steps 24)
+    set(interval 4.8828125e-04)
+    set(sampling 7.62939453125e-06)
+  endif()
+  # as many as the material with the most quantities has
+  set(all "'1 1 1 1 1 1 1 1 1 1 1 1 1'")
+  set(degree 8)
+  seissol_add_minitest(
+      NAME ${OC_NAME}
+      MESH ${OC_MESH}
+      PARAMETERS wave.par
+      STEPS ${steps}
+      OUTPUT_POINTS ${degree}
+      REQUIRE ${OC_REQUIRE}
+      SET "IniCondition.kVec=0.04 0.05 -0.03"
+          "Output.pickdt=${sampling}"
+          "Output.ReceiverComputeRotation=1"
+          "Output.ReceiverComputeStrainRate=1"
+          "Output.WaveFieldOutput=1"
+          "Output.iOutputMask=${all}"
+          "Output.IntegrationMask=${all}"
+          "Output.WaveFieldComputeRotation=1"
+          "Output.WaveFieldComputeStrain=1"
+          "Output.TimeInterval=${interval}"
+          "Output.Refinement=1"
+          "Output.SurfaceOutput=1"
+          "Output.SurfaceOutputMask=${all}"
+          "Output.SurfaceOutputInterval=${interval}"
+          "Output.SurfaceOutputRefinement=1"
+          "Output.SurfaceProjection='pointwise'"
+          "OutputWaveField1.Mask=${all}"
+          "OutputWaveField1.IntegrationMask=${all}"
+          "OutputWaveField1.ComputeRotation=1"
+          "OutputWaveField1.ComputeStrain=1"
+          "OutputWaveField1.Interval=${interval}"
+          "OutputWaveField1.VtkOrder=${degree}"
+          "OutputWaveField1.Projection='l2'"
+          "OutputSurface1.Mask=${all}"
+          "OutputSurface1.Interval=${interval}"
+          "OutputSurface1.VtkOrder=${degree}"
+          ${OC_SET}
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "output;${OC_LABELS}"
+      ${options})
+  add_test(NAME verification.outputs.${OC_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py outputs
+                   --name ${OC_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${OC_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${OC_NAME}
+                   --timestep ${SEISSOL_MINITEST_TIMESTEP}
+                   --tolerance-double ${OC_TOLERANCE}
+                   --tolerance-single ${OC_SINGLE_TOLERANCE}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/outputs-${OC_NAME}.json)
+  set_tests_properties(verification.outputs.${OC_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${OC_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;output;${OC_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"outputs-${OC_NAME}\", \"mesh\": \"${OC_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
 # seissol_add_rupture(NAME <name> FL <law> FAULT <file> [SET ...] [ENV ...] [MESH mesh]
 #                     [RANKS n] [THREADS n] [EXPECT_FAILURE regex] [EXPECT_ZERO]
 #                     [FILES name ...] [RESTART step [RESTART_SET ...]]
@@ -648,8 +761,9 @@ endfunction()
 # (cases/plasticity-overstress.yaml) on periodic162, which has no boundary to
 # send out a wave from: the stress relaxes towards the yield uniformly, as
 # run_case.py plastic computes it in closed form, which holds the volume
-# receivers, and the plastic moment and the strain energy of the energy output,
-# to rounding.
+# receivers, the plastic strain of the wave field output, as values per cell
+# and as nodal values, and the plastic moment and the strain energy of the
+# energy output, to rounding.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_plastic_relaxation)
@@ -665,7 +779,12 @@ function(seissol_add_plastic_relaxation)
       REQUIRE equations=elastic
       SET "IniCondition.cICType='Zero'" "equations.Plasticity=1"
           "equations.PlasticityFileName='plasticity-overstress.yaml'"
-          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04" ${PR_SET}
+          "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
+          "Output.WaveFieldOutput=1" "Output.TimeInterval=2.44140625e-04"
+          "Output.iPlasticityMask='1 1 1 1 1 1 1'"
+          "OutputWaveField1.Interval=2.44140625e-04" "OutputWaveField1.VtkOrder=3"
+          "OutputWaveField1.Mask='0 0 0 0 0 0 0 0 0'"
+          "OutputWaveField1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
       FILES plasticity-overstress.yaml
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT

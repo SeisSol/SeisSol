@@ -12,17 +12,50 @@
 
 #include "Core/Numerical/Transformation.h"
 #include "Datastructures.h"
+#include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
 
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace seissol::model {
 using Matrix99 = Eigen::Matrix<double, 9, 9>;
 
 template <>
 struct MaterialSetup<AnisotropicMaterial> : public MaterialSetupDefaults<AnisotropicMaterial> {
+  /// The 21 independent elastic constants, then 1/rho. Unlike the isotropic
+  /// case, the three directional matrices share their stress block, so folding
+  /// the Jacobian costs three products per entry there rather than one.
+  static constexpr std::size_t NumCoefficients = generated::AnisotropicNumCoefficients;
+
+  static std::array<double, NumCoefficients> getCoefficients(const AnisotropicMaterial& material) {
+    return {material.c11, material.c12, material.c13, material.c14,      material.c15, material.c16,
+            material.c22, material.c23, material.c24, material.c25,      material.c26, material.c33,
+            material.c34, material.c35, material.c36, material.c44,      material.c45, material.c46,
+            material.c55, material.c56, material.c66, 1.0 / material.rho};
+  }
+
+  static constexpr auto CoefficientEntries = generated::AnisotropicCoefficientEntries;
+
+  /// W^-1 = diag(C, 1/rho), C on the strain with its tensor components in the order of the
+  /// stress: the Voigt constants take a shear strain twice. Not symmetric, but self-adjoint
+  /// against the inner product of the strain energy, which counts every shear component twice.
+  static constexpr auto WeightEntries = generated::AnisotropicWeightEntries;
+
+  /// The coefficients of the operator without material, A_d = W^-1 B_d, as for an isotropic solid:
+  /// the rate of the strain is the symmetric part of the velocity gradient and the rate of the
+  /// momentum the divergence of the stress.
+  static std::array<double, NumCoefficients>
+      getUnweightedCoefficients(const AnisotropicMaterial& /*material*/) {
+    std::array<double, NumCoefficients> coefficients{};
+    std::ranges::copy(generated::AnisotropicUnweightedCoefficients, coefficients.begin());
+    return coefficients;
+  }
+
   template <typename T>
   static void
       getTransposedCoefficientMatrix(const AnisotropicMaterial& material, unsigned dim, T& matM) {

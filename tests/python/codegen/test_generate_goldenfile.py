@@ -44,6 +44,7 @@ def _invoke_generate(
     precision="d",
     multi_sims=1,
     mechanisms=0,
+    basis="dubiner",
     mode="codegen",
     solver=None,
     target=None,
@@ -63,6 +64,8 @@ def _invoke_generate(
             equation,
             "--matricesDir",
             str(CODEGEN_DIR / "matrices"),
+            "--basis",
+            basis,
             "--outputDir",
             str(outdir),
             "--host_arch",
@@ -452,6 +455,53 @@ class TestPoroelasticSmoke:
             f"stderr:\n{result.stderr[-1000:]}"
         )
         assert (tmp_path / "poroelastic-o3-f64").is_dir()
+
+
+# =============================================================================
+# Other bases — their matrices lie in a directory of their own
+# =============================================================================
+
+
+class TestBasisSmoke:
+    """A basis other than the Dubiner one reads its matrices from its directory
+    and the rest from the one of the Dubiner basis; the Bernstein basis, which is
+    not hierarchical, takes the derivatives of the predictor through the bases of
+    the lower degrees, keeps them there where the chain drops a degree with every
+    derivative, and solves the space-time predictor by a fixed point."""
+
+    @pytest.mark.parametrize("basis", ["dubiner-normalized", "bernstein"])
+    @pytest.mark.parametrize("equation", ["elastic", "poroelastic"])
+    def test_basis_generates(self, tmp_path, basis, equation):
+        result = _invoke_generate(tmp_path, equation=equation, order=3, basis=basis)
+        assert result.returncode == 0, (
+            f"generate.py {equation} with the {basis} basis failed:\n"
+            f"stdout:\n{result.stdout[-1000:]}\n"
+            f"stderr:\n{result.stderr[-1000:]}"
+        )
+        # the folder of the configuration (generate.py: config_name)
+        folder = tmp_path / f"{equation}-o3-f64"
+        init = (folder / "init.h").read_text()
+        # the chain goes through the bases of the lower degrees where the basis
+        # is not hierarchical; the space-time predictor keeps the chain as well
+        lower = "kDivMTDegree" in init and "elevateDegree" in init
+        assert lower == (basis == "bernstein")
+        # an elastic chain drops a degree with every derivative, and every
+        # derivative is kept in the basis of its degree: in fewer rows each
+        sizes = re.search(
+            r"struct dQ \{.*?Size\[\] = \{([0-9, ]+)\}",
+            (folder / "tensor.h").read_text(),
+            re.S,
+        )
+        sizes = [int(size) for size in sizes.group(1).split(",")]
+        if equation == "elastic":
+            assert sizes == sorted(sizes, reverse=True) and sizes[-1] < sizes[0]
+        else:
+            assert len(set(sizes)) == 1
+
+    def test_unknown_basis_is_rejected(self, tmp_path):
+        result = _invoke_generate(tmp_path, basis="legendre")
+        assert result.returncode == 2
+        assert "invalid choice" in result.stderr
 
 
 # =============================================================================

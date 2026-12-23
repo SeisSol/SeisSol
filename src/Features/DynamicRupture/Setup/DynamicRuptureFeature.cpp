@@ -29,6 +29,7 @@
 #include "Features/DynamicRupture/Solver/DynamicRuptureRecorder.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cassert>
 #include <cstddef>
@@ -83,10 +84,12 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     writer::DofSync& dofSync,
     std::size_t copyCount,
     GlobalDataStore& globalData,
-    double endTime)
+    double endTime,
+    seissol::initializer::MaterialSource materialSource)
     : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
       energies_(storage_, globalData, outputs.stop), copyCount_(copyCount),
-      combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")) {
+      combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")),
+      materialSource_(std::move(materialSource)), loader_(run.modelLoader()) {
   logInfo() << "Initialize Friction Model";
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
@@ -184,7 +187,8 @@ void DynamicRuptureFeature::initModel(const geometry::MeshReader& mesh,
                     "are (mostly) computed with \"eta damp\" = 1).";
   }
 
-  seissol::initializer::initializeDynamicRuptureMatrices(mesh, cells, backmap, storage_);
+  seissol::initializer::initializeDynamicRuptureMatrices(
+      mesh, cells, backmap, storage_, materialSource_, loader_);
 
   if (parameters_->isDynamicRuptureEnabled) {
     initializer_->initializeFault(storage_);

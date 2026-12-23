@@ -117,6 +117,8 @@ To disable it, set ``SEISSOL_MINISEISSOL=0``.
 
 In a run with several configurations (see :ref:`several_configurations`), a cell costs according to its configuration. With multiple ranks, Mini SeisSol then also times the time, local and neighbor kernels of each configuration of the run on every rank, and takes the median of the ranks for the cost of a cell of each configuration relative to one of the configuration of the run. The partitioning and the LTS clustering weight each cell with it. Without the measurement (on a single rank, or with ``SEISSOL_MINISEISSOL=0``), the relative cost comes from the hardware FLOPs of the kernels, weighted with the size of a real (4 bytes in single precision, 8 in double precision); that estimate sees nothing of the machine.
 
+With ``SEISSOL_MINISEISSOL_DR=1``, Mini SeisSol also determines what a face of dynamic rupture costs the two cells at it, in place of ``vertexWeightDynamicRupture``: each cell carries half of the loop of the fault faces with the friction law of the run (the space-time interpolation, the friction law and what follows it) and what the face adds to its own correction, relative to a cell of the configuration of the run, for each configuration with dynamic rupture. It times these loops on as many faces as a large cluster has, so that the weight is the cost per face; the log also reports what a step of a small cluster of faces costs on top of that, which no weight per face can carry. Measured on every rank, the median of the ranks counts, even with a single rank; with ``SEISSOL_MINISEISSOL=0``, the weight comes from the FLOPs of the kernels, which leave out the friction law. Friction laws without a benchmark in the proxy (see :ref:`proxy-friction-laws` in the documentation of the proxy) keep ``vertexWeightDynamicRupture``.
+
 The two measurements can be switched one by one; each follows ``SEISSOL_MINISEISSOL`` unless set itself. ``SEISSOL_MINISEISSOL_NODES=0`` gives all ranks the same weight in the partitioning, and ``SEISSOL_MINISEISSOL_CONFIGS=0`` takes the relative cost of the configurations from the FLOPs. The measurement of the configurations times the time, local and neighbor kernels only, without plasticity and dynamic rupture; where those add to the cells of one configuration more than to those of another (e.g. plasticity in elastic cells next to acoustic water), the estimate from the FLOPs may balance the ranks better.
 
 Copy and interior layers
@@ -162,7 +164,8 @@ large layers. Both sides are measured before the time stepping:
 - :math:`t_h`: each rank sends a small and a large message (8 bytes and 1 MiB, in host memory) to all
   the ranks it shares a halo with, at once, which gives the latency and the bandwidth from each of
   them. The halo of a cluster takes as long as its slowest neighbor rank needs for the ghost cells
-  it sends to the cluster, with their time integrals (some send derivatives, which are larger).
+  it sends to the cluster, with the trace of their time integral on one face (some send the traces on
+  several faces, or those of the derivatives, which are larger).
 
 The rule looks at each cluster on its own. While a cluster waits for its halo, the other clusters of
 the rank can compute, which makes the overlap worth less than the rule assumes; on GPUs whose runtime

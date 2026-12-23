@@ -8,11 +8,13 @@
 #include <doctest.h>
 
 #include "BoxMesh.t.h" // IWYU pragma: keep
+#include "CellGeometry.t.h"
 #include "CellTransform.t.h"
 #include "FaceMap.t.h"
 #include "FaceTransform.t.h"
 #include "GmshNodes.t.h"
 #include "HighOrderPuml.t.h" // IWYU pragma: keep
+#include "IsoparametricTransform.t.h"
 #include "MeshReader.t.h"
 #include "PointMapper.t.h"
 #include "PumlBoundary.t.h" // IWYU pragma: keep

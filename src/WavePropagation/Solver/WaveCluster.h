@@ -28,7 +28,9 @@
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "WavePropagation/Output/Receiver.h"
+#include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 
@@ -63,6 +65,12 @@ class WaveCluster : public CellCluster {
     //! the initial conditions of the cells of the configuration `Cfg`
     const std::vector<std::unique_ptr<physics::InitialField>>* initialConditions{nullptr};
     double gravitationalAcceleration{0};
+    //! the data of the faces of the boundary conditions (see Boundary), where the cells have such
+    //! faces
+    Boundary::Storages* boundaryStorages{nullptr};
+    //! the displacements of the faces of the surface (see SurfaceLTS), where the cells have such
+    //! faces; laid out once the materials are known, after the clusters (see start())
+    SurfaceLTS::Storage* surfaceStorage{nullptr};
   };
 
   WaveCluster(unsigned int clusterId,
@@ -98,6 +106,10 @@ class WaveCluster : public CellCluster {
   [[nodiscard]] PerformanceEstimate correctionEstimate() const;
 
   protected:
+  /// Before the steps from a synchronization point on: takes the displacements of the faces of the
+  /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
+  void start() override;
+
   std::function<void()> hostPrediction(const StepParams& params) override;
   void devicePrediction(const StepParams& params) override;
   void hostCorrection(const StepParams& params) override;
@@ -151,6 +163,10 @@ class WaveCluster : public CellCluster {
 
   CompoundGlobalData<Cfg> globalData_;
   double gravitationalAcceleration_;
+  // the faces of the boundary conditions and of the surface of the layer of the cluster, on the
+  // host
+  BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
+  SurfaceLTS::Storage* surfaceStorage_{nullptr};
 
   //! the work features add to the corrections over the cells, in the order it runs in; at most
   //! MaxCellStages of them, whose counts the loop over the cells sums up without allocating

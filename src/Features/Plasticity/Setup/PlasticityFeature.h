@@ -18,6 +18,7 @@
 #include "Features/Plasticity/Output/PlasticMoment.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "WavePropagation/Output/Energies.h"
+#include "WavePropagation/Setup/MaterialPoints.h"
 
 #include <cstddef>
 #include <string>
@@ -34,10 +35,14 @@ namespace seissol::kernels {
 class PlasticityFeature : public seissol::solver::Feature, public writer::EnergyContribution {
   public:
   /// The plasticity of the cells `cells` of the mesh `mesh`, with the parameters of the cells from
-  /// the easi files `files`, one for each simulation of the run.
+  /// the easi files `files`, one for each simulation of the run. The shear modulus the plastic
+  /// strain is formed with is the one of the material of a cell, or, where the run samples the
+  /// material inside the cells, the one at the nodes of the plastic strain: of the samples where
+  /// they are the nodes, and else queried there from `materialSource`.
   PlasticityFeature(RunContext& run,
                     initializer::parameters::PlasticityParameters parameters,
                     std::vector<std::string> files,
+                    initializer::MaterialSource materialSource,
                     GlobalDataStore& globalData,
                     LTS::Storage& cells,
                     const geometry::MeshReader& mesh);
@@ -86,6 +91,7 @@ class PlasticityFeature : public seissol::solver::Feature, public writer::Energy
   RunContext& run_;
   initializer::parameters::PlasticityParameters parameters_;
   std::vector<std::string> files_;
+  initializer::MaterialSource materialSource_;
   GlobalDataStore& globalData_;
   PlasticMoment moment_;
 };

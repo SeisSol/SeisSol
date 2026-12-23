@@ -35,6 +35,17 @@ struct WavePropagationParameters {
   double freqRatio{1.0};
   // the material of a cell averaged over the cell, rather than taken at its barycenter
   bool useCellHomogenizedMaterial{true};
+  // whether the material is sampled at points inside each cell as well, besides the one material of
+  // the cell (see NodalMaterial); the reader defaults to what the build forms the operator from
+  bool materialNodal{false};
+  // a cell whose impedances spread by more than this ratio over the points its material is sampled
+  // at is weight-adjusted (see WeightAdjustable); zero where no cell is. The reader defaults to 2
+  // where the build can weight-adjust a cell.
+  double weightAdjustedRatio{0.0};
+  // and where its impedances, less their projection onto the polynomials of one degree below the
+  // cell's, still spread by more than this ratio (see ImpedanceJump); one or less where every cell
+  // whose impedances spread as much is
+  double weightAdjustedJumpRatio{2.0};
   // of the free surface with gravity
   double gravitationalAcceleration{9.81};
 };

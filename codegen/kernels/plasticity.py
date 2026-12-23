@@ -164,6 +164,10 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
             attrs={"flags": True},
         )
 
+    # what the plastic strain of a cell is kept in: its components, like the nodal stress, and what
+    # accumulates of it (cf. LTSPlasticity::PStrain)
+    return QStressNodal, QEtaNodal
+
 
 def includeTensors(matricesDir, aderdg, PlasticityMethod, includeTensors):
     db = parseJSONMatrixFile(

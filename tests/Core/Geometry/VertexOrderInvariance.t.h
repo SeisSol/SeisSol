@@ -68,6 +68,9 @@ inline std::unique_ptr<seissol::geometry::PUMLReader>
                                 .vertexWeightFreeSurfaceWithGravity = 1,
                                 .faceMap = &FaceMap,
                                 .configCostFactors = {},
+                                .ruptureFaceCostFactors = {},
+                                .weightAdjustedCostShares = {},
+                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
   Clustering clustering(config,
                         parameters.runConfigs,
@@ -78,6 +81,7 @@ inline std::unique_ptr<seissol::geometry::PUMLReader>
                               parameters.runConfigs,
                               parameters.wavePropagation,
                               parameters.timeStepping,
+                              parameters.plasticity.enabled,
                               parameters.model.materialFileNames,
                               seissol::data::modelLoader(seissol::data::EasiContext{}));
                         });

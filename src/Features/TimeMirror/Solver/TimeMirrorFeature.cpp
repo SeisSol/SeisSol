@@ -13,6 +13,7 @@
 #include "Core/TimeStepping/TimeManager.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "Features/TimeMirror/Solver/InstantaneousTimeMirrorManager.h"
+#include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 namespace seissol::physics {
@@ -21,8 +22,10 @@ TimeMirrorFeature::TimeMirrorFeature(
     RunContext& run,
     initializer::parameters::ITMParameters parameters,
     initializer::parameters::WavePropagationParameters wavePropagation,
-    geometry::MeshReader& mesh)
-    : run_(run), parameters_(parameters), wavePropagation_(wavePropagation), mesh_(mesh) {}
+    geometry::MeshReader& mesh,
+    Boundary::Storages& boundaryStorages)
+    : run_(run), parameters_(parameters), wavePropagation_(wavePropagation), mesh_(mesh),
+      boundaryStorages_(boundaryStorages) {}
 
 void TimeMirrorFeature::initSideConditions(solver::TimeManager& timeManager, LTS::Storage& cells) {
   if (!parameters_.itmEnabled) {
@@ -36,6 +39,7 @@ void TimeMirrorFeature::initSideConditions(solver::TimeManager& timeManager, LTS
                                parameters_.itmStartingTime,
                                &mesh_,
                                cells,
+                               boundaryStorages_,
                                increaseManager,
                                decreaseManager,
                                parameters_,

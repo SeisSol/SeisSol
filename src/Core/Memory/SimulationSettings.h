@@ -20,6 +20,14 @@ struct SimulationSettings {
   // the number of simulations fused into a cell (the same for all configurations of a run)
   std::size_t fusedCount{1};
 
+  // whether the material is sampled at points inside each cell, so that a cell has to keep those
+  // samples rather than one material for itself
+  bool materialNodal{false};
+
+  // whether any cell of this rank is weight-adjusted, so that every cell has a flux buffer: the
+  // cells that are and the ones that are not then share their clusters
+  bool weightAdjusted{false};
+
   SimulationSettings(bool integrate, std::size_t simulationCount, std::size_t fusedCount)
       : integrate(integrate), simulationCount(simulationCount), fusedCount(fusedCount) {}
 

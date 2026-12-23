@@ -9,6 +9,7 @@
 
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/PreProcessorMacros.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Unit.h"
@@ -28,7 +29,9 @@
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -86,46 +89,87 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
                       const Real<Cfg>* degreesOfFreedomMinus,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
+                      const dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
                       const Real<Cfg> slip[seissol::tensor::slipInterpolated<Cfg>::size()],
                       const GlobalData<Cfg>& global) {
   using real = Real<Cfg>;
-
-  dynamicRupture::kernel::evaluateAndRotateQAtInterpolationPoints<Cfg> krnl;
-  krnl.bindGlobals(global);
 
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
   alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
   alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
   alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
+  alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
+  alignas(Alignment) real traceMinus[tensor::faceTrace<Cfg>::size()];
 
   // needed to counter potential mis-alignment
   std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
   std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
 
+  // the field of each side on the face, in the side's own parametrisation of the face, as the
+  // cells write their traces; the evaluation at the points of the fault reads the minus side
+  // through the reflection of the face (its member 1)
+  static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
+  kernel::faceTrace<Cfg> traceKrnl;
+  traceKrnl.bindGlobals(global);
+  traceKrnl.I = qPlus;
+  traceKrnl.faceTrace = tracePlus;
+  traceKrnl.execute(faceInfo.plusSide);
+  traceKrnl.I = qMinus;
+  traceKrnl.faceTrace = traceMinus;
+  traceKrnl.execute(faceInfo.minusSide);
+
+  dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
+  krnl.bindGlobals(global);
+  kernels::bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
+
   krnl.QInterpolated = qInterpolatedPlus;
-  krnl.Q = qPlus;
-  krnl.TinvT = godunovData.dataTinvT;
-  krnl._prefetch.QInterpolated = qInterpolatedPlus;
-  krnl.execute(faceInfo.plusSide, 0);
+  krnl.faceTraceNeighbor = tracePlus;
+  krnl.execute(0);
 
   krnl.QInterpolated = qInterpolatedMinus;
-  krnl.Q = qMinus;
-  krnl.TinvT = godunovData.dataTinvT;
-  krnl._prefetch.QInterpolated = qInterpolatedMinus;
-  krnl.execute(faceInfo.minusSide, faceInfo.faceRelation);
+  krnl.faceTraceNeighbor = traceMinus;
+  krnl.execute(1);
 
   constexpr auto Variant = configIdOf<Cfg>();
-  runtime::dynamicRupture::kernel::computeTractionInterpolated trKrnl;
-  trKrnl.tractionPlusMatrix =
-      runtime::init::tractionPlusMatrix::view(Variant, godunovData.tractionPlusMatrix);
-  trKrnl.tractionMinusMatrix =
-      runtime::init::tractionMinusMatrix::view(Variant, godunovData.tractionMinusMatrix);
-  trKrnl.QInterpolatedPlus = runtime::init::QInterpolatedPlus::view(Variant, qInterpolatedPlus);
-  trKrnl.QInterpolatedMinus = runtime::init::QInterpolatedMinus::view(Variant, qInterpolatedMinus);
-  trKrnl.tractionInterpolated =
-      runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
-  trKrnl.execute(Variant);
+  if constexpr (dr::PointwiseImpedances<Cfg>) {
+    // the averaging weights are those of each point, so the contraction the kernel below does with
+    // one pair of matrices for the whole face is done point by point instead
+    auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
+    auto plus = init::QInterpolatedPlus<Cfg>::view::create(qInterpolatedPlus);
+    auto minus = init::QInterpolatedMinus<Cfg>::view::create(qInterpolatedMinus);
+    traction.setZero();
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto tractionOfSim = multisim::simtensor<Cfg>(traction, sim);
+      const auto plusOfSim = multisim::simtensor<Cfg>(plus, sim);
+      const auto minusOfSim = multisim::simtensor<Cfg>(minus, sim);
+      for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+        const auto index = point * Cfg::NumSimulations + sim;
+        const auto weightsPlus = init::tractionPlusMatrix<Cfg>::view::create(
+            const_cast<real*>(impedanceMatrices.tractionPlus.at(index)));
+        const auto weightsMinus = init::tractionMinusMatrix<Cfg>::view::create(
+            const_cast<real*>(impedanceMatrices.tractionMinus.at(index)));
+        weightsPlus.forall([&](const auto* entry, const auto& weight) {
+          tractionOfSim(point, entry[1]) += weight * plusOfSim(point, entry[0]);
+        });
+        weightsMinus.forall([&](const auto* entry, const auto& weight) {
+          tractionOfSim(point, entry[1]) += weight * minusOfSim(point, entry[0]);
+        });
+      }
+    }
+  } else {
+    runtime::dynamicRupture::kernel::computeTractionInterpolated trKrnl;
+    trKrnl.tractionPlusMatrix =
+        runtime::init::tractionPlusMatrix::view(Variant, impedanceMatrices.tractionPlus.at(0));
+    trKrnl.tractionMinusMatrix =
+        runtime::init::tractionMinusMatrix::view(Variant, impedanceMatrices.tractionMinus.at(0));
+    trKrnl.QInterpolatedPlus = runtime::init::QInterpolatedPlus::view(Variant, qInterpolatedPlus);
+    trKrnl.QInterpolatedMinus =
+        runtime::init::QInterpolatedMinus::view(Variant, qInterpolatedMinus);
+    trKrnl.tractionInterpolated =
+        runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
+    trKrnl.execute(Variant);
+  }
 
   alignas(Alignment) real staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
 
@@ -136,6 +180,24 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   feKrnl.staticFrictionalWork =
       runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
+
+  // a face that may be curved weighs every point with its own surface Jacobian, which rides on
+  // the slip there (written only there, read by the kernel below)
+  // NOLINTNEXTLINE(misc-const-correctness)
+  alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
+  if constexpr (Curvilinear<Cfg>) {
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slipOfPoints(
+        slip);
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, real> weighted(weightedSlip);
+    for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
+      for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
+        weighted[direction][index] = slipOfPoints[direction][index] *
+                                     godunovData.surfaceJacobians[index / Cfg::NumSimulations];
+      }
+    }
+    feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, weightedSlip);
+    feKrnl.minusSurfaceArea = -0.5;
+  }
   feKrnl.execute(Variant);
 
   std::array<real, Cfg::NumSimulations> frictionalWorkReturn{};
@@ -178,8 +240,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
   const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
   const auto* drEnergyOutput = layer.var<DynamicRupture::DREnergyOutputVar>(Cfg());
-  const auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>();
-  const auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>();
+  const auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
+  const auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   const auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
   const auto layerSize = layer.size();
 
@@ -195,6 +257,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
                                                                        timeDofsMinus[i],
                                                                        faceInformation[i],
                                                                        godunovData[i],
+                                                                       impedanceMatrices[i],
                                                                        drEnergyOutput[i].slip,
                                                                        global);
 
@@ -208,7 +271,18 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
               drEnergyOutput[i].frictionalEnergy[j * SimCount + sim];
         }
 
-        const double areaWeight = godunovData[i].doubledSurfaceArea;
+        // the weight of a point in an integral over the face: the quadrature weight, times the
+        // surface Jacobian there where the face may be curved, and times the one of the whole face
+        // below where it is plane
+        const double areaWeight = Curvilinear<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
+        const auto pointWeight = [&](std::size_t point) -> double {
+          if constexpr (Curvilinear<Cfg>) {
+            return init::quadweightsF64<Cfg>::Values[point] *
+                   godunovData[i].surfaceJacobians[point];
+          } else {
+            return init::quadweightsF64<Cfg>::Values[point];
+          }
+        };
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
@@ -226,17 +300,21 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             return Eigen::Map<const Eigen::Matrix<real, 3, 3>>(data).template cast<double>();
           };
           using AnisotropicImpedance = model::ImpedanceCompute<model::AnisotropicMaterial>;
-          const auto gammaPlus = AnisotropicImpedance::christoffelFromAdmittance(
-              admittance(impedanceMatrices[i].impedance), waveSpeedsPlus[i].density);
-          const auto gammaMinus = AnisotropicImpedance::christoffelFromAdmittance(
-              admittance(impedanceMatrices[i].impedanceNeig), waveSpeedsMinus[i].density);
 
-          const auto* slip =
-              reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(
-                  drEnergyOutput[i].slip);
+          const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slip(
+              drEnergyOutput[i].slip);
 
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             const auto index = k * SimCount + sim;
+
+            // the admittance and the density are read at this point of the face, since a material
+            // varying along the fault gives a different Christoffel matrix there
+            const auto gammaPlus = AnisotropicImpedance::christoffelFromAdmittance(
+                admittance(impedanceMatrices[i].impedance.at(index)),
+                waveSpeedsPlus[i].density(index));
+            const auto gammaMinus = AnisotropicImpedance::christoffelFromAdmittance(
+                admittance(impedanceMatrices[i].impedanceNeig.at(index)),
+                waveSpeedsMinus[i].density(index));
 
             // the rake is taken from the net slip; it is the instantaneous one only as long as
             // the slip direction does not turn during rupture
@@ -253,8 +331,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double muPlus = project(gammaPlus);
             const double muMinus = project(gammaMinus);
 
-            const double slipIncrease =
-                drEnergyOutput[i].accumulatedSlip[index] * init::quadweightsF64<Cfg>::Values[k];
+            const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
             momentIncrease += slipIncrease * 2.0 * muPlus * muMinus / (muPlus + muMinus);
           }
@@ -263,17 +340,34 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         } else {
           // rho * cs^2 is the shear modulus of the frame for every material with an isotropic
           // one, poroelasticity included -- there the fluid carries no shear
-          const double muPlus = waveSpeedsPlus[i].density * waveSpeedsPlus[i].sWaveVelocity *
-                                waveSpeedsPlus[i].sWaveVelocity;
-          const double muMinus = waveSpeedsMinus[i].density * waveSpeedsMinus[i].sWaveVelocity *
-                                 waveSpeedsMinus[i].sWaveVelocity;
-          const double mu = 2.0 * muPlus * muMinus / (muPlus + muMinus);
-          for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
-            potencyIncrease += drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] *
-                               init::quadweightsF64<Cfg>::Values[k];
+          const auto shearModulus = [&](std::size_t index) {
+            const double muPlus = waveSpeedsPlus[i].density(index) *
+                                  waveSpeedsPlus[i].sWaveVelocity(index) *
+                                  waveSpeedsPlus[i].sWaveVelocity(index);
+            const double muMinus = waveSpeedsMinus[i].density(index) *
+                                   waveSpeedsMinus[i].sWaveVelocity(index) *
+                                   waveSpeedsMinus[i].sWaveVelocity(index);
+            return 2.0 * muPlus * muMinus / (muPlus + muMinus);
+          };
+          if constexpr (seissol::dr::PointwiseImpedances<Cfg>) {
+            // the modulus of each point, where the material varies along the fault
+            for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
+              const auto index = k * SimCount + sim;
+              const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
+              potencyIncrease += slipIncrease;
+              momentIncrease += slipIncrease * shearModulus(index);
+            }
+            potencyIncrease *= areaWeight;
+            momentIncrease *= areaWeight;
+          } else {
+            const double mu = shearModulus(0);
+            for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
+              potencyIncrease +=
+                  drEnergyOutput[i].accumulatedSlip[k * SimCount + sim] * pointWeight(k);
+            }
+            potencyIncrease *= areaWeight;
+            momentIncrease = potencyIncrease * mu;
           }
-          potencyIncrease *= areaWeight;
-          momentIncrease = potencyIncrease * mu;
         }
 
         potency[offset + sim] += potencyIncrease;

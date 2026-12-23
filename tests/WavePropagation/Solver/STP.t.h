@@ -15,12 +15,19 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/VolumeTerm.h"
 #include "WavePropagation/Physics/poroelastic/Datastructures.h"
 #include "WavePropagation/Physics/poroelastic/Helper.h"
 #include "WavePropagation/Physics/poroelastic/Setup.h"
+#include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
+#include "WavePropagation/Solver/StarOperands.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -40,6 +47,8 @@ class SpaceTimePredictorTestFixture {
   Real<Cfg> starMatrices1_[tensor::star<Cfg>::size(1)];
   Real<Cfg> starMatrices2_[tensor::star<Cfg>::size(2)];
   Real<Cfg> sourceMatrix_[tensor::ET<Cfg>::size()];
+  //! the operator as a cell carries it (see prepareModel)
+  LocalIntegrationData<Cfg> localIntegration_{};
   Real<Cfg> zMatrix_[seissol::model::PoroElasticMaterial::NumQuantities]
                     [tensor::Zinv<Cfg>::size(0)];
 
@@ -101,6 +110,29 @@ class SpaceTimePredictorTestFixture {
     setStarMatrix(atData, btData, ctData, gradXi, starMatrices0_);
     setStarMatrix(atData, btData, ctData, gradEta, starMatrices1_);
     setStarMatrix(atData, btData, ctData, gradZeta, starMatrices2_);
+
+    // The three matrices above state the system the predictor has to solve; what a cell hands the
+    // kernel is whatever the build has it carry (kernels::bindStarOperands): the matrices, or the
+    // rows of the inverse Jacobian and the coefficients of the material (FactoredStar).
+    if constexpr (FactoredStar<Cfg>) {
+      // at every point the operator is formed at, where a cell may be curved
+      initializer::CurvedCell<Cfg>::setConstantGradients(grad,
+                                                         localIntegration_.referenceGradients);
+      const auto coefficients = model::getStarCoefficients<Cfg>(material);
+      for (std::size_t i = 0; i < coefficients.size(); ++i) {
+        // a material that does not vary carries the same value at every sample
+        for (std::size_t point = 0; point < MaterialSampleCount<Cfg>; ++point) {
+          localIntegration_.materialCoefficients[i][point] = coefficients[i];
+        }
+      }
+    } else {
+      const std::array<const Real<Cfg>*, 3> matrices{
+          starMatrices0_, starMatrices1_, starMatrices2_};
+      for (std::size_t dim = 0; dim < 3; ++dim) {
+        std::copy_n(
+            matrices[dim], tensor::star<Cfg>::size(dim), localIntegration_.starMatrices[dim]);
+      }
+    }
 
     // prepare sourceterm
     auto et = init::ET<Cfg>::view::create(sourceMatrix_);
@@ -170,22 +202,11 @@ class SpaceTimePredictorTestFixture {
     seissol::kernel::spaceTimePredictor<Cfg> krnl;
     prepareKernel(krnl);
 
-    Real<Cfg> aValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-    Real<Cfg> bValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-    Real<Cfg> cValues[seissol::tensor::star<Cfg>::size(0)] = {0};
-
-    // Scaled by Dt, as Spacetime::executeSTP does. The minus sign of the flux term is not
-    // applied here: kDivMT carries it, negated at code generation (negateFamily in
-    // codegen/kernels/aderdg/aderdg.py).
-    for (size_t i = 0; i < seissol::tensor::star<Cfg>::size(0); i++) {
-      aValues[i] = starMatrices0_[i] * Dt;
-      bValues[i] = starMatrices1_[i] * Dt;
-      cValues[i] = starMatrices2_[i] * Dt;
-    }
-
-    krnl.star(0) = aValues;
-    krnl.star(1) = bValues;
-    krnl.star(2) = cValues;
+    // the predictor reads the operator the way a cell carries it, and scales it by the timestep
+    // itself. A material that does not vary asks nothing of the source beyond what the cell
+    // carries, so that operand stays zero.
+    kernels::bindStarOperands<Cfg>(krnl, localIntegration_);
+    kernels::bindSourceDeviationOperands(krnl, localIntegration_);
 
     for (size_t i = 0; i < seissol::model::PoroElasticMaterial::NumQuantities; i++) {
       krnl.Zinv(i) = zMatrix_[i];
@@ -201,6 +222,9 @@ class SpaceTimePredictorTestFixture {
     krnl.I = timeIntegrated;
     krnl.timestep = Dt;
     krnl.spaceTimePredictor = stp;
+    // where the predictor hands the corrector its volume term, it writes it here
+    kernels::LocalTmp<Cfg> tmp(0.0);
+    bindVolumeFused(krnl, tmp);
     krnl.execute();
   }
 
@@ -222,8 +246,7 @@ class SpaceTimePredictorTestFixture {
     testRhsKrnl.star(1) = starMatrices1_;
     testRhsKrnl.star(2) = starMatrices2_;
     testRhsKrnl.spaceTimePredictor = stp;
-    // The flux term is -Dt * star * K^T; kDivMT already is -K^T, so its factor here is +Dt.
-    testRhsKrnl.minus = Dt;
+    testRhsKrnl.timestep = Dt;
     testRhsKrnl.testRhs = rhs;
     testRhsKrnl.execute();
   };

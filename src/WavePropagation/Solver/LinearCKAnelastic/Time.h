@@ -15,6 +15,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Spacetime.h"
 #include "WavePropagation/Solver/Time.h"
 
@@ -29,14 +30,14 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   using real = Real<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
-  void computeAder(const real* coeffs,
+  void computeAder(const StepCoefficients<Cfg>& coeffs,
                    double timeStepWidth,
                    LTS::Ref<Cfg>& data,
                    LocalTmp<Cfg>& tmp,
                    real* timeIntegrated,
                    real* timeDerivativesOrSTP,
                    bool updateDisplacement) override;
-  void computeBatchedAder(const real* coeffs,
+  void computeBatchedAder(const StepCoefficients<Cfg>& coeffs,
                           double timeStepWidth,
                           LTS::Layer& layer,
                           LocalTmp<Cfg>& tmp,
@@ -44,14 +45,23 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                           bool updateDisplacement,
                           seissol::parallel::runtime::StreamRuntime& runtime) override;
 
+  void computeFaceDerivatives(const real* timeDerivativesOrSTP,
+                              std::size_t face,
+                              real* faceDerivatives) override;
+  void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                     seissol::parallel::runtime::StreamRuntime& runtime) override;
+
   [[nodiscard]] PerformanceEstimate metrics() const override;
+  [[nodiscard]] PerformanceEstimate faceDerivativesMetrics() const override;
 
   protected:
   kernel::derivative<Cfg> krnlPrototype_;
+  kernel::faceDerivatives<Cfg> faceDerivativesKrnlPrototype_;
   kernel::fsgKernel<Cfg> fsgKernelPrototype_;
 
 #ifdef ACL_DEVICE
   kernel::gpu_derivative<Cfg> deviceKrnlPrototype_;
+  kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
   kernel::gpu_fsgKernel<Cfg> deviceFsgKernelPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
@@ -63,14 +73,17 @@ class Time : public TimeKernel<Cfg> {
   using real = Real<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
-  void evaluate(const real* coeffs,
+  void evaluate(const TimeCoefficients<Cfg>& coeffs,
                 const real* timeDerivatives,
                 real timeEvaluated[tensor::I<Cfg>::size()]) override;
-  void evaluateBatched(const real* coeffs,
-                       const real** timeDerivatives,
-                       real** timeIntegratedDofs,
-                       std::size_t numElements,
-                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+  void evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
+                     const real* faceDerivatives,
+                     real* faceTrace) override;
+  void evaluateTraceBatched(const TimeCoefficients<Cfg>& coeffs,
+                            const real** faceDerivatives,
+                            real** faceTraces,
+                            std::size_t numElements,
+                            seissol::parallel::runtime::StreamRuntime& runtime) override;
   [[nodiscard]] PerformanceEstimate metrics() const override;
 };
 } // namespace seissol::kernels::solver::linearckanelastic

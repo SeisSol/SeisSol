@@ -55,6 +55,21 @@ struct EnergyCompute<AnisotropicMaterial> {
     return {};
   }
 
+  /// The same, point by point, for a material that varies inside the cell (see the viscoelastic
+  /// one, whose anelastic variables are evaluated there).
+  template <typename Cfg>
+  struct AnelasticAtPoints {};
+  template <typename Cfg>
+  static AnelasticAtPoints<Cfg> evaluateAnelastic(const Real<Cfg>* /*dofsAne*/) {
+    return {};
+  }
+  template <typename Cfg>
+  static Moments<Cfg> pointMoments(const Real<Cfg>* /*dofsAtPoints*/,
+                                   const AnelasticAtPoints<Cfg>& /*anelastic*/,
+                                   std::size_t /*point*/) {
+    return {};
+  }
+
   template <typename Cfg>
   static AnisotropicMaterial::EnergyData<Cfg> initEnergyData(const AnisotropicMaterial& material) {
     // The c_IJ follow *standard* Voigt numbering (1=xx, 2=yy, 3=zz, 4=yz, 5=xz,

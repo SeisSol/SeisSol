@@ -33,11 +33,16 @@ struct PlasticityData {
   alignas(Alignment) Real<Cfg> cohesionTimesCosAngularFriction[tensor::meanStress<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> sinAngularFriction[tensor::meanStress<Cfg>::size()]{};
 
-  // depends only on the material (i.e. only relevant for #1297 or multi-fused-material)
-  Real<Cfg> mufactor{};
+  // the one quantity here that comes from the material rather than from the plasticity
+  // parameters, and so the one that varies within a cell once the material does: 1 / (2 mubar) at
+  // every node
+  alignas(Alignment) Real<Cfg> mufactor[tensor::meanStress<Cfg>::size()]{};
 
+  /// The plasticity of a cell with the parameters `plasticity` of its fused simulations (at its
+  /// nodes, or one for the cell unless `pointwise`) and the shear modulus `muBar` of its material
+  /// at its nodes.
   PlasticityData(const std::array<const Plasticity*, Cfg::NumSimulations>& plasticity,
-                 const Material* material,
+                 const std::array<double, PointCount>& muBar,
                  bool pointwise) {
     auto initialLoadingV = init::initialLoading<Cfg>::view::create(initialLoading);
     initialLoadingV.setZero();
@@ -73,8 +78,14 @@ struct PlasticityData {
       }
     }
 
-    const auto mubar = material->getMuBar();
-    mufactor = 1.0 / (2.0 * mubar);
+    auto mufactorV = init::meanStress<Cfg>::view::create(mufactor);
+    mufactorV.setZero();
+    for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+      auto mufactorVS = Multisim::simtensor(mufactorV, s);
+      for (std::size_t i = 0; i < PointCount; ++i) {
+        mufactorVS(i) = 1.0 / (2.0 * muBar[i]);
+      }
+    }
   }
 
   static constexpr std::size_t NumQuantities = PlasticityQuantityCount;
