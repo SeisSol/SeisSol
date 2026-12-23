@@ -172,3 +172,13 @@ The initial state variable of the rate-and-state laws and the initial strength o
 regularization (FL=6) used to leave the pore pressure out as well, so that the rupture changes with
 these laws where the initial state or a nucleation in effect at the start has one. In all other
 media, the results stay (see :ref:`faults-in-porous-media`).
+
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.
