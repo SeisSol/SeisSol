@@ -23,6 +23,12 @@ else()
   set(OVERRIDE_ALIGNMENT_PARAM "")
 endif()
 
+if (DEVICE_LAYOUT_RULE)
+  set(DEVICE_LAYOUT_RULE_PARAM "--device_layout_rule")
+else()
+  set(DEVICE_LAYOUT_RULE_PARAM "")
+endif()
+
 if (MATERIAL_NARROW_DERIVATIVES)
   set(MATERIAL_NARROW_DERIVATIVES_PARAM "--material_narrow_derivatives")
 else()
@@ -132,6 +138,7 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--configs" "${CMAKE_CURRENT_BINARY_DIR}/configs.json"
      ${OVERRIDE_VECTORSIZE_PARAM}
      ${OVERRIDE_ALIGNMENT_PARAM}
+     ${DEVICE_LAYOUT_RULE_PARAM}
      "--unit_tests" ${UNIT_TESTS_VALUE}
      "--device_shards" ${DEVICE_SHARDS})
 

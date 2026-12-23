@@ -142,10 +142,7 @@ FaultFaceAtPoints<Cfg> faultFaceAtPoints(const seissol::geometry::MeshReader& me
         value = init::T<Cfg>::view::create(rotations[entry[0]].data())(entry[1], entry[2]);
       });
 
-  // the view only reads, but takes its data mutable
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-  const auto weights =
-      init::quadweights<Cfg>::view::create(const_cast<real*>(init::quadweights<Cfg>::Values));
+  const auto weights = init::quadweightsF64<Cfg>::view::create(init::quadweightsF64<Cfg>::Values);
   for (std::size_t point = 0; point < NumBoundaryGaussPoints; ++point) {
     face.surfaceJacobians[point] = frames[point].surfaceJacobian;
     face.doubledSurfaceArea += 2.0 * weights(point) * frames[point].surfaceJacobian;

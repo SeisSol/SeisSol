@@ -16,6 +16,7 @@ import os
 import re
 import sys
 
+import kernels.addressing
 import kernels.arch
 import kernels.basis
 import kernels.coefficients
@@ -124,6 +125,27 @@ def config_folders(configs):
     return folders
 
 
+# gemmforge and chainforge know the plain targets of some NVIDIA architectures only; they also have
+# no use for the instructions of an arch- or family-specific target
+FORGE_NVIDIA_ARCHS = (60, 61, 62, 70, 71, 75, 80, 86, 89, 90, 100, 120)
+
+
+def forge_device_arch(device_arch):
+    """The NVIDIA architecture gemmforge and chainforge generate the routines for.
+
+    An arch- or family-specific target (sm_90a, sm_100f) is generated for as its plain one; an
+    architecture they do not know (sm_87, sm_103, sm_107, sm_110, sm_121, ...), as the newest one
+    they know of no higher compute capability, whose limits (e.g. of the shared memory of a block)
+    the architecture also keeps. The compilation is for the given target all the same.
+    """
+    match = re.fullmatch(r"sm_(\d+)[af]?", device_arch or "")
+    if match is None:
+        return device_arch
+    level = int(match.group(1))
+    known = [arch for arch in FORGE_NVIDIA_ARCHS if arch <= level]
+    return f"sm_{known[-1]}" if known else device_arch
+
+
 def main():
 
     cmdLineParser = argparse.ArgumentParser()
@@ -191,6 +213,10 @@ def main():
     cmdLineParser.add_argument("--unit_tests", type=str, default="doctest")
     # the number of files the routines of the device are spread over
     cmdLineParser.add_argument("--device_shards", type=int, default=1)
+    # lay the tensors out by the rule that the device code generator states (DEVICE_LAYOUT_RULE)
+    cmdLineParser.add_argument(
+        "--device_layout_rule", action="store_true", default=False
+    )
 
     cmdLineArgs = cmdLineParser.parse_args()
 
@@ -238,13 +264,48 @@ def main():
         for config in configs
     ]
 
+    # the architecture the code generators generate for (see forge_device_arch)
+    deviceCodegenList = re.split(
+        r"[,;]", (cmdLineArgs.device_codegen or "").replace(" ", "")
+    )
+    forgeArch = (
+        "gemmforge-chainforge" in deviceCodegenList
+        and "tensorforge" not in deviceCodegenList
+    )
+    if (
+        forgeArch
+        and forge_device_arch(cmdLineArgs.device_arch) != cmdLineArgs.device_arch
+    ):
+        print(
+            f"gemmforge and chainforge generate for {forge_device_arch(cmdLineArgs.device_arch)} "
+            f"(the build is for {cmdLineArgs.device_arch}).",
+            file=sys.stderr,
+        )
+
+    # the device code generator whose rule lays the tensors out, if the build follows one
+    layoutExporter = None
+    if cmdLineArgs.device_layout_rule:
+        if "gpu" not in targets or "tensorforge" not in deviceCodegenList:
+            raise RuntimeError(
+                "The device layout rule is the one that TensorForge states for its kernels on GPUs: "
+                "it needs a GPU build with TensorForge."
+            )
+        if cmdLineArgs.vectorsize or cmdLineArgs.alignment:
+            raise RuntimeError(
+                "The device layout rule decides what the tensors are padded to and start on: it "
+                "cannot be combined with OVERRIDE_VECTORSIZE or OVERRIDE_ALIGNMENT."
+            )
+        import tensorforge
+
+        layoutExporter = tensorforge.get_routine_generator(yateto)
+
     def deriveWith(args, vectorsize):
         host = HostArchDefinition(args.host_arch, args.precision, vectorsize, None)
         device = None
 
         if args.device_backend != "none":
             device = DeviceArchDefinition(
-                args.device_arch,
+                forge_device_arch(args.device_arch) if forgeArch else args.device_arch,
                 args.device_vendor,
                 args.device_backend,
                 args.precision,
@@ -255,6 +316,15 @@ def main():
 
     def deriveArchitectureOf(args):
         arch, host_arch, device_arch = deriveWith(args, args.vectorsize)
+
+        if layoutExporter is not None:
+            # before any tensor is declared, since its layout is built then
+            rule = kernels.arch.layout_rule(
+                layoutExporter, arch, args.multipleSimulations
+            )
+            arch.setLayoutRule(rule)
+            print(f"Laying the tensors out by {rule}.", file=sys.stderr)
+            return arch, host_arch, device_arch
 
         # The simulation index is the leading dimension of every fused tensor, and a
         # leading dimension is padded to the vector size. Padded simulation lanes
@@ -378,6 +448,9 @@ def main():
     # (see blocksFaceTraces in aderdg.py); elsewhere, and with a TensorForge without the feature
     # row_blocks, as four outputs.
     traceBlocks = False
+    # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
+    # its number, rather than through a table of pointers per operand (see kernels.addressing).
+    ownAddressing = False
 
     if "gpu" in targets:
         device_codegen = re.split(r"[,;]", cmdLineArgs.device_codegen.replace(" ", ""))
@@ -404,7 +477,9 @@ def main():
             if tensorforge.use_fusedgemm_cost():
                 cost_estimators = FusedGemmsBoundingBoxCostEstimator
 
-            custom_routine_generators["gpu"] = tensorforge.get_routine_generator(yateto)
+            exporter = tensorforge.get_routine_generator(yateto)
+            custom_routine_generators["gpu"] = exporter
+            ownAddressing = kernels.addressing.supported(exporter)
 
     routine_cache = GlobalRoutineCache()
 
@@ -522,6 +597,10 @@ def main():
         cmdArgsDict["targets"] = targets
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
         cmdArgsDict["trace_blocks"] = traceBlocks
+        cmdArgsDict["own_addressing"] = ownAddressing
+        # whether a cell of the configuration can have a neighbor of another family of
+        # configurations (see kernels.configboundary)
+        cmdArgsDict["coupled"] = bool(boundaryPlan.coupled)
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 
@@ -573,15 +652,6 @@ def main():
         adg.addAccumulate(generator, targets)
         adg.add_include_tensors(include_tensors)
 
-        kernels.vtkproject.addKernels(
-            generator,
-            adg,
-            args.PlasticityMethod,
-            args.matricesDir,
-            targets,
-        )
-        kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
-
         # Common kernels
         #
         # The three modules below contract the time-integrated quantities with
@@ -607,7 +677,7 @@ def main():
             )
         )
 
-        kernels.plasticity.addKernels(
+        plasticStrain = kernels.plasticity.addKernels(
             generator,
             adg,
             args.matricesDir,
@@ -640,9 +710,20 @@ def main():
             targets,
             skipTransportKernels=not adg.transportMatchesQuantities(),
         )
-        kernels.surface_displacement.addKernels(
+        faceDisplacement = kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
         )
+        kernels.vtkproject.addKernels(
+            generator,
+            adg,
+            args.PlasticityMethod,
+            args.matricesDir,
+            plasticStrain,
+            faceDisplacement,
+            include_tensors,
+        )
+        kernels.vtkproject.addIntegration(generator, adg, targets)
+        kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
         kernels.point.addKernels(generator, adg)
 
         riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]

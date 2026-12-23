@@ -61,6 +61,43 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;taskgraph")
 
+# The outputs of the wave field and of the free surface, against receivers at
+# their points; on box48-relabel, where the free surface takes every side of a
+# cell. On two ranks, each writes its part of the output.
+seissol_add_output_check(
+    NAME output-box48
+    MESH box48-relabel
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS smoke)
+seissol_add_output_check(
+    NAME output-box48-mpi2
+    MESH box48-relabel
+    RANKS 2
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;mpi")
+# a checkpoint carries the time integrals and the displacements
+seissol_add_output_check(
+    NAME output-box48-restart
+    MESH box48-relabel
+    RESTART 8
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;checkpoint")
+# with local time stepping, every cell adds up its own time steps
+seissol_add_output_check(
+    NAME output-box48-lts
+    MESH box48-lts
+    LTS
+    TOLERANCE 0.1
+    SINGLE_TOLERANCE 0.1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;lts")
+
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
 # reaches less than 1 Pa, where the material yields at about 5 MPa. The case
@@ -92,6 +129,32 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # coverage job and in the emulated ones, as those of the label convergence do,
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
+
+# A solid that is softer beyond a plane which cuts the cells of one half of the mesh, with the
+# Rusanov flux. A build with MATERIAL_NODAL weight-adjusts the cells the plane cuts. Their faces take
+# the Godunov flux, from both of their cells: also a cell behind them on another rank, which has to
+# know them as weight-adjusted, so that the run on four ranks has the bits of the one on one. The
+# state is one from easi, as a planar wave is set up from the material of one cell per rank.
+set(SEISSOL_SLAB
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-slab.yaml
+    STEPS 20
+    SET "equations.NumFlux='rusanov'" "equations.WeightAdjustedJumpRatio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE equations=elastic
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME smoke-box48-slab ${SEISSOL_SLAB} LABELS smoke)
+seissol_add_minitest(NAME smoke-box48-slab-mpi4 ${SEISSOL_SLAB} RANKS 4 LABELS "smoke;mpi")
+seissol_add_comparison(
+    NAME bitwise-box48-slab-mpi4
+    REFERENCE smoke-box48-slab
+    CANDIDATE smoke-box48-slab-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi")
 
 # the time mirror makes the waves four times as fast from step 5 to step 15, and
 # the time steps four times as short: the 10 steps between become 40, so that
@@ -250,6 +313,44 @@ seissol_add_comparison(
     CANDIDATE smoke-box48-taskgraph-mpi2
     TOLERANCE 0
     LABELS "bitwise;mpi;taskgraph")
+
+# The copy and interior cells of each cluster in one layer (SEISSOL_ICCOMBINE, with a threshold
+# above the cells of any cluster here, see combineCopyInterior), with the ghost clusters of four
+# ranks: the same run, bit for bit.
+seissol_add_minitest(
+    NAME smoke-box48-iccombine-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    ENV "SEISSOL_ICCOMBINE=1000000"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi")
+seissol_add_comparison(
+    NAME bitwise-box48-iccombine-mpi4
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-iccombine-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi")
+# the same with the choice by measurement (SEISSOL_ICCOMBINE=auto): the proxy and the links to the
+# neighbor ranks decide per cluster, which leaves the results as they are
+seissol_add_minitest(
+    NAME smoke-box48-iccombine-auto-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    ENV "SEISSOL_ICCOMBINE=auto"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi")
+seissol_add_comparison(
+    NAME bitwise-box48-iccombine-auto-mpi4
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-iccombine-auto-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi")
 
 # Along the time stepping plan (SEISSOL_TIMESTEPPING_PLAN, see TimeManager::followPlan), with the
 # ghost clusters of two ranks, through two epochs: the same run, bit for bit.
@@ -796,6 +897,11 @@ foreach (pair
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+
+  # The same pair in two media that match, so that waves cross the plane as if it was none, held
+  # against their exact solution, with global and with local time stepping.
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched})
 endforeach()
 
 # The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
@@ -986,6 +1092,35 @@ seissol_add_rupture(NAME rupture-rs-fvw FL 103 FAULT fault-rs-fvw.yaml
 seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
 
+# On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
+# the same equations, to the tolerance of the solve. The host always takes the latter. (In single
+# precision, the slip along the dip is the largest deviation, up to 2% with the fvw law: it stays
+# four orders of magnitude below the slip along the strike, whose rounding it takes.)
+foreach (law aging:3 slip:4 svw:7 fvw:103)
+  string(REPLACE ":" ";" law ${law})
+  list(GET law 0 name)
+  list(GET law 1 number)
+  set(fault fault-rs.yaml)
+  set(parameters ${SEISSOL_RS})
+  if (name STREQUAL "svw")
+    set(fault fault-rs-svw.yaml)
+  elseif (name STREQUAL "fvw")
+    set(fault fault-rs-fvw.yaml)
+    set(parameters ${SEISSOL_RS_FVW})
+  endif()
+  seissol_add_rupture(NAME rupture-rs-${name}-coupled FL ${number} FAULT ${fault}
+                      SET ${parameters} "DynamicRupture.rstimesolve='coupled'"
+                      NO_SNAPSHOT REQUIRE device-backend!=none)
+  seissol_add_comparison(
+      NAME identity-rupture-rs-${name}-coupled
+      REFERENCE rupture-rs-${name}
+      CANDIDATE rupture-rs-${name}-coupled
+      TOLERANCE 1e-6
+      SINGLE_TOLERANCE 5e-2
+      SCALE column
+      LABELS "identity;dr")
+endforeach()
+
 foreach (law yoffe:33 gaussian:34)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1015,6 +1150,32 @@ seissol_add_comparison(
     NAME bitwise-rupture-lsw-mpi4
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
+# The copy and interior layers of each cluster combined (SEISSOL_ICCOMBINE, with a threshold above
+# the cells of any cluster here, see combineCopyInterior): the interior cells follow the copy cells
+# into the copy layer, and the fault faces of the copy layer join those of the interior layer,
+# which then wait for the halo as well. The same run, bit for bit.
+seissol_add_rupture(NAME rupture-lsw-iccombine-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    ENV "SEISSOL_ICCOMBINE=1000000"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-iccombine-mpi4
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-iccombine-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+# the fault faces alone (SEISSOL_ICCOMBINE_DR): the interior faces wait for the halo, and the
+# interior cells next to them with them
+seissol_add_rupture(NAME rupture-lsw-iccombine-faces-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
+                    NO_SNAPSHOT
+                    ENV "SEISSOL_ICCOMBINE_DR=1000000"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-iccombine-faces-mpi4
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-iccombine-faces-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 

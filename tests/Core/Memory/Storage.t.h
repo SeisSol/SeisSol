@@ -5,6 +5,7 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
@@ -19,8 +20,12 @@
 #include "TestConfigs.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <numeric>
+#include <optional>
 #include <type_traits>
 #include <typeinfo>
+#include <variant>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -125,6 +130,65 @@ TEST_CASE_TEMPLATE("Storage" * doctest::test_suite("memory"), Cfg, SEISSOL_CONFI
 
   storage.allocateBuckets();
   storage.allocateScratchPads();
+}
+
+TEST_CASE("Storage layers of all configurations" * doctest::test_suite("memory")) {
+  // the layers of all configurations that are built, one configuration after the other; the cells
+  // and the buckets of none of them end at the alignment
+  std::vector<ConfigId> configs(std::variant_size_v<ConfigVariant>);
+  std::iota(configs.begin(), configs.end(), 0);
+  const initializer::LTSColorMap colorMap(
+      initializer::EnumLayer(std::vector<HaloType>{HaloType::Interior, HaloType::Copy}),
+      initializer::EnumLayer(std::vector<std::size_t>{1, 2}),
+      initializer::EnumLayer(configs));
+
+  initializer::Storage storage;
+  storage.add<TestDescriptor::Var2>(
+      initializer::LayerMask(), Alignment, initializer::AllocationMode::HostOnly);
+  storage.add<TestDescriptor::Var4>(
+      initializer::LayerMask(), Alignment, initializer::AllocationMode::HostOnly);
+  storage.add<TestDescriptor::Bucket>(
+      initializer::LayerMask(), Alignment, initializer::AllocationMode::HostOnly);
+  storage.setLayerCount(colorMap);
+  storage.fixate();
+
+  for (auto [i, layer] : common::enumerate(storage.leaves())) {
+    layer.setNumberOfCells(i + 1);
+    layer.setEntrySize<TestDescriptor::Bucket>((i + 1) * sizeof(float));
+  }
+  storage.allocateVariables();
+  storage.allocateBuckets();
+
+  const auto* var2End = storage.var<TestDescriptor::Var2>();
+  std::optional<ConfigId> previous;
+  const std::byte* var4End = nullptr;
+  const std::byte* bucketEnd = nullptr;
+  for (auto& layer : storage.leaves()) {
+    const auto config = layer.getIdentifier().config;
+    dispatchConfig(config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      const auto* var4 = reinterpret_cast<const std::byte*>(layer.var<TestDescriptor::Var4>(cfg));
+      const auto* bucket = reinterpret_cast<const std::byte*>(layer.var<TestDescriptor::Bucket>());
+
+      // the first layer of a configuration is aligned, and the next ones follow without a gap
+      if (config == previous) {
+        CHECK(var4 == var4End);
+        CHECK(bucket == bucketEnd);
+      } else {
+        CHECK(reinterpret_cast<std::uintptr_t>(var4) % Alignment == 0);
+        CHECK(reinterpret_cast<std::uintptr_t>(bucket) % Alignment == 0);
+        CHECK(var4 >= var4End);
+        CHECK(bucket >= bucketEnd);
+      }
+      var4End = var4 + layer.size() * sizeof(PerConfigArray<Cfg>);
+      bucketEnd = bucket + layer.getEntrySize<TestDescriptor::Bucket>();
+    });
+    previous = config;
+
+    // what has the same type in every configuration is one array over all layers
+    CHECK(layer.var<TestDescriptor::Var2>() == var2End);
+    var2End += layer.size();
+  }
 }
 
 TEST_CASE("Storage scratchpad sharing" * doctest::test_suite("memory")) {

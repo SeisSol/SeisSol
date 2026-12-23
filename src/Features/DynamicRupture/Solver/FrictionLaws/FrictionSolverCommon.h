@@ -115,10 +115,11 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
   const auto o = step;
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus));
-  const auto* __restrict qIMinus = (reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus));
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
@@ -196,7 +197,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       [[maybe_unused]] Real<Cfg> nodalEta[9];
       [[maybe_unused]] Real<Cfg> nodalLateral[9];
       if constexpr (NodalImpedance<Cfg>) {
-        const auto strain = [&](const auto* side, Real<Cfg>* into) {
+        const auto strain = [&](const auto& side, Real<Cfg>* into) {
           into[0] = side[o][QI::EXX][i];
           into[1] = side[o][QI::EYY][i];
           into[2] = side[o][QI::EZZ][i];
@@ -324,10 +325,11 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 
   const auto o = step;
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
@@ -445,6 +447,111 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 }
 
 /**
+ * The interpolated quantities of the point of a device thread at a sub-step that the stresses and
+ * the imposed state of an elastic or viscoelastic material read (precomputeStressFromPointValues,
+ * postcomputeImposedStateFromPointValues): loaded once for both, and ahead of the sub-step that
+ * needs them, instead of twice and only when needed -- the friction kernel of a small layer runs as
+ * a chain of dependent instructions, in which every load waits for the memory.
+ */
+template <typename Cfg>
+struct ElasticPointQuantities {
+  Real<Cfg> uPlus{}, vPlus{}, wPlus{}, nPlus{}, t1Plus{}, t2Plus{};
+  Real<Cfg> uMinus{}, vMinus{}, wMinus{}, nMinus{}, t1Minus{}, t2Minus{};
+};
+
+/// the impedances of the point of a device thread, constant over a step (etaP damped)
+template <typename Cfg>
+struct ElasticPointImpedances {
+  Real<Cfg> etaP{}, etaS{}, invZp{}, invZs{}, invZpNeig{}, invZsNeig{};
+};
+
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline ElasticPointQuantities<Cfg> loadElasticPointQuantities(
+    const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
+    uint32_t step,
+    uint32_t i) {
+  // the columns of the time point; the storage of a time point may be larger than its columns
+  using ColumnsT = const Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
+  const auto* __restrict qIPlus = reinterpret_cast<ColumnsT>(qInterpolatedPlus[step]);
+  const auto* __restrict qIMinus = reinterpret_cast<ColumnsT>(qInterpolatedMinus[step]);
+  using QI = dr::misc::TransportIndices<Cfg>;
+  ElasticPointQuantities<Cfg> q{};
+  q.uPlus = qIPlus[QI::U][i];
+  q.vPlus = qIPlus[QI::V][i];
+  q.wPlus = qIPlus[QI::W][i];
+  q.nPlus = qIPlus[QI::N][i];
+  q.t1Plus = qIPlus[QI::T1][i];
+  q.t2Plus = qIPlus[QI::T2][i];
+  q.uMinus = qIMinus[QI::U][i];
+  q.vMinus = qIMinus[QI::V][i];
+  q.wMinus = qIMinus[QI::W][i];
+  q.nMinus = qIMinus[QI::N][i];
+  q.t1Minus = qIMinus[QI::T1][i];
+  q.t2Minus = qIMinus[QI::T2][i];
+  return q;
+}
+
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline ElasticPointImpedances<Cfg> loadElasticPointImpedances(
+    const ImpedancesAndEta<Cfg>& __restrict impAndEta, Real<Cfg> etaPDamp, uint32_t i) {
+  ElasticPointImpedances<Cfg> z{};
+  z.etaP = impAndEta.etaP(i) * etaPDamp;
+  z.etaS = impAndEta.etaS(i);
+  z.invZp = impAndEta.invZp(i);
+  z.invZs = impAndEta.invZs(i);
+  z.invZpNeig = impAndEta.invZpNeig(i);
+  z.invZsNeig = impAndEta.invZsNeig(i);
+  return z;
+}
+
+/// precomputeStressFromQInterpolated for an elastic or viscoelastic material, from loaded values
+/// (the same arithmetic, so the same results)
+template <typename Cfg, RangeType Type>
+SEISSOL_HOSTDEVICE inline void precomputeStressFromPointValues(
+    FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    const ElasticPointImpedances<Cfg>& z,
+    const ElasticPointQuantities<Cfg>& q,
+    uint32_t i) {
+  faultStresses.normalStress[i] =
+      z.etaP * (q.uMinus - q.uPlus + q.nPlus * z.invZp + q.nMinus * z.invZpNeig);
+  faultStresses.traction1[i] =
+      z.etaS * (q.vMinus - q.vPlus + q.t1Plus * z.invZs + q.t1Minus * z.invZsNeig);
+  faultStresses.traction2[i] =
+      z.etaS * (q.wMinus - q.wPlus + q.t2Plus * z.invZs + q.t2Minus * z.invZsNeig);
+}
+
+/// postcomputeImposedStateFromNewStress for an elastic or viscoelastic material, from loaded values
+/// (the same arithmetic, so the same results)
+template <typename Cfg, RangeType Type>
+SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
+    ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+    const TractionResults<Cfg, RangeExecutor<Type>::Exec>& __restrict tractionResults,
+    const ElasticPointImpedances<Cfg>& z,
+    const ElasticPointQuantities<Cfg>& q,
+    Real<Cfg> weight,
+    uint32_t i) {
+  using QI = dr::misc::TransportIndices<Cfg>;
+  const auto normalStress = tractionResults.normalStress[i];
+  const auto traction1 = tractionResults.traction1[i];
+  const auto traction2 = tractionResults.traction2[i];
+
+  state.minus[QI::N][i] += weight * normalStress;
+  state.minus[QI::T1][i] += weight * traction1;
+  state.minus[QI::T2][i] += weight * traction2;
+  state.minus[QI::U][i] += weight * (q.uMinus - z.invZpNeig * (normalStress - q.nMinus));
+  state.minus[QI::V][i] += weight * (q.vMinus - z.invZsNeig * (traction1 - q.t1Minus));
+  state.minus[QI::W][i] += weight * (q.wMinus - z.invZsNeig * (traction2 - q.t2Minus));
+
+  state.plus[QI::N][i] += weight * normalStress;
+  state.plus[QI::T1][i] += weight * traction1;
+  state.plus[QI::T2][i] += weight * traction2;
+  state.plus[QI::U][i] += weight * (q.uPlus + z.invZp * (normalStress - q.nPlus));
+  state.plus[QI::V][i] += weight * (q.vPlus + z.invZs * (traction1 - q.t1Plus));
+  state.plus[QI::W][i] += weight * (q.wPlus + z.invZs * (traction2 - q.t2Plus));
+}
+
+/**
  * Turns the imposed state of both sides into its jump against the own trace of the side, the two
  * integrated in time with the same weights. The lift of a side then applies the flux of the fault
  * normal to the jump, which is the strong form with the subtraction of the side's own normal flux
@@ -474,10 +581,11 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
   using real = Real<Cfg>;
   using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
-  using QInterpolatedShapeT =
-      const real(*__restrict)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
     const bool velocity = misc::isVelocity<Cfg>(q);
@@ -511,9 +619,9 @@ SEISSOL_HOSTDEVICE inline void
 
   using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
-  using ImposedStateShapeT = Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
-  auto* __restrict imposedStateP = reinterpret_cast<ImposedStateShapeT>(imposedStatePlus);
-  auto* __restrict imposedStateM = reinterpret_cast<ImposedStateShapeT>(imposedStateMinus);
+  // the columns of what the lift reads (see misc::PointColumns)
+  const misc::PointColumns<init::QInterpolated<Cfg>, Real<Cfg>> imposedStateP(imposedStatePlus);
+  const misc::PointColumns<init::QInterpolated<Cfg>, Real<Cfg>> imposedStateM(imposedStateMinus);
 
   for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
        index += NumPointsRange::Step) {
@@ -820,15 +928,16 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
     const bool energiesFromAcrossFaultVelocities,
     size_t startIndex = 0) {
 
-  auto* slip = reinterpret_cast<Real<Cfg>(*)[misc::NumPaddedPoints<Cfg>]>(energyData.slip);
+  const misc::PointColumns<init::slipInterpolated<Cfg>, Real<Cfg>> slip(energyData.slip);
   auto* accumulatedSlip = energyData.accumulatedSlip;
   auto* frictionalEnergy = energyData.frictionalEnergy;
   const Real<Cfg> doubledSurfaceAreaN = -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
 
-  using QInterpolatedShapeT =
-      const Real<Cfg>(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-  const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-  const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+  // what either side reads, a block per time point (see misc::PointColumnBlocks)
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+      qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+      qInterpolatedMinus[0]);
 
   using QI = dr::misc::TransportIndices<Cfg>;
 
@@ -1002,10 +1111,11 @@ SEISSOL_HOSTDEVICE inline void accumulateNodalFrictionalWork(
     [[maybe_unused]] size_t startIndex = 0) {
   if constexpr (NodalImpedance<Cfg>) {
     using QI = dr::misc::TransportIndices<Cfg>;
-    using QInterpolatedShapeT =
-        const Real<Cfg>(*)[misc::NumQuantities<Cfg>][misc::NumPaddedPoints<Cfg>];
-    const auto* __restrict qIPlus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedPlus);
-    const auto* __restrict qIMinus = reinterpret_cast<QInterpolatedShapeT>(qInterpolatedMinus);
+    // what either side reads, a block per time point (see misc::PointColumnBlocks)
+    const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+        qInterpolatedPlus[0]);
+    const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+        qInterpolatedMinus[0]);
     const auto o = step;
     const Real<Cfg> doubledSurfaceAreaN = -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
 

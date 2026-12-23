@@ -10,7 +10,6 @@
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
@@ -458,6 +457,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       // what crosses the face rotates as what a cell transports, into the frame of the point: the
       // face's, unless the face may be curved and the point has its own (as writeFaultRotation and
       // faultFaceAtPoints of the setup do)
+      // (written there only) NOLINTNEXTLINE(misc-const-correctness)
       [[maybe_unused]] alignas(Alignment) real transportRotation[tensor::TinvT<Cfg>::size()]{};
       if constexpr (kernels::TransportsMoreThanState<Cfg>) {
         alignas(Alignment) real transportTinvData[tensor::transportTinv<Cfg>::size()]{};
@@ -1118,12 +1118,14 @@ Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
     std::array<double, static_cast<std::size_t>(2 * NumDegFr2d)> phiAtPoint{};
     phiAtPoint.fill(0.0);
 
-    const auto chiTau2dPoints = init::quadpoints<Cfg>::view::create(init::quadpoints<Cfg>::Values);
-    const auto weights = init::quadweights<Cfg>::view::create(init::quadweights<Cfg>::Values);
+    // the rule in double precision, also where the configuration computes in single precision
+    const auto chiTau2dPoints =
+        init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
+    const auto weights = init::quadweightsF64<Cfg>::view::create(init::quadweightsF64<Cfg>::Values);
 
     for (size_t jBndGP = 0; jBndGP < misc::NumBoundaryGaussPoints<Cfg>; ++jBndGP) {
-      const real chi = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 0);
-      const real tau = seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, jBndGP, 1);
+      const double chi = chiTau2dPoints(jBndGP, 0);
+      const double tau = chiTau2dPoints(jBndGP, 1);
 
       basis_function::face::evaluatePolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
@@ -1145,10 +1147,8 @@ Real<Cfg> ReceiverOutputImpl<Derived>::computeRuptureVelocity(
       projectedRT[d] = projected;
     }
 
-    const real chi =
-        seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 0);
-    const real tau =
-        seissol::multisim::multisimTranspose<Cfg>(chiTau2dPoints, local.nearestInternalGpIndex, 1);
+    const double chi = chiTau2dPoints(local.nearestInternalGpIndex, 0);
+    const double tau = chiTau2dPoints(local.nearestInternalGpIndex, 1);
     basis_function::face::evaluateGradPolynomials(phiAtPoint.data(), chi, tau, NumPoly);
 
     real dTdChi{0.0};

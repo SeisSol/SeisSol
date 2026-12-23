@@ -20,7 +20,6 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "Core/TimeStepping/Layout/LtsSetup.h"
-#include "Core/TimeStepping/Layout/MeshLayout.h"
 
 #include <cassert>
 #include <cstddef>
@@ -137,18 +136,13 @@ CellColors colorCells(const geometry::MeshReader& meshReader,
 }
 
 MeshLayout setupCells(const geometry::MeshReader& meshReader,
-                      const CellColors& colors,
+                      const MeshLayout& meshLayout,
                       std::size_t copyCount,
                       LTS::Storage& ltsStorage,
-                      LTS::Backmap& backmap,
-                      CellOrder cellOrder) {
+                      LTS::Backmap& backmap) {
   const auto rank = seissol::Mpi::mpi.rank();
   const auto ghostSize = meshReader.linearGhostlayer().size();
 
-  logInfo() << "Creating mesh layout...";
-
-  const auto meshLayout =
-      layoutCells(colors.cells, colors.ghostCells, ltsStorage.getColorMap(), meshReader, cellOrder);
   auto meshLayoutCopy = meshLayout;
   for (auto& cluster : meshLayoutCopy) {
     for (auto& region : cluster.regions) {
@@ -297,6 +291,8 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
           const auto& metadata = meshReader.getGhostlayerMetadata().at(linear.rank)[index];
           secondaryCellInformation[i].globalId = metadata.globalId;
           secondaryCellInformation[i].group = metadata.group;
+          // (the flux of the faces to it depends on it)
+          cellInformation[i].weightAdjusted = metadata.weightAdjusted != 0;
 
           // equivalent to elementNeighbor.neighborSides[boundaryElement.localSide]
           const auto face = boundaryElement.neighborSide;

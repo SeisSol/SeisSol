@@ -93,6 +93,9 @@ auto drParametersOf(FrictionLaw frictionLaw)
   auto parameters = std::make_shared<initializer::parameters::DRParameters>();
   parameters->frictionLawType = static_cast<dr::misc::FrictionLawType>(frictionLaw.type);
   parameters->isThermalPressureOn = frictionLaw.thermalPressurization;
+  parameters->rsTimeSolve = frictionLaw.coupledTimeSolve
+                                ? initializer::parameters::RsTimeSolve::Coupled
+                                : initializer::parameters::RsTimeSolve::Sequential;
   switch (frictionLaw.type) {
   case 3:
   case 4:
@@ -409,8 +412,9 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
   // the traces of the time derivatives of a cell on a face, which the fault reads of both sides
   constexpr auto DerivativesSize = kernels::SolverOf<Cfg>::FaceDerivativesSize;
   const auto derivativesBytes = cellCount_ * DerivativesSize * sizeof(real);
-  faceDerivatives_ = static_cast<real*>(
-      allocator_.allocateMemory(derivativesBytes, PagesizeHeap, memory::Memkind::Standard));
+  // (with room past the end, which the kernels on the host may read; see KernelReadSlack)
+  faceDerivatives_ = static_cast<real*>(allocator_.allocateMemory(
+      derivativesBytes + memory::KernelReadSlack, PagesizeHeap, memory::Memkind::Standard));
 
 #pragma omp parallel
   {

@@ -39,6 +39,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
@@ -53,7 +54,6 @@
 #endif
 
 GENERATE_HAS_MEMBER(E)
-GENERATE_HAS_MEMBER(extraOffset_E)
 
 namespace seissol::kernels::solver::linearckanelastic {
 
@@ -215,28 +215,24 @@ void Local<Cfg>::computeBatchedIntegral(
     }
 
     localKrnl.numElements = numElements;
-    localKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
-    localKrnl.Qane = entry.get<real*>(inner_keys::Wp::Id::DofsAne)->getDeviceDataPtr();
-    localKrnl.Qext =
-        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::DofsExt)->getDeviceDataPtr());
-    localKrnl.Iane = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::IdofsAne)->getDeviceDataPtr());
-    localKrnl.W = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    localKrnl.extraOffset_W = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W);
-    localKrnl.w = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    localKrnl.extraOffset_w = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w);
+    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
+    SEISSOL_BIND_BATCH(localKrnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
+    SEISSOL_BIND_BATCH(localKrnl, Qane, data(inner_keys::Wp::Id::DofsAne), 0);
+    SEISSOL_BIND_BATCH(localKrnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
+    SEISSOL_BIND_BATCH(localKrnl, Iane, data(inner_keys::Wp::Id::IdofsAne), 0);
+
+    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
+    SEISSOL_BIND_BATCH(
+        localKrnl, W, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W));
+    SEISSOL_BIND_BATCH(
+        localKrnl, w, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w));
     // where the material varies inside the cell, the relaxation is formed from what it says at
     // the sample points and the kernel takes no matrix at all
-    set_E(localKrnl,
-          const_cast<const real**>(
-              entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
-    set_extraOffset_E(localKrnl, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.E));
-    kernels::bindSourceOperandsBatched<Cfg>(
-        localKrnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
+    if constexpr (requires { localKrnl.E; }) {
+      SEISSOL_BIND_BATCH(
+          localKrnl, E, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.E));
+    }
+    kernels::bindSourceOperandsBatched<Cfg>(localKrnl, localIntegration);
     localKrnl.linearAllocator.initialize(tmpMem.get());
     localKrnl.streamPtr = runtime.stream();
 

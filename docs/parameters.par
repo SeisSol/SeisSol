@@ -113,6 +113,9 @@ rsslipratetolerance = 1e-8 ! relative tolerance on the slip rate Newton-Raphson 
 rsstatetolerance = 1e-8 ! relative tolerance on the slip rate of the outer iteration,
                         ! i.e. the loop stops at |dV| < rsstatetolerance * V. Values below
                         ! the machine epsilon of the build precision are raised to a few ulp.
+rstimesolve = 'sequential' ! how a rate-and-state law solves the time points of a step on a GPU:
+                           ! 'sequential' (one after the other) or 'coupled' (all at once, with the
+                           ! same discretization; FL=3, 4, 7 and 103 without thermal pressurization)
 tp_gridpoints = 60 ! points on the logarithmic wavenumber grid the thermal pressurization is
                    ! integrated on. The wavenumber per point is fixed, so the count decides how far
                    ! into the diffusive tail the integration reaches: the smallest resolved

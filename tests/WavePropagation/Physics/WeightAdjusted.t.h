@@ -165,6 +165,7 @@ void kernelAgainstMatrices() {
     // where a cell may be curved, a 1 / J of its own at every point, which the weight carries
     LocalIntegrationData<Cfg> local{};
     std::vector<Eigen::MatrixXd> weights;
+    // (drawn from there only) NOLINTNEXTLINE(misc-const-correctness)
     std::uniform_real_distribution<double> inverseDeterminant(0.3, 3.0);
     for (std::size_t point = 0; point < Points; ++point) {
       const auto material = coefficients::configuredMaterial<Material>(rng, point % 7 == 3);

@@ -123,8 +123,8 @@ void requireSameUpdate(Real<Cfg>* candidate, Real<Cfg>* reference) {
   }
   REQUIRE(covered == Quantities);
 
-  auto viewCandidate = Lifted<Cfg>::Init::view::create(candidate);
-  auto viewReference = Lifted<Cfg>::Init::view::create(reference);
+  const auto viewCandidate = Lifted<Cfg>::Init::view::create(candidate);
+  const auto viewReference = Lifted<Cfg>::Init::view::create(reference);
   constexpr double Tolerance = std::is_same_v<Real<Cfg>, double> ? 1e-10 : 1e-4;
   for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
     const auto got = fieldOf<Cfg>(viewCandidate, simulation);

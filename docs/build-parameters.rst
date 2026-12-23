@@ -113,7 +113,7 @@ Generic parameters
 
 - ``PLASTICITY_METHOD``: the points at which the plastic correction is computed, and with them the plasticity matrices to be used. Options are
 
-    * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 128 and 188 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
+    * ``sq``: symmetric quadrature (the default), the points of a quadrature rule that integrates the product of two basis functions exactly, is invariant under all permutations of the vertices and has all points inside the cell (4, 14, 24, 46, 79, 124 and 181 points for the orders 2 to 8). Converting back to the basis is the L2 projection with that rule.
     * ``nb``: nodal basis, the warp & blend nodes of the basis: one point per basis function, some of them on the boundary of the cell. Converting back to the basis interpolates.
     * ``ip``: interpolation points, the conical-product (Stroud) quadrature rule with (order + 1)^3 points. Converting back to the basis is the L2 projection with that rule.
 - ``PROXY_PYBINDING``: compile Python bindings for the SeisSol proxy
@@ -163,13 +163,23 @@ GPU-specific parameters
     * ``hip``: AMD HIP, using ROCm (or CUDA)
     * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Provides support for Intel, AMD, and Nvidia GPUs. Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
     * ``oneapi``: SYCL, more specifically Intel Data Parallel C++ (DPC++). Provides support for Intel, AMD, and Nvidia GPUs. The open source variant is located under https://github.com/intel/llvm
-- ``DEVICE_ARCH``: the parameter to tune and compile the kernels for. See build-archs for an overview.
+- ``DEVICE_ARCH``: the parameter to tune and compile the kernels for. See build-archs for an overview. With ``auto`` (the default),
+  CMake takes the architecture of the first GPU of the system: from ``nvptx-arch`` or ``nvidia-smi`` for CUDA (see there for the
+  arch-specific targets it may take), from ``amdgpu-arch`` or ``rocm_agent_enumerator`` for HIP, and from ``sycl-ls`` for
+  oneAPI (the IP version of the GPU, e.g. ``12_60_7``).
 - ``DEVICE_CODEGEN``: the GPU code generator to use. Unlike the CPU code generator list, you may only choose a single code generator here.
 
     * ``gemmforge-chainforge``: Gemmforge and chainforge (auto-enabled if the latter is found)
     * ``tensorforge``: TensorForge
     * ``tinytc``: Tiny Tensor Compiler (for Intel)
 - ``DEVICE_CODEGEN_SHARDS``: the number of files the generated GPU routines are spread over, so that they compile at the same time; ``0`` (the default) takes four per configuration. The routines are spread by size, so the files take about the same time.
+- ``DEVICE_LAYOUT_RULE``: pad and align the tensors as the kernels of the GPU need it, instead of by the vector size of the
+  architecture; ``OFF`` by default. TensorForge asks for columns that start on 16 bytes and for tensors that start on 64 bytes, while the
+  vector size pads every column to 64 bytes (NVIDIA) or 128 bytes (AMD). The degrees of freedom of a cell shrink by a ninth in
+  single precision at order 6, for instance, and their higher time derivatives by up to two thirds. One layout holds for the
+  host and the GPU: the kernels of the host load unaligned columns then. Needs ``DEVICE_CODEGEN=tensorforge`` with a
+  TensorForge that states such a rule, and excludes ``OVERRIDE_VECTORSIZE`` and ``OVERRIDE_ALIGNMENT``. Checkpoints can be read
+  only by builds with the same setting.
 - ``DEVICE_KERNEL_INFOPRINT``: print register/resource usage info for each compiled kernel while compiling SeisSol.
 - ``DEVICE_KERNEL_SAVETEMPS``: store the temporary output (e.g. PTX, AMDGCN ISA) of the GPU compilers. Useful e.g. for kernel debugging.
 - ``SYCL_USE_NVHPC``: if AdaptiveCpp is compiled with NVHPC support, and we use NVHPC

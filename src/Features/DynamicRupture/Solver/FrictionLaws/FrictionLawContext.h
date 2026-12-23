@@ -111,6 +111,11 @@ struct FrictionLawContext {
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
   /// d(strength)/d(-sigma_eff); only used where the impedance couples normal and shear
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
+  /// the most parameters per point a law may keep in lawParameters
+  static constexpr std::size_t MaxLawParameters = 6;
+  /// on the device, the parameters of its law at the point of the thread, which a law loads once
+  /// for the step (so far the fast velocity weakening law, see its loadParameters)
+  real lawParameters[MaxLawParameters]{};
 };
 
 /// The first point of the range of `ctx`: the point of the thread on the device; on the host, where
@@ -259,7 +264,11 @@ SEISSOL_DEVICE inline Real<Cfg>
   constexpr uint32_t DataPointStride =
       multisim::MultisimHelperWrapper<Cfg>::MultisimEnabled ? 1U : Dim0;
 
+  // In full: ptxas (every version tried, 12.9 to 13.5) unrolls a loop that comes to it unrolled in
+  // part again, and may then read one wrong value of the shared memory, of the next face or behind
+  // the last one, as it did with 61 points in double precision (order 8).
   Real<Cfg> result{0};
+#pragma unroll
   for (uint32_t i = 0; i < Dim1; ++i) {
     result += ctx.args->resampleMatrix[simPointIndex * SimPointStride + i * DataPointStride] *
               ctx.sharedMemory[i * Cfg::NumSimulations + simId];

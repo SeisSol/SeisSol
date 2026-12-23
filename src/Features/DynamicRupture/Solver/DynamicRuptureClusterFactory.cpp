@@ -21,10 +21,12 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <memory>
 #include <mpi.h>
+#include <span>
 #include <vector>
 
 namespace seissol::dr {
@@ -42,6 +44,12 @@ DynamicRuptureClusterFactory::DynamicRuptureClusterFactory(
 
 std::size_t DynamicRuptureClusterFactory::faceCount(std::size_t layerId) const {
   return storage_.layer(layerId).size();
+}
+
+bool DynamicRuptureClusterFactory::readsGhostCells(std::size_t layerId) const {
+  const auto& layer = storage_.layer(layerId);
+  const std::span faces(layer.var<DynamicRupture::FaceInformation>(), layer.size());
+  return std::ranges::any_of(faces, [](const auto& face) { return face.readsGhost; });
 }
 
 void DynamicRuptureClusterFactory::prepare(

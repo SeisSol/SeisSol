@@ -16,6 +16,7 @@
 #include "Core/IO/Instance/Point/Grouping.h"
 #include "Core/IO/Instance/Point/Hdf5Table.h"
 #include "Core/IO/Instance/Point/TableWriter.h"
+#include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -168,9 +169,10 @@ void ReceiverWriter::init(
     derivedQuantities_.push_back(std::make_shared<kernels::ReceiverStrain>());
   }
 
+  // the interval of the writes, which the outputs registered in addPoints take; they have the
+  // synchronization points, also for the text files
   setSyncInterval(std::min(endTime, parameters.writeInterval));
   run_.modules().registerHook(*this, ModuleHook::SimulationStart);
-  run_.modules().registerHook(*this, ModuleHook::SynchronizationPoint);
   run_.modules().registerHook(*this, ModuleHook::Shutdown);
 }
 
@@ -304,6 +306,21 @@ void ReceiverWriter::addPoints(const seissol::geometry::MeshReader& mesh,
     };
     scheduled.planWrite = table_->makeWriter();
     run_.outputManager().addOutput(scheduled);
+  } else if (numberOfPoints > 0) {
+    // A file per receiver, which the executor of the rank holding the receiver appends to, rather
+    // than the rank itself, whose main thread would wait for the file system. Every rank takes
+    // part, also one without receivers: the output is set up collectively.
+    io::writer::ScheduledWriter scheduled;
+    scheduled.name = name_;
+    scheduled.interval = syncInterval();
+    // the receivers take their samples into buffers of their own
+    scheduled.hostData = {};
+    // the samples get taken at the synchronization point, before the next epoch adds to them
+    scheduled.capture = [this](double /*time*/) { takeSamples(); };
+    scheduled.planWrite = [this](const std::string& /*prefix*/,
+                                 std::size_t /*counter*/,
+                                 double /*time*/) { return planText(); };
+    run_.outputManager().addOutput(scheduled);
   }
 }
 
@@ -387,14 +404,7 @@ void ReceiverWriter::collectSamples() {
   }
 }
 
-// --------------------------------------------------------------------------
-void ReceiverWriter::captureSyncPoint(double /*currentTime*/) {
-  // the HDF5 table is filled by the scheduled writer registered in addPoints
-  if (format_ != seissol::initializer::parameters::ReceiverOutputFormat::Csv ||
-      receiverClusters_.empty()) {
-    return;
-  }
-
+void ReceiverWriter::takeSamples() {
   // the samples move out of the receivers, which collect the next ones while the files get
   // written
   taken_.clear();
@@ -413,12 +423,9 @@ void ReceiverWriter::captureSyncPoint(double /*currentTime*/) {
   }
 }
 
-void ReceiverWriter::processSyncPoint(double /*currentTime*/) {
-  if (taken_.empty()) {
-    return;
-  }
-
-  stopwatch_.start();
+io::writer::Writer ReceiverWriter::planText() {
+  // the executor is done with the records of the last write (see WriterModule::processSyncPoint)
+  records_.clear();
 
   for (const auto& taken : taken_) {
     const auto ncols = taken.columns;
@@ -426,30 +433,33 @@ void ReceiverWriter::processSyncPoint(double /*currentTime*/) {
     // a sample holds the time, then the quantities of one simulation after the other
     const auto quantities = (ncols - 1) / simulations;
     const std::size_t nSamples = taken.samples.size() / ncols;
+    if (nSamples == 0) {
+      continue;
+    }
 
-    std::ofstream file;
-    file.open(fileName(taken.pointId), std::ios::app);
-    file << std::scientific << std::setprecision(15);
+    std::ostringstream text;
+    text << std::scientific << std::setprecision(15);
     for (std::size_t i = 0; i < nSamples; ++i) {
       const auto* sample = taken.samples.data() + i * ncols;
       // with fused simulations, a row per simulation, which the second column names
       for (std::size_t simulation = 0; simulation < simulations; ++simulation) {
-        file << "  " << sample[0];
+        text << "  " << sample[0];
         if (simulations > 1) {
-          file << "  " << simulation;
+          text << "  " << simulation;
         }
         for (std::size_t q = 0; q < quantities; ++q) {
-          file << "  " << sample[1 + simulation * quantities + q];
+          text << "  " << sample[1 + simulation * quantities + q];
         }
-        file << '\n';
+        text << '\n';
       }
     }
-    file.close();
+    records_.add(fileName(taken.pointId), text.view());
   }
   taken_.clear();
 
-  const auto time = stopwatch_.stop();
-  logInfo() << "Wrote receivers in" << time << "seconds.";
+  io::writer::Writer writer;
+  writer.addInstruction(io::writer::instructions::FileAppendWrite::create(records_));
+  return writer;
 }
 
 // --------------------------------------------------------------------------

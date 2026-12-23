@@ -35,6 +35,7 @@
 #include "Core/TimeStepping/Layout/CellLayout.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Core/TimeStepping/Layout/GlobalTimestep.h"
+#include "Core/TimeStepping/Layout/MeshLayout.h"
 #include "Core/TimeStepping/LtsParameters.h"
 #include "Core/TimeStepping/TimeManager.h"
 #include "GeneratedCode/init.h"
@@ -259,6 +260,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .vertexWeightFreeSurfaceWithGravity = 100,
                                           .faceMap = &faceMap_,
                                           .configCostFactors = {},
+                                          .ruptureFaceCostFactors = {},
                                           .weightAdjustedCostShares = {},
                                           .curvedCostShares = {},
                                           .ltsUnsupportedMaterial = {}};
@@ -306,7 +308,11 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   storage_.setName("box");
   storage_.setLayerCount(colorMap);
   storage_.fixate();
-  const auto meshLayout = setupCells(*mesh_, colors, settings.copyCount(), storage_, backmap_);
+  const auto meshLayout = setupCells(*mesh_,
+                                     layoutCells(colors.cells, colors.ghostCells, colorMap, *mesh_),
+                                     settings.copyCount(),
+                                     storage_,
+                                     backmap_);
   halo_ = bucketsAndCommunication(storage_, meshLayout);
 
   // the materials and the matrices of the cells, and the global data, also on a device

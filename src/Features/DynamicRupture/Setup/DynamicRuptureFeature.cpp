@@ -15,6 +15,7 @@
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Core/TimeStepping/Layout/MeshLayout.h"
@@ -34,11 +35,46 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mpi.h>
+#include <optional>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
 
 namespace seissol::dr {
+
+namespace {
+/**
+ * Moves the faces of the copy layers in `faces` to the interior layers of their time clusters:
+ * where the two layers hold fewer than `threshold` faces together; without a threshold, where the
+ * cells of `layout` are combined. By default, the faces of a cluster thus follow its cells: once
+ * the interior cells wait for the halo with the copy cells, nothing is lost by letting the interior
+ * faces wait for it as well. Collective.
+ */
+void combineLayers(const solver::FaceLayout& layout,
+                   const std::optional<std::size_t>& threshold,
+                   std::vector<std::vector<std::size_t>>& faces) {
+  const bool combine =
+      threshold.has_value() ? threshold.value() > 0 : !layout.combined.copyLayers.empty();
+  if (!combine) {
+    return;
+  }
+  const auto copyLayers =
+      threshold.has_value()
+          ? seissol::initializer::faceLayersBelow(faces, layout.colorMap, threshold.value())
+          : layout.combined.copyLayers;
+  const auto moved = Mpi::mpi.allreduce(
+      seissol::initializer::combineCopyInteriorDR(faces, layout.colorMap, copyLayers), MPI_SUM);
+  if (threshold.has_value()) {
+    logInfo() << "Combined the copy and interior fault faces of" << moved
+              << "clusters over all ranks (fewer than" << threshold.value()
+              << "faces together, SEISSOL_ICCOMBINE_DR).";
+  } else {
+    logInfo() << "Combined the copy and interior fault faces of" << moved
+              << "clusters over all ranks (where their cells are combined).";
+  }
+}
+} // namespace
 
 DynamicRuptureFeature::DynamicRuptureFeature(
     RunContext& run,
@@ -52,6 +88,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     seissol::initializer::MaterialSource materialSource)
     : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
       energies_(storage_, globalData, outputs.stop), copyCount_(copyCount),
+      combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")),
       materialSource_(std::move(materialSource)), loader_(run.modelLoader()) {
   logInfo() << "Initialize Friction Model";
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
@@ -82,8 +119,9 @@ DynamicRuptureFeature::DynamicRuptureFeature(
 void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
   logInfo() << "Setting up DR...";
 
-  const auto drLayout = seissol::initializer::layoutDR(
+  auto drLayout = seissol::initializer::layoutDR(
       layout.colors.cells, layout.colors.ghostCells, layout.colorMap, layout.mesh);
+  combineLayers(layout, combineThreshold_, drLayout);
 
   storage_.setName("dr");
   descriptor_->addTo(storage_);
@@ -125,6 +163,9 @@ void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
       const auto copy = i % copyCount_;
       zeroDRLayer[i].meshFace = drLayout[layer.id()][cell];
       zeroDRLayer[i].copy = copy;
+      // known before the clusters get set up, which make the faces that read ghost cells wait
+      const auto& face = fault[drLayout[layer.id()][cell]];
+      zeroDRLayer[i].readsGhost = !face.element.hasValue() || !face.neighborElement.hasValue();
       backmap_.addElement(layer.id(), zeroDR, zeroDRLayer, drLayout[layer.id()][cell], copy, i);
     }
   }

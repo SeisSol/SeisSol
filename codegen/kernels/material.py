@@ -20,7 +20,6 @@ constant. Neither set has a point on a face.
 
 import numpy as np
 from kernels.basis import count, dense
-from kernels.multsim import OptionalDimTensor
 from yateto import Tensor
 from yateto.input import parseJSONMatrixFile
 
@@ -186,22 +185,9 @@ def addKernels(generator, aderdg, matricesDir, pointSet):
     mats = tensors(matricesDir, aderdg, pointSet)
     npoints = pointCount(matricesDir, aderdg, pointSet)
 
-    samples = OptionalDimTensor(
-        "materialSamples",
-        aderdg.Q.optName(),
-        aderdg.Q.optSize(),
-        aderdg.Q.optPos(),
-        (npoints,),
-        alignStride=True,
-    )
-    modal = OptionalDimTensor(
-        "modalVar",
-        aderdg.Q.optName(),
-        aderdg.Q.optSize(),
-        aderdg.Q.optPos(),
-        (aderdg.num3DBasisFunctions(),),
-        alignStride=True,
-    )
+    # one field, which all fused simulations of a cell share
+    samples = Tensor("materialSamples", (npoints,), alignStride=True)
+    modal = Tensor("materialModal", (aderdg.num3DBasisFunctions(),), alignStride=True)
     generator.add(
         "projectMaterialToModal",
         modal["k"] <= mats["materialProject"]["kn"] * samples["n"],

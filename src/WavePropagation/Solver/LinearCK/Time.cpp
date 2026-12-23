@@ -41,6 +41,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
@@ -53,7 +54,6 @@
 #endif
 
 GENERATE_HAS_MEMBER(ET)
-GENERATE_HAS_MEMBER(extraOffset_ET)
 GENERATE_HAS_MEMBER(sourceMatrix)
 GENERATE_HAS_MEMBER(volumeFused)
 
@@ -177,12 +177,13 @@ void Spacetime<Cfg>::computeBatchedAder(
 
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
     derivativesKrnl.numElements = numElements;
-    derivativesKrnl.I = entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr();
+    SEISSOL_BIND_BATCH(
+        derivativesKrnl, I, entry.get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
 
-    const auto** localIntegrationPtrs = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
+    const auto localIntegration =
+        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
 
-    kernels::bindStarOperandsBatched<Cfg>(derivativesKrnl, localIntegrationPtrs);
+    kernels::bindStarOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
 
     constexpr auto SourceMatrixOffset =
         offsetof(LocalIntegrationData<Cfg>, specific) +
@@ -190,18 +191,21 @@ void Spacetime<Cfg>::computeBatchedAder(
     static_assert(SourceMatrixOffset % sizeof(real) == 0,
                   "SourceMatrixOffset is not dividable by the real size.");
 
-    set_ET(derivativesKrnl, localIntegrationPtrs);
-    set_extraOffset_ET(derivativesKrnl, SourceMatrixOffset / sizeof(real));
-    kernels::bindSourceOperandsBatched<Cfg>(derivativesKrnl, localIntegrationPtrs);
+    if constexpr (requires { derivativesKrnl.ET; }) {
+      SEISSOL_BIND_BATCH(derivativesKrnl, ET, localIntegration, SourceMatrixOffset / sizeof(real));
+    }
+    kernels::bindSourceOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
 
+    const auto derivatives = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
     for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      derivativesKrnl.dQ(i) = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
-      derivativesKrnl.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+      SEISSOL_BIND_BATCH(
+          derivativesKrnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
     }
 
     // the field at the start of the step, to which the kernel adds the volume term of the corrector
     // once it has formed the time integral; the device has no volume kernel
-    derivativesKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
+    SEISSOL_BIND_BATCH(
+        derivativesKrnl, Q, entry.get<real*>(inner_keys::Wp::Id::Dofs)->getBatchData(), 0);
 
     const auto maxTmpMem = yateto::getMaxTmpMemRequired(derivativesKrnl);
     auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));

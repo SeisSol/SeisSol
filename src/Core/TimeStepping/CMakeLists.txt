@@ -42,6 +42,7 @@ add_library(seissol-timestepping OBJECT
     Layout/Halo.cpp
     Layout/LtsSetup.cpp
     Layout/MeshLayout.cpp
+    Layout/NeighborLinks.cpp
     LtsParameters.cpp
     Plan/SuperStepRecorder.cpp
     Plan/TimeSteppingPlan.cpp

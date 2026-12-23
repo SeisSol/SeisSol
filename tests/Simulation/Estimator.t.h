@@ -8,9 +8,12 @@
 #include <doctest.h>
 
 #include "Alignment.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Kernels/Common.h"
+#include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 #include <cmath>
 #include <cstddef>
@@ -98,5 +101,80 @@ TEST_CASE("Host-device switch" * doctest::test_suite("solver")) {
 }
 
 */
+
+TEST_CASE("Cost factors of the faces of dynamic rupture from their FLOPs" *
+          doctest::test_suite("solver")) {
+#ifdef ACL_DEVICE
+  // the proxy runs on the device, as in a run
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+#endif
+
+  const auto count = builtConfigCount();
+  std::vector<ConfigId> configs(count);
+  std::iota(configs.begin(), configs.end(), ConfigId{0});
+
+  // a law the proxy has a benchmark of: a face costs something at the cells of the materials with
+  // dynamic rupture, and nothing at the others
+  const auto factors =
+      solver::ruptureFaceCostFactors(configs, 0, proxy::FrictionLaw{.type = 16}, false);
+  REQUIRE(factors.size() == count);
+  for (std::size_t config = 0; config < count; ++config) {
+    CAPTURE(config);
+    const bool rupture = dispatchConfig(static_cast<ConfigId>(config), [](auto cfg) {
+      using Cfg = decltype(cfg);
+      return model::MaterialOf<Cfg>::SupportsDR;
+    });
+    CHECK(std::isfinite(factors[config]));
+    if (rupture) {
+      CHECK(factors[config] > 0.0);
+    } else {
+      CHECK(factors[config] == 0.0);
+    }
+  }
+
+  // one it has none of: the parameter weighs a face
+  CHECK(solver::ruptureFaceCostFactors(configs, 0, proxy::FrictionLaw{.type = 2}, false).empty());
+
+#ifdef ACL_DEVICE
+  device.api().finalize();
+#endif
+}
+
+TEST_CASE("The cost of a layer between and beyond the measured sizes" *
+          doctest::test_suite("solver")) {
+  // in microseconds (doctest::Approx compares small numbers with a margin of about 1e-5 otherwise)
+  const auto us = [](double seconds) { return seconds * 1e6; };
+
+  // a fixed part of 100 us up to 64 cells, then 1 us per further cell
+  const solver::LayerCost cost({{32, 100e-6}, {64, 100e-6}, {128, 164e-6}, {256, 292e-6}});
+
+  CHECK(cost(0) == 0.0);
+  // in between, linearly; below the smallest and beyond the largest size, along the first and the
+  // last stretch
+  CHECK(us(cost(1)) == doctest::Approx(100));
+  CHECK(us(cost(96)) == doctest::Approx(132));
+  CHECK(us(cost(200)) == doctest::Approx(236));
+  CHECK(us(cost(512)) == doctest::Approx(548));
+
+  // a layer of 16 and 48 cells saves the fixed part of the second layer
+  CHECK(us(cost.combinedSaving(16, 48)) == doctest::Approx(100));
+  // and of 100 and 100 cells, less: 2 x 136 us against 236 us
+  CHECK(us(cost.combinedSaving(100, 100)) == doctest::Approx(36));
+  CHECK(cost.combinedSaving(0, 48) == 0.0);
+
+  // noise does not make a larger layer cheaper
+  const solver::LayerCost noisy({{32, 100e-6}, {64, 90e-6}, {128, 200e-6}});
+  CHECK(us(noisy.points()[1].second) == doctest::Approx(100));
+  CHECK(us(noisy(48)) == doctest::Approx(100));
+
+  // hardly a fixed part (as on CPUs): below the smallest size, less than with it, but not below 0
+  const solver::LayerCost proportional({{8, 10e-6}, {16, 18e-6}, {32, 34e-6}});
+  CHECK(us(proportional(4)) == doctest::Approx(6));
+  CHECK(us(proportional.combinedSaving(4, 12)) == doctest::Approx(2));
+  const solver::LayerCost steep({{8, 2e-6}, {16, 18e-6}});
+  CHECK(steep(1) == 0.0);
+}
 
 } // namespace seissol::unit_test

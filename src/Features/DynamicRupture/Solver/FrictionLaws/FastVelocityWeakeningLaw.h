@@ -18,11 +18,14 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/ThermalPressurization/NoTP.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace seissol::dr::friction_law {
 
@@ -39,6 +42,47 @@ class FastVelocityWeakeningLaw
                                     DynamicRupture::Layer& layerData,
                                     seissol::initializer::AllocationPlace place) {
     data->srW = layerData.var<LTSRateAndStateFastVelocityWeakening::RsSrW>(Cfg(), place);
+  }
+
+  /// the parameters of a point the law keeps in FrictionLawContext::lawParameters
+  enum class Parameter : std::uint32_t { MuW = 0, SrW, A, Sl0, F0, B, Count };
+
+  /// where a parameter lies in FrictionLawContext::lawParameters
+  SEISSOL_HOSTDEVICE static constexpr std::uint32_t slot(Parameter which) {
+    return static_cast<std::uint32_t>(which);
+  }
+
+  /// On the device, the parameters of the point of the thread, once for the step: read in every
+  /// evaluation of the law, from global memory, they would be loaded again after every store, as
+  /// the compiler cannot tell that the store leaves them alone.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void loadParameters(FrictionLawContext<Cfg, Type>& ctx) {
+    static_assert(slot(Parameter::Count) <= FrictionLawContext<Cfg, Type>::MaxLawParameters,
+                  "FrictionLawContext::lawParameters holds too few parameters for this law");
+    if constexpr (Type == common::RangeType::GPU) {
+      const auto ltsFace = ctx.ltsFace;
+      const auto i = firstPoint(ctx);
+      ctx.lawParameters[slot(Parameter::MuW)] = ctx.data->muW[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::SrW)] = ctx.data->srW[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::A)] = ctx.data->a[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::Sl0)] = ctx.data->sl0[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::F0)] = ctx.data->f0[ltsFace][i];
+      ctx.lawParameters[slot(Parameter::B)] = ctx.data->b[ltsFace][i];
+    }
+  }
+
+  /// a parameter of a point: on the device the one loadParameters keeps, on the host from the layer
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static real
+      parameter(const FrictionLawContext<Cfg, Type>& ctx,
+                Parameter which,
+                const real (*__restrict values)[misc::NumPaddedPoints<Cfg>],
+                std::uint32_t pointIndex) {
+    if constexpr (Type == common::RangeType::GPU) {
+      return ctx.lawParameters[slot(which)];
+    } else {
+      return values[ctx.ltsFace][pointIndex];
+    }
   }
 
   /// the precision the state variable of this law is stated in
@@ -72,17 +116,16 @@ class FastVelocityWeakeningLaw
     using std::fmax;
     using std::log;
     using std::pow;
-    const auto ltsFace = ctx.ltsFace;
-    const real localMuW = ctx.data->muW[ltsFace][pointIndex];
-    const real localSrW = ctx.data->srW[ltsFace][pointIndex];
-    const real localA = ctx.data->a[ltsFace][pointIndex];
-    const real localSl0 = ctx.data->sl0[ltsFace][pointIndex];
+    const real localMuW = parameter(ctx, Parameter::MuW, ctx.data->muW, pointIndex);
+    const real localSrW = parameter(ctx, Parameter::SrW, ctx.data->srW, pointIndex);
+    const real localA = parameter(ctx, Parameter::A, ctx.data->a, pointIndex);
+    const real localSl0 = parameter(ctx, Parameter::Sl0, ctx.data->sl0, pointIndex);
 
     // low-velocity steady state friction coefficient
     const S lowVelocityFriction =
         fmax(S(static_cast<real>(0)),
-             S(ctx.data->f0[ltsFace][pointIndex]) -
-                 S(ctx.data->b[ltsFace][pointIndex] - localA) *
+             S(parameter(ctx, Parameter::F0, ctx.data->f0, pointIndex)) -
+                 S(parameter(ctx, Parameter::B, ctx.data->b, pointIndex) - localA) *
                      log(localSlipRate / S(ctx.data->drParameters.rsSr0)));
     const S steadyStateFrictionCoefficient =
         S(localMuW) +
@@ -130,7 +173,7 @@ class FastVelocityWeakeningLaw
         ctx, pointIndex, stateVarReference, timeIncrement, dualCast<StateScalar>(slipRate));
 
     const S localStateVariable = dualCast<real>(stateVariable);
-    const S localA = S(ctx.data->a[ctx.ltsFace][pointIndex]);
+    const S localA = S(parameter(ctx, Parameter::A, ctx.data->a, pointIndex));
     const S cExpLog = localStateVariable / localA;
     const S cLin = S(static_cast<real>(0.5) / ctx.data->drParameters.rsSr0);
     return localA * rs::arsinhexp(cLin * slipRate, cExpLog, rs::computeCExp(cExpLog));
@@ -182,6 +225,109 @@ class FastVelocityWeakeningLaw
     const S lx = S(details.cLin[pointIndex]) * localSlipRateMagnitude;
     return S(details.a[pointIndex]) *
            rs::arsinhexp(lx, S(details.cExpLog[pointIndex]), S(details.cExp[pointIndex]));
+  }
+
+  // --- the interface of the coupled solve of the time points of a step (see
+  // GpuImpl/CoupledTimeSolve.h): the arithmetic of stateVariableAt and updateMuFolded, split into
+  // the state of a time point and its friction coefficient, with the derivatives the coupled
+  // Newton step needs. Slopes by the slip rate are taken in log V (V times the derivative by V).
+
+  static constexpr bool SupportsCoupledTimeSolve = std::is_same_v<TPMethod, NoTP<Cfg>>;
+  /// whether the state variable at the end of the step is resampled (see resampleStateVar)
+  static constexpr bool ResamplesStateVariable = true;
+
+  /// the parameters of a point
+  struct CoupledParameters {
+    real a{};
+    real b{};
+    real f0{};
+    real muW{};
+    real srW{};
+    real sl0{};
+    real sr0{};
+    /// 1 / (2 V0), as updateMuFolded forms it
+    real cLin{};
+  };
+
+  SEISSOL_HOSTDEVICE static CoupledParameters
+      coupledParameters(const FrictionLawData<Cfg>& data, std::size_t ltsFace, std::uint32_t i) {
+    CoupledParameters parameters{};
+    parameters.a = data.a[ltsFace][i];
+    parameters.b = data.b[ltsFace][i];
+    parameters.f0 = data.f0[ltsFace][i];
+    parameters.muW = data.muW[ltsFace][i];
+    parameters.srW = data.srW[ltsFace][i];
+    parameters.sl0 = data.sl0[ltsFace][i];
+    parameters.sr0 = data.drParameters.rsSr0;
+    parameters.cLin = static_cast<real>(0.5) / data.drParameters.rsSr0;
+    return parameters;
+  }
+
+  /// what the state of a time point takes from its slip rate: the steady state, its slope, and
+  /// the relaxation over the interval
+  struct CoupledStateStep {
+    real steadyState{};
+    real steadyStateSlope{};
+    /// 1 - exp(-V dt / L), and V dt / L
+    real relaxation{};
+    real slip{};
+  };
+
+  SEISSOL_HOSTDEVICE static CoupledStateStep
+      coupledStateStep(const CoupledParameters& p, real slipRate, real timeIncrement) {
+    using std::expm1;
+    using std::fmax;
+    using std::log;
+    using std::pow;
+    using std::tanh;
+    const real raw = p.f0 - (p.b - p.a) * log(slipRate / p.sr0);
+    const real lowVelocityFriction = fmax(static_cast<real>(0), raw);
+    const real lowVelocitySlope = raw > static_cast<real>(0) ? -(p.b - p.a) : static_cast<real>(0);
+    const real x8 = misc::power<8>(slipRate / p.srW);
+    const real base = static_cast<real>(1) + x8;
+    const real root = pow(base, static_cast<real>(1.0 / 8.0));
+    const real steadyStateFriction = p.muW + (lowVelocityFriction - p.muW) / root;
+    const real rootSlope = x8 * root / base;
+    const real frictionSlope =
+        (lowVelocitySlope * root - (lowVelocityFriction - p.muW) * rootSlope) / (root * root);
+    const real c = steadyStateFriction / p.a;
+    CoupledStateStep step{};
+    step.steadyState = p.a * rs::logsinhOver(slipRate * (static_cast<real>(0.5) / p.sr0), c);
+    step.steadyStateSlope = frictionSlope / tanh(c) - p.a;
+    step.slip = slipRate * (timeIncrement / p.sl0);
+    step.relaxation = -expm1(-step.slip);
+    return step;
+  }
+
+  /// the state variable at the time point, from the one before it (stateVariableAt)
+  SEISSOL_HOSTDEVICE static real coupledState(const CoupledStateStep& step,
+                                              real stateVarReference) {
+    return stateVarReference + (step.steadyState - stateVarReference) * step.relaxation;
+  }
+
+  /// V dPsi / dV and dPsi / dPsi_before at the time point
+  SEISSOL_HOSTDEVICE static void coupledStateDerivatives(const CoupledStateStep& step,
+                                                         real stateVarReference,
+                                                         real /*stateVariable*/,
+                                                         real& slope,
+                                                         real& decay) {
+    decay = static_cast<real>(1) - step.relaxation;
+    slope = step.steadyStateSlope * step.relaxation +
+            (step.steadyState - stateVarReference) * step.slip * decay;
+  }
+
+  /// the friction coefficient (updateMuFolded at the given state), V dmu / dV at that state, and
+  /// dmu / dPsi
+  SEISSOL_HOSTDEVICE static void coupledFriction(const CoupledParameters& p,
+                                                 real slipRate,
+                                                 real stateVariable,
+                                                 real& mu,
+                                                 real& slope,
+                                                 real& stateSlope) {
+    real q{};
+    rs::arsinhexpWithSlope(p.a, p.cLin, slipRate, stateVariable / p.a, mu, q);
+    slope = p.a * q;
+    stateSlope = q;
   }
 
   /**

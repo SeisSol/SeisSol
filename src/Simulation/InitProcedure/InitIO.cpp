@@ -11,7 +11,6 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
@@ -122,15 +121,80 @@ projection::NodalSet plasticityNodalSet() {
 }
 
 /**
- * The padded leading dimension of a generated projection tensor, i.e. the stride between two
- * consecutive basis functions. Yateto stores these matrices as [point][basisFunction] with an
- * aligned stride on the point dimension; we read the padding back off the generated metadata
- * instead of re-deriving it from the alignment.
+ * The leading dimension of a generated projection tensor (one of runtime::init), i.e. the stride
+ * between two consecutive basis functions. Yateto stores these matrices as [point][basisFunction]
+ * with an aligned stride on the point dimension; we take it from the layout the kernels read them
+ * in.
  */
 template <typename Cfg, typename TensorT>
 std::size_t projectionStride(std::size_t degree) {
-  const auto index = TensorT::index(Cfg::ConvergenceOrder, degree);
-  return TensorT::Size[index] / TensorT::Shape[index][1];
+  const auto* layout = TensorT::descriptor(configIdOf<Cfg>(), Cfg::ConvergenceOrder, degree);
+  // what projection::Table fills: every entry, the points next to each other
+  if (layout == nullptr || layout->storage != yateto::Storage::Dense || layout->start[0] != 0 ||
+      layout->start[1] != 0 || layout->stride[0] != 1) {
+    logError() << "The projection matrices of the output of degree" << degree
+               << "are laid out in a way that their tables do not support.";
+  }
+  return layout->stride[1];
+}
+
+/**
+ * Runs `krnl`, a kernel which picks a column out of a tensor that holds several (select*, see
+ * codegen/kernels/vtkproject.py), for the column `index` of the fused simulation `fused`.
+ */
+template <typename Cfg, typename KernelT>
+void selectColumn(KernelT& krnl, std::size_t index, [[maybe_unused]] std::size_t fused) {
+  constexpr auto Variant = configIdOf<Cfg>();
+  if constexpr (Cfg::NumSimulations > 1) {
+    memory::AlignedArray<Real<Cfg>, Cfg::NumSimulations> simselect{};
+    simselect[fused] = 1;
+    krnl.simselect = runtime::init::simselect::view(Variant, simselect.data());
+    krnl.execute(Variant, index);
+  } else {
+    krnl.execute(Variant, index);
+  }
+}
+
+/// The coefficients of one quantity of a cell in its basis, out of those of all of them: its
+/// unknowns, or their time integral.
+template <typename Cfg>
+memory::AlignedArray<Real<Cfg>, tensor::qb<Cfg>::size()>
+    selectQuantity(yateto::ConstRuntimeView quantities, std::size_t quantity, std::size_t fused) {
+  memory::AlignedArray<Real<Cfg>, tensor::qb<Cfg>::size()> column{};
+  runtime::kernel::selectQuantity krnl{};
+  krnl.Q = quantities;
+  krnl.qb = runtime::init::qb::view(configIdOf<Cfg>(), column.data());
+  selectColumn<Cfg>(krnl, quantity, fused);
+  return column;
+}
+
+/// One of model::PlasticityData::Quantities of a cell at its nodes, out of its plastic strain: the
+/// components, and what accumulates of them (cf. LTSPlasticity::PStrainArray).
+template <typename Cfg>
+memory::AlignedArray<Real<Cfg>, tensor::qn<Cfg>::size()>
+    selectPlasticStrain(const Real<Cfg>* pstrain, std::size_t quantity, std::size_t fused) {
+  constexpr auto Variant = configIdOf<Cfg>();
+  memory::AlignedArray<Real<Cfg>, tensor::qn<Cfg>::size()> column{};
+  runtime::kernel::selectPlasticStrain krnl{};
+  krnl.QStressNodal = runtime::init::QStressNodal::view(Variant, pstrain);
+  krnl.QEtaNodal =
+      runtime::init::QEtaNodal::view(Variant, pstrain + tensor::QStressNodal<Cfg>::size());
+  krnl.qn = runtime::init::qn::view(Variant, column.data());
+  selectColumn<Cfg>(krnl, quantity, fused);
+  return column;
+}
+
+/// One component of the displacement of a face at its nodes.
+template <typename Cfg>
+memory::AlignedArray<Real<Cfg>, tensor::pn<Cfg>::size()>
+    selectDisplacement(const Real<Cfg>* displacement, std::size_t component, std::size_t fused) {
+  constexpr auto Variant = configIdOf<Cfg>();
+  memory::AlignedArray<Real<Cfg>, tensor::pn<Cfg>::size()> column{};
+  runtime::kernel::selectDisplacement krnl{};
+  krnl.faceDisplacement = runtime::init::faceDisplacement::view(Variant, displacement);
+  krnl.pn = runtime::init::pn::view(Variant, column.data());
+  selectColumn<Cfg>(krnl, component, fused);
+  return column;
 }
 
 //! The affine embedding of the reference triangle into the given side of the reference tetrahedron.
@@ -319,12 +383,6 @@ NamedOutputs waveFieldOutputsOf(
   const auto* backmap = &memoryManager.backmap();
   const auto* meshReader = &seissolInstance.meshReader();
 
-  // TODO(David): change Yateto/TensorForge interface to make padded sizes more accessible
-  constexpr auto QDofSizePadded =
-      tensor::Q<Cfg>::Size / tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
-  constexpr auto QDofPointsPadded = tensor::QStressNodal<Cfg>::Size /
-                                    tensor::QStressNodal<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
-
   const auto simulationCount = memoryManager.simulationSettings().simulationCount;
   const auto namewrap = [simulationCount](const std::string& name, std::size_t sim) {
     if (simulationCount > 1) {
@@ -352,8 +410,8 @@ NamedOutputs waveFieldOutputsOf(
     spec.nodalSet = plasticityNodalSet<Cfg>();
     spec.derivative = derivative;
     const auto stride = source == projection::Source::Nodal
-                            ? projectionStride<Cfg, tensor::collnv<Cfg>>(order)
-                            : projectionStride<Cfg, tensor::collvv<Cfg>>(order);
+                            ? projectionStride<Cfg, runtime::init::collnv>(order)
+                            : projectionStride<Cfg, runtime::init::collvv>(order);
     return std::make_shared<projection::Table<3, 3, real>>(setup.subcells,
                                                            dataBase,
                                                            setup.dataOrder,
@@ -387,14 +445,12 @@ NamedOutputs waveFieldOutputsOf(
     const auto copy = sim / Cfg::NumSimulations;
     const auto fused = sim % Cfg::NumSimulations;
 
+    // `coefficients` are those of one field in the basis of the cell
     const auto projectVolume =
-        [=](double* target, const real* dofsSingleQuantity, const real* collvv) {
+        [=](double* target, yateto::ConstRuntimeView coefficients, const real* collvv) {
           runtime::kernel::projectBasisToVtkVolume vtkproj{};
-          memory::AlignedArray<real, Cfg::NumSimulations> simselect{};
           alignas(Alignment) std::array<real, MaxVtk3dPoints> alignedTarget{};
-          simselect[fused] = 1;
-          vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
-          vtkproj.qb = runtime::init::qb::view(Variant, dofsSingleQuantity);
+          vtkproj.qb = coefficients;
           vtkproj.xv(order) = runtime::init::xv::view(Variant, order, alignedTarget.data());
           vtkproj.collvv(Cfg::ConvergenceOrder, order) =
               runtime::init::collvv::view(Variant, Cfg::ConvergenceOrder, order, collvv);
@@ -402,18 +458,31 @@ NamedOutputs waveFieldOutputsOf(
           std::copy_n(alignedTarget.data(), pointsPerSubcell, target);
         };
 
-    const auto projectVolumeDeriv = [=](double* target,
-                                        const real* dofsSingleQuantity,
-                                        std::size_t dir,
-                                        std::size_t index,
-                                        std::size_t subcell) {
+    // the quantity `quantity` out of `quantities`, those of a cell
+    const auto projectQuantity = [=](double* target,
+                                     yateto::ConstRuntimeView quantities,
+                                     std::size_t quantity,
+                                     const real* collvv) {
+      const auto coefficients = selectQuantity<Cfg>(quantities, quantity, fused);
+      projectVolume(target, runtime::init::qb::view(Variant, coefficients.data()), collvv);
+    };
+
+    // its derivative in the direction `dir`
+    const auto projectQuantityDeriv = [=](double* target,
+                                          yateto::ConstRuntimeView quantities,
+                                          std::size_t quantity,
+                                          std::size_t dir,
+                                          std::size_t index,
+                                          std::size_t subcell) {
       std::array<double, MaxVtk3dPoints> dataX{};
       std::array<double, MaxVtk3dPoints> dataY{};
       std::array<double, MaxVtk3dPoints> dataZ{};
 
-      projectVolume(dataX.data(), dofsSingleQuantity, (*projD[0])(subcell, Cfg::ConvergenceOrder));
-      projectVolume(dataY.data(), dofsSingleQuantity, (*projD[1])(subcell, Cfg::ConvergenceOrder));
-      projectVolume(dataZ.data(), dofsSingleQuantity, (*projD[2])(subcell, Cfg::ConvergenceOrder));
+      const auto selected = selectQuantity<Cfg>(quantities, quantity, fused);
+      const auto coefficients = runtime::init::qb::view(Variant, selected.data());
+      projectVolume(dataX.data(), coefficients, (*projD[0])(subcell, Cfg::ConvergenceOrder));
+      projectVolume(dataY.data(), coefficients, (*projD[1])(subcell, Cfg::ConvergenceOrder));
+      projectVolume(dataZ.data(), coefficients, (*projD[2])(subcell, Cfg::ConvergenceOrder));
 
       const auto transform = seissol::geometry::cellTransformOf(cells->at(index), *meshReader);
 
@@ -435,25 +504,29 @@ NamedOutputs waveFieldOutputsOf(
     for (std::size_t quantity = 0; quantity < MaterialT::Quantities.size(); ++quantity) {
 
       if (waveField.outputMask[Variant][quantity]) {
-        outputs.emplace_back(
-            namewrap(MaterialT::Quantities[quantity], sim),
-            [=](double* target, std::size_t index, std::size_t subcell) {
-              const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
-              const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
-              projectVolume(target, dofsSingleQuantity, (*proj)(subcell, Cfg::ConvergenceOrder));
-            });
+        outputs.emplace_back(namewrap(MaterialT::Quantities[quantity], sim),
+                             [=](double* target, std::size_t index, std::size_t subcell) {
+                               const auto position = backmap->get(cells->at(index), copy);
+                               const auto* dofs = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
+                               projectQuantity(target,
+                                               runtime::init::Q::view(Variant, dofs),
+                                               quantity,
+                                               (*proj)(subcell, Cfg::ConvergenceOrder));
+                             });
       }
 
       if (waveField.integrationMask[Variant][quantity]) {
-        outputs.emplace_back(
-            namewrap("int-" + MaterialT::Quantities[quantity], sim),
-            [=](double* target, std::size_t index, std::size_t subcell) {
-              const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
-              const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
-              projectVolume(target, dofsSingleQuantity, (*proj)(subcell, Cfg::ConvergenceOrder));
-            });
+        outputs.emplace_back(namewrap("int-" + MaterialT::Quantities[quantity], sim),
+                             [=](double* target, std::size_t index, std::size_t subcell) {
+                               const auto position = backmap->get(cells->at(index), copy);
+                               // (the integrals are laid out as the unknowns they add up)
+                               const auto* integrals =
+                                   ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
+                               projectQuantity(target,
+                                               runtime::init::Q::view(Variant, integrals),
+                                               quantity,
+                                               (*proj)(subcell, Cfg::ConvergenceOrder));
+                             });
       }
     }
 
@@ -478,16 +551,19 @@ NamedOutputs waveFieldOutputsOf(
             namewrap("eps" + name, sim),
             [=](double* target, std::size_t index, std::size_t subcell) {
               const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
-              const auto* dofsSingleQuantity1 =
-                  dofsAllQuantities + QDofSizePadded * (idx1 + MaterialT::VelocityOffset);
-              projectVolumeDeriv(target, dofsSingleQuantity1, idx2, index, subcell);
+              const auto* integrals = ltsStorage->lookup<LTS::Integrals>(Cfg(), position);
+              const auto quantities = runtime::init::Q::view(Variant, integrals);
+              projectQuantityDeriv(
+                  target, quantities, idx1 + MaterialT::VelocityOffset, idx2, index, subcell);
 
               if (idx1 != idx2) {
-                const auto* dofsSingleQuantity2 =
-                    dofsAllQuantities + QDofSizePadded * (idx2 + MaterialT::VelocityOffset);
                 std::array<double, MaxVtk3dPoints> itarget{};
-                projectVolumeDeriv(itarget.data(), dofsSingleQuantity2, idx1, index, subcell);
+                projectQuantityDeriv(itarget.data(),
+                                     quantities,
+                                     idx2 + MaterialT::VelocityOffset,
+                                     idx1,
+                                     index,
+                                     subcell);
 
                 for (std::size_t i = 0; i < pointsPerSubcell; ++i) {
                   target[i] = (target[i] + itarget[i]) / 2;
@@ -511,15 +587,18 @@ NamedOutputs waveFieldOutputsOf(
             namewrap("rot" + name, sim),
             [=](double* target, std::size_t index, std::size_t subcell) {
               const auto position = backmap->get(cells->at(index), copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
-              const auto* dofsSingleQuantity1 =
-                  dofsAllQuantities + QDofSizePadded * (idx1 + MaterialT::VelocityOffset);
-              projectVolumeDeriv(target, dofsSingleQuantity1, idx2, index, subcell);
+              const auto* dofs = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
+              const auto quantities = runtime::init::Q::view(Variant, dofs);
+              projectQuantityDeriv(
+                  target, quantities, idx1 + MaterialT::VelocityOffset, idx2, index, subcell);
 
-              const auto* dofsSingleQuantity2 =
-                  dofsAllQuantities + QDofSizePadded * (idx2 + MaterialT::VelocityOffset);
               std::array<double, MaxVtk3dPoints> itarget{};
-              projectVolumeDeriv(itarget.data(), dofsSingleQuantity2, idx1, index, subcell);
+              projectQuantityDeriv(itarget.data(),
+                                   quantities,
+                                   idx2 + MaterialT::VelocityOffset,
+                                   idx1,
+                                   index,
+                                   subcell);
 
               for (std::size_t i = 0; i < tensor::vtk3d<Cfg>::Shape[order][1]; ++i) {
                 target[i] -= itarget[i];
@@ -555,21 +634,19 @@ NamedOutputs waveFieldOutputsOf(
               const auto& sampled = ltsStorage->lookup<LTS::NodalMaterialData>(Cfg(), position);
               alignas(Alignment) std::array<real, tensor::materialSamples<Cfg>::size()> values{};
               for (std::size_t node = 0; node < LTS::MaterialNodes<Cfg>; ++node) {
-                // the material is one field, so every fused simulation sees the same sample at a
-                // point
-                for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
-                  values[s + Cfg::NumSimulations * node] = static_cast<real>(sampled[node].*member);
-                }
+                values[node] = static_cast<real>(sampled[node].*member);
               }
 
-              alignas(Alignment) std::array<real, tensor::modalVar<Cfg>::size()> modal{};
+              alignas(Alignment) std::array<real, tensor::materialModal<Cfg>::size()> modal{};
               kernel::projectMaterialToModal<Cfg> toModal{};
               toModal.bindGlobals(seissol::Pool<Cfg>::host());
               toModal.materialSamples = values.data();
-              toModal.modalVar = modal.data();
+              toModal.materialModal = modal.data();
               toModal.execute();
 
-              projectVolume(target, modal.data(), (*proj)(subcell, Cfg::ConvergenceOrder));
+              projectVolume(target,
+                            runtime::init::materialModal::view(Variant, modal.data()),
+                            (*proj)(subcell, Cfg::ConvergenceOrder));
             });
       }
     }
@@ -583,15 +660,11 @@ NamedOutputs waveFieldOutputsOf(
               namewrap(seissol::model::PlasticityData<Cfg>::Quantities[quantity], sim),
               [=](double* target, std::size_t index, std::size_t subcell) {
                 const auto position = backmap->get(cells->at(index), copy);
-                const auto* dofsAllQuantities =
-                    ltsStorage->lookup<LTSPlasticity::PStrain>(Cfg(), position);
-                const auto* pointsSingleQuantity = dofsAllQuantities + QDofPointsPadded * quantity;
+                const auto* pstrain = ltsStorage->lookup<LTSPlasticity::PStrain>(Cfg(), position);
+                const auto values = selectPlasticStrain<Cfg>(pstrain, quantity, fused);
                 runtime::kernel::projectNodalToVtkVolume vtkproj{};
-                memory::AlignedArray<real, Cfg::NumSimulations> simselect{};
                 alignas(Alignment) std::array<real, MaxVtk3dPoints> alignedTarget{};
-                simselect[fused] = 1;
-                vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
-                vtkproj.qn = runtime::init::qn::view(Variant, pointsSingleQuantity);
+                vtkproj.qn = runtime::init::qn::view(Variant, values.data());
                 vtkproj.xv(order) = runtime::init::xv::view(Variant, order, alignedTarget.data());
                 vtkproj.collnv(Cfg::ConvergenceOrder, order) =
                     runtime::init::collnv::view(Variant,
@@ -791,12 +864,6 @@ NamedOutputs
   const auto* surfaceMeshIds = surfaceStorage->var<SurfaceLTS::MeshId>();
   const auto* surfaceMeshSides = surfaceStorage->var<Faces::Side>();
 
-  constexpr auto QDofSizePadded =
-      tensor::Q<Cfg>::Size / tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
-  constexpr auto FaceDisplacementPadded =
-      tensor::faceDisplacement<Cfg>::Size /
-      tensor::faceDisplacement<Cfg>::Shape[multisim::BasisDim<Cfg> + 1];
-
   const auto simulationCount = memoryManager.simulationSettings().simulationCount;
   const auto namewrap = [simulationCount](const std::string& name, std::size_t sim) {
     if (simulationCount > 1) {
@@ -825,7 +892,7 @@ NamedOutputs
         embedded,
         setup.dataBase,
         setup.dataOrder,
-        projectionStride<Cfg, tensor::collvf<Cfg>>(order),
+        projectionStride<Cfg, runtime::init::collvf>(order),
         spec,
         MinProjectionOrder,
         MaxProjectionOrder);
@@ -841,7 +908,7 @@ NamedOutputs
       setup.subcells,
       setup.dataBase,
       setup.dataOrder,
-      projectionStride<Cfg, tensor::collnf<Cfg>>(order),
+      projectionStride<Cfg, runtime::init::collnf>(order),
       faceSpec,
       MinProjectionOrder,
       MaxProjectionOrder);
@@ -865,14 +932,12 @@ NamedOutputs
               const auto meshId = surfaceMeshIds[freeSurfaceIntegrator->backmap[index]];
               const auto side = surfaceMeshSides[freeSurfaceIntegrator->backmap[index]];
               const auto position = backmap->get(meshId, copy);
-              const auto* dofsAllQuantities = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
-              const auto* dofsSingleQuantity = dofsAllQuantities + QDofSizePadded * quantity;
+              const auto* dofs = ltsStorage->lookup<LTS::Dofs>(Cfg(), position);
+              const auto coefficients =
+                  selectQuantity<Cfg>(runtime::init::Q::view(Variant, dofs), quantity, fused);
               runtime::kernel::projectBasisToVtkFaceFromVolume vtkproj{};
-              memory::AlignedArray<real, Cfg::NumSimulations> simselect{};
               alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};
-              simselect[fused] = 1;
-              vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
-              vtkproj.qb = runtime::init::qb::view(Variant, dofsSingleQuantity);
+              vtkproj.qb = runtime::init::qb::view(Variant, coefficients.data());
               vtkproj.xf(order) = runtime::init::xf::view(Variant, order, alignedTarget.data());
               vtkproj.collvf(Cfg::ConvergenceOrder, order) =
                   runtime::init::collvf::view(Variant,
@@ -894,16 +959,13 @@ NamedOutputs
             // the face of the copy of the cell, in the layer of the same color of the storage of
             // the surface
             const auto slot = ltsStorage->lookup<LTS::SurfaceSlots>(position)[side];
-            const auto* faceDisplacementVariable =
+            const auto* faceDisplacement =
                 surfaceStorage->layer(position.color)
-                    .template var<SurfaceLTS::DisplacementDofs>(Cfg())[slot] +
-                FaceDisplacementPadded * quantity;
+                    .template var<SurfaceLTS::DisplacementDofs>(Cfg())[slot];
+            const auto values = selectDisplacement<Cfg>(faceDisplacement, quantity, fused);
             runtime::kernel::projectNodalToVtkFace vtkproj{};
-            memory::AlignedArray<real, Cfg::NumSimulations> simselect{};
             alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};
-            simselect[fused] = 1;
-            vtkproj.simselect = runtime::init::simselect::view(Variant, simselect.data());
-            vtkproj.pn = runtime::init::pn::view(Variant, faceDisplacementVariable);
+            vtkproj.pn = runtime::init::pn::view(Variant, values.data());
             vtkproj.xf(order) = runtime::init::xf::view(Variant, order, alignedTarget.data());
             vtkproj.collnf(Cfg::ConvergenceOrder, order) = runtime::init::collnf::view(
                 Variant, Cfg::ConvergenceOrder, order, (*projf)(subcell, Cfg::ConvergenceOrder));

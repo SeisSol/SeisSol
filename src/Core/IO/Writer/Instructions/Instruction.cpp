@@ -8,6 +8,7 @@
 #include "Instruction.h"
 
 #include "Core/IO/Writer/Instructions/Binary.h"
+#include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 
 #include <memory>
@@ -30,6 +31,9 @@ std::shared_ptr<WriteInstruction> WriteInstruction::deserialize(YAML::Node node)
   }
   if (node["writer"].as<std::string>() == "binary") {
     return std::make_shared<BinaryWrite>(node);
+  }
+  if (node["writer"].as<std::string>() == "file-append") {
+    return std::make_shared<FileAppendWrite>(node);
   }
   return std::shared_ptr<WriteInstruction>(nullptr);
 }

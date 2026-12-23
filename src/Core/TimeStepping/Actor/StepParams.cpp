@@ -38,7 +38,7 @@ StepParams
   StepParams params{};
   params.time = times.correctionTime;
   params.timeStepSize = times.timeStepSize(syncTime);
-  params.neighborTimeStepSize = context.largestTimeStepSize;
+  params.neighborTimeStepSize = params.timeStepSize;
 
   if (context.largerNeighborRate > 0) {
     assert(times.timeStepRate > 0);
@@ -46,10 +46,17 @@ StepParams
 
     // both clusters restart their step counts at each synchronization point, so the position
     // inside the neighbor's step follows from the own step count alone
-    const auto substep =
-        (times.stepsSinceLastSync % context.largerNeighborRate) / times.timeStepRate;
+    const auto ticksIntoStep = times.stepsSinceLastSync % context.largerNeighborRate;
+    const auto substep = ticksIntoStep / times.timeStepRate;
     params.subTimeStart = static_cast<double>(substep) * times.maxTimeStepSize;
     params.resetBuffers = substep == 0;
+
+    // the neighbor's step is cut off at the synchronization point as well
+    ClusterTimes neighbor = times;
+    neighbor.maxTimeStepSize = context.largestTimeStepSize;
+    neighbor.timeStepRate = context.largerNeighborRate;
+    params.neighborTimeStepSize = neighbor.timeStepSize(
+        params.time - params.subTimeStart, times.stepsSinceLastSync - ticksIntoStep, syncTime);
   }
 
   return params;

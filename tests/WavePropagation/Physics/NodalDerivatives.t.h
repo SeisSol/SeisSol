@@ -66,9 +66,10 @@ namespace nodalderivatives {
 
 /// The configurations whose chain this compares: not those of the anelastic solver, which keeps its
 /// own chain, with the relaxation in tensors of its own; there is no single derivative to compare
-/// there.
+/// there. Nor those of the nonlinear solver, whose operators belong to the state of the step.
 template <typename Cfg>
-struct FormsDerivativeChain : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
+struct FormsDerivativeChain : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
+                                                 Cfg::Solver != SolverType::NonLinearCK> {};
 
 /// Whether a kernel reads the source term as one matrix of the cell (ET), where the build carries
 /// it that way.
@@ -213,6 +214,7 @@ void compareChain(const std::vector<MaterialT>& materials,
   kernels::bindSourceOperands(krnl, localIntegration);
   // a kernel that reads the source term as one matrix reads the one of the material of the cell,
   // which is one material for the cell there
+  // (written there only) NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceMatrix{};
   if constexpr (TakesSourceMatrix<DerivativeT>::value) {
     auto sourceView = init::ET<Cfg>::view::create(sourceMatrix.data());
@@ -237,6 +239,7 @@ void compareChain(const std::vector<MaterialT>& materials,
   // before. The volume kernel adds it to a field of zeros here.
   constexpr bool HandsOnTaylorVolume =
       volumeterm::TakesVolumeFused<DerivativeT>::value && !NodalMaterial<Cfg>;
+  // (written there only) NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> volumeTerm{};
   if constexpr (HandsOnTaylorVolume) {
     kernel::volume<Cfg> volume{};
@@ -288,7 +291,8 @@ void compareChain(const std::vector<MaterialT>& materials,
       if constexpr (K > 0 && K < Derivatives) {
         auto view = init::dQ<Cfg>::template view<K>::create(
             derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, K));
-        auto sliced = multisim::simtensor<Cfg>(view, simulation);
+        const auto sliced = multisim::simtensor<Cfg>(view, simulation);
+        // (raised where it is in the basis of its degree) NOLINTNEXTLINE(misc-const-correctness)
         Eigen::MatrixXd computed = denseOf(sliced, Basis, Columns);
         if constexpr (seissol::generated::OperatorTables<Cfg>::DerivativesByDegree) {
           // the derivative in the basis of its degree, in the leading rows
@@ -304,7 +308,7 @@ void compareChain(const std::vector<MaterialT>& materials,
     };
     forEachMember(checkDerivative, std::make_index_sequence<Derivatives>{});
 
-    auto slicedI = multisim::simtensor<Cfg>(viewI, simulation);
+    const auto slicedI = multisim::simtensor<Cfg>(viewI, simulation);
     check(denseOf(slicedI, Basis, Columns), expectedIntegral);
 
     if constexpr (HandsOnTaylorVolume) {
@@ -435,11 +439,13 @@ void varyingMaterial() {
 
   for (std::size_t sample = 0; sample < 3; ++sample) {
     std::vector<Material> materials;
+    materials.reserve(Points);
     for (std::size_t point = 0; point < Points; ++point) {
       materials.push_back(coefficients::configuredMaterial<Material>(rng));
     }
     const auto gradients = randomGradients(rng);
     std::vector<std::array<Eigen::MatrixXd, Cell::Dim + 1>> operators;
+    operators.reserve(Points);
     for (const auto& material : materials) {
       operators.push_back(operatorsOf<Cfg>(material, gradients));
     }

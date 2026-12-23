@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A porous solid for x < -37, whose pores are as good as empty and closed at the
+# plane, and a fluid beyond.
+# Compressional waves have the same speed (4000 m/s) and impedance (1e7 Pa s/m)
+# in both, so that the plane is none for those that cross it at a right angle:
+# see inicondition-matched.yaml.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        bulk_solid:   40.0e9
+        rho:          3125.0
+        lambda:       2.0e10
+        mu:           1.0e10
+        porosity:     0.2
+        permeability: 1.0e-12
+        tortuosity:   3.0
+        bulk_fluid:   2.5
+        rho_fluid:    1.0e-6
+        viscosity:    1.0e-12
+        interface_conductance: 0.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2500.0
+        mu:     0.0
+        lambda: 4.0e10
+        Qp:     1.0e15

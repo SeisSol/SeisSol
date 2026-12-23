@@ -273,10 +273,9 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   // NOLINTNEXTLINE(misc-const-correctness)
   alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
   if constexpr (MayBeCurved<Cfg>) {
-    using SlipShapeT = real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>];
-    const auto* slipOfPoints =
-        reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(slip);
-    auto* weighted = reinterpret_cast<SlipShapeT>(weightedSlip);
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slipOfPoints(
+        slip);
+    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, real> weighted(weightedSlip);
     for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
       for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
         weighted[direction][index] = slipOfPoints[direction][index] *
@@ -371,9 +370,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         const double areaWeight = MayBeCurved<Cfg> ? 1.0 : godunovData[i].doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
           if constexpr (MayBeCurved<Cfg>) {
-            return init::quadweights<Cfg>::Values[point] * godunovData[i].surfaceJacobians[point];
+            return init::quadweightsF64<Cfg>::Values[point] *
+                   godunovData[i].surfaceJacobians[point];
           } else {
-            return init::quadweights<Cfg>::Values[point];
+            return init::quadweightsF64<Cfg>::Values[point];
           }
         };
         double potencyIncrease = 0.0;
@@ -394,9 +394,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           };
           using AnisotropicImpedance = model::ImpedanceCompute<model::AnisotropicMaterial>;
 
-          const auto* slip =
-              reinterpret_cast<const real(*)[seissol::dr::misc::NumPaddedPoints<Cfg>]>(
-                  drEnergyOutput[i].slip);
+          const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slip(
+              drEnergyOutput[i].slip);
 
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             const auto index = k * SimCount + sim;

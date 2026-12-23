@@ -173,7 +173,8 @@ A weight-adjusted cell
 A cell that is not weight-adjusted writes its fluxes into its field as before and
 leaves the buffer alone; both kinds share their clusters. The Rusanov penalty
 acts on the state and would have to be weighed with the material at the face, so
-a weight-adjusted cell takes the Godunov flux on all of its faces.
+the faces of a weight-adjusted cell take the Godunov flux, from both of their
+cells.
 
 On the device, the weight-adjusted cells of a layer form a batch of their own
 (``KernelNames::WeightAdjust``): the local integral clears their buffers, every

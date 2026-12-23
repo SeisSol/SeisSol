@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "Backmap.t.h"
+#include "BatchData.t.h"
 #include "Colormap.t.h"
 #include "DataCollector.t.h"
 #include "DeviceGraph.t.h"

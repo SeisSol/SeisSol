@@ -10,8 +10,8 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
 import numpy as np
-from kernels import coefficients, material
-from kernels.basis import Basis, count, dense, shared
+from kernels import addressing, coefficients, material
+from kernels.basis import Basis, count, dense, shared, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
@@ -50,10 +50,14 @@ def cloneOperand(tensor, name):
     stores one of them."""
     clone = Tensor(name, tensor.shape(), spp=tensor.spp().as_ndarray())
     layout = tensor.memoryLayout()
-    clone.setMemoryLayout(type(layout), alignStride=layout.alignedStride())
-    if clone.memoryLayout().requiredReals() != layout.requiredReals():
-        raise ValueError(f"{name} is not laid out as {tensor.name()}")
-    return clone
+    # columns that fit the alignment were not necessarily padded to it: those of
+    # a tensor that does not align may do so as well, and a layout rule then
+    # leaves its storage as long as its values are
+    for alignStride in (layout.alignedStride(), False):
+        clone.setMemoryLayout(type(layout), alignStride=alignStride)
+        if clone.memoryLayout() == layout:
+            return clone
+    raise ValueError(f"{name} is not laid out as {tensor.name()}")
 
 
 def negateFamily(db, baseName, alignStride):
@@ -1499,14 +1503,23 @@ class ADERDGBase(ABC):
                 for a in range(len(self.fluxStructure))
             ]
         else:
-            self.traceLift = tensor_collection_from_constant_expression(
+            # (the product in extended precision, which leaves the entries that
+            # are short decimals in the Dubiner basis so)
+            lift = tensor_collection_from_constant_expression(
                 "traceLift",
                 lambda i: self.db.rDivM[i][self.t("km")] * self.db.M2["mn"],
                 simpleParameterSpace(4),
                 target_indices=self.t("kn"),
-                tensor_args={"alignStride": self.alignStride("traceLift")},
                 zero_tolerance=1e-14,
             )["traceLift"]
+            self.traceLift = [
+                self._faceOperator(
+                    lift[i].name(),
+                    dense(lift[i], self.transpose(lift[i].name())),
+                    {"alignStride": self.alignStride("traceLift")},
+                )
+                for i in range(4)
+            ]
             self.traceProduct = self.nodalTemporary(
                 "traceProduct", (modes, self.numExtendedQuantities())
             )
@@ -1514,6 +1527,23 @@ class ADERDGBase(ABC):
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
+
+    def _faceOperator(self, name, matrix, args):
+        """An operator of the traces formed from the matrix files, without the
+        rounding of its product (TraceZeroTolerance, withoutRounding), in the
+        orientation the kernels read a tensor of that name in."""
+        matrix = withoutRounding(matrix, self.TraceZeroTolerance)
+        stored = matrix.T if self.transpose(name) else matrix
+        return Tensor(
+            name,
+            stored.shape,
+            spp={
+                index: repr(float(value))
+                for index, value in np.ndenumerate(stored)
+                if value != 0.0
+            },
+            **args,
+        )
 
     def _configureTraceReflection(self):
         """R = M2^-1 fP(0), what the parametrisation of a face by one of its
@@ -1531,14 +1561,11 @@ class ADERDGBase(ABC):
         reflection = dense(self.db.M2inv, self.transpose(self.db.M2inv.name())) @ dense(
             self.db.fP[0], self.transpose(self.db.fP[0].name())
         )
-        scale = np.max(np.abs(reflection))
-        reflection[np.abs(reflection) <= self.TraceZeroTolerance * scale] = 0.0
         deviation = np.abs(reflection @ reflection - np.eye(modes)).max()
         if deviation > 1e-10:
             raise ValueError(
                 f"the reflection of a face is not its own inverse ({deviation})"
             )
-        stored = reflection.T if self.transpose(name) else reflection
         oldGpu = self.kwargs.get("old_gpu_interface", True) and "gpu" in (
             self.kwargs.get("targets") or []
         )
@@ -1547,16 +1574,7 @@ class ADERDGBase(ABC):
             if oldGpu
             else {"memoryLayoutClass": CSCMemoryLayout, "alignStride": False}
         )
-        return Tensor(
-            name,
-            stored.shape,
-            spp={
-                index: repr(float(value))
-                for index, value in np.ndenumerate(stored)
-                if value != 0.0
-            },
-            **args,
-        )
+        return self._faceOperator(name, reflection, args)
 
     def fusesFaces(self, target):
         """Whether the face kernels of a target take the four faces of a cell
@@ -1789,6 +1807,17 @@ class ADERDGBase(ABC):
             statements.append(trace["mq"] <= matrix[self.t("ml")] * derivative["lq"])
         return statements
 
+    def overLayer(self, target, statements, tables=()):
+        """The statements of a kernel that a target runs over all cells of a
+        layer, in the order the layer stores them. The kernel on the device
+        then finds what a cell holds itself by the number of the cell, where
+        its code generator can (own_addressing, see kernels.addressing);
+        `tables` are the operands it finds through a table of pointers all the
+        same."""
+        if target != "gpu" or not self.kwargs.get("own_addressing", False):
+            return statements
+        return addressing.overLayer(statements, tables)
+
     def faceTracesStatements(self):
         """The traces of the time integral of a cell on its four faces, each in
         the cell's own parametrisation of the face (_configureFusedFaces): one
@@ -1815,6 +1844,17 @@ class ADERDGBase(ABC):
                 operands=self.faceOperands(face),
             )
         return statements
+
+    def faceCorrectorTables(self):
+        """What the kernel of the four correctors finds through tables of
+        pointers (overLayer): the traces, since a face that takes no corrector
+        reads zeros in place of them, and what the faces lift into, where that
+        is a buffer for some cells and the field for others
+        (_configureWeightAdjust)."""
+        tables = [*self.faceTraces, *self.faceTracesNeighbor]
+        if self.weightAdjustable():
+            tables.append(self.extendedQTensor())
+        return tables
 
     def faceTraceAtTime(self, coefficients, extraCoefficients=None):
         """The trace of the field over an interval, or at an instant, from the
@@ -1852,14 +1892,28 @@ class ADERDGBase(ABC):
                 if self.fusesFaces(target):
                     generator.add(
                         f"{prefix}faceTraces",
-                        self.faceTracesStatements(),
+                        self.overLayer(
+                            target,
+                            self.faceTracesStatements(),
+                            # among the buffers of the faces, of which not
+                            # every cell has as many
+                            tables=(
+                                [self.faceTracesBlock]
+                                if self.blocksFaceTraces()
+                                else self.faceTraces
+                            ),
+                        ),
                         target=target,
                     )
-                    generator.add(
-                        f"{prefix}faceCorrectors",
-                        self.faceCorrectorsStatements(),
-                        target=target,
-                    )
+                    correctors = self.faceCorrectorsStatements()
+                    if not self.kwargs.get("coupled", False):
+                        # otherwise, the cells with a face towards another
+                        # family of configurations run it once more by
+                        # themselves
+                        correctors = self.overLayer(
+                            target, correctors, tables=self.faceCorrectorTables()
+                        )
+                    generator.add(f"{prefix}faceCorrectors", correctors, target=target)
                 else:
                     generator.addFamily(
                         f"{prefix}faceTrace",

@@ -19,12 +19,17 @@
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <limits>
+#include <mpi.h>
+#include <stdexcept>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -68,7 +73,151 @@ auto estimatedCost(ConfigId config) -> double {
   return static_cast<double>(flop) * static_cast<double>(realSize);
 }
 
+/// One step of the cost run of `config` with `cells` cells: the best of `repetitions` runs of
+/// `steps` steps each.
+auto layerStepTime(ConfigId config, unsigned cells, unsigned steps, int repetitions) -> double {
+  auto proxyConfig = costProxyConfig(config, cells);
+  proxyConfig.timesteps = steps;
+  auto best = std::numeric_limits<double>::infinity();
+  for (int i = 0; i < repetitions; ++i) {
+    best = std::min(best, proxy::runProxy(proxyConfig).time / steps);
+  }
+  return best;
+}
+
+/// The proxy run of the loops `kernels` of `cells` cells of `config` whose faces all lie on a fault
+/// with the friction law `frictionLaw` (four faces of dynamic rupture per cell), as
+/// costProxyConfig().
+auto ruptureProxyConfig(ConfigId config,
+                        unsigned cells,
+                        std::vector<proxy::Kernel> kernels,
+                        const proxy::FrictionLaw& frictionLaw) -> proxy::ProxyConfig {
+  auto proxyConfig = costProxyConfig(config, cells);
+  proxyConfig.kernels = std::move(kernels);
+  proxyConfig.frictionLaw = frictionLaw;
+  return proxyConfig;
+}
+
+/// What the proxy run `proxyConfig` costs: with `measure`, its time (the best of a few runs against
+/// noise on the machine); otherwise its hardware FLOPs, weighted with the size of a real (see
+/// estimatedCost()).
+auto loopCost(const proxy::ProxyConfig& proxyConfig, bool measure) -> double {
+  if (measure) {
+    constexpr int Repetitions = 3;
+    auto best = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < Repetitions; ++i) {
+      best = std::min(best, proxy::runProxy(proxyConfig).time);
+    }
+    return best;
+  }
+  const auto flop = proxy::estimateProxy(proxyConfig).hardwareFlop;
+  const auto realSize = sizeOfRealType(configValue(proxyConfig.config).precision);
+  return static_cast<double>(flop) * static_cast<double>(realSize);
+}
+
+/// whether the material of `config` has dynamic rupture
+auto hasRupture(ConfigId config) -> bool {
+  return dispatchConfig(config, [](auto cfg) {
+    using Cfg = decltype(cfg);
+    return model::MaterialOf<Cfg>::SupportsDR;
+  });
+}
+
 } // namespace
+
+LayerCost::LayerCost(std::vector<std::pair<std::size_t, double>> points)
+    : points_(std::move(points)) {
+  // noise must not make a larger layer cheaper
+  for (std::size_t i = 1; i < points_.size(); ++i) {
+    points_[i].second = std::max(points_[i].second, points_[i - 1].second);
+  }
+}
+
+double LayerCost::operator()(std::size_t cells) const {
+  if (cells == 0 || points_.empty()) {
+    return 0;
+  }
+  if (points_.size() == 1) {
+    return points_.front().second;
+  }
+  // the stretch the size falls into; below the smallest size, the first one, and beyond the largest
+  // size, the last one
+  std::size_t upper = 1;
+  while (upper + 1 < points_.size() && cells > points_[upper].first) {
+    ++upper;
+  }
+  const auto [cells0, time0] = points_[upper - 1];
+  const auto [cells1, time1] = points_[upper];
+  const auto slope = (time1 - time0) / static_cast<double>(cells1 - cells0);
+  return std::max(0.0, time0 + slope * (static_cast<double>(cells) - static_cast<double>(cells0)));
+}
+
+double LayerCost::combinedSaving(std::size_t first, std::size_t second) const {
+  if (first == 0 || second == 0) {
+    return 0;
+  }
+  return (*this)(first) + (*this)(second) - (*this)(first + second);
+}
+
+auto measureLayerCost(ConfigId config) -> LayerCost {
+  constexpr unsigned SmallestCells = 8;
+  constexpr unsigned LargestCells = 16384;
+  if constexpr (isDeviceOn()) {
+    // a device that has been idle raises its clocks only under load (see miniSeisSol); a host needs
+    // no such run, which takes minutes where the host is slow (e.g. emulated, or with sanitizers)
+    auto warmup = costProxyConfig(config, LargestCells);
+    warmup.timesteps = 1;
+    warmup.warmup = 0.3;
+    proxy::runProxy(warmup);
+  }
+
+  // from where the fixed part of a layer dominates to where its cells do: up to where a step takes
+  // longer than RunTime on all ranks, beyond which the fixed part weighs nothing and the time grows
+  // along a line. Each size runs for about RunTime (by the time of the size before: twice the cells
+  // take at most twice as long), with a few steps at least, the best of two runs against noise on
+  // the machine.
+  constexpr double RunTime = 0.02;
+  constexpr unsigned ProbeSteps = 10;
+  constexpr double MinSteps = 3;
+  constexpr double MaxSteps = 10000;
+  constexpr int Repetitions = 2;
+  std::vector<std::size_t> sizes;
+  std::vector<double> times;
+  auto expected = layerStepTime(config, SmallestCells, ProbeSteps, 1);
+  for (unsigned cells = SmallestCells; cells <= LargestCells; cells *= 2) {
+    const auto steps = std::clamp(RunTime / expected, MinSteps, MaxSteps);
+    sizes.push_back(cells);
+    times.push_back(layerStepTime(config, cells, static_cast<unsigned>(steps), Repetitions));
+    if (Mpi::mpi.allreduce(times.back(), MPI_MIN) > RunTime) {
+      break;
+    }
+    expected = 2 * times.back();
+  }
+
+  // the same on all ranks: the median over them, size by size
+  const auto ofRanks = Mpi::mpi.collectContainer(times);
+  if (Mpi::mpi.rank() == 0) {
+    for (std::size_t i = 0; i < times.size(); ++i) {
+      std::vector<double> ofSize;
+      ofSize.reserve(ofRanks.size());
+      for (const auto& rankTimes : ofRanks) {
+        ofSize.push_back(rankTimes[i]);
+      }
+      std::ranges::sort(ofSize);
+      const auto middle = ofSize.size() / 2;
+      times[i] =
+          ofSize.size() % 2 == 1 ? ofSize[middle] : (ofSize[middle - 1] + ofSize[middle]) / 2;
+    }
+  }
+  Mpi::mpi.broadcastContainer(times, 0);
+
+  std::vector<std::pair<std::size_t, double>> points;
+  points.reserve(sizes.size());
+  for (std::size_t i = 0; i < sizes.size(); ++i) {
+    points.emplace_back(sizes[i], times[i]);
+  }
+  return LayerCost(std::move(points));
+}
 
 auto miniSeisSol(ConfigId config) -> double {
   // A device that has been idle raises its clocks within some hundred milliseconds under load; ten
@@ -129,6 +278,84 @@ auto configCostFactors(const std::vector<ConfigId>& configs, ConfigId reference,
                 << ": median =" << factor << " min =" << summary.min << " max =" << summary.max;
     } else {
       logInfo() << "Relative cost of a cell of" << configName(configValue(config)) << ":" << factor;
+    }
+    factors[config] = factor;
+  }
+  return factors;
+}
+
+auto ruptureFaceCostFactors(const std::vector<ConfigId>& configs,
+                            ConfigId reference,
+                            const proxy::FrictionLaw& frictionLaw,
+                            bool measure) -> std::vector<double> {
+  try {
+    proxy::checkConfig(ruptureProxyConfig(reference, 1, {proxy::Kernel::GodunovDR}, frictionLaw));
+  } catch (const std::invalid_argument& error) {
+    logInfo() << "A face of dynamic rupture weighs vertexWeightDynamicRupture:" << error.what();
+    return {};
+  }
+
+  // as configCostFactors(): enough cells to leave the caches of a host, and to keep a device busy;
+  // a quarter of them for the faces (four per cell), whose data take several times the memory of a
+  // cell, and still enough of them to fill a device
+  constexpr unsigned MeasuredCells = isDeviceOn() ? 50000 : 10000;
+  constexpr unsigned MeasuredRuptureCells = MeasuredCells / 4;
+  // the FLOPs per cell and per face barely depend on their number
+  constexpr unsigned EstimatedCells = 1000;
+  const unsigned cells = measure ? MeasuredCells : EstimatedCells;
+  const unsigned ruptureCells = measure ? MeasuredRuptureCells : EstimatedCells;
+  logInfo() << "Determining the cost of a face of dynamic rupture (friction law"
+            << proxy::Aux::frictionLaw2str(frictionLaw) << ") relative to a cell of"
+            << configName(configValue(reference))
+            << (measure ? "by running MiniSeisSol."
+                        : "from the FLOPs of its kernels, which leave out the friction law.");
+
+  const auto cellCost = loopCost(costProxyConfig(reference, cells), measure);
+  std::vector<double> factors(builtConfigCount(), 0.0);
+  for (const auto config : configs) {
+    if (!hasRupture(config)) {
+      continue;
+    }
+    const auto faces = loopCost(
+        ruptureProxyConfig(config, ruptureCells, {proxy::Kernel::GodunovDR}, frictionLaw), measure);
+    const auto corrected =
+        loopCost(ruptureProxyConfig(config, ruptureCells, {proxy::Kernel::NeighborDR}, frictionLaw),
+                 measure);
+    const auto regular = loopCost(
+        ruptureProxyConfig(config, ruptureCells, {proxy::Kernel::Neighbor}, frictionLaw), measure);
+    // per face and cell at it: half of the loop of the faces, which the two cells at a face share,
+    // and what the face adds to the correction of the cell; each cell of the proxy has its four
+    // faces on the fault
+    const auto perFaceAndCell =
+        (0.5 * faces + std::max(0.0, corrected - regular)) / (Cell::NumFaces * ruptureCells);
+    auto factor = perFaceAndCell / (cellCost / cells);
+    if (measure) {
+      // the same factors on all ranks, so that they all weight the cells alike
+      const auto summary = statistics::parallelSummary(factor);
+      factor = summary.median;
+      Mpi::mpi.broadcast(&factor, 0);
+      logInfo() << "Relative cost of a face of dynamic rupture at a cell of"
+                << configName(configValue(config)) << ": median =" << factor
+                << " min =" << summary.min << " max =" << summary.max;
+
+      // What no weight per face carries: the fixed cost of a step of a small cluster of faces, as
+      // the difference between the loops of a few faces and of many.
+      constexpr unsigned FewCells = 4;
+      const auto few = loopCost(
+          ruptureProxyConfig(config, FewCells, {proxy::Kernel::GodunovDR}, frictionLaw), true);
+      const auto steps = static_cast<double>(costProxyConfig(config, FewCells).timesteps);
+      const auto perFace = (faces - few) / (steps * Cell::NumFaces *
+                                            static_cast<double>(MeasuredRuptureCells - FewCells));
+      const auto fixed = (few / steps) - (perFace * Cell::NumFaces * FewCells);
+      const auto fixedSummary = statistics::parallelSummary(fixed);
+      const auto perFaceSummary = statistics::parallelSummary(perFace);
+      logInfo() << "A step of a cluster of faces of dynamic rupture costs about"
+                << fixedSummary.median * 1e6 << "us plus" << perFaceSummary.median * 1e9
+                << "ns per face (medians of the ranks), at cells of"
+                << configName(configValue(config));
+    } else {
+      logInfo() << "Relative cost of a face of dynamic rupture at a cell of"
+                << configName(configValue(config)) << ":" << factor;
     }
     factors[config] = factor;
   }

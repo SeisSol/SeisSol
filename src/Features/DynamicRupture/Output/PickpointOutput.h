@@ -10,7 +10,8 @@
 
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Point/Hdf5Table.h"
-#include "Core/IO/PickpointWriter.h"
+#include "Core/IO/Writer/Instructions/FileAppend.h"
+#include "Core/IO/Writer/Writer.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -156,8 +157,9 @@ class PickpointOutput {
   /// Formats the samples cached since the last write (text output), which frees their cache for
   /// the next ones.
   void takeText();
-  /// Appends what takeText() formatted to the files.
-  void writeText();
+  /// The write that appends what takeText() formatted to the files, which the executor of the
+  /// asynchronous output carries out.
+  [[nodiscard]] io::writer::Writer planText();
   /// Moves the samples cached since the last write into the tables.
   void collectSamples();
 
@@ -187,14 +189,13 @@ class PickpointOutput {
   std::unique_ptr<io::instance::point::Hdf5Table> table_;
   //! what takeText() formatted, by file
   std::vector<std::pair<std::string, std::string>> takenText_;
+  //! what the last write appends to the files, until the executor is done with it
+  io::writer::FileRecords records_;
   //! the layer and the receiver a row of the tables belongs to, in the order of the rows
   std::vector<std::pair<std::size_t, std::size_t>> tableRows_;
 
   DynamicRupture::Storage* drStorage_{nullptr};
   initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
-
-  //! writes the text files at its synchronization points
-  writer::PickpointWriter writer_;
 };
 
 } // namespace seissol::dr::output

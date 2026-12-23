@@ -896,6 +896,19 @@ class TestTraceReflection:
         assert np.allclose(np.abs(reflection).sum(axis=1), 1.0)
         assert adg.traceReflection.memoryLayout().isSparse()
 
+    @pytest.mark.parametrize("order", range(2, 9))
+    def test_the_bernstein_operators_are_integers(self, order):
+        # exactly: the code of a device holds them as literals, and pays for a
+        # number just off an integer, or just off zero (basis.withoutRounding)
+        adg = self._elastic("bernstein", order)
+        for family in ("kDivM", "kDivMT", "rT", "kDivMTDegree"):
+            for tensor in getattr(adg.db, family).values():
+                values = self._dense(adg, tensor)
+                assert (values == np.rint(values)).all(), tensor.name()
+        for tensor in [*adg.traceMatrix.values(), *adg.traceLift, adg.traceReflection]:
+            values = self._dense(adg, tensor)
+            assert (values == np.rint(values)).all(), tensor.name()
+
     @pytest.mark.parametrize("basis", ["dubiner", "bernstein"])
     def test_the_operators_of_a_face_are_those_of_its_cell(self, basis):
         adg = self._elastic(basis, 6)
@@ -969,6 +982,183 @@ class TestTraceReflection:
         adg.addTraces(recorder, ["cpu", "gpu"])
         traces = _written(recorder.kernels["gpu_faceTraces"])
         assert traces == [f"faceTraces({face})" for face in range(4)]
+
+
+class TestOwnAddressing:
+    """The kernels of the device that run over all cells of a layer find what a
+    cell holds by the number of the cell, at a distance from cell to cell that
+    they take as an argument, where the code generator can (own_addressing).
+    What a cell finds elsewhere, and every operand of the kernels that run over
+    some of the cells only, stays in tables of pointers; so does everything on
+    the host, and without own_addressing."""
+
+    @staticmethod
+    def _generated(equation, solver, numMechanisms=0, own=True, **more):
+        """The kernels of a solver, by their names."""
+        import importlib
+
+        kwargs = dict(
+            equations=equation,
+            order=4,
+            multipleSimulations=1,
+            matricesDir=str(MATRICES_DIR),
+            memLayout=_default_memLayout(),
+            numMechanisms=numMechanisms,
+            solver=solver,
+            factored_star=True,
+            material_nodal=False,
+            material_points="sq",
+            material_operator="factored",
+            material_narrow_derivatives=False,
+            targets=["gpu", "cpu"],
+            old_gpu_interface=False,
+            own_addressing=own,
+        )
+        kwargs.update(more)
+        module = importlib.import_module(f"kernels.equations.{equation}")
+        adg = module.kernel_class(**kwargs)(**kwargs)
+        recorder = _KernelRecorder()
+        adg.addTime(recorder, kwargs["targets"])
+        adg.addLocal(recorder, kwargs["targets"])
+        adg.addNeighbor(recorder, kwargs["targets"])
+        adg.addTraces(recorder, kwargs["targets"])
+        return recorder.kernels
+
+    @staticmethod
+    def _operands(statements):
+        """The families of the operands that differ from cell to cell: the
+        ones found by the number of the cell, and the ones found in a table."""
+        from yateto.ast.node import IndexedTensor
+        from yateto.type import RUNTIME, strided
+
+        byNumber, inTables = set(), set()
+
+        def visit(node):
+            if isinstance(node, IndexedTensor):
+                tensor = node.tensor
+                if not (
+                    tensor.temporary
+                    or tensor.is_compute_constant()
+                    or tensor.isPassedByValue()
+                ):
+                    if tensor.addressing == strided(stride=RUNTIME):
+                        byNumber.add(tensor.baseName())
+                    else:
+                        inTables.add(tensor.baseName())
+            for child in node:
+                visit(child)
+
+        for statement in statements:
+            visit(statement)
+        return byNumber, inTables
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms, kernel, operands",
+        [
+            ("elastic", "linearck", 0, "derivative", {"Q", "I", "dQ"}),
+            (
+                "viscoelastic",
+                "linearckanelastic",
+                3,
+                "derivative",
+                {"Q", "Qext", "I", "Iane", "dQ", "dQane", "w", "W", "E"},
+            ),
+            (
+                "viscoelastic",
+                "linearckanelastic",
+                3,
+                "local",
+                {"Q", "Qane", "Qext", "Iane", "w", "W", "E"},
+            ),
+            (
+                "poroelastic",
+                "stp",
+                0,
+                "spaceTimePredictor",
+                {"Q", "I", "spaceTimePredictor", "Gt", "Zinv"},
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("nodal", [False, True])
+    def test_a_layer_needs_no_tables_for_what_its_cells_hold(
+        self, equation, solver, mechanisms, kernel, operands, nodal
+    ):
+        generated = self._generated(equation, solver, mechanisms, material_nodal=nodal)
+        byNumber, inTables = self._operands(generated[f"gpu_{kernel}"])
+        assert inTables == set()
+        if nodal:
+            # the relaxation is formed from what the material says at the points
+            operands = operands - {"E"}
+        assert operands <= byNumber
+
+    @pytest.mark.parametrize("nodal", [False, True])
+    def test_the_traces_stay_in_tables(self, nodal):
+        generated = self._generated("elastic", "linearck", material_nodal=nodal)
+        assert self._operands(generated["gpu_faceTraces"]) == ({"I"}, {"faceTraces"})
+        byNumber, inTables = self._operands(generated["gpu_faceCorrectors"])
+        # the faces of a weight-adjusted cell lift into a buffer of their own
+        lifted = {"Q"} if nodal else set()
+        assert inTables == {"faceTraces", "faceTracesNeighbor"} | lifted
+        assert byNumber and byNumber.isdisjoint(inTables)
+        assert nodal or "Q" in byNumber
+
+    def test_a_block_of_traces_stays_in_a_table(self):
+        generated = self._generated("elastic", "linearck", trace_blocks=True)
+        assert self._operands(generated["gpu_faceTraces"]) == (
+            {"I"},
+            {"faceTracesBlock"},
+        )
+
+    def test_a_kernel_that_some_cells_run_again_takes_tables(self):
+        """Next to another family of configurations, the cells with a face
+        towards it run the correctors once more."""
+        generated = self._generated("elastic", "linearck", coupled=True)
+        assert self._operands(generated["gpu_faceCorrectors"])[0] == set()
+        assert self._operands(generated["gpu_derivative"])[1] == set()
+
+    def test_the_kernels_of_some_cells_take_tables(self):
+        generated = self._generated("elastic", "linearck", material_nodal=True)
+        overLayer = {"gpu_derivative", "gpu_faceTraces", "gpu_faceCorrectors"}
+        some = {name for name in generated if name.startswith("gpu_")} - overLayer
+        assert {"gpu_faceDerivatives", "gpu_weightAdjust"} <= some
+        for name in some:
+            members = generated[name]
+            if not isinstance(members, dict):
+                members = {(): members}
+            for statements in members.values():
+                assert self._operands(statements)[0] == set(), name
+
+    def test_the_host_keeps_its_operands(self):
+        generated = self._generated("elastic", "linearck")
+        for kernel in ("derivative", "volume"):
+            assert self._operands(generated[kernel])[0] == set()
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms",
+        [
+            ("elastic", "linearck", 0),
+            ("viscoelastic", "linearckanelastic", 3),
+            ("poroelastic", "stp", 0),
+        ],
+    )
+    def test_everything_in_tables_without_it(self, equation, solver, mechanisms):
+        generated = self._generated(equation, solver, mechanisms, own=False)
+        for name, members in generated.items():
+            if not isinstance(members, dict):
+                members = {(): members}
+            for statements in members.values():
+                assert self._operands(statements)[0] == set(), name
+
+    def test_only_an_exporter_that_knows_distances(self):
+        from kernels import addressing
+
+        class Exporter:
+            pass
+
+        assert not addressing.supported(Exporter())
+        for version, expected in ((7, False), (8, True)):
+            Exporter.INTERFACE_VERSION = version
+            assert addressing.supported(Exporter()) == expected
 
 
 # =============================================================================
