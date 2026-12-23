@@ -11,6 +11,7 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
@@ -28,7 +29,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
 #ifdef ACL_DEVICE
 #include "Core/Memory/Batch/ConditionalKey.h"
@@ -43,7 +43,7 @@ using namespace device;
 
 namespace seissol::kernels {
 template <typename Cfg>
-std::size_t
+PlasticityOutcome
     Plasticity<Cfg>::computePlasticity(real oneMinusIntegratingFactor,
                                        const GlobalData<Cfg>* global,
                                        const seissol::model::PlasticityData<Cfg>* plasticityData,
@@ -51,10 +51,26 @@ std::size_t
                                        real* pstrain) {
   // a material without the stresses of a solid has nothing that yields
   if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
-    return 0;
+    return {};
   }
 
   assert(reinterpret_cast<uintptr_t>(degreesOfFreedom) % Vectorsize == 0);
+
+  // The stress of the waves is far below what most cells can take; a bound of it at the nodes takes
+  // a small part of the time of the nodes themselves.
+  alignas(Alignment) real stressBound[tensor::stressBound<Cfg>::size()]{};
+  kernel::plBoundStress<Cfg> boundKrnl;
+  boundKrnl.bindGlobals(*global);
+  boundKrnl.QStress = degreesOfFreedom;
+  boundKrnl.stressBound = stressBound;
+  boundKrnl.execute();
+  bool mayYield = false;
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    mayYield = mayYield || stressBound[sim] > plasticityData->yieldMargin[sim];
+  }
+  if (!mayYield) {
+    return {};
+  }
 
   alignas(Alignment) real qStressNodal[tensor::QStressNodal<Cfg>::size()]{};
 
@@ -145,10 +161,8 @@ std::size_t
     for (std::size_t i = 0; i < tensor::QStress<Cfg>::size(); ++i) {
       degreesOfFreedom[i] += stressUpdate[i];
     }
-
-    return 1;
   }
-  return 0;
+  return {.checked = true, .yielded = adjust != 0};
 }
 
 template <typename Cfg>
@@ -232,7 +246,7 @@ void Plasticity<Cfg>::computePlasticityBatched(
 }
 
 template <typename Cfg>
-std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
+PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor) {
   // reset flops
   PerformanceEstimate check;
   PerformanceEstimate yield;
@@ -270,8 +284,14 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Plasticity<Cfg>::metrics() {
   yield.nonzeroFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
   yield.hardwareFlop += static_cast<std::uint64_t>(NumTotalPoints * 3);
 
-  return {check, yield};
+  if (executor == Executor::Device) {
+    return {.cell = check, .check = {}, .yield = yield};
+  }
+  return {.cell = PerformanceEstimate::fromKernel<kernel::plBoundStress<Cfg>>(),
+          .check = check,
+          .yield = yield};
 }
+
 #define SEISSOL_INSTANTIATE(Cfg) template class Plasticity<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

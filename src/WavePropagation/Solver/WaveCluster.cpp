@@ -52,6 +52,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <tuple>
 #include <utils/logger.h>
 #include <vector>
 
@@ -173,7 +174,7 @@ void WaveCluster<Cfg>::planCorrection(const StepParams& /*params*/) {
   incrementPerformanceMetrics(ComputePart::DRNeighbor);
   // here instead of with the device work, which a replay of a recording skips
   for (auto& stage : cellStages_) {
-    stage->countCorrection();
+    stage->countCorrection(this->getExecutor());
   }
 }
 
@@ -655,7 +656,8 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
   for (auto& stage : cellStages_) {
     stage->beginCorrection(params);
   }
-  std::array<std::atomic<std::size_t>, MaxCellStages> stageCounts{};
+  std::array<std::array<std::atomic<std::size_t>, std::tuple_size_v<CellCounts>>, MaxCellStages>
+      stageCounts{};
 
   const auto timestep = params.timeStepSize;
 
@@ -671,7 +673,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
   const parallel::runtime::HostRuntime::LoopName loopName(traceNeighboringIntegration_);
   parallel::runtime::HostRuntime::forRange(clusterSize, [&](std::size_t begin, std::size_t end) {
     std::array<const real*, Cell::NumFaces> neighborTraces{};
-    std::array<std::size_t, MaxCellStages> rangeCounts{};
+    std::array<CellCounts, MaxCellStages> rangeCounts{};
 
     // Scratch for the neighbours whose trace has to be evaluated or converted here. Written before
     // it is read, so it needs no initialisation; the frame holds it for the whole loop, one copy
@@ -710,17 +712,26 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
 
       // the stages work on the cell while its data are still in the cache
       for (std::size_t stage = 0; stage < stageCount; ++stage) {
-        rangeCounts[stage] += cellStages_[stage]->correctCell(cell, data);
+        const auto counts = cellStages_[stage]->correctCell(cell, data);
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+          rangeCounts[stage][i] += counts[i];
+        }
       }
     }
 
     for (std::size_t stage = 0; stage < stageCount; ++stage) {
-      stageCounts[stage].fetch_add(rangeCounts[stage], std::memory_order_relaxed);
+      for (std::size_t i = 0; i < rangeCounts[stage].size(); ++i) {
+        stageCounts[stage][i].fetch_add(rangeCounts[stage][i], std::memory_order_relaxed);
+      }
     }
   });
 
   for (std::size_t stage = 0; stage < stageCount; ++stage) {
-    cellStages_[stage]->endCorrection(stageCounts[stage].load(std::memory_order_relaxed));
+    CellCounts counts{};
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+      counts[i] = stageCounts[stage][i].load(std::memory_order_relaxed);
+    }
+    cellStages_[stage]->endCorrection(counts);
   }
 
   loopStatistics_->end(regionComputeNeighboringIntegration_, clusterSize, profilingId_, loopBegin);

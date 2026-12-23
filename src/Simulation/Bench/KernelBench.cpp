@@ -165,10 +165,11 @@ void KernelBench<Cfg>::computeEstimates() {
   }
 
   if (data_.plasticity() != CellPlasticity::None) {
-    const auto [check, yield] = kernels::Plasticity<Cfg>::metrics();
-    plasticityEstimate_ = check * layer.size();
+    const auto estimate =
+        kernels::Plasticity<Cfg>::metrics(onDevice_ ? Executor::Device : Executor::Host);
+    plasticityEstimate_ = estimate.cell * layer.size();
     if (data_.plasticity() == CellPlasticity::Yield) {
-      plasticityEstimate_ += yield * layer.size();
+      plasticityEstimate_ += (estimate.check + estimate.yield) * layer.size();
     }
   }
 }

@@ -9,6 +9,7 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
@@ -17,6 +18,7 @@
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
+#include "Core/TimeStepping/Compute/CellStage.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -36,6 +38,8 @@ PlasticityStage<Cfg>::PlasticityStage(monitoring::FlopCounter& flopCounter,
                                       CompoundGlobalData<Cfg> globalData,
                                       LTS::Layer& layer)
     : flopCounter_(flopCounter), tv_(tv), globalData_(globalData), layer_(layer),
+      estimateHost_(Plasticity<Cfg>::metrics(Executor::Host)),
+      estimateDevice_(Plasticity<Cfg>::metrics(Executor::Device)),
       yieldedHost_(1, seissol::memory::Memkind::Standard),
       yieldedDevice_(1,
                      isDeviceOn() ? seissol::memory::Memkind::DeviceGlobalMemory
@@ -47,9 +51,6 @@ PlasticityStage<Cfg>::PlasticityStage(monitoring::FlopCounter& flopCounter,
     }
   }
 
-  const auto [check, yield] = Plasticity<Cfg>::metrics();
-  check_ = check;
-  yield_ = yield;
   checkHandle_ = flopCounter_.addMetric("plasticity-check", "PL");
   yieldHandle_ = flopCounter_.addMetric("plasticity-yield", "PL");
 
@@ -66,20 +67,24 @@ void PlasticityStage<Cfg>::beginCorrection(const seissol::solver::StepParams& pa
 }
 
 template <typename Cfg>
-std::size_t PlasticityStage<Cfg>::correctCell(std::size_t cell, LTS::Ref<Cfg>& data) {
+seissol::solver::CellCounts PlasticityStage<Cfg>::correctCell(std::size_t cell,
+                                                              LTS::Ref<Cfg>& data) {
   if (!data.template get<LTS::CellInformation>().plasticityEnabled) {
-    return 0;
+    return {};
   }
-  return Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor_,
-                                            globalData_.onHost,
-                                            &plasticity_[cell],
-                                            data.template get<LTS::Dofs>(),
-                                            pstrain_[cell]);
+  const auto outcome = Plasticity<Cfg>::computePlasticity(oneMinusIntegratingFactor_,
+                                                          globalData_.onHost,
+                                                          &plasticity_[cell],
+                                                          data.template get<LTS::Dofs>(),
+                                                          pstrain_[cell]);
+  return {outcome.checked ? 1U : 0U, outcome.yielded ? 1U : 0U};
 }
 
 template <typename Cfg>
-void PlasticityStage<Cfg>::endCorrection(std::size_t count) {
-  yieldedHost_[0] += count;
+void PlasticityStage<Cfg>::endCorrection(const seissol::solver::CellCounts& counts) {
+  const auto [checked, yielded] = counts;
+  flopCounter_.incrementMetric(checkHandle_, estimateHost_.check * checked);
+  flopCounter_.incrementMetric(yieldHandle_, estimateHost_.yield * yielded);
 }
 
 template <typename Cfg>
@@ -114,18 +119,17 @@ void PlasticityStage<Cfg>::correctDevice(
 }
 
 template <typename Cfg>
-void PlasticityStage<Cfg>::countCorrection() {
+void PlasticityStage<Cfg>::countCorrection(Executor executor) {
   // here instead of with the device work, which a replay of a recording skips; the yielding cells
   // get counted on the device, and added at the end of the phase
-  flopCounter_.incrementMetric(checkHandle_, check_ * plasticCells_);
+  const auto& estimate = executor == Executor::Host ? estimateHost_ : estimateDevice_;
+  flopCounter_.incrementMetric(checkHandle_, estimate.cell * plasticCells_);
 }
 
 template <typename Cfg>
 void PlasticityStage<Cfg>::finishPhase() {
-  flopCounter_.incrementMetric(yieldHandle_, yield_ * yieldedHost_[0]);
-
   yieldedHost_.copyFrom(yieldedDevice_);
-  flopCounter_.incrementMetric(yieldHandle_, yield_ * yieldedHost_[0]);
+  flopCounter_.incrementMetric(yieldHandle_, estimateDevice_.yield * yieldedHost_[0]);
 
   yieldedHost_[0] = 0;
   yieldedDevice_.copyFrom(yieldedHost_);

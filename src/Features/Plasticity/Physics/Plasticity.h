@@ -11,14 +11,17 @@
 #include "Alignment.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/PlasticityQuantities.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <string>
 
 namespace seissol::model {
@@ -37,6 +40,10 @@ struct PlasticityData {
   // parameters, and so the one that varies within a cell once the material does: 1 / (2 mubar) at
   // every node
   alignas(Alignment) Real<Cfg> mufactor[tensor::meanStress<Cfg>::size()]{};
+
+  // what the waves may add to the stress at the nodes, in the norm |s| = sqrt(0.5 s_ij s_ij),
+  // without any of the nodes yielding, for every simulation (see updateYieldMargin)
+  Real<Cfg> yieldMargin[Cfg::NumSimulations]{};
 
   /// The plasticity of a cell with the parameters `plasticity` of its fused simulations (at its
   /// nodes, or one for the cell unless `pointwise`) and the shear modulus `muBar` of its material
@@ -85,6 +92,55 @@ struct PlasticityData {
       for (std::size_t i = 0; i < PointCount; ++i) {
         mufactorVS(i) = 1.0 / (2.0 * muBar[i]);
       }
+    }
+
+    updateYieldMargin();
+  }
+
+  /// Sets the yield margin of the cell, from its initial loading and its strength.
+  ///
+  /// The stress s of the waves adds its mean m = s_ii / 3 and its deviator s - m to those of the
+  /// initial loading at a node, m0 and one of the norm tau0. The norm of the deviator is then at
+  /// most tau0 + |s - m|, and the yield stress c cos(phi) - (m0 + m) sin(phi) at least
+  /// c cos(phi) - m0 sin(phi) - |m| sin(phi) (cf. plasticity::yieldOfNode). Since
+  /// |s|^2 = |s - m|^2 + 1.5 m^2, |s - m| + |m| sin(phi) <= sqrt(1 + 2/3 sin(phi)^2) |s|, so that
+  /// the node does not yield as long as
+  ///
+  ///   |s| <= (c cos(phi) - m0 sin(phi) - tau0) / sqrt(1 + 2/3 sin(phi)^2).
+  ///
+  /// The margin of the cell is the smallest one of its nodes, less what rounding may amount to.
+  void updateYieldMargin() {
+    constexpr double Rounding =
+        4.0 * tensor::v<Cfg>::Shape[1] * std::numeric_limits<Real<Cfg>>::epsilon();
+    auto initialLoadingV = init::initialLoading<Cfg>::view::create(initialLoading);
+    auto cohesionV = init::meanStress<Cfg>::view::create(cohesionTimesCosAngularFriction);
+    auto frictionV = init::meanStress<Cfg>::view::create(sinAngularFriction);
+    using Multisim = multisim::MultisimHelperWrapper<Cfg>;
+    for (std::size_t s = 0; s < Cfg::NumSimulations; ++s) {
+      auto initialLoadingVS = Multisim::simtensor(initialLoadingV, s);
+      auto cohesionVS = Multisim::simtensor(cohesionV, s);
+      auto frictionVS = Multisim::simtensor(frictionV, s);
+      double margin = std::numeric_limits<double>::infinity();
+      for (std::size_t i = 0; i < PointCount; ++i) {
+        double stress[plasticity::StressComponents];
+        for (int j = 0; j < plasticity::StressComponents; ++j) {
+          stress[j] = initialLoadingVS(i, j);
+        }
+        const double mean = (stress[0] + stress[1] + stress[2]) / 3;
+        double tauSquared = 0;
+        for (int j = 0; j < plasticity::StressComponents; ++j) {
+          const double deviator = j < 3 ? stress[j] - mean : stress[j];
+          tauSquared += (j < 3 ? 0.5 : 1.0) * deviator * deviator;
+        }
+        const double tau = std::sqrt(tauSquared);
+        const double cohesion = cohesionVS(i);
+        const double friction = frictionVS(i);
+        const double rounding = Rounding * (std::abs(mean) + tau + std::abs(cohesion));
+        margin = std::min(margin,
+                          (cohesion - mean * friction - tau - rounding) /
+                              std::sqrt(1 + 2.0 / 3.0 * friction * friction));
+      }
+      yieldMargin[s] = static_cast<Real<Cfg>>(margin * (1 - Rounding));
     }
   }
 

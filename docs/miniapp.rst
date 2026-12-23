@@ -58,6 +58,7 @@ Kernel          Description
 
 Kernels can be chained with commas: ``local,neigh,neigh_dr`` runs ``local``, then ``neigh``, then ``neigh_dr`` in each repetition.
 ``plast`` and ``plast_yield`` need different cells, and cannot be chained with each other.
+The cells of ``plast`` are far from yielding, like most cells of a simulation: on the host, their correction ends with a bound of their stress, before the yield criterion at their nodes.
 
 Modes
 ~~~~~

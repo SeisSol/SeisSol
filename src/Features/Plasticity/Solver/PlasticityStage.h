@@ -8,16 +8,17 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYSTAGE_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYSTAGE_H_
 
+#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/FlopCounter.h"
-#include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/CellStage.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
+#include "Features/Plasticity/Solver/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
 
 #include <cstddef>
@@ -39,12 +40,13 @@ class PlasticityStage : public seissol::solver::CellStage<Cfg> {
                   LTS::Layer& layer);
 
   void beginCorrection(const seissol::solver::StepParams& params) override;
-  std::size_t correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
-  void endCorrection(std::size_t count) override;
+  /// counts the cells whose nodes were checked, and those that yielded
+  seissol::solver::CellCounts correctCell(std::size_t cell, LTS::Ref<Cfg>& data) override;
+  void endCorrection(const seissol::solver::CellCounts& counts) override;
   void correctDevice(const seissol::solver::StepParams& params,
                      bool recurring,
                      parallel::runtime::StreamRuntime& runtime) override;
-  void countCorrection() override;
+  void countCorrection(Executor executor) override;
   void finishPhase() override;
 
   private:
@@ -59,14 +61,15 @@ class PlasticityStage : public seissol::solver::CellStage<Cfg> {
   const model::PlasticityData<Cfg>* plasticity_{nullptr};
   LTSPlasticity::PStrainArray<Cfg>* pstrain_{nullptr};
 
-  // the cells with plasticity, the FLOPs of the check of a cell and of the yielding of a cell
+  // the cells with plasticity, and the FLOPs of the correction of a cell on the host and on the
+  // device
   std::size_t plasticCells_{0};
-  PerformanceEstimate check_{};
-  PerformanceEstimate yield_{};
+  PlasticityEstimate estimateHost_;
+  PlasticityEstimate estimateDevice_;
   std::size_t checkHandle_{};
   std::size_t yieldHandle_{};
 
-  // the cells that yielded since the last phase, on the host and on the device
+  // the cells that yielded on the device since the last phase, and their copy on the host
   memory::MemkindArray<std::size_t> yieldedHost_;
   memory::MemkindArray<std::size_t> yieldedDevice_;
 };

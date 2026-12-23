@@ -6,10 +6,37 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 # SPDX-FileContributor: Carsten Uphoff
 
-from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
+import numpy as np
+import yateto.functions as yf
+from kernels.common import (
+    cold_kernel_attrs,
+    generate_kernel_name_prefix,
+    tensor_to_numpy,
+)
 from kernels.multsim import OptionalDimTensor
 from yateto import Tensor
 from yateto.input import parseJSONMatrixFile
+
+
+def largestNodalNorm(v, squaredNorms):
+    """A bound of the norms of sum_l v_kl q_l, of what the coefficients q_l
+    give at the nodes k of a cell, by the squared norms of the coefficients.
+
+    Where the values v_kl of the basis functions at a node are weights, that
+    is, none is negative and their sum is one, as in the Bernstein basis, the
+    value at a node is a mean of the coefficients, and hence not larger than the
+    largest of them. In the other bases, it is not larger than
+    sum_l max_k |v_kl| |q_l|."""
+    values = tensor_to_numpy(v)
+    if values.min() > -1e-10 and np.allclose(values.sum(axis=1), 1):
+        return yf.sqrt(yf.max(squaredNorms["l"], "l"))
+    largest = np.abs(values).max(axis=0)
+    weights = Tensor(
+        "plLargestValue",
+        largest.shape,
+        spp={(i,): repr(float(value)) for i, value in enumerate(largest)},
+    )
+    return yf.sqrt(squaredNorms["l"]) * weights["l"]
 
 
 def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
@@ -109,6 +136,34 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
         "plComputeSecondInvariant",
         secondInvariant["k"]
         <= QStressNodal["kq"] * QStressNodal["kq"] * weightSecondInvariant["q"],
+    )
+
+    # What the waves add to the stress at the nodes of a cell at most, in the norm
+    # sqrt(0.5 s_ij s_ij): where that stays below the yield margin of the cell
+    # (model::PlasticityData), none of its nodes yields.
+    squaredModes = OptionalDimTensor(
+        "plSquaredModes",
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (num3DBasisFunctions,),
+        alignStride=True,
+        temporary=True,
+    )
+    stressBound = OptionalDimTensor(
+        "stressBound",
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (),
+    )
+    generator.add(
+        "plBoundStress",
+        [
+            squaredModes["l"]
+            <= QStress["lq"] * QStress["lq"] * weightSecondInvariant["q"],
+            stressBound[""] <= largestNodalNorm(db.v, squaredModes),
+        ],
     )
 
     # for the "old" output

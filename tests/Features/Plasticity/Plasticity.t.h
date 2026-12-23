@@ -9,13 +9,16 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
+#include "Core/Monitoring/Metric.h"
 #include "Features/Plasticity/Physics/DruckerPrager.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
@@ -27,7 +30,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
+#include <limits>
+#include <random>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -108,21 +112,23 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   using Plasticity = seissol::kernels::Plasticity<Cfg>;
-  const auto [metricsCheck, metricsYield] = Plasticity::metrics();
+  const auto host = Plasticity::metrics(Executor::Host);
+  const auto device = Plasticity::metrics(Executor::Device);
 
-  SUBCASE("Check flops are positive") {
-    CHECK(metricsCheck.nonzeroFlop > 0);
-    CHECK(metricsCheck.hardwareFlop > 0);
+  SUBCASE("Every part of the correction takes FLOPs, of the hardware not fewer than nonzero ones") {
+    for (const auto& estimate : {host.cell, host.check, host.yield, device.cell, device.yield}) {
+      CHECK(estimate.nonzeroFlop > 0);
+      CHECK(estimate.hardwareFlop >= estimate.nonzeroFlop);
+    }
   }
 
-  SUBCASE("Yield flops are positive") {
-    CHECK(metricsYield.nonzeroFlop > 0);
-    CHECK(metricsYield.hardwareFlop > 0);
+  SUBCASE("The bound of the stress takes fewer FLOPs than the check of the nodes") {
+    CHECK(host.cell.nonzeroFlop < host.check.nonzeroFlop);
   }
 
-  SUBCASE("Hardware flops >= nonzero flops") {
-    CHECK(metricsCheck.hardwareFlop >= metricsCheck.nonzeroFlop);
-    CHECK(metricsYield.hardwareFlop >= metricsYield.nonzeroFlop);
+  SUBCASE("The device checks the nodes of every cell") {
+    CHECK(device.cell.nonzeroFlop == host.check.nonzeroFlop);
+    CHECK(device.check.nonzeroFlop == 0);
   }
 }
 
@@ -163,7 +169,7 @@ class ShearedPlasticityCell {
   // Runs the kernel once on the zero DOFs and plastic strains, with the relaxation time
   // `relaxationTime`; node `i` yields iff `yields(i)`.
   template <typename YieldsT>
-  std::size_t run(const YieldsT& yields, double relaxationTime = RelaxationTime) {
+  kernels::PlasticityOutcome run(const YieldsT& yields, double relaxationTime = RelaxationTime) {
     std::vector<model::Plasticity> parameters(NumNodes);
     for (std::size_t node = 0; node < NumNodes; ++node) {
       parameters[node].bulkFriction = 0;
@@ -232,7 +238,7 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity corrects every cell with a yiel
   Cell cell;
 
   SUBCASE("No node yields: the cell stays unchanged") {
-    CHECK(cell.run([](std::size_t /*node*/) { return false; }) == 0);
+    CHECK_FALSE(cell.run([](std::size_t /*node*/) { return false; }).yielded);
     CHECK(cell.dofsUnchanged());
     CHECK(cell.plasticStrainUnchanged());
   }
@@ -242,7 +248,7 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity corrects every cell with a yiel
     // the correction wherever it is, from the first to the last real node.
     for (std::size_t yieldingNode = 0; yieldingNode < NumNodes; ++yieldingNode) {
       CAPTURE(yieldingNode);
-      CHECK(cell.run([&](std::size_t node) { return node == yieldingNode; }) == 1);
+      CHECK(cell.run([&](std::size_t node) { return node == yieldingNode; }).yielded);
       CHECK_FALSE(cell.dofsUnchanged());
       for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
         for (std::size_t node = 0; node < NumNodes; ++node) {
@@ -260,7 +266,7 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity corrects every cell with a yiel
   }
 
   SUBCASE("Every node yields") {
-    CHECK(cell.run([](std::size_t /*node*/) { return true; }) == 1);
+    CHECK(cell.run([](std::size_t /*node*/) { return true; }).yielded);
     CHECK_FALSE(cell.dofsUnchanged());
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       for (std::size_t node = 0; node < NumNodes; ++node) {
@@ -272,7 +278,7 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity corrects every cell with a yiel
 
   SUBCASE(
       "Without a relaxation time, the stress beyond the yield turns into plastic strain at once") {
-    CHECK(cell.run([](std::size_t /*node*/) { return true; }, 0.0) == 1);
+    CHECK(cell.run([](std::size_t /*node*/) { return true; }, 0.0).yielded);
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       for (std::size_t node = 0; node < NumNodes; ++node) {
         CAPTURE(node);
@@ -295,9 +301,231 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity leaves the cells of a fluid unc
   }
   ShearedPlasticityCell<Cfg> cell;
   // the loading a solid yields under at every node
-  CHECK(cell.run([](std::size_t /*node*/) { return true; }) == 0);
+  CHECK_FALSE(cell.run([](std::size_t /*node*/) { return true; }).yielded);
   CHECK(cell.dofsUnchanged());
   CHECK(cell.plasticStrainUnchanged());
+}
+
+// ---------------------------------------------------------------------------
+// The yield margin: which cells need no check of their nodes
+// ---------------------------------------------------------------------------
+
+// A cell under the initial loading and with the strength given per node, for any stress of the
+// waves.
+template <typename Cfg>
+class LoadedPlasticityCell {
+  public:
+  using Plasticity = seissol::kernels::Plasticity<Cfg>;
+  using real = Real<Cfg>;
+
+  static constexpr std::size_t NumNodes = model::PlasticityData<Cfg>::PointCount;
+
+  // a loading in the direction `direction` (a deviator of any norm) up to the part `load` of the
+  // strength, under the pressure `pressure`
+  static model::Plasticity parameters(const std::array<double, 6>& direction,
+                                      double load,
+                                      double pressure,
+                                      double cohesion,
+                                      double friction) {
+    const double angle = std::atan(friction);
+    const double strength = cohesion * std::cos(angle) + pressure * std::sin(angle);
+    const double scale = load * strength / norm(direction);
+    model::Plasticity parameters{};
+    parameters.bulkFriction = friction;
+    parameters.plastCo = cohesion;
+    parameters.sXX = scale * direction[0] - pressure;
+    parameters.sYY = scale * direction[1] - pressure;
+    parameters.sZZ = scale * direction[2] - pressure;
+    parameters.sXY = scale * direction[3];
+    parameters.sYZ = scale * direction[4];
+    parameters.sXZ = scale * direction[5];
+    return parameters;
+  }
+
+  // sqrt(0.5 s_ij s_ij)
+  static double norm(const std::array<double, 6>& s) {
+    return std::sqrt(0.5 * (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) + s[3] * s[3] + s[4] * s[4] +
+                     s[5] * s[5]);
+  }
+
+  explicit LoadedPlasticityCell(const std::vector<model::Plasticity>& parameters)
+      : data_(pointers(parameters), muBar(), true) {}
+
+  // a cell that checks its nodes under any stress
+  [[nodiscard]] LoadedPlasticityCell alwaysChecked() const {
+    auto cell = *this;
+    std::fill(std::begin(cell.data_.yieldMargin),
+              std::end(cell.data_.yieldMargin),
+              -std::numeric_limits<real>::infinity());
+    return cell;
+  }
+
+  // the bound of the stress of the dofs over the yield margin, the largest one of the simulations
+  [[nodiscard]] double boundOverMargin() const {
+    alignas(Alignment) real stressBound[tensor::stressBound<Cfg>::size()]{};
+    const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
+    kernel::plBoundStress<Cfg> kernel;
+    kernel.bindGlobals(global);
+    kernel.QStress = dofs.data();
+    kernel.stressBound = stressBound;
+    kernel.execute();
+    double largest = 0;
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      REQUIRE(data_.yieldMargin[sim] > 0);
+      largest = std::max(largest, static_cast<double>(stressBound[sim]) / data_.yieldMargin[sim]);
+    }
+    return largest;
+  }
+
+  kernels::PlasticityOutcome run() {
+    const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
+    return Plasticity::computePlasticity(
+        static_cast<real>(0.5), &global, &data_, dofs.data(), pstrain.data());
+  }
+
+  alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs{};
+  alignas(Alignment)
+      std::array<real,
+                 tensor::QStressNodal<Cfg>::size() + tensor::QEtaNodal<Cfg>::size()> pstrain{};
+
+  private:
+  static std::array<const model::Plasticity*, Cfg::NumSimulations>
+      pointers(const std::vector<model::Plasticity>& parameters) {
+    std::array<const model::Plasticity*, Cfg::NumSimulations> perSimulation{};
+    perSimulation.fill(parameters.data());
+    return perSimulation;
+  }
+
+  static std::array<double, NumNodes> muBar() {
+    std::array<double, NumNodes> muBar{};
+    muBar.fill(3.0e10);
+    return muBar;
+  }
+
+  model::PlasticityData<Cfg> data_;
+};
+
+TEST_CASE_TEMPLATE("Plasticity skips the check of the nodes only where none of them yields" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    return;
+  }
+  using real = Real<Cfg>;
+  using Cell = LoadedPlasticityCell<Cfg>;
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 generator(20261222);
+  const auto uniform = [&](double from, double to) {
+    return std::uniform_real_distribution<double>(from, to)(generator);
+  };
+
+  std::size_t yielded = 0;
+  std::size_t checkedInVain = 0;
+  for (int sample = 0; sample < 20; ++sample) {
+    // a loading and a strength that vary from node to node
+    std::vector<model::Plasticity> parameters;
+    parameters.reserve(Cell::NumNodes);
+    for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
+      std::array<double, 6> direction{uniform(-1, 1), uniform(-1, 1), 0};
+      direction[2] = -direction[0] - direction[1];
+      for (std::size_t i = 3; i < direction.size(); ++i) {
+        direction[i] = uniform(-1, 1);
+      }
+      parameters.push_back(Cell::parameters(
+          direction, uniform(0, 0.9), uniform(1e6, 6e7), uniform(1e6, 5e6), uniform(0.1, 1)));
+    }
+    Cell cell(parameters);
+    for (auto& value : cell.dofs) {
+      value = static_cast<real>(uniform(-1, 1));
+    }
+    const auto unscaled = cell.dofs;
+    const double scale = 1 / cell.boundOverMargin();
+
+    // stresses around the yield margin of the cell, and far beyond it
+    for (const double load : {0.1, 0.9, 0.999, 1.001, 1.1, 2.0, 10.0, 100.0}) {
+      CAPTURE(sample);
+      CAPTURE(load);
+      auto guarded = cell;
+      for (std::size_t i = 0; i < guarded.dofs.size(); ++i) {
+        guarded.dofs[i] = static_cast<real>(unscaled[i] * scale * load);
+      }
+      auto reference = guarded.alwaysChecked();
+
+      const auto outcome = guarded.run();
+      const auto expected = reference.run();
+      CHECK(outcome.checked == (load > 1));
+      CHECK(expected.checked);
+      CHECK(outcome.yielded == expected.yielded);
+      CHECK(guarded.dofs == reference.dofs);
+      CHECK(guarded.pstrain == reference.pstrain);
+      yielded += outcome.yielded ? 1 : 0;
+      checkedInVain += outcome.checked && !outcome.yielded ? 1 : 0;
+    }
+  }
+  // the stresses take both ways past the margin
+  CHECK(yielded > 0);
+  CHECK(checkedInVain > 0);
+}
+
+TEST_CASE_TEMPLATE("Plasticity: the nodes of a cell yield right beyond its yield margin under the "
+                   "worst stress" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
+    return;
+  }
+  using real = Real<Cfg>;
+  using Cell = LoadedPlasticityCell<Cfg>;
+
+  // the same loading and strength at every node
+  constexpr double Load = 0.6;
+  constexpr double Pressure = 2.0e7;
+  constexpr double Cohesion = 3.0e6;
+  constexpr double Friction = 0.75;
+  const std::array<double, 6> direction{1, -0.25, -0.75, 0.5, -0.5, 1};
+  const Cell cell(std::vector<model::Plasticity>(
+      Cell::NumNodes, Cell::parameters(direction, Load, Pressure, Cohesion, Friction)));
+
+  // The stress that reaches the yield surface with the smallest norm: its deviator adds to the one
+  // of the loading, and its mean takes some of the pressure away, m = 2/3 sin(phi) |s - m|.
+  const double sine = std::sin(std::atan(Friction));
+  const double strength = Cohesion * std::cos(std::atan(Friction)) + Pressure * sine;
+  const double deviator = (1 - Load) * strength / (1 + 2.0 / 3.0 * sine * sine);
+  std::array<double, 6> worst{};
+  for (std::size_t i = 0; i < worst.size(); ++i) {
+    worst[i] = deviator * (direction[i] / Cell::norm(direction) + (i < 3 ? 2.0 / 3.0 * sine : 0));
+  }
+
+  for (const double load : {0.99, 1.01}) {
+    CAPTURE(load);
+    // the dofs of this stress everywhere in the cell
+    alignas(Alignment) std::array<real, tensor::QStressNodal<Cfg>::size()> nodal{};
+    auto nodalView = init::QStressNodal<Cfg>::view::create(nodal.data());
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto ofSimulation = multisim::simtensor<Cfg>(nodalView, static_cast<int>(sim));
+      for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
+        for (std::size_t i = 0; i < worst.size(); ++i) {
+          ofSimulation(node, i) = static_cast<real>(load * worst[i]);
+        }
+      }
+    }
+    auto guarded = cell;
+    const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
+    kernel::plConvertToModal<Cfg> toModal;
+    toModal.bindGlobals(global);
+    toModal.QStressNodal = nodal.data();
+    toModal.QStress = guarded.dofs.data();
+    toModal.execute();
+    auto reference = guarded.alwaysChecked();
+
+    CHECK(guarded.boundOverMargin() == doctest::Approx(load).epsilon(0.005));
+    CHECK(reference.run().yielded == (load > 1));
+    const auto outcome = guarded.run();
+    CHECK(outcome.checked == (load > 1));
+    CHECK(outcome.yielded == (load > 1));
+  }
 }
 
 TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_suite("kernel"),
