@@ -51,7 +51,8 @@ and for each shape of a cell:
   where only a part of the waves has the speed :math:`v`. The number has to be smaller where something else
   limits the time step, e.g. a stiff friction law.
 
-:math:`G` is computed from the four heights of the cell. For a regular tetrahedron, it is
+:math:`G` depends on the four heights of the cell alone. SeisSol interpolates it in a table over all shapes,
+which makes it up to 1 % too large, but never too small. For a regular tetrahedron, it is
 :math:`5 / r`, :math:`8.4 / r`, :math:`11.8 / r`, :math:`16.9 / r`, :math:`21.7 / r`, :math:`28.5 / r` and
 :math:`34.8 / r` for the orders 2 to 8, with the radius :math:`r` of the insphere; for the flat cells
 above, it is the largest one, namely up to 1.6 times as large.
@@ -72,8 +73,8 @@ The following table lists the time step with ``TraceCFL = 0.5``, relative to the
 order                                                 2    3    4    5    6    7    8
 ===================================================== ==== ==== ==== ==== ==== ==== ====
 regular tetrahedron                                   1.14 1.12 1.13 1.01 0.96 0.87 0.82
-a sixth of a cube, around its diagonal                1.09 1.06 1.04 0.93 0.88 0.79 0.74
-flat: one vertex above the middle of the others       1.01 1.00 0.94 0.85 0.78 0.71 0.66
+a sixth of a cube, around its diagonal                1.12 1.11 1.09 0.99 0.92 0.84 0.78
+flat: one vertex above the middle of the others       1.01 1.00 0.94 0.85 0.78 0.71 0.65
 thin: one vertex far away from the others             1.01 1.01 0.93 0.84 0.76 0.69 0.63
 flat: two vertices almost coincide                    0.88 0.84 0.76 0.68 0.61 0.55 0.51
 ===================================================== ==== ==== ==== ==== ==== ==== ====

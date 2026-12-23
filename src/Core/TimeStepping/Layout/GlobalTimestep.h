@@ -17,7 +17,6 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,7 +67,7 @@ class CellTimestep {
   double cfl_;
   std::size_t convergenceOrder_;
   // only for the rule that uses it
-  std::optional<numerical::TraceConstant> traceConstant_;
+  const numerical::TraceConstant* traceConstant_{nullptr};
 };
 
 /// Computes the time steps of the cells of a mesh (see computeTimesteps of the wave propagation).

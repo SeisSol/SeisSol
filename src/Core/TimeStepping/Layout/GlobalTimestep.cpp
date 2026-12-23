@@ -7,6 +7,7 @@
 
 #include "GlobalTimestep.h"
 
+#include "Core/Numerical/TraceConstant.h"
 #include "Core/TimeStepping/LtsParameters.h"
 
 #include <Eigen/Core>
@@ -20,7 +21,7 @@ namespace seissol::initializer {
 CellTimestep::CellTimestep(double cfl, parameters::CflRule cflRule, std::size_t convergenceOrder)
     : cfl_(cfl), convergenceOrder_(convergenceOrder) {
   if (cflRule == parameters::CflRule::TraceConstant) {
-    traceConstant_.emplace(convergenceOrder);
+    traceConstant_ = &numerical::TraceConstant::ofOrder(convergenceOrder);
   }
 }
 
@@ -42,9 +43,9 @@ double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
   const double nacd = (x[2] - x[0]).cross(x[3] - x[0]).norm();
   const double nbcd = (x[2] - x[1]).cross(x[3] - x[1]).norm();
 
-  if (traceConstant_.has_value()) {
+  if (traceConstant_ != nullptr) {
     // the inverse heights are the norms over |alpha|, with which the constant scales
-    const double constant = traceConstant_.value()({nabc, nabd, nacd, nbcd});
+    const double constant = (*traceConstant_)({nabc, nabd, nacd, nbcd});
     return std::fmin(maximumAllowedTimeStep, cfl_ * 3.8 * std::fabs(alpha) / (constant * pWaveVel));
   }
 
