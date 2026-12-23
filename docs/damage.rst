@@ -124,12 +124,11 @@ transition is. With the drive :math:`D = \gamma_R (1 - B)\, I_2\, (\xi + \xi_0)`
      0 & \text{otherwise,}
    \end{cases}
 
-and a point grows where :math:`\xi + \xi_0 > 0` while the mean damage of its
-cell is below :math:`\alpha_{cr}` and its mean breakage below one (with
-``damagesaturation = one``: while the largest damage and the largest breakage
-at the nodes of its cell are below one). Both are
-sources rather than fluxes: they do not propagate, they are made where the
-strain is. :math:`\gamma_R` is part of the drive, which is why the three rates
+and a point grows where :math:`\xi + \xi_0 > 0` while the largest damage at the
+nodes of its cell is below the :math:`\alpha_{cr}` of the point (with
+``damagesaturation = one``: below one) and the largest breakage there below one.
+Both are sources rather than fluxes: they do not propagate, they are made where
+the strain is. :math:`\gamma_R` is part of the drive, which is why the three rates
 :math:`C_d`, :math:`C_h` and :math:`C_B` are given per pascal and second.
 
 The onset enters as :math:`\xi + \xi_0`, so ``xi0`` is the onset ratio
@@ -148,9 +147,18 @@ the timestep, because what it has lost is well-posedness rather than accuracy.
 For a mild :math:`\gamma_R` the critical damage is one and the two bounds
 coincide.
 
-With ``damagesaturation = one`` the sources stop where the implementation of
-Niu et al. stopped them instead: once the largest damage or the largest
-breakage at the nodes of a cell reaches one. The damage then runs past
+It is the largest damage of the cell that is compared with the bound, because a
+single point past it is enough to lose the well-posedness. The mean of the cell
+would not do: the damage varies inside a cell next to a fault or at the front of
+a wave, and the mean is far below the bound when the first point passes it. Nor
+would the damage of the point alone: the cell carries polynomials, so what grows
+at one of its nodes moves the damage at the others along, those that have reached
+the bound included. With either of the two, a rupture that damages the cells
+beside it until they saturate runs until its velocities overflow, and on a finer
+mesh it does so earlier.
+
+With ``damagesaturation = one`` the bound of the damage is one, which is where
+the implementation of Niu et al. stopped the sources. The damage then runs past
 :math:`\alpha_{cr}`, and the breakage that grows out of it there, at the rate
 the sigmoid gives past its midpoint, is what keeps the blend of the two branches
 carrying waves. That holds where the breakage is quick against the damage, as
@@ -594,6 +602,12 @@ not look at. At :math:`\gamma_R = 6\times 10^{10}` and :math:`\xi = 0` it does s
 at :math:`\alpha \approx 0.46`, above the critical damage that binds there. A
 uniform state that will not stay uniform, at a rate independent of the timestep,
 is what leaving that range looks like from the outside.
+
+The two variables grow explicitly in time, by their rate at the state of the
+moment, and the bound only decides whether they go on. So a damage that grows by
+a tenth within one timestep can pass the bound by as much. That takes a rate far
+beyond those of rock, but the timestep does not know of it: such a run needs a
+smaller one than its CFL number gives.
 
 Single precision holds the moduli, of order :math:`10^{10}`, and their squares,
 but not their cubes. Two places would form those in the moduli themselves: the

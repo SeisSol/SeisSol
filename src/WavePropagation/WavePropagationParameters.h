@@ -27,11 +27,12 @@ inline std::string fluxToString(NumericalFlux flux) {
 
 /// Where the damage and the breakage of a cell stop growing (see docs/damage.rst).
 enum class DamageSaturation {
-  /// Once the mean damage of the cell reaches the critical damage of the strain direction at a
-  /// point, or its mean breakage reaches one.
+  /// At a point, once the largest damage at the nodes of its cell reaches the critical damage of
+  /// the strain direction there, or the largest breakage at them reaches one.
   Critical,
-  /// Once the largest damage or the largest breakage at the nodes of the cell reaches one, the
-  /// rule of Niu et al.: the damage passes the critical damage, and the breakage grows out of it.
+  /// In the whole cell, once the largest damage or the largest breakage at its nodes reaches one,
+  /// the rule of Niu et al.: the damage passes the critical damage, and the breakage grows out of
+  /// it.
   One
 };
 

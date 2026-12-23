@@ -507,12 +507,18 @@ def receiver_columns(name, simulations):
     return [[f"{name}[{index}]"] for index in range(simulations)]
 
 
+# Beyond this, a value a receiver records has no meaning in any case: a run that became
+# unstable has grown past it, and in double precision it stays finite long after.
+LARGEST_VALUE = 1e30
+
+
 def check_outputs(
     work, prefix, require_finite, activity, expect_zero=False, simulations=1
 ):
     """Check that the run produced finite output, and that it did something.
 
-    Both the volume receivers and the on-fault receivers are read. With
+    A value past LARGEST_VALUE counts as one that is not finite. Both the
+    volume receivers and the on-fault receivers are read. With
     ``expect_zero`` the demand is the opposite of activity: every value the
     volume receivers record, except the time, has to be exactly zero, as it
     must be for a zero initial state without sources. The on-fault receivers
@@ -553,13 +559,21 @@ def check_outputs(
                     f"{path.name}: {len(nonzero)} nonzero values where zero is "
                     f"required, largest |{name}| = {size:.3g}"
                 )
+        blew_up = False
         for row in rows:
             for column, value in enumerate(row):
-                if require_finite and not math.isfinite(value):
-                    problems.append(f"{path.name}: non-finite value in column {column}")
-                    break
                 name = names[column] if column < len(names) else str(column)
+                # (written so that NaN fails as well)
+                if require_finite and not abs(value) <= LARGEST_VALUE:
+                    problems.append(
+                        f"{path.name}: {name} is {value:g} at t = {row[0]:g} s: "
+                        "the run blew up"
+                    )
+                    blew_up = True
+                    break
                 extrema[name] = max(extrema.get(name, 0.0), abs(value))
+            if blew_up:
+                break
 
     for demand in activity:
         # "SRs|SRd:1e-6" is satisfied by either column; which fault direction

@@ -6,7 +6,8 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 # The solid of material-damage-fault1d.yaml with a damage that grows fast enough
-# (Cd) for the strain around a rupture to damage it within milliseconds.
+# (Cd) for the strain around a rupture to damage it, next to the fault up to the
+# critical damage, within milliseconds.
 !ConstantMap
 map:
   rho: 2700.0
@@ -14,7 +15,7 @@ map:
   mu0: 32400000000.0
   gammaR: 37000000000.0
   xi0: 0.75
-  Cd: 1.0e-1
+  Cd: 1.0e-2
   eps_xx0: 0.0
   eps_yy0: 0.0
   eps_zz0: 0.0

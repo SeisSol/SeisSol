@@ -2336,7 +2336,11 @@ seissol_add_comparison(
 
 # The rupture of fault-lsw.yaml through a solid that it damages, on one rank and on four, with the
 # Rusanov flux and the upwind one of the Godunov setting next to the fault: the two sides of a face
-# between two ranks take the same flux, from the same two traces, so the two runs are the same.
+# between two ranks take the same flux, from the same two traces, so the two runs are the same. In
+# the cells at the fault the damage grows until it saturates, at its critical damage of some 0.76,
+# after about 90 steps, and it varies inside them: were it to stop with the mean of the cell only,
+# its largest values would pass that critical damage, and the velocities, some 6 m/s here, would
+# overflow within the run.
 foreach (ranks 1 4)
   if (ranks EQUAL 1)
     set(suffix)
@@ -2350,14 +2354,14 @@ foreach (ranks 1 4)
       MESH fault48
       PARAMETERS rupture.par
       MATERIAL material-damage-rupture.yaml
-      STEPS 64
+      STEPS 128
       ${options}
       REQUIRE equations=damage
       SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
-          "equations.numflux='rusanov'"
-      FILES fault-lsw.yaml faultreceiver.dat
+          "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+      FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3" "alpha:1e-2"
+      ACTIVITY "SRs|SRd:1e-3" "alpha:0.4" "alpha:<0.9" "v1|v2|v3:<20"
       LABELS "smoke;mpi;dr;damage")
 endforeach()
 seissol_add_comparison(
