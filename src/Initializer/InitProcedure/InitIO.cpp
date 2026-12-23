@@ -660,6 +660,7 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance) {
   io::writer::ScheduledWriter schedWriter;
   schedWriter.name = "wavefield";
   schedWriter.interval = parameters.interval;
+  schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells, their time integrals and their plastic strain
   schedWriter.hostData = {};
   schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())
@@ -885,6 +886,7 @@ void setupSurfaceOutput(seissol::SeisSol& seissolInstance) {
   io::writer::ScheduledWriter schedWriter;
   schedWriter.name = "surface";
   schedWriter.interval = parameters.interval;
+  schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells at the surface, and its displacements
   schedWriter.hostData = {};
   schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())

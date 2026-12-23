@@ -123,6 +123,26 @@ TEST_CASE("readOutputParameters: the fault output follows the shared setting" *
   CHECK(params.elementwiseParameters.timeSeries == TimeSeriesMode::Incremental);
 }
 
+TEST_CASE("readOutputParameters: each mesh output lists further times of its own" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      wavefieldextratimes: '0.5 2'
+      surfaceextratimes: 1.25
+    elementwise:
+      extratimes: '3 4.5'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.extraTimes == std::vector<double>{0.5, 2});
+  CHECK(params.freeSurfaceParameters.extraTimes == std::vector<double>{1.25});
+  CHECK(params.elementwiseParameters.extraTimes == std::vector<double>{3, 4.5});
+}
+
 TEST_CASE("readOutputParameters: the fault output lists further times" *
           doctest::test_suite("initializer")) {
   const auto extraTimes = [](const std::string& elementwise) {

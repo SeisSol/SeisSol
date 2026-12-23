@@ -69,8 +69,7 @@ extraTimes
 ~~~~~~~~~~
 
 - **extratimes** lists further times (in s) to generate output at, separated by spaces, e.g. ``extratimes = 0.25 1.3 2.75``. By default, there are none.
-- The output every **printtimeinterval_sec** stays as it is; a time that coincides with it gives no second output. For output at the listed times (and the start and the end of the run) only, choose a **printtimeinterval_sec** beyond the end of the run.
-- The simulation ends a time step in all cells at every output, so further times change its time steps, and with them its results by the order of the discretization error.
+- The output every **printtimeinterval_sec** stays as it is. The wavefield and the free surface have lists of their own, see :ref:`output_times`.
 
 refinement
 ~~~~~~~~~~

@@ -98,6 +98,8 @@ struct FreeSurfaceOutputParameters {
   ProjectionMethod projection{ProjectionMethod::L2};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 enum class ReceiverOutputFormat { Csv, Hdf5 };
@@ -182,6 +184,8 @@ struct WaveFieldOutputParameters {
   ProjectionMethod projection{ProjectionMethod::Pointwise};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 struct OutputParameters {

@@ -188,6 +188,7 @@ iOutputMask = 0 0 0 0 0 0 1 1 1
 !                 |strain     |eta
 iPlasticityMask = 0 0 0 0 0 0 1
 TimeInterval = 2.                    ! Index of printed info at time
+wavefieldextratimes = 0.25 1.3       ! Further times at which the wavefield is written (optional)
 refinement = 1
 OutputRegionBounds = -20e3 20e3 -10e3 10e3 -20e3 0e3 !(optional) array that describes the region
 ! of the wave field that should be written. Specified as 'xmin xmax ymin ymax zmin zmax'
@@ -223,6 +224,7 @@ receiversamplechunk = 0              ! (hdf5 only) how far a storage chunk reach
 SurfaceOutput = 1
 SurfaceOutputRefinement = 1
 SurfaceOutputInterval = 2.0
+surfaceextratimes = 0.25 1.3         ! Further times at which the free surface is written (optional)
 ! (cf. wavefield)   |stress     |vel
 SurfaceOutputMask = 0 0 0 0 0 0 1 1 1
 

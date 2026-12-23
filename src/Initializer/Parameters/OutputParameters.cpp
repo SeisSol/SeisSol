@@ -230,13 +230,16 @@ FreeSurfaceOutputParameters
 
   const auto timeSeries = readTimeSeriesMode(reader, "surfacetimeseries", defaultTimeSeries);
 
+  const auto extraTimes = readTimes(reader, "surfaceextratimes");
+
   return FreeSurfaceOutputParameters{.enabled = enabled,
                                      .refinement = refinement,
                                      .interval = interval,
                                      .vtkorder = vtkorder,
                                      .outputMask = surfaceOutputMask,
                                      .projection = projection,
-                                     .timeSeries = timeSeries};
+                                     .timeSeries = timeSeries,
+                                     .extraTimes = extraTimes};
 }
 
 PickpointParameters readPickpointParameters(ParameterReader* baseReader) {
@@ -406,6 +409,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
 
   const auto timeSeries = readTimeSeriesMode(reader, "wavefieldtimeseries", defaultTimeSeries);
 
+  const auto extraTimes = readTimes(reader, "wavefieldextratimes");
+
   if (enabledPre.has_value()) {
     reader->warnDeprecated({"format"});
   }
@@ -422,7 +427,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
                                    .computeRotation = computeRotation,
                                    .computeStrain = computeStrain,
                                    .projection = projection,
-                                   .timeSeries = timeSeries};
+                                   .timeSeries = timeSeries,
+                                   .extraTimes = extraTimes};
 }
 
 OutputParameters readOutputParameters(ParameterReader* baseReader,
