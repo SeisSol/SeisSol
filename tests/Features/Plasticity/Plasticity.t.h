@@ -157,6 +157,17 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
     }
     CHECK(device.yield.nonzeroFlop == host.yield.nonzeroFlop);
   }
+
+  SUBCASE("The parts of the one kernel of the device make up all that it does") {
+    if constexpr (KernelHardwareFlopSource == HardwareFlopSource::DeviceKernels &&
+                  !std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
+      const auto parts = device.cell + device.check + device.yield;
+      const auto kernel = PerformanceEstimate::fromKernel<kernel::gpu_plasticity<Cfg>>();
+      CHECK(parts.hardwareFlop == kernel.hardwareFlop);
+      CHECK(parts.kernelBytes == kernel.kernelBytes);
+      CHECK(device.cell.hardwareFlop < device.check.hardwareFlop);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
