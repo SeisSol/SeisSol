@@ -783,16 +783,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
