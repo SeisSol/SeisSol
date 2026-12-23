@@ -24,5 +24,6 @@
 #include "Setup/ReadParameters.t.h"
 #include "Solver/AnisotropicSlipRate.t.h" // IWYU pragma: keep
 #include "Solver/FrictionSolverCommon.t.h"
+#include "Solver/ThermalPressurization.t.h" // IWYU pragma: keep
 #include "StressSources.t.h"
 #include "Typedefs.t.h"

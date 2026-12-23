@@ -834,9 +834,10 @@ class RateAndState {
 
   /// tau * V, the shear heating a point produces at the state of the step
   template <common::RangeType Type>
-  SEISSOL_HOSTDEVICE static real shearHeating(const FrictionLawContext<Cfg, Type>& ctx,
-                                              const RateAndStateStep<Cfg, Type>& step,
-                                              std::uint32_t pointIndex) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
+      shearHeating(const FrictionLawContext<Cfg, Type>& ctx,
+                   const RateAndStateStep<Cfg, Type>& step,
+                   std::uint32_t pointIndex) {
     return -ctx.data->mu[ctx.ltsFace][pointIndex] * step.normalStress[pointIndex] *
            step.localSlipRate[pointIndex];
   }

@@ -18,22 +18,52 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
 namespace seissol::dr::friction_law {
 
 /**
- * The affine law that one step of the thermal pressurization reduces to at the points of a range;
- * see ThermalPressurization::prepareFluidPressure. It belongs to the face that is evaluated, not to
- * the law, which serves all faces of the layer at once.
+ * What a step of the thermal pressurization keeps of the points of a range between its two walks
+ * over the wavenumber grid (ThermalPressurization::prepareFluidPressure and finalizeFluidPressure).
+ * It belongs to the face that is evaluated, not to the law, which serves all faces of the layer at
+ * once.
  */
 template <typename Cfg, common::RangeType Type>
 struct FluidPressureStep {
+  /// the affine law that the step reduces to
   PointValues<Cfg, Type> temperatureOffset{};
   PointValues<Cfg, Type> temperatureSlope{};
   PointValues<Cfg, Type> pressureOffset{};
   PointValues<Cfg, Type> pressureSlope{};
+
+  /// what the second walk needs of the tp::SpectralStep of a wavenumber
+  struct Mode {
+    PointValues<Cfg, Type> hydraulicDecay;
+    PointValues<Cfg, Type> thermalResponse;
+    PointValues<Cfg, Type> hydraulicResponse;
+
+    /// the step of a point, without its thermal decay
+    [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE tp::SpectralStep<Real<Cfg>>
+        at(std::uint32_t pointIndex) const {
+      return {.thermalDecay = 0,
+              .hydraulicDecay = hydraulicDecay[pointIndex],
+              .thermalResponse = thermalResponse[pointIndex],
+              .hydraulicResponse = hydraulicResponse[pointIndex]};
+    }
+  };
+
+  /// The number of wavenumbers whose Mode the first walk leaves for the second one, which computes
+  /// the Mode of the others again: on the host those of the default grid
+  /// (misc::DefaultTpGridPoints), on the device none, as its threads have no memory of their own
+  /// for them.
+  static constexpr std::uint32_t KeptModes =
+      Type == common::RangeType::CPU ? misc::DefaultTpGridPoints : 0;
+
+  /// the kept modes, and a last one that takes the others, which nothing reads
+  std::array<Mode, KeptModes + 1> modes{};
 };
 
 /**
@@ -59,7 +89,9 @@ struct FluidPressureStep {
  * for similar ones, more with each step; hence, the state here is \f$\Pi\f$ itself.
  *
  * Once for the host and the device: the wavenumber grid and the coefficients on it come with the
- * arguments of the step (FrictionLawArgs::tpGridPoints, ...).
+ * arguments of the step (FrictionLawArgs::tpGridPoints, ...). The loop over the points of the range
+ * lies inside of the one over the grid, so that the host evaluates the points of a face together,
+ * in vectors.
  */
 template <typename Cfg>
 class ThermalPressurization {
@@ -109,52 +141,58 @@ class ThermalPressurization {
                                                       std::uint32_t timeIndex,
                                                       StepCoefficients<Type>& step) {
     const auto& drParameters = ctx.data->drParameters;
-    const real deltaT = ctx.args->deltaT[timeIndex];
+    const GridLoop<Type> grid(ctx, timeIndex);
 
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      real temperatureDiffusion = 0.0;
-      real temperatureSlope = 0.0;
-      real pressureDiffusion = 0.0;
-      real pressureSlope = 0.0;
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> temperatureDiffusion{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> temperatureSlope{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> pressureDiffusion{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> pressureSlope{};
 
-      const GridLoop grid(ctx, deltaT, pointIndex);
+    constexpr std::uint32_t KeptModes = StepCoefficients<Type>::KeptModes;
+    for (std::uint32_t gridIndex = 0; gridIndex < grid.count; ++gridIndex) {
+      const auto wavenumber = grid.at(gridIndex);
+      auto& keptMode = step.modes[std::min(gridIndex, KeptModes)];
 
-      for (std::uint32_t tpGridPointIndex = 0; tpGridPointIndex < grid.count; ++tpGridPointIndex) {
-        const real squaredWavenumber =
-            misc::power<2>(grid.gridPoints[tpGridPointIndex] / grid.halfWidthShearZone);
-        const real thermalRate = grid.thermalDiffusivity * squaredWavenumber;
-        const real hydraulicRate = grid.hydraulicDiffusivity * squaredWavenumber;
-        const auto mode = tp::spectralStep(thermalRate, hydraulicRate, grid.deltaT);
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        const real thermalRate = grid.thermalRate[pointIndex] * wavenumber.squared;
+        const auto mode = grid.spectralStep(wavenumber, pointIndex);
 
         const real scaledInverseFourierCoefficient =
-            grid.inverseFourierCoefficients[tpGridPointIndex] / grid.halfWidthShearZone;
+            wavenumber.inverseFourierCoefficient * grid.inverseHalfWidth[pointIndex];
 
         // What the spectral state leaves without this step's shear heating: the temperature sets
         // out at the rate -a Theta.
-        const real theta = grid.theta[tpGridPointIndex * GridLoop::Stride];
-        const real pressure = grid.pressureSpectrum[tpGridPointIndex * GridLoop::Stride];
-        temperatureDiffusion +=
+        const real theta = wavenumber.theta[pointIndex];
+        const real pressure = wavenumber.pressureSpectrum[pointIndex];
+        temperatureDiffusion[pointIndex] +=
             scaledInverseFourierCoefficient * (theta + theta * mode.thermalDecay);
-        pressureDiffusion +=
+        pressureDiffusion[pointIndex] +=
             scaledInverseFourierCoefficient *
             (pressure + pressure * mode.hydraulicDecay -
              grid.undrainedTPResponse * thermalRate * theta * mode.hydraulicResponse);
 
         // The heating adds to that rate, and is linear in tau * V, so the whole dependence of the
         // step on the slip rate sits in one scalar and the grid does not have to be walked again.
-        // heatSource stores \exp(-\hat{l}^2 / 2) / \sqrt{2 \pi}
-        const real heating = scaledInverseFourierCoefficient * grid.heatSource[tpGridPointIndex];
-        temperatureSlope += heating * mode.thermalResponse;
-        pressureSlope += heating * mode.hydraulicResponse;
-      }
+        const real heating = scaledInverseFourierCoefficient * wavenumber.heatSource;
+        temperatureSlope[pointIndex] += heating * mode.thermalResponse;
+        pressureSlope[pointIndex] += heating * mode.hydraulicResponse;
 
-      // The state holds the pressure of the fluid, positive in compression; the fluid pressure of
-      // the solver has the sign of the stresses.
-      step.temperatureOffset[pointIndex] = temperatureDiffusion + drParameters.initialTemperature;
-      step.temperatureSlope[pointIndex] = temperatureSlope / grid.heatCapacity;
-      step.pressureOffset[pointIndex] = -pressureDiffusion + drParameters.initialPressure;
+        keptMode.hydraulicDecay[pointIndex] = mode.hydraulicDecay;
+        keptMode.thermalResponse[pointIndex] = mode.thermalResponse;
+        keptMode.hydraulicResponse[pointIndex] = mode.hydraulicResponse;
+      });
+    }
+
+    // The state holds the pressure of the fluid, positive in compression; the fluid pressure of
+    // the solver has the sign of the stresses.
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      step.temperatureOffset[pointIndex] =
+          temperatureDiffusion[pointIndex] + drParameters.initialTemperature;
+      step.temperatureSlope[pointIndex] = temperatureSlope[pointIndex] / grid.heatCapacity;
+      step.pressureOffset[pointIndex] =
+          -pressureDiffusion[pointIndex] + drParameters.initialPressure;
       step.pressureSlope[pointIndex] =
-          -(grid.undrainedTPResponse * pressureSlope / grid.heatCapacity);
+          -(grid.undrainedTPResponse * pressureSlope[pointIndex] / grid.heatCapacity);
     });
   }
 
@@ -180,14 +218,16 @@ class ThermalPressurization {
                         const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
     const auto ltsFace = ctx.ltsFace;
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      if (frozen != nullptr && (*frozen)[pointIndex] != 0) {
-        return;
-      }
+      // without a branch, see RateAndState::updateStateVariableIterative
+      const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
       const real tauV = shearHeating(pointIndex);
-      ctx.data->temperature[ltsFace][pointIndex] =
+      const real temperature =
           step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-      ctx.data->pressure[ltsFace][pointIndex] =
-          step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
+      const real pressure = step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
+      const real previousTemperature = ctx.data->temperature[ltsFace][pointIndex];
+      const real previousPressure = ctx.data->pressure[ltsFace][pointIndex];
+      ctx.data->temperature[ltsFace][pointIndex] = keep ? previousTemperature : temperature;
+      ctx.data->pressure[ltsFace][pointIndex] = keep ? previousPressure : pressure;
     });
   }
 
@@ -198,88 +238,124 @@ class ThermalPressurization {
                                                        const ShearHeatingT& shearHeating,
                                                        std::uint32_t timeIndex,
                                                        const StepCoefficients<Type>& step) {
-    const real deltaT = ctx.args->deltaT[timeIndex];
-    const auto ltsFace = ctx.ltsFace;
+    const GridLoop<Type> grid(ctx, timeIndex);
 
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> heating{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      const real tauV = shearHeating(pointIndex);
-
-      const GridLoop grid(ctx, deltaT, pointIndex);
-      const real heating = tauV / grid.heatCapacity;
-
-      for (std::uint32_t tpGridPointIndex = 0; tpGridPointIndex < grid.count; ++tpGridPointIndex) {
-        const real squaredWavenumber =
-            misc::power<2>(grid.gridPoints[tpGridPointIndex] / grid.halfWidthShearZone);
-        const real thermalRate = grid.thermalDiffusivity * squaredWavenumber;
-        const real hydraulicRate = grid.hydraulicDiffusivity * squaredWavenumber;
-        const auto mode = tp::spectralStep(thermalRate, hydraulicRate, grid.deltaT);
-
-        // Both transforms advance by increments that vanish at the steady state, in which the
-        // temperature loses what the heating brings: a mode that has got there stays there in any
-        // precision, rather than drifting by the mismatch of exp and expm1 in every step.
-        const real theta = grid.theta[tpGridPointIndex * GridLoop::Stride];
-        const real pressure = grid.pressureSpectrum[tpGridPointIndex * GridLoop::Stride];
-        const real temperatureRate =
-            heating * grid.heatSource[tpGridPointIndex] - thermalRate * theta;
-        grid.theta[tpGridPointIndex * GridLoop::Stride] =
-            theta + temperatureRate * mode.thermalResponse;
-        grid.pressureSpectrum[tpGridPointIndex * GridLoop::Stride] =
-            pressure + (pressure * mode.hydraulicDecay +
-                        grid.undrainedTPResponse * temperatureRate * mode.hydraulicResponse);
-      }
-
-      // the coefficients of the preceding pass describe this very state, so the output follows
-      // from them rather than from a second sum over the grid
-      ctx.data->temperature[ltsFace][pointIndex] =
-          step.temperatureOffset[pointIndex] + step.temperatureSlope[pointIndex] * tauV;
-      ctx.data->pressure[ltsFace][pointIndex] =
-          step.pressureOffset[pointIndex] + step.pressureSlope[pointIndex] * tauV;
+      heating[pointIndex] = shearHeating(pointIndex) / grid.heatCapacity;
     });
+
+    // what the first walk has kept, and the other wavenumbers
+    constexpr std::uint32_t KeptModes = StepCoefficients<Type>::KeptModes;
+    const std::uint32_t keptModes = std::min(grid.count, KeptModes);
+    for (std::uint32_t gridIndex = 0; gridIndex < keptModes; ++gridIndex) {
+      const auto wavenumber = grid.at(gridIndex);
+      const auto& mode = step.modes[gridIndex];
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        grid.advance(wavenumber, mode.at(pointIndex), heating[pointIndex], pointIndex);
+      });
+    }
+    for (std::uint32_t gridIndex = keptModes; gridIndex < grid.count; ++gridIndex) {
+      const auto wavenumber = grid.at(gridIndex);
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        const auto mode = grid.spectralStep(wavenumber, pointIndex);
+        grid.advance(wavenumber, mode, heating[pointIndex], pointIndex);
+      });
+    }
+
+    // the coefficients of the preceding pass describe this very state, so the output follows from
+    // them rather than from a second sum over the grid
+    applyShearHeating(ctx, shearHeating, step);
   }
 
   private:
   /**
-   * What the walk over the wavenumber grid of a point reads, taken from the context once before the
-   * walk. The walk calls exp and expm1, which, as far as the compiler knows, may change any memory
-   * that a pointer reaches, the context included; so it would load the parameters, the tables and
-   * the data of the point anew in every step of the grid, through the context, unless they are
-   * held in variables of the point's own.
+   * What the walk over the wavenumber grid of a face reads, taken from the context once before the
+   * walk, and the values of the points that do not depend on the wavenumber.
    */
+  template <common::RangeType Type>
   struct GridLoop {
-    /// the distance between the values of two neighboring wavenumbers of a point in the spectral
-    /// state (theta, pressureSpectrum)
-    static constexpr std::size_t Stride = misc::NumPaddedPoints<Cfg>;
-
     std::uint32_t count;
     real deltaT;
-    real thermalDiffusivity;
     real heatCapacity;
     real undrainedTPResponse;
-    real hydraulicDiffusivity;
-    real halfWidthShearZone;
     const real* __restrict gridPoints;
     const real* __restrict inverseFourierCoefficients;
     const real* __restrict heatSource;
-    /// the spectral state of the point at the first wavenumber
-    real* __restrict theta;
-    real* __restrict pressureSpectrum;
+    /// the spectral state of the face, by the wavenumber and the point
+    real (*__restrict theta)[misc::NumPaddedPoints<Cfg>];
+    real (*__restrict pressureSpectrum)[misc::NumPaddedPoints<Cfg>];
 
-    template <common::RangeType Type>
-    SEISSOL_HOSTDEVICE GridLoop(const FrictionLawContext<Cfg, Type>& ctx,
-                                real stepDeltaT,
-                                std::uint32_t pointIndex)
-        : count(ctx.data->drParameters.tpGridPoints), deltaT(stepDeltaT),
-          thermalDiffusivity(ctx.data->drParameters.thermalDiffusivity),
+    /// 1 / w
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> inverseHalfWidth{};
+    /// alpha_th / w^2 and alpha_hy / w^2: times the square of a wavenumber of the grid, the rates
+    /// at which it decays
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> thermalRate{};
+    alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> hydraulicRate{};
+
+    /// what the points of the face have in common at a wavenumber, and their spectral state there
+    struct Wavenumber {
+      real squared;
+      real inverseFourierCoefficient;
+      /// \exp(-\hat{l}^2 / 2) / \sqrt{2 \pi}
+      real heatSource;
+      real* __restrict theta;
+      real* __restrict pressureSpectrum;
+    };
+
+    SEISSOL_HOSTDEVICE GridLoop(const FrictionLawContext<Cfg, Type>& ctx, std::uint32_t timeIndex)
+        : count(ctx.data->drParameters.tpGridPoints), deltaT(ctx.args->deltaT[timeIndex]),
           heatCapacity(ctx.data->drParameters.heatCapacity),
           undrainedTPResponse(ctx.data->drParameters.undrainedTPResponse),
-          hydraulicDiffusivity(ctx.data->hydraulicDiffusivity[ctx.ltsFace][pointIndex]),
-          halfWidthShearZone(ctx.data->halfWidthShearZone[ctx.ltsFace][pointIndex]),
           gridPoints(ctx.args->tpGridPoints),
           inverseFourierCoefficients(ctx.args->tpInverseFourierCoefficients),
-          heatSource(ctx.args->heatSource),
-          theta(&ctx.data->theta[static_cast<std::size_t>(ctx.ltsFace) * count][pointIndex]),
-          pressureSpectrum(&ctx.data->pressureSpectrum[static_cast<std::size_t>(ctx.ltsFace) *
-                                                       count][pointIndex]) {}
+          heatSource(ctx.args->heatSource), theta(&ctx.data->theta[ctx.ltsFace * count]),
+          pressureSpectrum(&ctx.data->pressureSpectrum[ctx.ltsFace * count]) {
+      const real thermalDiffusivity = ctx.data->drParameters.thermalDiffusivity;
+      const auto* __restrict hydraulicDiffusivity = ctx.data->hydraulicDiffusivity[ctx.ltsFace];
+      const auto* __restrict halfWidthShearZone = ctx.data->halfWidthShearZone[ctx.ltsFace];
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        const real inverse = static_cast<real>(1.0) / halfWidthShearZone[pointIndex];
+        inverseHalfWidth[pointIndex] = inverse;
+        thermalRate[pointIndex] = thermalDiffusivity * inverse * inverse;
+        hydraulicRate[pointIndex] = hydraulicDiffusivity[pointIndex] * inverse * inverse;
+      });
+    }
+
+    [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE Wavenumber
+        at(std::uint32_t gridIndex) const {
+      return {.squared = misc::power<2>(gridPoints[gridIndex]),
+              .inverseFourierCoefficient = inverseFourierCoefficients[gridIndex],
+              .heatSource = heatSource[gridIndex],
+              .theta = theta[gridIndex],
+              .pressureSpectrum = pressureSpectrum[gridIndex]};
+    }
+
+    [[nodiscard]] SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE tp::SpectralStep<real>
+        spectralStep(const Wavenumber& wavenumber, std::uint32_t pointIndex) const {
+      return tp::spectralStep(thermalRate[pointIndex] * wavenumber.squared,
+                              hydraulicRate[pointIndex] * wavenumber.squared,
+                              deltaT);
+    }
+
+    /// Advances the spectral state of a point by the step `mode` with the heating `heating`
+    /// (tau V / (rho c)).
+    SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE void advance(const Wavenumber& wavenumber,
+                                                          const tp::SpectralStep<real>& mode,
+                                                          real heating,
+                                                          std::uint32_t pointIndex) const {
+      // Both transforms advance by increments that vanish at the steady state, in which the
+      // temperature loses what the heating brings: a mode that has got there stays there in any
+      // precision, rather than drifting by the mismatch of exp and expm1 in every step.
+      const real theta = wavenumber.theta[pointIndex];
+      const real pressure = wavenumber.pressureSpectrum[pointIndex];
+      const real temperatureRate =
+          heating * wavenumber.heatSource - thermalRate[pointIndex] * wavenumber.squared * theta;
+      wavenumber.theta[pointIndex] = theta + temperatureRate * mode.thermalResponse;
+      wavenumber.pressureSpectrum[pointIndex] =
+          pressure + (pressure * mode.hydraulicDecay +
+                      undrainedTPResponse * temperatureRate * mode.hydraulicResponse);
+    }
   };
 };
 

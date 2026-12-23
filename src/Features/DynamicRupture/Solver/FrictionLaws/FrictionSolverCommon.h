@@ -10,6 +10,7 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
+#include "Core/Common/Marker.h"
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
@@ -1073,21 +1074,22 @@ struct SlipRateSolution {
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
  * result without damping and pressurization reduces to V = (|tau0| - S) / eta.
  *
- * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
- * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a
- * loop, it compiles a call that returns a struct with default member initializers in memory as if
- * the call never wrote the struct -- it drops the call, and what the loop computes from the struct
- * comes out as zero or NaN.
+ * The solution goes out through a reference, not as the return value: where NVHPC (24.9 and 26.9
+ * alike) does not inline this function into the `omp simd` loop of the CPU friction law, it
+ * compiles a call that returns a struct with default member initializers in memory as if the call
+ * never wrote the struct -- it drops the call, and what the loop computes from the struct comes out
+ * as zero or NaN.
  */
 template <typename Cfg, typename StrengthT, typename DampingT>
-SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
-                                             const ImpedanceMatrices<Cfg>& impedanceMatrices,
-                                             Real<Cfg> traction1,
-                                             Real<Cfg> traction2,
-                                             Real<Cfg> tractionMagnitude,
-                                             const StrengthT& strength,
-                                             const DampingT& damping,
-                                             SlipRateSolution<Cfg>& solution) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE void
+    solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
+                  const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                  Real<Cfg> traction1,
+                  Real<Cfg> traction2,
+                  Real<Cfg> tractionMagnitude,
+                  const StrengthT& strength,
+                  const DampingT& damping,
+                  SlipRateSolution<Cfg>& solution) {
   const Real<Cfg> invAbsolute = misc::inverseMagnitude(tractionMagnitude);
   // Only an anisotropic material changes them below, which the check does not see in the others.
   // NOLINTBEGIN(misc-const-correctness)

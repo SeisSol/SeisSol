@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_PHYSICS_TPCOMMON_H_
 
 #include "Core/Common/Marker.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Misc.h"
 
 #include <algorithm>
@@ -119,16 +120,16 @@ struct SpectralStep {
 /// The mean of \f$e^{-s}\f$ over \f$[0, x]\f$ for \f$x \geq 0\f$, from `decay` =
 /// \f$e^{-x} - 1\f$.
 template <typename RealT>
-SEISSOL_HOSTDEVICE inline RealT meanDecay(RealT x, RealT decay) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE RealT meanDecay(RealT x, RealT decay) {
   return x > 0 ? -decay / x : static_cast<RealT>(1.0);
 }
 
 /// The SpectralStep of the width `deltaT` for the rates a (thermal) and h (hydraulic) >= 0.
 template <typename RealT>
-SEISSOL_HOSTDEVICE inline SpectralStep<RealT>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE SpectralStep<RealT>
     spectralStep(RealT thermalRate, RealT hydraulicRate, RealT deltaT) {
-  const RealT thermalDecay = std::expm1(-thermalRate * deltaT);
-  const RealT hydraulicDecay = std::expm1(-hydraulicRate * deltaT);
+  const RealT thermalDecay = vmath::expm1(-thermalRate * deltaT);
+  const RealT hydraulicDecay = vmath::expm1(-hydraulicRate * deltaT);
 
   // the second integral is (exp(-a dt) - exp(-h dt)) / (h - a); with the slower decay taken out,
   // nothing cancels
@@ -137,7 +138,7 @@ SEISSOL_HOSTDEVICE inline SpectralStep<RealT>
   return {thermalDecay,
           hydraulicDecay,
           deltaT * meanDecay(thermalRate * deltaT, thermalDecay),
-          deltaT * slowerDecay * meanDecay(difference, std::expm1(-difference))};
+          deltaT * slowerDecay * meanDecay(difference, vmath::expm1(-difference))};
 }
 
 } // namespace seissol::dr::friction_law::tp
