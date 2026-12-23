@@ -311,6 +311,30 @@ TEST_CASE_TEMPLATE("DR TPCommon in working precision" * doctest::test_suite("dyn
   }
 }
 
+// ---------------------------------------------------------------------------
+// diffusivitiesDiffer
+// ---------------------------------------------------------------------------
+
+TEST_CASE_TEMPLATE("DR TPCommon diffusivitiesDiffer" * doctest::test_suite("dynamicrupture"),
+                   RealT,
+                   float,
+                   double) {
+  using namespace tptest;
+  const auto thermal = static_cast<RealT>(1.0e-6);
+
+  // no pressure can be computed from equal diffusivities, and hardly one from neighboring values
+  CHECK_FALSE(tp::diffusivitiesDiffer(thermal, thermal));
+  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(1)), thermal));
+  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(0)), thermal));
+
+  // one per cent apart, on either side, is far enough in any precision
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.01e-6), thermal));
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(0.99e-6), thermal));
+  // TPV105, and a fault that conducts heat better than fluid
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(4.0e-4), thermal));
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.0e-7), thermal));
+}
+
 } // namespace seissol::unit_test
 
 #endif // SEISSOL_TESTS_DYNAMICRUPTURE_FRICTIONLAWS_TPCOMMON_T_H_

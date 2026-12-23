@@ -14,6 +14,7 @@
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
+#include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -273,9 +274,23 @@ void ThermalPressurizationInitializer::deriveInitialState(DynamicRupture::Storag
           layer.var<LTSThermalPressurization::Pressure>(Cfg());
       auto* theta = layer.var<LTSThermalPressurization::Theta>(Cfg());
       auto* sigma = layer.var<LTSThermalPressurization::Sigma>(Cfg());
+      const real(*hydraulicDiffusivity)[misc::NumPaddedPoints<Cfg>] =
+          layer.var<LTSThermalPressurization::HydraulicDiffusivity>(Cfg());
+      const auto thermalDiffusivity = static_cast<real>(drParameters_->thermalDiffusivity);
 
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
+          if (!friction_law::tp::diffusivitiesDiffer(hydraulicDiffusivity[ltsFace][pointIndex],
+                                                     thermalDiffusivity)) {
+            logError()
+                << utils::nospace << "A point of the fault has the hydraulic diffusivity "
+                << hydraulicDiffusivity[ltsFace][pointIndex]
+                << " (tp_hydraulicDiffusivity), which is too close to the thermal diffusivity "
+                << thermalDiffusivity
+                << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
+                   "of their difference. Let the two differ by more than "
+                << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %.";
+          }
           temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
           pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
           for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < drParameters_->tpGridPoints;
