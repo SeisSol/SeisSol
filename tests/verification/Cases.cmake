@@ -1147,9 +1147,9 @@ seissol_add_rupture(NAME rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP})
 
 # On a GPU, these laws may solve the time points of a step at once, instead of one after the other:
-# the same equations, to the tolerance of the solve. The host always takes the latter. (In single
-# precision, the slip along the dip is the largest deviation, up to 2% with the fvw law: it stays
-# four orders of magnitude below the slip along the strike, whose rounding it takes.)
+# the same equations, to the tolerance of the solve: by up to 1.2e-8 in double precision, 8e-5 in
+# single, at the orders 4 to 8. The host always takes the latter. The slip along the dip stays four
+# orders of magnitude below the one along the strike, whose rounding it takes, hence the scale.
 foreach (law aging:3 slip:4 svw:7 fvw:103)
   string(REPLACE ":" ";" law ${law})
   list(GET law 0 name)
@@ -1170,8 +1170,8 @@ foreach (law aging:3 slip:4 svw:7 fvw:103)
       REFERENCE rupture-rs-${name}
       CANDIDATE rupture-rs-${name}-coupled
       TOLERANCE 1e-6
-      SINGLE_TOLERANCE 5e-2
-      SCALE column
+      SINGLE_TOLERANCE 1e-3
+      SCALE vector
       LABELS "identity;dr")
 endforeach()
 
