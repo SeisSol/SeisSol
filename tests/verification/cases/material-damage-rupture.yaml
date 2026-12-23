@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-damage-fault1d.yaml with a damage that grows fast enough
+# (Cd) for the strain around a rupture to damage it within milliseconds.
+!ConstantMap
+map:
+  rho: 2700.0
+  lambda0: 32400000000.0
+  mu0: 32400000000.0
+  gammaR: 37000000000.0
+  xi0: 0.75
+  Cd: 1.0e-1
+  eps_xx0: 0.0
+  eps_yy0: 0.0
+  eps_zz0: 0.0
+  eps_xy0: 0.0
+  eps_yz0: 0.0
+  eps_xz0: 0.0

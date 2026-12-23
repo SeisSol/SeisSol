@@ -424,7 +424,8 @@ frictional work in the energy output weighs the tractions of the two sides with
 it as well. In the elastic limit the matrix is the isotropic one of the face,
 and the rupture reproduces the linear elastic one on the same mesh and with the
 same clustering to better than 0.2 percent in rupture time, peak slip rate and
-final slip.
+final slip. A rupture through a solid that it damages comes out the same bit for
+bit on one rank and on four (``bitwise-damage-rupture-mpi4``).
 
 A scenario that states the fault background twice will count it twice. The
 friction law compares the fault file's initial stress plus the interpolated

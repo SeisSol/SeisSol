@@ -2231,6 +2231,39 @@ seissol_add_comparison(
     RECEIVERS volume
     LABELS "bitwise;restart;dr;damage")
 
+# The rupture of fault-lsw.yaml through a solid that it damages, on one rank and on four, with the
+# Rusanov flux and the upwind one of the Godunov setting next to the fault: the two sides of a face
+# between two ranks take the same flux, from the same two traces, so the two runs are the same.
+foreach (ranks 1 4)
+  if (ranks EQUAL 1)
+    set(suffix)
+    set(options)
+  else()
+    set(suffix "-mpi${ranks}")
+    set(options RANKS ${ranks})
+  endif()
+  seissol_add_minitest(
+      NAME damage-rupture${suffix}
+      MESH fault48
+      PARAMETERS rupture.par
+      MATERIAL material-damage-rupture.yaml
+      STEPS 64
+      ${options}
+      REQUIRE equations=damage
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "equations.numflux='rusanov'"
+      FILES fault-lsw.yaml faultreceiver.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3" "alpha:1e-2"
+      LABELS "smoke;mpi;dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-mpi4
+    REFERENCE damage-rupture
+    CANDIDATE damage-rupture-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;damage")
+
 # The same two on fault1d-curved, whose fault bends with its cells (CURVILINEAR, the companion
 # damage-<o>-<p>-curved): the background of the fault file is turned into the frame of each point of
 # the fault, and the held one is formed in that frame from the strain of the material, so that the
