@@ -367,10 +367,12 @@ class RateAndStateBase : public BaseFrictionLaw<RateAndStateBase<Derived, TPMeth
         dMuF[pointIndex] = static_cast<Derived*>(this)->updateMuDerivative(
             pointIndex, slipRateTest[pointIndex], details);
 
-        // derivative of g
-        dG[pointIndex] = -this->impAndEta_[ltsFace].invEtaS *
-                             (std::fabs(normalStress[pointIndex]) * dMuF[pointIndex]) -
-                         static_cast<real>(1.0);
+        // derivative of g. The stress goes with the impedance first: times the derivative of the
+        // friction coefficient at the lower limit of the slip rate, it exceeds single precision.
+        dG[pointIndex] =
+            -(this->impAndEta_[ltsFace].invEtaS * std::fabs(normalStress[pointIndex])) *
+                dMuF[pointIndex] -
+            static_cast<real>(1.0);
         // newton update
         const real tmp3 = g[pointIndex] / dG[pointIndex];
         slipRateTest[pointIndex] = std::max(rs::almostZero(), slipRateTest[pointIndex] - tmp3);

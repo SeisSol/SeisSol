@@ -43,6 +43,20 @@ struct Settings {
 };
 
 /**
+  Computes sqrt(x**2 + y**2) for x, y >= 0 that are not both zero, with the squares relative to the
+  larger of the two. In single precision, those of x = V / (2 V_0) and y = exp(-psi / a) on their
+  own vanish for a locked fault: a slip rate that has once dropped to its lower limit stays there,
+  as the derivative of the friction coefficient is infinite then.
+ */
+#pragma omp declare simd
+template <typename T>
+SEISSOL_HOSTDEVICE constexpr T hypotenuse(T x, T y) {
+  const T larger = std::max(x, y);
+  const T ratio = std::min(x, y) / larger;
+  return larger * std::sqrt(1 + ratio * ratio);
+}
+
+/**
   Computes asinh(x * exp(c)). Reason is: exp(c) can grow really large (too large for float);
   but actually asinh(exp(c)) \approx c for large c.
 
@@ -76,7 +90,7 @@ SEISSOL_HOSTDEVICE constexpr T arsinhexp(T x, T expLog, T exp) {
     }
     const T xa = std::abs(x);
     const T xs = x >= 0 ? 1 : -1;
-    return xs * (expLog + std::log(xa + std::sqrt(xa * xa + exp * exp)));
+    return xs * (expLog + std::log(xa + hypotenuse(xa, exp)));
   } else {
     if (expLog > 0) {
       exp = 1 / exp;
@@ -120,7 +134,7 @@ SEISSOL_HOSTDEVICE constexpr T arsinhexpDerivative(T x, T expLog, T exp) {
     if (expLog <= 0) {
       exp = 1 / exp;
     }
-    return 1 / std::sqrt(x * x + exp * exp);
+    return 1 / hypotenuse(std::abs(x), exp);
   } else {
     if (expLog > 0) {
       exp = 1 / exp;

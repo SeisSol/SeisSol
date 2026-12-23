@@ -258,7 +258,9 @@ class RateAndStateBase : public BaseFrictionSolver<RateAndStateBase<Derived, TPM
       }
 
       dMuF = Derived::updateMuDerivative(ctx, slipRateTest, details);
-      dG = -invEtaS * (std::fabs(normalStress) * dMuF) - static_cast<real>(1.0);
+      // the stress goes with the impedance first: times the derivative of the friction coefficient
+      // at the lower limit of the slip rate, it exceeds single precision
+      dG = -(invEtaS * std::fabs(normalStress)) * dMuF - static_cast<real>(1.0);
       slipRateTest = std::max(friction_law::rs::almostZero(), slipRateTest - (g / dG));
     }
 
