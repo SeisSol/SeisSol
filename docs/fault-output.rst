@@ -99,6 +99,9 @@ Here's what each bit in the OutputMask array represents:
 With thermal pressurization, **P_n** and **Pn0** are the effective normal stress: they include the pore pressure **P_f**, which SeisSol keeps in the sign convention of the stresses, as :math:`-p` for a pore fluid pressure :math:`p`.
 **P_f** starts at :code:`tp_iniPressure` and decreases as the shear heating pressurizes the fluid, and **Pn0** is the total normal stress minus **P_f** (see :ref:`thermal pressurization<thermal-pressurization>`).
 
+In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of the medium, although the friction acts on the normal stress with it (see :ref:`faults in porous media<faults-in-porous-media>`).
+The strength of the fault is therefore not **Mud** times **Pn0** there.
+
 Tractions of kinematic sources
 ------------------------------
 
