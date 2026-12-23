@@ -210,7 +210,7 @@ TEST_CASE_TEMPLATE("DR RateAndState the slip-rate floor keeps the law representa
 // logMaxExp
 // ---------------------------------------------------------------------------
 
-TEST_CASE("DR RateAndState logMaxExp leaves room for one binade" *
+TEST_CASE("DR RateAndState logMaxExp leaves room for a factor of two" *
           doctest::test_suite("dynamicrupture")) {
   using rstest::rs::logMaxExp;
 
@@ -220,8 +220,8 @@ TEST_CASE("DR RateAndState logMaxExp leaves room for one binade" *
   }
 
   SUBCASE("With a factor of two to spare") {
-    // the bound on |x| in arsinhexp comes from frexp and may overshoot the true magnitude by up to
-    // one binade, so the product may be twice what the guard admitted
+    // arsinhexp admits a product up to this size: neither the rounding of its bound nor the one of
+    // the factors may take it out of range
     CHECK(std::isfinite(2.0F * std::exp(logMaxExp<float>())));
     CHECK(std::isfinite(2.0 * std::exp(logMaxExp<double>())));
   }
@@ -231,6 +231,12 @@ TEST_CASE("DR RateAndState logMaxExp leaves room for one binade" *
     // not yet exact
     CHECK(logMaxExp<float>() > 80.0F);
     CHECK(logMaxExp<double>() > 690.0);
+  }
+
+  SUBCASE("maxExp is its exponential") {
+    using rstest::rs::maxExp;
+    CHECK(maxExp<float>() == doctest::Approx(std::exp(logMaxExp<float>())).epsilon(1e-6));
+    CHECK(maxExp<double>() == doctest::Approx(std::exp(logMaxExp<double>())).epsilon(1e-13));
   }
 }
 
@@ -334,9 +340,8 @@ TEST_CASE("DR RateAndState arsinhexp symmetry and endpoints" *
   using namespace rstest;
 
   SUBCASE("Odd in x") {
-    // the asymptotic branch takes |x| and reapplies the sign, and frexp reads the same exponent
-    // for either sign, so that branch is exactly odd; the other inherits whatever symmetry the
-    // library asinh has
+    // the asymptotic branch takes |x| and reapplies the sign, and the choice of the branch takes
+    // |x| as well, so that branch is exactly odd; the other inherits whatever symmetry asinh has
     for (const double c : sampleCExpLog<double>()) {
       for (const double x : {1e-20, 1e-6, 1.0, 1e6}) {
         CAPTURE(c);
@@ -375,9 +380,9 @@ TEST_CASE_TEMPLATE("DR RateAndState arsinhexp is continuous across its switch",
                    float,
                    double) { // NOLINT
   using namespace rstest;
-  // The guard compares c + max(exponent of x, 0) log 2 against logMaxExp. A wrong branch, or a
-  // formula that is not yet asymptotic where it is used, appears as a step at the boundary rather
-  // than as a drift, so the boundary is crossed densely in both of the variables that move it.
+  // The guard compares c with logMaxExp, and |x| exp(c) with maxExp. A wrong branch, or a formula
+  // that is not yet asymptotic where it is used, appears as a step at the boundary rather than as a
+  // drift, so the boundary is crossed densely in both of the variables that move it.
   const double tolerance = std::is_same_v<T, float> ? 1e-6 : 1e-14;
   const auto limit = static_cast<double>(rs::logMaxExp<T>());
 
@@ -409,8 +414,7 @@ TEST_CASE_TEMPLATE("DR RateAndState arsinhexp is continuous across its switch",
   SUBCASE("In c, at a large x") { sweep(1e6, limit - 20.0, limit + 5.0, 1e-3); }
 
   SUBCASE("In the exponent of x, at a fixed c") {
-    // with c just below the limit, the switch happens as soon as x passes the first binade that
-    // lifts the product out of range
+    // with c just below the limit, the switch happens as soon as x lifts the product out of range
     double worst = 0.0;
     double worstX = 0.0;
     for (int i = -400; i <= 400; ++i) {
@@ -743,6 +747,19 @@ TEST_CASE("DR RateAndState logsinhOver" * doctest::test_suite("dynamicrupture"))
                           -1.0 / static_cast<double>(slipRate)) < 1e-5);
     }
   }
+}
+
+TEST_CASE("DR RateAndState positivePart" * doctest::test_suite("dynamicrupture")) {
+  using rstest::Dual;
+  using rstest::rs::positivePart;
+  CHECK(positivePart(2.5) == 2.5);
+  CHECK(positivePart(-2.5) == 0.0);
+  CHECK(positivePart(0.0F) == 0.0F);
+  // the derivative belongs to the side that is taken
+  CHECK(positivePart(Dual<double>(2.5, 3.0)).value == 2.5);
+  CHECK(positivePart(Dual<double>(2.5, 3.0)).derivative == 3.0);
+  CHECK(positivePart(Dual<double>(-2.5, 3.0)).value == 0.0);
+  CHECK(positivePart(Dual<double>(-2.5, 3.0)).derivative == 0.0);
 }
 
 TEST_CASE("DR RateAndState relaxationWeight" * doctest::test_suite("dynamicrupture")) {

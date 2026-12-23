@@ -10,12 +10,12 @@
 
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Numerical/VectorMath.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/SlowVelocityWeakeningLaw.h"
 
-#include <cmath>
 #include <cstdint>
 
 namespace seissol::dr::friction_law {
@@ -24,6 +24,7 @@ template <typename Cfg, typename TPMethod>
 class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPMethod> {
   public:
   using real = Real<Cfg>;
+  using Parameters = RateAndStateParameters<Cfg>;
 
   /**
    * Integrates the state variable ODE in time
@@ -38,16 +39,16 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
    * @return \f$ \Psi(t) \f$
    */
   /// generic over the scalar the slip rate arrives in; see SlowVelocityWeakeningLaw::StateScalar
-  template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE static S stateVariableAt(const FrictionLawContext<Cfg, Type>& ctx,
-                                              std::uint32_t pointIndex,
-                                              real stateVarReference,
-                                              real timeIncrement,
-                                              S localSlipRate) {
-    using std::exp;
-    using std::expm1;
-    using std::log;
-    const real localSl0 = ctx.data->sl0[ctx.ltsFace][pointIndex];
+  template <typename S>
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stateVariableAt(const Parameters& parameters,
+                                                                    std::uint32_t pointIndex,
+                                                                    real stateVarReference,
+                                                                    real timeIncrement,
+                                                                    S localSlipRate) {
+    using vmath::exp;
+    using vmath::expm1;
+    using vmath::log;
+    const real localSl0 = parameters.sl0[pointIndex];
     const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
     const S exp1m = -expm1(preexp1);
     // (L / V) (V Psi / L)^e is the weighted geometric mean of L / V and Psi, with the weights
@@ -65,8 +66,8 @@ class SlipLaw : public SlowVelocityWeakeningLaw<Cfg, SlipLaw<Cfg, TPMethod>, TPM
     // every change of the state below a few parts in a million per step: much of the slow phase
     // before a rupture. The first weight goes through expm1, because 1 - exp(-z) cancels wherever
     // the relaxation is slight.
-    const S logQuotient = S(std::log(localSl0)) - log(localSlipRate);
-    return S(stateVarReference) * exp(exp1m * (logQuotient - S(std::log(stateVarReference))));
+    const S logQuotient = S(vmath::log(localSl0)) - log(localSlipRate);
+    return S(stateVarReference) * exp(exp1m * (logQuotient - S(vmath::log(stateVarReference))));
   }
 };
 

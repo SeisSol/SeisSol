@@ -15,6 +15,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
+#include "Core/Numerical/VectorMath.h"
 #include "GeneratedCode/init.h"
 
 #include <array>
@@ -187,7 +188,7 @@ template <typename T, typename... Tn>
 SEISSOL_HOSTDEVICE constexpr T magnitude(T t1, Tn... tn) {
   static_assert((std::is_same_v<T, Tn> && ...), "All types need to be equal.");
   if constexpr (sizeof...(Tn) == 1) {
-    return std::hypot(t1, tn...);
+    return vmath::hypot(t1, tn...);
   }
   return std::sqrt(square(t1, tn...));
 }
@@ -272,7 +273,9 @@ constexpr std::size_t MaxStressSources = MaxNucleations + 1;
  * not monotone, or one that returns to zero, would be as admissible here as the smooth step is.
  */
 template <typename RealT>
-SEISSOL_HOSTDEVICE inline RealT stressSourceFraction(RealT time, RealT t0, RealT s0) {
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE RealT stressSourceFraction(RealT time,
+                                                                    RealT t0,
+                                                                    RealT s0) {
   if (t0 <= 0) {
     // without a rise time, a source is in full effect from its onset on
     return time >= s0 ? static_cast<RealT>(1.0) : static_cast<RealT>(0.0);
