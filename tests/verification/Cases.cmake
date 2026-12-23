@@ -2030,6 +2030,27 @@ seissol_add_damage_wave(
     REQUIRE "variant=curved"
     LABELS "smoke")
 
+# The waves of matched-* (see seissol_add_matched_waves) through the damaged solid in its elastic
+# limit, a damage of zero that does not grow, where the stress is linear in the strain: with the
+# damaged solid on both sides of the plane, and with an elastic solid or a fluid on one of them. A
+# damaged cell transports its stress in an expansion of its own, in Legendre polynomials over the
+# step (see docs/damage.rst), of which a cell with smaller steps takes its part.
+foreach (pair
+    damage-o4-f64:damage-o4-f64:solid-solid
+    damage-o6-f64:damage-o6-f64:solid-solid
+    damage-o6-f32:damage-o6-f32:solid-solid
+    damage-o4-f64:elastic-o4-f64:solid-solid
+    damage-o6-f64:elastic-o6-f64:solid-solid
+    elastic-o6-f64:damage-o6-f64:solid-solid
+    damage-o4-f64:acoustic-o4-f64:solid-fluid
+    damage-o6-f64:acoustic-o6-f64:solid-fluid)
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${media})
+endforeach()
+
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
 # jump of the strain as large as the pre-strain, whose waves are shocks and
 # rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear

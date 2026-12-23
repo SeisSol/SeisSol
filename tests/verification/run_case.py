@@ -4298,8 +4298,10 @@ def _command_waves(args):
     initial state splits into where the media match, that is, have the speed c
     and the impedance Z all over: v1 = f(x - c t) + g(x + c t), and s_xx, or the
     pressure of a fluid, is Z (g - f). The state is one of polynomials in x, the
-    stresses along the plane are half of s_xx, and all else is zero. What the
-    fluid in the pores of a medium does is not compared."""
+    stresses along the plane are half of s_xx, and all else is zero. A damaged
+    solid records its strain, eps_xx = s_xx / (Z c) alone, and a damage and a
+    breakage, which stay zero. What the fluid in the pores of a medium does is
+    not compared."""
     import numpy as np
 
     result = {"name": f"exact-{args.name}"}
@@ -4320,8 +4322,11 @@ def _command_waves(args):
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
+    modulus = args.impedance * args.speed
+    zero = ("v2", "v3", "s_xy", "s_yz", "s_xz", "eps_yy", "eps_zz", "eps_xy")
+    zero += ("eps_yz", "eps_xz", "alpha", "breakage")
     deviations = {}
-    scales = {"velocity": 0.0, "stress": 0.0}
+    velocities = stresses = 0.0
     for path in paths:
         names, rows = read_receiver(path)
         rows = np.array(rows)
@@ -4329,7 +4334,7 @@ def _command_waves(args):
         way = args.speed * rows[:, names.index("Time")]
         forward, backward = ahead(x - way), back(x + way)
         normal = args.impedance * (backward - forward)
-        exact = dict.fromkeys(("v2", "v3", "s_xy", "s_yz", "s_xz"), 0.0)
+        exact = dict.fromkeys(zero, 0.0)
         exact.update(
             {
                 "v1": forward + backward,
@@ -4337,20 +4342,23 @@ def _command_waves(args):
                 "s_yy": normal / 2.0,
                 "s_zz": normal / 2.0,
                 "pprime": normal,
+                "eps_xx": normal / modulus,
             }
         )
-        scales["velocity"] = max(scales["velocity"], np.max(np.abs(exact["v1"])))
-        scales["stress"] = max(scales["stress"], np.max(np.abs(normal)))
+        velocities = max(velocities, np.max(np.abs(exact["v1"])))
+        stresses = max(stresses, np.max(np.abs(normal)))
         for column, name in enumerate(map(quantity_of, names)):
             if name in exact:
                 deviation = np.max(np.abs(rows[:, column] - exact[name]))
                 deviations[name] = _larger(deviations.get(name, 0.0), float(deviation))
+    # relative to the largest of its kind, the damage and the breakage to one
+    scales = {"v": velocities, "s": stresses, "p": stresses, "e": stresses / modulus}
     deviations = {
-        name: float(value / scales["velocity" if name.startswith("v") else "stress"])
+        name: float(value / scales.get(name[0], 1.0))
         for name, value in deviations.items()
     }
     print(
-        "deviations from the two waves, relative to the largest velocity and stress: "
+        "deviations from the two waves, relative to the largest velocity, stress and strain: "
         + ", ".join(f"{name}={value:.3g}" for name, value in deviations.items())
     )
     problems = [

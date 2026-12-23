@@ -11,9 +11,10 @@
 # Z (g - f). Both are cubic in x and t, which a method of order 4 or above
 # solves for without an error: any difference to the solution is one of the
 # rounding, or a mistake. The stresses along the plane of the waves are half of
-# s_xx, as in a solid with lambda = 2 mu.
+# s_xx, as in a solid with lambda = 2 mu. A damaged solid takes its strain,
+# eps_xx = s_xx / (Z c), and neither damage nor breakage.
 !Switch
-[v1, s_xx, s_yy, s_zz, pprime]: !AffineMap
+[v1, s_xx, s_yy, s_zz, pprime, eps_xx]: !AffineMap
   matrix:
     x: [1.0, 0.0, 0.0]
   translation:
@@ -25,7 +26,8 @@
       s_yy: [-1.1e-2, -5.0e-2, -35.0, 500.0]
       s_zz: [-1.1e-2, -5.0e-2, -35.0, 500.0]
       pprime: [-2.2e-2, -1.0e-1, -70.0, 1000.0]
-[s_xy, s_yz, s_xz, v2, v3, p, v1_f, v2_f, v3_f]: !ConstantMap
+      eps_xx: [-5.5e-13, -2.5e-12, -1.75e-9, 2.5e-8]
+[s_xy, s_yz, s_xz, v2, v3, p, v1_f, v2_f, v3_f, eps_yy, eps_zz, eps_xy, eps_yz, eps_xz, alpha, breakage]: !ConstantMap
   map:
     s_xy: 0.0
     s_yz: 0.0
@@ -36,3 +38,10 @@
     v1_f: 0.0
     v2_f: 0.0
     v3_f: 0.0
+    eps_yy: 0.0
+    eps_zz: 0.0
+    eps_xy: 0.0
+    eps_yz: 0.0
+    eps_xz: 0.0
+    alpha: 0.0
+    breakage: 0.0
