@@ -104,7 +104,8 @@ A poroelastic material is characterised by the following material parameters:
 +------------------------------------------+-----------------------+-------------------+-------------------------+
 
 The implementation of poroelasticity is tested for point sources, material interfaces and free-surfaces.
-Plasticity and dynamic rupture together with poroelasticity are not tested.
+Plasticity together with poroelasticity is not tested.
+Dynamic rupture is hardly tested; its friction acts on the effective normal stress, and the fault file has to give the pore pressure on the fault (see :ref:`faults-in-porous-media`).
 
 
 

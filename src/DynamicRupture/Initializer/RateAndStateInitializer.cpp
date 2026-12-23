@@ -57,11 +57,13 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
     auto* rsB = layer.var<LTSRateAndState::RsB>();
 
     auto* initialStressInFaultCS = layer.var<LTSRateAndState::InitialStressInFaultCS>();
+    const auto* initialPressure = layer.var<LTSRateAndState::InitialPressure>();
 
     const real initialSlipRate =
         misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
-    // the friction law acts on the effective normal stress, from which thermal pressurization
-    // takes the pore pressure; it starts at tp_iniPressure
+    // the friction law acts on the effective normal stress, from which the pore pressure of a
+    // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+    // starts at tp_iniPressure
     const double initialPorePressure =
         drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
@@ -86,7 +88,8 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
         const auto stateAndFriction = computeInitialStateAndFriction(
             initialStressInFaultCS[ltsFace][XY][pointIndex],
             initialStressInFaultCS[ltsFace][XZ][pointIndex],
-            initialStressInFaultCS[ltsFace][XX][pointIndex] - initialPorePressure,
+            initialStressInFaultCS[ltsFace][XX][pointIndex] + initialPressure[ltsFace][pointIndex] -
+                initialPorePressure,
             rsA[ltsFace][pointIndex],
             rsB[ltsFace][pointIndex],
             rsSl0[ltsFace][pointIndex],

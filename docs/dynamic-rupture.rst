@@ -374,6 +374,29 @@ SeisSol stops with an error if they are closer than 12 % in single precision, or
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
+.. _faults-in-porous-media:
+
+Faults in porous media
+~~~~~~~~~~~~~~~~~~~~~~
+
+In a poroelastic medium, the pore fluid on the fault carries a part of the normal stress.
+The friction acts on the effective normal stress :math:`\sigma_n + p`, where :math:`\sigma_n` is the total normal stress, negative in compression, and :math:`p` the pore pressure of the medium on the fault, positive where the fluid is compressed.
+The waves change both of them.
+
+The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+The stress or traction is the total one:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    T_n: -140.0e6   # total normal stress; the friction acts on -120 MPa [Pa]
+    T_s: 70.0e6
+    T_d: 0.0
+    p: 20.0e6       # pore pressure of the medium [Pa]
+
+Thermal pressurization adds the pore pressure of its shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
+An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

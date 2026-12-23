@@ -154,3 +154,21 @@ rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, altho
 It also stops if the hydraulic and the thermal diffusivity are equal, or too close to each other (12 %
 in single precision, about ten digits in double precision), at a point of the fault. The pore pressure
 there used to be inaccurate, or not a number.
+
+The pore pressure on a fault in a porous medium
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
+on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
+fault file) and that of the waves. The slip rates and the shear tractions of the fault output
+(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
+agree with the slip and the peak slip rate next to them. The normal stress and the normal velocity
+(``P_n``, ``Pn0`` and ``u_n``) used the impedances of an elastic medium, and take those of the porous
+medium now.
+
+The initial state variable of the rate-and-state laws and the initial strength of the Prakash-Clifton
+regularization (FL=6) used to leave the pore pressure out as well, so that the rupture changes with
+these laws where the initial state or a nucleation in effect at the start has one. In all other
+media, the results stay (see :ref:`faults-in-porous-media`).

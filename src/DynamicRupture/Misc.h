@@ -184,6 +184,7 @@ namespace quantity_indices {
  * U, V, W: Velocities in x, y, z direction.
  * N, T1, T2: traction in normal and fault aligned directions.
  * XX, YY, ZZ, XY, YZ, XZ: Stress in cartesian coordinates
+ * FP, FU: pore pressure, and velocity of the fluid in x direction (poroelastic media only)
  * Use as:
  * ```
  * using namepace dr::misc::quantity_indices;
@@ -204,6 +205,8 @@ enum QuantityIndices : uint32_t {
   XY = 3,
   YZ = 4,
   XZ = 5,
+  FP = 9,
+  FU = 10,
 };
 } // namespace quantity_indices
 } // namespace seissol::dr::misc

@@ -11,6 +11,7 @@
 #include "Common/Constants.h"
 #include "DynamicRupture/Misc.h"
 #include "DynamicRupture/Output/DataTypes.h"
+#include "Equations/Datastructures.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
@@ -23,6 +24,7 @@
 #include "Memory/Descriptor/DynamicRupture.h"
 #include "Memory/Descriptor/LTS.h"
 #include "Memory/Tree/Layer.h"
+#include "Model/CommonDatastructures.h"
 #include "Numerical/BasisFunction.h"
 #include "Parallel/Runtime/Stream.h"
 #include "Solver/MultipleSimulations.h"
@@ -177,6 +179,7 @@ void ReceiverOutput::calcFaultOutput(
     local.iniTraction1 = initStresses[QuantityIndices::XY][local.gpIndex];
     local.iniTraction2 = initStresses[QuantityIndices::XZ][local.gpIndex];
     local.iniNormalTraction = initStresses[QuantityIndices::XX][local.gpIndex];
+    local.iniPorePressure = getCellData<DynamicRupture::InitialPressure>(local)[local.gpIndex];
     local.fluidPressure = this->computeFluidPressure(local);
 
     const auto& normal = outputData->faultDirections[i].faceNormal;
@@ -370,33 +373,80 @@ void ReceiverOutput::calcFaultOutput(
 }
 
 void ReceiverOutput::computeLocalStresses(LocalInfo& local) {
-  const auto& impAndEta = ((local.layer->var<DynamicRupture::ImpAndEta>())[local.ltsId]);
-  const real normalDivisor = 1.0 / (impAndEta.zpNeig + impAndEta.zp);
-  const real shearDivisor = 1.0 / (impAndEta.zsNeig + impAndEta.zs);
-
   auto diff = [&local](int i) {
     return local.faceAlignedValuesMinus[i] - local.faceAlignedValuesPlus[i];
   };
 
-  local.faceAlignedStress12 =
-      local.faceAlignedValuesPlus[QuantityIndices::XY] +
-      ((diff(QuantityIndices::XY) + impAndEta.zsNeig * diff(QuantityIndices::V)) * impAndEta.zs) *
-          shearDivisor;
+  if constexpr (model::MaterialT::Type == model::MaterialType::Poroelastic) {
+    // The fluid adds its pressure as a fourth variable at the interface, which the normal traction
+    // depends on. So the state at the interface takes the full matrices, as the friction laws do
+    // (see precomputeStressFromQInterpolated):
+    //
+    //   T*   = eta * (Y+ T+ + Y- T- + (v- - v+))
+    //   v*_+ = v+ + Y+ (T* - T+)
+    const auto& matrices = local.layer->var<DynamicRupture::ImpedanceMatrices>()[local.ltsId];
 
-  local.faceAlignedStress13 =
-      local.faceAlignedValuesPlus[QuantityIndices::XZ] +
-      ((diff(QuantityIndices::XZ) + impAndEta.zsNeig * diff(QuantityIndices::W)) * impAndEta.zs) *
-          shearDivisor;
+    constexpr std::size_t Count = tensor::eta::Shape[0];
+    static_assert(tensor::eta::size() == Count * Count);
+    constexpr std::array<int, 4> StressIndices{
+        QuantityIndices::XX, QuantityIndices::XY, QuantityIndices::XZ, QuantityIndices::FP};
+    constexpr std::array<int, 4> VelocityIndices{
+        QuantityIndices::U, QuantityIndices::V, QuantityIndices::W, QuantityIndices::FU};
+    static_assert(Count <= StressIndices.size());
 
-  local.transientNormalTraction =
-      local.faceAlignedValuesPlus[QuantityIndices::XX] +
-      ((diff(QuantityIndices::XX) + impAndEta.zpNeig * diff(QuantityIndices::U)) * impAndEta.zp) *
-          normalDivisor;
+    // the matrices are dense and stored by columns
+    std::array<real, Count> rhs{};
+    for (std::size_t j = 0; j < Count; ++j) {
+      rhs[j] = diff(VelocityIndices[j]);
+      for (std::size_t k = 0; k < Count; ++k) {
+        rhs[j] +=
+            matrices.impedance[k * Count + j] * local.faceAlignedValuesPlus[StressIndices[k]] +
+            matrices.impedanceNeig[k * Count + j] * local.faceAlignedValuesMinus[StressIndices[k]];
+      }
+    }
 
-  local.faultNormalVelocity =
-      local.faceAlignedValuesPlus[QuantityIndices::U] +
-      (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]) *
-          impAndEta.invZp;
+    std::array<real, 4> traction{};
+    for (std::size_t j = 0; j < Count; ++j) {
+      for (std::size_t k = 0; k < Count; ++k) {
+        traction[j] += matrices.eta[k * Count + j] * rhs[k];
+      }
+    }
+
+    local.transientNormalTraction = traction[0];
+    local.faceAlignedStress12 = traction[1];
+    local.faceAlignedStress13 = traction[2];
+    local.transientPorePressure = traction[3];
+
+    local.faultNormalVelocity = local.faceAlignedValuesPlus[QuantityIndices::U];
+    for (std::size_t k = 0; k < Count; ++k) {
+      local.faultNormalVelocity += matrices.impedance[k * Count] *
+                                   (traction[k] - local.faceAlignedValuesPlus[StressIndices[k]]);
+    }
+  } else {
+    const auto& impAndEta = ((local.layer->var<DynamicRupture::ImpAndEta>())[local.ltsId]);
+    const real normalDivisor = 1.0 / (impAndEta.zpNeig + impAndEta.zp);
+    const real shearDivisor = 1.0 / (impAndEta.zsNeig + impAndEta.zs);
+
+    local.faceAlignedStress12 =
+        local.faceAlignedValuesPlus[QuantityIndices::XY] +
+        ((diff(QuantityIndices::XY) + impAndEta.zsNeig * diff(QuantityIndices::V)) * impAndEta.zs) *
+            shearDivisor;
+
+    local.faceAlignedStress13 =
+        local.faceAlignedValuesPlus[QuantityIndices::XZ] +
+        ((diff(QuantityIndices::XZ) + impAndEta.zsNeig * diff(QuantityIndices::W)) * impAndEta.zs) *
+            shearDivisor;
+
+    local.transientNormalTraction =
+        local.faceAlignedValuesPlus[QuantityIndices::XX] +
+        ((diff(QuantityIndices::XX) + impAndEta.zpNeig * diff(QuantityIndices::U)) * impAndEta.zp) *
+            normalDivisor;
+
+    local.faultNormalVelocity =
+        local.faceAlignedValuesPlus[QuantityIndices::U] +
+        (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]) *
+            impAndEta.invZp;
+  }
 
   real missingSigmaValues =
       (local.transientNormalTraction - local.faceAlignedValuesPlus[QuantityIndices::XX]);
@@ -526,6 +576,7 @@ real ReceiverOutput::computeRuptureVelocity(const Eigen::Matrix<real, 2, 2>& jac
 
 std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
   return {drStorage_->info<DynamicRupture::InitialStressInFaultCS>().index,
+          drStorage_->info<DynamicRupture::InitialPressure>().index,
           drStorage_->info<DynamicRupture::Mu>().index,
           drStorage_->info<DynamicRupture::RuptureTime>().index,
           drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
