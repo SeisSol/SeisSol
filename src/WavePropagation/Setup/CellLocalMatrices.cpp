@@ -539,9 +539,15 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         const auto enforceGodunovEa = isAtElasticAcousticInterface(material[cell], side);
 
         // a weight-adjusted cell weighs no penalty with the material at its faces, see
-        // fluxScalarsOfNode
+        // fluxScalarsOfNode; the cell on the other side then takes the same flux as well
+        const auto enforceGodunovWeight =
+            weightAdjusted ||
+            (cellInformation[cell].faceTypes[side] == FaceType::Regular &&
+             ltsStorage.lookup<LTS::CellInformation>(secondaryInformation[cell].faceNeighbors[side])
+                 .weightAdjusted);
+
         const auto enforceGodunov =
-            enforceGodunovBc || enforceGodunovEa || interfaceState || weightAdjusted;
+            enforceGodunovBc || enforceGodunovEa || interfaceState || enforceGodunovWeight;
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
 

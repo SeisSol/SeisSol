@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-elastic.yaml, with a ninth of its moduli, and so a third
+# of its impedances, for x < -20. In box48, which spans -50 to 50 with two cubes
+# along each axis, that plane cuts all cells with x < 0 and no other one.
+!Any
+components:
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-60.0, -20.0]
+      y: [-60.0, 60.0]
+      z: [-60.0, 60.0]
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     3.6e9
+        lambda: 3.6e9
+  - !ConstantMap
+    map:
+      rho:    2700.0
+      mu:     3.24e10
+      lambda: 3.24e10

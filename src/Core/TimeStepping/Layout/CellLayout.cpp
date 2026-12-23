@@ -292,6 +292,8 @@ MeshLayout setupCells(const geometry::MeshReader& meshReader,
           const auto& metadata = meshReader.getGhostlayerMetadata().at(linear.rank)[index];
           secondaryCellInformation[i].globalId = metadata.globalId;
           secondaryCellInformation[i].group = metadata.group;
+          // (the flux of the faces to it depends on it)
+          cellInformation[i].weightAdjusted = metadata.weightAdjusted != 0;
 
           // equivalent to elementNeighbor.neighborSides[boundaryElement.localSide]
           const auto face = boundaryElement.neighborSide;

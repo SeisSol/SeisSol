@@ -130,6 +130,32 @@ seissol_add_plastic_relaxation(NAME plasticity-relaxation-instant STEPS 8
 # which they leave out; the CPU CI runs them.
 seissol_add_plastic_wave(NAME plasticity-wave TV 7.8125e-03 LABELS convergence)
 
+# A solid that is softer beyond a plane which cuts the cells of one half of the mesh, with the
+# Rusanov flux. A build with MATERIAL_NODAL weight-adjusts the cells the plane cuts. Their faces take
+# the Godunov flux, from both of their cells: also a cell behind them on another rank, which has to
+# know them as weight-adjusted, so that the run on four ranks has the bits of the one on one. The
+# state is one from easi, as a planar wave is set up from the material of one cell per rank.
+set(SEISSOL_SLAB
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-slab.yaml
+    STEPS 20
+    SET "equations.NumFlux='rusanov'" "equations.WeightAdjustedJumpRatio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    REQUIRE equations=elastic
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT)
+seissol_add_minitest(NAME smoke-box48-slab ${SEISSOL_SLAB} LABELS smoke)
+seissol_add_minitest(NAME smoke-box48-slab-mpi4 ${SEISSOL_SLAB} RANKS 4 LABELS "smoke;mpi")
+seissol_add_comparison(
+    NAME bitwise-box48-slab-mpi4
+    REFERENCE smoke-box48-slab
+    CANDIDATE smoke-box48-slab-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi")
+
 # the time mirror makes the waves four times as fast from step 5 to step 15, and
 # the time steps four times as short: the 10 steps between become 40, so that
 # the 48 cells take 50 steps. Without the shorter steps, they would take 20, at

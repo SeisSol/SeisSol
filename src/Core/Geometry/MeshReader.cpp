@@ -369,8 +369,8 @@ void MeshReader::exchangeGhostlayerMetadata() {
   MPI_Datatype ghostElementTypePre = MPI_DATATYPE_NULL;
 
   // assume that all vertices are stored contiguously
-  const int datatypeCount = 8;
-  const std::vector<int> datatypeBlocklen{Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1, 1, 1};
+  const int datatypeCount = 9;
+  const std::vector<int> datatypeBlocklen{Cell::NumVertices * Cell::Dim, 1, 1, 1, 1, 1, 1, 1, 1};
   const std::vector<MPI_Aint> datatypeDisplacement{offsetof(GhostElementMetadata, vertices),
                                                    offsetof(GhostElementMetadata, group),
                                                    offsetof(GhostElementMetadata, localId),
@@ -378,13 +378,15 @@ void MeshReader::exchangeGhostlayerMetadata() {
                                                    offsetof(GhostElementMetadata, clusterId),
                                                    offsetof(GhostElementMetadata, timestep),
                                                    offsetof(GhostElementMetadata, variant),
-                                                   offsetof(GhostElementMetadata, materialVaries)};
+                                                   offsetof(GhostElementMetadata, materialVaries),
+                                                   offsetof(GhostElementMetadata, weightAdjusted)};
   const std::vector<MPI_Datatype> datatypeDatatype{MPI_DOUBLE,
                                                    MPI_INT,
                                                    PUML::MPITypeInfer<size_t>::type(),
                                                    PUML::MPITypeInfer<size_t>::type(),
                                                    Mpi::castToMpiType<std::size_t>(),
                                                    MPI_DOUBLE,
+                                                   MPI_INT,
                                                    MPI_INT,
                                                    MPI_INT};
 
@@ -422,6 +424,7 @@ void MeshReader::exchangeGhostlayerMetadata() {
       ghost.timestep = element.timestep;
       ghost.variant = element.variant;
       ghost.materialVaries = element.materialVaries ? 1 : 0;
+      ghost.weightAdjusted = element.weightAdjusted ? 1 : 0;
     }
 
     // TODO(David): evaluate, if MPI_Ssend (instead of just MPI_Send) makes sense here?

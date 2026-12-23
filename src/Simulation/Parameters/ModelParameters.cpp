@@ -258,8 +258,8 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
       (flux == NumericalFlux::Rusanov || fluxNearFault == NumericalFlux::Rusanov)) {
     // the Rusanov penalty acts on the state, which a cell without material at its faces would
     // have to weigh with the material there first
-    logWarning() << "A weight-adjusted cell takes the Godunov flux on all of its faces; the "
-                    "Rusanov flux applies to the other cells only.";
+    logWarning() << "The faces of a weight-adjusted cell take the Godunov flux; the Rusanov flux "
+                    "applies to the faces between other cells only.";
   }
 
   return WavePropagationParameters{.flux = flux,
