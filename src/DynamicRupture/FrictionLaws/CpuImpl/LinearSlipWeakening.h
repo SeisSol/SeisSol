@@ -10,6 +10,8 @@
 
 #include "BaseFrictionLaw.h"
 
+#include <algorithm>
+#include <limits>
 #include <utils/logger.h>
 
 namespace seissol::dr::friction_law::cpu {
@@ -78,8 +80,13 @@ class LinearSlipWeakeningLaw : public BaseFrictionLaw<LinearSlipWeakeningLaw<Spe
           std::max(static_cast<real>(0.0),
                    (absoluteTraction - strength[pointIndex]) * this->impAndEta_[ltsFace].invEtaS);
 
-      const auto divisor = strength[pointIndex] + this->impAndEta_[ltsFace].etaS *
-                                                      this->slipRateMagnitude_[ltsFace][pointIndex];
+      // The magnitude of the total traction where the fault slips, and the strength where it does
+      // not. Both are zero on a fault without strength that carries no traction, which does not
+      // slip either.
+      const auto divisor =
+          std::max(strength[pointIndex] + this->impAndEta_[ltsFace].etaS *
+                                              this->slipRateMagnitude_[ltsFace][pointIndex],
+                   std::numeric_limits<real>::min());
       this->slipRate1_[ltsFace][pointIndex] =
           this->slipRateMagnitude_[ltsFace][pointIndex] * totalTraction1 / divisor;
       this->slipRate2_[ltsFace][pointIndex] =
