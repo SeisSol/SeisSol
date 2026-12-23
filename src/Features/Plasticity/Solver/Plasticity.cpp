@@ -338,9 +338,34 @@ PlasticityEstimate Plasticity<Cfg>::metrics(Executor executor) {
   if (executor == Executor::Device && DeviceChain) {
     return {.cell = check, .check = {}, .yield = yield};
   }
-  return {.cell = PerformanceEstimate::fromKernel<kernel::plBoundStress<Cfg>>(),
-          .check = check,
-          .yield = yield};
+
+  PlasticityEstimate estimate{.cell = PerformanceEstimate::fromKernel<kernel::plBoundStress<Cfg>>(),
+                              .check = check,
+                              .yield = yield};
+  if constexpr (KernelHardwareFlopSource == HardwareFlopSource::DeviceKernels &&
+                !std::is_void_v<kernel::gpu_plasticity<Cfg>>) {
+    if (executor == Executor::Device) {
+      // the one kernel of the device says what it does for a cell that stops at the bound, at the
+      // check or not at all; the nonzero FLOP stay those of the host, see
+      // PerformanceEstimate::fromKernels
+      const auto done = [](bool mayYield, bool adjusts) {
+        typename kernel::gpu_plasticity<Cfg>::Conditions conditions;
+        conditions.plMayYield = mayYield;
+        conditions.plAdjusts = adjusts;
+        return PerformanceEstimate::fromKernel<kernel::gpu_plasticity<Cfg>>(conditions);
+      };
+      const auto toBound = done(false, false);
+      const auto toCheck = done(true, false);
+      const auto toEnd = done(true, true);
+      estimate.cell.hardwareFlop = toBound.hardwareFlop;
+      estimate.cell.kernelBytes = toBound.kernelBytes;
+      estimate.check.hardwareFlop = toCheck.hardwareFlop - toBound.hardwareFlop;
+      estimate.check.kernelBytes = toCheck.kernelBytes - toBound.kernelBytes;
+      estimate.yield.hardwareFlop = toEnd.hardwareFlop - toCheck.hardwareFlop;
+      estimate.yield.kernelBytes = toEnd.kernelBytes - toCheck.kernelBytes;
+    }
+  }
+  return estimate;
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class Plasticity<Cfg>;
