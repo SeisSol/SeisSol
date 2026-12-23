@@ -111,11 +111,16 @@ void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
   MPI_Datatype ghostElementType = MPI_DATATYPE_NULL;
   MPI_Datatype ghostElementTypePre = MPI_DATATYPE_NULL;
 
+  // What a ghost cell takes over from the rank of its cell: the LTS setup, and the types of all of
+  // its faces, of which this rank only knows those that it shares with the cell. The numerical flux
+  // of a face depends on whether one of its two cells has a dynamic rupture face, wherever that is.
+
   // cf. partially https://stackoverflow.com/a/33624425
-  const int datatypeCount = 1;
-  const std::vector<int> datatypeBlocklen{1};
-  const std::vector<MPI_Aint> datatypeDisplacement{offsetof(CellLocalInformation, ltsSetup)};
-  const std::vector<MPI_Datatype> datatypeDatatype{MPI_UINT32_T};
+  const int datatypeCount = 2;
+  const std::vector<int> datatypeBlocklen{1, sizeof(CellLocalInformation::faceTypes)};
+  const std::vector<MPI_Aint> datatypeDisplacement{offsetof(CellLocalInformation, ltsSetup),
+                                                   offsetof(CellLocalInformation, faceTypes)};
+  const std::vector<MPI_Datatype> datatypeDatatype{MPI_UINT32_T, MPI_BYTE};
   static_assert(sizeof(std::uint32_t) == sizeof(LtsSetup));
 
   MPI_Type_create_struct(datatypeCount,
@@ -151,7 +156,7 @@ void deriveLtsSetups(const MeshLayout& layout, LTS::Storage& storage) {
     }
   }
 
-  // get setup in the ghost layer
+  // get the setup and the face types in the ghost layer
   haloCommunication<LTS::CellInformation>(layout, storage, ghostElementType);
 
   // we won't need the ghost element type after this anymore
