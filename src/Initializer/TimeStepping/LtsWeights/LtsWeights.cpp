@@ -407,9 +407,13 @@ std::uint64_t ratepow(const std::vector<std::uint64_t>& rate, std::uint64_t a, s
 }
 
 seissol::initializer::GlobalTimestep LtsWeights::collectGlobalTimeStepDetails() {
+  // the run displaces and scales the mesh only once it is partitioned (see postMeshread), but it
+  // keeps the time steps found here
+  const auto& seissolParams = seissolInstance_.getSeisSolParameters();
   return seissol::initializer::computeTimesteps(
-      seissol::initializer::CellToVertexArray::fromPUML(*meshGeometry_),
-      seissolInstance_.getSeisSolParameters());
+      seissol::initializer::CellToVertexArray::fromPUML(
+          *meshGeometry_, seissolParams.mesh.displacement, seissolParams.mesh.scaling),
+      seissolParams);
 }
 
 int LtsWeights::computeClusterIdsAndEnforceMaximumDifferenceCached(double curWiggleFactor) {
