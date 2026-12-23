@@ -198,6 +198,10 @@ You must not specify both.
      - Pa
      - 2, 3, 4, 103
      - Nucleation stress or tractions.
+   * - p, nuc_p
+     - Pa
+     - all, in a poroelastic medium only
+     - Pore pressure on the fault of the initial state and of the nucleation (see :ref:`faults-in-porous-media`).
 
 Debugging easi script
 ---------------------

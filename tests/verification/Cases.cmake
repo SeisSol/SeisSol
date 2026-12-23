@@ -1388,6 +1388,9 @@ seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"
                     LABELS convergence)
+# neither strength nor traction before the nucleation loads the fault
+seissol_add_fault1d(NAME fault1d-lsw-unstressed FL 16 FAULT fault1d-lsw-unstressed.yaml
+                    LABELS convergence)
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox FL 1058 FAULT fault1d-lsw.yaml
                     LABELS convergence)
 # the radiation damping of two media; across a fault that slips uniformly, the
@@ -1433,6 +1436,12 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw FL 16 FAULT fault1d-lsw-oblique
 seissol_add_fault1d(NAME fault1d-anisotropic-lsw-bimaterial FL 16
                     FAULT fault1d-lsw-oblique.yaml MESH fault1d-bimaterial
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    LABELS convergence)
+# FL=6 on the mesh of one medium: the strength follows the normal stress that the slip changes
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-regularized FL 6
+                    FAULT fault1d-lsw-oblique.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging FL 3 FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS}
@@ -1483,14 +1492,12 @@ seissol_add_fault1d(NAME fault1d-viscoelastic-imposed FL 33 FAULT fault1d-impose
 # of the rupture, and the damping rises by 5 per cent as it relaxes; the
 # outflow planes reflect 2.5 per cent of what arrives below that frequency. In
 # material-poroelastic.yaml, it lies at 17 kHz, and the fluid follows within a
-# fraction of a step (fault1d-poroelastic-lsw-stiff). The faults take the pore
-# pressure on them, which a porous medium reads (fault1d-*-porous.yaml). With
-# thermal pressurization, the friction acts on the normal stress less the pore
-# pressure of the medium on the fault and that of the shear zone; a fault that
-# slips uniformly leaves the former at zero, so that fault1d-poroelastic-rs-fvw-tp
-# holds the latter in the medium that relaxes. The energy output books the
-# kinetic energy of the pore fluid and the dissipation of Darcy's friction as
-# well.
+# fraction of a step (fault1d-poroelastic-lsw-stiff). The faults take a pore
+# pressure as well (fault1d-*-porous.yaml), which lowers the normal stress that
+# the friction acts on, as that of the shear zone does with thermal
+# pressurization; a fault that slips uniformly leaves the former as the initial
+# state and the nucleation give it. The energy output books the kinetic energy of
+# the pore fluid and the dissipation of Darcy's friction as well.
 seissol_add_fault1d(NAME fault1d-poroelastic-lsw FL 16 FAULT fault1d-lsw-porous.yaml
                     MESH fault1d-long MATERIAL material-fault1d-poroelastic.yaml
                     REQUIRE equations=poroelastic
