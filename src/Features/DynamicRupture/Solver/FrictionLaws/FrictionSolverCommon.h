@@ -843,10 +843,10 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
   Anisotropy projection handling.
   Has no effect for isotropy.
 
-  Returns {etaProj, invEtaProj}
+  Returns the impedance n^T * eta * n along the unit shear direction n = (t1, t2) / tmag.
  */
 template <typename Cfg>
-SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectEta(const ImpedancesAndEta<Cfg>& impAndEta,
                [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
                [[maybe_unused]] Real<Cfg> t1,
@@ -859,14 +859,28 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
-    const Real<Cfg> etaProj = impedanceMatrices.eta[Count * 1 + 1] * n1 * n1 +
-                              impedanceMatrices.eta[Count * 1 + 2] * n1 * n2 +
-                              impedanceMatrices.eta[Count * 2 + 1] * n2 * n1 +
-                              impedanceMatrices.eta[Count * 2 + 2] * n2 * n2;
-
-    return {etaProj, static_cast<Real<Cfg>>(1.0) / etaProj};
+    return impedanceMatrices.eta[Count * 1 + 1] * n1 * n1 +
+           impedanceMatrices.eta[Count * 1 + 2] * n1 * n2 +
+           impedanceMatrices.eta[Count * 2 + 1] * n2 * n1 +
+           impedanceMatrices.eta[Count * 2 + 2] * n2 * n2;
   } else {
-    return {impAndEta.etaS, impAndEta.invEtaS};
+    return impAndEta.etaS;
+  }
+}
+
+/// The reciprocal of projectEta, which the storage has for isotropy.
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
+    projectInvEta(const ImpedancesAndEta<Cfg>& impAndEta,
+                  [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                  [[maybe_unused]] Real<Cfg> t1,
+                  [[maybe_unused]] Real<Cfg> t2,
+                  [[maybe_unused]] Real<Cfg> tmag) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    return static_cast<Real<Cfg>>(1.0) /
+           projectEta<Cfg>(impAndEta, impedanceMatrices, t1, t2, tmag);
+  } else {
+    return impAndEta.invEtaS;
   }
 }
 
@@ -1070,31 +1084,32 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   const Real<Cfg> invAbsolute = (tractionMagnitude > 0)
                                     ? static_cast<Real<Cfg>>(1.0) / tractionMagnitude
                                     : static_cast<Real<Cfg>>(0.0);
+  // Only an anisotropic material changes them below, which the check does not see in the others.
+  // NOLINTBEGIN(misc-const-correctness)
   Real<Cfg> n1 = traction1 * invAbsolute;
   Real<Cfg> n2 = traction2 * invAbsolute;
   Real<Cfg> projectedTraction = tractionMagnitude;
-  Real<Cfg> eta =
-      projectEta(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude).first;
+  Real<Cfg> eta = projectEta(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude);
   Real<Cfg> etaNormal =
       projectEtaNormal(impAndEta, impedanceMatrices, traction1, traction2, tractionMagnitude);
+  // NOLINTEND(misc-const-correctness)
   Real<Cfg> slipRate{};
   Real<Cfg> etaEff{};
 
-  // the sweep can only move the direction where the shear block of eta is not a multiple of the
-  // identity, so one pass is the exact closed form for every other material
-  constexpr std::uint32_t DirectionSweeps =
-      model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic ? 2 : 1;
-  for (std::uint32_t sweep = 0; sweep < DirectionSweeps; ++sweep) {
-    // S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form survives
+  // the slip rate along (n1, n2): S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form
+  // survives
+  const auto solveAlongDirection = [&] {
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
     etaEff = (etaEff > 0) ? etaEff : eta;
     slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
+  };
+  solveAlongDirection();
 
-    if (sweep + 1 == DirectionSweeps) {
-      break;
-    }
-
+  // The second sweep. It can only move the direction where the shear block of eta is not a multiple
+  // of the identity, so the first one is the exact closed form for every other material. (Written
+  // as a loop, the sweeps would keep GCC from vectorizing the loop over the points around them.)
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,
@@ -1106,8 +1121,9 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     n1 = d1;
     n2 = d2;
     projectedTraction = n1 * traction1 + n2 * traction2;
-    eta = projectEta(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0)).first;
+    eta = projectEta(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0));
     etaNormal = projectEtaNormal(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0));
+    solveAlongDirection();
   }
 
   solution = {slipRate, n1, n2, projectedTraction, etaEff};

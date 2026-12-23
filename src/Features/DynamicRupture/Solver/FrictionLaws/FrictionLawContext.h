@@ -63,6 +63,15 @@ constexpr std::size_t pointAlignment() {
   }
 }
 
+/**
+ * What a loop over the points reads of the face as a whole, e.g. its impedances: on the host a
+ * copy, and on the device the original. The loop writes to arrays that the original might be a part
+ * of, for all that the compiler knows; it would then read it again for every point, which may keep
+ * the loop from being vectorized.
+ */
+template <common::RangeType Type, typename T>
+using FaceValue = std::conditional_t<Type == common::RangeType::CPU, const T, const T&>;
+
 /// What a friction law reads of a time step, besides the faces of the layer.
 template <typename Cfg>
 struct FrictionLawArgs {
@@ -133,8 +142,8 @@ SEISSOL_HOSTDEVICE constexpr std::uint32_t firstPoint(const FrictionLawContext<C
  * what the range keeps of its points (PointValues, ctx.faultStresses, ...).
  */
 template <bool Vectorized = true, typename Cfg, common::RangeType Type, typename BodyT>
-SEISSOL_HOSTDEVICE inline void forEachPoint(const FrictionLawContext<Cfg, Type>& ctx,
-                                            const BodyT& body) {
+SEISSOL_HOSTDEVICE SEISSOL_FLATTEN inline void
+    forEachPoint(const FrictionLawContext<Cfg, Type>& ctx, const BodyT& body) {
   using Range = common::NumPoints<Cfg, Type>::Range;
   if constexpr (Vectorized) {
 #ifndef ACL_DEVICE

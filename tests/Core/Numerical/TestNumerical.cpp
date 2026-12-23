@@ -18,3 +18,4 @@
 #include "RegularizedYoffe.t.h"
 #include "Statistics.t.h"
 #include "TimeBasis.t.h"
+#include "VectorMath.t.h"
