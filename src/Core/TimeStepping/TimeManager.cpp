@@ -322,11 +322,16 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
       // the cells of the faces: those of the layer, and beside an interior layer also those of the
       // copy layer; it can even have faces without cells, between two cells of the copy layer
-      std::vector<AbstractTimeCluster*> cellClusters{cellClusterBackmap[layer.id()]};
+      std::vector<AbstractTimeCluster*> cellClusters;
+      const auto addCellsOf = [&](std::size_t layerId) {
+        if (cellClusterBackmap[layerId] != nullptr) {
+          cellClusters.push_back(cellClusterBackmap[layerId]);
+        }
+      };
+      addCellsOf(layer.id());
       if (copyId != layer.id()) {
-        cellClusters.push_back(cellClusterBackmap[copyId]);
+        addCellsOf(copyId);
       }
-      std::erase(cellClusters, nullptr);
       assert(!cellClusters.empty());
 
       const auto clusterId = layer.getIdentifier().lts;

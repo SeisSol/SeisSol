@@ -39,7 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -48,7 +48,7 @@ namespace seissol::unit_test {
 namespace facesampling {
 
 /// The column `name` of a query.
-inline const data::DataEntry& column(const data::DataTable& table, const std::string& name) {
+inline const data::DataEntry& column(const data::DataTable& table, std::string_view name) {
   for (const auto& entry : table.dataEntries()) {
     if (entry.name == name) {
       return entry;
