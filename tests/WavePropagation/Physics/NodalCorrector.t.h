@@ -58,9 +58,7 @@
 #include <random>
 #include <type_traits>
 
-namespace seissol::unit_test {
-
-namespace nodalcorrector {
+namespace seissol::unit_test::nodalcorrector {
 
 using VectorT = seissol::geometry::CellTransform::VectorEigenT;
 
@@ -526,9 +524,11 @@ constexpr bool StrongFormChecks =
 
 #endif
 
-} // namespace nodalcorrector
+} // namespace seissol::unit_test::nodalcorrector
 
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+namespace seissol::unit_test {
+
 TEST_CASE_TEMPLATE_DEFINE(
     "Strong-form corrector is the weak form where the material does not vary" *
         doctest::test_suite("model"),
@@ -549,8 +549,8 @@ TEST_CASE_TEMPLATE_DEFINE("Strong-form corrector keeps a constant state constant
   }
 }
 TEST_CASE_TEMPLATE_APPLY(StrongFormConstantState, ConfigsWhere<nodalcorrector::LiftsIntoField>);
-#endif
 
 } // namespace seissol::unit_test
+#endif
 
 #endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_NODALCORRECTOR_T_H_

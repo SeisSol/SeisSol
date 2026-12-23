@@ -60,7 +60,6 @@
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
-#include "GeneratedCode/tensor.h"
 
 #include <Device/AbstractAPI.h>
 #endif
