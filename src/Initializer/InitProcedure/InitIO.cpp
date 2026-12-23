@@ -152,7 +152,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
 
   // every copy of a cell or face is a data point of its own
   const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
-  checkpoint.setSimulations(simulationSettings.simulationCount, simulationSettings.fusedCount);
+  checkpoint.setSimulations(simulationSettings.simulationCount);
   const auto copyCount = simulationSettings.copyCount();
 
   {
@@ -170,7 +170,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
       }
       offset += layer.size();
     }
-    checkpoint.registerTree("lts", storage, globalIds);
+    checkpoint.registerStorage("lts", storage, globalIds);
     LTS::registerCheckpointVariables(checkpoint, storage, config);
   }
 
@@ -190,7 +190,9 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
       faceIdentifiers[i] =
           (fault.globalId * 4 + fault.side) * copyCount + drFaceInformation[i].copy;
     }
-    checkpoint.registerTree("dynrup", storage, faceIdentifiers);
+    checkpoint.setFrictionLaw(
+        static_cast<std::size_t>(seissolInstance.parameters().drParameters.frictionLawType));
+    checkpoint.registerStorage("dynrup", storage, faceIdentifiers);
     dynrup.registerCheckpointVariables(checkpoint, storage);
   }
 
@@ -212,7 +214,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
               copyCount +
           copyIds[i];
     }
-    checkpoint.registerTree("surface", storage, faceIdentifiers);
+    checkpoint.registerStorage("surface", storage, faceIdentifiers);
     SurfaceLTS::registerCheckpointVariables(checkpoint, storage);
   }
 
