@@ -39,7 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -48,7 +48,7 @@ namespace seissol::unit_test {
 namespace facesampling {
 
 /// The column `name` of a query.
-inline const data::DataEntry& column(const data::DataTable& table, const std::string& name) {
+inline const data::DataEntry& column(const data::DataTable& table, std::string_view name) {
   for (const auto& entry : table.dataEntries()) {
     if (entry.name == name) {
       return entry;
@@ -190,9 +190,7 @@ TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite
     for (std::size_t d = 0; d < Cell::Dim; ++d) {
       for (std::size_t vertex = 0; vertex < Cell::NumVertices; ++vertex) {
         const auto& nodes = MeshTools::FACE2NODES[side];
-        const bool onFace =
-            std::find(std::begin(nodes), std::end(nodes), static_cast<int>(vertex)) !=
-            std::end(nodes);
+        const bool onFace = std::ranges::find(nodes, static_cast<int>(vertex)) != std::end(nodes);
         point[d] += onFace ? own[vertex][d] * 0.7 : -own[vertex][d] * 1.1;
       }
     }

@@ -58,6 +58,7 @@
 #include <cstdint>
 #include <mpi.h>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -756,7 +757,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                       ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
                 }
                 if constexpr (std::is_same_v<NeighborMaterialT, FaceMaterialT>) {
-                  neighborAtFace = neighborSamples;
+                  neighborAtFace = std::move(neighborSamples);
                 } else {
                   // A neighbor of another medium: at each point of the face, a material of the
                   // medium of the cell with the impedances of the neighbor there

@@ -1210,15 +1210,15 @@ seissol_add_comparison(
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
-seissol_add_rupture(NAME rupture-lsw-rusanov FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+seissol_add_rupture(NAME rupture-lsw-mixedflux FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
                     SET "equations.numflux='rusanov'")
-seissol_add_rupture(NAME rupture-lsw-rusanov-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+seissol_add_rupture(NAME rupture-lsw-mixedflux-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
                     SET "equations.numflux='rusanov'"
                     LABELS mpi)
 seissol_add_comparison(
-    NAME bitwise-rupture-lsw-rusanov-mpi4
-    REFERENCE rupture-lsw-rusanov
-    CANDIDATE rupture-lsw-rusanov-mpi4
+    NAME bitwise-rupture-lsw-mixedflux-mpi4
+    REFERENCE rupture-lsw-mixedflux
+    CANDIDATE rupture-lsw-mixedflux-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
@@ -1866,7 +1866,8 @@ seissol_add_fault1d(NAME fault2d-antiplane FL 16 FAULT fault2d-antiplane.yaml
                     FILES faultreceiver2d-periodic.dat receiver2d-periodic.dat
                     SET ${SEISSOL_ANTIPLANE} ${SEISSOL_RUPTURE_VELOCITY_OUTPUT}
                     LABELS convergence)
-# the comparison takes minutes as well, for the field at the volume receivers
+# the comparison takes a minute or two as well, for the field at the volume
+# receivers
 set_tests_properties(verification.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      verification.exact.fault2d-antiplane${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})

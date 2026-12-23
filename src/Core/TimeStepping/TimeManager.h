@@ -82,6 +82,9 @@ class TimeManager {
   //! the clusters of the local (copy & interior) cells
   std::vector<std::unique_ptr<CellCluster>> cellClusters_;
 
+  //! the copy and interior layers without cells on this rank, which have no cluster
+  std::vector<std::size_t> layersWithoutCells_;
+
   //! what each cell and face cluster updates in a time step, for the counts of updates()
   struct ClusterSize {
     const AbstractTimeCluster* cluster;
@@ -191,6 +194,9 @@ class TimeManager {
    */
   void watchProgress();
 
+  /// The cluster of the cells of the layer `layerId`; nullptr if the layer has no cells.
+  [[nodiscard]] CellCluster* cellClusterOf(std::size_t layerId) const;
+
   /**
    * Takes all steps of the cell and face clusters up to the synchronization point in the order of
    * the time stepping plan.
@@ -271,13 +277,14 @@ class TimeManager {
   [[nodiscard]] double getTimeTolerance() const;
 
   /**
-   * Adds the work `stage` to the steps of the cell cluster of the layer `layerId`.
+   * Adds the work `stage` to the steps of the cell cluster of the layer `layerId`. A layer without
+   * cells has no cluster, and there is no work to do in it: the stage goes away.
    */
   void addStage(std::size_t layerId, std::unique_ptr<ClusterStage> stage);
 
   /**
    * Adds the work `stage` over the cells to the corrections of the cell cluster of the layer
-   * `layerId`, after the stages added before.
+   * `layerId`, after the stages added before. It goes away for a layer without cells, too.
    */
   void addCellStage(std::size_t layerId, std::unique_ptr<CellStageBase> stage);
 

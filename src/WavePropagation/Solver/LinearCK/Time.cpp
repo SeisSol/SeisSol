@@ -40,7 +40,6 @@
 #include <yateto/InitTools.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
 #include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
