@@ -555,7 +555,10 @@ void OutputManager::writePickpointOutput(std::size_t layerId,
 
 void OutputManager::writePickpointOutput(double time, double dt) {
   for (const auto& [id, _] : ppOutputData_) {
-    writePickpointOutput(id, time, dt, 0, 1, runtime_);
+    // At the start of the expansion the cells hold before the first step. The step size only scales
+    // the time basis there, and has to be positive for that: the one of poroelastic materials
+    // divides by it.
+    writePickpointOutput(id, time, dt, 1, 0, runtime_);
   }
 }
 
