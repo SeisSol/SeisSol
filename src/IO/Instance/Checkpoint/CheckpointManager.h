@@ -54,15 +54,13 @@ class CheckpointManager {
   static constexpr std::size_t FormatVersion = 1;
 
   /// The configuration of the data to checkpoint, the one of the run: the datasets hold its reals,
-  /// and its order is stored with them.
+  /// and its name is stored with them.
   void setConfig(ConfigId config) { config_ = config; }
 
-  /// The simulations of the run, and the ones a cell fuses: they decide which copy of a cell or
-  /// face a data point is, and so a checkpoint restarts the simulations it was written with only.
-  void setSimulations(std::size_t simulationCount, std::size_t fusedCount) {
-    simulationCount_ = simulationCount;
-    fusedCount_ = fusedCount;
-  }
+  /// The simulations of the run. Together with the ones a cell of the configuration fuses, they
+  /// decide which copy of a cell or face a data point is, and so a checkpoint restarts the
+  /// simulations it was written with only.
+  void setSimulations(std::size_t simulationCount) { simulationCount_ = simulationCount; }
 
   /// The number of the friction law of the run; a checkpoint of another one restarts it only as
   /// far as both have the same variables.
@@ -154,6 +152,10 @@ class CheckpointManager {
   /// Whether this build and this run can read what the open checkpoint states about its data.
   void checkFormat(reader::file::Hdf5Reader& reader) const;
 
+  /// Whether the open checkpoint was written in a configuration, and by a run of simulations, whose
+  /// data this run can start from.
+  void checkConfig(reader::file::Hdf5Reader& reader) const;
+
   /// The type of what a cell holds of a variable: `count` values of `type`, as one array whose
   /// leading extent is that count, so that a checkpoint records how many values a cell holds.
   static std::shared_ptr<datatype::Datatype>
@@ -162,7 +164,6 @@ class CheckpointManager {
   std::map<void*, CheckpointStorage> dataRegistry_;
   ConfigId config_{};
   std::size_t simulationCount_{1};
-  std::size_t fusedCount_{1};
   std::size_t frictionLaw_{0};
 };
 

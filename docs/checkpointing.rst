@@ -67,6 +67,8 @@ The following restart configurations (besides restarting with the same configura
 * isotropic/anisotropic elastic to isotropic/anisotropic elastic
 * viscoelastic to isotropic/anisotropic elastic (_not_ the other way round)
 
+The checkpoint names the configuration that it was written in. SeisSol prints a warning if the restarted run computes in another one.
+
 For the friction laws, the following is the case:
 
 * 6 to 16,1058,33,34
@@ -79,8 +81,9 @@ Note however, that the following restrictions apply.
 
 * the convergence order of the new simulation needs to be identical (this may be subject to change)
 * the number of simulations (``SimCount``) and the number of them that a cell fuses need to match between runs; the checkpoint states both, and SeisSol refuses to restart from one that holds other numbers
-* the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general)
+* the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general; neither is a change of the precision, since the arrays are padded to a number of bytes)
 * the quadrature rule on the fault (``DR_QUAD_RULE``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another rule
+* a run whose cells compute in several configurations (see :ref:`several_configurations`) can neither write checkpoints nor restart from them yet
 
 Manually Defining a Checkpoint
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -93,9 +96,8 @@ A checkpoint is an Hdf5 file with one group, ``checkpoint``. The group has the f
 
 * ``__version``, the version of the checkpoint format (currently 1)
 * ``__time``, the simulation time (in s) that the checkpoint was recorded at
-* ``__order``, the convergence order of the run (i.e. the polynomial degree of the basis functions plus one)
+* ``__config``, the name of the configuration that the run computes in, ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``: e.g. ``elastic-o6-f64``, or ``viscoelastic-m3-o4-f32-s8`` for the viscoelastic material with 3 relaxation mechanisms at the convergence order 4 (i.e. polynomials of degree 3) in single precision, with 8 simulations fused in a cell. The mechanisms are left out if there are none, the fused simulations if there is only one
 * ``__simulations``, the number of simulations of the run (``SimCount``)
-* ``__fused``, the number of them that a cell fuses
 * ``__padding``, the size (in bytes) that the arrays are padded to; see below
 * ``__friction_law``, the number of the friction law (``FL``)
 * ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant`` or ``stroud``
@@ -108,7 +110,7 @@ For each storage data structure within SeisSol, the group has one subgroup: ``lt
 * ``dynrup``: the ID is ``globalCellID * 4 + faceSide``. (here, the cell and face side are from the *positive* direction)
 * ``surface``: the ID is ``globalCellID * 4 + faceSide``. (here, we explicitly want a cell face — in fact we may need to store data for both sides of a face here)
 
-A run of more simulations than a cell fuses holds ``copies = ceil(__simulations / __fused)`` copies of each cell and face. There, the ID is the one above times ``copies``, plus the index of the copy; the copy ``i`` holds the simulations from ``i * __fused`` on.
+A run of more simulations than a cell fuses holds ``copies = ceil(__simulations / fused)`` copies of each cell and face, with ``fused`` as the number of simulations that a cell fuses according to ``__config``. There, the ID is the one above times ``copies``, plus the index of the copy; the copy ``i`` holds the simulations from ``i * fused`` on.
 
 All data fields are "dumped" into the file, meaning that no post processing w.r.t. padding or similar is performed. The value of a cell or face is therefore an array, including its padding; most fields are in the precision of the run. The best template is a checkpoint that a run with the same parameters has written: ``h5dump -H <FILE>`` shows all its fields with their types. As general guidelines:
 

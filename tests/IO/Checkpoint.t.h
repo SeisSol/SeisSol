@@ -10,28 +10,35 @@
 #include "Alignment.h"
 #include "Common/ConfigRegistry.h"
 #include "Common/ConfigValue.h"
+#include "Common/Logging.h"
 #include "IO/Instance/Checkpoint/CheckpointManager.h"
 #include "IO/Reader/File/Hdf5Reader.h"
+#include "IO/Writer/Instructions/Data.h"
 #include "IO/Writer/Instructions/Hdf5.h"
 #include "IO/Writer/Writer.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Memory/Tree/Colormap.h"
 #include "Memory/Tree/LTSTree.h"
 #include "Memory/Tree/Layer.h"
+#include "Model/MaterialType.h"
 #include "WriterHarness.t.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
 #include <mpi.h>
 #include <string>
 #include <utility>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::unit_test {
 
 namespace checkpointtest {
 using seissol::io::instance::checkpoint::CheckpointManager;
+using seissol::io::writer::DataSource;
+using seissol::io::writer::WriteInline;
 
 struct Pair : public initializer::Variable<double[2]> {};
 struct Number : public initializer::Variable<int> {};
@@ -58,6 +65,7 @@ struct Run {
     storage.allocateVariables();
     storage.touchVariables();
     manager.setConfig(defaultConfig());
+    manager.setSimulations(configValue(defaultConfig()).numSimulations);
     manager.registerStorage("cells", storage, ids);
   }
 
@@ -103,6 +111,30 @@ inline void writeCheckpoint(CheckpointManager& manager, const io::TempDir& dir) 
   const auto writer = manager.makeWriter();
   auto plan = writer(dir.prefix(), 0, 0.25);
   io::runPlan(plan, MPI_COMM_SELF);
+}
+
+/// Writes the first checkpoint of a run, at the time 0.25, with these attributes in place of all
+/// but its time.
+inline void writeCheckpointWith(
+    CheckpointManager& manager,
+    const io::TempDir& dir,
+    const std::vector<std::pair<std::string, std::shared_ptr<DataSource>>>& attributes) {
+  using seissol::io::writer::instructions::Hdf5AttributeWrite;
+  using seissol::io::writer::instructions::Hdf5Location;
+  const auto writer = manager.makeWriter();
+  const auto plan = writer(dir.prefix(), 0, 0.25);
+  seissol::io::writer::Writer changed;
+  for (const auto& instruction : plan.getInstructions()) {
+    const auto attribute = std::dynamic_pointer_cast<Hdf5AttributeWrite>(instruction);
+    if (attribute == nullptr || attribute->name == "__time") {
+      changed.addInstruction(instruction);
+    }
+  }
+  for (const auto& [name, value] : attributes) {
+    changed.addInstruction(std::make_shared<Hdf5AttributeWrite>(
+        Hdf5Location(checkpointFile(dir), {"checkpoint"}), name, value));
+  }
+  io::runPlan(changed, MPI_COMM_SELF);
 }
 
 } // namespace checkpointtest
@@ -159,7 +191,7 @@ TEST_CASE("IO/Checkpoint: a checkpoint states what its data rely on" * doctest::
   const io::TempDir dir;
 
   Run run({0});
-  run.manager.setSimulations(6, 2);
+  run.manager.setSimulations(6);
   run.manager.setFrictionLaw(16);
   run.manager.registerData<Pair>("pair", run.storage);
   writeCheckpoint(run.manager, dir);
@@ -169,10 +201,8 @@ TEST_CASE("IO/Checkpoint: a checkpoint states what its data rely on" * doctest::
   reader.openGroup("checkpoint");
   CHECK(reader.readAttributeScalar<std::size_t>("__version") == CheckpointManager::FormatVersion);
   CHECK(reader.readAttributeScalar<double>("__time") == 0.25);
-  CHECK(reader.readAttributeScalar<std::size_t>("__order") ==
-        configValue(defaultConfig()).convergenceOrder);
+  CHECK(reader.readAttributeString("__config") == configName(configValue(defaultConfig())));
   CHECK(reader.readAttributeScalar<std::size_t>("__simulations") == 6);
-  CHECK(reader.readAttributeScalar<std::size_t>("__fused") == 2);
   CHECK(reader.readAttributeScalar<std::size_t>("__padding") == Vectorsize);
   CHECK(reader.readAttributeScalar<std::size_t>("__friction_law") == 16);
   CHECK(reader.readAttributeString("__quadrature_rule") == drQuadRuleName(builtDRQuadRule()));
@@ -188,26 +218,62 @@ TEST_CASE("IO/Checkpoint: a checkpoint states what its data rely on" * doctest::
   reader.closeFile();
 }
 
+TEST_CASE("IO/Checkpoint: a restart in another configuration is warned about" *
+          doctest::test_suite("io")) {
+  using namespace checkpointtest;
+  const io::TempDir dir;
+
+  // of the same order and the same simulations, as the restart demands
+  const auto& config = configValue(defaultConfig());
+  auto other = config;
+  other.materialType = config.materialType == model::MaterialType::Elastic
+                           ? model::MaterialType::Anisotropic
+                           : model::MaterialType::Elastic;
+  other.relaxationMechanisms = 0;
+
+  Run before({3, 5});
+  before.manager.registerData<Number>("number", before.storage);
+  before.fill(0);
+  writeCheckpointWith(before.manager,
+                      dir,
+                      {{"__config", WriteInline::createString(configName(other))},
+                       {"__simulations", WriteInline::create(config.numSimulations)}});
+
+  Run after({5, 3});
+  after.manager.registerData<Number>("number", after.storage);
+  std::vector<std::string> warnings;
+  const auto callback =
+      logging::addCallback([&](const auto& record) { warnings.emplace_back(record.message()); },
+                           utils::LogLevel::Warning);
+  CHECK(after.manager.loadCheckpoint(checkpointFile(dir)) == 0.25);
+  logging::removeCallback(callback);
+  CHECK(after.numbers() == std::vector<int>{50, 30});
+  CHECK(std::ranges::any_of(warnings, [&](const auto& warning) {
+    return warning.find(configName(other)) != std::string::npos &&
+           warning.find(configName(config)) != std::string::npos;
+  }));
+}
+
 TEST_CASE("IO/Checkpoint: a checkpoint of before the format versions is read" *
           doctest::test_suite("io")) {
   using namespace checkpointtest;
-  using seissol::io::writer::instructions::Hdf5AttributeWrite;
   const io::TempDir dir;
 
   Run before({3, 5});
   before.manager.registerData<Number>("number", before.storage);
   before.fill(0);
-  const auto writer = before.manager.makeWriter();
-  const auto plan = writer(dir.prefix(), 0, 0.25);
-  // which stated the time and the order alone
-  seissol::io::writer::Writer earlier;
-  for (const auto& instruction : plan.getInstructions()) {
-    const auto attribute = std::dynamic_pointer_cast<Hdf5AttributeWrite>(instruction);
-    if (attribute == nullptr || attribute->name == "__time" || attribute->name == "__order") {
-      earlier.addInstruction(instruction);
-    }
+  const auto& config = configValue(defaultConfig());
+  SUBCASE("which states the time and the order alone") {
+    writeCheckpointWith(
+        before.manager, dir, {{"__order", WriteInline::create(config.convergenceOrder)}});
   }
-  io::runPlan(earlier, MPI_COMM_SELF);
+  SUBCASE("which states the simulations as well") {
+    writeCheckpointWith(before.manager,
+                        dir,
+                        {{"__order", WriteInline::create(config.convergenceOrder)},
+                         {"__simulations", WriteInline::create(config.numSimulations)},
+                         {"__fused", WriteInline::create(config.numSimulations)}});
+  }
 
   Run after({5, 3});
   after.manager.registerData<Number>("number", after.storage);

@@ -29,7 +29,6 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -81,6 +80,49 @@ void CheckpointManager::checkFormat(reader::file::Hdf5Reader& reader) const {
   }
 }
 
+void CheckpointManager::checkConfig(reader::file::Hdf5Reader& reader) const {
+  const auto& config = configValue(config_);
+  auto configRead = config;
+  if (reader.hasAttribute("__config")) {
+    const auto name = reader.readAttributeString("__config");
+    const auto value = parseConfigName(name);
+    if (!value.has_value()) {
+      logError() << "The checkpoint was written in the configuration" << name
+                 << ", which this version of SeisSol does not know.";
+    }
+    configRead = value.value();
+  } else {
+    // a checkpoint of before the format versions states no more of its configuration than this
+    configRead.convergenceOrder = reader.readAttributeScalar<std::size_t>("__order");
+    if (reader.hasAttribute("__fused")) {
+      configRead.numSimulations = reader.readAttributeScalar<std::size_t>("__fused");
+    }
+  }
+
+  if (configRead.convergenceOrder != config.convergenceOrder) {
+    logError() << "Convergence order does not match. Read:" << configRead.convergenceOrder;
+  }
+  // The data points of a cell or face are told apart by their copy, which the simulations of the
+  // run and the ones a cell fuses decide; other numbers would match the data of other copies to
+  // them. A checkpoint that does not state them holds one copy of the cells, which fuse the
+  // simulations of the run.
+  const auto simulationsRead = reader.hasAttribute("__simulations")
+                                   ? reader.readAttributeScalar<std::size_t>("__simulations")
+                                   : config.numSimulations;
+  if (simulationsRead != simulationCount_ || configRead.numSimulations != config.numSimulations) {
+    logError()
+        << "The checkpoint was written by a run of" << simulationsRead << "simulations with"
+        << configRead.numSimulations << "fused in a cell, but this run computes" << simulationCount_
+        << "simulations with" << config.numSimulations
+        << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
+  }
+  if (configRead != config) {
+    // another material or precision; whether the data fit shows for each variable
+    logWarning() << "The checkpoint was written in the configuration" << configName(configRead)
+                 << ", but this run computes in" << configName(config) << ".";
+  }
+}
+
 std::shared_ptr<datatype::Datatype>
     CheckpointManager::perCellDatatype(const std::shared_ptr<datatype::Datatype>& type,
                                        std::size_t count) {
@@ -100,10 +142,8 @@ std::shared_ptr<datatype::Datatype>
 std::function<writer::Writer(const std::string&, std::size_t, double)>
     CheckpointManager::makeWriter() {
   const auto dataRegistry = this->dataRegistry_;
-  // the order of the configuration of the data
-  const std::size_t order = configValue(config_).convergenceOrder;
+  const std::string config = configName(configValue(config_));
   const std::size_t simulationCount = simulationCount_;
-  const std::size_t fusedCount = fusedCount_;
   const std::size_t frictionLaw = frictionLaw_;
   return [=](const std::string& prefix, std::size_t counter, double time) -> writer::Writer {
     writer::Writer writer;
@@ -153,9 +193,8 @@ std::function<writer::Writer(const std::string&, std::size_t, double)>
     };
     addAttribute("__version", writer::WriteInline::create(FormatVersion));
     addAttribute("__time", writer::WriteInline::create(time));
-    addAttribute("__order", writer::WriteInline::create(order));
+    addAttribute("__config", writer::WriteInline::createString(config));
     addAttribute("__simulations", writer::WriteInline::create(simulationCount));
-    addAttribute("__fused", writer::WriteInline::create(fusedCount));
     addAttribute("__padding", writer::WriteInline::create(Vectorsize));
     addAttribute("__friction_law", writer::WriteInline::create(frictionLaw));
     addAttribute("__quadrature_rule",
@@ -175,27 +214,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
   reader.openFile(file);
   reader.openGroup("checkpoint");
   checkFormat(reader);
-  const auto convergenceOrderRead = reader.readAttributeScalar<int>("__order");
-  if (std::cmp_not_equal(convergenceOrderRead, configValue(config_).convergenceOrder)) {
-    logError() << "Convergence order does not match. Read:" << convergenceOrderRead;
-  }
-  // The data points of a cell or face are told apart by their copy, which the simulations of the
-  // run and the ones a cell fuses decide; other numbers would match the data of other copies to
-  // them. A checkpoint that does not state them holds one copy of the cells, which fuse the
-  // simulations of the run.
-  const auto simulationsRead = reader.hasAttribute("__simulations")
-                                   ? reader.readAttributeScalar<std::size_t>("__simulations")
-                                   : fusedCount_;
-  const auto fusedRead = reader.hasAttribute("__fused")
-                             ? reader.readAttributeScalar<std::size_t>("__fused")
-                             : fusedCount_;
-  if (simulationsRead != simulationCount_ || fusedRead != fusedCount_) {
-    logError()
-        << "The checkpoint was written by a run of" << simulationsRead << "simulations with"
-        << fusedRead << "fused in a cell, but this run computes" << simulationCount_
-        << "simulations with" << fusedCount_
-        << "fused in a cell; a checkpoint restarts only the simulations it was written with.";
-  }
+  checkConfig(reader);
 
   // The distributions, which complete at the end, point to the distributors: those have to stay
   // where they are.

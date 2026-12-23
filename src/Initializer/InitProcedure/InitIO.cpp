@@ -152,7 +152,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
 
   // every copy of a cell or face is a data point of its own
   const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
-  checkpoint.setSimulations(simulationSettings.simulationCount, simulationSettings.fusedCount);
+  checkpoint.setSimulations(simulationSettings.simulationCount);
   const auto copyCount = simulationSettings.copyCount();
 
   {
