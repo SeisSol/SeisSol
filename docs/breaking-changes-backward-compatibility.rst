@@ -13,6 +13,18 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+Thermal pressurization
+~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol refuses thermal pressurization where it has no effect)
+
+SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
+rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
+``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
+
+It also stops if the hydraulic and the thermal diffusivity are equal, or too close to each other (12 %
+in single precision, about ten digits in double precision), at a point of the fault. The pore pressure
+there used to be inaccurate, or not a number.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

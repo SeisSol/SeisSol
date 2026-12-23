@@ -165,4 +165,55 @@ TEST_CASE("readDRParameters rate and state" * doctest::test_suite("initializer")
   CHECK(params.rsSr0 == doctest::Approx(1.0e-6));
 }
 
+// ---------------------------------------------------------------------------
+// readDRParameters: thermal pressurization
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes thermal pressurization with rate and state" *
+          doctest::test_suite("initializer")) {
+  for (const int law : {3, 4, 7, 103}) {
+    CAPTURE(law);
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        modelfilename: fault.yaml
+        rs_f0: 0.6
+        rs_b: 0.012
+        rs_sr0: 1.0e-6
+        rs_muw: 0.2
+        rs_inisliprate1: 1.0e-16
+        rs_inisliprate2: 0.0
+        thermalpress: 1
+        tp_initemp: 483.15
+        tp_inipressure: -80.0e6
+        tp_thermaldiffusivity: 1.0e-6
+        tp_heatcapacity: 2.7e6
+        tp_undrainedtpresponse: 0.1e6
+    )");
+    node["dynamicrupture"]["fl"] = law;
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(&reader, defaultConfig());
+
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.isThermalPressureOn);
+    CHECK(params.initialPressure == doctest::Approx(-80.0e6));
+    CHECK(params.thermalDiffusivity == doctest::Approx(1.0e-6));
+  }
+}
+
+TEST_CASE("readDRParameters needs no thermal pressurization without a fault" *
+          doctest::test_suite("initializer")) {
+  // Slip weakening takes no thermal pressurization, which is an error if there is a fault. Without
+  // a fault file there is none, and the parameters of the pressurization are not asked for either.
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 16
+      thermalpress: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(&reader, defaultConfig());
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK_FALSE(params.isThermalPressureOn);
+}
+
 } // namespace seissol::unit_test

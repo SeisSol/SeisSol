@@ -985,6 +985,16 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
+# thermal pressurization has no effect on slip weakening, and SeisSol divides by the difference of
+# the two diffusivities; neither may pass unnoticed
+seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_TP}
+                    EXPECT_FAILURE "needs a rate-and-state friction law")
+seissol_add_rupture(NAME rupture-rs-fvw-tp-equal-diffusivities FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
+                        "DynamicRupture.tp_thermalDiffusivity=4.0e-4"
+                    EXPECT_FAILURE "too close to the thermal diffusivity")
+
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml

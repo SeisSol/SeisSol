@@ -376,7 +376,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103).
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran
@@ -397,6 +397,10 @@ Two additional thermal pressurization parameters are space-dependent and therefo
   map:
     tp_hydraulicDiffusivity: 1e-4   # Hydraulic diffusivity [m^2/s]
     tp_halfWidthShearZone: 0.01     # Half width of shearing zone [m]
+
+SeisSol computes the pore pressure with the inverse of the difference between the hydraulic and the thermal diffusivity.
+The closer the two, the less accurate is the pressure, above all in single precision and in long runs.
+SeisSol stops with an error if they are closer than 12 % in single precision, or agree in about ten digits in double precision, at a point of the fault.
 
 SeisSol keeps the pore pressure in the sign convention of the stresses, where compression is negative: for a pore fluid pressure :math:`p`, :code:`tp_iniPressure` and the pore pressure on the fault, :math:`P_f`, are :math:`-p`.
 A pore pressure of 80 MPa is thus :code:`tp_iniPressure = -80.0e6`, and :math:`P_f` decreases as the shear heating pressurizes the fluid.

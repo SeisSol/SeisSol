@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -309,6 +310,33 @@ TEST_CASE_TEMPLATE("DR TPCommon in working precision" * doctest::test_suite("dyn
     // measured: 4.1e-9 relative in double precision, 3.9e-9 in single precision
     CHECK(sum == doctest::Approx(GaussianPeak).epsilon(1e-5));
   }
+}
+
+// ---------------------------------------------------------------------------
+// diffusivitiesDiffer
+// ---------------------------------------------------------------------------
+
+TEST_CASE_TEMPLATE("DR TPCommon diffusivitiesDiffer" * doctest::test_suite("dynamicrupture"),
+                   RealT,
+                   float,
+                   double) {
+  using namespace tptest;
+  const auto thermal = static_cast<RealT>(1.0e-6);
+
+  // no pressure can be computed from equal diffusivities, and hardly one from neighboring values
+  CHECK_FALSE(tp::diffusivitiesDiffer(thermal, thermal));
+  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(1)), thermal));
+  CHECK_FALSE(tp::diffusivitiesDiffer(std::nextafter(thermal, static_cast<RealT>(0)), thermal));
+
+  // 20 per cent apart, on either side, is far enough in any precision, one per cent in double only
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.2e-6), thermal));
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(0.8e-6), thermal));
+  constexpr bool Double = std::is_same_v<RealT, double>;
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.01e-6), thermal) == Double);
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(0.99e-6), thermal) == Double);
+  // TPV105, and a fault that conducts heat better than fluid
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(4.0e-4), thermal));
+  CHECK(tp::diffusivitiesDiffer(static_cast<RealT>(1.0e-7), thermal));
 }
 
 } // namespace seissol::unit_test

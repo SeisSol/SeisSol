@@ -10,6 +10,7 @@
 #include "Common/ConfigDispatch.h"
 #include "Common/Real.h"
 #include "DynamicRupture/FrictionLaws/RateAndStateCommon.h"
+#include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Initializer/BaseDRInitializer.h"
 #include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -22,6 +23,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utils/logger.h>
 #include <vector>
@@ -264,9 +266,24 @@ void ThermalPressurizationInitializer::initializeFault(DynamicRupture::Storage& 
           layer.var<LTSThermalPressurization::Pressure>(Cfg());
       auto* theta = layer.var<LTSThermalPressurization::Theta>(Cfg());
       auto* sigma = layer.var<LTSThermalPressurization::Sigma>(Cfg());
+      const real(*hydraulicDiffusivity)[misc::NumPaddedPoints<Cfg>] =
+          layer.var<LTSThermalPressurization::HydraulicDiffusivity>(Cfg());
+      const auto thermalDiffusivity = static_cast<real>(drParameters_->thermalDiffusivity);
 
       for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
         for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
+          if (!friction_law::tp::diffusivitiesDiffer(hydraulicDiffusivity[ltsFace][pointIndex],
+                                                     thermalDiffusivity)) {
+            logError()
+                << utils::nospace << "A point of the fault has the hydraulic diffusivity "
+                << hydraulicDiffusivity[ltsFace][pointIndex]
+                << " (tp_hydraulicDiffusivity), which is too close to the thermal diffusivity "
+                << thermalDiffusivity
+                << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
+                   "of their difference. Let the two differ by more than "
+                << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %"
+                << (std::is_same_v<real, float> ? ", or use double precision." : ".");
+          }
           temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
           pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
           for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < drParameters_->tpGridPoints;
