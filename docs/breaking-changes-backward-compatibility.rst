@@ -141,3 +141,12 @@ With plasticity, the checkpoint record ``pstrain`` held the plasticity parameter
 instead of their plastic strain, so a restarted run continued with the plastic strain and
 :math:`\eta` reset to zero. The record now holds the plastic strain.
 Checkpoints of simulations with plasticity written before this change cannot be restored.
+
+Thermal pressurization
+~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
+rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
+``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.

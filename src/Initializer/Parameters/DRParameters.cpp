@@ -7,6 +7,7 @@
 
 #include "DRParameters.h"
 
+#include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Kernels/Precision.h"
 #include "Solver/MultipleSimulations.h"
@@ -73,7 +74,7 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
                     "switching to SlipRateOutputType=0";
     slipRateOutputType = SlipRateOutputType::VelocityDifference;
   }
-  const auto isThermalPressureOn = reader->readWithDefault("thermalpress", false);
+  const auto thermalPressureRequested = reader->readWithDefault("thermalpress", false);
   const auto healingThreshold =
       static_cast<real>(reader->readWithDefault("lsw_healingthreshold", -1.0));
   const auto nucleationCount = reader->readWithDefault("nucleationcount", 1U);
@@ -97,6 +98,9 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
       (frictionLawType == FrictionLawType::RateAndStateSlipLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSevereVelocityWeakening) or
       (frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening);
+
+  // only the rate-and-state laws take the pore pressure; for the others, see the check further down
+  const bool isThermalPressureOn = thermalPressureRequested && isRateAndState;
 
   const auto rsF0 = reader->readIfRequired<real>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<real>("rs_b", isRateAndState);
@@ -145,6 +149,16 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   // allow switching off the DR like that (but take `enabled=1` as default for compatibility)
   const auto explicitEnabled = reader->read<bool>("enabled");
   isDynamicRuptureEnabled &= explicitEnabled.value_or(true);
+
+  // a run without the thermal pressurization that was asked for would pass for one with it
+  if (isDynamicRuptureEnabled && thermalPressureRequested && !isRateAndState) {
+    logError() << utils::nospace
+               << "Thermal pressurization (thermalPress = 1) needs a rate-and-state friction law "
+                  "(FL = 3, 4, 7 or 103) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set thermalPress = 0, or choose another friction law.";
+  }
 
   auto* outputReader = baseReader->readSubNode("output");
   const bool isFrictionEnergyRequired = outputReader->readWithDefault("energyoutput", false);
