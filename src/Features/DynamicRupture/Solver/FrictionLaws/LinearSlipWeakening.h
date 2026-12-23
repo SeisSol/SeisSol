@@ -28,11 +28,13 @@
  * The linear slip weakening friction laws, once for the host and the device: the hooks of a law for
  * FrictionLawDriver, which the solvers of the host (cpu::LinearSlipWeakeningLaw) and of the device
  * (gpu::LinearSlipWeakeningLaw) run. The specialization `SpecializationT` adapts the strength, the
- * state variable and the resampling of the slip rate (NoSpecialization, BiMaterialFault, TPApprox).
+ * state variable and the resampling of the slip rate (NoSpecialization, BiMaterialFault, TPApprox);
+ * the damping `DampingT` adds a traction that depends on the slip rate (NonlinearDamping), or none
+ * (Undamped).
  */
 namespace seissol::dr::friction_law {
 
-template <typename Cfg, typename SpecializationT>
+template <typename Cfg, typename SpecializationT, typename DampingT>
 class LinearSlipWeakening {
   public:
   using real = Real<Cfg>;
@@ -50,6 +52,7 @@ class LinearSlipWeakening {
     data->forcedRuptureTime =
         layerData.var<LTSLinearSlipWeakening::ForcedRuptureTime>(Cfg(), place);
     SpecializationT::copyStorageToLocal(data, layerData, place);
+    DampingT::copyStorageToLocal(data, layerData, place);
   }
 
   template <common::RangeType Type>
@@ -118,7 +121,7 @@ class LinearSlipWeakening {
   }
 
   /**
-   *  compute the slip rate and the traction from the fault strength and fault stresses
+   *  compute the slip rate and the traction from the fault strength, the damping and fault stresses
    *  also updates the directional slip1 and slip2
    */
   template <common::RangeType Type>
@@ -129,7 +132,8 @@ class LinearSlipWeakening {
     const auto& impAndEta = ctx.data->impAndEta[ltsFace];
     const auto& impedanceMatrices = ctx.data->impedanceMatrices[ltsFace];
 
-    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+    // the damped solve iterates point by point
+    forEachPoint<!DampingT::Active>(ctx, [&](std::uint32_t pointIndex) {
       const real strength = ctx.strengthBuffer[pointIndex];
 
       // calculate absolute value of stress in Y and Z direction
@@ -139,20 +143,15 @@ class LinearSlipWeakening {
           ctx.initialStress.traction2[pointIndex] + ctx.faultStresses.traction2[pointIndex];
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
 
-      const auto [eta, invEta] = common::projectEta<Cfg>(
-          impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
-
-      // the direction along which the slip rate is decomposed further down; scaled such that
-      // dividing by `divisor` yields the unit slip direction. Only the anisotropic branch below
-      // changes them, which the check does not see in the other materials.
-      // NOLINTBEGIN(misc-const-correctness)
-      real dirTraction1 = totalTraction1;
-      real dirTraction2 = totalTraction2;
-      real etaEff = eta;
-      // NOLINTEND(misc-const-correctness)
+      // the slip rate, and the traction along the slip; `divisor` is its magnitude where the fault
+      // slips, which the strength, the damping and the radiated waves take up together
       real slipRateMagnitude{};
+      real dirTraction1{};
+      real dirTraction2{};
+      real divisor{};
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (DampingT::Active ||
+                    model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
@@ -161,26 +160,27 @@ class LinearSlipWeakening {
                                    absoluteTraction,
                                    strength,
                                    ctx.strengthSlopeBuffer[pointIndex],
+                                   DampingT::at(ctx, pointIndex),
                                    solution);
         slipRateMagnitude = solution.slipRate;
-        etaEff = solution.etaEff;
-
-        // divisor below equals projectedTraction, so this restores V * n
         dirTraction1 = solution.direction1 * solution.projectedTraction;
         dirTraction2 = solution.direction2 * solution.projectedTraction;
+        divisor = DampingT::Active ? solution.projectedTraction
+                                   : strength + solution.etaEff * slipRateMagnitude;
       } else {
+        const auto [eta, invEta] = common::projectEta<Cfg>(
+            impAndEta, impedanceMatrices, totalTraction1, totalTraction2, absoluteTraction);
         slipRateMagnitude =
             std::max(static_cast<real>(0.0), (absoluteTraction - strength) * invEta);
+        dirTraction1 = totalTraction1;
+        dirTraction2 = totalTraction2;
+        divisor = strength + eta * slipRateMagnitude;
       }
+      // A fault without strength that carries no traction does not slip, and its divisor is zero.
+      divisor = std::max(divisor, std::numeric_limits<real>::min());
 
       // calculate slip rates
       ctx.data->slipRateMagnitude[ltsFace][pointIndex] = slipRateMagnitude;
-
-      // The magnitude of dirTraction where the fault slips, and the strength where it does not.
-      // Both are zero on a fault without strength that carries no traction, which does not slip
-      // either.
-      const auto divisor =
-          std::max(strength + etaEff * slipRateMagnitude, std::numeric_limits<real>::min());
       ctx.data->slipRate1[ltsFace][pointIndex] = slipRateMagnitude * dirTraction1 / divisor;
       ctx.data->slipRate2[ltsFace][pointIndex] = slipRateMagnitude * dirTraction2 / divisor;
 

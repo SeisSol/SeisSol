@@ -91,6 +91,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+  logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
 
   // the variables of the faces, their initial state and the friction law, as the friction law of
   // the parameters has them; the faults come from the mesh, their parameters from their files

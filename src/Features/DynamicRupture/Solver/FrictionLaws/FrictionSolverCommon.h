@@ -16,6 +16,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -1031,7 +1032,8 @@ struct SlipRateSolution {
   Real<Cfg> slipRate{};
   Real<Cfg> direction1{};
   Real<Cfg> direction2{};
-  /// the trial traction along the converged slip direction; equals strength + etaEff * slipRate
+  /// the trial traction along the converged slip direction; equals strength + etaEff * slipRate,
+  /// plus the traction of the damping if there is one
   Real<Cfg> projectedTraction{};
   /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
   Real<Cfg> etaEff{};
@@ -1040,16 +1042,18 @@ struct SlipRateSolution {
 /**
  * Solves
  *
- *   tau0 = (S I + V eta_ss) n ,   S = strength + strengthSlope * V * (eta n)_n ,   |n| = 1
+ *   tau0 = ((S + D(V)) I + V eta_ss) n ,   S = strength + strengthSlope * V * (eta n)_n ,   |n| = 1
  *
- * for the slip rate V and the slip direction n. With an anisotropic impedance the slip is not
- * parallel to the trial traction, and the strength follows the fault-normal traction, which in turn
- * follows the slip rate. Sweeping n -> V -> n twice resolves both: the strength being affine in the
- * normal traction keeps the closed form for V exact, so only the direction has to be iterated, and
- * the first sweep alone reproduces the isotropic formula.
+ * for the slip rate V and the slip direction n, where D is the traction of the nonlinear radiation
+ * damping `damping` (see nrd::slipRateOf; zero for nrd::NoDamping). With an anisotropic impedance
+ * the slip is not parallel to the trial traction, and the strength follows the fault-normal
+ * traction, which in turn follows the slip rate. Sweeping n -> V -> n twice resolves both: the
+ * strength being affine in the normal traction leaves a scalar equation for V that is solved to
+ * rounding, in closed form without damping, so only the direction has to be iterated, and the first
+ * sweep alone reproduces the isotropic formula.
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
- * result reduces to V = (|tau0| - strength) / eta.
+ * result without damping reduces to V = (|tau0| - strength) / eta.
  *
  * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
  * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a
@@ -1057,7 +1061,7 @@ struct SlipRateSolution {
  * the call never wrote the struct -- it drops the call, and what the loop computes from the struct
  * comes out as zero or NaN.
  */
-template <typename Cfg>
+template <typename Cfg, typename DampingT>
 SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
                                              const ImpedanceMatrices<Cfg>& impedanceMatrices,
                                              Real<Cfg> traction1,
@@ -1065,6 +1069,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
                                              Real<Cfg> tractionMagnitude,
                                              Real<Cfg> strength,
                                              Real<Cfg> strengthSlope,
+                                             const DampingT& damping,
                                              SlipRateSolution<Cfg>& solution) {
   const Real<Cfg> invAbsolute = misc::inverseMagnitude(tractionMagnitude);
   Real<Cfg> n1 = traction1 * invAbsolute;
@@ -1086,12 +1091,13 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
     etaEff = (etaEff > 0) ? etaEff : eta;
-    slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
+    slipRate = nrd::slipRateOf(damping, etaEff, projectedTraction - strength);
 
     if (sweep + 1 == DirectionSweeps) {
       break;
     }
 
+    // the strength and the traction of the damping, which act along the slip alike
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,

@@ -29,6 +29,7 @@ enum class SlipRateOutputType : int {
 struct DRParameters {
   bool isDynamicRuptureEnabled{true};
   bool isThermalPressureOn{false};
+  bool isNonlinearDampingOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
@@ -52,6 +53,9 @@ struct DRParameters {
   double initialPressure{0.0};
   double vStar{0.0}; // Prakash-Clifton regularization parameter
   double prakashLength{0.0};
+  /// the exponent of the nonlinear radiation damping (see dr::friction_law::nrd::Damping); not to
+  /// be confused with etaDamp, which scales the impedance of the fault in the normal direction
+  double dampingExponent{1.0};
   std::string faultFileName;
   // per fused simulation of the configuration of the run
   std::vector<std::optional<std::string>> faultFileNames;

@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault1d-lsw.yaml with a nonlinear radiation damping. Once the fault has
+# weakened, the waves and the damping share the 27 MPa that the traction exceeds
+# the strength by: with the exponent 4, the fault slips at 2.36 m/s rather than
+# at 5.77 m/s.
+!ConstantMap
+map:
+  s_xx:   -120.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   70.0e6
+  s_yz:   0.0
+  s_xz:   0.0
+  nuc_xx: 0.0
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 20.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  mu_s:     0.677
+  mu_d:     0.525
+  d_c:      0.08
+  cohesion: 0.0
+  nrd_stress:   16.0e6
+  nrd_slipRate: 1.2

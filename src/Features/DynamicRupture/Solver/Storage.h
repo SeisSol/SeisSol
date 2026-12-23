@@ -328,6 +328,28 @@ struct LTSThermalPressurization {
   }
 };
 
+/// The parameters of the nonlinear radiation damping per point (see
+/// dr::friction_law::nrd::Damping). It has no state, and thus nothing for the checkpoint.
+struct LTSNonlinearDamping {
+  public:
+  explicit LTSNonlinearDamping(const initializer::parameters::DRParameters* /*parameters*/) {}
+
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  struct DampingStress : public initializer::VariantVariable<PointReals> {};
+  struct DampingSlipRate : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage) {
+    const auto mask = initializer::LayerMask(Ghost);
+    storage.add<DampingStress>(mask, Alignment, allocationModeDR(), true);
+    storage.add<DampingSlipRate>(mask, Alignment, allocationModeDR(), true);
+  }
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& /*manager*/,
+                                          DynamicRupture::Storage& /*storage*/) {}
+};
+
 /**
  * The storage `LawT` of a friction law together with the variables of a term `TermT` that adds to
  * the law (e.g. LTSThermalPressurization). A law with several terms nests them.

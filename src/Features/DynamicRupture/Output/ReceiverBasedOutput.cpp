@@ -32,6 +32,7 @@
 #include "Features/DynamicRupture/Output/LinearSlipWeakeningBimaterial.h"
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
+#include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -760,10 +761,8 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
   const auto component2 = local.iniTraction2 + local.faceAlignedStress13;
   const auto tracEla = misc::magnitude(component1, component2);
 
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the very solve the friction laws run, so the reconstruction cannot drift away from it: with
-    // an anisotropic impedance the slip is not parallel to the trial traction, and the strength
-    // follows the fault-normal traction, which follows the slip rate
+  // the very solve the friction laws run, so the reconstruction cannot drift away from it
+  const auto solveAndApply = [&](const auto& damping) {
     const auto& impAndEta =
         local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
     const auto& impedanceMatrices =
@@ -777,10 +776,26 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
                                              tracEla,
                                              strength,
                                              strengthSlope,
+                                             damping,
                                              solution);
 
     applySlipRate(
         local, solution.slipRate * solution.direction1, solution.slipRate * solution.direction2);
+  };
+
+  if (drParameters_->isNonlinearDampingOn) {
+    const auto* const stress =
+        local.layer->template var<LTSNonlinearDamping::DampingStress>(Cfg())[local.ltsId];
+    const auto* const slipRate =
+        local.layer->template var<LTSNonlinearDamping::DampingSlipRate>(Cfg())[local.ltsId];
+    solveAndApply(friction_law::nrd::Damping<Real<Cfg>>{
+        stress[local.gpIndex],
+        slipRate[local.gpIndex],
+        static_cast<Real<Cfg>>(drParameters_->dampingExponent)});
+  } else if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    // with an anisotropic impedance, the slip is not parallel to the trial traction, and the
+    // strength follows the fault-normal traction, which follows the slip rate
+    solveAndApply(friction_law::nrd::NoDamping{});
   } else {
     if (tracEla > std::abs(strength)) {
       local.updatedTraction1 =

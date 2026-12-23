@@ -86,7 +86,7 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       undrainedTPResponse(parameters.undrainedTPResponse),
       initialTemperature(parameters.initialTemperature),
       initialPressure(parameters.initialPressure), vStar(parameters.vStar),
-      prakashLength(parameters.prakashLength),
+      prakashLength(parameters.prakashLength), dampingExponent(parameters.dampingExponent),
       terminatorSlipRateThreshold(parameters.terminatorSlipRateThreshold),
       etaDamp(parameters.etaDamp), etaDampEnd(parameters.etaDampEnd),
       forcedRuptureRiseTime(static_cast<RealT>(parameters.t0[0])),

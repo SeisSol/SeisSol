@@ -67,6 +67,8 @@ are meant to check:
   triangle (Tinti et al., 2005), here by quadrature rather than in closed form;
 * the Gaussian source time function is the rate of G(t), stretched to the rise
   time;
+* the nonlinear radiation damping is the traction that Barall and Harris (2023)
+  add to the strength of the fault;
 * thermal pressurization is the convolution of the frictional heating with the
   Green's function of the diffusion across a Gaussian shear zone, rather than a
   sum over wave numbers;
@@ -957,22 +959,82 @@ def _arsinh_exp_slope(log_z):
     return 1.0 / math.sqrt(1.0 + math.exp(-2.0 * min(log_z, 350.0)))
 
 
+class NonlinearDamping:
+    """The nonlinear radiation damping of Barall and Harris (2023).
+
+    A slip rate V adds the traction
+
+        tau_damp(V) = C_r ((1 + (V / V_0)^n)^(1 / n) - 1)
+
+    to the strength of the fault, which vanishes far below V_0 and grows as
+    C_r (V / V_0 - 1) far above it. It bounds the slip rate where the elastic
+    waves alone would let it grow with the stress drop.
+    """
+
+    def __init__(self, inputs):
+        self.stress = inputs.get("nrd_stress")
+        self.scale = inputs.get("nrd_slipRate")
+        self.exponent = inputs.get("nrd_exponent")
+
+    def traction(self, rate):
+        """tau_damp at the slip rate `rate` > 0, and its derivative by it."""
+        n = self.exponent
+        ratio = rate / self.scale
+        if ratio <= 1.0:
+            power = ratio**n
+            value = math.expm1(math.log1p(power) / n)
+            slope = ratio ** (n - 1.0) * (1.0 + power) ** (1.0 / n - 1.0)
+        else:
+            # the power of V / V_0 might overflow, that of its inverse does not
+            power = ratio**-n
+            value = ratio * (1.0 + power) ** (1.0 / n) - 1.0
+            slope = (1.0 + power) ** (1.0 / n - 1.0)
+        return self.stress * value, self.stress / self.scale * slope
+
+    def slip_rate(self, excess, divisor):
+        """Solve divisor V + tau_damp(V) = excess for V; 0 if excess <= 0. The
+        left side grows with V, from 0, so that the root lies between 0 and
+        excess / divisor; Newton, and a bisection where that leaves the
+        bracket."""
+        if excess <= 0.0:
+            return 0.0
+        lower, upper = 0.0, excess / divisor
+        rate = 0.5 * upper
+        for _ in range(200):
+            damping, slope = self.traction(rate)
+            residual = divisor * rate + damping - excess
+            if residual > 0.0:
+                upper = rate
+            else:
+                lower = rate
+            candidate = rate - residual / (divisor + slope)
+            if not lower < candidate < upper:
+                candidate = 0.5 * (lower + upper)
+            if abs(candidate - rate) <= 1e-15 * rate:
+                return candidate
+            rate = candidate
+        return rate
+
+
 class SlipWeakening:
-    """Linear slip weakening (FL=16, FL=6) and its TP proxy (FL=1058).
+    """Linear slip weakening (FL=16, FL=6) and its TP proxy (FL=1058),
+    optionally with a NonlinearDamping.
 
     The strength is -C - min(0, sigma_n) mu, with mu a function of the
     accumulated slip S, and of the time where a forced rupture time is given.
     The friction coefficient does not depend on the slip rate, so the slip rate
     is explicit: with the normal stress sigma_n - k V of a slip rate V,
     V = max(0, tau - strength(sigma_n)) / (eta + mu k), for the traction tau
-    and the radiation damping eta along the slip. With FL=6, the strength
+    and the radiation damping eta along the slip; a nonlinear damping adds its
+    traction to (eta + mu k) V. With FL=6, the strength
     itself relaxes towards that of the slip-weakening law at the rate
     (|V| + v*) / L, the form of the Prakash-Clifton regularization that Cochard
     and Rice (2000) use for faults between different media.
     """
 
-    def __init__(self, law, inputs):
+    def __init__(self, law, inputs, damping=None):
         self.law = law
+        self.damping = damping
         self.mu_s = inputs.get("mu_s")
         self.mu_d = inputs.get("mu_d")
         self.d_c = inputs.get("d_c")
@@ -1020,13 +1082,17 @@ class SlipWeakening:
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
         friction = self.friction(t, state)
         if self.law == 6:
-            rate = max(0.0, shear - state[3]) / eta
+            strength, divisor = state[3], eta
         else:
+            strength = self.strength(t, state, normal)
             # the strength grows by mu k V as the slip rate clamps the fault
             divisor = eta + (friction * coupling if normal < 0.0 else 0.0)
             if divisor <= 0.0:
                 raise Unsupported("the fault loses its strength faster than it slips")
-            rate = max(0.0, shear - self.strength(t, state, normal)) / divisor
+        if self.damping is None:
+            rate = max(0.0, shear - strength) / divisor
+        else:
+            rate = self.damping.slip_rate(shear - strength, divisor)
         normal_stress = normal - coupling * rate
         if (normal_stress < 0.0) != (normal < 0.0):
             raise Unsupported("the slip rate opens or closes the fault")
@@ -1469,9 +1535,14 @@ class Problem:
         if front is not None:
             self._run_along(*front)
         self.thermal = None
+        damping = None
+        if int(self.inputs.get("nonlinearRadiationDamping", default=0)):
+            if self.law not in (2, 16, 6, 1058):
+                raise Unsupported("nonlinear radiation damping takes slip weakening")
+            damping = NonlinearDamping(self.inputs)
         if self.law in (2, 16, 6, 1058):
             self.friction = SlipWeakening(
-                16 if self.law == 2 else self.law, self.inputs
+                16 if self.law == 2 else self.law, self.inputs, damping
             )
         elif self.law in (3, 4, 7, 103):
             self.friction = RateAndState(self.law, self.inputs, self.loading)
@@ -1993,6 +2064,39 @@ def self_test():
         "slip weakening under a constant overload",
         float(np.max(np.abs(series["slip"] - exact)) / np.max(exact)),
         1e-8,
+    )
+
+    # nonlinear radiation damping: with n = 1, it adds C_r / V_0 to the
+    # radiation damping; with n = 2, the slip rate of the weakened fault solves
+    # a quadratic equation
+    fault = {"s_xx": -sigma, "s_xy": tau, "mu_s": mu_s, "mu_d": mu_d, "d_c": d_c}
+    fault.update({"nrd_stress": 9.0e6, "nrd_slipRate": 1.5})
+    parameters = {"FL": 16, "nonlinearRadiationDamping": 1}
+    problem = Problem({**parameters, "nrd_exponent": 1.0}, fault, medium, medium)
+    series = problem.solve(0.06, 1e-5)
+    damped = eta + 9.0e6 / 1.5
+    weakened = damped / weakening * math.log(1.0 + weakening * d_c / overload)
+    exact = np.where(
+        series["time"] < weakened,
+        overload / weakening * np.expm1(weakening * series["time"] / damped),
+        d_c + (tau - mu_d * sigma) / damped * (series["time"] - weakened),
+    )
+    check(
+        "slip weakening with a damping linear in the slip rate",
+        float(np.max(np.abs(series["slip"] - exact)) / np.max(exact)),
+        1e-8,
+    )
+    problem = Problem({**parameters, "nrd_exponent": 2.0}, fault, medium, medium)
+    series = problem.solve(0.12, 1e-5)
+    # (e V - x)^2 = c^2 (1 + (V / v)^2), with e V <= x = tau - tau_d + c
+    c, v, x = 9.0e6, 1.5, tau - mu_d * sigma + 9.0e6
+    quadratic = eta**2 - (c / v) ** 2
+    root = math.sqrt((eta * x) ** 2 - quadratic * (x**2 - c**2))
+    exact_rate = (x**2 - c**2) / (eta * x + root)
+    check(
+        "the slip rate of the weakened fault with a quadratic damping",
+        abs(series["slip-rate"][-1] - exact_rate) / exact_rate,
+        1e-14,
     )
 
     # the imposed slip is the integral of the imposed slip rate, and all of it

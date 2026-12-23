@@ -315,10 +315,10 @@ class ReceiverOutputImpl : public ReceiverOutput {
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve, from the strength and its slope by the normal
-  /// traction; the friction laws that set the slip rate otherwise provide their own.
+  /// traction, and from the nonlinear radiation damping if the parameters turn it on; the friction
+  /// laws that set the slip rate otherwise provide their own.
   template <typename Cfg>
-  static void
-      updateLocalTractions(LocalInfo<Cfg>& local, Real<Cfg> strength, Real<Cfg> strengthSlope);
+  void updateLocalTractions(LocalInfo<Cfg>& local, Real<Cfg> strength, Real<Cfg> strengthSlope);
   /// The tractions and the fault-normal velocity that the slip rate (slipRate1, slipRate2) along
   /// (tangent1, tangent2) leaves of the Godunov state.
   template <typename Cfg>

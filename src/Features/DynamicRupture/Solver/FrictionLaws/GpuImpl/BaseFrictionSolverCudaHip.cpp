@@ -119,9 +119,23 @@ void BaseFrictionSolver<Cfg, T>::evaluateKernel(seissol::parallel::runtime::Stre
 
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template class BaseFrictionSolver<Cfg, NoFault<Cfg>>;                                            \
-  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>>>;      \
-  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>>>;       \
-  template class BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>>>;              \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>, Undamped<Cfg>>>;                          \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, NoSpecialization<Cfg>, NonlinearDamping<Cfg>>>;                  \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>, Undamped<Cfg>>>;                           \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, BiMaterialFault<Cfg>, NonlinearDamping<Cfg>>>;                   \
+  template class BaseFrictionSolver<Cfg,                                                           \
+                                    LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>, Undamped<Cfg>>>;    \
+  template class BaseFrictionSolver<                                                               \
+      Cfg,                                                                                         \
+      LinearSlipWeakeningLaw<Cfg, TPApprox<Cfg>, NonlinearDamping<Cfg>>>;                          \
   template class BaseFrictionSolver<Cfg, AgingLaw<Cfg, NoTP<Cfg>>>;                                \
   template class BaseFrictionSolver<Cfg, SlipLaw<Cfg, NoTP<Cfg>>>;                                 \
   template class BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, NoTP<Cfg>>>;                \

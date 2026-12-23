@@ -328,6 +328,8 @@ struct FrictionLawParameters {
   // Prakash-Clifton regularization parameter
   RealT vStar{0.0};
   RealT prakashLength{0.0};
+  /// the exponent of the nonlinear radiation damping; see nrd::Damping
+  RealT dampingExponent{1.0};
   RealT terminatorSlipRateThreshold{0.0};
   RealT etaDamp{1.0};
   RealT etaDampEnd{std::numeric_limits<RealT>::infinity()};

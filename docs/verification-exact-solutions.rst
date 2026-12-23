@@ -127,7 +127,8 @@ The exact solutions
    anisotropic medium a matrix, which couples the slip to the normal stress.
    It is integrated with steps far below the time step of the case, for linear
    slip weakening (FL=16), with a forced rupture time, its proxy of thermal
-   pressurization (FL=1058) and its Prakash-Clifton regularization (FL=6), the
+   pressurization (FL=1058) and its Prakash-Clifton regularization (FL=6), all
+   of them with a nonlinear radiation damping or without, the
    rate-and-state laws FL=3, 4, 7 and 103, with thermal pressurization or
    without, and the imposed slip rates FL=33 and 34. The friction laws follow
    :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
@@ -204,6 +205,9 @@ Case                                                   What it adds
 ``fault1d-rs-fvw-tp-dip30``                            rate and state with thermal pressurization on it
 ``fault1d-lsw-traction``, ``-traction-*``              the stresses as tractions along the strike and the dip
 ``fault1d-lsw-unstressed``                             a fault without strength and traction at the start
+``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
+                                                       anelastic and porous media as well, its proxy of thermal
+                                                       pressurization, and its Prakash-Clifton regularization
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

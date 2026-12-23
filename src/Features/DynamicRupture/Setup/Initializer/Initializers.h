@@ -15,6 +15,7 @@
 #include "InitializerWithTerm.h"
 #include "LinearSlipWeakeningInitializer.h"
 #include "NoFaultInitializer.h"
+#include "NonlinearDampingInitializer.h"
 #include "RateAndStateInitializer.h"
 #include "ThermalPressurizationInitializer.h"
 

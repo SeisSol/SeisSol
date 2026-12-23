@@ -69,6 +69,10 @@ struct FrictionLawData {
   const real (*__restrict forcedRuptureTime)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict regularizedStrength)[misc::NumPaddedPoints<Cfg>]{};
 
+  // nonlinear radiation damping
+  const real (*__restrict dampingStress)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict dampingSlipRate)[misc::NumPaddedPoints<Cfg>]{};
+
   // R+S
   const real (*__restrict a)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict sl0)[misc::NumPaddedPoints<Cfg>]{};

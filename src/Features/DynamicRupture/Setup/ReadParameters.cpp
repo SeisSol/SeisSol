@@ -15,6 +15,7 @@
 
 #include <Eigen/Core>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -78,6 +79,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
   }
   const auto thermalPressureRequested =
       reader->readWithDefault("thermalpress", defaults.isThermalPressureOn);
+  const auto nonlinearDampingRequested =
+      reader->readWithDefault("nonlinearradiationdamping", defaults.isNonlinearDampingOn);
   const auto healingThreshold =
       reader->readWithDefault("lsw_healingthreshold", defaults.healingThreshold);
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
@@ -101,8 +104,15 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       (frictionLawType == FrictionLawType::RateAndStateSevereVelocityWeakening) or
       (frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening);
 
-  // only the rate-and-state laws take the pore pressure; for the others, see the check further down
+  const bool isSlipWeakening =
+      (frictionLawType == FrictionLawType::LinearSlipWeakening) or
+      (frictionLawType == FrictionLawType::LinearSlipWeakeningBimaterial) or
+      (frictionLawType == FrictionLawType::LinearSlipWeakeningTPApprox);
+
+  // only the rate-and-state laws take the pore pressure, and only the slip weakening ones the
+  // damping; for the others, see the checks further down
   const bool isThermalPressureOn = thermalPressureRequested && isRateAndState;
+  const bool isNonlinearDampingOn = nonlinearDampingRequested && isSlipWeakening;
 
   const auto rsF0 = reader->readIfRequired<double>("rs_f0", isRateAndState);
   const auto rsB = reader->readIfRequired<double>("rs_b", isRateAndState);
@@ -129,6 +139,13 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       reader->readIfRequiredAlternatives<double>({"pc_vstar", "v_star"}, isBiMaterial);
   const auto prakashLength =
       reader->readIfRequiredAlternatives<double>({"pc_prakashlength", "l"}, isBiMaterial);
+
+  const auto dampingExponent = reader->readIfRequired<double>("nrd_exponent", isNonlinearDampingOn);
+  const bool isExponentValid = dampingExponent >= 1.0 && std::isfinite(dampingExponent);
+  if (isNonlinearDampingOn && !isExponentValid) {
+    logError() << "The exponent of the nonlinear radiation damping, nrd_exponent, is"
+               << dampingExponent << ", but it must be at least one.";
+  }
 
   const auto faultFileName = reader->readPath("modelfilename");
 
@@ -161,6 +178,14 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                << seissol::dr::misc::frictionLawName(frictionLawType)
                << " (FL = " << static_cast<int>(frictionLawType)
                << "). Set thermalPress = 0, or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && nonlinearDampingRequested && !isSlipWeakening) {
+    logError() << utils::nospace
+               << "The nonlinear radiation damping (nonlinearRadiationDamping = 1) needs a linear "
+                  "slip weakening friction law (FL = 16, 6 or 1058) and has no effect with "
+               << seissol::dr::misc::frictionLawName(frictionLawType)
+               << " (FL = " << static_cast<int>(frictionLawType)
+               << "). Set nonlinearRadiationDamping = 0, or choose another friction law.";
   }
 
   auto* outputReader = baseReader->readSubNode("output");
@@ -225,6 +250,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
 
   return DRParameters{.isDynamicRuptureEnabled = isDynamicRuptureEnabled,
                       .isThermalPressureOn = isThermalPressureOn,
+                      .isNonlinearDampingOn = isNonlinearDampingOn,
                       .isFrictionEnergyRequired = isFrictionEnergyRequired,
                       .isCheckAbortCriteraEnabled = isCheckAbortCriteraEnabled,
                       .energiesFromAcrossFaultVelocities = energiesFromAcrossFaultVelocities,
@@ -248,6 +274,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .initialPressure = initialPressure,
                       .vStar = vStar,
                       .prakashLength = prakashLength,
+                      .dampingExponent = dampingExponent,
                       .faultFileName = faultFileName.value_or(""),
                       .faultFileNames = faultFileNames,
                       .referencePoint = referencePoint,

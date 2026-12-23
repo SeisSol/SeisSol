@@ -12,6 +12,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/CpuImpl/FrictionSolverHost.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/LinearSlipWeakening.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NonlinearDamping.h"
 
 namespace seissol::dr::friction_law::cpu {
 
@@ -21,15 +22,20 @@ template <typename Cfg>
 using BiMaterialFault = friction_law::BiMaterialFault<Cfg>;
 template <typename Cfg>
 using TPApprox = friction_law::TPApprox<Cfg>;
+template <typename Cfg>
+using Undamped = friction_law::Undamped<Cfg>;
+template <typename Cfg>
+using NonlinearDamping = friction_law::NonlinearDamping<Cfg>;
 
 /// The linear slip weakening laws (see friction_law::LinearSlipWeakening) on the host.
-template <typename Cfg, typename SpecializationT>
+template <typename Cfg, typename SpecializationT, typename DampingT>
 class LinearSlipWeakeningLaw final
-    : public FrictionSolverHost<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT>>,
-      public LinearSlipWeakening<Cfg, SpecializationT> {
+    : public FrictionSolverHost<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT, DampingT>>,
+      public LinearSlipWeakening<Cfg, SpecializationT, DampingT> {
   public:
   explicit LinearSlipWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : FrictionSolverHost<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT>>(drParameters) {}
+      : FrictionSolverHost<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT, DampingT>>(
+            drParameters) {}
 };
 
 } // namespace seissol::dr::friction_law::cpu

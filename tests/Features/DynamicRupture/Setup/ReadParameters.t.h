@@ -87,6 +87,7 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
   CHECK(params.refPointMethod == RefPointMethod::Point);
   CHECK(params.slipRateOutputType == SlipRateOutputType::TractionsAndFailure);
   CHECK(params.isThermalPressureOn == false);
+  CHECK(params.isNonlinearDampingOn == false);
   CHECK(params.referencePoint[0] == doctest::Approx(0.0));
   CHECK(params.referencePoint[1] == doctest::Approx(0.0));
   CHECK(params.referencePoint[2] == doctest::Approx(0.0));
@@ -224,6 +225,50 @@ TEST_CASE("readDRParameters needs no thermal pressurization without a fault" *
 
   CHECK_FALSE(params.isDynamicRuptureEnabled);
   CHECK_FALSE(params.isThermalPressureOn);
+}
+
+// ---------------------------------------------------------------------------
+// readDRParameters: nonlinear radiation damping
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters takes nonlinear radiation damping with slip weakening" *
+          doctest::test_suite("initializer")) {
+  for (const int law : {16, 2, 6, 1058}) {
+    CAPTURE(law);
+    YAML::Node node = YAML::Load(R"(
+      dynamicrupture:
+        modelfilename: fault.yaml
+        pc_vstar: 1.0
+        pc_prakashlength: 0.2
+        nonlinearradiationdamping: 1
+        nrd_exponent: 16
+    )");
+    node["dynamicrupture"]["fl"] = law;
+    ParameterReader reader(node, "", false);
+    const auto params = readDRParameters(
+        &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+    CHECK(params.isDynamicRuptureEnabled);
+    CHECK(params.isNonlinearDampingOn);
+    CHECK(params.dampingExponent == doctest::Approx(16.0));
+  }
+}
+
+TEST_CASE("readDRParameters needs no nonlinear radiation damping without a fault" *
+          doctest::test_suite("initializer")) {
+  // A rate-and-state law takes no such damping, which is an error if there is a fault. Without a
+  // fault file there is none, and the exponent is not asked for either.
+  const YAML::Node node = YAML::Load(R"(
+    dynamicrupture:
+      fl: 0
+      nonlinearradiationdamping: 1
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readDRParameters(
+      &reader, RunConfigs{.config = defaultConfig(), .groupConfigs = {}, .simulationCount = 1});
+
+  CHECK_FALSE(params.isDynamicRuptureEnabled);
+  CHECK_FALSE(params.isNonlinearDampingOn);
 }
 
 } // namespace seissol::unit_test

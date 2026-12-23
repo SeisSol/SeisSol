@@ -34,12 +34,12 @@ namespace seissol::dr::factory {
 
 namespace {
 
-/// The friction law `LawT` specialized by `TailT` (its thermal pressurization, its specialization
-/// or its source time function), both for the configuration `Cfg`.
-template <template <typename, typename> typename LawT, template <typename> typename TailT>
+/// The friction law `LawT` specialized by `TailT` (its thermal pressurization, its specialization,
+/// its damping or its source time function), all for the configuration `Cfg`.
+template <template <typename, typename...> typename LawT, template <typename> typename... TailT>
 struct Bound {
   template <typename Cfg>
-  using Type = LawT<Cfg, TailT<Cfg>>;
+  using Type = LawT<Cfg, TailT<Cfg>...>;
 };
 
 /**
@@ -76,25 +76,65 @@ using NoFaultFactory = LawFactory<seissol::DynamicRupture,
                                   friction_law_gpu::NoFault,
                                   output::NoFault>;
 
-using LinearSlipWeakeningFactory = LawFactory<
-    seissol::LTSLinearSlipWeakening,
-    initializer::LinearSlipWeakeningInitializer,
-    Bound<friction_law_cpu::LinearSlipWeakeningLaw, friction_law_cpu::NoSpecialization>::Type,
-    Bound<friction_law_gpu::LinearSlipWeakeningLaw, friction_law_gpu::NoSpecialization>::Type,
-    output::LinearSlipWeakening>;
+/// What a friction law consists of without nonlinear radiation damping.
+struct WithoutDamping {
+  template <typename StorageT>
+  using Storage = StorageT;
+  template <typename InitializerT>
+  using Initializer = InitializerT;
+  template <typename Cfg>
+  using Host = friction_law_cpu::Undamped<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::Undamped<Cfg>;
+};
 
+/// What the nonlinear radiation damping adds to the parts of a friction law.
+struct WithDamping {
+  template <typename StorageT>
+  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSNonlinearDamping>;
+  template <typename InitializerT>
+  using Initializer =
+      initializer::InitializerWithTerm<InitializerT, initializer::NonlinearDampingInitializer>;
+  template <typename Cfg>
+  using Host = friction_law_cpu::NonlinearDamping<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::NonlinearDamping<Cfg>;
+};
+
+template <typename DampingT>
+using LinearSlipWeakeningFactory =
+    LawFactory<typename DampingT::template Storage<seissol::LTSLinearSlipWeakening>,
+               typename DampingT::template Initializer<initializer::LinearSlipWeakeningInitializer>,
+               Bound<friction_law_cpu::LinearSlipWeakeningLaw,
+                     friction_law_cpu::NoSpecialization,
+                     DampingT::template Host>::template Type,
+               Bound<friction_law_gpu::LinearSlipWeakeningLaw,
+                     friction_law_gpu::NoSpecialization,
+                     DampingT::template Device>::template Type,
+               output::LinearSlipWeakening>;
+
+template <typename DampingT>
 using LinearSlipWeakeningBimaterialFactory = LawFactory<
-    seissol::LTSLinearSlipWeakeningBimaterial,
-    initializer::LinearSlipWeakeningBimaterialInitializer,
-    Bound<friction_law_cpu::LinearSlipWeakeningLaw, friction_law_cpu::BiMaterialFault>::Type,
-    Bound<friction_law_gpu::LinearSlipWeakeningLaw, friction_law_gpu::BiMaterialFault>::Type,
+    typename DampingT::template Storage<seissol::LTSLinearSlipWeakeningBimaterial>,
+    typename DampingT::template Initializer<initializer::LinearSlipWeakeningBimaterialInitializer>,
+    Bound<friction_law_cpu::LinearSlipWeakeningLaw,
+          friction_law_cpu::BiMaterialFault,
+          DampingT::template Host>::template Type,
+    Bound<friction_law_gpu::LinearSlipWeakeningLaw,
+          friction_law_gpu::BiMaterialFault,
+          DampingT::template Device>::template Type,
     output::LinearSlipWeakeningBimaterial>;
 
+template <typename DampingT>
 using LinearSlipWeakeningTPApproxFactory =
-    LawFactory<seissol::LTSLinearSlipWeakening,
-               initializer::LinearSlipWeakeningInitializer,
-               Bound<friction_law_cpu::LinearSlipWeakeningLaw, friction_law_cpu::TPApprox>::Type,
-               Bound<friction_law_gpu::LinearSlipWeakeningLaw, friction_law_gpu::TPApprox>::Type,
+    LawFactory<typename DampingT::template Storage<seissol::LTSLinearSlipWeakening>,
+               typename DampingT::template Initializer<initializer::LinearSlipWeakeningInitializer>,
+               Bound<friction_law_cpu::LinearSlipWeakeningLaw,
+                     friction_law_cpu::TPApprox,
+                     DampingT::template Host>::template Type,
+               Bound<friction_law_gpu::LinearSlipWeakeningLaw,
+                     friction_law_gpu::TPApprox,
+                     DampingT::template Device>::template Type,
                output::LinearSlipWeakening>;
 
 /// What a friction law consists of without thermal pressurization.
@@ -187,6 +227,18 @@ std::unique_ptr<AbstractFactory> makeTPFactory(
   return std::make_unique<FactoryT<WithoutTP>>(drParameters, args...);
 }
 
+/// The factory `FactoryT` of a friction law, with nonlinear radiation damping if the parameters
+/// turn it on.
+template <template <typename> typename FactoryT, typename... Args>
+std::unique_ptr<AbstractFactory> makeDampingFactory(
+    const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
+    const Args&... args) {
+  if (drParameters->isNonlinearDampingOn) {
+    return std::make_unique<FactoryT<WithDamping>>(drParameters, args...);
+  }
+  return std::make_unique<FactoryT<WithoutDamping>>(drParameters, args...);
+}
+
 /// The factory of the friction law of `drParameters`, made with `args` after the parameters.
 template <typename... Args>
 std::unique_ptr<AbstractFactory>
@@ -202,11 +254,11 @@ std::unique_ptr<AbstractFactory>
   case seissol::dr::misc::FrictionLawType::ImposedSlipRatesDelta:
     return std::make_unique<ImposedSlipRatesDeltaFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakening:
-    return std::make_unique<LinearSlipWeakeningFactory>(drParameters, args...);
+    return makeDampingFactory<LinearSlipWeakeningFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakeningBimaterial:
-    return std::make_unique<LinearSlipWeakeningBimaterialFactory>(drParameters, args...);
+    return makeDampingFactory<LinearSlipWeakeningBimaterialFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakeningTPApprox:
-    return std::make_unique<LinearSlipWeakeningTPApproxFactory>(drParameters, args...);
+    return makeDampingFactory<LinearSlipWeakeningTPApproxFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateAgingLaw:
     return makeTPFactory<RateAndStateAgingFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateSlipLaw:

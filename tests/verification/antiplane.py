@@ -1268,6 +1268,8 @@ def _friction_law(fault, axis="z"):
     """The friction law of the parameter file, per point; an imposed slip
     rate slips along `axis`."""
     law = int(fault[None].get("fl", 16))
+    if int(fault[None].get("nonlinearradiationdamping", 0)):
+        raise fault1d.Unsupported("nonlinear radiation damping is not supported")
     if law in (2, 16, 6, 1058):
         return _SlipWeakening(fault, 16 if law == 2 else law)
     if law in (3, 4, 7, 103):

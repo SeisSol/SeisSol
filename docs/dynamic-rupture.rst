@@ -408,6 +408,44 @@ The normal stress of the initial stress yaml file is the total one, which is why
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
+.. _nonlinear-radiation-damping:
+
+Nonlinear radiation damping
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In an elastic medium, a rupture can reach slip rates, and ground motion, higher than those inferred from observations.
+Yielding off the fault dissipates energy and lowers both, but it needs the parameters and the initial stress of the whole volume.
+The nonlinear radiation damping of Barall and Harris (2023), `The Seismic Record <https://doi.org/10.1785/0320230001>`__, emulates this on the fault alone: a shear traction that grows with the slip rate :math:`V` resists the slip in addition to the strength of the friction law,
+
+.. math::
+
+  \tau_\mathrm{damp}(V) = C_r \left( \left( 1 + \left( \frac{V}{V_0} \right)^n \right)^{1/n} - 1 \right).
+
+It is small for slip rates below :math:`V_0`, and approaches the line :math:`C_r (V / V_0 - 1)` above; the larger the exponent :math:`n \geq 1`, the sharper the transition.
+
+The damping can be enabled with the linear slip-weakening laws (:code:`FL=16`, :code:`6` and :code:`1058`); with any other friction law, SeisSol stops with an error.
+It is activated in the ``DynamicRupture`` namelist, together with the exponent:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  nonlinearRadiationDamping = 1        ! Nonlinear radiation damping 0: inactive; 1: active
+  nrd_exponent = 16                    ! Exponent n; needed if the damping is active
+
+:math:`C_r` and :math:`V_0` may vary along the fault, and have to be specified in the dynamic rupture yaml file.
+Where :math:`C_r` is zero, there is no damping.
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    nrd_stress: 8.0e6     # C_r [Pa]
+    nrd_slipRate: 2.0     # V_0 [m/s]
+
+The damping leaves the friction coefficient as it is.
+The shear tractions of the fault output are those on the fault, that is, where it slips, the strength and the damping together; the frictional work of the energy output includes what the damping dissipates.
+The damping is not to be confused with ``etadamp``, which scales the normal stress that the waves bring to the fault.
+
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~
