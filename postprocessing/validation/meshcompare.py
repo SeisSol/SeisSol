@@ -10,6 +10,7 @@ import sys
 
 import numpy as np
 import seissolxdmf as sx
+from components import component_group, group_scales
 
 
 def compare(file, file_ref, epsilon):
@@ -131,6 +132,8 @@ def compare(file, file_ref, epsilon):
         if metafield in quantity_names:
             quantity_names.remove(metafield)
     errors = np.zeros((len(quantity_names)))
+    differences = {}
+    ref_norms = {}
 
     last_index = mesh.ndt
     assert last_index == mesh_ref.ndt
@@ -155,14 +158,20 @@ def compare(file, file_ref, epsilon):
             ds_equals_zero = np.where(quantity_ref < 1e-10)
             quantity[ds_equals_zero] = 0.0
 
-        # compute error
-        ref_norm = l2_norm(quantity_ref)
+        differences[q] = l2_difference(quantity, quantity_ref)
+        ref_norms[q] = l2_norm(quantity_ref)
+
+    # compute the errors; the components of a vector or a tensor relative to the largest reference
+    # norm among them (see components.py)
+    scales = group_scales(ref_norms)
+    for i, q in enumerate(quantity_names):
+        ref_norm = scales[component_group(q)]
         if ref_norm < 1e-10:
-            absolute_error = l2_difference(quantity, quantity_ref)
+            absolute_error = differences[q]
             print(f"{q:3}: {absolute_error} [abs.]")
             errors[i] = absolute_error
         else:
-            relative_error = l2_difference(quantity, quantity_ref) / ref_norm
+            relative_error = differences[q] / ref_norm
             print(f"{q:3}: {relative_error} [rel.]")
             errors[i] = relative_error
 
