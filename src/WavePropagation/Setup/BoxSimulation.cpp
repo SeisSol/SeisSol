@@ -266,17 +266,16 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .ltsUnsupportedMaterial = {}};
   const auto order = dispatchConfig(
       config, [](auto cfg) { return static_cast<std::size_t>(decltype(cfg)::ConvergenceOrder); });
+  const CellTimestep cellTimestep(spec.cfl, parameters::CflRule::Insphere, order);
   Clustering clustering(clusteringConfig, runConfigs, lts, [&](const CellToVertexArray& cells) {
     GlobalTimestep timesteps;
     timesteps.cellTimeStepWidths.resize(cells.size);
     double localMin = std::numeric_limits<double>::max();
     double localMax = 0;
     for (std::size_t cell = 0; cell < cells.size; ++cell) {
-      const auto timestep = computeCellTimestep(cells.elementCoordinates(cell),
-                                                waveSpeedOf(spec, cells.elementGroups(cell)),
-                                                spec.cfl,
-                                                std::numeric_limits<double>::infinity(),
-                                                order);
+      const auto timestep = cellTimestep(cells.elementCoordinates(cell),
+                                         waveSpeedOf(spec, cells.elementGroups(cell)),
+                                         std::numeric_limits<double>::infinity());
       timesteps.cellTimeStepWidths[cell] = timestep;
       localMin = std::min(localMin, timestep);
       localMax = std::max(localMax, timestep);

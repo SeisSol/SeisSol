@@ -134,6 +134,8 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
   // whether a cell asks for that projection at all
   const bool fitsJumps = weightAdjustedRatio > 0.0 && sampleSet != NoSet;
 
+  const CellTimestep straightTimestep(timeStepping, Cfg::ConvergenceOrder);
+
   for (const auto& materialFile : materialFiles.files) {
     std::vector<std::vector<Material>> materials(queryGens.size());
     for (std::size_t set = 0; set < queryGens.size(); ++set) {
@@ -245,12 +247,9 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       }
 
       const auto cellTimestep = [&](double waveSpeed) {
-        return std::min(thickness * computeCellTimestep(vertices,
-                                                        waveSpeed,
-                                                        timeStepping.cfl,
-                                                        std::numeric_limits<double>::max(),
-                                                        Cfg::ConvergenceOrder),
-                        cellMaxTimestep);
+        return std::min(
+            thickness * straightTimestep(vertices, waveSpeed, std::numeric_limits<double>::max()),
+            cellMaxTimestep);
       };
       timestep.cellTimeStepWidths[cells[i]] =
           std::min(timestep.cellTimeStepWidths[cells[i]], cellTimestep(pWaveVel * waveSpeedFactor));

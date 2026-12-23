@@ -21,6 +21,7 @@
 #include "Halo/GhostCluster.t.h"
 #include "Halo/HaloCheck.t.h"
 #include "Halo/TaskHaloTransport.t.h"
+#include "Layout/CellTimestep.t.h"
 #include "Layout/LtsSetup.t.h"
 #include "Layout/MeshLayout.t.h"
 #include "Plan/SuperStepRecorder.t.h"

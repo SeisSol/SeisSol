@@ -1,0 +1,79 @@
+..
+  SPDX-FileCopyrightText: 2026 SeisSol Group
+
+  SPDX-License-Identifier: BSD-3-Clause
+  SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+
+  SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+.. _time_step_width:
+
+Time step width
+===============
+
+Every cell has a largest time step, which follows from its shape, its largest wave speed :math:`v` and
+the convergence order :math:`O`. With global time stepping, the smallest one of them is the time step of
+all cells; with :doc:`local time stepping <local-timestepping>`, it determines the cluster of the cell.
+``FixTimeStep`` is an upper limit for all cells.
+
+.. code-block:: Fortran
+
+    &Discretization
+    ...
+    TraceCFL = 0.5
+    /
+
+There are two rules for the time step of a cell, each with a CFL number of its own. The rule by
+``TraceCFL`` applies if this parameter is given, or if ``CFL`` is not; it is 0.5 if not given.
+The rule by ``CFL`` applies if this is the only one of the two in the parameter file.
+
+The rule by the trace constant
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. math::
+
+    \Delta t = \mathtt{TraceCFL} \cdot \frac{3.8}{G v}, \qquad
+    G = \max_w \frac{\int_{\partial K} w^2 \, \mathrm{d}S}{\int_K w^2 \, \mathrm{d}V}
+
+The trace constant :math:`G` of the cell :math:`K` is the largest value that this ratio takes for a
+polynomial :math:`w` of the degree :math:`O - 1`. No more than :math:`v G` times the energy in the cell
+can pass its boundary per unit of time. With this measure, the CFL number means the same for each order
+and for each shape of a cell:
+
+* Up to 0.5, i.e. :math:`v \Delta t G = 1.9`, no polynomial loses more energy through the boundary of the
+  cell within a time step than there is in the cell. It is the condition under which a step is stable if
+  its corrector tests the fluxes with functions that the equation moves along. That holds for every
+  tetrahedron and every order up to 9.
+* From 0.526 on, i.e. :math:`v \Delta t G = 2`, this fails for flat cells of which two vertices almost
+  coincide. For these cells, the corrector of SeisSol becomes unstable at the same number: the solution in
+  a single cell then grows by more than a thousandth in each step.
+* Cells of a better shape allow up to 13 % more in an acoustic medium, and more than that in an elastic one,
+  where only a part of the waves has the speed :math:`v`. The number has to be smaller where something else
+  limits the time step, e.g. a stiff friction law.
+
+:math:`G` is computed from the four heights of the cell. For a regular tetrahedron, it is
+:math:`5 / r`, :math:`8.4 / r`, :math:`11.8 / r`, :math:`16.9 / r`, :math:`21.7 / r`, :math:`28.5 / r` and
+:math:`34.8 / r` for the orders 2 to 8, with the radius :math:`r` of the insphere; for the flat cells
+above, it is the largest one, namely up to 1.6 times as large.
+
+The rule by the insphere
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. math::
+
+    \Delta t = \mathtt{CFL} \cdot \frac{2 r}{(2 O - 1) v}
+
+This rule knows the shape of a cell only by the radius :math:`r` of its insphere, and what the number
+means depends on both the shape and the order. In an acoustic medium, the condition above holds up to 0.64
+for a regular tetrahedron and up to 0.40 for the flat cells at order 4, but up to 0.54 and 0.32 at order 6.
+The following table lists the time step with ``TraceCFL = 0.5``, relative to the one with ``CFL = 0.5``:
+
+===================================================== ==== ==== ==== ==== ==== ==== ====
+order                                                 2    3    4    5    6    7    8
+===================================================== ==== ==== ==== ==== ==== ==== ====
+regular tetrahedron                                   1.14 1.12 1.13 1.01 0.96 0.87 0.82
+a sixth of a cube, around its diagonal                1.09 1.06 1.04 0.93 0.88 0.79 0.74
+flat: one vertex above the middle of the others       1.01 1.00 0.94 0.85 0.78 0.71 0.66
+thin: one vertex far away from the others             1.01 1.01 0.93 0.84 0.76 0.69 0.63
+flat: two vertices almost coincide                    0.88 0.84 0.76 0.68 0.61 0.55 0.51
+===================================================== ==== ==== ==== ==== ==== ==== ====

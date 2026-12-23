@@ -13,6 +13,15 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The time step without a CFL number
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the time step can follow from the trace constant of a cell)
+
+If the parameter file does not contain ``CFL``, the time step of a cell follows from its trace constant,
+with the new parameter ``TraceCFL`` (0.5 by default). Before, ``CFL = 0.5`` applied; write that to get the
+same time steps as before. With ``CFL`` in the parameter file, and without ``TraceCFL``, nothing changes.
+See :doc:`time-step-width`.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

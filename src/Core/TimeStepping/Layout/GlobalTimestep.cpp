@@ -7,6 +7,8 @@
 
 #include "GlobalTimestep.h"
 
+#include "Core/TimeStepping/LtsParameters.h"
+
 #include <Eigen/Core>
 #include <Eigen/Dense>
 #include <array>
@@ -15,13 +17,21 @@
 
 namespace seissol::initializer {
 
-double computeCellTimestep(const std::array<Eigen::Vector3d, 4>& vertices,
-                           double pWaveVel,
-                           double cfl,
-                           double maximumAllowedTimeStep,
-                           std::size_t convergenceOrder) {
-  // Compute insphere radius
-  std::array<Eigen::Vector3d, 4> x = vertices;
+CellTimestep::CellTimestep(double cfl, parameters::CflRule cflRule, std::size_t convergenceOrder)
+    : cfl_(cfl), convergenceOrder_(convergenceOrder) {
+  if (cflRule == parameters::CflRule::TraceConstant) {
+    traceConstant_.emplace(convergenceOrder);
+  }
+}
+
+CellTimestep::CellTimestep(const parameters::TimeSteppingParameters& timeStepping,
+                           std::size_t convergenceOrder)
+    : CellTimestep(timeStepping.cfl, timeStepping.cflRule, convergenceOrder) {}
+
+double CellTimestep::operator()(const std::array<Eigen::Vector3d, 4>& vertices,
+                                double pWaveVel,
+                                double maximumAllowedTimeStep) const {
+  const auto& x = vertices;
   Eigen::Matrix4d a;
   a << x[0](0), x[0](1), x[0](2), 1.0, x[1](0), x[1](1), x[1](2), 1.0, x[2](0), x[2](1), x[2](2),
       1.0, x[3](0), x[3](1), x[3](2), 1.0;
@@ -31,11 +41,16 @@ double computeCellTimestep(const std::array<Eigen::Vector3d, 4>& vertices,
   const double nabd = (x[1] - x[0]).cross(x[3] - x[0]).norm();
   const double nacd = (x[2] - x[0]).cross(x[3] - x[0]).norm();
   const double nbcd = (x[2] - x[1]).cross(x[3] - x[1]).norm();
-  const double insphere = std::fabs(alpha) / (nabc + nabd + nacd + nbcd);
 
-  // Compute maximum timestep
+  if (traceConstant_.has_value()) {
+    // the inverse heights are the norms over |alpha|, with which the constant scales
+    const double constant = traceConstant_.value()({nabc, nabd, nacd, nbcd});
+    return std::fmin(maximumAllowedTimeStep, cfl_ * 3.8 * std::fabs(alpha) / (constant * pWaveVel));
+  }
+
+  const double insphere = std::fabs(alpha) / (nabc + nabd + nacd + nbcd);
   return std::fmin(maximumAllowedTimeStep,
-                   cfl * 2.0 * insphere / (pWaveVel * (2 * convergenceOrder - 1)));
+                   cfl_ * 2.0 * insphere / (pWaveVel * (2 * convergenceOrder_ - 1)));
 }
 
 } // namespace seissol::initializer
