@@ -1296,6 +1296,12 @@ def _command_run(args):
             # end time
             parameters.set("Discretization", "ClusteredLTS", "2")
             parameters.set("Discretization", "FixTimeStep", "5000.0")
+            if capabilities["order"] >= 7:
+                # the CFL number of the cases, 0.5, is beyond what these orders
+                # are stable with (0.3 to 0.4, by the mesh), and a wave blows up
+                # within some hundred steps; without LTS, the time step of the
+                # cases lies below that, or they are over before it shows
+                parameters.set("Discretization", "CFL", "0.25")
         else:
             parameters.set("Discretization", "FixTimeStep", repr(args.timestep))
         # one receiver sample per time step, at exactly its times
