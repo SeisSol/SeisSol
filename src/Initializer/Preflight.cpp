@@ -604,6 +604,7 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
     dispatchConfig(config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       using MaterialT = model::MaterialOf<Cfg>;
+      const CellTimestep cellTimestep(parameters.timeStepping, Cfg::ConvergenceOrder);
       const auto queryGen = getBestQueryGenerator<MaterialT>(
           model.useCellHomogenizedMaterial, cellsOfConfig, Cfg::ConvergenceOrder);
       std::vector<MaterialT> materials(cellsOfConfig.size);
@@ -624,11 +625,8 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
         }
         const auto cellMaxTimestep =
             std::min(materials[i].maximumTimestep(), parameters.timeStepping.maxTimestepWidth);
-        const double timestep = computeCellTimestep(cellsOfConfig.elementCoordinates(i),
-                                                    speed,
-                                                    parameters.timeStepping.cfl,
-                                                    cellMaxTimestep,
-                                                    Cfg::ConvergenceOrder);
+        const double timestep =
+            cellTimestep(cellsOfConfig.elementCoordinates(i), speed, cellMaxTimestep);
         if (timestep < evaluation.minTimestep) {
           evaluation.minTimestep = timestep;
           evaluation.minTimestepCell = cell;

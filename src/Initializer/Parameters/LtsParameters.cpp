@@ -212,11 +212,12 @@ ClusterCostModel LtsParameters::getClusterCostModel() const {
 
 TimeSteppingParameters::TimeSteppingParameters(VertexWeightParameters vertexWeight,
                                                double cfl,
+                                               CflRule cflRule,
                                                double maxTimestepWidth,
                                                double endTime,
                                                LtsParameters lts)
-    : vertexWeight(std::move(vertexWeight)), cfl(cfl), maxTimestepWidth(maxTimestepWidth),
-      endTime(endTime), lts(std::move(lts)) {}
+    : vertexWeight(std::move(vertexWeight)), cfl(cfl), cflRule(cflRule),
+      maxTimestepWidth(maxTimestepWidth), endTime(endTime), lts(std::move(lts)) {}
 
 TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                                   const std::vector<ConfigId>& configs) {
@@ -233,7 +234,26 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
   if (cycles > 0 && cycleSteps == 0) {
     logError() << "vertexweightcyclesteps has to be positive.";
   }
-  const double cfl = reader->readWithDefault("cfl", 0.5);
+
+  // the rule by the insphere only if its CFL number is the only one given
+  const bool hasTraceCfl = reader->hasField("tracecfl");
+  const auto cflRule =
+      reader->hasField("cfl") && !hasTraceCfl ? CflRule::Insphere : CflRule::TraceConstant;
+  double cfl = 0;
+  if (cflRule == CflRule::Insphere) {
+    cfl = reader->readWithDefault("cfl", 0.5);
+    reader->markUnused({"tracecfl"});
+    logInfo() << "The time step of a cell follows from the radius of its insphere, with CFL ="
+              << cfl;
+  } else {
+    if (reader->hasField("cfl")) {
+      logWarning() << "CFL is not used, since TraceCFL is given as well.";
+    }
+    cfl = reader->readWithDefault("tracecfl", 0.5);
+    reader->markUnused({"cfl"});
+    logInfo() << "The time step of a cell follows from its trace constant, with TraceCFL =" << cfl;
+  }
+
   double maxTimestepWidth = std::numeric_limits<double>::max();
 
   const bool isAnelastic = std::ranges::any_of(
@@ -282,6 +302,7 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                  .cycles = cycles,
                                  .cycleSteps = cycleSteps},
                                 cfl,
+                                cflRule,
                                 maxTimestepWidth,
                                 endTime,
                                 ltsParameters);
