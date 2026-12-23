@@ -84,11 +84,12 @@ in the ``Output`` section:
        (``refinement``), ``bounds`` (``OutputRegionBounds``), ``groups`` (``OutputGroups``),
        ``vtkorder`` (``wavefieldvtkorder``), ``computerotation`` (``wavefieldcomputerotation``),
        ``computestrain`` (``wavefieldcomputestrain``), ``projection`` (``wavefieldprojection``),
-       ``timeseries`` (``wavefieldtimeseries``)
+       ``timeseries`` (``wavefieldtimeseries``), ``extratimes`` (``wavefieldextratimes``)
    * - ``OutputSurface<n>``
      - ``interval`` (``SurfaceOutputInterval``), ``mask`` (``SurfaceOutputMask``),
        ``refinement`` (``SurfaceOutputRefinement``), ``vtkorder`` (``surfacevtkorder``),
-       ``projection`` (``surfaceprojection``), ``timeseries`` (``surfacetimeseries``)
+       ``projection`` (``surfaceprojection``), ``timeseries`` (``surfacetimeseries``),
+       ``extratimes`` (``surfaceextratimes``)
    * - ``OutputReceivers<n>``
      - ``file`` (``RFileName``), ``interval`` (``ReceiverOutputInterval``),
        ``samplinginterval`` (``pickdt``), ``format`` (``ReceiverFormat``), ``computerotation``
@@ -97,7 +98,8 @@ in the ``Output`` section:
    * - ``OutputFault<n>``
      - ``interval`` (``printtimeinterval_sec``), ``mask`` (``OutputMask``), ``refinement``
        (``refinement``), ``refinementstrategy`` (``refinement_strategy``), ``vtkorder``
-       (``vtkorder``), ``timeseries`` (``timeseries``), all as in ``Elementwise``
+       (``vtkorder``), ``timeseries`` (``timeseries``), ``extratimes`` (``extratimes``), all as
+       in ``Elementwise``
    * - ``OutputFaultReceivers<n>``
      - ``file`` (``PPFileName``), ``interval`` (``outputinterval``), ``samplinginterval``
        (``pickdt``), ``samplingsteps`` (``printtimeinterval``), ``mask`` (``OutputMask``),

@@ -68,6 +68,12 @@ printTimeInterval_Sec
 
 - Output is generated every **printtimeinterval_sec**.
 
+extraTimes
+~~~~~~~~~~
+
+- **extratimes** lists further times (in s) to generate output at, separated by spaces, e.g. ``extratimes = 0.25 1.3 2.75``. By default, there are none.
+- The output every **printtimeinterval_sec** stays as it is. The wavefield and the free surface have lists of their own, see :ref:`output_times`.
+
 refinement
 ~~~~~~~~~~
 

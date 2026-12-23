@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -92,6 +93,27 @@ std::optional<TimeSeriesMode> readTimeSeriesMode(ParameterReader* reader,
           {"monolith", TimeSeriesMode::Monolith},
       });
 }
+/**
+ * The times that `field` lists, separated by spaces or semicolons; none without the field.
+ */
+std::vector<double> readTimes(ParameterReader* reader, const std::string& field) {
+  auto list = reader->readWithDefault<std::string>(field, "");
+  std::ranges::replace(list, ';', ' ');
+  std::istringstream words(list);
+
+  std::vector<double> times;
+  for (std::string word; words >> word;) {
+    std::istringstream stream(word);
+    double time = -1;
+    stream >> time;
+    if (stream.fail() || !stream.eof() || time < 0) {
+      logError() << "The field" << field << "lists times (in s) from 0 on, but holds" << word;
+    }
+    times.push_back(time);
+  }
+  return times;
+}
+
 // the mask of the twelve quantities of a fault output, from its text
 std::array<bool, 12> faultOutputMask(const std::string& text) {
   return convertStringToArray<bool, 12>(text, false);
@@ -115,6 +137,7 @@ struct WaveFieldFields {
   const char* computeStrain;
   const char* projection;
   const char* timeSeries;
+  const char* extraTimes;
 };
 
 constexpr WaveFieldFields LegacyWaveFieldFields{.interval = "timeinterval",
@@ -129,7 +152,8 @@ constexpr WaveFieldFields LegacyWaveFieldFields{.interval = "timeinterval",
                                                 .computeRotation = "wavefieldcomputerotation",
                                                 .computeStrain = "wavefieldcomputestrain",
                                                 .projection = "wavefieldprojection",
-                                                .timeSeries = "wavefieldtimeseries"};
+                                                .timeSeries = "wavefieldtimeseries",
+                                                .extraTimes = "wavefieldextratimes"};
 
 constexpr WaveFieldFields BlockWaveFieldFields{.interval = "interval",
                                                .refinement = "refinement",
@@ -143,7 +167,8 @@ constexpr WaveFieldFields BlockWaveFieldFields{.interval = "interval",
                                                .computeRotation = "computerotation",
                                                .computeStrain = "computestrain",
                                                .projection = "projection",
-                                               .timeSeries = "timeseries"};
+                                               .timeSeries = "timeseries",
+                                               .extraTimes = "extratimes"};
 
 struct SurfaceFields {
   const char* interval;
@@ -152,6 +177,7 @@ struct SurfaceFields {
   const char* mask;
   const char* projection;
   const char* timeSeries;
+  const char* extraTimes;
 };
 
 constexpr SurfaceFields LegacySurfaceFields{.interval = "surfaceoutputinterval",
@@ -159,14 +185,16 @@ constexpr SurfaceFields LegacySurfaceFields{.interval = "surfaceoutputinterval",
                                             .vtkorder = "surfacevtkorder",
                                             .mask = "surfaceoutputmask",
                                             .projection = "surfaceprojection",
-                                            .timeSeries = "surfacetimeseries"};
+                                            .timeSeries = "surfacetimeseries",
+                                            .extraTimes = "surfaceextratimes"};
 
 constexpr SurfaceFields BlockSurfaceFields{.interval = "interval",
                                            .refinement = "refinement",
                                            .vtkorder = "vtkorder",
                                            .mask = "mask",
                                            .projection = "projection",
-                                           .timeSeries = "timeseries"};
+                                           .timeSeries = "timeseries",
+                                           .extraTimes = "extratimes"};
 
 struct ReceiverFields {
   const char* file;
@@ -204,6 +232,7 @@ struct FaultFields {
   const char* refinement;
   const char* vtkorder;
   const char* timeSeries;
+  const char* extraTimes;
 };
 
 constexpr FaultFields LegacyFaultFields{.interval = "printtimeinterval_sec",
@@ -211,14 +240,16 @@ constexpr FaultFields LegacyFaultFields{.interval = "printtimeinterval_sec",
                                         .refinementStrategy = "refinement_strategy",
                                         .refinement = "refinement",
                                         .vtkorder = "vtkorder",
-                                        .timeSeries = "timeseries"};
+                                        .timeSeries = "timeseries",
+                                        .extraTimes = "extratimes"};
 
 constexpr FaultFields BlockFaultFields{.interval = "interval",
                                        .mask = "mask",
                                        .refinementStrategy = "refinementstrategy",
                                        .refinement = "refinement",
                                        .vtkorder = "vtkorder",
-                                       .timeSeries = "timeseries"};
+                                       .timeSeries = "timeseries",
+                                       .extraTimes = "extratimes"};
 
 struct FaultReceiverFields {
   const char* file;
@@ -276,11 +307,11 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
                                                      VolumeRefinement::Refine8,
                                                      VolumeRefinement::Refine32});
 
-  // the region is on only if none of its bounds is zero
+  // only six zeros stand for no bounds; a zero among others is a bound as they are
   const auto bounds =
       reader->readWithDefaultConverted(fields.bounds, defaults.bounds, [](const std::string& text) {
         const auto boundsRaw = convertStringToArray<double, 6>(text);
-        const auto boundsEnabled = std::ranges::none_of(boundsRaw, [](double d) { return d == 0; });
+        const auto boundsEnabled = std::ranges::any_of(boundsRaw, [](double d) { return d != 0; });
         const OutputInterval intervalX = {.lower = boundsRaw[0], .upper = boundsRaw[1]};
         const OutputInterval intervalY = {.lower = boundsRaw[2], .upper = boundsRaw[3]};
         const OutputInterval intervalZ = {.lower = boundsRaw[4], .upper = boundsRaw[5]};
@@ -302,8 +333,7 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
 
   const auto material = reader->readWithDefault(fields.material, defaults.material);
 
-  const auto groupsRaw = reader->readWithDefault(
-      fields.groups, std::vector<int>(defaults.groups.begin(), defaults.groups.end()));
+  const auto groupsRaw = reader->readList<int>(fields.groups);
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
 
   const auto vtkorder = reader->readWithDefault(fields.vtkorder, defaults.vtkorder);
@@ -318,6 +348,8 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
 
   const auto timeSeries = readTimeSeriesMode(reader, fields.timeSeries, defaultTimeSeries);
 
+  auto extraTimes = readTimes(reader, fields.extraTimes);
+
   return WaveFieldOutputParameters{.vtkorder = vtkorder,
                                    .interval = interval,
                                    .refinement = refinement,
@@ -330,7 +362,8 @@ WaveFieldOutputParameters readWaveField(ParameterReader* reader,
                                    .computeRotation = computeRotation,
                                    .computeStrain = computeStrain,
                                    .projection = projection,
-                                   .timeSeries = timeSeries};
+                                   .timeSeries = timeSeries,
+                                   .extraTimes = std::move(extraTimes)};
 }
 
 /// The settings of a free surface output; all but whether it is on.
@@ -375,12 +408,15 @@ FreeSurfaceOutputParameters readSurface(ParameterReader* reader,
 
   const auto timeSeries = readTimeSeriesMode(reader, fields.timeSeries, defaultTimeSeries);
 
+  auto extraTimes = readTimes(reader, fields.extraTimes);
+
   return FreeSurfaceOutputParameters{.refinement = refinement,
                                      .interval = interval,
                                      .vtkorder = vtkorder,
                                      .outputMask = surfaceOutputMask,
                                      .projection = projection,
-                                     .timeSeries = timeSeries};
+                                     .timeSeries = timeSeries,
+                                     .extraTimes = std::move(extraTimes)};
 }
 
 /// The settings of a receiver output; all but its file and whether it is on.
@@ -421,12 +457,14 @@ ElementwiseFaultParameters readFault(ParameterReader* reader,
   const int refinement = reader->readWithDefault(fields.refinement, defaults.refinement);
   const auto vtkorder = reader->readWithDefault(fields.vtkorder, defaults.vtkorder);
   const auto timeSeries = readTimeSeriesMode(reader, fields.timeSeries, defaultTimeSeries);
+  auto extraTimes = readTimes(reader, fields.extraTimes);
   return ElementwiseFaultParameters{.printTimeIntervalSec = printTimeIntervalSec,
                                     .outputMask = outputMask,
                                     .refinementStrategy = refinementStrategy,
                                     .refinement = refinement,
                                     .vtkorder = vtkorder,
-                                    .timeSeries = timeSeries};
+                                    .timeSeries = timeSeries,
+                                    .extraTimes = std::move(extraTimes)};
 }
 
 /// The settings of an output of on-fault receivers.

@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "MpiFile.t.h"
 #include "PinTest.t.h"
 #include "Runtime/EventPool.t.h"
 #include "Runtime/HostActor.t.h"

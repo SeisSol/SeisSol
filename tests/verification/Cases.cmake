@@ -45,10 +45,10 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
 
-# The task graph on the host with a single thread per rank, through two epochs (the receivers
-# write after 10 of the 20 steps): each epoch is a parallel region of one thread, whose halo
-# exchange runs in detached tasks. LLVM's OpenMP runtime fails at the second one before version 19;
-# SeisSol keeps the static schedule there.
+# The task graph on the host, through two epochs (the receivers write after 10 of the 20 steps),
+# whose halo exchange runs in detached tasks. With a single thread per rank, each epoch is a
+# parallel region of one thread; the OpenMP runtimes of LLVM and Intel lose count of the tasks
+# there, so that SeisSol keeps the static schedule with them.
 seissol_add_minitest(
     NAME smoke-box48-taskgraph-mpi2
     MESH box48
@@ -60,6 +60,18 @@ seissol_add_minitest(
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;taskgraph")
+seissol_add_minitest(
+    NAME smoke-box48-taskgraph-mpi2-threads2
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 2
+    THREADS 2
+    SET "Output.ReceiverOutputInterval=0.0006103515625"
+    ENV "SEISSOL_HOST_TASK_GRAPH=1"
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;mpi;threads;taskgraph")
 
 # The outputs of the wave field and of the free surface, against receivers at
 # their points; on box48-relabel, where the free surface takes every side of a
@@ -309,12 +321,14 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;threads")
 
-seissol_add_comparison(
-    NAME bitwise-box48-taskgraph-mpi2
-    REFERENCE smoke-box48
-    CANDIDATE smoke-box48-taskgraph-mpi2
-    TOLERANCE 0
-    LABELS "bitwise;mpi;taskgraph")
+foreach (suffix IN ITEMS "" "-threads2")
+  seissol_add_comparison(
+      NAME bitwise-box48-taskgraph-mpi2${suffix}
+      REFERENCE smoke-box48
+      CANDIDATE smoke-box48-taskgraph-mpi2${suffix}
+      TOLERANCE 0
+      LABELS "bitwise;mpi;taskgraph")
+endforeach()
 
 # The copy and interior cells of each cluster in one layer (SEISSOL_ICCOMBINE, with a threshold
 # above the cells of any cluster here, see combineCopyInterior), with the ghost clusters of four
@@ -1337,6 +1351,24 @@ seissol_add_comparison(
 # receivers but starts those of the on-fault receivers anew, so the volume
 # receivers, which see the rupture radiate, are compared.
 # ---------------------------------------------------------------------------
+
+# Without a fault, a checkpoint still has the datasets of the state of a fault;
+# they hold no entry then.
+seissol_add_minitest(
+    NAME smoke-box48-restart
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RESTART 10
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;restart")
+seissol_add_comparison(
+    NAME bitwise-box48-restart
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-restart
+    TOLERANCE 0
+    LABELS "bitwise;restart")
 
 seissol_add_rupture(NAME rupture-lsw-restart FL 16 FAULT fault-lsw.yaml RESTART 32
                     LABELS restart)

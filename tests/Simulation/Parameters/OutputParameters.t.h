@@ -159,6 +159,54 @@ TEST_CASE("readOutputParameters: the fault output follows the shared setting" *
   CHECK(onlyOutputOf<ElementwiseFaultParameters>(params).timeSeries == TimeSeriesMode::Incremental);
 }
 
+TEST_CASE("readOutputParameters: each mesh output lists further times of its own" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1'
+      wavefieldextratimes: '0.5 2'
+      surfaceoutput: 1
+      surfaceextratimes: 1.25
+    elementwise:
+      extratimes: '3 4.5'
+    dynamicrupture:
+      outputpointtype: 4
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, true);
+
+  CHECK(onlyOutputOf<WaveFieldOutputParameters>(params).extraTimes == std::vector<double>{0.5, 2});
+  CHECK(onlyOutputOf<FreeSurfaceOutputParameters>(params).extraTimes == std::vector<double>{1.25});
+  CHECK(onlyOutputOf<ElementwiseFaultParameters>(params).extraTimes == std::vector<double>{3, 4.5});
+}
+
+TEST_CASE("readOutputParameters: the fault output lists further times" *
+          doctest::test_suite("initializer")) {
+  const auto extraTimes = [](const std::string& elementwise) {
+    const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+    dynamicrupture:
+      outputpointtype: 4
+)" + elementwise);
+    ParameterReader reader(node, "", false);
+    const auto params = readOutputParameters(&reader, {defaultConfig()}, true);
+    return onlyOutputOf<ElementwiseFaultParameters>(params).extraTimes;
+  };
+
+  CHECK(extraTimes("").empty());
+  CHECK(extraTimes("    elementwise:\n      extratimes: 1.25\n") == std::vector<double>{1.25});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5 1e-1  4'\n") ==
+        std::vector<double>{2.5, 0.1, 4});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5;1; 4;'\n") ==
+        std::vector<double>{2.5, 1, 4});
+}
+
 TEST_CASE("readOutputParameters: every configuration of the run masks its own quantities" *
           doctest::test_suite("initializer")) {
   const YAML::Node node = YAML::Load(R"(
@@ -334,9 +382,11 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
         ioutputmask: '1'
       outputsurface3:
         interval: 1.0
+        extratimes: '0.1 0.2'
       outputwavefield2:
         mask: '1 1 1'
         interval: 0.5
+        extratimes: 0.75
         vtkorder: 2
       outputwavefield:
         mask: '1'
@@ -350,10 +400,14 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
     const auto waveFields = params.outputsOf<WaveFieldOutputParameters>();
     REQUIRE(waveFields.size() == 2);
     CHECK(waveFields[1]->interval == 0.5);
+    CHECK(waveFields[1]->extraTimes == std::vector<double>{0.75});
+    CHECK(waveFields[0]->extraTimes.empty());
     CHECK(waveFields[1]->vtkorder == 2);
     CHECK(waveFields[1]->outputMask.at(defaultConfig()).at(2));
     CHECK_FALSE(waveFields[0]->outputMask.at(defaultConfig()).at(2));
-    CHECK(onlyOutputOf<FreeSurfaceOutputParameters>(params).interval == 1.0);
+    const auto& surface = onlyOutputOf<FreeSurfaceOutputParameters>(params);
+    CHECK(surface.interval == 1.0);
+    CHECK(surface.extraTimes == std::vector<double>{0.1, 0.2});
   }
 
   SUBCASE("next to the one given the way it has always been, under a name of its own") {
@@ -419,6 +473,7 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
         ioutputmask: '1'
       outputfault:
         interval: 0.1
+        extratimes: 0.25
         mask: '1 1'
       outputfaultreceivers:
         file: 'points.dat'
@@ -435,6 +490,7 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
       CHECK(outputNames(params) == std::vector<std::string>{"faultreceivers", "fault"});
       const auto& fault = onlyOutputOf<ElementwiseFaultParameters>(params);
       CHECK(fault.printTimeIntervalSec == 0.1);
+      CHECK(fault.extraTimes == std::vector<double>{0.25});
       CHECK(fault.outputMask[1]);
       CHECK_FALSE(fault.outputMask[2]);
       const auto& points = onlyOutputOf<PickpointParameters>(params);
@@ -550,6 +606,81 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
     CHECK(params.outputPath == "runs");
     CHECK(params.outputName == "data");
     CHECK(params.outputDirPerSim);
+  }
+}
+
+TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
+          doctest::test_suite("initializer")) {
+  // one text, as the converter of the parameter file makes of OutputGroups = 1 2
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1'
+      outputgroups: 1 2
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+  const auto& groups = onlyOutputOf<WaveFieldOutputParameters>(params).groups;
+
+  CHECK(groups.size() == 2);
+  CHECK(groups.contains(1));
+  CHECK(groups.contains(2));
+}
+
+TEST_CASE("readOutputParameters: the wave field output writes all groups by default" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+
+  CHECK(onlyOutputOf<WaveFieldOutputParameters>(params).groups.empty());
+}
+
+TEST_CASE("readOutputParameters: a zero is a bound of the wave field output as any other" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1'
+      outputregionbounds: -5e3 5e3 -10e3 10e3 -8e3 0e0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+  const auto& bounds = onlyOutputOf<WaveFieldOutputParameters>(params).bounds;
+
+  CHECK(bounds.enabled);
+  CHECK(bounds.contains(0, 0, -1e3));
+  CHECK_FALSE(bounds.contains(0, 0, 1e3));
+}
+
+TEST_CASE("readOutputParameters: six zeros, the default, do not bound the wave field output" *
+          doctest::test_suite("initializer")) {
+  const auto bounds = [](const std::string& setting) {
+    const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      wavefieldoutput: 1
+      ioutputmask: '1'
+      )" + setting);
+    ParameterReader reader(node, "", false);
+    const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
+    return onlyOutputOf<WaveFieldOutputParameters>(params).bounds;
+  };
+
+  for (const auto* setting : {"", "outputregionbounds: 0 0 0 0 0 0"}) {
+    CHECK_FALSE(bounds(setting).enabled);
+    CHECK(bounds(setting).contains(0, 0, 1e3));
   }
 }
 

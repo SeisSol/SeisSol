@@ -17,6 +17,8 @@
 #include <limits>
 #include <mpi.h>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -103,6 +105,29 @@ class Mpi {
     MPI_Comm_size(comm, &size);
     return size;
   }
+
+  /**
+   * @brief What went wrong when an MPI-IO call with the result @p code could not @p operation the
+   * file @p path ; empty if it succeeded.
+   */
+  [[nodiscard]] static std::string
+      fileErrorMessage(int code, std::string_view operation, std::string_view path);
+
+  /**
+   * @brief Ends the program if an MPI-IO call with the result @p code could not @p operation the
+   * file @p path (e.g. "open", "write to").
+   *
+   * A file reports its errors by the result of its calls alone (MPI_ERRORS_RETURN is the error
+   * handler files start with), so an unchecked failure leaves the output incomplete unnoticed.
+   */
+  static void checkFile(int code, std::string_view operation, std::string_view path);
+
+  /**
+   * @brief Ends the program unless a write to the file @p path , with the result @p code and the
+   * status @p status , wrote all of its @p bytes .
+   */
+  static void
+      checkFileWrite(int code, const MPI_Status& status, std::size_t bytes, std::string_view path);
 
 #ifdef SEISSOL_MPI_LARGEINT
   using Count = MPI_Count;

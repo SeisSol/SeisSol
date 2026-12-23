@@ -9,7 +9,9 @@
 #include "Core/Modules/Modules.h"
 #include "TestHelper.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 namespace seissol::unit_test {
 
 class TestModule : public seissol::Module {
@@ -251,6 +253,64 @@ TEST_CASE("Module: dueAt decides as potentialSyncPoint, without side effects" *
 
   // a module that does not say what it reads reads everything
   CHECK(module.hostData().isEverything());
+}
+
+namespace modulestest {
+// a module with synchronization points besides those of its interval, which notes when it had one
+class ExtraSyncModule : public seissol::Module {
+  public:
+  std::vector<double> times;
+  ExtraSyncModule(double interval, const std::vector<double>& extra) {
+    setSyncInterval(interval);
+    addExtraSyncPoints(extra);
+  }
+  void syncPoint(double time) override { times.push_back(time); }
+
+  // goes from one synchronization point to the next, as the simulator does
+  void run(double startTime, double endTime, double tolerance) {
+    setSimulationStartTime(startTime);
+    double time = potentialSyncPoint(startTime, 0, false);
+    while (time < endTime) {
+      const double next = potentialSyncPoint(time, tolerance, false);
+      // (or else the simulator stops with an error)
+      REQUIRE(next > time + tolerance);
+      time = next;
+    }
+  }
+};
+} // namespace modulestest
+
+TEST_CASE("Module: synchronization points besides those of the interval" *
+          doctest::test_suite("modules")) {
+  constexpr double Tolerance = 1e-9;
+  const auto check = [](const std::vector<double>& times, const std::vector<double>& expected) {
+    REQUIRE(times.size() == expected.size());
+    for (std::size_t i = 0; i < times.size(); ++i) {
+      CHECK(times[i] == AbsApprox(expected[i]));
+    }
+  };
+
+  // in any order, and without moving the points of the interval
+  modulestest::ExtraSyncModule between(1, {2.75, 0.5, 2.25});
+  between.run(0, 4.5, Tolerance);
+  check(between.times, {0.5, 1, 2, 2.25, 2.75, 3, 4});
+
+  // one next to a point of the interval, or to another one, makes no second one; 0.1 + 0.1 + 0.1 is
+  // not 0.3
+  modulestest::ExtraSyncModule same(0.1, {0.3, 0.15, 0.15, 0.15 + 1e-12, 0});
+  same.run(0, 0.45, Tolerance);
+  check(same.times, {0.1, 0.15, 0.2, 0.3, 0.4});
+
+  // without an interval in reach
+  modulestest::ExtraSyncModule only(1e100, {0.5, 2});
+  only.run(0, 10, Tolerance);
+  check(only.times, {0.5, 2});
+
+  // a run that goes on from a checkpoint has those up to it behind it, also if the checkpoint is a
+  // rounding error off
+  modulestest::ExtraSyncModule resumed(1, {0.5, 1.5, 1.75});
+  resumed.run(1.5 - 1e-13, 2.5, Tolerance);
+  check(resumed.times, {1.75, 2});
 }
 
 } // namespace seissol::unit_test

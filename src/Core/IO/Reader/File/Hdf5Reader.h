@@ -40,6 +40,8 @@ class Hdf5Reader {
     readAttributeRaw(&attr, name, type);
     return attr;
   }
+  //! @brief The value of an attribute that holds one string.
+  std::string readAttributeString(const std::string& name);
   //! @brief Whether the open group or file carries the attribute @p name.
   bool hasAttribute(const std::string& name);
   std::size_t attributeCount(const std::string& name);
@@ -57,6 +59,8 @@ class Hdf5Reader {
     readDataRaw(output.data(), name, count, targetType);
     return output;
   }
+  //! @brief Whether the open group or file holds a group or a dataset @p name.
+  bool hasEntry(const std::string& name);
   //! @brief Number of rows of a dataset that belong to this rank.
   std::size_t dataCount(const std::string& name);
   //! @brief Number of values per row, i.e. the product of all but the first dimension.
