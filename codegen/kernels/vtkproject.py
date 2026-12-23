@@ -6,7 +6,8 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
-from yateto import Tensor, simpleParameterSpace
+from kernels.multsim import OptionalDimTensor
+from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.input import parseJSONMatrixFile
 
 
@@ -110,6 +111,31 @@ def addKernels(generator, aderdg, PlasticityMethod, matricesDir, targets=["cpu"]
             target=target,
             attrs=cold_kernel_attrs(target),
         )
+
+
+def addIntegration(generator, aderdg, targets):
+    """The time integral of the unknowns, for the outputs that show it (int-*) or its derivatives
+    (eps*): every time step adds the unknowns it leaves times its width. Only the device takes a
+    kernel for it; the host adds up entry by entry (see CellCluster).
+
+    The integral is stored as the unknowns are, so its tensor has to have their layout.
+    """
+    if "gpu" not in targets:
+        return
+    integral = OptionalDimTensor(
+        "QIntegral",
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (aderdg.num3DBasisFunctions(), aderdg.numQuantities()),
+        alignStride=True,
+    )
+    assert integral.shape() == aderdg.Q.shape()
+    generator.add(
+        f"{generate_kernel_name_prefix(target='gpu')}integrateDofs",
+        integral["kp"] <= integral["kp"] + Scalar("timestep") * aderdg.Q["kp"],
+        target="gpu",
+    )
 
 
 def includeTensors(matricesDir, includeTensors):
