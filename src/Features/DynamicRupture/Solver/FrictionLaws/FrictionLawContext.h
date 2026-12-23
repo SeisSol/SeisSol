@@ -108,6 +108,8 @@ struct FrictionLawContext {
   FaultStresses<Cfg, Exec> initialStress{};
   TractionResults<Cfg, Exec> tractionResults{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
+  /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
+  /// it at the slip rate
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
   /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};

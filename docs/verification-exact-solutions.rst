@@ -210,6 +210,8 @@ Case                                                   What it adds
 ``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
                                                        anelastic and porous media as well, its proxy of thermal
                                                        pressurization, and its Prakash-Clifton regularization
+``fault1d-anisotropic-lsw-regularized``                the Prakash-Clifton regularization where the slip changes
+                                                       the normal stress
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,

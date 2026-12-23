@@ -16,6 +16,7 @@
 
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
+#include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -75,6 +76,15 @@ ImpedanceMatrices<Cfg> isotropicImpedance(Real<Cfg> etaS) {
   return impedanceMatrices;
 }
 
+/// The normal traction V (eta n)_n that comes with the slip of `solution`; it compresses the fault.
+template <typename Cfg>
+Real<Cfg>
+    normalTractionOf(ImpedanceMatrices<Cfg> impedanceMatrices,
+                     const seissol::dr::friction_law::common::SlipRateSolution<Cfg>& solution) {
+  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta);
+  return solution.slipRate * (eta(0, 1) * solution.direction1 + eta(0, 2) * solution.direction2);
+}
+
 /// Residual of tau0 = ((S + D) I + V eta_ss) n with S = strength + slope * V * (eta n)_n and the
 /// traction D of a damping, relative to the trial traction. Zero for the exact solution, whatever
 /// route produced it.
@@ -91,8 +101,9 @@ Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
   const real slip1 = solution.slipRate * solution.direction1;
   const real slip2 = solution.slipRate * solution.direction2;
 
-  const real normalTraction = eta(0, 1) * slip1 + eta(0, 2) * slip2;
-  const real localStrength = strength + strengthSlope * normalTraction + dampingTraction;
+  const real localStrength = strength +
+                             strengthSlope * normalTractionOf<Cfg>(impedanceMatrices, solution) +
+                             dampingTraction;
 
   const real residual1 =
       traction1 - (eta(1, 1) * slip1 + eta(1, 2) * slip2) - localStrength * solution.direction1;
@@ -116,6 +127,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
   using namespace anisotropicsliprate;
   using real = Real<Cfg>;
 
+  using seissol::dr::friction_law::FaultStrength;
   using seissol::dr::friction_law::common::SlipRateSolution;
   using seissol::dr::friction_law::common::solveSlipRate;
   using seissol::dr::friction_law::nrd::Damping;
@@ -144,8 +156,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                            traction1,
                            traction2,
                            magnitude,
-                           Strength,
-                           Slope,
+                           FaultStrength<real>{Strength, Slope},
                            NoDamping{},
                            solution);
 
@@ -155,6 +166,10 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                        1) < 1e-6);
         CHECK(slipRateResidual(impedanceMatrices, solution, traction1, traction2, Strength, Slope) <
               ResidualBar);
+        // a state may follow the strength, which thus has to be the one at the slip rate
+        CHECK(solution.strength ==
+              doctest::Approx(Strength + Slope * normalTractionOf<Cfg>(impedanceMatrices, solution))
+                  .epsilon(1e-5));
       }
     }
   }
@@ -176,8 +191,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                            traction1,
                            traction2,
                            magnitude,
-                           Strength,
-                           Slope,
+                           FaultStrength<real>{Strength, Slope},
                            NoDamping{},
                            undamped);
         SlipRateSolution<Cfg> solution{};
@@ -186,8 +200,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                            traction1,
                            traction2,
                            magnitude,
-                           Strength,
-                           Slope,
+                           FaultStrength<real>{Strength, Slope},
                            damping,
                            solution);
 
@@ -217,8 +230,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                        traction1,
                        traction2,
                        Strength * 1.5,
-                       Strength,
-                       0.0,
+                       FaultStrength<real>{Strength, 0},
                        NoDamping{},
                        uncoupled);
 
@@ -242,8 +254,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                        traction1,
                        traction2,
                        magnitude,
-                       Strength,
-                       Slope,
+                       FaultStrength<real>{Strength, Slope},
                        NoDamping{},
                        solution);
 
@@ -251,6 +262,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     CHECK(solution.direction1 == doctest::Approx(std::cos(angle)).epsilon(1e-6));
     CHECK(solution.direction2 == doctest::Approx(std::sin(angle)).epsilon(1e-6));
     CHECK(solution.etaEff == doctest::Approx(EtaS).epsilon(1e-6));
+    CHECK(solution.strength == doctest::Approx(Strength).epsilon(1e-6));
   }
 
   SUBCASE("locked fault") {
@@ -263,8 +275,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                        magnitude * std::cos(0.7),
                        magnitude * std::sin(0.7),
                        magnitude,
-                       Strength,
-                       Slope,
+                       FaultStrength<real>{Strength, Slope},
                        NoDamping{},
                        solution);
 
@@ -275,8 +286,14 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
     const auto impedanceMatrices = testImpedance<Cfg>();
 
     SlipRateSolution<Cfg> solution{};
-    solveSlipRate<Cfg>(
-        impAndEta, impedanceMatrices, 0.0, 0.0, 0.0, Strength, Slope, NoDamping{}, solution);
+    solveSlipRate<Cfg>(impAndEta,
+                       impedanceMatrices,
+                       0.0,
+                       0.0,
+                       0.0,
+                       FaultStrength<real>{Strength, Slope},
+                       NoDamping{},
+                       solution);
 
     CHECK(solution.slipRate == static_cast<real>(0.0));
     CHECK(std::isfinite(solution.direction1));
@@ -303,8 +320,7 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
                              magnitude * std::cos(angle),
                              magnitude * std::sin(angle),
                              magnitude,
-                             0.0,
-                             Slope,
+                             FaultStrength<real>{0, Slope},
                              damping,
                              solution);
 

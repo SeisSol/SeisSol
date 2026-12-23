@@ -18,7 +18,6 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/BasisFunction.h"
-#include "Core/Numerical/Quadrature.h"
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -32,8 +31,8 @@
 #include "Features/DynamicRupture/Output/LinearSlipWeakeningBimaterial.h"
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
+#include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Physics/NonlinearDamping.h"
-#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/init.h"
@@ -303,11 +302,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
   const auto& faultInfos = meshReader_->getFault();
 
-  // the friction solve advances in the sub intervals of the time quadrature; the stored friction
-  // state belongs to the last of them
-  const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(
-      seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, dt).first);
-
   const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
   const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
 
@@ -319,8 +313,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           level,
           timeCoeffs,
           time,
-          positionInStep,
-          frictionTime](std::size_t faceId) {
+          positionInStep](std::size_t faceId) {
     constexpr auto Variant = configIdOf<Cfg>();
 
     const auto& topology = outputData->topology;
@@ -348,7 +341,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.state = outputData.get();
     local.time = time;
     local.positionInStep = positionInStep;
-    local.deltaT = frictionTime.deltaT.back();
     local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =
@@ -769,15 +761,15 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
         local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
 
     friction_law::common::SlipRateSolution<Cfg> solution{};
-    friction_law::common::solveSlipRate<Cfg>(impAndEta,
-                                             impedanceMatrices,
-                                             component1,
-                                             component2,
-                                             tracEla,
-                                             strength,
-                                             strengthSlope,
-                                             damping,
-                                             solution);
+    friction_law::common::solveSlipRate<Cfg>(
+        impAndEta,
+        impedanceMatrices,
+        component1,
+        component2,
+        tracEla,
+        friction_law::FaultStrength<Real<Cfg>>{.atRest = strength, .slope = strengthSlope},
+        damping,
+        solution);
 
     applySlipRate(
         local, solution.slipRate * solution.direction1, solution.slipRate * solution.direction2);
