@@ -160,7 +160,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
 
   // every copy of a cell or face is a data point of its own
   const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
-  checkpoint.setSimulations(simulationSettings.simulationCount, simulationSettings.fusedCount);
+  checkpoint.setSimulations(simulationSettings.simulationCount);
   const auto copyCount = simulationSettings.copyCount();
 
   {
@@ -178,7 +178,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
       }
       offset += layer.size();
     }
-    checkpoint.registerTree("lts", storage, globalIds);
+    checkpoint.registerStorage("lts", storage, globalIds);
     solver::registerCellCheckpoint(checkpoint, storage, config);
     // what the features keep, e.g. the plastic strain of the cells and the faces of the fault
     for (auto& feature : seissolInstance.features()) {
@@ -191,7 +191,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
     auto& storage = seissolInstance.memoryManager().surfaceStorage();
     const auto faceIdentifiers = seissol::initializer::faceIdentifiers(
         seissolInstance.memoryManager().ltsStorage(), storage, copyCount);
-    checkpoint.registerTree("surface", storage, faceIdentifiers);
+    checkpoint.registerStorage("surface", storage, faceIdentifiers);
     solver::registerSurfaceCheckpoint(checkpoint, storage);
   }
 
@@ -643,6 +643,7 @@ void setupWaveFieldOutput(
   io::writer::ScheduledWriter schedWriter;
   schedWriter.name = name;
   schedWriter.interval = parameters.interval;
+  schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells, their time integrals and their plastic strain
   schedWriter.hostData = {};
   schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())
@@ -872,6 +873,7 @@ void setupSurfaceOutput(
   io::writer::ScheduledWriter schedWriter;
   schedWriter.name = name;
   schedWriter.interval = parameters.interval;
+  schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells at the surface, and its displacements
   schedWriter.hostData = {};
   schedWriter.hostData.add<LTS::Dofs>(memoryManager.ltsStorage())

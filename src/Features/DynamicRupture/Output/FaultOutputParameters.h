@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace seissol::initializer::parameters {
 
@@ -38,6 +39,8 @@ struct ElementwiseFaultParameters {
   int vtkorder{-1};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 struct PickpointParameters {

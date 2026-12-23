@@ -106,6 +106,26 @@ created anew, so a run started again into the same output directory replaces
 what the earlier run left there. A run restarted from a checkpoint keeps those
 files under a backup name instead, see :ref:`Checkpointing`.
 
+.. _output_times:
+
+Output times
+~~~~~~~~~~~~
+
+A mesh output is written at every multiple of its interval, and at the start and
+the end of the run. Each of them can also list further times (in s), separated
+by spaces: ``wavefieldextratimes`` and ``surfaceextratimes`` in the ``output``
+section, and ``extratimes`` in the ``elementwise`` section, e.g.
+``wavefieldextratimes = 0.25 1.3 2.75``. An output with a section of its own (see
+:ref:`output-blocks`) lists them there, as ``extratimes``. By default, there are none.
+
+The output at the interval stays as it is; a time that coincides with it gives no
+second output. For output at the listed times (and the start and the end of the
+run) only, choose an interval beyond the end of the run.
+
+The simulation ends a time step in all cells at every output, so further times
+change its time steps, and with them its results by the order of the
+discretization error.
+
 File groupings
 ~~~~~~~~~~~~~~
 

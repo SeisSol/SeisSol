@@ -8,7 +8,9 @@
 #ifndef SEISSOL_SRC_CORE_DATA_PARAMETERREADER_H_
 #define SEISSOL_SRC_CORE_DATA_PARAMETERREADER_H_
 
+#include <exception>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utils/logger.h>
@@ -50,6 +52,27 @@ class ParameterReader {
       logDebug() << "The field" << field << "was not specified, using fallback.";
       return defaultValue;
     }
+  }
+
+  /**
+   * @brief The values that the field lists, separated by spaces; none without the field.
+   *
+   * The converter of the parameter file makes one text of a list, which YAML does not read as a
+   * vector: that takes a sequence.
+   */
+  template <typename T>
+  std::vector<T> readList(const std::string& field) {
+    std::istringstream words(readWithDefault<std::string>(field, ""));
+    std::vector<T> values;
+    for (std::string word; words >> word;) {
+      try {
+        values.push_back(YAML::Node(word).as<T>());
+      } catch (const std::exception& e) {
+        logError() << "The field" << field << "lists values separated by spaces, but" << word
+                   << "is none:" << e.what();
+      }
+    }
+    return values;
   }
 
   // TODO(David): long-term (if we don't switch to another format first), merge readWithDefaultEnum
