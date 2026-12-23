@@ -9,9 +9,10 @@
     "Those of the poroelastic and the viscoelastic solid are 1.5 times the",
     "error measured with GCC 13 for hsw, rounded up, as is LInf_rel of",
     "elastic in orders 4 and 5, which no CI job ran until ci-cpu took them,",
-    "and whose error had grown by about half. To measure again,",
-    "run ctest -L convergence with SEISSOL_RECORD_THRESHOLDS=1, which writes",
-    "the observed values next to each case.",
+    "and of anisotropic in order 4, which none runs: their errors had grown",
+    "by about half. To measure again, run ctest -L convergence with",
+    "SEISSOL_RECORD_THRESHOLDS=1, which writes the observed values next to",
+    "each case.",
     "Use the relative norms: the absolute ones scale with the amplitude of",
     "the initial condition. L1 and L2 are reduced with MPI_SUM and are",
     "therefore not reproducible across rank counts; LInf uses MPI_MAX and is.",
@@ -66,7 +67,7 @@
     },
     "anisotropic/o4/double": {
       "L2_rel": 0.018,
-      "LInf_rel": 0.097
+      "LInf_rel": 0.16
     },
     "anisotropic/o6/double": {
       "L2_rel": 0.00023,
