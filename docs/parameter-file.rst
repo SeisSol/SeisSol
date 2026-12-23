@@ -45,6 +45,79 @@ also when they start at the same time; ``SEISSOL_RUN_ID`` lets a job script
 know the directory beforehand.
 
 
+.. _output-blocks:
+
+Several outputs of one kind
+---------------------------
+
+A run can have more outputs than the ``Output``, ``Elementwise`` and ``Pickpoint``
+sections switch on. Each further output has a section of its own:
+``OutputWavefield``, ``OutputSurface``, ``OutputReceivers``, ``OutputFault`` (the
+elementwise fault output) or ``OutputFaultReceivers`` (the on-fault receivers), each
+followed by a number if there are several, e.g. ``&OutputWavefield2``. Such a section
+switches its output on. Its fields are those of its kind, without the prefixes they have
+in the ``Output`` section:
+
+.. code-block:: fortran
+
+    &OutputWavefield
+    name = 'near-fault'
+    interval = 0.1
+    mask = 1 1 1 1 1 1 1 1 1
+    bounds = -5e3 5e3 -5e3 5e3 -5e3 0
+    /
+
+    &OutputWavefield2
+    interval = 1.0
+    mask = 0 0 0 0 0 0 1 1 1
+    refinement = 1
+    /
+
+.. list-table::
+   :header-rows: 1
+
+   * - Section
+     - Fields (in parentheses, the field of the older form)
+   * - ``OutputWavefield<n>``
+     - ``interval`` (``TimeInterval``), ``mask`` (``iOutputMask``), ``plasticitymask``
+       (``iPlasticityMask``), ``integrationmask`` (``IntegrationMask``), ``refinement``
+       (``refinement``), ``bounds`` (``OutputRegionBounds``), ``groups`` (``OutputGroups``),
+       ``vtkorder`` (``wavefieldvtkorder``), ``computerotation`` (``wavefieldcomputerotation``),
+       ``computestrain`` (``wavefieldcomputestrain``), ``projection`` (``wavefieldprojection``),
+       ``timeseries`` (``wavefieldtimeseries``)
+   * - ``OutputSurface<n>``
+     - ``interval`` (``SurfaceOutputInterval``), ``mask`` (``SurfaceOutputMask``),
+       ``refinement`` (``SurfaceOutputRefinement``), ``vtkorder`` (``surfacevtkorder``),
+       ``projection`` (``surfaceprojection``), ``timeseries`` (``surfacetimeseries``)
+   * - ``OutputReceivers<n>``
+     - ``file`` (``RFileName``), ``interval`` (``ReceiverOutputInterval``),
+       ``samplinginterval`` (``pickdt``), ``format`` (``ReceiverFormat``), ``computerotation``
+       (``ReceiverComputeRotation``), ``computestrainrate`` (``ReceiverComputeStrainRate``),
+       ``collectiveio`` (``ReceiverCollectiveIO``), ``samplechunk`` (``receiversamplechunk``)
+   * - ``OutputFault<n>``
+     - ``interval`` (``printtimeinterval_sec``), ``mask`` (``OutputMask``), ``refinement``
+       (``refinement``), ``refinementstrategy`` (``refinement_strategy``), ``vtkorder``
+       (``vtkorder``), ``timeseries`` (``timeseries``), all as in ``Elementwise``
+   * - ``OutputFaultReceivers<n>``
+     - ``file`` (``PPFileName``), ``interval`` (``outputinterval``), ``samplinginterval``
+       (``pickdt``), ``samplingsteps`` (``printtimeinterval``), ``mask`` (``OutputMask``),
+       ``format`` (``format``), ``collectiveio`` (``ReceiverCollectiveIO``), ``samplechunk``
+       (``samplechunk``), all as in ``Pickpoint``
+
+Each output has a name, which its files carry. A section gives it with ``name``. Without
+one, the output takes the name of its section without ``Output``, e.g. ``wavefield`` or
+``wavefield2``. The outputs of the older form keep their names (``wavefield``,
+``surface``, ``receivers``, ``fault`` and ``faultreceivers``). So an ``&OutputWavefield``
+next to ``WavefieldOutput = 1`` needs a ``name`` of its own; two outputs with the same name
+are an error.
+
+The intervals have to be positive, and the receivers need their ``file``. The outputs of
+the fault need a fault: a run without one leaves them out, with a warning. For now, a run
+can have at most one elementwise fault output. The on-fault receivers of each output
+sample at their own interval; the files of the on-fault receivers of ``&Pickpoint`` keep
+their names (``<prefix>-faultreceiver-<n>.dat``), those of another output carry its
+name (e.g. ``<prefix>-faultreceivers2-<n>.dat``).
+
 .. _parameter-overrides:
 
 Overriding parameters on the command line
@@ -157,8 +230,10 @@ number of fault faces (``faultFaces``), of those that one cell only has
 (``oneSidedFaultFaces``) and without a plus side (``faultFacesWithoutPlusSide``), the
 radii of the inspheres of the smallest and the largest cell (``smallestInsphere`` of the
 cell ``smallestCell`` of the file, and ``largestInsphere``), and how long reading it
-took (``seconds``) with how much memory (``bytes``); ``points`` has the ``receivers``,
-``faultReceivers`` and ``sources``, each with the ``file``, the ``count`` of points, how
+took (``seconds``) with how much memory (``bytes``); ``points`` has a section for each
+output of receivers or on-fault receivers, named as the output (``receivers`` and
+``faultReceivers`` for those of ``&Output`` and ``&Pickpoint``), and ``sources``, each
+with the ``file``, the ``count`` of points, how
 many were ``found``, and the ``missing`` ones (their ``index``, counted from zero as the
 run counts them, the ``point``, the height of the free surface above or below it,
 ``surface``, and a ``hint``), and for the on-fault receivers the ones ``moved`` farther
@@ -185,6 +260,36 @@ Sections
 
 Additional, more detailed information on several sections are listed
 here.
+
+.. _cube-generator:
+
+Cube generator
+~~~~~~~~~~~~~~
+
+With ``meshgenerator = 'cubegenerator'`` in ``&MeshNml``, SeisSol meshes a box itself, without a mesh file: it cuts the box into cubes, and every cube into six tetrahedra.
+The ``&CubeGenerator`` section describes the box:
+
+.. code-block:: fortran
+
+  &CubeGenerator
+  cubeX = 10              ! the cubes along x, y and z (two at least along a periodic axis)
+  cubeY = 10
+  cubeZ = 10
+  cubeS = 100             ! the extent of the box along all axes ...
+  cubeSx = 100            ! ... or along each of them
+  cubeTx = 0              ! the center of the box
+  cubeTy = 0
+  cubeTz = 0
+  cubeMinX = 6            ! the boundary tags at the lower and the upper end of each axis:
+  cubeMaxX = 6            ! 1 free surface, 5 absorbing (see the face map), and 6 at both ends
+  cubeMinY = 1            ! of an axis to make it periodic
+  cubeMaxY = 5
+  cubeMinZ = 6
+  cubeMaxZ = 6
+  /
+
+All cells are in mesh group 1.
+The cells are partitioned with the partitioning library of ``&MeshNml``, as those of a mesh file.
 
 Dynamic rupture
 ~~~~~~~~~~~~~~~
