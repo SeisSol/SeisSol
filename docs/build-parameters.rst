@@ -164,7 +164,9 @@ GPU-specific parameters
 - ``DEVICE_CODEGEN``: the GPU code generator to use. Unlike the CPU code generator list, you may only choose a single code generator here.
 
     * ``gemmforge-chainforge``: Gemmforge and chainforge (auto-enabled if the latter is found)
-    * ``tensorforge``: TensorForge
+    * ``tensorforge``: TensorForge. A version that names the feature ``staged_writes`` generates the plastic correction as one
+      kernel, which leaves out the nodes of the cells that are far from yielding; the other generators, and older versions,
+      give a chain of three kernels, which goes over the nodes of all cells.
     * ``tinytc``: Tiny Tensor Compiler (for Intel)
 - ``DEVICE_CODEGEN_SHARDS``: the number of files the generated GPU routines are spread over, so that they compile at the same time; ``0`` (the default) takes four per configuration. The routines are spread by size, so the files take about the same time.
 - ``DEVICE_LAYOUT_RULE``: pad and align the tensors as the kernels of the GPU need it, instead of by the vector size of the

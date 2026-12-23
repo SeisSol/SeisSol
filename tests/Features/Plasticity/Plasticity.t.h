@@ -32,7 +32,28 @@
 #include <cstddef>
 #include <limits>
 #include <random>
+#include <type_traits>
 #include <vector>
+
+#ifdef ACL_DEVICE
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/GlobalData.h"
+#include "Core/Memory/MemoryAllocator.h"
+#include "Core/Memory/SimulationSettings.h"
+#include "Core/Memory/Tree/Colormap.h"
+#include "Core/Memory/Tree/Layer.h"
+#include "Core/Parallel/Runtime/Stream.h"
+#include "Features/Plasticity/Solver/PlasticityRecorder.h"
+#include "Features/Plasticity/Solver/Storage.h"
+#include "WavePropagation/Solver/Storage.h"
+
+#include <Device/device.h>
+#include <cstdint>
+#endif
 
 namespace seissol::unit_test {
 
@@ -126,9 +147,15 @@ TEST_CASE_TEMPLATE("Plasticity metrics" * doctest::test_suite("kernel"),
     CHECK(host.cell.nonzeroFlop < host.check.nonzeroFlop);
   }
 
-  SUBCASE("The device checks the nodes of every cell") {
-    CHECK(device.cell.nonzeroFlop == host.check.nonzeroFlop);
-    CHECK(device.check.nonzeroFlop == 0);
+  SUBCASE("The device takes the same way as the host, or checks the nodes of every cell") {
+    if constexpr (std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>) {
+      CHECK(device.cell.nonzeroFlop == host.cell.nonzeroFlop);
+      CHECK(device.check.nonzeroFlop == host.check.nonzeroFlop);
+    } else {
+      CHECK(device.cell.nonzeroFlop == host.check.nonzeroFlop);
+      CHECK(device.check.nonzeroFlop == 0);
+    }
+    CHECK(device.yield.nonzeroFlop == host.yield.nonzeroFlop);
   }
 }
 
@@ -320,6 +347,10 @@ class LoadedPlasticityCell {
 
   static constexpr std::size_t NumNodes = model::PlasticityData<Cfg>::PointCount;
 
+  // a step that relaxes about a half of the stress beyond the yield
+  static constexpr double RelaxationTime = 1.0;
+  static constexpr double TimeStep = 0.7;
+
   // a loading in the direction `direction` (a deviator of any norm) up to the part `load` of the
   // strength, under the pressure `pressure`
   static model::Plasticity parameters(const std::array<double, 6>& direction,
@@ -351,6 +382,45 @@ class LoadedPlasticityCell {
   explicit LoadedPlasticityCell(const std::vector<model::Plasticity>& parameters)
       : data_(pointers(parameters), muBar(), true) {}
 
+  // a cell under a random stress of the waves, with a loading and a strength that vary from node to
+  // node
+  static LoadedPlasticityCell random(std::mt19937& generator) {
+    const auto uniform = [&](double from, double to) {
+      return std::uniform_real_distribution<double>(from, to)(generator);
+    };
+    std::vector<model::Plasticity> parametersOfNodes;
+    parametersOfNodes.reserve(NumNodes);
+    for (std::size_t node = 0; node < NumNodes; ++node) {
+      std::array<double, 6> direction{uniform(-1, 1), uniform(-1, 1), 0};
+      direction[2] = -direction[0] - direction[1];
+      for (std::size_t i = 3; i < direction.size(); ++i) {
+        direction[i] = uniform(-1, 1);
+      }
+      const double load = uniform(0, 0.9);
+      const double pressure = uniform(1e6, 6e7);
+      const double cohesion = uniform(1e6, 5e6);
+      parametersOfNodes.push_back(parameters(direction, load, pressure, cohesion, uniform(0.1, 1)));
+    }
+    LoadedPlasticityCell cell(parametersOfNodes);
+    // (what pads the columns, which the view covers as well, stays zero, as in a simulation)
+    init::Q<Cfg>::view::create(cell.dofs.data()).forall([&](const auto* entry, auto& value) {
+      if (entry[0] < tensor::Q<Cfg>::Shape[0]) {
+        value = static_cast<real>(uniform(-1, 1));
+      }
+    });
+    return cell;
+  }
+
+  // the cell with its stress scaled such that the bound of it is `load` times the yield margin
+  [[nodiscard]] LoadedPlasticityCell scaledTo(double load) const {
+    auto cell = *this;
+    const double scale = 1 / boundOverMargin();
+    for (auto& value : cell.dofs) {
+      value = static_cast<real>(value * scale * load);
+    }
+    return cell;
+  }
+
   // a cell that checks its nodes under any stress
   [[nodiscard]] LoadedPlasticityCell alwaysChecked() const {
     auto cell = *this;
@@ -380,8 +450,14 @@ class LoadedPlasticityCell {
   kernels::PlasticityOutcome run() {
     const GlobalData<Cfg> global = seissol::Pool<Cfg>::host();
     return Plasticity::computePlasticity(
-        static_cast<real>(0.5), &global, &data_, dofs.data(), pstrain.data());
+        static_cast<real>(Plasticity::computeRelaxTime(RelaxationTime, TimeStep)),
+        &global,
+        &data_,
+        dofs.data(),
+        pstrain.data());
   }
+
+  [[nodiscard]] const model::PlasticityData<Cfg>& data() const { return data_; }
 
   alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> dofs{};
   alignas(Alignment)
@@ -412,44 +488,20 @@ TEST_CASE_TEMPLATE("Plasticity skips the check of the nodes only where none of t
   if constexpr (!model::MaterialOf<Cfg>::SupportsPlasticity) {
     return;
   }
-  using real = Real<Cfg>;
   using Cell = LoadedPlasticityCell<Cfg>;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 generator(20261222);
-  const auto uniform = [&](double from, double to) {
-    return std::uniform_real_distribution<double>(from, to)(generator);
-  };
 
   std::size_t yielded = 0;
   std::size_t checkedInVain = 0;
   for (int sample = 0; sample < 20; ++sample) {
-    // a loading and a strength that vary from node to node
-    std::vector<model::Plasticity> parameters;
-    parameters.reserve(Cell::NumNodes);
-    for (std::size_t node = 0; node < Cell::NumNodes; ++node) {
-      std::array<double, 6> direction{uniform(-1, 1), uniform(-1, 1), 0};
-      direction[2] = -direction[0] - direction[1];
-      for (std::size_t i = 3; i < direction.size(); ++i) {
-        direction[i] = uniform(-1, 1);
-      }
-      parameters.push_back(Cell::parameters(
-          direction, uniform(0, 0.9), uniform(1e6, 6e7), uniform(1e6, 5e6), uniform(0.1, 1)));
-    }
-    Cell cell(parameters);
-    for (auto& value : cell.dofs) {
-      value = static_cast<real>(uniform(-1, 1));
-    }
-    const auto unscaled = cell.dofs;
-    const double scale = 1 / cell.boundOverMargin();
+    const auto cell = Cell::random(generator);
 
     // stresses around the yield margin of the cell, and far beyond it
     for (const double load : {0.1, 0.9, 0.999, 1.001, 1.1, 2.0, 10.0, 100.0}) {
       CAPTURE(sample);
       CAPTURE(load);
-      auto guarded = cell;
-      for (std::size_t i = 0; i < guarded.dofs.size(); ++i) {
-        guarded.dofs[i] = static_cast<real>(unscaled[i] * scale * load);
-      }
+      auto guarded = cell.scaledTo(load);
       auto reference = guarded.alwaysChecked();
 
       const auto outcome = guarded.run();
@@ -585,5 +637,155 @@ TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_sui
     CHECK(stress[3] + stressUpdate[3] == doctest::Approx(1.5));
   }
 }
+
+// ---------------------------------------------------------------------------
+// computePlasticityBatched: the cells of a layer on the device
+// ---------------------------------------------------------------------------
+
+#ifdef ACL_DEVICE
+// the largest difference of `values` to `expected`
+template <typename RealT>
+double largestDifference(const RealT* values, const RealT* expected, std::size_t count) {
+  double largest = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto difference = std::abs(static_cast<double>(values[i]) - expected[i]);
+    // (a NaN counts as well)
+    largest = difference <= largest ? largest : difference;
+  }
+  return largest;
+}
+
+// some steps of the cells of a layer on the device, against the same steps on the host
+template <typename Cfg>
+void checkLayerOnDevice() {
+  using real = Real<Cfg>;
+  using Cell = LoadedPlasticityCell<Cfg>;
+  using Plasticity = seissol::kernels::Plasticity<Cfg>;
+  constexpr auto OnDevice = initializer::AllocationPlace::Device;
+  constexpr int Steps = 3;
+  auto& api = ::device::DeviceInstance::instance().api();
+
+  // cells from far below their yield margin to far beyond it, and every seventh without plasticity
+  const std::vector<double> loads{0.1, 0.9, 1.1, 2.0, 10.0, 100.0};
+  const std::size_t cellCount = 8 * loads.size();
+  const auto isPlastic = [](std::size_t cell) { return cell % 7 != 3; };
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 generator(20261223);
+  std::vector<Cell> cells;
+  cells.reserve(cellCount);
+  for (std::size_t cell = 0; cell < cellCount; ++cell) {
+    cells.push_back(Cell::random(generator).scaledTo(loads[cell % loads.size()]));
+  }
+
+  // a layer of these cells
+  const initializer::LTSColorMap map(initializer::EnumLayer<HaloType>({HaloType::Interior}),
+                                     initializer::EnumLayer<std::size_t>({0}),
+                                     initializer::EnumLayer<ConfigId>({configIdOf<Cfg>()}));
+  LTS::Storage storage;
+  LTS::addTo(storage);
+  LTS::addWavePropagation(storage,
+                          SimulationSettings(false, Cfg::NumSimulations, Cfg::NumSimulations));
+  LTSPlasticity::addTo(storage, true);
+  storage.setLayerCount(map);
+  storage.fixate();
+  auto& layer =
+      storage.layer(initializer::LayerIdentifier(HaloType::Interior, configIdOf<Cfg>(), 0));
+  layer.setNumberOfCells(cellCount);
+  storage.allocateVariables();
+  storage.touchVariables();
+  storage.allocateBuckets();
+  auto* cellInformation = layer.template var<LTS::CellInformation>();
+  auto* dofs = layer.template var<LTS::Dofs>(Cfg());
+  auto* pstrain = layer.template var<LTSPlasticity::PStrain>(Cfg());
+  auto* plasticity = layer.template var<LTSPlasticity::Plasticity>(Cfg());
+  for (std::size_t cell = 0; cell < cellCount; ++cell) {
+    cellInformation[cell].plasticityEnabled = isPlastic(cell);
+    std::copy(cells[cell].dofs.begin(), cells[cell].dofs.end(), dofs[cell]);
+    std::copy(cells[cell].pstrain.begin(), cells[cell].pstrain.end(), pstrain[cell]);
+    plasticity[cell] = cells[cell].data();
+  }
+  storage.synchronizeTo(OnDevice, api.getDefaultStream());
+  api.syncDefaultStreamWithHost();
+  kernels::sizePlasticityScratchpads(storage);
+  storage.allocateScratchPads();
+  kernels::recordPlasticity(storage);
+
+  // some steps on both
+  std::vector<std::int32_t> checkedOnHost(cellCount, 0);
+  std::vector<std::int32_t> yieldedOnHost(cellCount, 0);
+  for (std::size_t cell = 0; cell < cellCount; ++cell) {
+    for (int step = 0; step < Steps && isPlastic(cell); ++step) {
+      const auto outcome = cells[cell].run();
+      checkedOnHost[cell] += outcome.checked ? 1 : 0;
+      yieldedOnHost[cell] += outcome.yielded ? 1 : 0;
+    }
+  }
+  const std::vector<std::int32_t> zeros(2 * cellCount, 0);
+  memory::MemkindArray<std::int32_t> steps(zeros, memory::Memkind::DeviceGlobalMemory);
+  {
+    memory::ManagedAllocator allocator;
+    GlobalData<Cfg> global{};
+    initializer::GlobalDataInitializerOnDevice::init<Cfg>(
+        global, allocator, memory::Memkind::DeviceGlobalMemory);
+    parallel::runtime::StreamRuntime runtime;
+    for (int step = 0; step < Steps; ++step) {
+      Plasticity::computePlasticityBatched(
+          Cell::TimeStep, Cell::RelaxationTime, &global, layer, steps.data(), runtime);
+    }
+    runtime.wait();
+  }
+  const memory::MemkindArray<std::int32_t> stepsOnHost(steps, memory::Memkind::Standard);
+  storage.synchronizeTo(initializer::AllocationPlace::Host, api.getDefaultStream());
+  api.syncDefaultStreamWithHost();
+
+  // a single kernel leaves the cells within the margin alone, as the host does; the chain checks
+  // the nodes of all of them, and does not count that
+  constexpr bool Chain = !std::is_void_v<kernel::gpu_plConvertToNodal<Cfg>>;
+  const double tolerance = 1e3 * std::numeric_limits<real>::epsilon();
+  for (std::size_t cell = 0; cell < cellCount; ++cell) {
+    CAPTURE(cell);
+    const auto& expected = cells[cell];
+    CHECK(stepsOnHost.data()[cell] == (Chain ? 0 : checkedOnHost[cell]));
+    CHECK(stepsOnHost.data()[cellCount + cell] == yieldedOnHost[cell]);
+    if (yieldedOnHost[cell] == 0) {
+      CHECK(std::equal(expected.dofs.begin(), expected.dofs.end(), dofs[cell]));
+      CHECK(std::equal(expected.pstrain.begin(), expected.pstrain.end(), pstrain[cell]));
+      continue;
+    }
+    // the relaxation rounds relative to the total stress, and the strain is a part of it
+    double stress = 0;
+    for (const auto value : expected.data().initialLoading) {
+      stress = std::max(stress, std::abs(static_cast<double>(value)));
+    }
+    for (const auto value : expected.dofs) {
+      stress = std::max(stress, std::abs(static_cast<double>(value)));
+    }
+    CHECK(largestDifference(dofs[cell], expected.dofs.data(), expected.dofs.size()) <=
+          tolerance * stress);
+    CHECK(largestDifference(pstrain[cell], expected.pstrain.data(), expected.pstrain.size()) <=
+          tolerance * stress * expected.data().mufactor[0]);
+  }
+  CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), 0) > 0);
+  CHECK(std::count(yieldedOnHost.begin(), yieldedOnHost.end(), Steps) > 0);
+}
+
+TEST_CASE("On GPUs the cells of a layer yield as on the host" * doctest::test_suite("kernel")) {
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (model::MaterialOf<Cfg>::SupportsPlasticity) {
+      const auto config = configName(configValue(configIdOf<Cfg>()));
+      CAPTURE(config);
+      checkLayerOnDevice<Cfg>();
+    }
+  });
+
+  // as in main(); otherwise, the device is torn down only by static destructors at exit
+  device.api().finalize();
+}
+#endif
 
 } // namespace seissol::unit_test

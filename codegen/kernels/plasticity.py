@@ -8,14 +8,17 @@
 
 import numpy as np
 import yateto.functions as yf
+from kernels import addressing
 from kernels.common import (
     cold_kernel_attrs,
     generate_kernel_name_prefix,
     tensor_to_numpy,
 )
 from kernels.multsim import OptionalDimTensor
-from yateto import Tensor
+from kernels.quantities import QuantityKind
+from yateto import Scalar, Tensor
 from yateto.input import parseJSONMatrixFile
+from yateto.type import Datatype
 
 
 def largestNodalNorm(v, squaredNorms):
@@ -39,7 +42,136 @@ def largestNodalNorm(v, squaredNorms):
     return yf.sqrt(squaredNorms["l"]) * weights["l"]
 
 
-def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
+def wholeCorrection(aderdg, db, operands, squaredModes, weights):
+    """The plastic correction of a cell as one kernel, which does what
+    kernels::Plasticity::computePlasticity does on the host (see
+    model::plasticity for the yield criterion and the relaxation of a node):
+
+    - a cell takes the bound of its stress alone where that stays within the
+      yield margin,
+    - and otherwise the total stress at the nodes and the yield criterion
+      there,
+    - and, where a node yields, the relaxation, the growth of the plastic
+      strain and the change of the modal stress.
+
+    The stresses at the nodes stay within the kernel. It counts the steps of
+    the second and of the third kind of each cell."""
+    stress, loading, eta = operands
+    bulkAverage, bulkNegative, secondInvariant = weights
+    numNodes, numModes = db.v.shape()
+
+    def tensor(name, shape=(), **kwargs):
+        return OptionalDimTensor(
+            name,
+            aderdg.Q.optName(),
+            aderdg.Q.optSize(),
+            aderdg.Q.optPos(),
+            shape,
+            **kwargs,
+        )
+
+    def perNode(name, components=(), **kwargs):
+        return tensor(name, (numNodes, *components), alignStride=True, **kwargs)
+
+    def anyOf(values, index):
+        """Whether one of the values holds, over the index and the simulations:
+        a cell takes the same way for all of its simulations."""
+        if aderdg.Q.hasOptDim():
+            index = aderdg.Q.optName() + index
+        return yf.any(values, index) if index else values
+
+    # what a cell holds: the strains are laid out like QStressNodal, the parameters like meanStress
+    strain = perNode("pstrain", (6,))
+    cohesion = perNode("cohesionTimesCosAngularFriction")
+    friction = perNode("sinAngularFriction")
+    mufactor = perNode("mufactor")
+    yieldMargin = tensor("yieldMargin")
+    checkedSteps = Tensor("checkedSteps", (), datatype=Datatype.I32)
+    yieldedSteps = Tensor("yieldedSteps", (), datatype=Datatype.I32)
+    # 1 - exp(-dt / Tv)
+    relaxation = Scalar("oneMinusIntegratingFactor")
+
+    weightedModes = tensor(
+        "plWeightedModes", (numModes, 6), alignStride=True, temporary=True
+    )
+    bound = tensor("plBound", temporary=True)
+    exceeds = tensor("plExceeds", temporary=True, datatype=Datatype.BOOL)
+    mayYield = Tensor("plMayYield", (), temporary=True, datatype=Datatype.BOOL)
+    total = perNode("plTotal", (6,), temporary=True)
+    mean = perNode("plMean", temporary=True)
+    deviator = perNode("plDeviator", (6,), temporary=True)
+    weighted = perNode("plWeighted", (6,), temporary=True)
+    tauSquared = perNode("plTauSquared", temporary=True)
+    tau = perNode("plTau", temporary=True)
+    limit = perNode("plTauLimit", temporary=True)
+    yields = perNode("plYields", temporary=True, datatype=Datatype.BOOL)
+    adjusts = Tensor("plAdjusts", (), temporary=True, datatype=Datatype.BOOL)
+    factor = perNode("plFactor", temporary=True)
+    update = perNode("plUpdate", (6,), temporary=True)
+    growth = perNode("plGrowth", (6,), temporary=True)
+    growthSquared = perNode("plGrowthSquared", temporary=True)
+
+    def check(lhs, rhs):
+        return yf.assignIf(mayYield[""], lhs, rhs)
+
+    def relax(lhs, rhs):
+        return yf.assignIf(adjusts[""], lhs, rhs)
+
+    # (A square is taken entry by entry, not as a product of three tensors, which would be
+    # contracted over the components of the transposed stresses: so no node needs another one.)
+    return [
+        # (cf. plBoundStress)
+        weightedModes["lq"] <= stress["lq"] * secondInvariant["q"],
+        squaredModes["l"] <= yf.sum(yf.mul(stress["lq"], weightedModes["lq"]), "q"),
+        bound[""] <= largestNodalNorm(db.v, squaredModes),
+        exceeds[""] <= yf.greater(bound[""], yieldMargin[""]),
+        mayYield[""] <= anyOf(exceeds[""], ""),
+        check(checkedSteps[""], yf.add(checkedSteps[""], 1)),
+        # the total stress and its deviator, and the yield criterion
+        check(total["kp"], db.v["kl"] * stress["lp"] + loading["kp"]),
+        check(mean["k"], total["kq"] * bulkAverage["q"]),
+        check(deviator["kp"], total["kp"] + mean["k"] * bulkNegative["p"]),
+        check(weighted["kq"], deviator["kq"] * secondInvariant["q"]),
+        check(tauSquared["k"], yf.sum(yf.mul(deviator["kq"], weighted["kq"]), "q")),
+        check(tau["k"], yf.sqrt(tauSquared["k"])),
+        check(
+            limit["k"],
+            yf.maximum(cohesion["k"] + -1.0 * mean["k"] * friction["k"], 0.0),
+        ),
+        check(yields["k"], yf.greater(tau["k"], limit["k"])),
+        check(adjusts[""], anyOf(yields["k"], "k")),
+        relax(yieldedSteps[""], yf.add(yieldedSteps[""], 1)),
+        # the relaxation, which changes nothing at the nodes that do not yield
+        relax(
+            factor["k"],
+            relaxation
+            * yf.where(yields["k"], yf.add(yf.div(limit["k"], tau["k"]), -1.0), 0.0),
+        ),
+        relax(update["kp"], factor["k"] * deviator["kp"]),
+        # the plastic strain that the released stress turns into, and its norm
+        relax(growth["kp"], -1.0 * mufactor["k"] * update["kp"]),
+        relax(strain["kp"], strain["kp"] + growth["kp"]),
+        relax(weighted["kq"], growth["kq"] * secondInvariant["q"]),
+        relax(growthSquared["k"], yf.sum(yf.mul(growth["kq"], weighted["kq"]), "q")),
+        relax(eta["k"], eta["k"] + yf.sqrt(growthSquared["k"])),
+        relax(stress["kp"], stress["kp"] + db.vInv["kl"] * update["lp"]),
+    ]
+
+
+def hasStresses(aderdg):
+    """Whether the material has the six stresses of a solid, which may yield."""
+    return any(
+        group.kind == QuantityKind.SYM_TENSOR2 for group in aderdg.primaryGroups()
+    )
+
+
+def addKernels(
+    generator, aderdg, matricesDir, PlasticityMethod, targets, deviceKernel=False
+):
+    """The kernels of the plasticity. With `deviceKernel`, the device runs the
+    correction as one kernel, gpu_plasticity (see wholeCorrection), and
+    otherwise as a chain of kernels, with the yield criterion and the relaxation
+    written by hand. A fluid, which cannot yield, needs none on the device."""
     # Load matrices
     db = parseJSONMatrixFile(
         f"{matricesDir}/plasticity-{PlasticityMethod}-matrices-{aderdg.order}.json",
@@ -165,6 +297,21 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
             stressBound[""] <= largestNodalNorm(db.v, squaredModes),
         ],
     )
+    onDevice = "gpu" in targets and hasStresses(aderdg)
+    if onDevice and deviceKernel:
+        generator.add(
+            "gpu_plasticity",
+            addressing.overCells(
+                wholeCorrection(
+                    aderdg,
+                    db,
+                    (QStress, initialLoading, QEtaNodal),
+                    squaredModes,
+                    (selectBulkAverage, selectBulkNegative, weightSecondInvariant),
+                )
+            ),
+            target="gpu",
+        )
 
     # for the "old" output
     nodalVar = OptionalDimTensor(
@@ -204,6 +351,8 @@ def addKernels(generator, aderdg, matricesDir, PlasticityMethod, targets):
         )
 
     for target in targets:
+        if target == "gpu" and (deviceKernel or not onDevice):
+            continue
         name_prefix = generate_kernel_name_prefix(target)
 
         generator.add(

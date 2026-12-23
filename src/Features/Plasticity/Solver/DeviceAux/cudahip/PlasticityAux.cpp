@@ -16,6 +16,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 
 #include <cstddef>
+#include <cstdint>
 
 #ifdef __HIP__
 #include "hip/hip_runtime.h"
@@ -50,7 +51,7 @@ __global__ void
     kernel_plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
                                Real<Cfg>** __restrict pstrainPtr,
                                unsigned* __restrict isAdjustableVector,
-                               std::size_t* __restrict yieldCounter,
+                               std::int32_t* __restrict yieldedSteps,
                                const seissol::model::PlasticityData<Cfg>* __restrict plasticity,
                                const unsigned* __restrict cellIndices,
                                Real<Cfg> oneMinusIntegratingFactor) {
@@ -107,10 +108,8 @@ __global__ void
   if (linearidx<Cfg>() == 0) {
     isAdjustableVector[blockIdx.x] = isAdjusted;
     if (isAdjusted) {
-      // count the cell for the FLOPs of the yield, once, as the CPU does
-      // (there's no atomicAdd for unsigned long / sometimes size_t, so take one of the other ones)
-      static_assert(sizeof(unsigned long long) == sizeof(std::size_t));
-      atomicAdd(reinterpret_cast<unsigned long long*>(yieldCounter), 1);
+      // for the FLOPs of the yield; no other cell of the batch has this entry
+      ++yieldedSteps[cellIndices[blockIdx.x]];
     }
   }
 }
@@ -119,7 +118,7 @@ template <typename Cfg>
 void plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
                          Real<Cfg>** __restrict pstrainPtr,
                          unsigned* __restrict isAdjustableVector,
-                         std::size_t* __restrict yieldCounter,
+                         std::int32_t* __restrict yieldedSteps,
                          const seissol::model::PlasticityData<Cfg>* __restrict plasticity,
                          const unsigned* __restrict cellIndices,
                          Real<Cfg> oneMinusIntegratingFactor,
@@ -137,7 +136,7 @@ void plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
     kernel_plasticityNonlinear<<<grid, block, 0, stream>>>(nodalStressTensors,
                                                            pstrainPtr,
                                                            isAdjustableVector,
-                                                           yieldCounter,
+                                                           yieldedSteps,
                                                            plasticity,
                                                            cellIndices,
                                                            oneMinusIntegratingFactor);
@@ -149,7 +148,7 @@ void plasticityNonlinear(Real<Cfg>** __restrict nodalStressTensors,
       Real<Cfg> * * __restrict nodalStressTensors,                                                 \
       Real<Cfg> * * __restrict pstrainPtr,                                                         \
       unsigned* __restrict isAdjustableVector,                                                     \
-      std::size_t* __restrict yieldCounter,                                                        \
+      std::int32_t* __restrict yieldedSteps,                                                       \
       const seissol::model::PlasticityData<Cfg>* __restrict plasticity,                            \
       const unsigned* __restrict cellIndices,                                                      \
       Real<Cfg> oneMinusIntegratingFactor,                                                         \

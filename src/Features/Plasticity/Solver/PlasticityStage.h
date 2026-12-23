@@ -22,6 +22,7 @@
 #include "Features/Plasticity/Solver/Storage.h"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace seissol::kernels {
 
@@ -69,9 +70,13 @@ class PlasticityStage : public seissol::solver::CellStage<Cfg> {
   std::size_t checkHandle_{};
   std::size_t yieldHandle_{};
 
-  // the cells that yielded on the device since the last phase, and their copy on the host
-  memory::MemkindArray<std::size_t> yieldedHost_;
-  memory::MemkindArray<std::size_t> yieldedDevice_;
+  // the corrections on the device that checked the nodes of a cell, for every cell of the layer,
+  // and behind them, those in which it yielded; the sums of both, on the device as well; and what
+  // these were at the end of the last phase
+  memory::MemkindArray<std::int32_t> steps_;
+  memory::MemkindArray<std::int64_t> sums_;
+  std::int64_t checked_{0};
+  std::int64_t yielded_{0};
 };
 
 } // namespace seissol::kernels

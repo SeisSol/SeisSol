@@ -15,64 +15,70 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Features/Plasticity/Solver/Storage.h"
+#include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 #include <yateto.h>
 
 using namespace seissol::initializer;
 using namespace seissol::recording;
 
+namespace {
+
+// Whether the device corrects the cells by a chain of kernels, which hand each other the nodal
+// stresses, and find the data of a cell through tables of pointers; otherwise by a single kernel,
+// which finds them by the number of the cell (see Plasticity::computePlasticityBatched).
+template <typename Cfg>
+constexpr bool RunsChain = !std::is_void_v<seissol::kernel::gpu_plConvertToNodal<Cfg>>;
+
+} // namespace
+
 template <typename Cfg>
 void PlasticityRecorder<Cfg>::record(LTS::Layer& layer) {
   setUpContext(layer);
 
-  real* qStressNodalScratch = static_cast<real*>(
-      currentLayer_->var<LTSPlasticity::QStressNodalScratch>(Cfg(), AllocationPlace::Device));
-  const auto size = currentLayer_->size();
-
-  std::size_t psize = 0;
-  for (std::size_t cell = 0; cell < size; ++cell) {
+  // the number of each cell with plasticity in the layer
+  std::vector<unsigned> cellIndices;
+  for (std::size_t cell = 0; cell < currentLayer_->size(); ++cell) {
     const auto dataHost = currentLayer_->cellRef<Cfg>(cell);
-
     if (dataHost.template get<LTS::CellInformation>().plasticityEnabled) {
-      ++psize;
+      cellIndices.push_back(static_cast<unsigned>(cell));
     }
   }
+  if (cellIndices.empty()) {
+    return;
+  }
 
-  if (psize > 0) {
+  const ConditionalKey key(*KernelNames::Plasticity);
+  checkKey(key);
+  (*currentTable_)[key].set(inner_keys::Indices::Id::Cells, cellIndices);
+
+  if constexpr (RunsChain<Cfg>) {
+    real* qStressNodalScratch = static_cast<real*>(
+        currentLayer_->var<LTSPlasticity::QStressNodalScratch>(Cfg(), AllocationPlace::Device));
+
+    const auto psize = cellIndices.size();
     std::vector<real*> dofsPtrs(psize, nullptr);
     std::vector<real*> pstrainsPtrs(psize, nullptr);
     std::vector<real*> initialLoadPtrs(psize, nullptr);
     std::vector<real*> qStressNodalPtrs(psize, nullptr);
-    // the layer index of each plastic cell, for the per-cell LTSPlasticity::Plasticity data
-    std::vector<unsigned> cellIndices(psize, 0);
-
-    std::size_t pcell = 0;
-    for (std::size_t cell = 0; cell < size; ++cell) {
-      const auto dataHost = currentLayer_->cellRef<Cfg>(cell);
-      auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
-
-      if (dataHost.template get<LTS::CellInformation>().plasticityEnabled) {
-        dofsPtrs[pcell] = static_cast<real*>(data.template get<LTS::Dofs>());
-        pstrainsPtrs[pcell] = static_cast<real*>(data.template get<LTSPlasticity::PStrain>());
-        initialLoadPtrs[pcell] =
-            static_cast<real*>(data.template get<LTSPlasticity::Plasticity>().initialLoading);
-        qStressNodalPtrs[pcell] = qStressNodalScratch + pcell * tensor::QStressNodal<Cfg>::size();
-        cellIndices[pcell] = static_cast<unsigned>(cell);
-        ++pcell;
-      }
+    for (std::size_t pcell = 0; pcell < psize; ++pcell) {
+      auto data = currentLayer_->cellRef<Cfg>(cellIndices[pcell], AllocationPlace::Device);
+      dofsPtrs[pcell] = static_cast<real*>(data.template get<LTS::Dofs>());
+      pstrainsPtrs[pcell] = static_cast<real*>(data.template get<LTSPlasticity::PStrain>());
+      initialLoadPtrs[pcell] =
+          static_cast<real*>(data.template get<LTSPlasticity::Plasticity>().initialLoading);
+      qStressNodalPtrs[pcell] = qStressNodalScratch + pcell * tensor::QStressNodal<Cfg>::size();
     }
 
-    const ConditionalKey key(*KernelNames::Plasticity);
-    checkKey(key);
     (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::NodalStressTensor, qStressNodalPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::Pstrains, pstrainsPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::InitialLoad, initialLoadPtrs);
-    (*currentTable_)[key].set(inner_keys::Indices::Id::Cells, cellIndices);
   }
 }
 
@@ -89,7 +95,7 @@ void sizePlasticityScratchpads(LTS::Storage& cells) {
       const auto* cellInformation = layer.var<LTS::CellInformation>();
       std::size_t plasticCells = 0;
       for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-        if (cellInformation[cell].plasticityEnabled) {
+        if (RunsChain<Cfg> && cellInformation[cell].plasticityEnabled) {
           ++plasticCells;
         }
       }

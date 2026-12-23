@@ -12,7 +12,7 @@
 
 #include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
-#include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -20,7 +20,7 @@
 #include "GeneratedCode/tensor.h"
 
 #include <cmath>
-#include <cstddef>
+#include <cstdint>
 
 namespace seissol::kernels {
 
@@ -64,16 +64,25 @@ class Plasticity {
                         real degreesOfFreedom[tensor::Q<Cfg>::size()],
                         real* pstrain);
 
-  static void computePlasticityBatched(real timeStepWidth,
-                                       real tV,
+  /** The plastic correction of the cells of `layer` with plasticity on the device, for a step of
+   * the width `timeStepWidth` with the relaxation time `tV`. `steps` counts for every cell of the
+   * layer the corrections that checked its nodes, because some might yield, and behind these counts
+   * those in which a node yielded.
+   *
+   * The device runs one kernel of the code generator, which does the same as computePlasticity,
+   * where the generator can write it (kernels.plasticity.wholeCorrection in codegen). With the
+   * other generators, it runs a chain of three kernels, which checks the nodes of every cell and
+   * counts those that yielded only.
+   */
+  static void computePlasticityBatched(double timeStepWidth,
+                                       double tV,
                                        const GlobalData<Cfg>* global,
-                                       recording::ConditionalTable& table,
-                                       seissol::model::PlasticityData<Cfg>* plasticityData,
-                                       std::size_t* yieldCounter,
-                                       unsigned* isAdjustableVector,
+                                       LTS::Layer& layer,
+                                       std::int32_t* steps,
                                        seissol::parallel::runtime::StreamRuntime& runtime);
 
-  /// The work of the correction of a cell on `executor`; the device checks the nodes of every cell.
+  /// The work of the correction of a cell on `executor`; a chain of kernels on the device checks
+  /// the nodes of every cell.
   static PlasticityEstimate metrics(Executor executor);
 };
 
