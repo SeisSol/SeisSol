@@ -348,7 +348,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
   const auto boundsString =
       reader->readWithDefault("outputregionbounds", std::string("0.0 0.0 0.0 0.0 0.0 0.0"));
   const auto boundsRaw = convertStringToArray<double, 6>(boundsString);
-  const auto boundsEnabled = std::ranges::none_of(boundsRaw, [](double d) { return d == 0; });
+  // only six zeros, the default, stand for no bounds; a zero among others is a bound as they are
+  const auto boundsEnabled = std::ranges::any_of(boundsRaw, [](double d) { return d != 0; });
   const OutputInterval intervalX = {.lower = boundsRaw[0], .upper = boundsRaw[1]};
   const OutputInterval intervalY = {.lower = boundsRaw[2], .upper = boundsRaw[3]};
   const OutputInterval intervalZ = {.lower = boundsRaw[4], .upper = boundsRaw[5]};
@@ -367,7 +368,7 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
       reader->readWithDefault("integrationmask", std::string("0 0 0 0 0 0 0 0 0"));
   const auto integrationMask = quantityMasks(integrationMaskString, configs);
 
-  const auto groupsRaw = reader->readWithDefault("outputgroups", std::vector<int>());
+  const auto groupsRaw = reader->readList<int>("outputgroups");
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
 
   const auto vtkorder = reader->readWithDefault("wavefieldvtkorder", -1);

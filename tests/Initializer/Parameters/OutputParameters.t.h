@@ -313,4 +313,68 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
   }
 }
 
+TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
+          doctest::test_suite("initializer")) {
+  // one text, as the converter of the parameter file makes of OutputGroups = 1 2
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputgroups: 1 2
+  )");
+  ParameterReader reader(node, "", false);
+  const auto groups = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.groups;
+
+  CHECK(groups.size() == 2);
+  CHECK(groups.contains(1));
+  CHECK(groups.contains(2));
+}
+
+TEST_CASE("readOutputParameters: the wave field output writes all groups by default" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.groups.empty());
+}
+
+TEST_CASE("readOutputParameters: a zero is a bound of the wave field output as any other" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputregionbounds: -5e3 5e3 -10e3 10e3 -8e3 0e0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK(bounds.enabled);
+  CHECK(bounds.contains(0, 0, -1e3));
+  CHECK_FALSE(bounds.contains(0, 0, 1e3));
+}
+
+TEST_CASE("readOutputParameters: six zeros, the default, do not bound the wave field output" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK_FALSE(bounds.enabled);
+  CHECK(bounds.contains(0, 0, 1e3));
+}
+
 } // namespace seissol::unit_test
