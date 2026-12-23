@@ -376,6 +376,16 @@ class RateAndStateBase : public BaseFrictionLaw<RateAndStateBase<Derived, TPMeth
         slipRateTest[pointIndex] = std::max(rs::almostZero(), slipRateTest[pointIndex] - tmp3);
       }
     }
+
+    // Without convergence as well: in single precision, the rounding error of the residual mostly
+    // exceeds the tolerance, and the thermal pressurization takes its heat from this coefficient.
+#ifndef SEISSOL_INTEL_SIMD_EXCEPTION_STRICT
+#pragma omp simd
+#endif
+    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; pointIndex++) {
+      this->mu_[ltsFace][pointIndex] =
+          static_cast<Derived*>(this)->updateMu(pointIndex, slipRateTest[pointIndex], details);
+    }
     return false;
   }
 

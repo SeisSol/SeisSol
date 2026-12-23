@@ -261,6 +261,10 @@ class RateAndStateBase : public BaseFrictionSolver<RateAndStateBase<Derived, TPM
       dG = -invEtaS * (std::fabs(normalStress) * dMuF) - static_cast<real>(1.0);
       slipRateTest = std::max(friction_law::rs::almostZero(), slipRateTest - (g / dG));
     }
+
+    // Without convergence as well: in single precision, the rounding error of the residual mostly
+    // exceeds the tolerance, and the thermal pressurization takes its heat from this coefficient.
+    exportMu = Derived::updateMu(ctx, slipRateTest, details);
     return false;
   }
 
