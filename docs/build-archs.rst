@@ -55,7 +55,7 @@ CPU architectures
      - Intel Skylake-X (including Skylake-SP)
      - Generates AVX-512{F,CD,BW,DQ,VL} instructions and optimizes for the Skylake X architecture. (NOTE: Skylake desktop processors are NOT included here, unless they contain an "X" in their name, such as e.g. i9 7800X)
      - Intel Xeon v4 and onward (i.e. including the "metal"-branded Xeons), some Intel Core i9 models (check the Intel database), AMD Zen 4
-     - Most CPU clusters, e.g. SuperMUC-NG (Phase 1), Frontera
+     - Most CPU clusters, e.g. SuperMUC-NG (Phase 1)
    * - ``knc``
      - Intel Knight's Corner (Xeon Phi coprocessor)
      - Generates Knight's Corner-specific instructions.
