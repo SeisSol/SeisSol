@@ -145,12 +145,14 @@ std::size_t projectionStride(std::size_t degree) {
 template <typename Cfg, typename KernelT>
 void selectColumn(KernelT& krnl, std::size_t index, [[maybe_unused]] std::size_t fused) {
   constexpr auto Variant = configIdOf<Cfg>();
-  [[maybe_unused]] memory::AlignedArray<Real<Cfg>, Cfg::NumSimulations> simselect{};
   if constexpr (Cfg::NumSimulations > 1) {
+    memory::AlignedArray<Real<Cfg>, Cfg::NumSimulations> simselect{};
     simselect[fused] = 1;
     krnl.simselect = runtime::init::simselect::view(Variant, simselect.data());
+    krnl.execute(Variant, index);
+  } else {
+    krnl.execute(Variant, index);
   }
-  krnl.execute(Variant, index);
 }
 
 /// The coefficients of one quantity of a cell in its basis, out of those of all of them: its
