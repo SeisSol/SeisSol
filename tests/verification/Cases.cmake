@@ -1003,6 +1003,21 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
+# flux by default), on all faces but those of the fault: a rank has to take it as well where only
+# the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
+seissol_add_rupture(NAME rupture-lsw-rusanov FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'")
+seissol_add_rupture(NAME rupture-lsw-rusanov-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-rusanov-mpi4
+    REFERENCE rupture-lsw-rusanov
+    CANDIDATE rupture-lsw-rusanov-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # The copy and interior layers of each cluster combined (SEISSOL_ICCOMBINE, with a threshold above
 # the cells of any cluster here, see combineCopyInterior): the interior cells follow the copy cells
 # into the copy layer, and the fault faces of the copy layer join those of the interior layer,
