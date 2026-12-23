@@ -2216,9 +2216,9 @@ endforeach()
 # no boundary: a uniform stress has no divergence, and the volume term and the faces of a cell take
 # it off to rounding only where the rules integrate the divergence theorem of the cell exactly -- in
 # the weak form, the cofactor of the map at the points of the cell against the normals of its faces
-# and their surface Jacobians at the points of their rule (7e-15 m/s at order 4); where the two
-# disagree, the background drives waves of its own, as it does at the free surfaces of
-# damage-rest-free.
+# and their surface Jacobians at the points of their rule (7e-15 m/s at order 4, and 2e-6 m/s in
+# single precision); where the two disagree, the background drives waves of its own, as it does at
+# the free surfaces of damage-rest-free.
 seissol_add_minitest(
     NAME damage-rest-curved
     MESH periodic324-curved
@@ -2230,7 +2230,7 @@ seissol_add_minitest(
     REQUIRE equations=damage "variant=curved"
     SET ${SEISSOL_ZERO_STATE}
     NO_SNAPSHOT
-    ACTIVITY "v1|v2|v3:<1e-12"
+    ACTIVITY "v1|v2|v3:<1e-12:<1e-4"
     LABELS "smoke;damage")
 
 # A damage that grows through the critical damage of its strain direction, uniformly on a periodic
@@ -2239,7 +2239,8 @@ seissol_add_minitest(
 # the critical one the damage stops at the critical damage, 0.692, and the breakage with it, at
 # some 0.35; under the one of Niu et al. both grow on, the breakage to one and the damage, slowed by
 # it, to some 0.785. Either way the state stays uniform, and so at rest: past the critical damage it
-# is the breakage that keeps the blend of the two branches carrying waves.
+# is the breakage that keeps the blend of the two branches carrying waves. What rounding leaves of
+# the background, up to 1.4e-14 m/s and 7e-6 m/s in single precision, does not grow over the run.
 seissol_add_minitest(
     NAME damage-breakage-critical
     MESH periodic324
@@ -2252,7 +2253,7 @@ seissol_add_minitest(
     SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
         "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='critical'"
     NO_SNAPSHOT
-    ACTIVITY "alpha:0.68" "alpha:<0.70" "breakage:0.2" "breakage:<0.5" "v1|v2|v3:<1e-10"
+    ACTIVITY "alpha:0.68" "alpha:<0.70" "breakage:0.2" "breakage:<0.5" "v1|v2|v3:<1e-10:<1e-4"
     LABELS "smoke;damage")
 seissol_add_minitest(
     NAME damage-breakage-one
@@ -2266,7 +2267,7 @@ seissol_add_minitest(
     SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
         "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='one'"
     NO_SNAPSHOT
-    ACTIVITY "alpha:0.75" "breakage:0.99" "v1|v2|v3:<1e-10"
+    ACTIVITY "alpha:0.75" "breakage:0.99" "v1|v2|v3:<1e-10:<1e-4"
     LABELS "smoke;damage")
 
 # The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background

@@ -295,7 +295,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [SNAPSHOT_EVERYWHERE] [LTS] [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
-#                      [ACTIVITY column:threshold ...]
+#                      [ACTIVITY column:threshold[:threshold] ...]
 #                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [OUTPUT_POINTS degree] [LABELS label ...])
@@ -306,6 +306,8 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # ACTIVITY requires the largest magnitude a receiver records of one of the
 # columns, separated by |, to exceed the threshold; with < before the threshold
 # (column:<threshold), it requires that of all of them to stay at or below it.
+# A second threshold is the one of a build in single precision, for what holds
+# to rounding, such as a state of rest: v1|v2|v3:<1e-12:<1e-4.
 #
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and

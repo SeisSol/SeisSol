@@ -513,7 +513,13 @@ LARGEST_VALUE = 1e30
 
 
 def check_outputs(
-    work, prefix, require_finite, activity, expect_zero=False, simulations=1
+    work,
+    prefix,
+    require_finite,
+    activity,
+    expect_zero=False,
+    simulations=1,
+    single=False,
 ):
     """Check that the run produced finite output, and that it did something.
 
@@ -524,7 +530,9 @@ def check_outputs(
     must be for a zero initial state without sources. The on-fault receivers
     are left out of that demand, since friction coefficients and state
     variables are not zero on a fault at rest. With fused simulations, each
-    of them has to show the activity on its own.
+    of them has to show the activity on its own. `single` tells whether the
+    run computed in single precision, for the demands that give a threshold
+    of its own for it.
     """
     problems = []
     directory = work / Path(prefix).parent
@@ -579,8 +587,10 @@ def check_outputs(
         # "SRs|SRd:1e-6" is satisfied by either column; which fault direction
         # carries the slip depends on the orientation convention, which the
         # check has no business assuming. "v1|v2:<1e-12" bounds both from
-        # above instead, for a case that has to stay at rest to rounding.
-        names, _, threshold = demand.partition(":")
+        # above instead, for a case that has to stay at rest to rounding, and
+        # "v1|v2:<1e-12:<1e-4" with a bound of its own in single precision.
+        names, *thresholds = demand.split(":")
+        threshold = thresholds[-1 if single else 0]
         at_most = threshold.startswith("<")
         threshold = float(threshold.lstrip("<"))
         candidates = names.split("|")
@@ -1603,6 +1613,7 @@ def _command_run(args):
             args.activity,
             args.expect_zero,
             simulation_count(parameters, capabilities),
+            capabilities["precision"] == "single",
         )
         problems += check_summary(work, prefix, args.expect_summary)
 
@@ -4792,7 +4803,7 @@ def main(argv=None):
         "--activity",
         action="append",
         default=[],
-        metavar="COLUMN:THRESHOLD",
+        metavar="COLUMN:THRESHOLD[:SINGLE]",
         help="insist that the run actually excited something",
     )
     run.add_argument(
