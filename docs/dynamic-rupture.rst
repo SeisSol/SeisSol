@@ -376,7 +376,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103).
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran

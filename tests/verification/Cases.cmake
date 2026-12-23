@@ -971,6 +971,11 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
                     SET ${SEISSOL_RS}
                     EXPECT_FAILURE "friction law 101 currently disabled")
 
+# thermal pressurization has no effect on slip weakening, which must not pass unnoticed
+seissol_add_rupture(NAME rupture-lsw-tp FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_TP}
+                    EXPECT_FAILURE "needs a rate-and-state friction law")
+
 # a prestressed fault below its strength is locked and must not radiate: the
 # initial stress is background, and nothing of it may leak into the wavefield
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
