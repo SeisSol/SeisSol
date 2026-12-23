@@ -106,10 +106,9 @@ PlasticityOutcome
 
   // the yield criterion at every node (see model::plasticity::yieldOfNode); the nodal stresses
   // keep their deviatoric part for the relaxation
-  std::int32_t adjust = 0;
-
-#pragma omp simd reduction(max : adjust)
-  for (std::size_t ip = 0; ip < NumTotalPoints; ++ip) {
+  // (what a loop does at a node is a function of its own: GCC keeps the arrays that the body of an
+  // `omp simd` loop declares in memory, once for each lane, and leaves such a loop scalar)
+  const auto checkNode = [&](std::size_t ip) {
     real stress[model::plasticity::StressComponents];
     for (int x = 0; x < model::plasticity::StressComponents; ++x) {
       stress[x] = qStressNodal[ip + NumTotalPoints * x];
@@ -123,9 +122,16 @@ PlasticityOutcome
       qStressNodal[ip + NumTotalPoints * x] = node.deviator[x];
     }
     yieldFactor[ip] = node.factor;
+    return static_cast<std::int32_t>(node.yields ? 1 : 0);
+  };
+
+  std::int32_t adjust = 0;
+
+#pragma omp simd reduction(max : adjust)
+  for (std::size_t ip = 0; ip < NumTotalPoints; ++ip) {
     // Combine with the previous value: under the reduction, each SIMD lane keeps only its own
     // last value, so a plain assignment would discard all but the last chunk of nodes.
-    adjust = std::max(adjust, static_cast<std::int32_t>(node.yields ? 1 : 0));
+    adjust = std::max(adjust, checkNode(ip));
   }
 
   if (adjust != 0) {
@@ -134,8 +140,7 @@ PlasticityOutcome
     // the relaxation of every node (see model::plasticity::relaxNode); the nodal stresses hold
     // the update of the stress, yield s_{ij}, afterwards, which is zero where a node does not
     // yield
-#pragma omp simd
-    for (std::size_t qp = 0; qp < NumTotalPoints; ++qp) {
+    const auto relaxNode = [&](std::size_t qp) {
       model::plasticity::NodeYield<real> node{};
       for (int x = 0; x < model::plasticity::StressComponents; ++x) {
         node.deviator[x] = qStressNodal[qp + NumTotalPoints * x];
@@ -152,6 +157,11 @@ PlasticityOutcome
         pstrain[q] += pstrainUpdate[x];
         qStressNodal[q] = stressUpdate[x];
       }
+    };
+
+#pragma omp simd
+    for (std::size_t qp = 0; qp < NumTotalPoints; ++qp) {
+      relaxNode(qp);
     }
 
     // added to the DOFs once, for the reason given in Local::computeIntegral
