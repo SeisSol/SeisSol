@@ -95,10 +95,13 @@ class GaussianHeatSource {
  * \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$, where
  * \f$\Lambda^\prime = \Lambda \alpha_{th} / (\alpha_{hy} - \alpha_{th})\f$. The closer the two
  * diffusivities, the more digits of the pressure cancel, and if they are equal, it is not a number.
- * Beyond this distance, its error stays below one per cent.
+ * The rounding errors add up over the updates of the state, of which each time step has one per
+ * point of the time quadrature: at this distance, in tests with random parameters in single
+ * precision, the error of the pressure reached 0.3 per cent after 20,000 updates, and 6 per cent
+ * after a million.
  */
 template <typename RealT>
-constexpr RealT MinDiffusivityDistance = 10000 * std::numeric_limits<RealT>::epsilon();
+constexpr RealT MinDiffusivityDistance = 1000000 * std::numeric_limits<RealT>::epsilon();
 
 /// Whether the two diffusivities lie far enough apart; see MinDiffusivityDistance.
 template <typename RealT>

@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utils/logger.h>
 
@@ -52,7 +53,8 @@ void ThermalPressurizationInitializer::deriveInitialState(
                 << thermalDiffusivity
                 << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
                    "of their difference. Let the two differ by more than "
-                << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %.";
+                << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %"
+                << (std::is_same_v<real, float> ? ", or use double precision." : ".");
           }
           temperature[ltsFace][pointIndex] = drParameters.initialTemperature;
           pressure[ltsFace][pointIndex] = drParameters.initialPressure;
