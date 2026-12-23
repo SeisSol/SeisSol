@@ -19,14 +19,19 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "Core/Run/Context.h"
+#include "Core/TimeStepping/Compute/ClusterStage.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Setup/BoxSimulation.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <mpi.h>
+#include <set>
+#include <string>
 #include <type_traits>
 #include <utils/env.h>
 #include <vector>
@@ -60,18 +65,57 @@ struct Outcome {
   double maxDeviation{0};
 };
 
+/// A stage without work, which counts itself in `stages` while it exists.
+class IdleStage : public solver::ClusterStage {
+  public:
+  explicit IdleStage(std::size_t& stages) : stages_(stages) { ++stages_; }
+  ~IdleStage() override { --stages_; }
+
+  IdleStage(const IdleStage&) = delete;
+  IdleStage(IdleStage&&) = delete;
+  auto operator=(const IdleStage&) = delete;
+  auto operator=(IdleStage&&) = delete;
+
+  [[nodiscard]] solver::StagePhase phase() const override {
+    return solver::StagePhase::AfterPrediction;
+  }
+  [[nodiscard]] std::string name() const override { return "idle"; }
+  [[nodiscard]] bool hasWork(Executor /*executor*/) const override { return false; }
+  [[nodiscard]] std::size_t size(Executor /*executor*/) const override { return 0; }
+  void run(const solver::StepParams& /*params*/,
+           Executor /*executor*/,
+           parallel::runtime::StreamRuntime& /*runtime*/) override {}
+
+  private:
+  std::size_t& stages_;
+};
+
+/// A periodic box of 6 x 4 x 3 cubes, whose rows along y have the wave speeds WaveSpeeds.
+inline solver::BoxSimulationSpec spec() {
+  return solver::BoxSimulationSpec{
+      .cubes = {6, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5};
+}
+
+#ifdef ACL_DEVICE
+/// Initializes the device of the ranks, once in the process.
+inline void initializeDevice() {
+  static const bool DeviceReady = [] {
+    const auto& device = ::device::DeviceInstance::instance();
+    device.api().setDevice(0);
+    device.api().initialize();
+    return true;
+  }();
+  CHECK(DeviceReady);
+}
+#endif
+
 /**
- * Sets up and runs the simulation in the configuration `config` on all ranks: a periodic box of 6
- * x 4 x 3 cubes, whose rows along y have the wave speeds WaveSpeeds, from the constant state
- * State, up to two time steps of the largest time cluster.
+ * Sets up and runs the simulation in the configuration `config` on all ranks: the box of spec(),
+ * from the constant state State, up to two time steps of the largest time cluster.
  */
 inline Outcome simulate(ConfigId config) {
   RunContext run(utils::Env("SEISSOL_"));
-  solver::BoxSimulation simulation(
-      run,
-      config,
-      solver::BoxSimulationSpec{
-          .cubes = {6, 4, 3}, .waveSpeeds = WaveSpeeds, .rate = 2, .cfl = 0.5});
+  solver::BoxSimulation simulation(run, config, spec());
   const auto& layout = simulation.clusterLayout();
   REQUIRE(layout.globalClusterCount == 3);
 
@@ -118,14 +162,7 @@ inline Outcome simulate(ConfigId config) {
 TEST_CASE("The core and the wave propagation run a simulation on their own" *
           doctest::test_suite("engine")) {
 #ifdef ACL_DEVICE
-  // the device of the ranks, once in the process
-  static const bool DeviceReady = [] {
-    const auto& device = ::device::DeviceInstance::instance();
-    device.api().setDevice(0);
-    device.api().initialize();
-    return true;
-  }();
-  CHECK(DeviceReady);
+  enginetest::initializeDevice();
 #endif
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
@@ -148,6 +185,48 @@ TEST_CASE("The core and the wave propagation run a simulation on their own" *
     CHECK(second.globalIds == first.globalIds);
     CHECK(second.dofs == first.dofs);
     CHECK(second.updates == first.updates);
+  });
+}
+
+TEST_CASE("The clusters wait for those that hold face neighbors of their cells, and no others" *
+          doctest::test_suite("engine")) {
+#ifdef ACL_DEVICE
+  enginetest::initializeDevice();
+#endif
+  forEachConfig([&](auto cfg) {
+    const auto config = configIdOf<decltype(cfg)>();
+    CAPTURE(config);
+    std::size_t stages = 0;
+    RunContext run(utils::Env("SEISSOL_"));
+    solver::BoxSimulation simulation(run, config, enginetest::spec());
+
+    // a layer without cells has no cluster (e.g. the copy layers on a single rank), and the stages
+    // that a feature adds to all layers go away there
+    std::size_t layersWithCells = 0;
+    for (const auto& layer : simulation.storage().leaves(Ghost)) {
+      layersWithCells += layer.size() > 0 ? 1 : 0;
+      simulation.timeManager().addStage(layer.id(),
+                                        std::make_unique<enginetest::IdleStage>(stages));
+    }
+    const auto clusters = simulation.timeManager().cellClusters();
+    CHECK(clusters.size() == layersWithCells);
+    CHECK(stages == layersWithCells);
+
+    for (auto* cluster : clusters) {
+      auto& layer = simulation.storage().layer(cluster->layerId());
+      CAPTURE(cluster->description());
+      const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+      std::set<std::size_t> neighborLayers;
+      for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+        for (const auto& neighbor : secondaryInformation[cell].faceNeighbors) {
+          if (neighbor.color != layer.id()) {
+            neighborLayers.insert(neighbor.color);
+          }
+        }
+      }
+      // (a ghost cluster stands for each ghost layer)
+      CHECK(cluster->getNeighborClusters()->size() == neighborLayers.size());
+    }
   });
 }
 
