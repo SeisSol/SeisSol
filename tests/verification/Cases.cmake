@@ -851,16 +851,17 @@ seissol_add_comparison(
 # the cells before it, so that each face of the plane joins the two. The pairs
 # are those of the set ci-interaction (cmake/confignames.cmake): across their
 # faces, the time integrals of a neighbor change order and precision, within a
-# family (elastic, viscoelastic and anisotropic; acoustic and viscoacoustic) and
-# between the families (a solid, a fluid and a poroelastic solid). A case runs in
-# the configuration of the near half, in a build that holds both; the material
-# file has a medium for each half. Only a
-# pair in double precision keeps a snapshot reference: in another environment,
-# a run that is partly single precision deviates from its reference by more
-# than the snapshot tolerance of double precision allows.
+# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
+# fluid and a poroelastic solid). A case runs in the configuration of the near
+# half, in a build that holds both; the material file has a medium for each
+# half. Only a pair in double precision keeps a snapshot reference: in another
+# environment, a run that is partly single precision deviates from its reference
+# by more than the snapshot tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
 foreach (pair
+    elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
     elastic-o6-f64:anisotropic-o6-f64:solid-uniform
@@ -1796,6 +1797,17 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
 
+# A fault that crosses from one configuration to another: on both sides of it, two
+# thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
+# the fault slips alike, so the exact solution holds for the faces of either, and
+# the receivers, the elementwise output and the energies hold values of both.
+seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fault1d-across
+                    MATERIAL material-interaction-solid-uniform.yaml
+                    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                    SET "equations.ConfigMap='2:elastic-o4-f64'"
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;interaction")
+
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
 # their face (see docs/fault-output.rst)
@@ -1825,7 +1837,7 @@ seissol_add_fault1d(NAME fault2d-supershear FL 16 FAULT fault2d-supershear.yaml
                     LABELS convergence)
 # with twelve times the cells of fault1d, the case runs for a few minutes;
 # it gets four times the time the others get
-math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+math(EXPR SEISSOL_FAULT2D_TIMEOUT "4 * ${SEISSOL_CASE_TIMEOUT}")
 set_tests_properties(verification.fault2d-supershear${SEISSOL_VERIFICATION_SUFFIX}
                      PROPERTIES TIMEOUT ${SEISSOL_FAULT2D_TIMEOUT})
 

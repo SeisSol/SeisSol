@@ -472,30 +472,30 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
   outputData_->cellCount = elementIndices.size() + elementIndicesGhost.size();
 
   if constexpr (isDeviceOn()) {
-    // the traces of the time derivatives are gathered with one element size, which is the one of
-    // the configuration of the faces
-    std::optional<ConfigId> facesConfig;
-    for (const auto& face : topology.faces) {
-      const auto config = configOfFace(face.faultFaceIndex);
-      if (facesConfig.has_value() && facesConfig.value() != config) {
-        logError() << "The on-fault receiver output of a GPU build requires all fault faces with "
-                      "receivers to compute in the same configuration.";
-      }
-      facesConfig = config;
-    }
-    const auto derivativesBytes =
-        dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
-          using Cfg = decltype(cfg);
-          return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
-        });
-
     if (elementwise) {
-      // rely on the data that is copied anyways
+      // rely on the data that is copied anyways, whatever the configurations of the faces
       // (deviceDataCollector needs to be set to avoid a nullptr call)
-      outputData_->deviceDataCollector = std::make_unique<seissol::parallel::DataCollectorUntyped>(
-          std::vector<void*>{}, derivativesBytes, true);
+      outputData_->deviceDataCollector =
+          std::make_unique<seissol::parallel::DataCollectorUntyped>(std::vector<void*>{}, 0, true);
     } else {
       // setup (sparse) index arrays (for receivers)
+
+      // the traces of the time derivatives are gathered with one element size, which is the one of
+      // the configuration of the faces: an output holds the receivers of one layer
+      std::optional<ConfigId> facesConfig;
+      for (const auto& face : topology.faces) {
+        const auto config = configOfFace(face.faultFaceIndex);
+        if (facesConfig.has_value() && facesConfig.value() != config) {
+          logError() << "The on-fault receiver output of a GPU build requires all fault faces with "
+                        "receivers to compute in the same configuration.";
+        }
+        facesConfig = config;
+      }
+      const auto derivativesBytes =
+          dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
+            using Cfg = decltype(cfg);
+            return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
+          });
 
       std::vector<void*> indexPtrs(outputData_->cellCount);
 
