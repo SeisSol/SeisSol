@@ -10,7 +10,6 @@
 #include "Alignment.h"
 #include "Common/ConfigDispatch.h"
 #include "Common/Real.h"
-#include "DynamicRupture/FrictionLaws/FrictionSolver.h"
 #include "DynamicRupture/FrictionLaws/FrictionSolverCommon.h"
 #include "DynamicRupture/Misc.h"
 #include "DynamicRupture/Output/DataTypes.h"
@@ -37,7 +36,6 @@
 #include "Model/CommonDatastructures.h"
 #include "Monitoring/Trace.h"
 #include "Numerical/BasisFunction.h"
-#include "Numerical/Quadrature.h"
 #include "Parallel/Runtime/HostActor.h"
 #include "Parallel/Runtime/HostRuntime.h"
 #include "Parallel/Runtime/Stream.h"
@@ -295,11 +293,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
   const auto& faultInfos = meshReader_->getFault();
 
-  // the friction solve advances in the sub intervals of the time quadrature; the stored friction
-  // state belongs to the last of them
-  const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(
-      seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, dt).first);
-
   const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
   const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
 
@@ -311,8 +304,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           level,
           timeCoeffs,
           time,
-          positionInStep,
-          frictionTime](std::size_t faceId) {
+          positionInStep](std::size_t faceId) {
     constexpr auto Variant = configIdOf<Cfg>();
 
     const auto& topology = outputData->topology;
@@ -340,7 +332,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.state = outputData.get();
     local.time = time;
     local.positionInStep = positionInStep;
-    local.deltaT = frictionTime.deltaT.back();
     local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =

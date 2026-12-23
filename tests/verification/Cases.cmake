@@ -1390,6 +1390,12 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw-bimaterial FL 16
                     FAULT fault1d-lsw-oblique.yaml MESH fault1d-bimaterial
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
                     LABELS convergence)
+# FL=6 on the mesh of one medium: the strength follows the normal stress that the slip changes
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-regularized FL 6
+                    FAULT fault1d-lsw-oblique.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
+                    LABELS convergence)
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging FL 3 FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS}
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic

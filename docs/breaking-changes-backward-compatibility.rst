@@ -13,6 +13,16 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The Prakash-Clifton regularization in anisotropic media
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the regularized strength follows the normal stress that the slip changes)
+
+In an anisotropic medium, the slip changes the normal stress on the fault. With the Prakash-Clifton
+regularization (FL=6), the regularized strength follows the normal stress with that change now. It
+used to follow the one without it, so that the results change: by about 3 per cent in the slip rate
+in the verification case ``fault1d-anisotropic-lsw-regularized``, whose medium is strongly
+anisotropic. In isotropic media, the slip leaves the normal stress as it is, and the results stay.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

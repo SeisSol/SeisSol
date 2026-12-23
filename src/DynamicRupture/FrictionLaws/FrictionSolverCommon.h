@@ -1070,6 +1070,8 @@ struct SlipRateSolution {
   Real<Cfg> projectedTraction{};
   /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
   Real<Cfg> etaEff{};
+  /// the strength at the slip rate
+  Real<Cfg> strength{};
 };
 
 /**
@@ -1120,7 +1122,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     // S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form survives
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
-    etaEff = (etaEff > 0) ? etaEff : eta;
+    if (!(etaEff > 0)) {
+      etaNormal = 0;
+      etaEff = eta;
+    }
     slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
 
     if (sweep + 1 == DirectionSweeps) {
@@ -1142,7 +1147,8 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     etaNormal = projectEtaNormal(impAndEta, impedanceMatrices, n1, n2, static_cast<Real<Cfg>>(1.0));
   }
 
-  solution = {slipRate, n1, n2, projectedTraction, etaEff};
+  solution = {
+      slipRate, n1, n2, projectedTraction, etaEff, strength + strengthSlope * etaNormal * slipRate};
 }
 
 } // namespace seissol::dr::friction_law::common

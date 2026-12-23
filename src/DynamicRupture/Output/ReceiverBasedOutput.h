@@ -164,9 +164,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// where the time of the output lies within its time step, from 0 at the start to 1 at the
     /// end; the friction state gets interpolated with it
     double positionInStep{1};
-    /// width of the last sub time step of the friction solve, which is the one the stored friction
-    /// state belongs to
-    double deltaT{};
     bool* printWarning{nullptr};
 
     std::size_t index{};

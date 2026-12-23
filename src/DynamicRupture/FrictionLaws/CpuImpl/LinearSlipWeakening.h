@@ -64,6 +64,7 @@ class LinearSlipWeakeningLaw
                                   strengthSlopeBuffer,
                                   timeIndex,
                                   ltsFace);
+    specialization_.storeStrength(strengthBuffer, ltsFace);
 
     // integrate state variable in time
     this->calcStateVariableHook(stateVariableBuffer, timeIndex, ltsFace);
@@ -83,7 +84,7 @@ class LinearSlipWeakeningLaw
 
   /**
    *  compute the slip rate and the traction from the fault strength and fault stresses
-   *  also updates the directional slip1 and slip2
+   *  also updates the directional slip1 and slip2, and the strength to the one at the slip rate
    */
   void calcSlipRateAndTraction(const FaultStresses<Cfg, Executor::Host>& faultStresses,
                                const FaultStresses<Cfg, Executor::Host>& initialStress,
@@ -107,6 +108,8 @@ class LinearSlipWeakeningLaw
                                                          totalTraction2,
                                                          absoluteTraction);
 
+      const real strengthAtRest = strength[pointIndex];
+
       // the direction along which the slip rate is decomposed further down; scaled such that
       // dividing by `divisor` yields the unit slip direction
       real dirTraction1 = totalTraction1;
@@ -121,11 +124,12 @@ class LinearSlipWeakeningLaw
                                    totalTraction1,
                                    totalTraction2,
                                    absoluteTraction,
-                                   strength[pointIndex],
+                                   strengthAtRest,
                                    strengthSlope[pointIndex],
                                    solution);
         slipRateMagnitude = solution.slipRate;
         etaEff = solution.etaEff;
+        strength[pointIndex] = solution.strength;
 
         // divisor below equals projectedTraction, so this restores V * n
         dirTraction1 = solution.direction1 * solution.projectedTraction;
@@ -136,7 +140,7 @@ class LinearSlipWeakeningLaw
         etaEff = eta;
 
         slipRateMagnitude =
-            std::max(static_cast<real>(0.0), (absoluteTraction - strength[pointIndex]) * invEta);
+            std::max(static_cast<real>(0.0), (absoluteTraction - strengthAtRest) * invEta);
       }
 
       // calculate slip rates
@@ -145,8 +149,8 @@ class LinearSlipWeakeningLaw
       // The magnitude of dirTraction where the fault slips, and the strength where it does not.
       // Both are zero on a fault without strength that carries no traction, which does not slip
       // either.
-      const auto divisor = std::max(strength[pointIndex] + etaEff * slipRateMagnitude,
-                                    std::numeric_limits<real>::min());
+      const auto divisor =
+          std::max(strengthAtRest + etaEff * slipRateMagnitude, std::numeric_limits<real>::min());
       this->slipRate1_[ltsFace][pointIndex] = slipRateMagnitude * dirTraction1 / divisor;
       this->slipRate2_[ltsFace][pointIndex] = slipRateMagnitude * dirTraction2 / divisor;
 
@@ -240,9 +244,9 @@ class LinearSlipWeakeningLaw
 #pragma omp simd
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
       // calculate fault strength (Uphoff eq 2.44) with addition cohesion term.
-      // The anisotropic normal/shear coupling is deliberately *not* applied here: since the
-      // strength is affine in the normal stress, it is handled exactly through the divisor in
-      // calcSlipRateAndTraction, using the slope filled in below.
+      // This is the strength at rest: how the slip rate of the sub-step changes the normal stress
+      // in an anisotropic medium is resolved exactly in calcSlipRateAndTraction, using the slope
+      // filled in below.
       const real totalNormalStress =
           initialStress.normalStress[pointIndex] + faultStresses.normalStress[pointIndex] +
           initialStress.fluidPressure[pointIndex] + faultStresses.fluidPressure[pointIndex];
@@ -363,13 +367,16 @@ class NoSpecialization {
     return strength;
   };
 
+  /// what the next sub-step needs of the strength at the slip rate of this one
+  static void storeStrength(const std::array<real, misc::NumPaddedPoints<Cfg>>& /*strength*/,
+                            std::size_t /*ltsFace*/) {}
+
 #pragma omp declare simd
   /**
    * d(strengthHook output) / d(its faultStrength argument).
    *
    * Only needed for the anisotropic normal/shear coupling, where the fault strength depends on the
-   * slip rate through the normal stress. MUST be free of side effects -- unlike strengthHook,
-   * which advances the Prakash-Clifton state -- and has to be evaluated with the same
+   * slip rate of the sub-step through the normal stress. Has to be evaluated with the same
    * localSlipRate and deltaT as the corresponding strengthHook call.
    */
   static real strengthHookSlope(real /*localSlipRate*/,
@@ -385,6 +392,10 @@ class NoSpecialization {
 
 /**
  * Law for bimaterial faults, implements strength regularization (according to Prakash-Clifton)
+ *
+ * The regularized strength is a state of the fault: it relaxes towards the strength of the slip
+ * weakening law in the course of a sub-step. The latter is the one under the normal stress that the
+ * slip rate of the sub-step leaves, so the state is stored once that is known.
  */
 template <typename Cfg>
 class BiMaterialFault {
@@ -418,11 +429,11 @@ class BiMaterialFault {
   }
 
 #pragma omp declare simd
-  real strengthHook(real faultStrength,
-                    real localSlipRate,
-                    real deltaT,
-                    std::size_t ltsFace,
-                    std::uint32_t pointIndex) {
+  [[nodiscard]] real strengthHook(real faultStrength,
+                                  real localSlipRate,
+                                  real deltaT,
+                                  std::size_t ltsFace,
+                                  std::uint32_t pointIndex) const {
     // modify strength according to Prakash-Clifton
     // see e.g.: Pelties - Verification of an ADER-DG method for complex dynamic rupture problems
     const auto expval = -(std::max(static_cast<real>(0.0), localSlipRate) + this->vStar_) * deltaT /
@@ -431,10 +442,15 @@ class BiMaterialFault {
     // the relaxation towards faultStrength with expm1 alone, which keeps faultStrength as its exact
     // fixed point in any precision (see FastVelocityWeakeningLaw::updateStateVariable)
     const real regularizedStrength = this->regularizedStrength_[ltsFace][pointIndex];
-    const real newStrength =
-        regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
-    this->regularizedStrength_[ltsFace][pointIndex] = newStrength;
-    return newStrength;
+    return regularizedStrength + (faultStrength - regularizedStrength) * exp1mterm;
+  }
+
+  void storeStrength(const std::array<real, misc::NumPaddedPoints<Cfg>>& strength,
+                     std::size_t ltsFace) {
+#pragma omp simd
+    for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; pointIndex++) {
+      this->regularizedStrength_[ltsFace][pointIndex] = strength[pointIndex];
+    }
   }
 
 #pragma omp declare simd
@@ -499,15 +515,12 @@ class TPApprox {
     return strength;
   };
 
+  /// see NoSpecialization::storeStrength
+  static void storeStrength(const std::array<real, misc::NumPaddedPoints<Cfg>>& /*strength*/,
+                            std::size_t /*ltsFace*/) {}
+
 #pragma omp declare simd
-  /**
-   * d(strengthHook output) / d(its faultStrength argument).
-   *
-   * Only needed for the anisotropic normal/shear coupling, where the fault strength depends on the
-   * slip rate through the normal stress. MUST be free of side effects -- unlike strengthHook,
-   * which advances the Prakash-Clifton state -- and has to be evaluated with the same
-   * localSlipRate and deltaT as the corresponding strengthHook call.
-   */
+  /// see NoSpecialization::strengthHookSlope
   static real strengthHookSlope(real /*localSlipRate*/,
                                 real /*deltaT*/,
                                 std::size_t /*ltsFace*/,
