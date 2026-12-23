@@ -514,8 +514,8 @@ void BaseDRInitializer::initializeOtherVariables(DynamicRupture::Layer& layer) {
   });
 }
 
-bool BaseDRInitializer::faultProvides(const std::string& parameter) {
-  return faultParameterNames_.contains(parameter);
+bool BaseDRInitializer::faultProvides(const std::string& parameter) const {
+  return faultParameterNames_.provides(parameter);
 }
 
 std::string BaseDRInitializer::onsetIdentifier(int readNucleation) {
@@ -605,17 +605,9 @@ std::pair<std::vector<std::string>, BaseDRInitializer::Parametrization>
   }
 }
 
-std::string BaseDRInitializer::faultNameAlternatives(const std::vector<std::string>& parameter) {
-  for (const auto& name : parameter) {
-    if (faultProvides(name)) {
-      if (name != parameter[0]) {
-        logWarning() << "You are using the deprecated fault parameter name" << name << "for"
-                     << parameter[0];
-      }
-      return name;
-    }
-  }
-  return parameter[0];
+std::string
+    BaseDRInitializer::faultNameAlternatives(const std::vector<std::string>& parameter) const {
+  return faultParameterNames_.alternatives(parameter);
 }
 
 // the argument is a type, which the check takes for an expression in template arguments

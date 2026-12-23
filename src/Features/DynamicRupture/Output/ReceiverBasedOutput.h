@@ -125,9 +125,6 @@ class ReceiverOutput {
   bool printRSFWarning_{false};
 };
 
-template <typename Derived>
-class RateAndStateImpl;
-
 /**
   The output of the on-fault receivers of a friction law `Derived` (CRTP). `Derived` provides
   `computeLocalStrength` and may provide its own versions of the other hooks below; each hook is a
@@ -280,8 +277,13 @@ class ReceiverOutputImpl : public ReceiverOutput {
   Real<Cfg> computeLocalStrengthSlope(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
   }
+  /// The pore pressure of the thermal pressurization, which the friction takes off the normal
+  /// stress.
   template <typename Cfg>
-  Real<Cfg> computeFluidPressure(LocalInfo<Cfg>& /*local*/) {
+  Real<Cfg> computeFluidPressure(LocalInfo<Cfg>& local) {
+    if (drParameters_->isThermalPressureOn) {
+      return stateAt<LTSThermalPressurization::Pressure>(local, local.gpIndex);
+    }
     return 0.0;
   }
   template <typename Cfg>
@@ -296,11 +298,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
                        const std::array<double, 3>& /*tangent2*/,
                        const std::array<double, 3>& /*strike*/,
                        const std::array<double, 3>& /*dip*/);
-  template <typename Cfg>
-  void outputSpecifics(const std::shared_ptr<ReceiverOutputData>& data,
-                       const LocalInfo<Cfg>& local,
-                       size_t outputSpecifics,
-                       size_t receiverIdx) {}
   template <typename Cfg>
   void adjustRotatedUpdatedStress(std::array<Real<Cfg>, 6>& rotatedUpdatedStress,
                                   const std::array<Real<Cfg>, 6>& rotatedStress) {}
@@ -347,11 +344,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
                                       const std::array<double, 3>& dip);
 
   private:
-  // only the CRTP subclass `Derived` constructs this base, directly or through the output of the
-  // rate-and-state friction laws in between
+  // only the CRTP subclass `Derived` constructs this base
   ReceiverOutputImpl() = default;
   friend Derived;
-  friend class RateAndStateImpl<Derived>;
 
   /**
    * The output of one point, for the faces in the configuration `Cfg`; the faces of other

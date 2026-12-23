@@ -16,7 +16,6 @@
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/OutputManager.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
-#include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
 
 // IWYU pragma: end_exports
 

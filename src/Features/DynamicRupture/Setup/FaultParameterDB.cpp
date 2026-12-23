@@ -27,8 +27,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <set>
 #include <string>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::initializer {
@@ -144,13 +144,27 @@ void FaultParameterDB<T>::evaluate(data::DataReader& model, const QueryGenerator
 template class FaultParameterDB<float>;
 template class FaultParameterDB<double>;
 
-std::set<std::string> faultProvides(const data::ModelLoader& models, const std::string& fileName) {
-  if (fileName.empty()) {
-    return {};
+FaultParameterNames::FaultParameterNames(const data::ModelLoader& models,
+                                         const std::string& fileName) {
+  if (!fileName.empty()) {
+    const auto model = models(fileName, {"x", "y", "z"});
+    names_ = data::suppliedParameters(*model);
   }
+}
 
-  const auto model = models(fileName, {"x", "y", "z"});
-  return data::suppliedParameters(*model);
+bool FaultParameterNames::provides(const std::string& name) const { return names_.contains(name); }
+
+std::string FaultParameterNames::alternatives(const std::vector<std::string>& names) const {
+  for (const auto& name : names) {
+    if (provides(name)) {
+      if (name != names[0]) {
+        logWarning() << "You are using the deprecated fault parameter name" << name << "for"
+                     << names[0];
+      }
+      return name;
+    }
+  }
+  return names[0];
 }
 
 } // namespace seissol::initializer

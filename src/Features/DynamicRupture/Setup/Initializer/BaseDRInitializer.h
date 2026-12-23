@@ -53,9 +53,9 @@ class BaseDRInitializer {
   data::ModelLoader models_;
 
   /**
-   * Set which contains all parameteres, which are provided by easi for the fault
+   * the parameters which are provided by easi for the fault
    */
-  std::set<std::string> faultParameterNames_;
+  seissol::initializer::FaultParameterNames faultParameterNames_;
 
   /**
    * Characterizes how the initial stress on the fault is provided.
@@ -73,8 +73,7 @@ class BaseDRInitializer {
       const FaultMesh& faultMesh,
       data::ModelLoader models)
       : faultMesh_(faultMesh), drParameters_(drParameters), models_(std::move(models)),
-        faultParameterNames_(
-            seissol::initializer::faultProvides(models_, drParameters->faultFileName)) {};
+        faultParameterNames_(models_, drParameters->faultFileName) {};
 
   /**
    * Without a mesh and fault files: such an initializer only derives the initial state of the
@@ -167,21 +166,12 @@ class BaseDRInitializer {
   /// Logs the quadrature rule of every configuration that fault faces compute in.
   static void logQuadratureRules(DynamicRupture::Storage& drStorage);
 
-  /**
-   * Evaluates, whether the FaultParameterDB provides a certain parameter.
-   * @param parameter
-   * @return true if the FaultParameterDB provides parameter.
-   */
-  bool faultProvides(const std::string& parameter);
+  /// Whether the fault files provide the parameter `parameter`.
+  [[nodiscard]] bool faultProvides(const std::string& parameter) const;
 
-  /**
-   * Evaluates, whether the FaultParameterDB provides a certain parameter.
-   * With alternative, deprecated names after position 0 in the vector.
-   * @param parameter The name vector.
-   * @return returns the provided alternative or the first entry otherwise (for clean error
-   * messages).
-   */
-  std::string faultNameAlternatives(const std::vector<std::string>& parameter);
+  /// The name under which the fault files provide a parameter with deprecated names (see
+  /// FaultParameterNames::alternatives()).
+  [[nodiscard]] std::string faultNameAlternatives(const std::vector<std::string>& parameter) const;
 
   private:
   /**

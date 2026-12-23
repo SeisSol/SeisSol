@@ -71,9 +71,27 @@ class FaultParameterDB {
   std::size_t pointsPerFace_{1};
 };
 
-/// The parameters that the fault parameter file `fileName` provides, which `models` opens; none if
-/// there is no file.
-std::set<std::string> faultProvides(const data::ModelLoader& models, const std::string& fileName);
+/// The names of the parameters that the fault parameter file provides.
+class FaultParameterNames {
+  public:
+  /// without a file: none
+  FaultParameterNames() = default;
+  /// those of the file `fileName`, which `models` opens; none if the name is empty
+  FaultParameterNames(const data::ModelLoader& models, const std::string& fileName);
+
+  /// Whether the file provides the parameter `name`.
+  [[nodiscard]] bool provides(const std::string& name) const;
+
+  /**
+   * The name under which the file provides a parameter. `names` has its name first, then the
+   * deprecated ones, whose use causes a warning. If the file provides none of them, it is the
+   * first, for clean error messages.
+   */
+  [[nodiscard]] std::string alternatives(const std::vector<std::string>& names) const;
+
+  private:
+  std::set<std::string> names_;
+};
 
 } // namespace seissol::initializer
 

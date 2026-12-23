@@ -14,20 +14,9 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
-/**
-  The output of the rate-and-state friction laws, for `Derived`, which may record more (CRTP).
- */
-template <typename Derived>
-class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
-  private:
-  // only the CRTP subclass `Derived` constructs this base
-  RateAndStateImpl() = default;
-  friend Derived;
-
+/// The output of the rate-and-state friction laws.
+class RateAndState : public ReceiverOutputImpl<RateAndState> {
   public:
-  template <typename Cfg>
-  using LocalInfo = ReceiverOutputImpl<Derived>::template LocalInfo<Cfg>;
-
   template <typename Cfg>
   Real<Cfg> computeLocalStrength(LocalInfo<Cfg>& local) {
     using real = Real<Cfg>;
@@ -47,13 +36,13 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
 
   template <typename Cfg>
   Real<Cfg> computeStateVariable(LocalInfo<Cfg>& local) {
-    return this->template stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
+    return stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
   }
 
   template <typename Cfg>
   void handleNonConvergence(LocalInfo<Cfg>& local) {
-    const auto* inner = this->template getCellData<LTSRateAndState::ConvergenceInner>(local);
-    const auto* outer = this->template getCellData<LTSRateAndState::ConvergenceOuter>(local);
+    const auto* inner = getCellData<LTSRateAndState::ConvergenceInner>(local);
+    const auto* outer = getCellData<LTSRateAndState::ConvergenceOuter>(local);
     std::vector<std::size_t> failuresInner;
     std::vector<std::size_t> failuresOuter;
     for (std::size_t i = 0; i < misc::NumBoundaryGaussPoints<Cfg>; ++i) {
@@ -81,17 +70,13 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
   }
 
   [[nodiscard]] std::vector<std::size_t> getOutputVariables() const override {
-    auto baseVector = ReceiverOutput::getOutputVariables();
-    baseVector.push_back(this->drStorage_->template info<LTSRateAndState::StateVariable>().index);
-    baseVector.push_back(
-        this->drStorage_->template info<LTSRateAndState::ConvergenceInner>().index);
-    baseVector.push_back(
-        this->drStorage_->template info<LTSRateAndState::ConvergenceOuter>().index);
+    auto baseVector = ReceiverOutputImpl::getOutputVariables();
+    baseVector.push_back(drStorage_->info<LTSRateAndState::StateVariable>().index);
+    baseVector.push_back(drStorage_->info<LTSRateAndState::ConvergenceInner>().index);
+    baseVector.push_back(drStorage_->info<LTSRateAndState::ConvergenceOuter>().index);
     return baseVector;
   }
 };
-
-class RateAndState : public RateAndStateImpl<RateAndState> {};
 } // namespace seissol::dr::output
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_

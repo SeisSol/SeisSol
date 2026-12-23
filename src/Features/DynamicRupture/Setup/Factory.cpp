@@ -97,65 +97,62 @@ using LinearSlipWeakeningTPApproxFactory =
                Bound<friction_law_gpu::LinearSlipWeakeningLaw, friction_law_gpu::TPApprox>::Type,
                output::LinearSlipWeakening>;
 
+/// What a friction law consists of without thermal pressurization.
+struct WithoutTP {
+  template <typename StorageT>
+  using Storage = StorageT;
+  template <typename InitializerT>
+  using Initializer = InitializerT;
+  template <typename Cfg>
+  using Host = friction_law_cpu::NoTP<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::NoTP<Cfg>;
+};
+
+/// What the thermal pressurization adds to the parts of a friction law.
+struct WithTP {
+  template <typename StorageT>
+  using Storage = seissol::LTSWithTerm<StorageT, seissol::LTSThermalPressurization>;
+  template <typename InitializerT>
+  using Initializer =
+      initializer::InitializerWithTerm<InitializerT, initializer::ThermalPressurizationInitializer>;
+  template <typename Cfg>
+  using Host = friction_law_cpu::ThermalPressurization<Cfg>;
+  template <typename Cfg>
+  using Device = friction_law_gpu::ThermalPressurization<Cfg>;
+};
+
+template <typename TP>
 using RateAndStateAgingFactory =
-    LawFactory<seissol::LTSRateAndState,
-               initializer::RateAndStateInitializer,
-               Bound<friction_law_cpu::AgingLaw, friction_law_cpu::NoTP>::Type,
-               Bound<friction_law_gpu::AgingLaw, friction_law_gpu::NoTP>::Type,
+    LawFactory<typename TP::template Storage<seissol::LTSRateAndState>,
+               typename TP::template Initializer<initializer::RateAndStateInitializer>,
+               Bound<friction_law_cpu::AgingLaw, TP::template Host>::template Type,
+               Bound<friction_law_gpu::AgingLaw, TP::template Device>::template Type,
                output::RateAndState>;
 
-using RateAndStateAgingTPFactory =
-    LawFactory<seissol::LTSRateAndStateThermalPressurization,
-               initializer::RateAndStateThermalPressurizationInitializer,
-               Bound<friction_law_cpu::AgingLaw, friction_law_cpu::ThermalPressurization>::Type,
-               Bound<friction_law_gpu::AgingLaw, friction_law_gpu::ThermalPressurization>::Type,
-               output::RateAndStateThermalPressurization>;
-
+template <typename TP>
 using RateAndStateSlipFactory =
-    LawFactory<seissol::LTSRateAndState,
-               initializer::RateAndStateInitializer,
-               Bound<friction_law_cpu::SlipLaw, friction_law_cpu::NoTP>::Type,
-               Bound<friction_law_gpu::SlipLaw, friction_law_gpu::NoTP>::Type,
+    LawFactory<typename TP::template Storage<seissol::LTSRateAndState>,
+               typename TP::template Initializer<initializer::RateAndStateInitializer>,
+               Bound<friction_law_cpu::SlipLaw, TP::template Host>::template Type,
+               Bound<friction_law_gpu::SlipLaw, TP::template Device>::template Type,
                output::RateAndState>;
 
-using RateAndStateSlipTPFactory =
-    LawFactory<seissol::LTSRateAndStateThermalPressurization,
-               initializer::RateAndStateThermalPressurizationInitializer,
-               Bound<friction_law_cpu::SlipLaw, friction_law_cpu::ThermalPressurization>::Type,
-               Bound<friction_law_gpu::SlipLaw, friction_law_gpu::ThermalPressurization>::Type,
-               output::RateAndStateThermalPressurization>;
+template <typename TP>
+using RateAndStateFastVelocityWeakeningFactory = LawFactory<
+    typename TP::template Storage<seissol::LTSRateAndStateFastVelocityWeakening>,
+    typename TP::template Initializer<initializer::RateAndStateFastVelocityInitializer>,
+    Bound<friction_law_cpu::FastVelocityWeakeningLaw, TP::template Host>::template Type,
+    Bound<friction_law_gpu::FastVelocityWeakeningLaw, TP::template Device>::template Type,
+    output::RateAndState>;
 
-using RateAndStateFastVelocityWeakeningFactory =
-    LawFactory<seissol::LTSRateAndStateFastVelocityWeakening,
-               initializer::RateAndStateFastVelocityInitializer,
-               Bound<friction_law_cpu::FastVelocityWeakeningLaw, friction_law_cpu::NoTP>::Type,
-               Bound<friction_law_gpu::FastVelocityWeakeningLaw, friction_law_gpu::NoTP>::Type,
-               output::RateAndState>;
-
-using RateAndStateFastVelocityWeakeningTPFactory =
-    LawFactory<seissol::LTSRateAndStateThermalPressurizationFastVelocityWeakening,
-               initializer::RateAndStateFastVelocityThermalPressurizationInitializer,
-               Bound<friction_law_cpu::FastVelocityWeakeningLaw,
-                     friction_law_cpu::ThermalPressurization>::Type,
-               Bound<friction_law_gpu::FastVelocityWeakeningLaw,
-                     friction_law_gpu::ThermalPressurization>::Type,
-               output::RateAndStateThermalPressurization>;
-
-using RateAndStateSevereVelocityWeakeningFactory =
-    LawFactory<seissol::LTSRateAndState,
-               initializer::RateAndStateSevereVelocityInitializer,
-               Bound<friction_law_cpu::SevereVelocityWeakeningLaw, friction_law_cpu::NoTP>::Type,
-               Bound<friction_law_gpu::SevereVelocityWeakeningLaw, friction_law_gpu::NoTP>::Type,
-               output::RateAndState>;
-
-using RateAndStateSevereVelocityWeakeningTPFactory =
-    LawFactory<seissol::LTSRateAndStateThermalPressurization,
-               initializer::RateAndStateSevereVelocityThermalPressurizationInitializer,
-               Bound<friction_law_cpu::SevereVelocityWeakeningLaw,
-                     friction_law_cpu::ThermalPressurization>::Type,
-               Bound<friction_law_gpu::SevereVelocityWeakeningLaw,
-                     friction_law_gpu::ThermalPressurization>::Type,
-               output::RateAndStateThermalPressurization>;
+template <typename TP>
+using RateAndStateSevereVelocityWeakeningFactory = LawFactory<
+    typename TP::template Storage<seissol::LTSRateAndState>,
+    typename TP::template Initializer<initializer::RateAndStateSevereVelocityInitializer>,
+    Bound<friction_law_cpu::SevereVelocityWeakeningLaw, TP::template Host>::template Type,
+    Bound<friction_law_gpu::SevereVelocityWeakeningLaw, TP::template Device>::template Type,
+    output::RateAndState>;
 
 using ImposedSlipRatesYoffeFactory =
     LawFactory<seissol::LTSImposedSlipRatesYoffe,
@@ -178,15 +175,16 @@ using ImposedSlipRatesDeltaFactory =
                Bound<friction_law_gpu::ImposedSlipRates, friction_law_gpu::DeltaSTF>::Type,
                output::ImposedSlipRates>;
 
-/// The factory `WithoutTP`, or `WithTP` if the parameters turn on thermal pressurization.
-template <typename WithoutTP, typename WithTP, typename... Args>
+/// The factory `FactoryT` of a friction law, with thermal pressurization if the parameters turn it
+/// on.
+template <template <typename> typename FactoryT, typename... Args>
 std::unique_ptr<AbstractFactory> makeTPFactory(
     const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
     const Args&... args) {
   if (drParameters->isThermalPressureOn) {
-    return std::make_unique<WithTP>(drParameters, args...);
+    return std::make_unique<FactoryT<WithTP>>(drParameters, args...);
   }
-  return std::make_unique<WithoutTP>(drParameters, args...);
+  return std::make_unique<FactoryT<WithoutTP>>(drParameters, args...);
 }
 
 /// The factory of the friction law of `drParameters`, made with `args` after the parameters.
@@ -210,19 +208,16 @@ std::unique_ptr<AbstractFactory>
   case seissol::dr::misc::FrictionLawType::LinearSlipWeakeningTPApprox:
     return std::make_unique<LinearSlipWeakeningTPApproxFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateAgingLaw:
-    return makeTPFactory<RateAndStateAgingFactory, RateAndStateAgingTPFactory>(drParameters,
-                                                                               args...);
+    return makeTPFactory<RateAndStateAgingFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateSlipLaw:
-    return makeTPFactory<RateAndStateSlipFactory, RateAndStateSlipTPFactory>(drParameters, args...);
+    return makeTPFactory<RateAndStateSlipFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateSevereVelocityWeakening:
-    return makeTPFactory<RateAndStateSevereVelocityWeakeningFactory,
-                         RateAndStateSevereVelocityWeakeningTPFactory>(drParameters, args...);
+    return makeTPFactory<RateAndStateSevereVelocityWeakeningFactory>(drParameters, args...);
   case seissol::dr::misc::FrictionLawType::RateAndStateAgingNucleation:
     logError() << "friction law 101 currently disabled";
     return {nullptr};
   case seissol::dr::misc::FrictionLawType::RateAndStateFastVelocityWeakening:
-    return makeTPFactory<RateAndStateFastVelocityWeakeningFactory,
-                         RateAndStateFastVelocityWeakeningTPFactory>(drParameters, args...);
+    return makeTPFactory<RateAndStateFastVelocityWeakeningFactory>(drParameters, args...);
   default:
     logError() << "unknown friction law";
     return nullptr;

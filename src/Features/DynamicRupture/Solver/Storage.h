@@ -328,40 +328,24 @@ struct LTSThermalPressurization {
   }
 };
 
-struct LTSRateAndStateThermalPressurization : public LTSRateAndState,
-                                              public LTSThermalPressurization {
-  explicit LTSRateAndStateThermalPressurization(
-      const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndState(parameters), LTSThermalPressurization(parameters) {}
+/**
+ * The storage `LawT` of a friction law together with the variables of a term `TermT` that adds to
+ * the law (e.g. LTSThermalPressurization). A law with several terms nests them.
+ */
+template <typename LawT, typename TermT>
+struct LTSWithTerm : public LawT, public TermT {
+  explicit LTSWithTerm(const initializer::parameters::DRParameters* parameters)
+      : LawT(parameters), TermT(parameters) {}
 
-  void addTo(Storage& storage) override {
-    LTSRateAndState::addTo(storage);
-    LTSThermalPressurization::addTo(storage);
+  void addTo(DynamicRupture::Storage& storage) override {
+    LawT::addTo(storage);
+    TermT::addTo(storage);
   }
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override {
-    LTSRateAndState::registerCheckpointVariables(manager, storage);
-    LTSThermalPressurization::registerCheckpointVariables(manager, storage);
-  }
-};
-
-struct LTSRateAndStateThermalPressurizationFastVelocityWeakening
-    : public LTSRateAndStateFastVelocityWeakening,
-      public LTSThermalPressurization {
-  explicit LTSRateAndStateThermalPressurizationFastVelocityWeakening(
-      const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndStateFastVelocityWeakening(parameters), LTSThermalPressurization(parameters) {}
-
-  void addTo(Storage& storage) override {
-    LTSRateAndStateFastVelocityWeakening::addTo(storage);
-    LTSThermalPressurization::addTo(storage);
-  }
-
-  void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override {
-    LTSRateAndStateFastVelocityWeakening::registerCheckpointVariables(manager, storage);
-    LTSThermalPressurization::registerCheckpointVariables(manager, storage);
+                                   DynamicRupture::Storage& storage) const override {
+    LawT::registerCheckpointVariables(manager, storage);
+    TermT::registerCheckpointVariables(manager, storage);
   }
 };
 

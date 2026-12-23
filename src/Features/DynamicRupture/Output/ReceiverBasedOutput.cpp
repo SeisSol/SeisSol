@@ -32,7 +32,6 @@
 #include "Features/DynamicRupture/Output/LinearSlipWeakeningBimaterial.h"
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
-#include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -75,14 +74,20 @@ void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
 }
 
 std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
-  return {drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
-          drStorage_->info<DynamicRupture::Mu>().index,
-          drStorage_->info<DynamicRupture::RuptureTime>().index,
-          drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
-          drStorage_->info<DynamicRupture::PeakSlipRate>().index,
-          drStorage_->info<DynamicRupture::DynStressTime>().index,
-          drStorage_->info<DynamicRupture::Slip1>().index,
-          drStorage_->info<DynamicRupture::Slip2>().index};
+  std::vector<std::size_t> variables{
+      drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
+      drStorage_->info<DynamicRupture::Mu>().index,
+      drStorage_->info<DynamicRupture::RuptureTime>().index,
+      drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
+      drStorage_->info<DynamicRupture::PeakSlipRate>().index,
+      drStorage_->info<DynamicRupture::DynStressTime>().index,
+      drStorage_->info<DynamicRupture::Slip1>().index,
+      drStorage_->info<DynamicRupture::Slip2>().index};
+  if (drParameters_->isThermalPressureOn) {
+    variables.push_back(drStorage_->info<LTSThermalPressurization::Temperature>().index);
+    variables.push_back(drStorage_->info<LTSThermalPressurization::Pressure>().index);
+  }
+  return variables;
 }
 
 template <typename Derived>
@@ -608,7 +613,13 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
           slipVectors(DirectionID::Dip, level, i) = sin1t * slip1 + cos1t * slip2;
         }
-        derived().outputSpecifics(outputData, local, level, i);
+
+        auto& tpVariables = std::get<VariableID::ThermalPressurizationVariables>(outputData->vars);
+        if (tpVariables.isActive && drParameters_->isThermalPressureOn) {
+          tpVariables(TPID::Temperature, level, i) =
+              stateAt<LTSThermalPressurization::Temperature>(local, local.gpIndex);
+          tpVariables(TPID::Pressure, level, i) = local.fluidPressure;
+        }
       }
     }
   };
@@ -965,6 +976,5 @@ template class ReceiverOutputImpl<LinearSlipWeakening>;
 template class ReceiverOutputImpl<LinearSlipWeakeningBimaterial>;
 template class ReceiverOutputImpl<NoFault>;
 template class ReceiverOutputImpl<RateAndState>;
-template class ReceiverOutputImpl<RateAndStateThermalPressurization>;
 
 } // namespace seissol::dr::output
