@@ -36,6 +36,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
@@ -236,29 +237,28 @@ void Spacetime<Cfg>::computeBatchedAder(
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
     krnl.numElements = numElements;
 
-    krnl.I = entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr();
+    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
+    SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
     // the field at the start of the step, to which the kernel adds the volume term of the corrector
     // once it has solved the time system; the device has no volume kernel
-    krnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
+    SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
     krnl.timestep = timeStepWidth;
 
-    krnl.spaceTimePredictor = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
+    const auto predictors = data(inner_keys::Wp::Id::Derivatives);
+    SEISSOL_BIND_BATCH(krnl, spaceTimePredictor, predictors, 0);
 
     // the operator in whichever shape the cells carry it
-    kernels::bindStarOperandsBatched<Cfg>(
-        krnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
-    kernels::bindSourceDeviationOperandsBatched<Cfg>(
-        krnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
+    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
+    kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
+    kernels::bindSourceDeviationOperandsBatched<Cfg>(krnl, localIntegration);
 
     SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.G);
     for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
-      krnl.Gt(i) = const_cast<const real**>(
-          entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-      krnl.extraOffset_Gt(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, specific.G, i);
+      SEISSOL_BIND_BATCH(krnl,
+                         Gt,
+                         localIntegration,
+                         SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, specific.G, i),
+                         i);
     }
 
     // checking the first cell should suffice; if we always work on the same cluster.
@@ -272,10 +272,9 @@ void Spacetime<Cfg>::computeBatchedAder(
       // Zinv is one flat family, so its members are not spaced by the size of a single entry
       SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.Zinv);
       for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
-        krnl.Zinv(i) = const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-        krnl.extraOffset_Zinv(i) = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv) +
-                                   yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i);
+        const auto offset = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv) +
+                            yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i);
+        SEISSOL_BIND_BATCH(krnl, Zinv, localIntegration, offset, i);
       }
     } else {
       auto* layerZinvData = layer.var<LTS::ZinvExtra>(Cfg());
@@ -294,10 +293,10 @@ void Spacetime<Cfg>::computeBatchedAder(
                                seissol::model::MaterialOf<Cfg>::NumQuantities,
                                decltype(sourceMatrix)>(zinvData, sourceMatrix, timeStepWidth);
       });
+      const auto zinvExtra = data(inner_keys::Wp::Id::ZinvExtra);
       for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
-        krnl.Zinv(i) = const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::ZinvExtra)->getDeviceDataPtr());
-        krnl.extraOffset_Zinv(i) = yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i);
+        SEISSOL_BIND_BATCH(
+            krnl, Zinv, zinvExtra, yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i), i);
       }
     }
 
@@ -305,7 +304,7 @@ void Spacetime<Cfg>::computeBatchedAder(
 
     // TODO: integrate into the following kernel
     device::DeviceInstance::instance().algorithms().setToValue(
-        krnl.spaceTimePredictor,
+        predictors.table,
         static_cast<real>(0.0),
         tensor::spaceTimePredictor<Cfg>::size(),
         krnl.numElements,

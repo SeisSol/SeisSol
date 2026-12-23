@@ -13,6 +13,7 @@
 #include "Core/Common/Offset.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
@@ -195,8 +196,8 @@ void writeFaceTracesBatched(const KernelT& prototype,
   KernelT krnl = prototype;
   const auto cells = entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getSize();
   krnl.numElements = cells;
-  krnl.I = const_cast<const real**>(
-      entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
+  SEISSOL_BIND_BATCH(
+      krnl, I, entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
   auto** traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
   if constexpr (requires { krnl.faceTracesBlock; }) {
     krnl.faceTracesBlock = internal::ofFace(traces, 0, cells);
@@ -226,7 +227,7 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
                                 const BindTargetT& bindTarget) {
   using namespace seissol::recording;
   using real = Real<Cfg>;
-  const auto run = [&](recording::BatchTable& entry, const auto& bindOperands) {
+  const auto run = [&](recording::BatchTable& entry, auto operatorId, const auto& bindOperator) {
     const auto pointers = [&](auto id) {
       return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
     };
@@ -239,7 +240,7 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
       krnl.faceTracesNeighbor(face) =
           internal::ofFace(pointers(inner_keys::Wp::Id::FaceTraceNeighbor), face, cells);
     }
-    bindOperands(krnl, pointers);
+    bindOperator(krnl, entry.template get<real*>(operatorId)->getBatchData());
     bindTarget(krnl, entry);
     auto tmpMem =
         runtime.memoryHandle<real>((KernelT::TmpMaxMemRequiredInBytes * cells) / sizeof(real));
@@ -250,23 +251,29 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
 
   const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None);
   if (table.contains(key)) {
-    run(table[key], [](auto& krnl, const auto& pointers) {
-      bindFaceCorrectorOperandsBatched<Cfg>(krnl,
-                                            pointers(inner_keys::Wp::Id::LocalIntegrationData));
-    });
+    run(table[key],
+        inner_keys::Wp::Id::LocalIntegrationData,
+        [](auto& krnl, const auto& localIntegration) {
+          bindFaceCorrectorOperandsBatched<Cfg>(krnl, localIntegration);
+        });
   }
 
   const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
   if constexpr (!NodalFlux<Cfg>) {
     if (table.contains(coupledKey)) {
-      run(table[coupledKey], [](auto& krnl, const auto& pointers) {
-        using Data = NeighboringIntegrationData<Cfg>;
-        SEISSOL_ARRAY_OFFSET_ASSERT(Data, nAmNm1);
-        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-          krnl.faceAplusT(face) = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
-          krnl.extraOffset_faceAplusT(face) = SEISSOL_ARRAY_OFFSET(Data, nAmNm1, face);
-        }
-      });
+      run(table[coupledKey],
+          inner_keys::Wp::Id::NeighborIntegrationData,
+          [](auto& krnl, const auto& neighboringIntegration) {
+            using Data = NeighboringIntegrationData<Cfg>;
+            SEISSOL_ARRAY_OFFSET_ASSERT(Data, nAmNm1);
+            for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+              SEISSOL_BIND_BATCH(krnl,
+                                 faceAplusT,
+                                 neighboringIntegration,
+                                 SEISSOL_ARRAY_OFFSET(Data, nAmNm1, face),
+                                 face);
+            }
+          });
     }
   }
 }

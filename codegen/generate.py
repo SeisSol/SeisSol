@@ -16,6 +16,7 @@ import os
 import re
 import sys
 
+import kernels.addressing
 import kernels.arch
 import kernels.basis
 import kernels.coefficients
@@ -444,6 +445,9 @@ def main():
     # (see blocksFaceTraces in aderdg.py); elsewhere, and with a TensorForge without the feature
     # row_blocks, as four outputs.
     traceBlocks = False
+    # Whether the kernels of the device that run over all cells of a layer find what a cell holds by
+    # its number, rather than through a table of pointers per operand (see kernels.addressing).
+    ownAddressing = False
 
     if "gpu" in targets:
         device_codegen = re.split(r"[,;]", cmdLineArgs.device_codegen.replace(" ", ""))
@@ -470,7 +474,9 @@ def main():
             if tensorforge.use_fusedgemm_cost():
                 cost_estimators = FusedGemmsBoundingBoxCostEstimator
 
-            custom_routine_generators["gpu"] = tensorforge.get_routine_generator(yateto)
+            exporter = tensorforge.get_routine_generator(yateto)
+            custom_routine_generators["gpu"] = exporter
+            ownAddressing = kernels.addressing.supported(exporter)
 
     routine_cache = GlobalRoutineCache()
 
@@ -560,6 +566,10 @@ def main():
         cmdArgsDict["targets"] = targets
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
         cmdArgsDict["trace_blocks"] = traceBlocks
+        cmdArgsDict["own_addressing"] = ownAddressing
+        # whether a cell of the configuration can have a neighbor of another family of
+        # configurations (see kernels.configboundary)
+        cmdArgsDict["coupled"] = bool(boundaryPlan.coupled)
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 

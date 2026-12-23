@@ -481,7 +481,11 @@ class LinearCK(ADERDGBase):
                     )
 
                 # derivativeExpr += [derivativeTaylorExpansionExpr]
-                generator.add(f"{name_prefix}derivative", derivativeExpr, target=target)
+                generator.add(
+                    f"{name_prefix}derivative",
+                    self.overLayer(target, derivativeExpr),
+                    target=target,
+                )
                 generator.add(
                     f"{name_prefix}derivativeTaylorExpansion",
                     derivativeTaylorExpansionExpr,

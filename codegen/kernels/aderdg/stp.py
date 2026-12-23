@@ -434,7 +434,7 @@ class STP(LinearCK):
 
                 generator.add(
                     f"{name_prefix}spaceTimePredictor",
-                    self.starAssembly() + kernels,
+                    self.overLayer(target, self.starAssembly() + kernels),
                     target=target,
                 )
 

@@ -39,6 +39,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
@@ -49,7 +50,6 @@
 #endif
 
 GENERATE_HAS_MEMBER(E)
-GENERATE_HAS_MEMBER(extraOffset_E)
 
 namespace seissol::kernels::solver::linearckanelastic {
 
@@ -328,46 +328,35 @@ void Spacetime<Cfg>::computeBatchedAder(
 
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
     krnl.numElements = numElements;
-    krnl.I = entry.get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr();
-    krnl.Iane = entry.get<real*>(inner_keys::Wp::Id::IdofsAne)->getDeviceDataPtr();
+    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
+    SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
+    SEISSOL_BIND_BATCH(krnl, Iane, data(inner_keys::Wp::Id::IdofsAne), 0);
 
-    std::size_t derivativesOffset = tensor::dQ<Cfg>::size(0);
-    krnl.dQ(0) = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
-    krnl.dQane(0) =
-        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::DofsAne)->getDeviceDataPtr());
-    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      krnl.dQ(i) = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
-      krnl.extraOffset_dQ(i) = derivativesOffset;
-      // TODO: compress
-      derivativesOffset += tensor::dQ<Cfg>::size(i);
+    SEISSOL_BIND_BATCH(krnl, dQane, data(inner_keys::Wp::Id::DofsAne), 0, 0);
+    // TODO: compress
+    const auto derivatives = data(inner_keys::Wp::Id::Derivatives);
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+      SEISSOL_BIND_BATCH(
+          krnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
     }
-    krnl.Q =
-        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr());
+    SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
     // once it has formed the time integral, the kernel writes the volume term of the corrector to
     // the extended field, which the local kernel hands on to the field and the memory variables
     // together with the fluxes of the faces; the device has no volume kernel
-    krnl.Qext = entry.get<real*>(inner_keys::Wp::Id::DofsExt)->getDeviceDataPtr();
+    SEISSOL_BIND_BATCH(krnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
 
-    kernels::bindStarOperandsBatched<Cfg>(
-        krnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
-
-    krnl.W = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    krnl.extraOffset_W = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W);
-    krnl.w = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    krnl.extraOffset_w = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w);
+    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
+    kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
+    SEISSOL_BIND_BATCH(
+        krnl, W, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W));
+    SEISSOL_BIND_BATCH(
+        krnl, w, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w));
     // the relaxation in whichever shape the cells carry it, see computeAder
-    set_E(krnl,
-          const_cast<const real**>(
-              entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
-    set_extraOffset_E(krnl, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.E));
-    kernels::bindSourceOperandsBatched<Cfg>(
-        krnl,
-        const_cast<const real**>(
-            entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr()));
+    if constexpr (requires { krnl.E; }) {
+      SEISSOL_BIND_BATCH(
+          krnl, E, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.E));
+    }
+    kernels::bindSourceOperandsBatched<Cfg>(krnl, localIntegration);
 
     SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.W);
     SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.w);

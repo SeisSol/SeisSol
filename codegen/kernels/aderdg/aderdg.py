@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
 import numpy as np
-from kernels import coefficients, material
+from kernels import addressing, coefficients, material
 from kernels.basis import Basis, count, dense, shared, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -1663,6 +1663,17 @@ class ADERDGBase(ABC):
             statements.append(trace["mq"] <= matrix[self.t("ml")] * derivative["lq"])
         return statements
 
+    def overLayer(self, target, statements, tables=()):
+        """The statements of a kernel that a target runs over all cells of a
+        layer, in the order the layer stores them. The kernel on the device
+        then finds what a cell holds itself by the number of the cell, where
+        its code generator can (own_addressing, see kernels.addressing);
+        `tables` are the operands it finds through a table of pointers all the
+        same."""
+        if target != "gpu" or not self.kwargs.get("own_addressing", False):
+            return statements
+        return addressing.overLayer(statements, tables)
+
     def faceTracesStatements(self):
         """The traces of the time integral of a cell on its four faces, each in
         the cell's own parametrisation of the face (_configureFusedFaces): one
@@ -1689,6 +1700,17 @@ class ADERDGBase(ABC):
                 operands=self.faceOperands(face),
             )
         return statements
+
+    def faceCorrectorTables(self):
+        """What the kernel of the four correctors finds through tables of
+        pointers (overLayer): the traces, since a face that takes no corrector
+        reads zeros in place of them, and what the faces lift into, where that
+        is a buffer for some cells and the field for others
+        (_configureWeightAdjust)."""
+        tables = [*self.faceTraces, *self.faceTracesNeighbor]
+        if self.weightAdjustable():
+            tables.append(self.extendedQTensor())
+        return tables
 
     def faceTraceAtTime(self, coefficients):
         """The trace of the field over an interval, or at an instant, from the
@@ -1724,14 +1746,28 @@ class ADERDGBase(ABC):
                 if self.fusesFaces(target):
                     generator.add(
                         f"{prefix}faceTraces",
-                        self.faceTracesStatements(),
+                        self.overLayer(
+                            target,
+                            self.faceTracesStatements(),
+                            # among the buffers of the faces, of which not
+                            # every cell has as many
+                            tables=(
+                                [self.faceTracesBlock]
+                                if self.blocksFaceTraces()
+                                else self.faceTraces
+                            ),
+                        ),
                         target=target,
                     )
-                    generator.add(
-                        f"{prefix}faceCorrectors",
-                        self.faceCorrectorsStatements(),
-                        target=target,
-                    )
+                    correctors = self.faceCorrectorsStatements()
+                    if not self.kwargs.get("coupled", False):
+                        # otherwise, the cells with a face towards another
+                        # family of configurations run it once more by
+                        # themselves
+                        correctors = self.overLayer(
+                            target, correctors, tables=self.faceCorrectorTables()
+                        )
+                    generator.add(f"{prefix}faceCorrectors", correctors, target=target)
                 else:
                     generator.addFamily(
                         f"{prefix}faceTrace",

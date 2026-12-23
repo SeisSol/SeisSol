@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_CORE_MEMORY_BATCH_TABLE_H_
 #define SEISSOL_SRC_CORE_MEMORY_BATCH_TABLE_H_
 
+#include "BatchData.h"
 #include "Condition.h"
 #include "Core/Memory/MemoryAllocator.h"
 #include "EncodedConstants.h"
@@ -15,6 +16,7 @@
 #include <cassert>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
 #include <utility>
@@ -25,14 +27,30 @@ namespace seissol::recording {
 template <typename Type>
 class GenericTableEntry {
   using PointerType = Type*;
+  // whether the entries point to what the cells of the batch have
+  static constexpr bool HoldsPointers =
+      std::is_pointer_v<Type> && !std::is_void_v<std::remove_pointer_t<Type>>;
 
   public:
   explicit GenericTableEntry(const std::vector<Type>& userVector)
-      : hostVector_(userVector), deviceArray_(userVector, memory::Memkind::DeviceGlobalMemory) {}
+      : hostVector_(userVector), deviceArray_(userVector, memory::Memkind::DeviceGlobalMemory) {
+    if constexpr (HoldsPointers) {
+      distance_ = commonDistance(hostVector_);
+    }
+  }
 
   PointerType getDeviceDataPtr() {
     assert(deviceArray_.data() != nullptr && "requested batch has not been recorded");
     return deviceArray_.data();
+  }
+
+  /// Where a kernel finds what the entries point to: through them, or as an array, if they follow
+  /// each other at one distance (see SEISSOL_BIND_BATCH).
+  [[nodiscard]] auto getBatchData()
+    requires HoldsPointers
+  {
+    return BatchData<std::remove_pointer_t<Type>>{
+        getDeviceDataPtr(), distance_ > 0 ? hostVector_.front() : nullptr, distance_};
   }
 
   // a reference also for non-const entries: e.g. a host function enqueued on a stream still reads
@@ -44,6 +62,8 @@ class GenericTableEntry {
   private:
   std::vector<Type> hostVector_;
   memory::MemkindArray<Type> deviceArray_;
+  // see commonDistance
+  std::size_t distance_{0};
 };
 
 /// The variables of a batch (see BatchVariable). A layer records its batches in its configuration,

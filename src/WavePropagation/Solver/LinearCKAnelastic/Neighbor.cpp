@@ -38,6 +38,7 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
+#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #endif
@@ -176,7 +177,11 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
   kernels::applyFaceCorrectorsBatched<Cfg>(
       deviceCorrectorsKrnlPrototype_, table, runtime, [](auto& krnl, auto& entry) {
-        krnl.Qext = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
+        SEISSOL_BIND_BATCH(
+            krnl,
+            Qext,
+            entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(),
+            0);
       });
 
   // the flux the fault supplies on its faces; the face relations of one face are different cells
