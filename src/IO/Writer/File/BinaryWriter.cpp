@@ -58,6 +58,11 @@ void BinaryFile::openFile(const std::string& name, bool append, bool backUp) {
     // distributed writes are placed behind the current end of the file
     MPI_File_set_size(file_, 0);
   }
+  if (!append && !rootOnly_) {
+    // every rank may set the size by itself (OMPIO of Open MPI, Microsoft MPI): none writes before
+    // all of them have, or a late truncation takes away what is in the file by then
+    Mpi::mpi.barrier(comm_);
+  }
 }
 void BinaryFile::writeGlobal(const void* data, std::size_t size) {
   if (rank_ == 0) {
