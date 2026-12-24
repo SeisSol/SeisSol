@@ -115,7 +115,7 @@ SeisSol indexes the boundary conditions as follows. What each of them does is de
 
 - 1: free surface. Boundary condition; no neighbor.
 
-- 2: gravity-based free surface. Boundary condition; no neighbor. Not supported by the ``stp`` solver (see :doc:`build-parameters`).
+- 2: gravity-based free surface. Boundary condition; no neighbor. Only for a cell of a fluid, without shear modulus (see :doc:`boundary-conditions`). Not supported by the ``stp`` solver (see :doc:`build-parameters`).
 
 - 3: dynamic rupture. A dynamic rupture face between two cells.
 

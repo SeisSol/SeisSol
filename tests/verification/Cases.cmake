@@ -242,6 +242,16 @@ foreach (mesh box6-fsg box6-fsg2)
       LABELS "null;fsg")
 endforeach()
 
+# with a solid behind its surface, which has to have no shear modulus
+seissol_add_minitest(
+    NAME refused-fsg-solid
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "vanishing shear modulus"
+    LABELS "smoke;fsg;refused")
+
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
 seissol_add_minitest(

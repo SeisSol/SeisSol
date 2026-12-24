@@ -22,6 +22,15 @@ face, on any number of ranks. Where only the cell on another rank touched the fa
 take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
 rupture on several ranks whose two fluxes differ change at those faces.
 
+The free surface with gravity on a solid
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the check of the boundary conditions knows the materials of the cells)
+
+SeisSol stops at a mesh that has the free surface with gravity on a cell with a shear modulus, as
+:doc:`boundary-conditions` says: the condition holds for a fluid only. The check used to come before the
+materials were known, so that such a mesh ran, with the condition of a fluid on the solid. Give these
+faces, for example the land beside an ocean, the free surface without gravity.
+
 Boundary conditions of fused simulations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the kernels with the nodes of a face read their matrices the right way round)
