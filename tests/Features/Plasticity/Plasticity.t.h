@@ -9,6 +9,7 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
@@ -17,6 +18,7 @@
 #include "Features/Plasticity/Solver/Plasticity.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/pool.h"
+#include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -296,6 +298,42 @@ TEST_CASE_TEMPLATE("Plasticity computePlasticity leaves the cells of a fluid unc
   CHECK(cell.run([](std::size_t /*node*/) { return true; }) == 0);
   CHECK(cell.dofsUnchanged());
   CHECK(cell.plasticStrainUnchanged());
+}
+
+// The plastic moment is computed in double precision in every configuration. Its kernel
+// interpolates the plastic strain from the nodes of the plasticity to quadrature points: a constant
+// stays one.
+TEST_CASE_TEMPLATE("Plasticity interpolates the plastic strain in double precision" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  constexpr auto Variant = configIdOf<Cfg>();
+
+  alignas(Alignment) Real<Cfg> nodal[tensor::QEtaNodal<Cfg>::size()]{};
+  auto nodalView = init::QEtaNodal<Cfg>::view::create(nodal);
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    auto nodes = multisim::simtensor<Cfg>(nodalView, static_cast<int>(sim));
+    for (std::size_t node = 0; node < nodes.shape(0); ++node) {
+      nodes(node) = static_cast<Real<Cfg>>(0.1 * static_cast<double>(sim + 1));
+    }
+  }
+
+  alignas(Alignment) double projected[tensor::QEtaNodalProject<Cfg>::size()]{};
+  runtime::kernel::plProject krnl;
+  krnl.QEtaNodal = runtime::init::QEtaNodal::view(Variant, nodal);
+  krnl.QEtaNodalProject = runtime::init::QEtaNodalProject::view(Variant, projected);
+  krnl.execute(Variant);
+  auto projectedView = init::QEtaNodalProject<Cfg>::view::create(projected);
+
+  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+    CAPTURE(sim);
+    const auto nodes = multisim::simtensor<Cfg>(nodalView, static_cast<int>(sim));
+    const auto points = multisim::simtensor<Cfg>(projectedView, static_cast<int>(sim));
+    for (std::size_t point = 0; point < points.shape(0); ++point) {
+      CAPTURE(point);
+      CHECK(points(point) == doctest::Approx(static_cast<double>(nodes(0))).epsilon(1e-12));
+    }
+  }
 }
 
 TEST_CASE_TEMPLATE("The Drucker-Prager correction of a node" * doctest::test_suite("kernel"),

@@ -308,7 +308,8 @@ TEST_CASE("DR Geometry" * doctest::test_suite("dynamicrupture")) {
       CAPTURE(config);
       auto basisFunctions = getPlusMinusBasisFunctions<Cfg>(point, plusTransform, minusTransform);
 
-      constexpr double Epsilon = 1e-6;
+      // in double precision in every configuration
+      constexpr double Epsilon = 1e-12;
       for (unsigned i = 0; i < basisFunctions.plusSide.size(); ++i) {
         CHECK(basisFunctions.plusSide[i] ==
               AbsApprox(basisFunctions.minusSide[i]).epsilon(Epsilon));

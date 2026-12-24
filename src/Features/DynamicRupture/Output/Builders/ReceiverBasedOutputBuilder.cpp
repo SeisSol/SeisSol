@@ -31,7 +31,6 @@
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -433,7 +432,7 @@ void ReceiverBasedOutputBuilder::initRotationMatrices() {
 
     dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
-      using RotationMatrixViewT = yateto::DenseTensorView<2, Real<Cfg>, unsigned>;
+      using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
       auto& transform = face.transform.emplace<FaceTransform<Cfg>>();
 
       {
@@ -447,15 +446,10 @@ void ReceiverBasedOutputBuilder::initRotationMatrices() {
         symmetricTensor2RotationMatrix(faceNormal, tangent1, tangent2, rotationMatrixView, 0, 0);
       }
       {
-        // the face-aligned-to-global direction is not part of the output; it is only needed to
-        // obtain its inverse
-        std::array<Real<Cfg>, seissol::tensor::T<Cfg>::size()> faceAlignedToGlbData{};
-        auto faceAlignedToGlb = init::T<Cfg>::view::create(faceAlignedToGlbData.data());
         auto glbToFaceAligned =
-            init::Tinv<Cfg>::view::create(transform.glbToFaceAlignedData.data());
-
-        seissol::model::getFaceRotationMatrix<Cfg>(
-            faceNormal, tangent1, tangent2, faceAlignedToGlb, glbToFaceAligned);
+            init::rotateToFace<Cfg>::view::create(transform.glbToFaceAlignedData.data());
+        seissol::model::getInverseFaceRotationMatrix<Cfg>(
+            faceNormal, tangent1, tangent2, glbToFaceAligned);
       }
     });
   }
@@ -496,7 +490,7 @@ void ReceiverBasedOutputBuilder::initJacobian2dMatrices() {
 
     dispatchConfig(configOfFace(outputFace.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
-      Eigen::Matrix<Real<Cfg>, 2, 2> matrix;
+      Eigen::Matrix2d matrix;
       matrix(0, 0) = MeshTools::dot(tangent1, xab);
       matrix(0, 1) = MeshTools::dot(tangent2, xab);
       matrix(1, 0) = MeshTools::dot(tangent1, xac);

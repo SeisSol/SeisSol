@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_LINEARSLIPWEAKENINGBIMATERIAL_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_LINEARSLIPWEAKENINGBIMATERIAL_H_
 
-#include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -19,13 +18,12 @@ namespace seissol::dr::output {
 class LinearSlipWeakeningBimaterial : public ReceiverOutputImpl<LinearSlipWeakeningBimaterial> {
   public:
   template <typename Cfg>
-  Real<Cfg> computeLocalStrength(LocalInfo<Cfg>& local) {
+  double computeLocalStrength(LocalInfo<Cfg>& local) {
     return stateAt<LTSLinearSlipWeakeningBimaterial::RegularizedStrength>(local, local.gpIndex);
   }
 
   template <typename Cfg>
-  Real<Cfg> computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    using real = Real<Cfg>;
+  double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
     // The Prakash-Clifton regularization low-passes the strength, so only the fraction
     // -expm1(-(V + vStar) dt / prakashLength) of a normal stress change arrives instantaneously --
     // evaluated with the slip rate and the sub time step of the friction solve that produced the
@@ -37,10 +35,8 @@ class LinearSlipWeakeningBimaterial : public ReceiverOutputImpl<LinearSlipWeaken
       return 0.0;
     }
 
-    const auto expval = -(std::max(static_cast<real>(0.0), slipRateMagnitude) +
-                          static_cast<real>(drParameters_->vStar)) *
-                        static_cast<real>(local.deltaT) /
-                        static_cast<real>(drParameters_->prakashLength);
+    const auto expval = -(std::max(0.0, slipRateMagnitude) + drParameters_->vStar) * local.deltaT /
+                        drParameters_->prakashLength;
     return local.frictionCoefficient * -std::expm1(expval);
   }
 

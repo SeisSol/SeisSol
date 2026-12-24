@@ -20,10 +20,7 @@ def addKernels(generator, aderdg):
     mStiffnessTensor = Tensor("stiffnessTensor", (3, 3, 3, 3))
     mNormal = Tensor("mNormal", (3,))
     mArea = Scalar("mArea")
-    basisFunctionsAtPoint = Tensor("basisFunctionsAtPoint", (num3DBasisFunctions,))
-    basisFunctionDerivativesAtPoint = Tensor(
-        "basisFunctionDerivativesAtPoint", (num3DBasisFunctions, 3)
-    )
+    basisFunctionsAtSource = Tensor("basisFunctionsAtSource", (num3DBasisFunctions,))
     mInvJInvPhisAtSources = Tensor(
         "mInvJInvPhisAtSources", (num3DBasisFunctions,), alignStride=True
     )
@@ -32,7 +29,7 @@ def addKernels(generator, aderdg):
     generator.add(
         "computeMInvJInvPhisAtSources",
         mInvJInvPhisAtSources["k"]
-        <= JInv * aderdg.db.M3inv["kl"] * basisFunctionsAtPoint["l"],
+        <= JInv * aderdg.db.M3inv["kl"] * basisFunctionsAtSource["l"],
         attrs=cold_kernel_attrs(),
     )
 
@@ -73,15 +70,27 @@ def addKernels(generator, aderdg):
             aderdg.Q["kt"] <= aderdg.Q["kt"] + mInvJInvPhisAtSources["k"] * update["t"],
         )
 
-    # Receiver output
+    # Receiver output, in double precision (see Widening)
+    widening = aderdg.widening()
+    basisFunctionsAtPoint = Tensor(
+        "basisFunctionsAtPoint", (num3DBasisFunctions,), datatype=widening.datatype
+    )
+    basisFunctionDerivativesAtPoint = Tensor(
+        "basisFunctionDerivativesAtPoint",
+        (num3DBasisFunctions, 3),
+        datatype=widening.datatype,
+    )
     QAtPoint = OptionalDimTensor(
         "QAtPoint",
         aderdg.Q.optName(),
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
         (numQuantities,),
+        datatype=widening.datatype,
     )
-    evaluateDOFSAtPoint = QAtPoint["p"] <= aderdg.Q["kp"] * basisFunctionsAtPoint["k"]
+    evaluateDOFSAtPoint = (
+        QAtPoint["p"] <= widening.term(aderdg.Q["kp"]) * basisFunctionsAtPoint["k"]
+    )
     generator.add("evaluateDOFSAtPoint", evaluateDOFSAtPoint, attrs=cold_kernel_attrs())
     QDerivativeAtPoint = OptionalDimTensor(
         "QDerivativeAtPoint",
@@ -89,10 +98,11 @@ def addKernels(generator, aderdg):
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
         (numQuantities, 3),
+        datatype=widening.datatype,
     )
     evaluateDerivativeDOFSAtPoint = (
         QDerivativeAtPoint["pd"]
-        <= aderdg.Q["kp"] * basisFunctionDerivativesAtPoint["kd"]
+        <= widening.term(aderdg.Q["kp"]) * basisFunctionDerivativesAtPoint["kd"]
     )
     generator.add(
         "evaluateDerivativeDOFSAtPoint",

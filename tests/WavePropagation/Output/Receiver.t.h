@@ -39,15 +39,14 @@ Real<Cfg> velocityGradient(std::size_t sim, std::size_t i, std::size_t j) {
 /// velocity gradient above and a poison value everywhere else.
 template <typename Cfg>
 std::vector<double> evaluate(const kernels::DerivedReceiverQuantity& derived) {
-  using real = Real<Cfg>;
   using Multisim = multisim::MultisimHelperWrapper<Cfg>;
   // Larger than any entry of the velocity gradient, and finite, so that reading it does not depend
   // on how the floating-point mode treats NaN.
-  constexpr real Poison = 1000;
+  constexpr double Poison = 1000;
   // Twice the size of the tensor: whatever is read besides the velocity gradient -- another
   // quantity, or something past the end of the tensor -- is the poison value and spoils the result,
   // rather than being whatever happens to follow in memory.
-  std::vector<real> qDerivativeAtPointData(
+  std::vector<double> qDerivativeAtPointData(
       2 * static_cast<std::size_t>(tensor::QDerivativeAtPoint<Cfg>::size()), Poison);
   auto qDerivativeAtPoint =
       init::QDerivativeAtPoint<Cfg>::view::create(qDerivativeAtPointData.data());

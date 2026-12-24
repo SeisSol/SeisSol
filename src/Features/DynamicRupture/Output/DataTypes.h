@@ -10,13 +10,13 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Iterator.h"
-#include "Core/Common/Real.h"
 #include "Core/Memory/DataCollector.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "GeneratedCode/general/tensor.h"
 #include "GeneratedCode/tensor.h"
 #include "Geometry.h"
 
@@ -172,23 +172,25 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
 } // namespace seissol::dr::output
 
 namespace seissol::dr {
-/// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
-/// of its face.
-template <typename Cfg>
+// The output computes in double precision, whatever the precision of the configuration of a face:
+// the slip rate is the difference of two tractions, which are large against it.
+
+/// The basis functions at an output point on both sides of the fault, in the order of the
+/// configuration of its face.
 struct PlusMinusBasisFunctions {
-  std::vector<Real<Cfg>> plusSide;
-  std::vector<Real<Cfg>> minusSide;
+  std::vector<double> plusSide;
+  std::vector<double> minusSide;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.
 template <typename Cfg>
 struct FaceTransform {
-  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+  std::array<double, seissol::general::tensor::stressRotationMatrix::size()>
       stressGlbToDipStrikeAligned{};
-  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+  std::array<double, seissol::general::tensor::stressRotationMatrix::size()>
       stressFaceAlignedToGlb{};
-  std::array<Real<Cfg>, seissol::tensor::Tinv<Cfg>::size()> glbToFaceAlignedData{};
-  Eigen::Matrix<Real<Cfg>, 2, 2> jacobianT2d{Eigen::Matrix<Real<Cfg>, 2, 2>::Zero()};
+  std::array<double, seissol::tensor::rotateToFace<Cfg>::size()> glbToFaceAlignedData{};
+  Eigen::Matrix2d jacobianT2d{Eigen::Matrix2d::Zero()};
 };
 
 /**
@@ -221,8 +223,7 @@ struct OutputFace {
  */
 struct OutputPoint {
   std::size_t faceId{};
-  /// in the configuration of the face
-  ConfigVariantOf<PlusMinusBasisFunctions> basisFunctions;
+  PlusMinusBasisFunctions basisFunctions;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
 };

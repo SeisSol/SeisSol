@@ -86,7 +86,7 @@ void computeMInvJInvPhisAtSources(
 
   const auto transform = seissol::geometry::AffineTransform::fromMeshCell(meshId, mesh);
   const auto xiEtaZeta = transform.spaceToRef(center);
-  const auto basisFunctionsAtPoint = basis_function::SampledBasisFunctions<Real<Cfg>>(
+  const auto basisFunctionsAtSource = basis_function::SampledBasisFunctions<Real<Cfg>>(
       Cfg::ConvergenceOrder, xiEtaZeta(0), xiEtaZeta(1), xiEtaZeta(2));
 
   const double volume = MeshTools::volume(elements[meshId], vertices);
@@ -94,8 +94,8 @@ void computeMInvJInvPhisAtSources(
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::kernel::computeMInvJInvPhisAtSources krnl;
-  krnl.basisFunctionsAtPoint =
-      runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctionsAtPoint.data().data());
+  krnl.basisFunctionsAtSource =
+      runtime::init::basisFunctionsAtSource::view(Variant, basisFunctionsAtSource.data().data());
   krnl.mInvJInvPhisAtSources =
       runtime::init::mInvJInvPhisAtSources::view(Variant, mInvJInvPhisAtSources.data());
   krnl.JInv = jInv;

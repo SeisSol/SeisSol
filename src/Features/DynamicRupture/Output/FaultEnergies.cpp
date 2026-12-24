@@ -81,7 +81,7 @@ static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
 template <typename Cfg>
-std::array<Real<Cfg>, Cfg::NumSimulations>
+std::array<double, Cfg::NumSimulations>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
                       const DRFaceInformation& faceInfo,
@@ -95,7 +95,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
 
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
-  alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
+  alignas(Alignment) double tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
   alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
   alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
 
@@ -127,7 +127,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
       runtime::init::tractionInterpolated::view(Variant, tractionInterpolated);
   trKrnl.execute(Variant);
 
-  alignas(Alignment) real staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
+  alignas(Alignment) double staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
 
   runtime::dynamicRupture::kernel::accumulateStaticFrictionalWork feKrnl;
   feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, slip);
@@ -138,7 +138,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
   feKrnl.execute(Variant);
 
-  std::array<real, Cfg::NumSimulations> frictionalWorkReturn{};
+  std::array<double, Cfg::NumSimulations> frictionalWorkReturn{};
   std::copy_n(staticFrictionalWork, Cfg::NumSimulations, frictionalWorkReturn.begin());
   return frictionalWorkReturn;
 }

@@ -10,7 +10,6 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/InputAux.h"
-#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
@@ -275,21 +274,20 @@ double
 }
 
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
-    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                               const geometry::CellTransform& plusTransform,
-                               const geometry::CellTransform& minusTransform) {
+PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                                                   const geometry::CellTransform& plusTransform,
+                                                   const geometry::CellTransform& minusTransform) {
 
   Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
 
   const auto getBasisFunctions = [&point](const geometry::CellTransform& transform) {
     const auto referenceCoords = transform.spaceToRef(point);
-    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+    const basis_function::SampledBasisFunctions<double> sampler(
         Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
     return sampler.data();
   };
 
-  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  PlusMinusBasisFunctions basisFunctions{};
   basisFunctions.plusSide = getBasisFunctions(plusTransform);
   basisFunctions.minusSide = getBasisFunctions(minusTransform);
 
@@ -332,7 +330,7 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template TriangleQuadratureData<Cfg> generateTriangleQuadrature<Cfg>();                          \
   template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint,                               \
                                                 const geometry::CellTransform& transform);         \
-  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+  template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
       const geometry::CellTransform& minusTransform);

@@ -21,6 +21,7 @@ from kernels.quantities import (
     velocity_selector,
     well_formed,
 )
+from kernels.widening import Widening
 from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.input import (
     memoryLayoutFromFile,
@@ -268,6 +269,11 @@ class ADERDGBase(ABC):
         self.finishConfigure(memLayout, clones, kwargs)
         return clones
 
+    def widening(self):
+        """What takes the operands of the kernels of the output to double
+        precision, from the precision of this configuration."""
+        return Widening(self.kwargs["precision"])
+
     def starMatrix(self, dim):
         return self.db.star[dim]
 
@@ -403,12 +409,17 @@ class ADERDGBase(ABC):
         momentQQ[I,J] == \\int_{T_ref} Q_I Q_J
 
         Multiply by the Jacobi determinant to obtain the physical integral. Both
-        are exact, as opposed to evaluating at quadrature points.
+        are exact, as opposed to evaluating at quadrature points, and in double
+        precision (see Widening): the energies are sums of them that may cancel,
+        e.g. the energy of the shear in a cell under a large pressure.
 
         Note: this lives in ADERDGBase (not LinearCK), because the
         viscoelastic2 generator derives directly from ADERDGBase and would
         otherwise not get the kernels at all.
         """
+        widening = self.widening()
+        M3 = widening.constant(self.db.M3)
+
         # Only the cell integral is needed, so M3 is narrowed to its first row.
         # subselect keeps the rank and sets the extent to 1, which turns the
         # kernel from an nb x nq product into an nq one.
@@ -419,10 +430,11 @@ class ADERDGBase(ABC):
             self.Q.optPos(),
             (1, self.numQuantities()),
             alignStride=True,
+            datatype=widening.datatype,
         )
         generator.add(
             "momentQCompute",
-            momentQ["IJ"] <= self.db.M3["Ij"].subselect("I", 0) * self.Q["jJ"],
+            momentQ["IJ"] <= M3["Ij"].subselect("I", 0) * widening.term(self.Q["jJ"]),
             attrs=cold_kernel_attrs(),
         )
 
@@ -435,10 +447,12 @@ class ADERDGBase(ABC):
             self.Q.optSize(),
             self.Q.optPos(),
             (self.numQuantities(), self.numQuantities()),
+            datatype=widening.datatype,
         )
+        Q, copyQ = widening.copy(self.Q)
         generator.add(
             "momentQQCompute",
-            momentQQ["IJ"] <= self.db.M3["ij"] * self.Q["iI"] * self.Q["jJ"],
+            copyQ + [momentQQ["IJ"] <= M3["ij"] * Q["iI"] * Q["jJ"]],
             attrs=cold_kernel_attrs(),
         )
 
