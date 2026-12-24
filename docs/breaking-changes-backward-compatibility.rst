@@ -194,3 +194,18 @@ results of anisotropic media change. That holds for a medium whose axis of symme
 axis as well, since the two coefficients count in the coordinates of each face: in a transversely
 isotropic medium with a vertical axis and 10 to 20 percent of anisotropy, the Godunov states at
 faces of random directions were off by 1.6 percent (median) and by up to 4.3 percent.
+
+The Rusanov flux between two materials
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+At the faces between two materials, the Rusanov flux (``numflux`` or ``numfluxnearfault``) damps the
+jumps of what is continuous there in the exact solution: the traction, the velocity and the strain in
+the plane of the face (in a fluid: the pressure, the normal velocity and the momentum along the
+face). It used to damp the jumps of all quantities as within one material, also of the stresses in
+the plane of the face, which differ between the materials. That disturbed the stresses in the cells
+at such faces, and waves could grow without bound: in a periodic bar whose wave speeds differ by a
+factor of two, the energy grew by 16 percent every 3750 time steps (order 4, CFL 0.5). Between two
+different poroelastic materials, the Rusanov flux is now the Godunov flux. Within one material, and
+for the Godunov flux, which is the default, the results stay.

@@ -31,6 +31,7 @@
 #include "Memory/Tree/Layer.h"
 #include "Model/Common.h"
 #include "Model/CommonDatastructures.h"
+#include "Model/RusanovDamping.h"
 #include "Numerical/Eigenvalues.h"
 #include "Numerical/Transformation.h"
 #include "Parameters/ModelParameters.h"
@@ -306,19 +307,6 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
           const auto wavespeedNeighbor = material[cell].neighbor[side]->getMaxWaveSpeed();
           const auto wavespeed = std::max(wavespeedLocal, wavespeedNeighbor);
 
-          real centralFluxData[tensor::QgodLocal::size()]{};
-          real rusanovPlusData[tensor::QcorrLocal::size()]{};
-          real rusanovMinusData[tensor::QcorrNeighbor::size()]{};
-          auto centralFluxView = init::QgodLocal::view::create(centralFluxData);
-          auto rusanovPlusView = init::QcorrLocal::view::create(rusanovPlusData);
-          auto rusanovMinusView = init::QcorrNeighbor::view::create(rusanovMinusData);
-          for (size_t i = 0; i < std::min(tensor::QgodLocal::Shape[0], tensor::QgodLocal::Shape[1]);
-               i++) {
-            centralFluxView(i, i) = 0.5;
-            rusanovPlusView(i, i) = wavespeed * 0.5;
-            rusanovMinusView(i, i) = -wavespeed * 0.5;
-          }
-
           // check if we're on a face that has an adjacent cell with DR face
           const auto fluxDefault =
               isSpecialBC(side) ? modelParameters.fluxNearFault : modelParameters.flux;
@@ -341,6 +329,38 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
 
           const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
 
+          real centralFluxData[tensor::QgodLocal::size()]{};
+          real rusanovPlusData[tensor::QcorrLocal::size()]{};
+          real rusanovMinusData[tensor::QcorrNeighbor::size()]{};
+          auto centralFluxView = init::QgodLocal::view::create(centralFluxData);
+          auto rusanovPlusView = init::QcorrLocal::view::create(rusanovPlusData);
+          auto rusanovMinusView = init::QcorrNeighbor::view::create(rusanovMinusData);
+
+          // between two materials, the Rusanov flux is the Godunov flux with further damping (see
+          // Model/RusanovDamping.h)
+          const bool rusanovJump =
+              flux == parameters::NumericalFlux::Rusanov &&
+              !seissol::model::sameWaves(
+                  materialLocal, wavespeedLocal, *material[cell].neighbor[side], wavespeedNeighbor);
+          if (rusanovJump) {
+            const auto damping = seissol::model::rusanovDamping(
+                nLocalData,
+                materialLocal,
+                wavespeedLocal,
+                *dynamic_cast<model::MaterialT*>(material[cell].neighbor[side]),
+                wavespeedNeighbor);
+            seissol::model::addRusanovDamping(
+                damping, qGodLocal, qGodNeighbor, rusanovPlusView, rusanovMinusView);
+          } else {
+            for (size_t i = 0;
+                 i < std::min(tensor::QgodLocal::Shape[0], tensor::QgodLocal::Shape[1]);
+                 i++) {
+              centralFluxView(i, i) = 0.5;
+              rusanovPlusView(i, i) = wavespeed * 0.5;
+              rusanovMinusView(i, i) = -wavespeed * 0.5;
+            }
+          }
+
           kernel::computeFluxSolverLocal localKrnl;
           localKrnl.fluxScale = fluxScale;
           localKrnl.AplusT = localIntegration[cell].nApNm1[side];
@@ -348,7 +368,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
             localKrnl.fluxScale = 0;
           }
           if (flux == parameters::NumericalFlux::Rusanov) {
-            localKrnl.QgodLocal = centralFluxData;
+            localKrnl.QgodLocal = rusanovJump ? qGodLocalData : centralFluxData;
             localKrnl.QcorrLocal = rusanovPlusData;
           } else {
             localKrnl.QgodLocal = qGodLocalData;
@@ -363,7 +383,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
           neighKrnl.fluxScale = fluxScale;
           neighKrnl.AminusT = neighboringIntegration[cell].nAmNm1[side];
           if (flux == parameters::NumericalFlux::Rusanov) {
-            neighKrnl.QgodNeighbor = centralFluxData;
+            neighKrnl.QgodNeighbor = rusanovJump ? qGodNeighborData : centralFluxData;
             neighKrnl.QcorrNeighbor = rusanovMinusData;
           } else {
             neighKrnl.QgodNeighbor = qGodNeighborData;
