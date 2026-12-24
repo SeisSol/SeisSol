@@ -15,6 +15,7 @@
 #include "Parallel/Runtime/Stream.h"
 #include "Proxy/Kernel.h"
 
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <memory>
@@ -93,6 +94,15 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput {
   testKernel(data, runtime, kernel, 1);
 
   runtime->wait();
+
+  if (config.warmup > 0) {
+    const auto warmupStart = std::chrono::steady_clock::now();
+    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - warmupStart).count() <
+           config.warmup) {
+      testKernel(data, runtime, kernel, 10);
+      runtime->wait();
+    }
+  }
 
   const seissol::monitoring::FlopCounter flopCounter{};
 
