@@ -76,7 +76,9 @@ class Pinning {
   [[nodiscard]] async::as::CpuMask getCommunicationCPUMask() const;
   /**
    * @return The CPUs for the threads of this process besides the OpenMP workers and the
-   * communication thread, e.g. those that write the output; none if no CPU is free. (collective on
+   * communication thread, e.g. those that write the output; none if no CPU is free. If the only
+   * free CPU is for the communication thread, they are those of getBackgroundCPUMask() if the
+   * kernels run on a device, and else that CPU. To be called by the main thread. (collective on
    * the processes of the node)
    */
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
