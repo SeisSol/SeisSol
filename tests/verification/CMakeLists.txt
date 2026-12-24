@@ -199,6 +199,9 @@ seissol_add_minimesh(NAME periodicx72-cells-plain PRESET periodicx72
                      ARGS --topology-format identify-face --no-format-attributes)
 seissol_add_minimesh(NAME box72 PRESET box48 ARGS --cells 3,2,2)
 seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --identify x --no-check)
+# no boundary condition on one side, and one that no version of SeisSol knows
+seissol_add_minimesh(NAME box48-open PRESET box48 ARGS --bc xmin=regular --no-check)
+seissol_add_minimesh(NAME box48-unknown PRESET box48 ARGS --bc xmin=42 --no-check)
 
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}
@@ -587,7 +590,7 @@ endfunction()
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
 #                        [SCALE value|column] [ENERGIES tolerance]
-#                        [LABELS label ...])
+#                        [UNTIL time] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -603,13 +606,14 @@ endfunction()
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
-# the comparison.
+# the comparison. With UNTIL, the candidate ends at this time, and its receivers
+# are held against those of the reference up to then.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES;UNTIL"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -637,6 +641,9 @@ function(seissol_add_comparison)
   endforeach()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})
+  endif()
+  if (DEFINED CMP_UNTIL)
+    list(APPEND simulations --until ${CMP_UNTIL})
   endif()
 
   set(directory ${SEISSOL_VERIFICATION_DIR})

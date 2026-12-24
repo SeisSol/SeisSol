@@ -15,9 +15,9 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of waves and of materials
-and plasticity; :doc:`verification-exact-solutions` describes those of dynamic
-rupture.
+of the wave field and of the free surface, and its cases of waves, of materials
+and plasticity, and of runs that end early; :doc:`verification-exact-solutions`
+describes those of dynamic rupture.
 
 Running the suite
 -----------------
@@ -231,3 +231,15 @@ thresholds of ``tests/verification/cases/thresholds-plasticity.json``. The
 split itself leaves the stresses of the Maxwell body by about
 :math:`\Delta t / (2 T_v)`, 0.3 per cent in the case, which the comparison
 reports.
+
+Runs that end early
+-------------------
+
+``refused-mesh-*`` have a mesh that SeisSol has to refuse, and look for the reason
+in the log: a side without a boundary condition, or with one that SeisSol does not
+know, a period between sides that have a boundary condition, and boundary
+conditions of another length than the one SeisSol takes them for.
+``refused-fsg-solid`` has the free surface with gravity on a solid. On
+``rupture-abort-*``, the slip of the fault ends, and with it the run, by the
+criteria of ``&AbortCriteria`` for the slip rate or for the rate of the seismic
+moment, at the time they say; up to then, it writes what it writes without them.

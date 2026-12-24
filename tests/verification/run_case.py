@@ -807,6 +807,7 @@ def compare_receivers(
     kinds=RECEIVER_KINDS["all"],
     negate=(),
     scale="value",
+    until=None,
 ):
     """Compare two runs' receiver output.
 
@@ -821,6 +822,9 @@ def compare_receivers(
     or with `scale` "column", to the largest value of the column in the
     reference file, so that rounding in a value that passes through zero does
     not count as a difference of order one.
+
+    With `until`, the candidate ends at this time, and has the samples of the
+    reference up to then.
     """
     problems = []
     worst = {}
@@ -867,6 +871,12 @@ def compare_receivers(
                 problems.append(f"{name}: the headers differ in {', '.join(differing)}")
         names, rows_left = read_receiver(left[name])
         _, rows_right = read_receiver(right[name])
+        if until is not None:
+            # a volume receiver has no sample at the end of a run, a fault receiver does
+            last = kind == "faultreceiver"
+            rows_left = [
+                row for row in rows_left if row[0] < until or (last and row[0] == until)
+            ]
         if len(rows_left) != len(rows_right):
             problems.append(
                 f"{name}: {len(rows_left)} samples against {len(rows_right)}"
@@ -1751,6 +1761,7 @@ def _command_compare(args):
             kinds,
             negate=frozenset(args.negate),
             scale=args.scale,
+            until=args.until,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -4909,6 +4920,12 @@ def main(argv=None):
         default="value",
         help="relate a difference to the larger of the two values, or to the "
         "largest value of the column in the reference",
+    )
+    compare.add_argument(
+        "--until",
+        type=float,
+        metavar="TIME",
+        help="the candidate ends at this time: hold it against the reference up to then",
     )
     compare.add_argument(
         "--energies",

@@ -2504,3 +2504,69 @@ foreach (case
         LABELS "bitwise;mesh-file")
   endif()
 endforeach()
+
+# ---------------------------------------------------------------------------
+# Meshes that a run has to refuse, with the reason: a side without a boundary
+# condition, one with a boundary condition that SeisSol does not know, a period
+# between sides that have a boundary condition, and tags of 16 bits that nothing
+# says are that long.
+# ---------------------------------------------------------------------------
+
+foreach (case
+         "open|box48-open|1|the neighboring element doesn't exist"
+         "unknown|box48-unknown|1|which is not understood by this version of SeisSol"
+         "period-mpi4|box72-identify|4|but a neighboring element exists"
+         "i64|box48-i64-plain|1|broken faces in the mesh")
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 name)
+  list(GET case 1 mesh)
+  list(GET case 2 ranks)
+  list(GET case 3 reason)
+  seissol_add_minitest(
+      NAME refused-mesh-${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      STEPS 20
+      RANKS ${ranks}
+      REQUIRE equations=elastic
+      EXPECT_FAILURE "${reason}"
+      LABELS "smoke;mesh-file;refused")
+endforeach()
+
+# ---------------------------------------------------------------------------
+# The end of a run before its end time, once its rupture is over: when the slip
+# rate everywhere on the fault, or the rate of the seismic moment, has been below
+# a threshold for long enough, here for 10 steps (terminatorMaxTimePostRupture of
+# &AbortCriteria). The energy output looks at it, every 8 steps. The slip of
+# rupture-imposed-gaussian ends with step 20, and 10 steps later, the next output
+# is after step 32. The rate of the moment is that between two outputs, zero from
+# the one after step 32 on; the run counts 8 steps for that one, and ends with the
+# next. Without a threshold for the slip rate, it does not count. Up to its end, a
+# run writes what it writes without the criteria.
+# ---------------------------------------------------------------------------
+
+foreach (criterion
+         "sliprate|1|terminatorSlipRateThreshold=1.0|1.953125e-03"
+         "momentrate-mpi4|4|terminatorMomentRateThreshold=1e10|2.44140625e-03")
+  string(REPLACE "|" ";" criterion "${criterion}")
+  list(GET criterion 0 name)
+  list(GET criterion 1 ranks)
+  list(GET criterion 2 threshold)
+  list(GET criterion 3 end)
+  seissol_add_rupture(NAME rupture-abort-${name} FL 34 FAULT fault-imposed.yaml
+                      RANKS ${ranks} NO_SNAPSHOT
+                      SET "DynamicRupture.SlipRateOutputType=0"
+                          "Output.EnergyOutput=1"
+                          "Output.EnergyOutputInterval=4.8828125e-04"
+                          "AbortCriteria.terminatorMaxTimePostRupture=6.103515625e-04"
+                          "AbortCriteria.${threshold}"
+                      EXPECT_SUMMARY "simulation.aborted=1" "simulation.currentTime=${end}"
+                      LABELS abort)
+  seissol_add_comparison(
+      NAME bitwise-rupture-abort-${name}
+      REFERENCE rupture-imposed-gaussian
+      CANDIDATE rupture-abort-${name}
+      TOLERANCE 0
+      UNTIL ${end}
+      LABELS "bitwise;dr;abort")
+endforeach()
