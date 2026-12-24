@@ -52,9 +52,6 @@ struct ApplyAnalyticalSolution {
       nodesVec[i][2] = nodes[i * 3 + 2];
     }
 
-    // NOTE: not yet tested for multisim setups
-    // (only implemented to get the build to work)
-
     // the copy of the cell holds the simulations from copyId * NumSimulations on
     const auto firstSimulation =
         localData_.template get<LTS::SecondaryInformation>().copyId * Cfg::NumSimulations;

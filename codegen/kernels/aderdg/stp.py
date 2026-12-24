@@ -123,7 +123,7 @@ class STP(LinearCK):
             self.Q.optName(),
             self.Q.optSize(),
             self.Q.optPos(),
-            self.Q.shape(),
+            (self.num3DBasisFunctions(), self.numQuantities()),
             alignStride=True,
         )
         timeBasisFunctionsAtPoint = Tensor("timeBasisFunctionsAtPoint", (self.order,))
@@ -195,7 +195,7 @@ class STP(LinearCK):
                     )
                     for d in range(3):
                         derivativeSum += (
-                            self.db.kDivMT[d]["kl"].subslice("l", *modeRange(n))
+                            self.db.kDivMT[d][self.t("kl")].subslice("l", *modeRange(n))
                             * spaceTimePredictor["lqt"].subslice("l", *modeRange(n))
                             * star(d)
                         )
@@ -239,7 +239,7 @@ class STP(LinearCK):
             rhs += (
                 minus
                 * self.starMatrix(d)["qo"]
-                * self.db.kDivMT[d]["lm"]
+                * self.db.kDivMT[d][self.t("lm")]
                 * spaceTimePredictor["mqu"]
             )
         generator.add("stpTestRhs", testRhs["lou"] <= rhs)
