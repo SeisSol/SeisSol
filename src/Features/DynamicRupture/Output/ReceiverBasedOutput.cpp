@@ -499,8 +499,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
         switch (slipRateOutputType) {
         case seissol::initializer::parameters::SlipRateOutputType::TractionsAndFailure: {
-          derived().computeSlipRate(
-              local, rotatedUpdatedStress, rotatedStress, tangent1, tangent2, strike, dip);
+          projectOntoStrikeAndDip(local, tangent1, tangent2, strike, dip);
           break;
         }
         case seissol::initializer::parameters::SlipRateOutputType::VelocityDifference: {
@@ -770,9 +769,23 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
       // update stress change
       local.updatedTraction1 -= local.iniTraction1;
       local.updatedTraction2 -= local.iniTraction2;
+
+      // the shear block of eta is a multiple of the identity for every material with an isotropic
+      // frame -- poroelasticity included, where the fluid column does not reach the shear rows
+      const auto& impAndEta =
+          local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
+      local.slipRateTangent1 =
+          -impAndEta.invEtaS * (local.updatedTraction1 - local.faceAlignedStress12);
+      local.slipRateTangent2 =
+          -impAndEta.invEtaS * (local.updatedTraction2 - local.faceAlignedStress13);
     } else {
       local.updatedTraction1 = local.faceAlignedStress12;
       local.updatedTraction2 = local.faceAlignedStress13;
+
+      // Not the difference of the two tractions, which need not be zero: the compiler may compute
+      // the same value twice, once with fused operations and once without.
+      local.slipRateTangent1 = 0.0;
+      local.slipRateTangent2 = 0.0;
     }
   }
 }
@@ -814,8 +827,6 @@ void ReceiverOutputImpl<Derived>::applySlipRate(LocalInfo<Cfg>& local,
 template <typename Derived>
 template <typename Cfg>
 void ReceiverOutputImpl<Derived>::projectOntoStrikeAndDip(LocalInfo<Cfg>& local,
-                                                          double alongTangent1,
-                                                          double alongTangent2,
                                                           const std::array<double, 3>& tangent1,
                                                           const std::array<double, 3>& tangent2,
                                                           const std::array<double, 3>& strike,
@@ -824,40 +835,10 @@ void ReceiverOutputImpl<Derived>::projectOntoStrikeAndDip(LocalInfo<Cfg>& local,
   local.slipRateDip = 0.0;
 
   for (size_t i = 0; i < 3; ++i) {
-    const double component = alongTangent1 * tangent1[i] + alongTangent2 * tangent2[i];
+    const double component =
+        local.slipRateTangent1 * tangent1[i] + local.slipRateTangent2 * tangent2[i];
     local.slipRateStrike += component * strike[i];
     local.slipRateDip += component * dip[i];
-  }
-}
-
-template <typename Derived>
-template <typename Cfg>
-void ReceiverOutputImpl<Derived>::computeSlipRate(
-    LocalInfo<Cfg>& local,
-    [[maybe_unused]] const std::array<double, 6>& rotatedUpdatedStress,
-    [[maybe_unused]] const std::array<double, 6>& rotatedStress,
-    [[maybe_unused]] const std::array<double, 3>& tangent1,
-    [[maybe_unused]] const std::array<double, 3>& tangent2,
-    [[maybe_unused]] const std::array<double, 3>& strike,
-    [[maybe_unused]] const std::array<double, 3>& dip) {
-
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // updateLocalTractions resolves the slip direction along with the magnitude, so all that is
-    // left is the rotation onto strike and dip. Recovering the slip rate from the traction
-    // difference instead would have to invert the full eta, fault-normal row included, since the
-    // shear slip also changes the normal traction.
-    projectOntoStrikeAndDip(
-        local, local.slipRateTangent1, local.slipRateTangent2, tangent1, tangent2, strike, dip);
-  } else {
-    // the shear block of eta is a multiple of the identity for every material with an isotropic
-    // frame -- poroelasticity included, where the fluid column does not reach the shear rows -- so
-    // a scalar is exact and the order of scaling and rotation does not matter
-    const auto& impAndEta =
-        local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
-    local.slipRateStrike = -impAndEta.invEtaS * (rotatedUpdatedStress[QuantityIndices::XY] -
-                                                 rotatedStress[QuantityIndices::XY]);
-    local.slipRateDip = -impAndEta.invEtaS * (rotatedUpdatedStress[QuantityIndices::XZ] -
-                                              rotatedStress[QuantityIndices::XZ]);
   }
 }
 

@@ -198,8 +198,8 @@ class ReceiverOutputImpl : public ReceiverOutput {
 
     double slipRateStrike{};
     double slipRateDip{};
-    /// slip rate in the fault-local frame, filled where the friction reconstruction resolves the
-    /// slip direction itself instead of inheriting it from the trial traction
+    /// slip rate in the fault-local frame, as the friction reconstruction resolves it; exactly zero
+    /// where the fault holds
     double slipRateTangent1{};
     double slipRateTangent2{};
 
@@ -289,14 +289,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     return 0.0;
   }
   template <typename Cfg>
-  void computeSlipRate(LocalInfo<Cfg>& local,
-                       const std::array<double, 6>& /*rotatedUpdatedStress*/,
-                       const std::array<double, 6>& /*rotatedStress*/,
-                       const std::array<double, 3>& /*tangent1*/,
-                       const std::array<double, 3>& /*tangent2*/,
-                       const std::array<double, 3>& /*strike*/,
-                       const std::array<double, 3>& /*dip*/);
-  template <typename Cfg>
   void outputSpecifics(const std::shared_ptr<ReceiverOutputData>& data,
                        const LocalInfo<Cfg>& local,
                        size_t outputSpecifics,
@@ -318,28 +310,28 @@ class ReceiverOutputImpl : public ReceiverOutput {
                        std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
-  /// The tractions after the friction solve, from the strength and its slope by the normal
-  /// traction; the friction laws that set the slip rate otherwise provide their own.
+  /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
+  /// strength and its slope by the normal traction; the friction laws that set the slip rate
+  /// otherwise provide their own. A fault that holds has a slip rate of exactly zero.
   template <typename Cfg>
   static void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope);
-  /// The tractions and the fault-normal velocity that the slip rate (slipRate1, slipRate2) along
-  /// (tangent1, tangent2) leaves of the Godunov state.
+  /// Sets the slip rate along (tangent1, tangent2), and the tractions and the fault-normal velocity
+  /// that it leaves of the Godunov state.
   template <typename Cfg>
   static void applySlipRate(LocalInfo<Cfg>& local, double slipRate1, double slipRate2);
   template <typename Cfg>
   double computeRuptureVelocity(const Eigen::Matrix2d& jacobiT2d, const LocalInfo<Cfg>& local);
+  /// The slip rate along strike and dip as the jump of the velocity.
   template <typename Cfg>
   static void computeSlipRate(LocalInfo<Cfg>& local,
                               const std::array<double, 3>& tangent1,
                               const std::array<double, 3>& tangent2,
                               const std::array<double, 3>& strike,
                               const std::array<double, 3>& dip);
-  /// Writes a fault plane vector given in the (tangent1, tangent2) frame to the slip rate along
-  /// strike and dip.
+  /// The slip rate along strike and dip from the one along (tangent1, tangent2) that the friction
+  /// solve has set.
   template <typename Cfg>
   static void projectOntoStrikeAndDip(LocalInfo<Cfg>& local,
-                                      double alongTangent1,
-                                      double alongTangent2,
                                       const std::array<double, 3>& tangent1,
                                       const std::array<double, 3>& tangent2,
                                       const std::array<double, 3>& strike,
