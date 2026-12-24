@@ -252,6 +252,12 @@ add_library(seissol-kernel-lib
   ${SEISSOL_CODEGEN_KERNELS}
 )
 
+# Some kernels take square roots, at the points of a damaged cell for instance: GCC and Clang compute
+# several of them at once only if a root need not set errno.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -fno-math-errno)
+endif()
+
 if (WARNINGS_AS_ERRORS)
   # what the generated code looks like is up to yateto and the GEMM generators
   set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -Wno-error)
