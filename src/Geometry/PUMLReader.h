@@ -14,6 +14,7 @@
 #include "MeshReader.h"
 #include "Parallel/MPI.h"
 
+#include <Eigen/Dense>
 #include <PUML/DataHandle.h>
 #include <PUML/PUML.h>
 #include <PUML/RaggedBuffer.h>
@@ -119,6 +120,14 @@ struct HighOrderArrays {
   PUML::RaggedHandle<double> nodes;
 };
 
+/**
+ * Where the run has the point @p point of its mesh file: displaced by @p displacement first, and
+ * multiplied by @p scaling then (see MeshParameters).
+ */
+Eigen::Vector3d transformedPoint(const double* point,
+                                 const Eigen::Vector3d& displacement,
+                                 const Eigen::Matrix3d& scaling);
+
 /// The local vertex order of a cell: entry k is the slot, in the vertex list of the cell as the
 /// mesh file gives it, of the vertex that SeisSol uses as local vertex k.
 using VertexOrder = std::array<std::uint8_t, Cell::NumVertices>;
@@ -149,7 +158,7 @@ auto boundaryFormatOf(hid_t file) -> seissol::initializer::parameters::BoundaryF
 
 /**
  * The topology format of the open mesh file @p file : the one its attribute topology-format names,
- * or else the one the attributes identify or topology imply. Needs no MPI.
+ * or else the one that /identify or /topology implies, if the file has one of them. Needs no MPI.
  */
 auto topologyFormatOf(hid_t file) -> seissol::initializer::parameters::TopologyFormat;
 
@@ -190,6 +199,11 @@ class PUMLReader : public seissol::geometry::MeshReader {
   /// the straight-sided one for the scheme
   static constexpr double StraightTolerance = 1e-8;
 
+  /**
+   * Reads the mesh, displaced by @p displacement and multiplied by @p scaling then (see
+   * transformedPoint), clusters its cells with @p clustering , and partitions them by the weights
+   * of @p weightModel .
+   */
   PUMLReader(const std::string& meshFile,
              const std::string& partitioningLib,
              const seissol::FaceMap& faceMap,
@@ -199,7 +213,9 @@ class PUMLReader : public seissol::geometry::MeshReader {
                  seissol::initializer::parameters::TopologyFormat::Geometric,
              initializer::Clustering* clustering = nullptr,
              initializer::VertexWeightModel* weightModel = nullptr,
-             double tpwgt = 1.0);
+             double tpwgt = 1.0,
+             const Eigen::Vector3d& displacement = Eigen::Vector3d::Zero(),
+             const Eigen::Matrix3d& scaling = Eigen::Matrix3d::Identity());
 
   bool inlineTimestepCompute() const override;
   bool inlineClusterCompute() const override;

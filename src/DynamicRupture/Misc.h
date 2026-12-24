@@ -192,6 +192,17 @@ SEISSOL_HOSTDEVICE constexpr T magnitude(T t1, Tn... tn) {
   return std::sqrt(square(t1, tn...));
 }
 
+/**
+ * The factor that scales a vector of the given magnitude to a unit vector. It is zero for a vector
+ * that vanishes, and also for a subnormal magnitude, whose reciprocal can overflow.
+ */
+#pragma omp declare simd
+template <typename T>
+SEISSOL_HOSTDEVICE constexpr T inverseMagnitude(T magnitude) {
+  return magnitude >= std::numeric_limits<T>::min() ? static_cast<T>(1.0) / magnitude
+                                                    : static_cast<T>(0.0);
+}
+
 #pragma omp declare simd
 template <typename T>
 SEISSOL_HOSTDEVICE constexpr T clamp(T value, T minval, T maxval) {
@@ -362,6 +373,28 @@ inline std::array<Real<Cfg>, 6>
     }
   }
   return stress;
+}
+
+/**
+ * The pore pressure that the stress sources give the medium at a fault point at the given time,
+ * summed as in stressAtTime; it is zero unless the medium is porous.
+ *
+ * @param[in] sources the pore pressure of every source of the face, at this point
+ */
+template <typename Cfg>
+inline Real<Cfg> pressureAtTime(const Real<Cfg> (*sources)[misc::NumPaddedPoints<Cfg>],
+                                const Real<Cfg> (*riseTimes)[misc::NumPaddedPoints<Cfg>],
+                                const Real<Cfg> (*onsets)[misc::NumPaddedPoints<Cfg>],
+                                std::uint32_t sourceCount,
+                                std::uint32_t pointIndex,
+                                Real<Cfg> time) {
+  Real<Cfg> pressure{};
+  for (std::uint32_t source = 0; source < sourceCount; ++source) {
+    pressure += sources[source][pointIndex] *
+                stressSourceFraction<Real<Cfg>>(
+                    time, riseTimes[source][pointIndex], onsets[source][pointIndex]);
+  }
+  return pressure;
 }
 } // namespace seissol::dr
 

@@ -13,6 +13,65 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since a rank knows the types of all faces of its ghost cells)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.
+
+The free surface with gravity on a solid
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the check of the boundary conditions knows the materials of the cells)
+
+SeisSol stops at a mesh that has the free surface with gravity on a cell with a shear modulus, as
+:doc:`boundary-conditions` says: the condition holds for a fluid only. The check used to come before the
+materials were known, so that such a mesh ran, with the condition of a fluid on the solid. Give these
+faces, for example the land beside an ocean, the free surface without gravity.
+
+Boundary conditions of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the kernels with the nodes of a face read their matrices the right way round)
+
+With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
+gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
+run of its own now.
+
+Displaced and scaled meshes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol moves a mesh as soon as it has read it)
+
+The time steps, the clusters of local time stepping and the weights of the partitioning follow from the
+mesh as ``displacement`` and ``scalingmatrixx``, ``y`` and ``z`` place it. They came from the mesh as the
+file has it, so that a mesh in kilometers, scaled by 1000, took 1000 times as many time steps as it
+needed, and one that was scaled down took steps beyond the limit of stability. The versions 1.3.1 and
+1.3.2 do not have this fault. A mesh that the scaling mirrors runs now, too.
+
+The pore pressure on a fault in a porous medium
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the fault output and the initial state take the pore pressure of the medium)
+
+In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
+on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
+fault file) and that of the waves. The slip rates and the shear tractions of the fault output
+(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
+agree with the slip and the peak slip rate next to them. The initial state variable of the
+rate-and-state laws and the initial strength of the Prakash-Clifton regularization (FL=6) used to
+leave it out as well, so that the rupture changes with these laws where the initial state or a
+nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
+
+The Prakash-Clifton regularization in anisotropic media
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the regularized strength follows the normal stress that the slip changes)
+
+In an anisotropic medium, the slip changes the normal stress on the fault. With the Prakash-Clifton
+regularization (FL=6), the regularized strength follows the normal stress with that change now. It
+used to follow the one without it, so that the results change: by about 3 per cent in the slip rate
+in the verification case ``fault1d-anisotropic-lsw-regularized``, whose medium is strongly
+anisotropic. In isotropic media, the slip leaves the normal stress as it is, and the results stay.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

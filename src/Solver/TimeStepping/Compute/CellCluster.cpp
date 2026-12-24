@@ -505,15 +505,22 @@ void CellCluster<Cfg>::computeNeighboringIntegrationDevice(
   }
 
   if (settings_.integrate) {
-    const ConditionalKey key = ConditionalKey(*KernelNames::Time);
+    static_assert(tensor::QIntegral<Cfg>::Size == tensor::Q<Cfg>::Size,
+                  "The integrals are stored as the unknowns are.");
+    // the batch of all cells of the layer (see LocalIntegrationRecorder)
+    const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
     if (table.contains(key)) {
-      auto entry = table.at(key);
-      device_.algorithms().accumulateBatchedData(
-          const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr()),
-          entry.get<real*>(inner_keys::Wp::Id::Integrals)->getDeviceDataPtr(),
-          tensor::Q<Cfg>::Size,
-          entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize(),
-          streamRuntime_.stream());
+      auto& entry = table.at(key);
+
+      // Note: this kernel doesn't require tmp. memory
+      kernel::gpu_integrateDofs<Cfg> krnl;
+      krnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+      krnl.timestep = timeStepWidth;
+      krnl.Q =
+          const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr());
+      krnl.QIntegral = entry.get<real*>(inner_keys::Wp::Id::Integrals)->getDeviceDataPtr();
+      krnl.streamPtr = streamRuntime_.stream();
+      krnl.execute();
     }
   }
 

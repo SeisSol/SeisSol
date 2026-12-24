@@ -73,6 +73,43 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;mpi;threads;taskgraph")
 
+# The outputs of the wave field and of the free surface, against receivers at
+# their points; on box48-relabel, where the free surface takes every side of a
+# cell. On two ranks, each writes its part of the output.
+seissol_add_output_check(
+    NAME output-box48
+    MESH box48-relabel
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS smoke)
+seissol_add_output_check(
+    NAME output-box48-mpi2
+    MESH box48-relabel
+    RANKS 2
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;mpi")
+# a checkpoint carries the time integrals and the displacements
+seissol_add_output_check(
+    NAME output-box48-restart
+    MESH box48-relabel
+    RESTART 8
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;checkpoint")
+# with local time stepping, every cell adds up its own time steps
+seissol_add_output_check(
+    NAME output-box48-lts
+    MESH box48-lts
+    LTS
+    TOLERANCE 0.1
+    SINGLE_TOLERANCE 0.1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    LABELS "smoke;lts")
+
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
 # reaches less than 1 Pa, where the material yields at about 5 MPa. The case
@@ -204,6 +241,16 @@ foreach (mesh box6-fsg box6-fsg2)
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
+
+# with a solid behind its surface, which has to have no shear modulus
+seissol_add_minitest(
+    NAME refused-fsg-solid
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "vanishing shear modulus"
+    LABELS "smoke;fsg;refused")
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
@@ -1069,6 +1116,21 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
+# flux by default), on all faces but those of the fault: a rank has to take it as well where only
+# the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
+seissol_add_rupture(NAME rupture-lsw-mixedflux FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'")
+seissol_add_rupture(NAME rupture-lsw-mixedflux-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET "equations.numflux='rusanov'"
+                    LABELS mpi)
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-mixedflux-mpi4
+    REFERENCE rupture-lsw-mixedflux
+    CANDIDATE rupture-lsw-mixedflux-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # The copy and interior layers of each cluster combined (SEISSOL_ICCOMBINE, with a threshold above
 # the cells of any cluster here, see combineCopyInterior): the interior cells follow the copy cells
 # into the copy layer, and the fault faces of the copy layer join those of the interior layer,
@@ -1457,6 +1519,9 @@ seissol_add_fault1d(NAME fault1d-lsw FL 16 FAULT fault1d-lsw.yaml
 seissol_add_fault1d(NAME fault1d-lsw-forced FL 16 FAULT fault1d-lsw-forced.yaml
                     SET ${SEISSOL_NO_NUCLEATION} "DynamicRupture.t_0=3.125e-02"
                     LABELS convergence)
+# neither strength nor traction before the nucleation loads the fault
+seissol_add_fault1d(NAME fault1d-lsw-unstressed FL 16 FAULT fault1d-lsw-unstressed.yaml
+                    LABELS convergence)
 seissol_add_fault1d(NAME fault1d-lsw-tpapprox FL 1058 FAULT fault1d-lsw.yaml
                     LABELS convergence)
 # the radiation damping of two media; across a fault that slips uniformly, the
@@ -1502,6 +1567,12 @@ seissol_add_fault1d(NAME fault1d-anisotropic-lsw FL 16 FAULT fault1d-lsw-oblique
 seissol_add_fault1d(NAME fault1d-anisotropic-lsw-bimaterial FL 16
                     FAULT fault1d-lsw-oblique.yaml MESH fault1d-bimaterial
                     MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    LABELS convergence)
+# FL=6 on the mesh of one medium: the strength follows the normal stress that the slip changes
+seissol_add_fault1d(NAME fault1d-anisotropic-lsw-regularized FL 6
+                    FAULT fault1d-lsw-oblique.yaml
+                    MATERIAL material-fault1d-anisotropic.yaml REQUIRE equations=anisotropic
+                    SET "DynamicRupture.pc_vstar=0.1" "DynamicRupture.pc_prakashLength=0.1"
                     LABELS convergence)
 seissol_add_fault1d(NAME fault1d-anisotropic-rs-aging FL 3 FAULT fault1d-rs-aging-oblique.yaml
                     STEPS 2048 SET ${SEISSOL_RS}
@@ -1552,14 +1623,12 @@ seissol_add_fault1d(NAME fault1d-viscoelastic-imposed FL 33 FAULT fault1d-impose
 # of the rupture, and the damping rises by 5 per cent as it relaxes; the
 # outflow planes reflect 2.5 per cent of what arrives below that frequency. In
 # material-poroelastic.yaml, it lies at 17 kHz, and the fluid follows within a
-# fraction of a step (fault1d-poroelastic-lsw-stiff). The faults take the pore
-# pressure on them, which a porous medium reads (fault1d-*-porous.yaml). With
-# thermal pressurization, the friction acts on the normal stress less the pore
-# pressure of the medium on the fault and that of the shear zone; a fault that
-# slips uniformly leaves the former at zero, so that fault1d-poroelastic-rs-fvw-tp
-# holds the latter in the medium that relaxes. The energy output books the
-# kinetic energy of the pore fluid and the dissipation of Darcy's friction as
-# well.
+# fraction of a step (fault1d-poroelastic-lsw-stiff). The faults take a pore
+# pressure as well (fault1d-*-porous.yaml), which lowers the normal stress that
+# the friction acts on, as that of the shear zone does with thermal
+# pressurization; a fault that slips uniformly leaves the former as the initial
+# state and the nucleation give it. The energy output books the kinetic energy of
+# the pore fluid and the dissipation of Darcy's friction as well.
 seissol_add_fault1d(NAME fault1d-poroelastic-lsw FL 16 FAULT fault1d-lsw-porous.yaml
                     MESH fault1d-long MATERIAL material-fault1d-poroelastic.yaml
                     REQUIRE equations=poroelastic
@@ -1677,6 +1746,17 @@ seissol_add_fault1d(NAME fault1d-rs-fvw-tp-lts FL 103 FAULT fault1d-rs-fvw-tp.ya
                     SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
                         ${SEISSOL_ENERGY_AT_END}
                     LABELS "convergence;lts")
+
+# A fault that crosses from one configuration to another: on both sides of it, two
+# thirds of the cells compute in order 4 (see minimesh.py, fault1d-across). All of
+# the fault slips alike, so the exact solution holds for the faces of either, and
+# the receivers, the elementwise output and the energies hold values of both.
+seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fault1d-across
+                    MATERIAL material-interaction-solid-uniform.yaml
+                    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+                    SET "equations.ConfigMap='2:elastic-o4-f64'"
+                        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;interaction")
 
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
@@ -1920,3 +2000,657 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# ---------------------------------------------------------------------------
+# Waves with an exact solution, apart from the planar wave of the convergence
+# cases (seissol_add_wave). They hold what no periodic mesh reaches: the
+# analytical boundary condition, the free surface with gravity, the interface
+# of a solid and a fluid, and the derived quantities of the receivers and the
+# energies of the water in the energy output. The thresholds of all of them are
+# in cases/thresholds-waves.json.
+# ---------------------------------------------------------------------------
+
+# The planar wave oblique to the mesh, with the rotation and the strain rate at
+# the receivers and with the energies, which the period of the mesh makes those
+# of a whole number of waves.
+seissol_add_wave(
+    NAME wave-planar
+    MESH periodic162
+    INITIAL Planarwave
+    STEPS 128
+    ANALYSIS
+    ENERGIES 9.765625e-04
+    REQUIRE equations=elastic|acoustic
+    SET "IniCondition.kVec=0.06283185307179587 0.06283185307179587 0.0")
+
+# A pulse of a P wave and one of an S wave, which are inside the mesh in part at
+# the start, enter through the boundary and leave through it.
+set(SEISSOL_PULSE
+    MESH skew48-analytical
+    INITIAL Travelling
+    STEPS 512
+    SET "IniCondition.kVec=0.028 0.014 -0.028" "IniCondition.origin=-40.0 -20.0 40.0")
+seissol_add_wave(
+    NAME wave-travelling
+    ${SEISSOL_PULSE} "IniCondition.ampField=0 0 0 0 0 0 0.5 0 1.0"
+    REQUIRE equations=elastic)
+seissol_add_wave(
+    NAME wave-travelling-acoustic
+    ${SEISSOL_PULSE} "IniCondition.ampField=0 0 0 1.0"
+    REQUIRE equations=acoustic)
+
+# The modes of an ocean over a rigid bottom: the gravity wave of its surface,
+# whose energy lies in the surface that it lifts, and two modes of sound, which
+# hardly move it.
+foreach (mode 0 1 2)
+  seissol_add_wave(
+      NAME wave-ocean${mode}
+      MESH ocean96
+      INITIAL Ocean_${mode}
+      STEPS 512
+      TIMESTEP 7.8125e-03
+      MATERIAL material-ocean.yaml
+      RECEIVERS receiver-ocean.dat
+      ANALYSIS
+      ENERGIES 0.125
+      REQUIRE equations=elastic|acoustic
+      SET "equations.GravitationalAcceleration=9.81e-3"
+      LABELS fsg)
+endforeach()
+
+# The Scholte wave along the interface of a solid and a fluid, and the wave that
+# meets such an interface at an angle, with the reflected one and the two that
+# it sends into the solid. Their exact solutions hold for the media of their
+# material files; the elastic configurations take the fluid as a solid without
+# shear modulus.
+foreach (scenario Scholte:scholte108 Snell:snell48)
+  string(REPLACE ":" ";" scenario ${scenario})
+  list(GET scenario 0 initial)
+  list(GET scenario 1 mesh)
+  string(TOLOWER ${initial} name)
+  seissol_add_minitest(
+      NAME wave-${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-${name}.yaml
+      STEPS 512
+      TIMESTEP 9.765625e-04
+      THRESHOLDS thresholds-waves.json
+      THRESHOLDS_BY case
+      REQUIRE equations=elastic
+      SET "IniCondition.cICType='${initial}'" "Output.RFileName='receiver-interface.dat'"
+      FILES receiver-interface.dat
+      ACTIVITY "v1:1e-3"
+      NO_SNAPSHOT
+      LABELS "waves;interaction")
+endforeach()
+
+# ---------------------------------------------------------------------------
+# Local time stepping, by the parameters that set up the clusters: a planar wave
+# at an angle through a box of thin and thick layers, whose cells could step 1,
+# 3.5 and 6.4 times as far as the thinnest, with the exact solution at the
+# sides, is as close to it as with one cluster. What a parameter does to the
+# clusters shows in the cell updates they save (SPEEDUP); with the rate 2, that
+# is half of them. The thresholds are in cases/thresholds-waves.json, one for all
+# clusterings of a mesh. The time steps are 0.8 times as long as elsewhere: with
+# CFL = 0.5, the waves in a viscoelastic medium grow in order 6, with one cluster
+# as well.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_LTS_WAVE
+    PARAMETERS wave.par
+    STEPS 128
+    THRESHOLDS thresholds-waves.json
+    THRESHOLDS_BY mesh
+    LTS
+    FILES receiver-lts.dat
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "lts;waves"
+    SET "Discretization.CFL=0.4"
+        "IniCondition.kVec=0.05 0.03 -0.02"
+        "Output.RFileName='receiver-lts.dat'")
+
+# one cluster, for the error of the others to be compared with
+seissol_add_minitest(
+    NAME lts-none
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 1
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=1")
+seissol_add_minitest(
+    NAME lts-rate2
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+# two clusters, of 24 and 96 cells
+seissol_add_minitest(
+    NAME lts-rate3
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2.14286
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=3")
+# a rate for each pair of clusters
+seissol_add_minitest(
+    NAME lts-rates-3-2
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS='3 2'")
+# the search over the rates finds the same
+seissol_add_minitest(
+    NAME lts-lattice
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsClusteringSearch='lattice'")
+# two clusters instead of three: by the parameter, and as they may cost half as
+# much again
+seissol_add_minitest(
+    NAME lts-max-clusters
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 1.66667
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsMaxNumberOfClusters=2")
+seissol_add_minitest(
+    NAME lts-merged
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 1.66667
+    ${SEISSOL_LTS_WAVE}
+        "Discretization.LtsAutoMergeClusters=1"
+        "Discretization.LtsAllowedRelativePerformanceLossAutoMerge=0.5")
+# the cells next to the thinnest could step 1.86 times as far, which is too
+# little for a cluster of their own, unless all time steps are 0.92 times as
+# long
+seissol_add_minitest(
+    NAME lts-near
+    MESH lts120-near
+    REQUIRE equations=elastic
+    SPEEDUP 1.36364
+    ${SEISSOL_LTS_WAVE})
+seissol_add_minitest(
+    NAME lts-wiggle
+    MESH lts120-near
+    REQUIRE equations=elastic
+    SPEEDUP 1.84
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsWiggleFactorMin=0.51")
+
+# the clusters are those of the whole mesh, and the results the same bits
+seissol_add_minitest(
+    NAME lts-rate2-mpi4
+    MESH lts120
+    RANKS 4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-rate2-mpi4
+    REFERENCE lts-rate2
+    CANDIDATE lts-rate2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts")
+seissol_add_minitest(
+    NAME lts-rates-3-2-mpi4
+    MESH lts120
+    RANKS 4
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS='3 2'")
+seissol_add_comparison(
+    NAME bitwise-lts-rates-3-2-mpi4
+    REFERENCE lts-rates-3-2
+    CANDIDATE lts-rates-3-2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts")
+
+# The gravity wave of the ocean, where the cells at the surface step in two
+# clusters. It grows in order 6 with CFL = 0.5, too.
+seissol_add_wave(
+    NAME wave-ocean0-lts
+    MESH ocean120-lts
+    INITIAL Ocean_0
+    STEPS 512
+    TIMESTEP 7.8125e-03
+    LTS
+    SPEEDUP 1.66667
+    MATERIAL material-ocean.yaml
+    RECEIVERS receiver-ocean.dat
+    ANALYSIS
+    ENERGIES 0.125
+    REQUIRE equations=elastic|acoustic
+    SET "equations.GravitationalAcceleration=9.81e-3" "Discretization.CFL=0.4"
+    LABELS "fsg;lts")
+
+# ---------------------------------------------------------------------------
+# The mesh in the parts of a graph partitioner, by the weights of the cells that
+# LtsWeightTypeId names, and by the cost of the cells that two short runs before
+# the actual one measure, instead of in the order of the file: the same bits.
+# ---------------------------------------------------------------------------
+
+if (NOT GRAPH_PARTITIONING_LIBS STREQUAL "none")
+  set(SEISSOL_PARTITIONINGS "")
+  foreach (weights exponential:0 balanced:1 encoded:2)
+    string(REPLACE ":" ";" weights ${weights})
+    list(GET weights 0 name)
+    list(GET weights 1 id)
+    list(APPEND SEISSOL_PARTITIONINGS ${name})
+    set(SEISSOL_PARTITIONING_${name} "Discretization.LtsWeightTypeId=${id}")
+  endforeach()
+  list(APPEND SEISSOL_PARTITIONINGS measured)
+  set(SEISSOL_PARTITIONING_measured "Discretization.VertexWeightCycles=2"
+      "Discretization.VertexWeightCycleSteps=2")
+  set(SEISSOL_PARTITIONING_LOG_measured "Partition cycle 2 of 2")
+  foreach (name ${SEISSOL_PARTITIONINGS})
+    seissol_add_minitest(
+        NAME lts-partition-${name}-mpi4
+        MESH lts120
+        RANKS 4
+        REQUIRE equations=elastic
+        SPEEDUP 2
+        EXPECT_LOG "Using the (?!None)[A-Za-z]+ partition library"
+                   ${SEISSOL_PARTITIONING_LOG_${name}}
+        ${SEISSOL_LTS_WAVE} "MeshNml.PartitioningLib='Default'"
+            ${SEISSOL_PARTITIONING_${name}})
+    seissol_add_comparison(
+        NAME bitwise-lts-partition-${name}-mpi4
+        REFERENCE lts-rate2
+        CANDIDATE lts-partition-${name}-mpi4
+        TOLERANCE 0
+        LABELS "bitwise;mpi;lts;partition")
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# The communication thread, which advances the exchange between the ranks while
+# their threads compute; elsewhere, they poll where the machine has no CPU to
+# spare. Here, the thread shares the first two CPUs with them, so that there is
+# one on every machine. The results are the same bits.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_COMMTHREAD_CASE
+    RANKS 2
+    EXPECT_SUMMARY "parallel.commThread=1"
+    ENV "SEISSOL_COMMTHREAD=1" "SEISSOL_FREE_CPUS_MASK=0-1,0-1")
+seissol_add_minitest(
+    NAME smoke-box48-commthread-mpi2
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;commthread"
+    ${SEISSOL_COMMTHREAD_CASE})
+seissol_add_comparison(
+    NAME bitwise-box48-commthread-mpi2
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;commthread")
+seissol_add_minitest(
+    NAME lts-rate2-commthread-mpi2
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_COMMTHREAD_CASE}
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-rate2-commthread-mpi2
+    REFERENCE lts-rate2
+    CANDIDATE lts-rate2-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts;commthread")
+
+# ---------------------------------------------------------------------------
+# The receivers in HDF5 files instead of a text file each. A table there holds
+# the receivers of all ranks, a row for each of them and each simulation, and
+# columns beside it state what the header of a text file does; run_case.py writes
+# the text files from them, which have to be those of SeisSol to the byte. The
+# tables grow by several writes, of 7 (volume) and 5 (fault) samples, which do
+# not divide the samples of the run. In a run of a solid and a fluid, receivers
+# differ in what they record, and the ones of each go into a table of their own.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_HDF5_RECEIVERS
+    "Output.ReceiverFormat='hdf5'"
+    "Output.ReceiverOutputInterval=4.2724609375e-04")
+set(SEISSOL_HDF5_FAULTRECEIVERS
+    "Pickpoint.format='hdf5'"
+    "Pickpoint.outputinterval=3.0517578125e-04")
+seissol_add_minitest(
+    NAME smoke-box48-hdf5-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET ${SEISSOL_HDF5_RECEIVERS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;hdf5")
+seissol_add_comparison(
+    NAME bitwise-box48-hdf5-mpi4
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;hdf5")
+seissol_add_rupture(NAME rupture-lsw-hdf5-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET ${SEISSOL_HDF5_RECEIVERS} ${SEISSOL_HDF5_FAULTRECEIVERS}
+                    LABELS "mpi;hdf5")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-hdf5-mpi4
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;hdf5")
+seissol_add_rupture(NAME rupture-lsw-copies-hdf5 FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.SimCount=${SEISSOL_COPIES_SIMULATIONS}"
+                        ${SEISSOL_HDF5_RECEIVERS} "Output.receiversamplechunk=3"
+                        ${SEISSOL_HDF5_FAULTRECEIVERS} "Pickpoint.samplechunk=4"
+                    LABELS "copies;hdf5")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-copies-hdf5
+    REFERENCE rupture-lsw-copies
+    CANDIDATE rupture-lsw-copies-hdf5
+    TOLERANCE 0
+    LABELS "bitwise;copies;dr;hdf5")
+seissol_add_minitest(
+    NAME interaction-elastic-o6-f64-acoustic-o4-f64-hdf5-mpi4
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-fluid.yaml
+    STEPS 20
+    RANKS 4
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'" ${SEISSOL_HDF5_RECEIVERS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;interaction;hdf5")
+seissol_add_comparison(
+    NAME bitwise-interaction-hdf5-mpi4
+    REFERENCE interaction-elastic-o6-f64-acoustic-o4-f64
+    CANDIDATE interaction-elastic-o6-f64-acoustic-o4-f64-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;interaction;hdf5")
+
+# ---------------------------------------------------------------------------
+# The output off the path of the computation (SEISSOL_ASYNC_MODE): by a thread
+# of every rank, or by one or two ranks for all ranks of the node. What a run
+# writes that way is what it writes otherwise: the wave field and the free
+# surface hold against the receivers, those of both formats are the same to the
+# byte, and a run restarts from a checkpoint as if it had not stopped. (Where
+# the ranks leave no CPU free, the output shares those of the computation.) The
+# output does not depend on the equations, nor on the precision they are solved
+# in: elastic and double.
+# ---------------------------------------------------------------------------
+
+foreach (mode thread:THREAD:1:2 node:NODE:1:4 nodes:NODE:2:4)
+  string(REPLACE ":" ";" mode ${mode})
+  list(GET mode 0 name)
+  list(GET mode 1 async)
+  list(GET mode 2 executors)
+  list(GET mode 3 ranks)
+  set(asynchronous RANKS ${ranks} ENV "SEISSOL_ASYNC_MODE=${async}")
+  if (async STREQUAL "NODE")
+    list(APPEND asynchronous "SEISSOL_ASYNC_EXECUTORS_PER_NODE=${executors}"
+         EXPECT_LOG "ASYNC mode NODE.*${executors} executor rank")
+  else()
+    list(APPEND asynchronous EXPECT_LOG "ASYNC mode ${async}")
+  endif()
+  seissol_add_output_check(
+      NAME output-box48-async-${name}-mpi${ranks}
+      MESH box48-relabel
+      ${asynchronous}
+      TOLERANCE 1e-10
+      SINGLE_TOLERANCE 1e-4
+      REQUIRE equations=elastic precision=double
+      LABELS "smoke;mpi;async")
+  foreach (format csv hdf5)
+    seissol_add_rupture(NAME rupture-lsw-async-${name}-${format}-mpi${ranks} FL 16
+                        FAULT fault-lsw.yaml NO_SNAPSHOT
+                        REQUIRE precision=double
+                        ${asynchronous}
+                        SET ${SEISSOL_HDF5_RECEIVERS} "Output.ReceiverFormat='${format}'"
+                            ${SEISSOL_HDF5_FAULTRECEIVERS} "Pickpoint.format='${format}'"
+                        LABELS "mpi;async")
+    seissol_add_comparison(
+        NAME bitwise-rupture-lsw-async-${name}-${format}-mpi${ranks}
+        REFERENCE rupture-lsw
+        CANDIDATE rupture-lsw-async-${name}-${format}-mpi${ranks}
+        TOLERANCE 0
+        LABELS "bitwise;mpi;dr;async")
+  endforeach()
+  seissol_add_rupture(NAME rupture-lsw-async-${name}-restart-mpi${ranks} FL 16
+                      FAULT fault-lsw.yaml RESTART 32
+                      REQUIRE precision=double
+                      ${asynchronous}
+                      LABELS "mpi;restart;async")
+  seissol_add_comparison(
+      NAME bitwise-rupture-lsw-async-${name}-restart-mpi${ranks}
+      REFERENCE rupture-lsw
+      CANDIDATE rupture-lsw-async-${name}-restart-mpi${ranks}
+      TOLERANCE 0
+      RECEIVERS volume
+      LABELS "bitwise;mpi;restart;dr;async")
+endforeach()
+
+# ---------------------------------------------------------------------------
+# Finite sources as NRF files: patches of a fault that slip along the two
+# tangents that the file gives them, or open along their normal, against the
+# same patches as the point sources of an FSRM file (see sources.py). SeisSol
+# turns the slip into a moment tensor by the stiffness of the material, with
+# the shear modulus of the patch if it brings its own.
+# ---------------------------------------------------------------------------
+
+if (NETCDF)
+  foreach (motion slip opening)
+    foreach (format fsrm:50:1 nrf:42:4)
+      string(REPLACE ":" ";" format ${format})
+      list(GET format 0 name)
+      list(GET format 1 type)
+      list(GET format 2 ranks)
+      seissol_add_minitest(
+          NAME source-${motion}-${name}
+          MESH box48
+          PARAMETERS wave.par
+          STEPS 20
+          RANKS ${ranks}
+          SET ${SEISSOL_ZERO_STATE} "SourceType.Type=${type}"
+              "SourceType.FileName='source-${motion}-s{fused}.${name}'"
+          FILES "${SEISSOL_FINITE_SOURCES}/source-${motion}-s{fused}.${name}"
+          REQUIRE equations=elastic
+          ACTIVITY "v1|v2|v3:1e-12"
+          NO_SNAPSHOT
+          LABELS "smoke;source;nrf")
+      set_property(TEST verification.source-${motion}-${name}${SEISSOL_VERIFICATION_SUFFIX}
+                   APPEND PROPERTY FIXTURES_REQUIRED finite-sources)
+    endforeach()
+    seissol_add_comparison(
+        NAME identity-source-${motion}
+        REFERENCE source-${motion}-fsrm
+        CANDIDATE source-${motion}-nrf
+        TOLERANCE 1e-12
+        SINGLE_TOLERANCE 1e-4
+        SCALE column
+        LABELS "identity;source;nrf")
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# Where the run puts the mesh: it adds a displacement to the vertices of the
+# file, and multiplies them by a matrix then (displacement and scalingmatrixx,
+# y, z of &MeshNml), e.g. for a mesh in kilometers. Everything has to follow
+# from the vertices afterwards, also the time steps and the clusters, and the
+# numbering of the vertices of cells that the matrix mirrors. Meshes that this
+# puts where another one is give the results of that one.
+# ---------------------------------------------------------------------------
+
+foreach (placement placed:1e-10:1e-4 mirrored:0:0)
+  string(REPLACE ":" ";" placement ${placement})
+  list(GET placement 0 name)
+  list(GET placement 1 tolerance)
+  list(GET placement 2 single_tolerance)
+  seissol_add_minitest(
+      NAME smoke-skew48-${name}
+      MESH skew48-${name}
+      PARAMETERS wave.par
+      STEPS 20
+      REQUIRE ${SEISSOL_WAVE_MATERIALS}
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;mesh-file")
+  seissol_add_comparison(
+      NAME identity-skew48-${name}
+      REFERENCE smoke-skew48
+      CANDIDATE smoke-skew48-${name}
+      TOLERANCE ${tolerance}
+      SINGLE_TOLERANCE ${single_tolerance}
+      SCALE column
+      LABELS "identity;mesh-file")
+endforeach()
+seissol_add_minitest(
+    NAME lts-placed
+    MESH lts120-placed
+    REQUIRE equations=elastic
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-placed
+    REFERENCE lts-rate2
+    CANDIDATE lts-placed
+    TOLERANCE 0
+    LABELS "bitwise;lts;mesh-file")
+
+# ---------------------------------------------------------------------------
+# The formats of a mesh file. A face has a tag of 8, 16 or 32 bits, which the
+# fault map tells faces of a fault apart by, and which a face map may give
+# another meaning. A periodic mesh states which of its vertices are the same,
+# or the vertices of every cell with those counted once. The file names its
+# formats in attributes; without them, SeisSol goes by the data, and by the
+# parameters pumlboundaryformat and pumltopologyformat of &MeshNml, which take
+# precedence. None of it changes the results.
+# ---------------------------------------------------------------------------
+
+foreach (format i64 i32x4)
+  seissol_add_rupture(NAME rupture-lsw-tags-${format} FL 16 FAULT fault-lsw-tags.yaml
+                      MESH fault48-${format} NO_SNAPSHOT
+                      LABELS mesh-file)
+endforeach()
+seissol_add_rupture(NAME rupture-lsw-facemap FL 16 FAULT fault-lsw.yaml
+                    MESH fault48-facemap NO_SNAPSHOT
+                    SET "MeshNml.facemapfile='facemap.yaml'" FILES facemap.yaml
+                    LABELS mesh-file)
+foreach (case tags-i64 tags-i32x4 facemap)
+  seissol_add_comparison(
+      NAME bitwise-rupture-lsw-${case}
+      REFERENCE rupture-lsw
+      CANDIDATE rupture-lsw-${case}
+      TOLERANCE 0
+      LABELS "bitwise;dr;mesh-file")
+endforeach()
+
+# the cases on meshes that differ in nothing but the file, as name, mesh, ranks and reference, the
+# last of which is empty for the reference itself
+foreach (case
+         "smoke-box48-i64-plain|box48-i64-plain|1|smoke-box48|MeshNml.pumlboundaryformat='i64'"
+         "smoke-periodicx72|periodicx72|1||"
+         "smoke-periodicx72-cells|periodicx72-cells|1|smoke-periodicx72|"
+         "smoke-periodicx72-plain|periodicx72-plain|1|smoke-periodicx72|"
+         "smoke-periodicx72-cells-plain-mpi4|periodicx72-cells-plain|4|smoke-periodicx72|"
+         "smoke-box72|box72|1||"
+         "smoke-box72-identify|box72-identify|1|smoke-box72|MeshNml.pumltopologyformat='geometric'")
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 name)
+  list(GET case 1 mesh)
+  list(GET case 2 ranks)
+  list(GET case 3 reference)
+  list(GET case 4 parameter)
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      STEPS 20
+      RANKS ${ranks}
+      SET ${parameter}
+      REQUIRE equations=elastic
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;mesh-file")
+  if (reference)
+    string(REGEX REPLACE "^smoke-" "bitwise-" comparison ${name})
+    seissol_add_comparison(
+        NAME ${comparison}
+        REFERENCE ${reference}
+        CANDIDATE ${name}
+        TOLERANCE 0
+        LABELS "bitwise;mesh-file")
+  endif()
+endforeach()
+
+# ---------------------------------------------------------------------------
+# Meshes that a run has to refuse, with the reason: a side without a boundary
+# condition, one with a boundary condition that SeisSol does not know, a period
+# between sides that have a boundary condition, and tags of 16 bits that nothing
+# says are that long.
+# ---------------------------------------------------------------------------
+
+foreach (case
+         "open|box48-open|1|the neighboring element doesn't exist"
+         "unknown|box48-unknown|1|which is not understood by this version of SeisSol"
+         "period-mpi4|box72-identify|4|but a neighboring element exists"
+         "i64|box48-i64-plain|1|broken faces in the mesh")
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 name)
+  list(GET case 1 mesh)
+  list(GET case 2 ranks)
+  list(GET case 3 reason)
+  seissol_add_minitest(
+      NAME refused-mesh-${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      STEPS 20
+      RANKS ${ranks}
+      REQUIRE equations=elastic
+      EXPECT_FAILURE "${reason}"
+      LABELS "smoke;mesh-file;refused")
+endforeach()
+
+# ---------------------------------------------------------------------------
+# The end of a run before its end time, once its rupture is over: when the slip
+# rate everywhere on the fault, or the rate of the seismic moment, has been below
+# a threshold for long enough, here for 10 steps (terminatorMaxTimePostRupture of
+# &AbortCriteria). The energy output looks at it, every 8 steps. The slip of
+# rupture-imposed-gaussian ends with step 20, and 10 steps later, the next output
+# is after step 32. The rate of the moment is that between two outputs, zero from
+# the one after step 32 on; the run counts 8 steps for that one, and ends with the
+# next. Without a threshold for the slip rate, it does not count. Up to its end, a
+# run writes what it writes without the criteria.
+# ---------------------------------------------------------------------------
+
+foreach (criterion
+         "sliprate|1|terminatorSlipRateThreshold=1.0|1.953125e-03"
+         "momentrate-mpi4|4|terminatorMomentRateThreshold=1e10|2.44140625e-03")
+  string(REPLACE "|" ";" criterion "${criterion}")
+  list(GET criterion 0 name)
+  list(GET criterion 1 ranks)
+  list(GET criterion 2 threshold)
+  list(GET criterion 3 end)
+  seissol_add_rupture(NAME rupture-abort-${name} FL 34 FAULT fault-imposed.yaml
+                      RANKS ${ranks} NO_SNAPSHOT
+                      SET "DynamicRupture.SlipRateOutputType=0"
+                          "Output.EnergyOutput=1"
+                          "Output.EnergyOutputInterval=4.8828125e-04"
+                          "AbortCriteria.terminatorMaxTimePostRupture=6.103515625e-04"
+                          "AbortCriteria.${threshold}"
+                      EXPECT_SUMMARY "simulation.aborted=1" "simulation.currentTime=${end}"
+                      LABELS abort)
+  seissol_add_comparison(
+      NAME bitwise-rupture-abort-${name}
+      REFERENCE rupture-imposed-gaussian
+      CANDIDATE rupture-abort-${name}
+      TOLERANCE 0
+      UNTIL ${end}
+      LABELS "bitwise;dr;abort")
+endforeach()

@@ -58,17 +58,12 @@ TT _checkH5Err(TT&& status, const char* file, int line) {
 #define _eh(status) _checkH5Err(status, __FILE__, __LINE__)
 
 void postMeshread(seissol::geometry::MeshReader& meshReader,
-                  const Eigen::Vector3d& displacement,
-                  const Eigen::Matrix3d& scalingMatrix,
                   const seissol::SeisSol& seissolInstance) {
   logInfo() << "The mesh has been read. Starting post processing.";
 
   if (meshReader.getElements().empty()) {
     logWarning(true) << "There are no local mesh elements on this rank. Is your mesh big enough?";
   }
-
-  meshReader.displaceMesh(displacement);
-  meshReader.scaleMesh(scalingMatrix);
 
   meshReader.computeTimestepIfNecessary(seissolInstance);
 
@@ -176,7 +171,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
 
   if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto ||
       topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
-    logInfo() << "Inferring boundary format.";
+    logInfo() << "Inferring the formats of the boundary and the topology.";
     MPI_Info info = MPI_INFO_NULL;
     const hid_t plistId = _eh(H5Pcreate(H5P_FILE_ACCESS));
     _eh(H5Pset_fapl_mpio(plistId, seissol::Mpi::mpi.comm(), info));
@@ -186,7 +181,9 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
       boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
     }
-    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
+      topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    }
 
     _eh(H5Fclose(dataFile));
     _eh(H5Pclose(plistId));
@@ -255,7 +252,9 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
                                                       topologyFormat,
                                                       &clustering,
                                                       weightModel.get(),
-                                                      nodeWeight);
+                                                      nodeWeight,
+                                                      seissolParams.mesh.displacement,
+                                                      seissolParams.mesh.scaling);
   seissolInstance.setMeshReader(std::move(meshReader));
   seissolInstance.setTimestepScale(clustering.result().wiggleFactor);
   seissolInstance.setEffectiveClusterRates(clustering.result().ratios);
@@ -325,8 +324,7 @@ void initMesh(seissol::SeisSol& seissolInstance) {
   }
 
   auto& meshReader = seissolInstance.meshReader();
-  postMeshread(
-      meshReader, seissolParams.mesh.displacement, seissolParams.mesh.scaling, seissolInstance);
+  postMeshread(meshReader, seissolInstance);
 
   auto& summary = seissolInstance.runSummary();
   summary.setRankValue("initMesh", watch.pause());

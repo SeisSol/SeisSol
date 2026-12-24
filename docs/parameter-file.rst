@@ -101,8 +101,7 @@ only after reading and partitioning it:
 * that the face map (``facemapfile``, or the default one) knows the boundary condition
   tags of all faces, and that the build supports the boundary conditions that the cells
   of each configuration have;
-* that the cells are oriented as the run requires, which a cell without volume, or a
-  scaling of the mesh that mirrors it, is not;
+* that every cell has a volume;
 * that both cells of every fault face have it as a fault face, which a fault face on the
   boundary of the mesh cannot.
 

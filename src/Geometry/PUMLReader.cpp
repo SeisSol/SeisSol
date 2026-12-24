@@ -117,7 +117,7 @@ template <PUML::TopoType Topo>
 inline bool checkMeshCorrectnessLocally(
     const typename PUML::PUML<Topo>::face_t& face,
     const std::array<PUML::LocalId, seissol::Cell::NumFaces>& cellNeighbors,
-    uint8_t side,
+    std::size_t side,
     uint32_t sideBC,
     uint64_t cellIdAsInFile,
     const FaceMap& faceMap) {
@@ -132,7 +132,7 @@ inline bool checkMeshCorrectnessLocally(
     // else:
     if (getBCType(faceType.value()) == BCType::Internal) {
       if (cellNeighbors[side] == PUML::InvalidLocalId && !face.isShared()) {
-        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << " has a"
+        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << "has a"
                          << bcToString(sideBC, faceMap)
                          << "boundary condition, but the neighboring element doesn't exist";
         return false;
@@ -141,7 +141,7 @@ inline bool checkMeshCorrectnessLocally(
     // external boundaries must not have neighboring elements:
     else {
       if (cellNeighbors[side] != PUML::InvalidLocalId || face.isShared()) {
-        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << " has a"
+        logWarning(true) << "Element" << cellIdAsInFile << ", side" << side << "has a"
                          << bcToString(sideBC, faceMap)
                          << "boundary condition, but a neighboring element exists";
         return false;
@@ -150,11 +150,70 @@ inline bool checkMeshCorrectnessLocally(
   } else {
     // ignore unknown boundary conditions and warn
     logWarning(true) << "Element" << cellIdAsInFile << ", side" << side
-                     << " has a boundary condition (" << sideBC
+                     << "has a boundary condition (" << sideBC
                      << ") which is not understood by this version of SeisSol";
     return false;
   }
   return true;
+}
+
+/**
+ * Stops at a mesh with a face that its boundary condition does not fit (see
+ * checkMeshCorrectnessLocally), once all ranks have listed theirs. Collective, and the mesh has to
+ * be generated.
+ */
+void checkMeshCorrectness(const PumlMesh& mesh,
+                          const PumlCellArrays& arrays,
+                          const FaceMap& faceMap) {
+  const auto& cells = mesh.cells();
+  const auto& faces = mesh.faces();
+  const auto boundaryTags = boundaryTagsOf(mesh, arrays);
+  const auto cellIdsAsInFile = mesh.data(arrays.cellIdsAsInFile);
+
+  std::uint64_t brokenFaces = 0;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    std::array<PUML::LocalId, Cell::NumFaces> faceids{};
+    PUML::Downward::faces(mesh, cells[cell], faceids.data());
+    std::array<PUML::LocalId, Cell::NumFaces> neighbors{};
+    PUML::Neighbor::face(mesh, cell, neighbors.data());
+    for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
+      if (!checkMeshCorrectnessLocally<PumlTopology>(faces[faceids[side]],
+                                                     neighbors,
+                                                     side,
+                                                     boundaryTags.tag(cell, side),
+                                                     cellIdsAsInFile[cell],
+                                                     faceMap)) {
+        ++brokenFaces;
+      }
+    }
+  }
+  brokenFaces = Mpi::mpi.allreduce(brokenFaces, MPI_SUM);
+  if (brokenFaces > 0) {
+    logError() << "Found" << brokenFaces
+               << "broken faces in the mesh, see the warnings above for a more detailed analysis.";
+  }
+}
+
+/**
+ * Moves the vertices of a mesh, and the other nodes of its cells where the file gives them, from
+ * where the file has them to where the run has them (see transformedPoint).
+ */
+void transformMesh(PumlMesh& mesh,
+                   const HighOrderArrays& highOrderArrays,
+                   const Eigen::Vector3d& displacement,
+                   const Eigen::Matrix3d& scaling) {
+  const auto transformAll = [&](double* coordinates, std::size_t values) {
+    for (std::size_t i = 0; i < values; i += Cell::Dim) {
+      const auto point = transformedPoint(coordinates + i, displacement, scaling);
+      std::copy_n(point.data(), Cell::Dim, coordinates + i);
+    }
+  };
+  const auto vertices = mesh.data(mesh.geometry());
+  transformAll(vertices.begin(), vertices.size());
+  if (highOrderArrays.nodes.valid()) {
+    const auto nodes = mesh.raggedData(highOrderArrays.nodes);
+    transformAll(nodes.data(), nodes.size());
+  }
 }
 
 // helper arrays
@@ -218,6 +277,12 @@ VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVerti
     std::swap(order[2], order[3]);
   }
   return order;
+}
+
+Eigen::Vector3d transformedPoint(const double* point,
+                                 const Eigen::Vector3d& displacement,
+                                 const Eigen::Matrix3d& scaling) {
+  return scaling * (Eigen::Map<const Eigen::Vector3d>(point) + displacement);
 }
 
 /**
@@ -494,10 +559,11 @@ auto topologyFormatOf(hid_t file) -> seissol::initializer::parameters::TopologyF
   }
 
   logInfo() << "Topology format not given in PUML file; inferring from data present.";
-  if (H5Aexists(file, "identify") > 0) {
+  // both are datasets, unlike the format
+  if (H5Lexists(file, "identify", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyVertex;
   }
-  if (H5Aexists(file, "topology") > 0) {
+  if (H5Lexists(file, "topology", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyFace;
   }
   return TopologyFormat::Geometric;
@@ -565,7 +631,9 @@ PUMLReader::PUMLReader(const std::string& meshFile,
                        seissol::initializer::parameters::TopologyFormat topologyFormat,
                        initializer::Clustering* clustering,
                        initializer::VertexWeightModel* weightModel,
-                       double tpwgt) {
+                       double tpwgt,
+                       const Eigen::Vector3d& displacement,
+                       const Eigen::Matrix3d& scaling) {
   // we need up to two meshes, potentially:
   // one mesh for the geometry
   // one mesh for the topology
@@ -579,6 +647,11 @@ PUMLReader::PUMLReader(const std::string& meshFile,
   logInfo() << "Read (geometric) connectivity data.";
   const auto cellArrays = read(meshGeometry, meshFile, boundaryFormat);
   const auto highOrderArrays = readHighOrderGeometry(meshGeometry, meshFile);
+
+  // Before anything looks at the geometry: the vertex order of a cell depends on its orientation,
+  // which a scaling may turn around, and its time step on its size and on the material at its
+  // place.
+  transformMesh(meshGeometry, highOrderArrays, displacement, scaling);
 
   // Note: we need to call generatePUML in order to create the dual graph of the mesh
   // Note 2: we also need it for vertex identification
@@ -631,6 +704,10 @@ PUMLReader::PUMLReader(const std::string& meshFile,
   auto& meshTopology = topologyFormat == initializer::parameters::TopologyFormat::Geometric
                            ? meshGeometry
                            : meshTopologyExtra;
+
+  // The clustering, and everything after it, looks across the faces that their boundary condition
+  // makes inner ones, and takes them to have a neighbor.
+  checkMeshCorrectness(meshTopology, topologyArrays, faceMap);
 
   // Everything that looks at the vertices of a cell from here on -- the clustering first, getMesh
   // later -- has to see them in the canonical order. It is decided once, here, and carried through
@@ -868,8 +945,6 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
   // List of shared local face ids
   std::unordered_map<int, std::vector<PUML::LocalId>> neighborInfo;
 
-  bool isMeshCorrect = true;
-
   // Canonical local vertex numbering, as decided before the partitioning. Mapped for every cell
   // up front, because the neighbor lookup below needs the numbering of cells that come later in
   // the loop.
@@ -913,9 +988,6 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
 
     for (std::size_t j = 0; j < Cell::NumFaces; j++) {
       const auto faceTag = boundaryTags.tag(i, j);
-      const bool isLocallyCorrect = checkMeshCorrectnessLocally<PumlTopology>(
-          faces[faceids[j]], neighbors, j, faceTag, cellIdsAsInFile[i], faceMap);
-      isMeshCorrect &= isLocallyCorrect;
       const auto side = pumlToSeisSol[j];
 
       if (neighbors[j] == PUML::InvalidLocalId) {
@@ -967,10 +1039,6 @@ void PUMLReader::getMesh(const PumlMesh& meshTopology,
     }
 
     elements_[i].group = group[i];
-  }
-  if (!isMeshCorrect) {
-    logError() << "Found at least one broken face in the mesh, see errors above for a more "
-                  "detailled analysis.";
   }
 
   // Exchange ghost layer information and generate neighbor list

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of the scenario Scholte, whose wave holds for these alone: a solid of cp = sqrt(3) and
+# cs = 1 below the plane z = 0, group 1 of scholte108, and a fluid of c = 1 above it, group 2.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    1.0
+        mu:     1.0
+        lambda: 1.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    1.0
+        mu:     0.0
+        lambda: 1.0
