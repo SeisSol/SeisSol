@@ -10,9 +10,11 @@
 #include "Config.h"
 #include "Equations/Datastructures.h"
 #include "GeneratedCode/tensor.h"
+#include "Memory/MemoryAllocator.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/MaterialType.h"
 #include "SourceTerm/PointSource.h"
+#include "SourceTerm/Typedefs.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
 
@@ -20,8 +22,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -231,6 +235,48 @@ TEST_CASE_TEMPLATE("Transform moment tensor into the quantity layout" *
       CHECK(buffer[i] == Sentinel);
     }
   }
+}
+
+TEST_CASE_TEMPLATE("A copy of the point sources holds all of the original" *
+                       doctest::test_suite("sourceterm"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using real = Real<Cfg>;
+  using PointSources = seissol::sourceterm::PointSources<Cfg>;
+
+  // the constructor that brings the sources of a cluster into the memory of a device; here, the
+  // copy stays on the host to be read
+  constexpr auto Host = seissol::memory::Memkind::Standard;
+
+  auto sources = PointSources(Host);
+  sources.numberOfSources = 2;
+  sources.mInvJInvPhisAtSources.resize(2);
+  std::fill(sources.mInvJInvPhisAtSources[0].begin(), sources.mInvJInvPhisAtSources[0].end(), 1);
+  std::fill(sources.mInvJInvPhisAtSources[1].begin(), sources.mInvJInvPhisAtSources[1].end(), 2);
+  sources.simulationIndex = {std::vector<std::uint32_t>{0, 1}, Host};
+  sources.tensor = {std::vector<real>{1, 2, 3, 4}, Host};
+  sources.onsetTime = {std::vector<double>{0.5, 1.5}, Host};
+  sources.samplingInterval = {std::vector<double>{0.25, 0.125}, Host};
+  sources.sampleRange = {std::vector<std::size_t>{0, 1, 2}, Host};
+  sources.sampleOffsets = {std::vector<std::size_t>{0, 3, 5}, Host};
+  sources.sample = {std::vector<real>{5, 6, 7, 8, 9}, Host};
+
+  const auto copy = PointSources(sources, Host);
+
+  const auto same = [](const auto& left, const auto& right) {
+    return std::equal(left.begin(), left.end(), right.begin(), right.end());
+  };
+  CHECK(copy.numberOfSources == 2);
+  REQUIRE(copy.mInvJInvPhisAtSources.size() == 2);
+  CHECK(same(copy.mInvJInvPhisAtSources[0], sources.mInvJInvPhisAtSources[0]));
+  CHECK(same(copy.mInvJInvPhisAtSources[1], sources.mInvJInvPhisAtSources[1]));
+  CHECK(same(copy.simulationIndex, sources.simulationIndex));
+  CHECK(same(copy.tensor, sources.tensor));
+  CHECK(same(copy.onsetTime, sources.onsetTime));
+  CHECK(same(copy.samplingInterval, sources.samplingInterval));
+  CHECK(same(copy.sampleRange, sources.sampleRange));
+  CHECK(same(copy.sampleOffsets, sources.sampleOffsets));
+  CHECK(same(copy.sample, sources.sample));
 }
 
 } // namespace seissol::unit_test
