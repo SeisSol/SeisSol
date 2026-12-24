@@ -60,6 +60,28 @@ class STP(LinearCK):
     def sourceMatrix(self):
         return None
 
+    def metricAtPoints(self):
+        """The predictor applies the operator once per step of its fixed point
+        and time level, and reads what a curved cell holds from memory each time
+        (see the base class)."""
+        return self.curvilinear
+
+    def predictorInSteps(self, target):
+        """Whether the predictor of a target is a chain of kernels: on the
+        device, where the material varies inside a cell. One kernel starts the
+        fixed point and one ends it, and two do a step of it: the operator, for
+        one function of the time basis at a time, and the time system.
+
+        A device keeps the temporaries of a kernel in the memory that a block of
+        threads shares, 64 to 228 KiB of it. The field at the sample points has
+        as many levels in time as the scheme has orders, and the kernel that
+        does all steps of the fixed point asked for 122 KiB at order 6 in double
+        precision. The operator does not couple the levels. So the right-hand
+        side of the time system at a level takes the place of the predictor
+        there, in the memory of the device, and a kernel keeps no more than one
+        level needs."""
+        return target == "gpu" and self.nodalMaterial
+
     def fusesVolume(self, target):
         """Whether the predictor of a target hands the corrector its volume
         term: on the host, where it forms it (formsVolume). The device has no
@@ -159,7 +181,9 @@ class STP(LinearCK):
         return expansion
 
     def addTime(self, generator, targets):
-        super().addTime(generator, targets)
+        # (a device has no use for the derivatives in time: the predictor stands
+        # for them)
+        super().addTime(generator, [target for target in targets if target != "gpu"])
 
         if self.Q.hasOptDim():
             # The predictor takes the modes of one degree after the other out of the
@@ -210,26 +234,45 @@ class STP(LinearCK):
 
         # The predictor carries a time index the operator does not touch, so
         # the two places a nodal operator is formed at are that much wider.
-        nodalValuesInTime = None
-        nodalProductInTime = None
-        sourceValuesInTime = None
-        sourceProductInTime = None
+        nodalInTime = None
+        sourceInTime = None
         if self.nodalMaterial:
-            nodalValuesInTime = self.nodalTemporary(
-                "nodalValuesInTime", self.nodalValuesShape + (self.order,)
-            )
-            nodalProductInTime = self.nodalTemporary(
-                "nodalProductInTime", self.nodalProductShape + (self.order,)
+            nodalInTime = (
+                self.nodalTemporary(
+                    "nodalValuesInTime", self.nodalValuesShape + (self.order,)
+                ),
+                self.nodalTemporary(
+                    "nodalProductInTime", self.nodalProductShape + (self.order,)
+                ),
             )
             if self.sourceDeviationCount() > 0:
-                sourceValuesInTime = self.nodalTemporary(
-                    "sourceValuesInTime",
-                    tuple(self.nodalSourceValues.shape()[-2:]) + (self.order,),
+                sourceInTime = (
+                    self.nodalTemporary(
+                        "sourceValuesInTime",
+                        tuple(self.nodalSourceValues.shape()[-2:]) + (self.order,),
+                    ),
+                    self.nodalTemporary(
+                        "sourceProductInTime",
+                        tuple(self.nodalSourceProduct.shape()[-2:]) + (self.order,),
+                    ),
                 )
-                sourceProductInTime = self.nodalTemporary(
-                    "sourceProductInTime",
-                    tuple(self.nodalSourceProduct.shape()[-2:]) + (self.order,),
-                )
+        # The predictor at one function of the time basis, and the right-hand
+        # side of the time system there (predictorInSteps).
+        predictorLevel, predictorLevelRhs = (
+            OptionalDimTensor(
+                name,
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                stpShape[:2],
+                alignStride=True,
+                temporary=temporary,
+            )
+            for name, temporary in (
+                ("predictorLevel", False),
+                ("predictorLevelRhs", True),
+            )
+        )
 
         # Compute the index range for basis functions of a certain degree
         #
@@ -341,7 +384,80 @@ class STP(LinearCK):
                             )
                     return statements
 
-                if self.nodalMaterial:
+                def initialField():
+                    return (
+                        spaceTimePredictorRhs["kpt"] <= self.Q["kp"] * self.db.wHat["t"]
+                    )
+
+                def timeIntegral():
+                    return (
+                        self.I["kp"]
+                        <= timestep * spaceTimePredictor["kpt"] * self.db.timeInt["t"]
+                    )
+
+                def nodalOperator(source, right, *temporaries, **indices):
+                    """The operator with the material at the sample points,
+                    applied to `source` and added to the right-hand side."""
+                    ofOperator, ofSource = temporaries or (None, None)
+                    statements = self.nodalApply(
+                        source,
+                        right,
+                        self.db.kDivMT,
+                        temporaries=ofOperator,
+                        accumulate=True,
+                        scalar=timestep,
+                        **indices,
+                    )
+                    # The solve is factorised once for the cell, source term and
+                    # all. What the samples ask for beyond that is what the
+                    # iteration carries; for a material that does not vary it is
+                    # zero and this term does nothing.
+                    if self.sourceDeviationCount() > 0:
+                        statements += self.nodalSource(
+                            source,
+                            right,
+                            "nq",
+                            temporaries=ofSource,
+                            coefficients=self.sourceDeviation,
+                            scalar=timestep,
+                            **indices,
+                        )
+                    return statements
+
+                if self.predictorInSteps(target):
+                    with self.factoredOperator():
+                        # the function of the time basis at the start of the step
+                        start = Scalar("timeBasisAtStart")
+                        operator = (
+                            self.starAssembly()
+                            + [predictorLevelRhs["kp"] <= start * self.Q["kp"]]
+                            + nodalOperator(predictorLevel, predictorLevelRhs)
+                            + [predictorLevel["kp"] <= predictorLevelRhs["kp"]]
+                        )
+                        finish = [timeIntegral()]
+                        if self.predictorAppliesVolume(target):
+                            finish = (
+                                self.starAssembly() + finish + self.volumeStatements()
+                            )
+                    for name, statements in (
+                        (
+                            "Start",
+                            [initialField()] + quantitySolve(None, accumulate=False),
+                        ),
+                        ("Operator", operator),
+                        (
+                            "System",
+                            [spaceTimePredictorRhs["kpt"] <= spaceTimePredictor["kpt"]]
+                            + quantitySolve(None, accumulate=False),
+                        ),
+                        ("Finish", finish),
+                    ):
+                        generator.add(
+                            f"{name_prefix}predictor{name}",
+                            self.overLayer(target, statements),
+                            target=target,
+                        )
+                elif self.nodalMaterial:
                     # An operator that is constant over the cell lowers the degree,
                     # and that is what lets the blocks be taken one degree at a
                     # time: the derivative of the block just solved reaches only
@@ -356,37 +472,15 @@ class STP(LinearCK):
                     # scheme's own truncation error, since each step carries a
                     # factor of the timestep.
                     for iteration in range(self.order):
-                        kernels.append(
-                            spaceTimePredictorRhs["kpt"]
-                            <= self.Q["kp"] * self.db.wHat["t"]
-                        )
+                        kernels.append(initialField())
                         if iteration > 0:
-                            kernels += self.nodalApply(
+                            kernels += nodalOperator(
                                 spaceTimePredictor,
                                 spaceTimePredictorRhs,
-                                self.db.kDivMT,
+                                nodalInTime,
+                                sourceInTime,
                                 spectator="t",
-                                temporaries=(nodalValuesInTime, nodalProductInTime),
-                                accumulate=True,
-                                scalar=timestep,
                             )
-                            # The solve below is factorised once for the cell, source
-                            # term and all. What the samples ask for beyond that is
-                            # what the iteration carries; for a material that does
-                            # not vary it is zero and this term does nothing.
-                            if self.sourceDeviationCount() > 0:
-                                kernels += self.nodalSource(
-                                    spaceTimePredictor,
-                                    spaceTimePredictorRhs,
-                                    "nq",
-                                    spectator="t",
-                                    temporaries=(
-                                        sourceValuesInTime,
-                                        sourceProductInTime,
-                                    ),
-                                    coefficients=self.sourceDeviation,
-                                    scalar=timestep,
-                                )
                         kernels += quantitySolve(None, accumulate=False)
                 elif not self.basis.hierarchical:
                     # The blocks of one degree are the functions of that degree
@@ -409,9 +503,7 @@ class STP(LinearCK):
                         kernels.append(spaceTimePredictorRhs["kpt"] <= rhs)
                         kernels += quantitySolve(None, accumulate=False)
                 else:
-                    kernels.append(
-                        spaceTimePredictorRhs["kpt"] <= self.Q["kp"] * self.db.wHat["t"]
-                    )
+                    kernels.append(initialField())
                     for n in range(self.order - 1, -1, -1):
                         kernels += quantitySolve(modeRange(n), accumulate=True)
                         if n > 0:
@@ -430,10 +522,7 @@ class STP(LinearCK):
                             kernels.append(
                                 spaceTimePredictorRhs["kpt"] <= derivativeSum
                             )
-                kernels.append(
-                    self.I["kp"]
-                    <= timestep * spaceTimePredictor["kpt"] * self.db.timeInt["t"]
-                )
+                kernels.append(timeIntegral())
                 if self.fusesVolume(target):
                     # the field at the end of the step less the one at its start
                     volumeFused, _ = self.volumeFused()
@@ -454,11 +543,12 @@ class STP(LinearCK):
                     else:
                         kernels += self.volumeStatements()
 
-                generator.add(
-                    f"{name_prefix}spaceTimePredictor",
-                    self.overLayer(target, self.starAssembly() + kernels),
-                    target=target,
-                )
+                if not self.predictorInSteps(target):
+                    generator.add(
+                        f"{name_prefix}spaceTimePredictor",
+                        self.overLayer(target, self.starAssembly() + kernels),
+                        target=target,
+                    )
 
                 evaluateDOFSAtTimeSTP = (
                     QAtTimeSTP["kp"]

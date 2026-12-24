@@ -160,9 +160,9 @@ Faults between two configurations
 
 The two sides of a fault can compute in different configurations of the executable (see
 :ref:`several_configurations`): in another order or precision, and in another medium, as long as
-both are solids. A fault next to a fluid has no friction law. On GPUs, both sides have to compute in
-the same configuration. A run with a face that cannot be computed ends at its start, with a message
-that names the two configurations.
+both are solids. A fault next to a fluid has no friction law. On GPUs, such faces need TensorForge
+as the device code generator (``DEVICE_CODEGEN=tensorforge``). A run with a face that cannot be
+computed ends at its start, with a message that names the two configurations.
 
 Such a face solves its friction law in the configuration of one of its two sides: of the
 poroelastic one, else of the anisotropic one, else of the one that is not damaged (see

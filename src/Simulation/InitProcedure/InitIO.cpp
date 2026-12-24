@@ -765,7 +765,7 @@ void setupWaveFieldOutput(
                      ? io::instance::geometry::WriterBackend::Binary
                      : io::instance::geometry::WriterBackend::Hdf5,
       .time = io::instance::geometry::supportedWriterGroup(
-          writerGroupOf(parameters.timeSeries), format, "wavefield"),
+          writerGroupOf(parameters.timeSeries), format, "volume"),
       .compress = seissolParams.output.hdfcompress};
 
   const auto cells = std::make_shared<const std::vector<std::size_t>>(std::move(celllist));

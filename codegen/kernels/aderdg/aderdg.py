@@ -685,9 +685,11 @@ class ADERDGBase(ABC):
         # Where the metric is one per cell, the operator splits into a constant
         # part and the material (_configureLeftFactor). In a curved cell the
         # metric varies from point to point as the material does, and the two
-        # form the operator at every point together (_configurePointOperator).
+        # form the operator at every point together (_configurePointOperator),
+        # unless the solver applies the metric to the derivatives there
+        # (metricAtPoints).
         self.leftFactor = not self.curvilinear
-        if self.leftFactor:
+        if self.leftFactor or self.metricAtPoints():
             self._configureLeftFactor(entries, count, starSpp, npoints)
         else:
             self._configurePointOperator(entries, count, starSpp, npoints)
@@ -699,6 +701,20 @@ class ADERDGBase(ABC):
         self.interface = interfaceflux.InterfaceFlux(self)
         self._configureWeightAdjust()
         self._configureNodalSource(kwargs)
+
+    def metricAtPoints(self):
+        """Whether the derivatives of a curved cell get its metric at the sample
+        points, before the material, rather than an operator formed there of
+        both.
+
+        The operator of a direction at a point has as many entries as the
+        material reaches in any direction, 24 for an elastic medium and 54 for a
+        porous one, and a cell needs one per direction and point. The metric
+        instead sends the entries of the derivatives to the groups of the
+        operator (_configureLeftFactor), each of them once: 18 and 24 per
+        direction, with the material after that. That takes less work for a
+        porous medium, and none of it has to be kept."""
+        return False
 
     def _configurePointOperator(self, entries, count, starSpp, npoints):
         """Sets up the operator formed at every sample point of a curved cell:
@@ -785,6 +801,31 @@ class ADERDGBase(ABC):
             spp=unit,
             addressing=AddressingMode.IMMEDIATE,
         )
+        # the same for one physical direction, and the unit vector that picks
+        # the column of that direction out of the rows of the inverse Jacobian
+        # at the points (_metricProduct)
+        self.leftUnitOf = [
+            Tensor(
+                f"leftUnitOf({physical})",
+                (quantities, self.leftGroups),
+                spp={
+                    (row, group): value
+                    for (dim, row, group), value in unit.items()
+                    if dim == physical
+                },
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            for physical in range(3)
+        ]
+        self.physicalDirection = [
+            Tensor(
+                f"physicalDirection({physical})",
+                (3,),
+                spp={(physical,): "1.0"},
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            for physical in range(3)
+        ]
         unitPattern = np.zeros((quantities, self.leftGroups), dtype=bool)
         for _, row, group in unit:
             unitPattern[row, group] = True
@@ -1004,6 +1045,22 @@ class ADERDGBase(ABC):
             "splitFluxRef", (npoints, columns), over((npoints, columns), weakColumns)
         )
 
+    def sumInto(self, statements, result, terms, first=None):
+        """Appends to `statements` what makes `result` the sum of `first`, where
+        there is one, and the `terms`: a statement per term, or one for all of
+        them in a kernel that writes each temporary once (singleDefinitions). A
+        generator of the terms may append what each term needs itself, as they
+        are taken one after the other."""
+        once = getattr(self, "_singleDefinitions", False)
+        total = first
+        for term in terms:
+            total = term if total is None else total + term
+            if not once:
+                statements.append(result <= total)
+                total = result
+        if once:
+            statements.append(result <= total)
+
     def splitVolumeStatements(self, source, target):
         """The volume term of a curved cell in the split form, added to
         `target`, from the time integral `source` (_configureCurvedSplit).
@@ -1017,63 +1074,74 @@ class ADERDGBase(ABC):
         derivative of the test functions of that direction (kDivM)."""
         statements = []
         physical = self.definedOnce(self.splitPhysical)
-        for dim in range(3):
-            gradient = self.definedOnce(self.splitGradient)
-            statements.append(
-                gradient["nq"]
-                <= self.operatorEval["nk"]
-                * self.db.kDivMT[dim][self.t("kl")]
-                * source["lr"]
-                * self.splitStrongInputs["rq"]
-            )
-            term = self.referenceGradients[dim]["nj"] * gradient["nq"]
-            statements.append(
-                physical["jnq"] <= (term if dim == 0 else physical["jnq"] + term)
-            )
-        rate = self.definedOnce(self.splitRate)
-        statements += [
-            rate["np"]
-            <= self.jacobian["n"] * physical["jnq"] * self.splitStrongStructure["jqp"],
-            target["kp"] <= target["kp"] + self.operatorProject["kn"] * rate["np"],
-        ]
 
-        values = self.definedOnce(self.splitValues)
-        statements.append(
-            values["nq"]
-            <= self.operatorEval["nk"] * source["kr"] * self.splitWeakInputs["rq"]
-        )
-        flux = self.definedOnce(self.splitFlux)
-        statements.append(
-            flux["jnp"]
-            <= self.jacobian["n"] * values["nq"] * self.splitWeakStructure["jqp"]
-        )
-        for dim in range(3):
-            fluxOfDirection = self.definedOnce(self.splitFluxRef)
+        def derivatives():
+            for dim in range(3):
+                gradient = self.definedOnce(self.splitGradient)
+                statements.append(
+                    gradient["nq"]
+                    <= self.operatorEval["nk"]
+                    * self.db.kDivMT[dim][self.t("kl")]
+                    * source["lr"]
+                    * self.splitStrongInputs["rq"]
+                )
+                yield self.referenceGradients[dim]["nj"] * gradient["nq"]
+
+        def contributions():
+            rate = self.definedOnce(self.splitRate)
             statements.append(
-                fluxOfDirection["np"]
-                <= self.referenceGradients[dim]["nj"] * flux["jnp"]
+                rate["np"]
+                <= self.jacobian["n"]
+                * physical["jnq"]
+                * self.splitStrongStructure["jqp"]
+            )
+            yield self.operatorProject["kn"] * rate["np"]
+
+            values = self.definedOnce(self.splitValues)
+            flux = self.definedOnce(self.splitFlux)
+            statements.append(
+                values["nq"]
+                <= self.operatorEval["nk"] * source["kr"] * self.splitWeakInputs["rq"]
             )
             statements.append(
-                target["kp"]
-                <= target["kp"]
-                + self.db.kDivM[dim][self.t("kl")]
-                * self.operatorProject["ln"]
-                * fluxOfDirection["np"]
+                flux["jnp"]
+                <= self.jacobian["n"] * values["nq"] * self.splitWeakStructure["jqp"]
             )
+            for dim in range(3):
+                fluxOfDirection = self.definedOnce(self.splitFluxRef)
+                statements.append(
+                    fluxOfDirection["np"]
+                    <= self.referenceGradients[dim]["nj"] * flux["jnp"]
+                )
+                yield (
+                    self.db.kDivM[dim][self.t("kl")]
+                    * self.operatorProject["ln"]
+                    * fluxOfDirection["np"]
+                )
+
+        self.sumInto(statements, physical["jnq"], derivatives())
+        self.sumInto(statements, target["kp"], contributions(), target["kp"])
         return statements
 
-    def addSplitVolume(self, generator, targets, source=()):
-        """The kernel of the volume term of a curved cell (_configureCurvedSplit),
-        which the host has. `source` holds the statements of a source term which
-        the solver applies together with the volume term. The rate it gives needs
-        no weight, the Jacobian determinant cancels in it at every point, so it
-        goes to the field itself."""
-        if self.curvilinear and "cpu" in targets:
-            generator.add(
-                "splitVolume",
-                self.splitVolumeStatements(self.I, self.fluxBuffer) + list(source),
-                target="cpu",
-            )
+    def addSplitVolume(self, generator, targets, source=list):
+        """The kernel of the volume term of a curved cell
+        (_configureCurvedSplit). `source` forms the statements of a source term
+        which the solver applies together with the volume term. The rate it gives
+        needs no weight, the Jacobian determinant cancels in it at every point,
+        so it goes to the field itself."""
+        if not self.curvilinear:
+            return
+        for target in targets:
+            # a device kernel writes each temporary once, see singleDefinitions
+            with self.singleDefinitions(target == "gpu"):
+                generator.add(
+                    f"{generate_kernel_name_prefix(target)}splitVolume",
+                    self.overLayer(
+                        target,
+                        self.splitVolumeStatements(self.I, self.fluxBuffer) + source(),
+                    ),
+                    target=target,
+                )
 
     def _configureNodalSource(self, kwargs):
         """The tensors a source term needs where the material varies inside a
@@ -2146,6 +2214,26 @@ class ADERDGBase(ABC):
             temporary=True,
         )
 
+    @contextmanager
+    def factoredOperator(self, enabled=True):
+        """Lets a kernel apply the coefficients of the material one after the
+        other wherever it applies the operator, also in a build that asks for
+        the operator at the points (nodalAssembly): what is folded there has to
+        be kept through the kernel, and a device has little room for that."""
+        previous = getattr(self, "_factoredOperator", False)
+        self._factoredOperator = enabled
+        try:
+            yield
+        finally:
+            self._factoredOperator = previous
+
+    def assemblesOperator(self):
+        """Whether the kernel being built folds the coefficients of the material
+        into the operator at the sample points once (nodalAssembly)."""
+        return self.nodalOperatorAssembled and not getattr(
+            self, "_factoredOperator", False
+        )
+
     def nodalAssembly(self):
         """Folds the Jacobian rows into the operator, once per kernel.
 
@@ -2161,13 +2249,17 @@ class ADERDGBase(ABC):
         """
         if not self.nodalMaterial:
             return []
-        if self.leftFactor:
-            statements = [
-                self.leftUnitFolded[dim]["qu"]
-                <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
-                for dim in range(3)
-            ]
-            if self.nodalOperatorAssembled:
+        if self.leftFactor or self.metricAtPoints():
+            statements = (
+                [
+                    self.leftUnitFolded[dim]["qu"]
+                    <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
+                    for dim in range(3)
+                ]
+                if self.leftFactor
+                else []
+            )
+            if self.assemblesOperator():
                 folded = None
                 for a, coefficient in enumerate(self.nodalCoefficients):
                     term = coefficient["n"] * self.leftStructure[a]["up"]
@@ -2226,6 +2318,10 @@ class ADERDGBase(ABC):
         product = self.definedOnce(product)
         if self.leftFactor:
             statements = self._leftProduct(source, operators, spectator, product)
+        elif self.metricAtPoints():
+            statements = self._metricProduct(
+                source, operators, spectator, valuesPrototype, product
+            )
         else:
             statements = []
             for dim in range(3):
@@ -2280,7 +2376,45 @@ class ADERDGBase(ABC):
             values["nu" + spectator]
             <= self.operatorEval["nk"] * modal["ku" + spectator],
         ]
-        if self.nodalOperatorAssembled:
+        return statements + self._materialProduct(values, spectator, product)
+
+    def _metricProduct(self, source, operators, spectator, valuesPrototype, product):
+        """The operator times the derivative at the sample points of a cell
+        whose metric varies inside it, without the operator (metricAtPoints): the
+        derivative of the field in every reference direction, read at the
+        points, goes into the groups with the row of the inverse Jacobian there,
+        and then comes the material."""
+        extents = self._fieldShape(product)[2:]
+        prototype = self._leftValues(spectator, extents)
+        statements = []
+        groups = None
+        for dim in range(3):
+            values = self.definedOnce(valuesPrototype)
+            statements.append(
+                values["nq" + spectator]
+                <= self.operatorEval["nk"]
+                * operators[dim][self.t("kl")]
+                * source["lq" + spectator]
+            )
+            # one temporary per direction in a kernel that writes each once: the
+            # one before ends here
+            total = None if groups is None else groups["nu" + spectator]
+            groups = self.definedOnce(prototype)
+            for physical in range(3):
+                term = (
+                    self.referenceGradients[dim]["nj"]
+                    * self.physicalDirection[physical]["j"]
+                    * (values["nq" + spectator] * self.leftUnitOf[physical]["qu"])
+                )
+                total = term if total is None else total + term
+            statements.append(groups["nu" + spectator] <= total)
+        return statements + self._materialProduct(groups, spectator, product)
+
+    def _materialProduct(self, values, spectator, product):
+        """The groups of the operator at the sample points against the material
+        there (_configureLeftFactor)."""
+        statements = []
+        if self.assemblesOperator():
             terms = [values["nu" + spectator] * self.leftAtPoint["nup"]]
         else:
             terms = [
@@ -2584,7 +2718,9 @@ class ADERDGBase(ABC):
         """Whether the predictor of a target applies the volume term of the
         corrector itself, so that the target has no volume kernel: on the
         device, which keeps nothing per cell between the kernels of a batch
-        but what the cells hold.
+        but what the cells hold. A cell that may be curved forms its volume term
+        in another form, from the time integral, in a kernel of its own on every
+        target (addSplitVolume).
 
         The volume term is a step of the chain applied to the time integral
         (volumeDerivatives), through the operators the predictor has put
@@ -2595,7 +2731,7 @@ class ADERDGBase(ABC):
         receivers gather it before the predictor runs, the traces and the
         conditions of the boundary read the time integral, the displacement of
         a free surface the derivatives."""
-        return target == "gpu"
+        return target == "gpu" and not self.curvilinear
 
     def sourceTerm(self, source, target):
         """The source term added to a target, in whichever shape this build

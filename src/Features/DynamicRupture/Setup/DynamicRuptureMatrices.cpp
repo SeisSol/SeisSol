@@ -1078,6 +1078,13 @@ void setFaultAbsorption(
   }
 }
 
+/// What the face or the side `index` of a layer has in `data` on the device; null in a build for
+/// the host alone, which holds no copy there.
+template <typename DataT>
+auto onDevice(DataT* data, std::size_t index) -> decltype(&data[index][0]) {
+  return data == nullptr ? nullptr : &data[index][0];
+}
+
 /// The matrices of the fault faces of a layer of the configuration `Cfg`; where the material varies
 /// inside a cell, from the material at the points of the faces, `samples`.
 template <typename Cfg>
@@ -1109,10 +1116,6 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
       layer.var<DynamicRupture::FluxSolverPlus>(Cfg(), AllocationPlace::Device);
   auto* fluxSolverMinusDevice =
       layer.var<DynamicRupture::FluxSolverMinus>(Cfg(), AllocationPlace::Device);
-  // the data of a face on the device, which a build for the host alone holds no copy of
-  const auto onDevice = [](auto* data, std::size_t face) -> decltype(&data[face][0]) {
-    return data == nullptr ? nullptr : &data[face][0];
-  };
   auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
   auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
@@ -1280,8 +1283,10 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
   if constexpr (seissol::model::MaterialOf<Cfg>::SupportsDR) {
     const auto& fault = meshReader.getFault();
     const auto* sideInformation = layer.var<FaultSides::SideInformation>();
-    auto* imposedState = layer.var<FaultSides::ImposedState>(Cfg());
-    auto* fluxSolver = layer.var<FaultSides::FluxSolver>(Cfg());
+    auto* imposedState = layer.var<FaultSides::ImposedState>(Cfg(), AllocationPlace::Host);
+    auto* fluxSolver = layer.var<FaultSides::FluxSolver>(Cfg(), AllocationPlace::Host);
+    auto* imposedStateDevice = layer.var<FaultSides::ImposedState>(Cfg(), AllocationPlace::Device);
+    auto* fluxSolverDevice = layer.var<FaultSides::FluxSolver>(Cfg(), AllocationPlace::Device);
     auto* godunovData = layer.var<FaultSides::GodunovData>(Cfg());
     auto* absorption = layer.var<FaultSides::Absorption>(Cfg());
     auto* localData = layer.var<FaultSides::LocalData>(Cfg());
@@ -1320,8 +1325,8 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
                                            .fluxSolver = fluxSolver[ltsSide]},
                         CellDRMapping<Cfg>{.side = sideOfCell,
                                            .faceRelation = faceRelation,
-                                           .godunov = nullptr,
-                                           .fluxSolver = nullptr});
+                                           .godunov = onDevice(imposedStateDevice, ltsSide),
+                                           .fluxSolver = onDevice(fluxSolverDevice, ltsSide)});
 
       const auto weightAdjusted = weightAdjustedAtFault(ltsStorage, backmap, face, copy);
       const auto faultFace = faultFaceOf<Cfg>(meshReader, meshFace, weightAdjusted);

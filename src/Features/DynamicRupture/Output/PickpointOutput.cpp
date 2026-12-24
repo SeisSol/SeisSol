@@ -145,13 +145,11 @@ void PickpointOutput::setInputParam(geometry::MeshReader& mesh, const FaultOutpu
   builder_->setTimestep(pickdt > 0 ? pickdt : setup.minimumTimestep, setup.endTime);
 }
 
-void PickpointOutput::setLtsData(LTS::Storage& wpStorage,
-                                 LTS::Backmap& wpBackmap,
-                                 DynamicRupture::Storage& drStorage,
+void PickpointOutput::setLtsData(DynamicRupture::Storage& drStorage,
                                  initializer::StorageBackmap<1>* faceToLtsMap) {
   drStorage_ = &drStorage;
   faceToLtsMap_ = faceToLtsMap;
-  builder_->setLtsData(wpStorage, wpBackmap, drStorage);
+  builder_->setLtsData(drStorage);
   builder_->setVariableList(impl_.getOutputVariables());
   builder_->setFaceToLtsMap(faceToLtsMap);
 }

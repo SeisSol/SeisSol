@@ -208,7 +208,6 @@ struct FrictionLawDriver {
 
       LawT::postHook(ctx);
 
-      // a CURVILINEAR build runs on the host only
       if constexpr (FaultSubtractsOwnTrace<Cfg>) {
         common::subtractOwnTraces<Cfg, Type>(imposedState,
                                              ctx.data->qInterpolatedPlus[ctx.ltsFace],

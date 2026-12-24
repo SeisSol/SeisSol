@@ -351,8 +351,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       const void* ofPlus = nullptr;
       const void* ofMinus = nullptr;
       if constexpr (isDeviceOn()) {
-        ofPlus = outputData->gatheredData(outFace.deviceDataPlus);
-        ofMinus = outputData->gatheredData(outFace.deviceDataMinus);
+        ofPlus = outputData->gatheredData(outFace.deviceData[0]);
+        ofMinus = outputData->gatheredData(outFace.deviceData[1]);
       } else {
         ofPlus = local.layer->template var<DynamicRupture::TimeDerivativePlus>()[local.ltsId];
         ofMinus = local.layer->template var<DynamicRupture::TimeDerivativeMinus>()[local.ltsId];

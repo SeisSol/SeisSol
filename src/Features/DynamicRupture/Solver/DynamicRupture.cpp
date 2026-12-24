@@ -164,8 +164,10 @@ void DynamicRupture<Cfg>::batchedSpaceTimeInterpolation(
         set_faceTraceNeighbor(krnl,
                               entry.get<real*>(inner_keys::Dr::Id::Trace)->getDeviceDataPtr());
 
-        krnl.TinvT = const_cast<const real**>(
-            entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr());
+        kernels::bindFaultRotation<Cfg>(
+            krnl,
+            const_cast<const real**>(
+                entry.get<real*>(inner_keys::Dr::Id::TinvT)->getDeviceDataPtr()));
         krnl.execute(side);
         device::DeviceInstance::instance().api().freeMemAsync(reinterpret_cast<void*>(tmpMem),
                                                               stream);

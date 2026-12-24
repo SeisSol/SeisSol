@@ -307,22 +307,51 @@ Eigen::MatrixXd traceOf(FaceTraceT<Cfg>& trace, std::size_t simulation) {
   return matrix;
 }
 
+/// What the constant part of a condition weighs, for every simulation: a polynomial of the degree
+/// of the basis, one column of modes of a cell each.
+template <typename Cfg>
+using WeightT = Eigen::Matrix<double, Eigen::Dynamic, Cfg::NumSimulations>;
+
+template <typename Cfg>
+WeightT<Cfg> constantWeight(double value) {
+  WeightT<Cfg> weight(basis_function::basisFunctionsForOrder(Cfg::ConvergenceOrder),
+                      Cfg::NumSimulations);
+  for (Eigen::Index mode = 0; mode < weight.rows(); ++mode) {
+    weight.row(mode).setConstant(value * basis_function::constantCoefficient(mode));
+  }
+  return weight;
+}
+
+template <typename Cfg>
+WeightT<Cfg> randomWeight(std::mt19937& rng) {
+  std::normal_distribution<double> gauss(0.0, 1.0);
+  auto weight = constantWeight<Cfg>(1.0);
+  for (Eigen::Index mode = 0; mode < weight.rows(); ++mode) {
+    for (Eigen::Index sim = 0; sim < weight.cols(); ++sim) {
+      weight(mode, sim) += gauss(rng);
+    }
+  }
+  return weight;
+}
+
 /// The trace of the state outside of the condition `condition`, stated in the global coordinates,
-/// next to a cell with the trace `own` on the face `side`: the affine map of a polynomial is one.
+/// whose constant part weighs `weight`, next to a cell with the trace `own` on the face `side`: the
+/// affine map of a polynomial is one.
 template <typename Cfg>
 void traceOutside(const ConditionT<Cfg>& condition,
+                  const WeightT<Cfg>& weight,
                   FaceTraceT<Cfg>& own,
                   std::size_t side,
                   FaceTraceT<Cfg>& outside) {
-  // the constant part, as the trace of a constant field
+  // the constant part times its weight, as the trace of a field
   alignas(Alignment) std::array<Real<Cfg>, tensor::I<Cfg>::size()> field{};
   auto viewField = init::I<Cfg>::view::create(field.data());
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
     auto slice = multisim::simtensor<Cfg>(viewField, sim);
     for (std::size_t mode = 0; mode < slice.shape(0); ++mode) {
       for (std::size_t quantity = 0; quantity < StateQuantities<Cfg>; ++quantity) {
-        slice(mode, quantity) = static_cast<Real<Cfg>>(basis_function::constantCoefficient(mode) *
-                                                       condition.offset(quantity, sim));
+        slice(mode, quantity) =
+            static_cast<Real<Cfg>>(weight(mode, sim) * condition.offset(quantity, sim));
       }
     }
   }
@@ -402,37 +431,76 @@ struct BoundaryCell {
   }
 };
 
-/// An affine condition adds to the flux of a face what a neighbor with the state outside adds.
+/// The nodes of a face, in its reference coordinates.
+template <typename Cfg>
+std::vector<FaceVectorT> surfaceNodes() {
+  std::vector<FaceVectorT> nodes;
+  for (std::size_t node = 0; node < nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>];
+       ++node) {
+    const auto reference = initializer::referenceFaceNode<Cfg>(node);
+    nodes.emplace_back(reference[0], reference[1]);
+  }
+  return nodes;
+}
+
+/// An affine condition adds to the flux of a face what a neighbor with the state outside adds: the
+/// Dirichlet condition, whose constant part weighs the length of the step, and the free surface
+/// with gravity, whose constant part weighs the pressure of the displaced surface, which varies
+/// along the face as the displacement does.
 template <typename Cfg>
 void fluxOfAffineCondition() {
   using real = Real<Cfg>;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261226);
   const BoundaryCell<Cfg> cell(rng);
-  // the constant part comes with a weight at every point, here a constant one: the length of a step
-  constexpr double Interval = 0.02;
-  alignas(Alignment) std::array<real, tensor::exteriorScale<Cfg>::size()> scale{};
-  scale.fill(static_cast<real>(Interval));
+  const auto requireFlux =
+      [&](std::size_t side, const WeightT<Cfg>& weight, const auto& prototype) {
+        const auto condition = randomCondition<Cfg>(BoundaryFrame::Global, rng);
+        alignas(ExteriorState<Cfg>) ExteriorState<Cfg> exterior{};
+        initializer::ExteriorFace<Cfg>::set(cell.face(side), condition, exterior);
+        alignas(Alignment) FaceTraceT<Cfg> own = cell.own[side];
+        alignas(Alignment) FaceTraceT<Cfg> outside{};
+        traceOutside<Cfg>(condition, weight, own, side, outside);
+        cell.requireSameFlux(side, outside, [&](real* target) {
+          auto krnl = prototype;
+          krnl.bindGlobals(seissol::Pool<Cfg>::host());
+          bindLiftTarget(krnl, target);
+          krnl.faceTrace = own.data();
+          krnl.exteriorMap = exterior.map;
+          krnl.exteriorOffset = exterior.offset;
+          kernels::bindInterfaceOperands(krnl, cell.local, side);
+          krnl.execute(side);
+        });
+      };
+
+  constexpr double Interval = 0.7;
+  constexpr double TwiceGravity = -2 * 9.81;
+  const real density = 1027;
+  const auto nodes = surfaceNodes<Cfg>();
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    auto condition = randomCondition<Cfg>(BoundaryFrame::Global, rng);
-    alignas(ExteriorState<Cfg>) ExteriorState<Cfg> exterior{};
-    condition.offset /= Interval;
-    initializer::ExteriorFace<Cfg>::set(cell.face(side), condition, exterior);
-    condition.offset *= Interval;
-    alignas(Alignment) FaceTraceT<Cfg> own = cell.own[side];
-    alignas(Alignment) FaceTraceT<Cfg> outside{};
-    traceOutside<Cfg>(condition, own, side, outside);
-    cell.requireSameFlux(side, outside, [&](real* target) {
-      kernel::exteriorFlux<Cfg> krnl{};
-      krnl.bindGlobals(seissol::Pool<Cfg>::host());
-      bindLiftTarget(krnl, target);
-      krnl.faceTrace = own.data();
-      krnl.exteriorMap = exterior.map;
-      krnl.exteriorOffset = exterior.offset;
-      krnl.exteriorScale = scale.data();
-      kernels::bindInterfaceOperands(krnl, cell.local, side);
-      krnl.execute(side);
-    });
+    kernel::dirichletFlux<Cfg> dirichlet{};
+    dirichlet.dt = Interval;
+    requireFlux(side, constantWeight<Cfg>(Interval), dirichlet);
+
+    // the displacement at the nodes of the face with the pressure `weight`
+    const auto weight = randomWeight<Cfg>(rng);
+    alignas(Alignment) std::array<real, tensor::averageNormalDisplacement<Cfg>::size()> average{};
+    auto viewAverage = init::averageNormalDisplacement<Cfg>::view::create(average.data());
+    const seissol::geometry::ReferenceFaceMap reference(side);
+    for (std::size_t node = 0; node < nodes.size(); ++node) {
+      const Eigen::Vector3d point = reference.faceToCell(nodes[node]);
+      const basis_function::SampledBasisFunctions<double> basis(
+          Cfg::ConvergenceOrder, point(0), point(1), point(2));
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        multisim::multisimWrap<Cfg>(viewAverage, sim, node) = static_cast<real>(
+            basis.evalWithCoeffs(weight.col(sim).data()) / (TwiceGravity * density));
+      }
+    }
+    kernel::fsgFlux<Cfg> gravity{};
+    gravity.g2m = TwiceGravity;
+    gravity.rho = &density;
+    gravity.averageNormalDisplacement = average.data();
+    requireFlux(side, weight, gravity);
   }
 }
 
@@ -483,18 +551,6 @@ void fluxOfPrescribedState() {
   }
 }
 
-/// The nodes of a face, in its reference coordinates.
-template <typename Cfg>
-std::vector<FaceVectorT> surfaceNodes() {
-  std::vector<FaceVectorT> nodes;
-  for (std::size_t node = 0; node < nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>];
-       ++node) {
-    const auto reference = initializer::referenceFaceNode<Cfg>(node);
-    nodes.emplace_back(reference[0], reference[1]);
-  }
-  return nodes;
-}
-
 /// A polynomial of the degree of the basis on a face.
 inline double surfacePolynomial(const FaceVectorT& point, std::size_t order, double phase) {
   double value = 0.7 + 0.1 * phase;
@@ -504,44 +560,6 @@ inline double surfacePolynomial(const FaceVectorT& point, std::size_t order, dou
     value += power / static_cast<double>(degree);
   }
   return value;
-}
-
-/// The pressure of a displaced surface at the points of the face, out of its displacement at the
-/// nodes.
-template <typename Cfg>
-void pressureOfDisplacement() {
-  using real = Real<Cfg>;
-  constexpr double TwiceGravity = -2 * 9.81;
-  const real density = 1027;
-  alignas(Alignment) std::array<real, tensor::averageNormalDisplacement<Cfg>::size()> average{};
-  auto viewAverage = init::averageNormalDisplacement<Cfg>::view::create(average.data());
-  const auto nodes = surfaceNodes<Cfg>();
-  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t node = 0; node < nodes.size(); ++node) {
-      multisim::multisimWrap<Cfg>(viewAverage, sim, node) =
-          static_cast<real>(surfacePolynomial(nodes[node], Cfg::ConvergenceOrder, 1.0 + sim));
-    }
-  }
-  alignas(Alignment) std::array<real, tensor::exteriorScale<Cfg>::size()> scale{};
-  kernel::surfacePressure<Cfg> krnl{};
-  krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  krnl.g2m = TwiceGravity;
-  krnl.rho = &density;
-  krnl.averageNormalDisplacement = average.data();
-  krnl.exteriorScale = scale.data();
-  krnl.execute();
-  auto viewScale = init::exteriorScale<Cfg>::view::create(scale.data());
-  constexpr double Tolerance = SinglePrecision<Cfg> ? 1e-4 : 1e-11;
-  for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
-      const double expected = TwiceGravity * density *
-                              surfacePolynomial(initializer::CurvedCell<Cfg>::facePoint(node),
-                                                Cfg::ConvergenceOrder,
-                                                1.0 + sim);
-      REQUIRE(static_cast<double>(multisim::multisimWrap<Cfg>(viewScale, sim, node)) ==
-              doctest::Approx(expected).epsilon(Tolerance));
-    }
-  }
 }
 
 /// Random time derivatives of a cell, as its predictor leaves them: one after the other, each a
@@ -791,15 +809,6 @@ TEST_CASE_TEMPLATE("A state given at the points of a curved face adds its flux" 
                    SEISSOL_CONFIG_TYPES) {
   if constexpr (Curvilinear<Cfg>) {
     curvedboundary::fluxOfPrescribedState<Cfg>();
-  }
-}
-
-TEST_CASE_TEMPLATE("The pressure of a displaced surface at the points of its face" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
-  if constexpr (Curvilinear<Cfg>) {
-    curvedboundary::pressureOfDisplacement<Cfg>();
   }
 }
 

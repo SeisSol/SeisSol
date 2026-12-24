@@ -258,11 +258,14 @@ void DynamicRuptureFeature::initModel(const geometry::MeshReader& mesh,
   }
 }
 
-void DynamicRuptureFeature::recordBatches(LTS::Storage& /*cells*/) { recordFaceBatches(storage_); }
+void DynamicRuptureFeature::recordBatches(LTS::Storage& /*cells*/) {
+  recordFaceBatches(storage_, sides_);
+}
 
 void DynamicRuptureFeature::synchronizeTo(seissol::initializer::AllocationPlace place,
                                           void* stream) {
   storage_.synchronizeTo(place, stream);
+  sides_.synchronizeTo(place, stream);
 }
 
 void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {

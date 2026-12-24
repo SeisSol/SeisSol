@@ -12,7 +12,10 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Monitoring/Metric.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -29,6 +32,7 @@
 #include <any>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <type_traits>
 #include <vector>
@@ -112,16 +116,30 @@ namespace seissol::dr {
 
 /**
  * Whether a fault can lie between cells of the configurations `First` and `Second`: both are media
- * that a fault can lie in, and a face in either configuration can read the traces of a cell of the
- * other one and hand it the state it imposes.
+ * that a fault can lie in, and this build has the kernels for a face in either configuration to
+ * read the traces of a cell of the other one and to hand it the state it imposes. They exist
+ * between the configurations that a run names; the variants of a single one never need them, as the
+ * two sides of a face take the same variant.
  */
 template <typename First, typename Second>
 constexpr bool FaultConvertible =
     model::MaterialOf<First>::SupportsDR && model::MaterialOf<Second>::SupportsDR &&
-    kernels::FaultTraceConvertible<First, Second> && kernels::FaultTraceConvertible<Second, First>;
+    (std::is_same_v<First, Second> ||
+     (First::NumSimulations == Second::NumSimulations &&
+      generated::ConfigBoundaryKernels<First>::FaultHost[kernels::FamilyOf<Second>] &&
+      generated::ConfigBoundaryKernels<Second>::FaultHost[kernels::FamilyOf<First>]));
+
+/// Whether the same kernels exist on the device as well.
+template <typename First, typename Second>
+constexpr bool DeviceFaultConvertible =
+    FaultConvertible<First, Second> &&
+    (std::is_same_v<First, Second> ||
+     (generated::ConfigBoundaryKernels<First>::FaultDevice[kernels::FamilyOf<Second>] &&
+      generated::ConfigBoundaryKernels<Second>::FaultDevice[kernels::FamilyOf<First>]));
 
 /// The same for two configurations of this build given by their ids.
 bool faultConvertible(ConfigId first, ConfigId second);
+bool deviceFaultConvertible(ConfigId first, ConfigId second);
 
 } // namespace seissol::dr
 
@@ -190,24 +208,30 @@ void faultTraceAtTime(ConfigId config,
  *
  * The side takes the state the face imposes on it in its own configuration (FaultSides), and
  * applies it as at a face of its own. Where both compute at the same order, their points are the
- * same, and so is the state there. Otherwise, the change that the friction law made to the state it
- * read of the side goes the way back of the traces: the trace that is the closest to it
- * (kernel::faultStateTrace), converted into the configuration of the side, at the points of the
- * side, where it adds to the state that the side has there itself. On a plane face, the state is
- * thus the same for both against the functions of the face that both configurations have, and what
- * the face takes out of the one cell enters the other. On a curved one, where the coordinates of
- * the fault turn from point to point, no trace of the face is exactly a state of the friction law;
- * a trace of the change errs by no more than a part of the change, so a state that the friction law
- * leaves alone stays as it is.
+ * same, and so is the state there (kernel::toFaultState, fromFaultState); if only one of them takes
+ * a velocity less its own (FaultSubtractsOwnTrace), the change of the state goes over instead,
+ * which is the same for both (toFaultChange, fromFaultChange). Otherwise, the change that the
+ * friction law made to the state it read of the side goes the way back of the traces: the trace
+ * that is the closest to it (toFaultChangeTrace), converted into the configuration of the side, at
+ * the points of the side, where it adds to the state that the side has there itself
+ * (fromFaultChangeTrace). On a plane face, the state is thus the same for both against the
+ * functions of the face that both configurations have, and what the face takes out of the one cell
+ * enters the other. On a curved one, where the coordinates of the fault turn from point to point,
+ * no trace of the face is exactly a state of the friction law; a trace of the change errs by no
+ * more than a part of the change, so a state that the friction law leaves alone stays as it is.
  *
  * Where the face computes at a lower order than the side, it does not see the part of the trace of
  * the side that only the higher order has. Without a flux of its own, this part would stay in the
  * cell and grow, so the side imposes on itself the state in which it leaves the cell through the
- * face as through an absorbing boundary. It is orthogonal to what the face sees.
+ * face as through an absorbing boundary (fromFaultChangeTraceAbsorbing). It is orthogonal to what
+ * the face sees.
  *
  * The stress of a damaged side has a background that a face of another medium does not know: the
  * face reads the perturbation of it (TakesBackgroundOff). The side gets a change of its own state
  * back, which has the background in it.
+ *
+ * On a device, all sides in another configuration take each of these steps together, in a batch per
+ * configuration of the side, and per side of the face, plus or minus (record()).
  */
 template <typename Cfg>
 class FaultConfigBoundary {
@@ -238,27 +262,83 @@ class FaultConfigBoundary {
   /// imposed on them in the step, for which interpolate() wrote what it read of them.
   void impose(std::size_t face) const;
 
+  /// Hands the kernels of the device their constants, those of every configuration.
+  void setDeviceGlobalData(GlobalDataStore& globalData) { globalData_ = &globalData; }
+
+  /// The bytes of scratch memory on the device that the sides of the faces of the layer `faces` in
+  /// another configuration take (DynamicRupture::SidesOnDevice).
+  static std::size_t scratchBytes(seissol::DynamicRupture::Layer& faces);
+
+  /// Records the batches of these sides, which are in `sides`, in the table of the layer.
+  static void record(seissol::DynamicRupture::Layer& faces, FaultSides::Storage& sides);
+
+  /// interpolate() on the device for all faces, with the batches that `table` holds; but only for
+  /// the sides in another configuration, as those in the configuration of the faces are in the
+  /// batches of all faces (kernels::DynamicRupture::batchedSpaceTimeInterpolation).
+  void interpolateBatched(recording::ConditionalTable& table,
+                          seissol::parallel::runtime::StreamRuntime& runtime) const;
+
+  /// impose() on the device for all faces, with the batches that `table` holds.
+  void imposeBatched(recording::ConditionalTable& table,
+                     seissol::parallel::runtime::StreamRuntime& runtime) const;
+
   /// what the faces take in a step, besides the friction law
   [[nodiscard]] PerformanceEstimate metrics() const;
 
   private:
+  /// What evaluates the traces that a side in the configuration `SideCfg` wrote in the step.
+  template <typename SideCfg>
+  struct SideCoefficients {
+    //! at the points in time of the friction law
+    std::vector<TimeCoefficients<SideCfg>> atPoints;
+    //! integrated over the step as the friction law integrates
+    TimeCoefficients<SideCfg> integral;
+  };
+
+  template <typename SideCfg>
+  [[nodiscard]] const SideCoefficients<SideCfg>& coefficientsOf() const {
+    return std::any_cast<const SideCoefficients<SideCfg>&>(coefficients_.at(configIdOf<SideCfg>()));
+  }
+
   template <typename SideCfg>
   void interpolateSide(std::size_t face, std::size_t side) const;
 
   template <typename SideCfg>
   void imposeSide(std::size_t face, std::size_t side) const;
 
-  /// Whether the side of a face at `position` in FaultSides takes the state that the face imposes
-  /// on it: a side in another configuration whose cell is on this rank.
-  [[nodiscard]] bool takesState(const initializer::StoragePosition& position) const;
+  /// Records the batches of the sides `side` (0 plus, 1 minus) in the configuration `SideCfg`,
+  /// which take the scratch memory from `scratch` on; returns where that of the next ones starts.
+  template <typename SideCfg>
+  static std::uint8_t* recordSides(seissol::DynamicRupture::Layer& faces,
+                                   FaultSides::Storage& sides,
+                                   std::size_t side,
+                                   std::uint8_t* scratch);
+
+  /// Calls `function` for every batch that `table` holds for `kernel`: with the configuration of
+  /// its sides, the batch, and which sides of the faces they are (0 plus, 1 minus).
+  template <typename KernelNameT, typename F>
+  void forEachBatch(KernelNameT kernel, recording::ConditionalTable& table, F&& function) const;
+
+  /// interpolateSide() and imposeSide() for a batch, `batch`.
+  template <typename SideCfg>
+  void interpolateBatch(recording::BatchTable& batch,
+                        std::size_t side,
+                        seissol::parallel::runtime::StreamRuntime& runtime) const;
+
+  template <typename SideCfg>
+  void imposeBatch(recording::BatchTable& batch,
+                   std::size_t side,
+                   seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   FaultSides::Storage* sides_;
+  GlobalDataStore* globalData_{nullptr};
 
   std::vector<std::size_t> faces_;
   std::vector<bool> contains_;
-  //! the weights of the points in time of the friction law
+  //! the weights of the points in time of the friction law, and their sum
   std::vector<double> timeWeights_;
-  //! per configuration of a side, the TimeCoefficients that evaluate its traces at these points
+  double duration_{0};
+  //! the SideCoefficients of the configurations of the sides
   std::map<ConfigId, std::any> coefficients_;
 
   // of the faces of the layer, and there of the plus and the minus side

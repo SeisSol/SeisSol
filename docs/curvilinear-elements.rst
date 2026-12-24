@@ -21,13 +21,15 @@ Building and feeding it
 
 ``CURVILINEAR=ON`` builds a companion configuration ``<name>-curved`` for every
 configuration. The companion samples the material as the one of
-``MATERIAL_NODAL`` does, assembles its operator at the samples, and runs on the
-CPU. A material that does not vary is carried as samples that agree. A curved
-face can lie between any two media, as a plane one (see :doc:`interface-flux`).
+``MATERIAL_NODAL`` does, and assembles its operator at the samples. A material
+that does not vary is carried as samples that agree. A curved face can lie
+between any two media, as a plane one (see :doc:`interface-flux`). On a GPU, the
+companions need ``DEVICE_CODEGEN=tensorforge``, as with ``MATERIAL_NODAL``.
 A damaged medium has a companion as well, whose scheme is its own: its flux is
 linear in what a cell transports, the volume term stays in the weak form, and a
 face takes its flux at its points with the normal there, a fault face included
-(see :doc:`damage`); the rest of this page is about the other media.
+(see :doc:`damage`). It runs on the CPU only. The rest of this page is about the
+other media.
 
 A run names the configurations as before. A curved cell of the mesh computes in
 the companion of its configuration, and so does the cell on the other side of a
@@ -182,11 +184,10 @@ narrows, the last one is constant. So the derivative kernel sums what it forms
 at the points with those weights and projects the sum once (``volumeFused``),
 and the corrector of the cell adds it to the field instead of reading the time
 integral at the points again. That takes 11 to 16 percent off the operations
-of a straight-sided cell and step at orders 4 to 8, and 12 percent off those
-of a curved one at order 4 (19 percent of the hardware operations). It runs on
-the CPU: the device runs the predictor and the corrector of a batch as two
-kernels without a buffer per cell between them, and its corrector forms the
-volume term itself.
+of a cell and step at orders 4 to 8. The predictor on a device forms the volume
+term as well. The one of a curved cell does not, on neither: such a cell takes
+its volume term in the split form and through its weight (see below), which
+needs the whole time integral.
 
 **A curved cell is weight-adjusted with the weight J W.** A straight-sided cell
 tests with the basis functions and keeps the mass matrix of the reference cell,
@@ -367,7 +368,6 @@ What is not done
 - The fault output on a curved face: its points are on the face and take the
   frame of the quadrature point they read the fault at, but the triangles the
   elementwise output writes at order zero are plane between their corners.
-- The device path: the split volume term and the faults with a frame per point.
 - ``MATERIAL_OPERATOR=factored``, which would fold the metric at every
   application.
 

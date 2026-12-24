@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_TIMECOEFFICIENTS_H_
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -34,6 +35,33 @@ struct StateCoefficients {
   [[nodiscard]] const RealT* data() const { return state.data(); }
   [[nodiscard]] RealT* data() { return state.data(); }
 };
+
+/**
+ * The coefficients of the sum of the operations `coefficients`, each taken with its weight in
+ * `weights`: with evaluations at points in time, that of a quadrature over them.
+ */
+template <typename CoefficientsT>
+[[nodiscard]] CoefficientsT weightedSum(const std::vector<CoefficientsT>& coefficients,
+                                        const std::vector<double>& weights) {
+  assert(coefficients.size() == weights.size());
+  CoefficientsT sum;
+  // for every expansion that the solver keeps
+  const auto add = [&](auto expansion) {
+    auto& ofSum = sum.*expansion;
+    for (std::size_t i = 0; i < ofSum.size(); ++i) {
+      double value = 0;
+      for (std::size_t operation = 0; operation < weights.size(); ++operation) {
+        value += weights[operation] * (coefficients[operation].*expansion)[i];
+      }
+      ofSum[i] = static_cast<std::remove_reference_t<decltype(ofSum[i])>>(value);
+    }
+  };
+  add(&CoefficientsT::state);
+  if constexpr (requires { sum.extra; }) {
+    add(&CoefficientsT::extra);
+  }
+  return sum;
+}
 
 /**
  * The time basis of a solver whose expansion in time is the one of its state, in the basis `BasisT`

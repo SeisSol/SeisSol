@@ -102,6 +102,25 @@ void bindInterfaceOperands(KernelT& krnl,
   krnl.interfaceFlux = localIntegration.interfaceFlux[face];
 }
 
+/// The same for the faces `face` of a batch of cells, where the operands are offsets into what the
+/// cells hold (`localIntegrationPtrs`) rather than pointers.
+template <typename Cfg, typename KernelT>
+void bindInterfaceOperandsBatched(KernelT& krnl,
+                                  const Real<Cfg>** localIntegrationPtrs,
+                                  std::size_t face) {
+  using real = Real<Cfg>;
+  using Data = LocalIntegrationData<Cfg>;
+  SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceNormal);
+  SEISSOL_ARRAY_OFFSET_ASSERT(Data, interfaceFlux);
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    krnl.faceNormal(d) = localIntegrationPtrs;
+    krnl.extraOffset_faceNormal(d) =
+        SEISSOL_ARRAY_OFFSET(Data, faceNormal, face) + d * FluxFaceNodes<Cfg>;
+  }
+  krnl.interfaceFlux = localIntegrationPtrs;
+  krnl.extraOffset_interfaceFlux = SEISSOL_ARRAY_OFFSET(Data, interfaceFlux, face);
+}
+
 /// Hands the corrector of a face what it applies to the jump of the two traces of the face, in
 /// whichever of the three shapes the cell carries it: the rotation of the face together with the
 /// one set of scalars at its points (NodalFlux); the normal and the matrix at its points

@@ -78,7 +78,7 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     long timeStepRate,
     unsigned int profilingId,
     const std::vector<PickpointPlan>& pickpoints,
-    CompoundGlobalData<Cfg> globalData,
+    GlobalDataStore& globalData,
     DynamicRupture::Layer* layerData,
     FaultSides::Storage& sidesOfOtherConfigs,
     const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
@@ -95,7 +95,7 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
                   loopStatistics,
                   deviceTimeline,
                   actorStateStatistics),
-      flopCounter_(flopCounter), globalData_(globalData), layerData_(layerData),
+      flopCounter_(flopCounter), globalData_(globalData.get<Cfg>()), layerData_(layerData),
       configBoundary_(*layerData, sidesOfOtherConfigs),
       frictionSolver_(dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactory)) {
   assert(layerData_ != nullptr);
@@ -116,7 +116,8 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     assert(globalData_.onDevice != nullptr);
   }
 
-  dynamicRuptureKernel_.setGlobalData(globalData);
+  dynamicRuptureKernel_.setGlobalData(globalData_);
+  configBoundary_.setDeviceGlobalData(globalData);
 
   frictionSolver_->allocateAuxiliaryMemory(frictionOnDevice() ? globalData_.onDevice
                                                               : globalData_.onHost);
@@ -221,8 +222,6 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     SEISSOL_GPU_PARAM const StepParams& params) {
 #ifdef ACL_DEVICE
   auto& layerData = *layerData_;
-  // the setup rejects these faces in a build for a device
-  assert(configBoundary_.faces().empty());
 
   using namespace seissol::recording;
 
@@ -246,6 +245,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
     const auto frictionTime =
         seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
+    configBoundary_.setStep(timePoints, timeWeights, timestep);
 
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
@@ -259,8 +259,10 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
               table, pointsCollocate, streamRuntime_);
+          configBoundary_.interpolateBatched(table, streamRuntime_);
           if (onDevice) {
             frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
+            configBoundary_.imposeBatched(table, streamRuntime_);
           }
         },
         isRecurringTimestep(timestep));
@@ -282,6 +284,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::ImposedStatePlus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
+      configBoundary_.imposeBatched(table, streamRuntime_);
       device_.api().popLastProfilingMark();
     }
   }

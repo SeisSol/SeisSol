@@ -102,7 +102,7 @@ The outputs of the wave field and of the free surface
 
 The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
 ``output-box48-lts`` write each of the two outputs twice, as values per cell of
-the legacy output and as nodal values of the degree 8 (``OutputWaveField1``,
+the legacy output and as nodal values of the degree 8 (``OutputVolume1``,
 ``OutputSurface1``), with everything the material has for them: the unknowns,
 their time integrals (``int-*``), the integrated strain rate (``eps*``), the
 rotation (``rot*``) and, on the surface, the displacements; the integrals and

@@ -108,8 +108,6 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   assert(!AlwaysWeightAdjusted<Cfg> || cellInformation.weightAdjusted);
 
   if constexpr (Curvilinear<Cfg>) {
-    // the local kernel below adds the relaxation alone
-    std::fill_n(qext, tensor::Qext<Cfg>::size(), static_cast<real>(0));
     curvedSplit_.apply(timeIntegratedDoFs, data, data.template get<LTS::Dofs>());
   } else {
     kernel::volumeExt<Cfg> volKrnl = volumeKernelPrototype_;
@@ -145,9 +143,12 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   lKrnl.Iane = tmp.timeIntegratedAne;
   lKrnl.Q = data.template get<LTS::Dofs>();
   lKrnl.Qane = data.template get<LTS::DofsAne>();
-  lKrnl.Qext = qext;
   lKrnl.W = data.template get<LTS::LocalIntegration>().specific.W;
-  lKrnl.w = data.template get<LTS::LocalIntegration>().specific.w;
+  // a cell that may be curved has nothing in the extended field, and adds its relaxation alone here
+  if constexpr (!Curvilinear<Cfg>) {
+    lKrnl.Qext = qext;
+    lKrnl.w = data.template get<LTS::LocalIntegration>().specific.w;
+  }
 
   lKrnl.execute();
 }
@@ -204,7 +205,8 @@ void Local<Cfg>::computeBatchedIntegral(
   WeightAdjustmentT<Cfg>::clearBatched(dataTable, runtime);
 
   // The predictor has written the volume term to the extended field already
-  // (Spacetime::computeBatchedAder).
+  // (Spacetime::computeBatchedAder), except where the cells may be curved: these form theirs below,
+  // through their weight (CurvedSplit).
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (dataTable.contains(key)) {
     auto& entry = dataTable[key];
@@ -221,6 +223,8 @@ void Local<Cfg>::computeBatchedIntegral(
     // with the one its neighbor writes there
     kernels::writeFaceTracesBatched<Cfg>(deviceFaceTracesKernelPrototype_, dataTable, runtime);
 
+    curvedSplit_.applyBatched(dataTable, runtime);
+
     // The boundary conditions with a nodal flux go where the faces of a cell lift into -- the
     // extended field, which the local kernel below hands on to the field and the memory variables,
     // or the flux buffer of a weight-adjusted cell.
@@ -233,14 +237,16 @@ void Local<Cfg>::computeBatchedIntegral(
     const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
     SEISSOL_BIND_BATCH(localKrnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
     SEISSOL_BIND_BATCH(localKrnl, Qane, data(inner_keys::Wp::Id::DofsAne), 0);
-    SEISSOL_BIND_BATCH(localKrnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
     SEISSOL_BIND_BATCH(localKrnl, Iane, data(inner_keys::Wp::Id::IdofsAne), 0);
 
     const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
     SEISSOL_BIND_BATCH(
         localKrnl, W, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W));
-    SEISSOL_BIND_BATCH(
-        localKrnl, w, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w));
+    if constexpr (!Curvilinear<Cfg>) {
+      SEISSOL_BIND_BATCH(localKrnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
+      SEISSOL_BIND_BATCH(
+          localKrnl, w, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w));
+    }
     // where the material varies inside the cell, the relaxation is formed from what it says at
     // the sample points and the kernel takes no matrix at all
     if constexpr (requires { localKrnl.E; }) {

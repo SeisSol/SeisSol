@@ -86,9 +86,10 @@ face at its points (interfaceflux.py):
 
 A face of a fault computes in the configuration of one of its two sides (see
 dr::faultConfig). It reads a side of another one as that side would write its
-trace in the configuration of the face, and hands that side the state it imposes
-as a trace again (faultStateTrace of the kernels of the fault). Both convert as
-above; between two families that can meet at a fault (FAULT_FAMILIES), with
+trace in the configuration of the face, and hands that side the state it imposes:
+at the points of the face if both have the same ones, and as a trace again
+otherwise (dynamic_rupture.addFaultExchange). The traces convert as above;
+between two families that can meet at a fault (FAULT_FAMILIES), with
 
 - fromFaultCanonical(family): as fromCanonical, from the canonical form of the
   coupled family `family`: the stress and the velocity of the solid, which are
@@ -128,7 +129,7 @@ scalar `interval`):
 """
 
 import os
-from typing import Dict, NamedTuple, Optional
+from typing import Dict, NamedTuple, Optional, Tuple
 
 import numpy as np
 from kernels.common import generate_kernel_name_prefix
@@ -210,6 +211,21 @@ FAULT_FAMILIES = ("elastic", "poroelastic", DAMAGE)
 def family(args):
     """What the configurations whose cells can be face neighbors share."""
     return (RIEMANN_MATERIAL[args.equations], args.multipleSimulations)
+
+
+class FaultExchange(NamedTuple):
+    """What the kernels of a face of a fault between two configurations need to
+    know of the build (dynamic_rupture.addFaultExchange)."""
+
+    #: the datatype of the configuration
+    real: Datatype
+    #: the one of what the two sides hand each other: of the canonical forms
+    wide: Datatype
+    #: what the kernels are generated for
+    targets: Tuple[str, ...]
+    #: whether a face of another medium takes the background stress of the cell off
+    #: its traces (see carries_background)
+    background: bool = False
 
 
 class Plan(NamedTuple):
@@ -398,10 +414,9 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
             precision,
             targets,
         )
-    if "cpu" in targets:
-        _add_fault_kernels(
-            generator, aderdg, plan, material, canonical_type(plan), precision
-        )
+    _add_fault_kernels(
+        generator, aderdg, plan, material, canonical_type(plan), precision, targets
+    )
     if takes_correctors(aderdg):
         _add_coupled_correctors(
             generator,
@@ -792,10 +807,25 @@ def fault_families(plan, material):
     return [name for name in FAULT_FAMILIES if name in plan.coupled]
 
 
-def _add_fault_kernels(generator, aderdg, plan, material, wide, precision):
+def fault_exchange(plan, material, precision, targets):
+    """The FaultExchange of the configuration, whose equations pose the Riemann
+    problem in `material`; None if the cell on the other side of a fault is always
+    in the same configuration."""
+    own = plan.from_family and material in FAULT_FAMILIES
+    others = fault_families(plan, material)
+    if not own and not others:
+        return None
+    return FaultExchange(
+        real=Datatype.F64 if precision == "double" else Datatype.F32,
+        wide=canonical_type(plan),
+        targets=tuple(targets),
+        background=material == DAMAGE and len(others) > 0,
+    )
+
+
+def _add_fault_kernels(generator, aderdg, plan, material, wide, precision, targets):
     """Adds the family fromFaultCanonical, over the index of the coupled family
-    (see the top of this file), whose canonical forms are of datatype `wide`; on
-    the host alone, as the faults between configurations are."""
+    (see the top of this file), whose canonical forms are of datatype `wide`."""
     real = Datatype.F64 if precision == "double" else Datatype.F32
     trace = aderdg.faceTrace
     modes = aderdg.num2DBasisFunctions()
@@ -831,31 +861,34 @@ def _add_fault_kernels(generator, aderdg, plan, material, wide, precision):
     if not canonical:
         return
 
-    def fromFaultCanonical(index):
-        source = canonical[index]
-        statements = []
-        if real != wide:
-            narrow = _fused(
-                trace,
-                f"narrowCoupledCanonicalTrace({index})",
-                shape[index],
-                datatype=real,
-                temporary=True,
-            )
-            statements.append(narrow["lq"] <= cast(source["lq"], real))
-            source = narrow
-        statements.append(
-            aderdg.faceTraceNeighbor["kp"]
-            <= change[index]["kl"] * source["lq"] * select[index]["qp"]
-        )
-        return statements
+    for target in targets:
+        prefix = generate_kernel_name_prefix(target)
 
-    generator.addFamily(
-        "fromFaultCanonical",
-        parameterSpaceFromRanges(sorted(canonical)),
-        fromFaultCanonical,
-        target="cpu",
-    )
+        def fromFaultCanonical(index):
+            source = canonical[index]
+            statements = []
+            if real != wide:
+                narrow = _fused(
+                    trace,
+                    f"{prefix}narrowCoupledCanonicalTrace({index})",
+                    shape[index],
+                    datatype=real,
+                    temporary=True,
+                )
+                statements.append(narrow["lq"] <= cast(source["lq"], real))
+                source = narrow
+            statements.append(
+                aderdg.faceTraceNeighbor["kp"]
+                <= change[index]["kl"] * source["lq"] * select[index]["qp"]
+            )
+            return statements
+
+        generator.addFamily(
+            f"{prefix}fromFaultCanonical",
+            parameterSpaceFromRanges(sorted(canonical)),
+            fromFaultCanonical,
+            target=target,
+        )
 
 
 def _add_coupled_correctors(
@@ -970,11 +1003,13 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
             lambda name: boolean(name in plan.coupled and target in targets)
         )
 
-    faults = per_family(
-        lambda name: boolean(
-            name in fault_families(plan, material) and "cpu" in targets
+    def faults(target):
+        # next to a side of the own family, fromCanonical converts
+        families = fault_families(plan, material) + [material] * (
+            plan.from_family and material in FAULT_FAMILIES
         )
-    )
+        return per_family(lambda name: boolean(name in families and target in targets))
+
     correctors = corrector_families(aderdg, plan, material)
 
     def coupled_correctors(target):
@@ -1046,9 +1081,12 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
         "  // by the family of the neighbor: whether a face takes the background stress of a damaged",
         "  // solid on either side off the traces",
         f"  static constexpr std::array<bool, {families}> CoupledBackground = {backgrounds};",
-        "  // fromFaultCanonical, by the family of the side of a fault that computes in the other",
-        "  // configuration; next to a side of the own family, fromCanonical does it",
-        f"  static constexpr std::array<bool, {families}> FaultHost = {faults};",
+        "  // whether a fault can lie between the configuration and another one, by the family of that",
+        "  // one: the conversion of its traces for the face, fromFaultCanonical next to another family",
+        "  // and fromCanonical within the own one, and what hands it the state that the face imposes",
+        "  // (dynamicRupture::kernel::toFaultState to fromFaultChangeTraceAbsorbing)",
+        f"  static constexpr std::array<bool, {families}> FaultHost = {faults('cpu')};",
+        f"  static constexpr std::array<bool, {families}> FaultDevice = {faults('gpu')};",
         "};",
         "",
         "} // namespace seissol::generated",

@@ -526,11 +526,12 @@ def main():
         "dQext",
         "exteriorMap",
         "exteriorOffset",
-        "exteriorScale",
         "faceNormal",
+        "faultState",
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
+        "predictorLevel",
         "spaceTimePredictor",
         "surfaceNormal",
         "surfaceStress",
@@ -674,6 +675,8 @@ def main():
         adg.addAccumulate(generator, targets)
         adg.add_include_tensors(include_tensors)
 
+        riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
+
         # Common kernels
         #
         # The three modules below contract the time-integrated quantities with
@@ -696,7 +699,9 @@ def main():
                 targets,
                 isOldGpuInterface,
                 skipStateShaped=not adg.transportMatchesQuantities(),
-                conversions=boundaryPlan.canonical_order is not None,
+                exchange=kernels.configboundary.fault_exchange(
+                    boundaryPlan, riemannMaterial, precision, boundaryTargets
+                ),
             )
         )
 
@@ -750,7 +755,6 @@ def main():
         kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
         kernels.point.addKernels(generator, adg)
 
-        riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
         kernels.configboundary.add_kernels(
             generator,
             adg,
@@ -917,8 +921,7 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
-                "exteriorFlux",
-                "surfacePressure",
+                "gpu_splitVolume",
                 # only where the material varies inside a cell, or a cell is
                 # curved, or damaged, next to a medium of another kind
                 "coupledCorrector",
@@ -961,8 +964,31 @@ def main():
                 "gpu_damageTransport",
                 "gpu_damageWeightAdjust",
                 # the faces of a fault between two configurations
-                "dynamicRupture::faultStateTrace",
                 "fromFaultCanonical",
+                "gpu_fromFaultCanonical",
+                *(
+                    f"dynamicRupture::{prefix}{kernel}"
+                    for prefix in ("", "gpu_")
+                    for kernel in (
+                        "toFaultState",
+                        "toFaultChange",
+                        "toFaultChangeTrace",
+                        "fromFaultState",
+                        "fromFaultChange",
+                        "fromFaultChangeTrace",
+                        "fromFaultChangeTraceAbsorbing",
+                        "addRestTrace",
+                    )
+                ),
+                "dynamicRupture::gpu_evaluateAndRotateTraceAtInterpolationPoints",
+                # the predictor on the device: the derivatives in time, or in
+                # space and time at once, by one kernel or a chain of them
+                "gpu_derivative",
+                "gpu_spaceTimePredictor",
+                "gpu_predictorStart",
+                "gpu_predictorOperator",
+                "gpu_predictorSystem",
+                "gpu_predictorFinish",
                 # the plasticity on the device: one kernel, or a chain of them
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",

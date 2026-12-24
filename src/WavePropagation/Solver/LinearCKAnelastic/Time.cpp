@@ -23,6 +23,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCKAnelastic/Solver.h"
@@ -340,10 +341,13 @@ void Spacetime<Cfg>::computeBatchedAder(
           krnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
     }
     SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
-    // once it has formed the time integral, the kernel writes the volume term of the corrector to
-    // the extended field, which the local kernel hands on to the field and the memory variables
-    // together with the fluxes of the faces; the device has no volume kernel
-    SEISSOL_BIND_BATCH(krnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
+    if constexpr (!Curvilinear<Cfg>) {
+      // once it has formed the time integral, the kernel writes the volume term of the corrector to
+      // the extended field, which the local kernel hands on to the field and the memory variables
+      // together with the fluxes of the faces; the device has no volume kernel, but for the cells
+      // that may be curved (CurvedSplit)
+      SEISSOL_BIND_BATCH(krnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
+    }
 
     const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
     kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);

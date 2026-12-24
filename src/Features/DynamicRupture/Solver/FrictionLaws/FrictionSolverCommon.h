@@ -597,6 +597,22 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
   }
 }
 
+/// subtractOwnTraces for one time point, of the weight `weight`, from loaded values
+template <typename Cfg, RangeType Type>
+SEISSOL_HOSTDEVICE inline void
+    subtractOwnTracesFromPointValues(ImposedState<Cfg, RangeExecutor<Type>::Exec>& __restrict state,
+                                     const ElasticPointQuantities<Cfg>& q,
+                                     Real<Cfg> weight,
+                                     uint32_t i) {
+  using QI = dr::misc::TransportIndices<Cfg>;
+  state.minus[QI::U][i] -= weight * q.uMinus;
+  state.minus[QI::V][i] -= weight * q.vMinus;
+  state.minus[QI::W][i] -= weight * q.wMinus;
+  state.plus[QI::U][i] -= weight * q.uPlus;
+  state.plus[QI::V][i] -= weight * q.vPlus;
+  state.plus[QI::W][i] -= weight * q.wPlus;
+}
+
 /**
  * Store the imposed state to memory. (and potentially run some last accumulation steps)
  *

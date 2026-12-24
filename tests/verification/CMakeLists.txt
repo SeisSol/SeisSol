@@ -710,13 +710,13 @@ function(seissol_add_output_check)
           "Output.SurfaceOutputInterval=${interval}"
           "Output.SurfaceOutputRefinement=1"
           "Output.SurfaceProjection='pointwise'"
-          "OutputWaveField1.Mask=${all}"
-          "OutputWaveField1.IntegrationMask=${all}"
-          "OutputWaveField1.ComputeRotation=1"
-          "OutputWaveField1.ComputeStrain=1"
-          "OutputWaveField1.Interval=${interval}"
-          "OutputWaveField1.VtkOrder=${degree}"
-          "OutputWaveField1.Projection='l2'"
+          "OutputVolume1.Mask=${all}"
+          "OutputVolume1.IntegrationMask=${all}"
+          "OutputVolume1.ComputeRotation=1"
+          "OutputVolume1.ComputeStrain=1"
+          "OutputVolume1.Interval=${interval}"
+          "OutputVolume1.VtkOrder=${degree}"
+          "OutputVolume1.Projection='l2'"
           "OutputSurface1.Mask=${all}"
           "OutputSurface1.Interval=${interval}"
           "OutputSurface1.VtkOrder=${degree}"
@@ -1108,9 +1108,9 @@ function(seissol_add_plastic_relaxation)
           "Output.EnergyOutput=1" "Output.EnergyOutputInterval=1.220703125e-04"
           "Output.WaveFieldOutput=1" "Output.TimeInterval=2.44140625e-04"
           "Output.iPlasticityMask='1 1 1 1 1 1 1'"
-          "OutputWaveField1.Interval=2.44140625e-04" "OutputWaveField1.VtkOrder=3"
-          "OutputWaveField1.Mask='0 0 0 0 0 0 0 0 0'"
-          "OutputWaveField1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
+          "OutputVolume1.Interval=2.44140625e-04" "OutputVolume1.VtkOrder=3"
+          "OutputVolume1.Mask='0 0 0 0 0 0 0 0 0'"
+          "OutputVolume1.PlasticityMask='1 1 1 1 1 1 1'" ${PR_SET}
       FILES plasticity-overstress.yaml
       ACTIVITY "s_xy:1e5"
       NO_SNAPSHOT

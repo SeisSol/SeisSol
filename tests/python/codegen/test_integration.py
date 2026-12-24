@@ -591,7 +591,10 @@ class TestFusedVolume:
         volume = "volumeExt" if solver == "linearckanelastic" else "volume"
         assert volume in recorder.kernels
         assert f"gpu_{volume}" not in recorder.kernels
-        predictor = "gpu_spaceTimePredictor" if solver == "stp" else "gpu_derivative"
+        predictor = "gpu_derivative"
+        if solver == "stp":
+            # the last kernel of the chain, where the predictor is one
+            predictor = "gpu_predictorFinish" if nodal else "gpu_spaceTimePredictor"
         target = "Qext" if solver == "linearckanelastic" else "Q"
         assert _written(recorder.kernels[predictor])[-1] == target
 
@@ -1160,7 +1163,15 @@ class TestOwnAddressing:
         self, equation, solver, mechanisms, kernel, operands, nodal
     ):
         generated = self._generated(equation, solver, mechanisms, material_nodal=nodal)
-        byNumber, inTables = self._operands(generated[f"gpu_{kernel}"])
+        names = [kernel]
+        if kernel == "spaceTimePredictor" and nodal:
+            # a chain of kernels, where the material varies inside a cell
+            names = [
+                f"predictor{part}" for part in ("Start", "Operator", "System", "Finish")
+            ]
+        byNumber, inTables = self._operands(
+            [statement for name in names for statement in generated[f"gpu_{name}"]]
+        )
         assert inTables == set()
         if nodal:
             # the relaxation is formed from what the material says at the points

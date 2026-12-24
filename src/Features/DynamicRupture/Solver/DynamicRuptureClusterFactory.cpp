@@ -117,7 +117,7 @@ std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
                               clusterLayout.clusterRate(clusterId),
                               layerId,
                               pickpoints_,
-                              globalData_.get<Cfg>(),
+                              globalData_,
                               &layer,
                               sides_,
                               frictionLaw_,

@@ -27,6 +27,7 @@
 #include "WavePropagation/Solver/Solver.h"
 
 #include <array>
+#include <cstdint>
 #include <type_traits>
 
 namespace seissol {
@@ -152,6 +153,9 @@ struct DynamicRupture {
   /// where the trace of each side at one point in time is formed on the device, by a kernel that
   /// needs it apart: two per face
   struct TracesOnDevice : public initializer::VariantScratchpad<Real> {};
+  /// what the sides of the faces in another configuration go through on the device (see
+  /// kernels::FaultConfigBoundary)
+  struct SidesOnDevice : public initializer::Scratchpad<std::uint8_t> {};
 
   using Storage = initializer::Storage;
   using Layer = initializer::Layer;
@@ -213,6 +217,7 @@ struct DynamicRupture {
 
     if constexpr (isDeviceOn()) {
       storage.add<TracesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+      storage.add<SidesOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
     }
   }
 
@@ -247,17 +252,12 @@ struct DynamicRupture {
  * in the copy layer of its time cluster, for LocalData and RestTrace alone.
  */
 struct FaultSides {
-  template <typename Cfg>
-  using TraceArray = Real<Cfg>[kernels::SolverOf<Cfg>::FaceTraceSize];
   struct NoTrace {};
   template <typename Cfg>
-  using RestTraceArray =
-      std::conditional_t<kernels::TransportsMoreThanState<Cfg>, TraceArray<Cfg>, NoTrace>;
-
+  using RestTraceArray = std::conditional_t<kernels::TransportsMoreThanState<Cfg>,
+                                            Real<Cfg>[kernels::SolverOf<Cfg>::FaceTraceSize],
+                                            NoTrace>;
   struct SideInformation : public initializer::Variable<FaultSideInformation> {};
-  /// the trace that the cell wrote on the face, integrated over the step as the friction law
-  /// integrates: with its points in time and their weights
-  struct IntegratedTrace : public initializer::VariantVariable<TraceArray> {};
   struct ImposedState : public initializer::VariantVariable<DynamicRupture::QInterpolatedArray> {};
   struct FluxSolver : public initializer::VariantVariable<DynamicRupture::FluxSolverArray> {};
   /// the rotation into the coordinates of the fault, at the points of the configuration of the cell
@@ -272,20 +272,18 @@ struct FaultSides {
   using Storage = initializer::Storage;
   using Layer = initializer::Layer;
 
-  /// Registers the variables of the sides in `storage`, on the host: the faults between two
-  /// configurations have no kernels for a device.
+  /// Registers the variables of the sides in `storage`.
   static void addTo(Storage& storage) {
     using namespace seissol::initializer;
     const auto mask = LayerMask(Ghost);
     Faces::addTo(storage);
     storage.add<SideInformation>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<IntegratedTrace>(mask, Alignment, AllocationMode::HostOnly);
-    storage.add<ImposedState>(mask, PagesizeHeap, AllocationMode::HostOnly);
-    storage.add<FluxSolver>(mask, Alignment, AllocationMode::HostOnly);
-    storage.add<GodunovData>(mask, Alignment, AllocationMode::HostOnly);
-    storage.add<Absorption>(mask, Alignment, AllocationMode::HostOnly);
+    storage.add<ImposedState>(mask, PagesizeHeap, allocationModeDR());
+    storage.add<FluxSolver>(mask, Alignment, allocationModeDR());
+    storage.add<GodunovData>(mask, Alignment, allocationModeDR());
+    storage.add<Absorption>(mask, Alignment, allocationModeDR());
     storage.add<LocalData>(mask, Alignment, AllocationMode::HostOnly, true);
-    storage.add<RestTrace>(mask, Alignment, AllocationMode::HostOnly, true);
+    storage.add<RestTrace>(mask, Alignment, allocationModeDR(), true);
   }
 };
 

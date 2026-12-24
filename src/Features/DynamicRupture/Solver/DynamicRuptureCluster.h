@@ -59,7 +59,7 @@ class DynamicRuptureCluster : public FaceCluster {
                         long timeStepRate,
                         unsigned int profilingId,
                         const std::vector<PickpointPlan>& pickpoints,
-                        CompoundGlobalData<Cfg> globalData,
+                        GlobalDataStore& globalData,
                         DynamicRupture::Layer* layerData,
                         FaultSides::Storage& sidesOfOtherConfigs,
                         const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
