@@ -105,6 +105,10 @@ same problem in another form:
    (``SEISSOL_ASYNC_MODE``): the receivers in both formats and the run continued
    from a checkpoint are the same.
 
+``identity-source-slip``, ``identity-source-opening``
+   Patches of a fault that slip or open radiate the same from an NRF file as from
+   an FSRM file with a point source for each of them (``sources.py``).
+
 ``bitwise-*-restart``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the

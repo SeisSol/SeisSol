@@ -304,6 +304,18 @@ foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:l
                        LABELS "verification;smoke;waves")
 endforeach()
 
+# Finite sources in the NRF format, which only a build with netCDF reads, and the same ones as the
+# point sources of FSRM files, for as many fused simulations as the sources in cases/ (sources.py).
+set(SEISSOL_FINITE_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/sources)
+if (NETCDF)
+  add_test(NAME verification.sources
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sources.py
+                   --finite ${SEISSOL_FINITE_SOURCES} 1 8 32)
+  set_tests_properties(verification.sources PROPERTIES
+                       FIXTURES_SETUP finite-sources
+                       LABELS "verification;source;nrf")
+endif()
+
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>
 #                      [MATERIAL file] [RANKS n] [THREADS n] [STEPS n]

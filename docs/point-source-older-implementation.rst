@@ -72,7 +72,7 @@ For details about the source term, we refer to Section 3.3 of `An arbitrary high
 waves on unstructured meshes – I. The two-dimensional isotropic case with external source terms
 <https://academic.oup.com/gji/article-lookup/doi/10.1111/j.1365-246X.2006.03051.x>`__
 
-Mij and di are defined in a fault local coordinate system defined by strike, dip and rake, see for instance here:
+Mij and di are defined in a fault local coordinate system defined by strike, dip and rake (in radians), see for instance here:
 `https://github.com/SeisSol/SeisSol/blob/master/src/SourceTerm/PointSource.cpp#L48 <https://github.com/SeisSol/SeisSol/blob/master/src/SourceTerm/PointSource.cpp#L48>`__
 
 The above equations also hold for viscoelastic or anisotropic materials.

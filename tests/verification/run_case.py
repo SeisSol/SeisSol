@@ -1396,7 +1396,7 @@ def _command_run(args):
         ).hexdigest(),
         "overrides": overrides,
         "files": {
-            name: hashlib.sha256((case_dir / name).read_bytes()).hexdigest()
+            Path(name).name: hashlib.sha256((case_dir / name).read_bytes()).hexdigest()
             for name in files
         },
         "timestep": args.timestep,
