@@ -46,6 +46,7 @@ the form:
 
 
 The receivers files contain the time-histories of the stress tensor (6 variables) and the particle velocities (3).
+In a build for acoustic media, one variable replaces the stress tensor: ``pprime``, the negative pressure, which is what each of the normal stresses amounts to in a fluid.
 Currently, there is no way to write only a subset of these variables.
 
 The variable :code:`ReceiverOutputInterval` (in the section :code:`Output` of the :ref:`parameter-file`) controls the frequency of flushing receiver time-histories. If not specified, they are written at the end of the simulation.
