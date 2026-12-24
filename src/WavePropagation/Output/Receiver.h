@@ -61,12 +61,13 @@ struct Receiver {
 };
 
 /// The basis functions of the cell of a receiver, and their derivatives, at the receiver; for the
-/// configuration `Cfg` of the cell.
+/// configuration `Cfg` of the cell, but in double precision in every configuration, as the values
+/// at the receiver get computed from them.
 template <typename Cfg>
 struct ReceiverBasis {
   ReceiverBasis(const Eigen::Vector3d& position, const seissol::geometry::CellTransform& transform);
-  basis_function::SampledBasisFunctions<Real<Cfg>> basisFunctions;
-  basis_function::SampledBasisFunctionDerivatives<Real<Cfg>> basisFunctionDerivatives;
+  basis_function::SampledBasisFunctions<double> basisFunctions;
+  basis_function::SampledBasisFunctionDerivatives<double> basisFunctionDerivatives;
 };
 
 /**

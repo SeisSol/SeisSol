@@ -12,8 +12,8 @@
 #include <mpi.h>
 #include <optional>
 #include <string>
+#include <utility>
 #include <utils/env.h>
-#include <utils/logger.h>
 #include <utils/stringutils.h>
 #include <vector>
 
@@ -112,38 +112,58 @@ inline bool outputOnNfs(const std::string& directory) {
 }
 
 /**
- * @brief The MPI-IO hints for the output, from the environment.
+ * @brief The MPI-IO hints for the output that the environment sets: their names, and the values.
  *
  * Which ones help depends entirely on the file system, so they are not something SeisSol can
  * pick; the names are the ones ROMIO understands.
  */
-inline MPI_Info outputMpioHints() {
-  static const std::vector<std::string> Hints = {"ind_rd_buffer_size",
-                                                 "ind_wr_buffer_size",
-                                                 "romio_ds_read",
-                                                 "romio_ds_write",
-                                                 "cb_buffer_size",
-                                                 "cb_nodes",
-                                                 "romio_cb_read",
-                                                 "romio_cb_write",
-                                                 "striping_factor",
-                                                 "striping_unit"};
-
-  static MPI_Info info = MPI_INFO_NULL;
-  if (info == MPI_INFO_NULL) {
-    MPI_Info_create(&info);
-    for (const auto& hint : Hints) {
-      auto name = hint;
-      utils::StringUtils::toUpper(name);
-      const auto value = outputEnv("MPIO_" + name);
-      if (value.has_value()) {
-        logInfo() << "Output: MPI-IO hint" << hint << "=" << value.value();
-        MPI_Info_set(info, hint.c_str(), value.value().c_str());
-      }
+inline std::vector<std::pair<std::string, std::string>> outputMpioHints() {
+  std::vector<std::pair<std::string, std::string>> hints;
+  for (const auto* hint : {"ind_rd_buffer_size",
+                           "ind_wr_buffer_size",
+                           "romio_ds_read",
+                           "romio_ds_write",
+                           "cb_buffer_size",
+                           "cb_nodes",
+                           "romio_cb_read",
+                           "romio_cb_write",
+                           "striping_factor",
+                           "striping_unit"}) {
+    std::string name = hint;
+    utils::StringUtils::toUpper(name);
+    auto value = outputEnv("MPIO_" + name);
+    if (value.has_value()) {
+      hints.emplace_back(hint, std::move(value.value()));
     }
   }
-  return info;
+  return hints;
 }
+
+/**
+ * @brief The hints of outputMpioHints() in the form MPI takes them in when it opens a file.
+ *
+ * An open file keeps its own copy, so this only has to live until the file is open.
+ */
+class MpioInfo {
+  public:
+  MpioInfo() {
+    MPI_Info_create(&info_);
+    for (const auto& [name, value] : outputMpioHints()) {
+      MPI_Info_set(info_, name.c_str(), value.c_str());
+    }
+  }
+  ~MpioInfo() { MPI_Info_free(&info_); }
+
+  MpioInfo(const MpioInfo&) = delete;
+  MpioInfo(MpioInfo&&) = delete;
+  MpioInfo& operator=(const MpioInfo&) = delete;
+  MpioInfo& operator=(MpioInfo&&) = delete;
+
+  [[nodiscard]] MPI_Info get() const { return info_; }
+
+  private:
+  MPI_Info info_{MPI_INFO_NULL};
+};
 
 } // namespace seissol::io::writer::file
 

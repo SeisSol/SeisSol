@@ -234,6 +234,8 @@ def addKernels(
         (numNodes,),
         alignStride=True,
     )
+    # for the plastic moment, in double precision (see Widening)
+    widening = aderdg.widening()
     QEtaNodalProject = OptionalDimTensor(
         "QEtaNodalProject",
         aderdg.Q.optName(),
@@ -241,6 +243,7 @@ def addKernels(
         aderdg.Q.optPos(),
         (aderdg.num3DQuadraturePoints(),),
         alignStride=True,
+        datatype=widening.datatype,
     )
 
     selectBulkAverage = Tensor(
@@ -339,14 +342,16 @@ def addKernels(
     if QEtaNodal.shape() == QEtaNodalProject.shape():
         generator.add(
             "plProject",
-            QEtaNodalProject["l"] <= QEtaNodal["l"],
+            QEtaNodalProject["l"] <= widening.term(QEtaNodal["l"]),
             attrs=cold_kernel_attrs(),
         )
     else:
         generator.add(
             "plProject",
             QEtaNodalProject["p"]
-            <= aderdg.db.evalAtQP[aderdg.t("pk")] * db.vInv["kl"] * QEtaNodal["l"],
+            <= widening.constant(aderdg.db.evalAtQP)[aderdg.t("pk")]
+            * widening.constant(db.vInv)["kl"]
+            * widening.term(QEtaNodal["l"]),
             attrs=cold_kernel_attrs(),
         )
 

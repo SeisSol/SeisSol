@@ -72,7 +72,6 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
                               unsigned int profilingId,
                               double maxTimeStepSize,
                               long timeStepRate,
-                              Executor executor,
                               bool printProgress,
                               LTS::Layer* clusterData,
                               const Setup& setup,
@@ -84,7 +83,6 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
                   profilingId,
                   maxTimeStepSize,
                   timeStepRate,
-                  executor,
                   printProgress,
                   clusterData,
                   loopStatistics,
@@ -160,20 +158,12 @@ bool WaveCluster<Cfg>::planPrediction(const StepParams& params) {
 }
 
 template <typename Cfg>
-void WaveCluster<Cfg>::synchronizeShared(initializer::AllocationPlace place) {
-  // the neighbors read the time integrated unknowns or the derivatives in the buffers
-  LTS::withBuffersOf(*clusterData_, [&](auto bucket) {
-    clusterData_->varSynchronizeTo<decltype(bucket)>(place, streamRuntime_.stream());
-  });
-}
-
-template <typename Cfg>
 void WaveCluster<Cfg>::planCorrection(const StepParams& /*params*/) {
   incrementPerformanceMetrics(ComputePart::Neighbor);
   incrementPerformanceMetrics(ComputePart::DRNeighbor);
   // here instead of with the device work, which a replay of a recording skips
   for (auto& stage : cellStages_) {
-    stage->countCorrection(this->getExecutor());
+    stage->countCorrection();
   }
 }
 
@@ -244,13 +234,14 @@ void WaveCluster<Cfg>::writeReceivers(
     const StepParams& params, const std::vector<kernels::ReceiverCluster::Sampling>& samplings) {
   SCOREP_USER_REGION("writeReceivers", SCOREP_USER_REGION_TYPE_FUNCTION)
 
+  constexpr auto Place = isDeviceOn() ? Executor::Device : Executor::Host;
   for (std::size_t i = 0; i < receivers_.size(); ++i) {
     auto* receivers = receivers_[i].cluster;
     if (runTimeOutputs_) {
       receivers->sampleAtRunTime(
-          clock_.device(), params.time, params.timeStepSize, executor_, streamRuntime_);
+          clock_.device(), params.time, params.timeStepSize, Place, streamRuntime_);
     } else {
-      receivers->sample(samplings[i], params.time, params.timeStepSize, executor_, streamRuntime_);
+      receivers->sample(samplings[i], params.time, params.timeStepSize, Place, streamRuntime_);
     }
   }
 }

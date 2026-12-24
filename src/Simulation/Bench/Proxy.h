@@ -103,7 +103,8 @@ struct ProxyConfig {
   //! of the faces of dynamic rupture; without friction by default
   FrictionLaw frictionLaw{};
   bool verbose{true};
-  //! where the loops run: on the host, or (in a GPU build, by default) on the device
+  //! where the loops run: on the host, or (in a GPU build, by default) on the device; those of the
+  //! cluster and the engine mode run on the device in every GPU build
   Executor executor{isDeviceOn() ? Executor::Device : Executor::Host};
   //! The configuration the kernels run in.
   ConfigId config{defaultConfig()};

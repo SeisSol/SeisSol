@@ -8,7 +8,6 @@
 #include "DynamicRuptureClusterFactory.h"
 
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Executor.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
@@ -36,11 +35,10 @@ DynamicRuptureClusterFactory::DynamicRuptureClusterFactory(
     DynamicRupture::Storage& storage,
     GlobalDataStore& globalData,
     const friction_law::FrictionSolverFactory& frictionLaw,
-    const friction_law::FrictionSolverFactory& frictionLawDevice,
     output::OutputManager* outputManager,
     double endTime)
     : run_(run), storage_(storage), globalData_(globalData), frictionLaw_(frictionLaw),
-      frictionLawDevice_(frictionLawDevice), outputManager_(outputManager), endTime_(endTime) {}
+      outputManager_(outputManager), endTime_(endTime) {}
 
 std::size_t DynamicRuptureClusterFactory::faceCount(std::size_t layerId) const {
   return storage_.layer(layerId).size();
@@ -85,7 +83,6 @@ void DynamicRuptureClusterFactory::prepare(
 std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
     std::size_t layerId,
     const seissol::initializer::ClusterLayout& clusterLayout,
-    Executor executor,
     const solver::ClusterMonitoring& monitoring) {
   auto& layer = storage_.layer(layerId);
   const auto clusterId = layer.getIdentifier().lts;
@@ -95,13 +92,11 @@ std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
                           return std::make_unique<solver::DynamicRuptureCluster<Cfg>>(
                               clusterLayout.timestepRate(clusterId),
                               clusterLayout.clusterRate(clusterId),
-                              executor,
                               layerId,
                               pickpoints_,
                               globalData_.get<Cfg>(),
                               &layer,
                               frictionLaw_,
-                              frictionLawDevice_,
                               run_.flopCounter(),
                               monitoring.loopStatistics,
                               monitoring.deviceTimeline,

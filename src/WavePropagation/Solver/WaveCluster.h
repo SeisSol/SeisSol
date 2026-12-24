@@ -12,7 +12,6 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_WAVECLUSTER_H_
 
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -78,7 +77,6 @@ class WaveCluster : public CellCluster {
               unsigned int profilingId,
               double maxTimeStepSize,
               long timeStepRate,
-              Executor executor,
               bool printProgress,
               LTS::Layer* clusterData,
               const Setup& setup,
@@ -116,7 +114,6 @@ class WaveCluster : public CellCluster {
   void deviceCorrection(const StepParams& params) override;
   bool planPrediction(const StepParams& params) override;
   void planCorrection(const StepParams& params) override;
-  void synchronizeShared(initializer::AllocationPlace place) override;
 
   private:
   /**

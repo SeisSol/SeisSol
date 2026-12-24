@@ -14,7 +14,6 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
-#include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Kernels/Common.h"
@@ -73,9 +72,9 @@ template <typename Cfg>
 ReceiverBasis<Cfg>::ReceiverBasis(const Eigen::Vector3d& position,
                                   const seissol::geometry::CellTransform& transform) {
   const auto xiEtaZeta = transform.spaceToRef(position);
-  basisFunctions = basis_function::SampledBasisFunctions<Real<Cfg>>(
+  basisFunctions = basis_function::SampledBasisFunctions<double>(
       Cfg::ConvergenceOrder, xiEtaZeta[0], xiEtaZeta[1], xiEtaZeta[2]);
-  basisFunctionDerivatives = basis_function::SampledBasisFunctionDerivatives<Real<Cfg>>(
+  basisFunctionDerivatives = basis_function::SampledBasisFunctionDerivatives<double>(
       Cfg::ConvergenceOrder, xiEtaZeta[0], xiEtaZeta[1], xiEtaZeta[2]);
   basisFunctionDerivatives.transformToGlobalCoordinates(
       transform, xiEtaZeta[0], xiEtaZeta[1], xiEtaZeta[2]);
@@ -180,9 +179,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   alignas(Alignment) real timeEvaluated[tensor::Q<Cfg>::size()]{};
-  alignas(Alignment) real timeEvaluatedAtPoint[tensor::QAtPoint<Cfg>::size()]{};
-  alignas(Alignment)
-      real timeEvaluatedDerivativesAtPoint[tensor::QDerivativeAtPoint<Cfg>::size()]{};
+  alignas(Alignment) double timeEvaluatedAtPoint[tensor::QAtPoint<Cfg>::size()]{};
+  alignas(
+      Alignment) double timeEvaluatedDerivativesAtPoint[tensor::QDerivativeAtPoint<Cfg>::size()]{};
   alignas(PagesizeStack) real timeDerivatives[SolverOf<Cfg>::DerivativesSize]{};
 
   kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);

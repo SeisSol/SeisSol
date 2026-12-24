@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTURECLUSTERFACTORY_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTURECLUSTERFACTORY_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
@@ -31,13 +30,12 @@ namespace seissol::dr {
  */
 class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   public:
-  /// the faces in `storage`, with the global data `globalData`, the friction laws for the host and
-  /// the device, and the output `outputManager`; the run ends at `endTime`
+  /// the faces in `storage`, with the global data `globalData`, the friction law `frictionLaw`, and
+  /// the output `outputManager`; the run ends at `endTime`
   DynamicRuptureClusterFactory(RunContext& run,
                                DynamicRupture::Storage& storage,
                                GlobalDataStore& globalData,
                                const friction_law::FrictionSolverFactory& frictionLaw,
-                               const friction_law::FrictionSolverFactory& frictionLawDevice,
                                output::OutputManager* outputManager,
                                double endTime);
 
@@ -53,7 +51,6 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   std::unique_ptr<solver::FaceCluster>
       makeCluster(std::size_t layerId,
                   const seissol::initializer::ClusterLayout& clusterLayout,
-                  Executor executor,
                   const solver::ClusterMonitoring& monitoring) override;
 
   private:
@@ -61,7 +58,6 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   DynamicRupture::Storage& storage_;
   GlobalDataStore& globalData_;
   const friction_law::FrictionSolverFactory& frictionLaw_;
-  const friction_law::FrictionSolverFactory& frictionLawDevice_;
   output::OutputManager* outputManager_;
   double endTime_;
 

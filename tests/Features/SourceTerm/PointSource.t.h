@@ -9,7 +9,9 @@
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
+#include "Core/Memory/MemoryAllocator.h"
 #include "Features/SourceTerm/Physics/PointSource.h"
+#include "Features/SourceTerm/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
@@ -231,6 +233,24 @@ TEST_CASE_TEMPLATE("Transform moment tensor into the quantity layout" *
       CHECK(buffer[i] == Sentinel);
     }
   }
+}
+
+TEST_CASE_TEMPLATE("A copy of point sources, as the device gets it, holds as many of them" *
+                       doctest::test_suite("sourceterm"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  constexpr auto Memkind = seissol::memory::Memkind::Standard;
+  seissol::sourceterm::PointSources<Cfg> sources(Memkind);
+  sources.numberOfSources = 2;
+  sources.onsetTime.resize(2);
+  sources.onsetTime[0] = 0.5;
+  sources.onsetTime[1] = 1.5;
+
+  const seissol::sourceterm::PointSources<Cfg> copy(sources, Memkind);
+  CHECK(copy.numberOfSources == 2);
+  REQUIRE(copy.onsetTime.size() == 2);
+  CHECK(copy.onsetTime[0] == 0.5);
+  CHECK(copy.onsetTime[1] == 1.5);
 }
 
 } // namespace seissol::unit_test

@@ -104,16 +104,14 @@ DynamicRuptureFeature::DynamicRuptureFeature(
   auto product = factory->produce();
   descriptor_ = std::move(product.storage);
   initializer_ = std::move(product.initializer);
-  frictionLaw_ = std::move(product.frictionLaw);
-  frictionLawDevice_ = std::move(product.frictionLawDevice);
+  frictionLaw_ = std::move(isDeviceOn() ? product.frictionLawDevice : product.frictionLaw);
   output_ = std::make_unique<output::OutputManager>(
       std::move(product.output), run, *parameters_, outputs.writer, dofSync);
   // the outputs of the fault: its whole surface, which a run has at most once, and its receivers
   output_->setOutputs(outputs.elementwise.has_value() ? &outputs.elementwise.value() : nullptr,
                       outputs.pickpoints);
 
-  clusters_.emplace(
-      run, storage_, globalData, frictionLaw_, frictionLawDevice_, output_.get(), endTime);
+  clusters_.emplace(run, storage_, globalData, frictionLaw_, output_.get(), endTime);
 }
 
 void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {

@@ -11,6 +11,8 @@
 #include "Core/Common/Filesystem.h"
 
 #include <ctime>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utils/timeutils.h>
@@ -27,29 +29,38 @@ namespace seissol::io::writer::file {
  */
 struct RunFiles {
   bool resumed{false};
+  //! The time in the names of the backups: one for all files of the run, so that the backups of one
+  //! restart belong together.
+  std::string backupStamp{
+      utils::TimeUtils::timeAsString(BackupTimeStampFormat, std::time(nullptr))};
   std::unordered_set<std::string> written;
 
   /**
    * @brief Records that this run writes @p name , and says whether that is the first time.
    */
   bool firstWrite(const std::string& name) { return written.insert(name).second; }
+
+  /**
+   * @brief The time stamp for the backup of a file an earlier run left, or none if this run
+   * replaces such files.
+   */
+  [[nodiscard]] std::optional<std::string> backup() const {
+    return resumed ? std::make_optional(backupStamp) : std::nullopt;
+  }
 };
 
 /**
- * @brief Moves an existing file @p name out of the way, to a name carrying the time of the move.
+ * @brief Moves an existing file @p name out of the way, to a name carrying the time @p stamp .
  *
  * Meant to be called on one rank only, before the file is created anew.
  */
-inline void backUpFile(const std::string& name) {
+inline void backUpFile(const std::string& name, const std::string& stamp) {
   const auto path = std::filesystem::path(name);
   if (!seissol::directoryExists(std::filesystem::directory_entry(path))) {
     return;
   }
-  // one stamp for all files of this process, so that the backups of one restart belong together
-  static const std::string Stamp =
-      utils::TimeUtils::timeAsString(BackupTimeStampFormat, std::time(nullptr));
   auto backup = path;
-  backup.replace_filename(path.stem().string() + ".bak_" + Stamp + path.extension().string());
+  backup.replace_filename(path.stem().string() + ".bak_" + stamp + path.extension().string());
   std::filesystem::rename(path, backup);
 }
 

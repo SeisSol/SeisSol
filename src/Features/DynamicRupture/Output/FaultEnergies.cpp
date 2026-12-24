@@ -84,7 +84,7 @@ static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
 template <typename Cfg>
-std::array<Real<Cfg>, Cfg::NumSimulations>
+std::array<double, Cfg::NumSimulations>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
                       const DRFaceInformation& faceInfo,
@@ -96,7 +96,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
 
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
-  alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
+  alignas(Alignment) double tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
   alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
   alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
   alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
@@ -150,10 +150,12 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
         const auto weightsMinus = init::tractionMinusMatrix<Cfg>::view::create(
             const_cast<real*>(impedanceMatrices.tractionMinus.at(index)));
         weightsPlus.forall([&](const auto* entry, const auto& weight) {
-          tractionOfSim(point, entry[1]) += weight * plusOfSim(point, entry[0]);
+          tractionOfSim(point, entry[1]) +=
+              static_cast<double>(weight) * plusOfSim(point, entry[0]);
         });
         weightsMinus.forall([&](const auto* entry, const auto& weight) {
-          tractionOfSim(point, entry[1]) += weight * minusOfSim(point, entry[0]);
+          tractionOfSim(point, entry[1]) +=
+              static_cast<double>(weight) * minusOfSim(point, entry[0]);
         });
       }
     }
@@ -171,7 +173,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
     trKrnl.execute(Variant);
   }
 
-  alignas(Alignment) real staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
+  alignas(Alignment) double staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
 
   runtime::dynamicRupture::kernel::accumulateStaticFrictionalWork feKrnl;
   feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, slip);
@@ -181,26 +183,23 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
       runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
 
-  // a face that may be curved weighs every point with its own surface Jacobian, which rides on
-  // the slip there (written only there, read by the kernel below)
-  // NOLINTNEXTLINE(misc-const-correctness)
-  alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
   if constexpr (Curvilinear<Cfg>) {
-    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slipOfPoints(
-        slip);
-    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, real> weighted(weightedSlip);
-    for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
-      for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
-        weighted[direction][index] = slipOfPoints[direction][index] *
-                                     godunovData.surfaceJacobians[index / Cfg::NumSimulations];
+    // a face that may be curved weighs every point with its own surface Jacobian, which rides on
+    // the traction there
+    auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto tractionOfSim = multisim::simtensor<Cfg>(traction, sim);
+      for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+        for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
+          tractionOfSim(point, direction) *= godunovData.surfaceJacobians[point];
+        }
       }
     }
-    feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, weightedSlip);
     feKrnl.minusSurfaceArea = -0.5;
   }
   feKrnl.execute(Variant);
 
-  std::array<real, Cfg::NumSimulations> frictionalWorkReturn{};
+  std::array<double, Cfg::NumSimulations> frictionalWorkReturn{};
   std::copy_n(staticFrictionalWork, Cfg::NumSimulations, frictionalWorkReturn.begin());
   return frictionalWorkReturn;
 }

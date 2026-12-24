@@ -186,6 +186,7 @@ class LinearCKAnelastic(ADERDGBase):
             self.num3DQuadraturePoints(),
             self.numQuantities(),
         )
+        widening = self.widening()
         dofsQP = OptionalDimTensor(
             "dofsQP",
             self.Q.optName(),
@@ -193,6 +194,7 @@ class LinearCKAnelastic(ADERDGBase):
             self.Q.optPos(),
             dofsShape,
             alignStride=True,
+            datatype=widening.datatype,
         )
 
         projectIniCondEla = (
@@ -210,7 +212,9 @@ class LinearCKAnelastic(ADERDGBase):
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"]
+            <= widening.constant(self.db.evalAtQP)[self.t("kl")]
+            * widening.term(self.Q["lp"]),
             attrs=cold_kernel_attrs(),
         )
         # the anelastic variables at the same points, which the energies of a
@@ -226,10 +230,13 @@ class LinearCKAnelastic(ADERDGBase):
                 self.numMechanisms,
             ),
             alignStride=True,
+            datatype=widening.datatype,
         )
         generator.add(
             "evalAneAtQP",
-            dofsAneQP["kpm"] <= self.db.evalAtQP[self.t("kl")] * self.Qane["lpm"],
+            dofsAneQP["kpm"]
+            <= widening.constant(self.db.evalAtQP)[self.t("kl")]
+            * widening.term(self.Qane["lpm"]),
             attrs=cold_kernel_attrs(),
         )
 
@@ -250,8 +257,14 @@ class LinearCKAnelastic(ADERDGBase):
         couples every pair of mechanisms.
 
         Both are quadratic in an OptionalDimTensor, i.e. they rely on yateto
-        handling the fused-simulation index as a batch index.
+        handling the fused-simulation index as a batch index. They are in double
+        precision, as the moments of the unknowns are.
         """
+        widening = self.widening()
+        M3 = widening.constant(self.db.M3)
+        Q, copyQ = widening.copy(self.Q)
+        Qane, copyQane = widening.copy(self.Qane)
+
         momentQaneQane = OptionalDimTensor(
             "momentQaneQane",
             self.Q.optName(),
@@ -263,11 +276,11 @@ class LinearCKAnelastic(ADERDGBase):
                 self.numMechanisms,
                 self.numMechanisms,
             ),
+            datatype=widening.datatype,
         )
         generator.add(
             "momentQaneQaneCompute",
-            momentQaneQane["IJmn"]
-            <= self.db.M3["ij"] * self.Qane["iIm"] * self.Qane["jJn"],
+            copyQane + [momentQaneQane["IJmn"] <= M3["ij"] * Qane["iIm"] * Qane["jJn"]],
             attrs=cold_kernel_attrs(),
         )
 
@@ -281,10 +294,11 @@ class LinearCKAnelastic(ADERDGBase):
                 self.numAnelasticQuantities(),
                 self.numMechanisms,
             ),
+            datatype=widening.datatype,
         )
         generator.add(
             "momentQQaneCompute",
-            momentQQane["IJm"] <= self.db.M3["ij"] * self.Q["iI"] * self.Qane["jJm"],
+            copyQ + copyQane + [momentQQane["IJm"] <= M3["ij"] * Q["iI"] * Qane["jJm"]],
             attrs=cold_kernel_attrs(),
         )
 

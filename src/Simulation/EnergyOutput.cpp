@@ -98,7 +98,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
                        double g,
                        std::size_t simulationCount,
                        EnergiesStorage& energies) {
-  using real = Real<Cfg>;
   using MaterialT = model::MaterialOf<Cfg>;
   using EnergyComputeT = model::EnergyCompute<MaterialT>;
   constexpr auto Variant = configIdOf<Cfg>();
@@ -188,7 +187,9 @@ void addVolumeEnergies(const LTS::Layer& layer,
         energyValues[EnergyCountSingle * offset + i] += jacobiDet * values[i];
       }
     } else {
-      alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
+      // The moments, and what follows from them, are in double precision in every
+      // configuration: an energy can be small against the terms it is the sum of.
+      alignas(Alignment) double linData[tensor::momentQ<Cfg>::size()];
       auto lin = init::momentQ<Cfg>::view::create(linData);
       // cell integral of Q: momentQ(0, J) == \int_{T_ref} Q_J
       runtime::kernel::momentQCompute krnl;
@@ -196,7 +197,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       krnl.Q = runtime::init::Q::view(Variant, dofsData[cell]);
       krnl.execute(Variant);
 
-      alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
+      alignas(Alignment) double quadData[tensor::momentQQ<Cfg>::size()];
       auto quad = init::momentQQ<Cfg>::view::create(quadData);
       // second moments of Q: momentQQ(I, J) == \int_{T_ref} Q_I Q_J
       runtime::kernel::momentQQCompute krnl2;
@@ -236,8 +237,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
       // We need to rotate it to the global coordinate system.
       const auto& boundaryFace = boundaryFaces.gravity[boundarySlots[cell][face]];
       auto tinv = init::Tinv<Cfg>::view::create(boundaryFace.dataTinv);
-      alignas(Alignment)
-          real rotateDisplacementToFaceNormalData[init::displacementRotationMatrix<Cfg>::Size];
+      alignas(Alignment) Real<Cfg>
+          rotateDisplacementToFaceNormalData[init::displacementRotationMatrix<Cfg>::Size];
 
       auto rotateDisplacementToFaceNormal =
           init::displacementRotationMatrix<Cfg>::view::create(rotateDisplacementToFaceNormalData);
@@ -256,7 +257,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       // two-step approach: the kernel produces the modal coefficients of the rotated
       // displacement, and the quadratic form against M2 is evaluated here.
 
-      alignas(Alignment) std::array<real, tensor::faceDisplacementSquared<Cfg>::Size>
+      alignas(Alignment) std::array<double, tensor::faceDisplacementSquared<Cfg>::Size>
           faceDisplacementSquared{};
       {
         runtime::kernel::faceDisplacementSquaredCompute evalKrnl;
@@ -398,7 +399,7 @@ void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
   if (isFileOutputEnabled_) {
     // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
     if (checkpointTime.has_value()) {
-      io::writer::file::backUpFile(outputFileName_);
+      io::writer::file::backUpFile(outputFileName_, seissolInstance_.backupTimeStamp());
     }
     std::size_t nameWidth = 0;
     for (const auto& descriptor : energiesStorage_.descriptors()) {

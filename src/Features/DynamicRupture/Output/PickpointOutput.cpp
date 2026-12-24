@@ -33,9 +33,10 @@
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
+#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
-#include "GeneratedCode/runtime.h"
+#include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Output/ReceiverParameters.h"
 
 #include <algorithm>
@@ -174,38 +175,29 @@ std::array<double, 6> PickpointOutput::initialStress(const ReceiverOutputData& o
   std::array<double, 6> rotatedInitialStress{};
   dispatchConfig(drLayer.getIdentifier().config, [&](auto cfg) {
     using Cfg = decltype(cfg);
-    using real = Real<Cfg>;
     const auto* stresses = drLayer.var<DynamicRupture::StressSourceInFaultCS>(cfg);
     const auto* onsets = drLayer.var<DynamicRupture::StressSourceOnset>(cfg);
     const auto* riseTimes = drLayer.var<DynamicRupture::StressSourceRiseTime>(cfg);
     auto unrotatedInitialStress =
-        dr::stressAtTime<Cfg>(&stresses[position.cell * sourceCount],
-                              &riseTimes[position.cell * sourceCount],
-                              &onsets[position.cell * sourceCount],
-                              sourceCount,
-                              static_cast<std::uint32_t>(receiver.gpIndex),
-                              static_cast<real>(0.0));
+        toDouble(dr::stressAtTime<Cfg>(&stresses[position.cell * sourceCount],
+                                       &riseTimes[position.cell * sourceCount],
+                                       &onsets[position.cell * sourceCount],
+                                       sourceCount,
+                                       static_cast<std::uint32_t>(receiver.gpIndex),
+                                       static_cast<Real<Cfg>>(0.0)));
     // read off the quadrature point, in the frame there
     if (quadraturePointFrame.has_value()) {
       unrotatedInitialStress = quadraturePointFrame->turn(unrotatedInitialStress);
     }
 
-    constexpr auto Variant = configIdOf<Cfg>();
     const auto& transform = std::get<FaceTransform<Cfg>>(frame.transform);
-    runtime::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
-    alignAlongDipAndStrikeKernel.stressRotationMatrix = runtime::init::stressRotationMatrix::view(
-        Variant, transform.stressGlbToDipStrikeAligned.data());
-    alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
-        runtime::init::reducedFaceAlignedMatrix::view(Variant,
-                                                      transform.stressFaceAlignedToGlb.data());
-
-    std::array<real, 6> rotatedStress{};
-    alignAlongDipAndStrikeKernel.initialStress =
-        runtime::init::initialStress::view(Variant, unrotatedInitialStress.data());
-    alignAlongDipAndStrikeKernel.rotatedStress =
-        runtime::init::rotatedStress::view(Variant, rotatedStress.data());
-    alignAlongDipAndStrikeKernel.execute(Variant);
-    std::copy(rotatedStress.begin(), rotatedStress.end(), rotatedInitialStress.begin());
+    seissol::general::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
+    alignAlongDipAndStrikeKernel.stressRotationMatrix =
+        transform.stressGlbToDipStrikeAligned.data();
+    alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix = transform.stressFaceAlignedToGlb.data();
+    alignAlongDipAndStrikeKernel.initialStress = unrotatedInitialStress.data();
+    alignAlongDipAndStrikeKernel.rotatedStress = rotatedInitialStress.data();
+    alignAlongDipAndStrikeKernel.execute();
   });
   return rotatedInitialStress;
 }

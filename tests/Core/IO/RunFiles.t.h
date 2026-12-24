@@ -17,6 +17,7 @@
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Dimension.h"
 #include "Core/IO/Writer/Instructions/Hdf5.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/Writer/Writer.h"
 #include "WriterHarness.t.h"
 
@@ -233,11 +234,12 @@ TEST_CASE("IO/RunFiles: a binary write that does not append starts the file over
   const unit_test::io::TempDir dir;
   const auto path = dir.prefix() + "-payload.bin";
 
+  writer::module::SharedWrites run;
   const auto write = [&](const std::string& text, bool append) {
     writer::Writer plan;
     plan.addInstruction(std::make_shared<writer::instructions::BinaryWrite>(
         path, writer::WriteInline::createString(text), 0, append));
-    unit_test::io::runPlan(plan, MPI_COMM_SELF);
+    unit_test::io::runPlan(plan, MPI_COMM_SELF, run);
   };
   const auto content = [&] {
     const std::ifstream stream(path);

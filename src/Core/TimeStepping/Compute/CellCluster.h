@@ -11,7 +11,6 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_CELLCLUSTER_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_CELLCLUSTER_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
@@ -38,21 +37,21 @@ namespace seissol::solver {
  * The cells of one layer, i.e. of one time cluster and halo type, which all advance with the time
  * step of their time cluster: the frame of their steps. The numerics of the cells (see the clusters
  * of the wave propagation) fill in what a prediction and a correction compute; the frame runs that
- * work on the host or on the device, and the stages features add to the steps.
+ * work and the stages features add to the steps, on the device in a GPU build and on the host
+ * otherwise.
  **/
 class CellCluster : public ComputeCluster {
   public:
   /**
    * The cells of `clusterData`, of the cluster `clusterId` on this rank (`globalClusterId` among
-   * all), with the time step `maxTimeStepSize` and the rate `timeStepRate`, computing on
-   * `executor`; `printProgress` makes it report its steps.
+   * all), with the time step `maxTimeStepSize` and the rate `timeStepRate`; `printProgress` makes
+   * it report its steps.
    **/
   CellCluster(unsigned int clusterId,
               unsigned int globalClusterId,
               unsigned int profilingId,
               double maxTimeStepSize,
               long timeStepRate,
-              Executor executor,
               bool printProgress,
               LTS::Layer* clusterData,
               LoopStatistics* loopStatistics,
@@ -74,9 +73,9 @@ class CellCluster : public ComputeCluster {
   void finalize() override;
 
   /// Runs one prediction, or one correction, of the cells on their own: outside of the time
-  /// stepping, without the stages of the cluster (see addStage()), on the executor of the cluster;
-  /// on the device, the work may still run on the streams of the cluster afterwards (see
-  /// runtimes()). For the measurements of the loops (see Simulation/Bench/LoopBench.h).
+  /// stepping, without the stages of the cluster (see addStage()); on the device, the work may
+  /// still run on the streams of the cluster afterwards (see runtimes()). For the measurements of
+  /// the loops (see Simulation/Bench/LoopBench.h).
   void predictOnce(const StepParams& params);
   void correctOnce(const StepParams& params);
 
@@ -99,11 +98,6 @@ class CellCluster : public ComputeCluster {
   virtual bool planPrediction(const StepParams& params) = 0;
   /// Plans the correction of the step `params` on the host, also for the device.
   virtual void planCorrection(const StepParams& params) = 0;
-
-  /// Synchronizes what the neighbors of the cells read after a prediction (e.g. the buffers of the
-  /// wave propagation) to `place`, on the stream of the cluster; for neighbors that compute on the
-  /// other executor.
-  virtual void synchronizeShared(initializer::AllocationPlace place) = 0;
 
   StepWork prepare(ActorAction action) override;
   void handleNeighborPrediction(const NeighborCluster& /*neighborCluster*/) override {}

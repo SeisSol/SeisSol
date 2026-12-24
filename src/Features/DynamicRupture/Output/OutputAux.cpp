@@ -10,7 +10,6 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/InputAux.h"
-#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
@@ -276,21 +275,20 @@ double
 }
 
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
-    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                               const geometry::CellTransform& plusTransform,
-                               const geometry::CellTransform& minusTransform) {
+PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                                                   const geometry::CellTransform& plusTransform,
+                                                   const geometry::CellTransform& minusTransform) {
 
   Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
 
   const auto getBasisFunctions = [&point](const geometry::CellTransform& transform) {
     const auto referenceCoords = transform.spaceToRef(point);
-    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+    const basis_function::SampledBasisFunctions<double> sampler(
         Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
     return sampler.data();
   };
 
-  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  PlusMinusBasisFunctions basisFunctions{};
   basisFunctions.plusSide = getBasisFunctions(plusTransform);
   basisFunctions.minusSide = getBasisFunctions(minusTransform);
 
@@ -298,39 +296,39 @@ PlusMinusBasisFunctions<Cfg>
 }
 
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
-                                       const geometry::CellTransform& transform,
-                                       std::size_t side) {
+std::vector<double> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                          const geometry::CellTransform& transform,
+                                          std::size_t side) {
   const Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
   return getFaceBasisFunctions<Cfg>(transform.spaceToRef(point), side);
 }
 
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
+PlusMinusBasisFunctions
     getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
                                const geometry::CellTransform::VectorEigenT& minusReference) {
   const auto getBasisFunctions = [](const geometry::CellTransform::VectorEigenT& referenceCoords) {
-    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+    const basis_function::SampledBasisFunctions<double> sampler(
         Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
     return sampler.data();
   };
 
-  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  PlusMinusBasisFunctions basisFunctions{};
   basisFunctions.plusSide = getBasisFunctions(plusReference);
   basisFunctions.minusSide = getBasisFunctions(minusReference);
   return basisFunctions;
 }
 
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
-                                       std::size_t side) {
+std::vector<double> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                          std::size_t side) {
   // the cell's own enumeration of the face (FaceOrientation::Local)
   const geometry::ReferenceFaceMap face(side);
   const auto onFace = face.cellToFace(reference);
   std::vector<double> values(tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>]);
   basis_function::face::evaluatePolynomials(
       values.data(), onFace(0), onFace(1), static_cast<std::int32_t>(Cfg::ConvergenceOrder) - 1);
-  return std::vector<Real<Cfg>>(values.begin(), values.end());
+  return values;
 }
 
 geometry::FaceTransform::FaceVectorT
@@ -391,16 +389,16 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template TriangleQuadratureData<Cfg> generateTriangleQuadrature<Cfg>();                          \
   template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint,                               \
                                                 const geometry::CellTransform& transform);         \
-  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+  template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
       const geometry::CellTransform& minusTransform);                                              \
-  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+  template std::vector<double> getFaceBasisFunctions<Cfg>(                                         \
       const CoordinateT& pointCoords, const geometry::CellTransform& transform, std::size_t side); \
-  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+  template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const geometry::CellTransform::VectorEigenT& plusReference,                                  \
       const geometry::CellTransform::VectorEigenT& minusReference);                                \
-  template BasisValues<Cfg> getFaceBasisFunctions<Cfg>(                                            \
+  template std::vector<double> getFaceBasisFunctions<Cfg>(                                         \
       const geometry::CellTransform::VectorEigenT& reference, std::size_t side);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE

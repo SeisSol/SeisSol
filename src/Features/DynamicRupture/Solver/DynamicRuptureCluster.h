@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTURECLUSTER_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SOLVER_DYNAMICRUPTURECLUSTER_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/DeviceTimer.h"
@@ -56,13 +55,11 @@ class DynamicRuptureCluster : public FaceCluster {
 
   DynamicRuptureCluster(double maxTimeStepSize,
                         long timeStepRate,
-                        Executor executor,
                         unsigned int profilingId,
                         const std::vector<PickpointPlan>& pickpoints,
                         CompoundGlobalData<Cfg> globalData,
                         DynamicRupture::Layer* layerData,
                         const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
-                        const dr::friction_law::FrictionSolverFactory& frictionSolverFactoryDevice,
                         monitoring::FlopCounter& flopCounter,
                         LoopStatistics* loopStatistics,
                         DeviceTimeline* deviceTimeline,
@@ -85,8 +82,10 @@ class DynamicRuptureCluster : public FaceCluster {
   [[nodiscard]] std::vector<parallel::runtime::StreamRuntime*> runtimes() override;
   void setRunTimeOutputs(bool runTimeOutputs) override;
 
-  protected:
   private:
+  /// whether the friction law computes on the device; a law may also compute on the host in builds
+  /// for a device
+  [[nodiscard]] bool frictionOnDevice() const;
   void computeDynamicRupture(const StepParams& params);
   void computeDynamicRuptureDevice(const StepParams& params);
   /// decides at which times of the current step the receivers of each output on the fault record
@@ -130,7 +129,6 @@ class DynamicRuptureCluster : public FaceCluster {
 
   DynamicRupture::Layer* layerData_;
   std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolver_;
-  std::unique_ptr<dr::friction_law::FrictionSolverImpl<Cfg>> frictionSolverDevice_;
 
   PerformanceEstimate estimate_{};
   std::size_t perfHandle_{};

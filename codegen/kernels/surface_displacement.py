@@ -71,7 +71,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
     subTriangleDisplacement = (
         lambda depth: subTriangleDofs[depth]["kp"]
         <= subTriangleProjectionFromFace[depth]["kl"]
-        * aderdg.db.MV2nTo2m["lm"]
+        * aderdg.db.MV2nTo2m[aderdg.t("lm")]
         * faceDisplacement["mp"]
     )
     subTriangleVelocity = (
@@ -135,9 +135,12 @@ def addKernels(generator, aderdg, include_tensors, targets):
         * displacementRotationMatrix["np"],
     )
 
-    # Explicit temporary: without it the two rotated-displacement factors carry
-    # different contraction indices and yateto cannot see that they are the same
-    # subexpression, so it recomputes the rotation for both.
+    # In double precision, as the moments of the unknowns are (see
+    # ADERDGBase.addEnergyProducts). Explicit temporary: without it the two
+    # rotated-displacement factors carry different contraction indices and yateto
+    # cannot see that they are the same subexpression, so it recomputes the
+    # rotation for both.
+    widening = aderdg.widening()
     faceDisplacementModal = OptionalDimTensor(
         "faceDisplacementModal",
         aderdg.Q.optName(),
@@ -146,6 +149,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
         (num2DBasisFunctions, 3),
         alignStride=True,
         temporary=True,
+        datatype=widening.datatype,
     )
     faceDisplacementSquared = OptionalDimTensor(
         "faceDisplacementSquared",
@@ -153,16 +157,17 @@ def addKernels(generator, aderdg, include_tensors, targets):
         aderdg.Q.optSize(),
         aderdg.Q.optPos(),
         (3,),
+        datatype=widening.datatype,
     )
     generator.add(
         "faceDisplacementSquaredCompute",
         [
             faceDisplacementModal["mn"]
-            <= aderdg.db.MV2nTo2m["mI"]
-            * rotatedFaceDisplacement["Ip"]
-            * displacementRotationMatrix["np"],
+            <= widening.constant(aderdg.db.MV2nTo2m)[aderdg.t("mI")]
+            * widening.term(rotatedFaceDisplacement["Ip"])
+            * widening.term(displacementRotationMatrix["np"]),
             faceDisplacementSquared["n"]
-            <= aderdg.db.M2["ij"]
+            <= widening.constant(aderdg.db.M2)["ij"]
             * faceDisplacementModal["in"]
             * faceDisplacementModal["jn"],
         ],

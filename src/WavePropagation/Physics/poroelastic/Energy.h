@@ -69,7 +69,7 @@ struct EnergyCompute<PoroElasticMaterial> {
     return {};
   }
   template <typename Cfg>
-  static Moments<Cfg> pointMoments(const Real<Cfg>* /*dofsAtPoints*/,
+  static Moments<Cfg> pointMoments(const double* /*dofsAtPoints*/,
                                    const AnelasticAtPoints<Cfg>& /*anelastic*/,
                                    std::size_t /*point*/) {
     return {};

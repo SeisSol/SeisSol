@@ -9,7 +9,6 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_WAVECLUSTERFACTORY_H_
 
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Run/Context.h"
@@ -21,8 +20,6 @@
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 
-#include <cstddef>
-#include <functional>
 #include <memory>
 #include <vector>
 
@@ -33,9 +30,9 @@ class WaveClusterFactory : public CellClusterFactory {
   public:
   /// With the global data `globalData` of the configurations `configs`, the initial conditions of
   /// the cells of each configuration (by its id), the gravitational acceleration of the free
-  /// surface, the data of the faces of the boundary conditions (`boundaryStorages`) and the
+  /// surface, and the data of the faces of the boundary conditions (`boundaryStorages`) and the
   /// displacements of the faces of the surface (`surfaceStorage`), which cells without such faces
-  /// may leave out, and where a cluster of the given number of cells computes (`executionPlace`).
+  /// may leave out.
   WaveClusterFactory(
       RunContext& run,
       GlobalDataStore& globalData,
@@ -43,8 +40,7 @@ class WaveClusterFactory : public CellClusterFactory {
       const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
       double gravitationalAcceleration,
       Boundary::Storages* boundaryStorages,
-      SurfaceLTS::Storage* surfaceStorage,
-      std::function<Executor(std::size_t)> executionPlace);
+      SurfaceLTS::Storage* surfaceStorage);
 
   std::unique_ptr<CellCluster> makeCluster(LTS::Layer& layer,
                                            const initializer::ClusterLayout& clusterLayout,
@@ -59,7 +55,6 @@ class WaveClusterFactory : public CellClusterFactory {
   double gravitationalAcceleration_;
   Boundary::Storages* boundaryStorages_;
   SurfaceLTS::Storage* surfaceStorage_;
-  std::function<Executor(std::size_t)> executionPlace_;
 };
 
 } // namespace seissol::solver

@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
@@ -79,7 +78,7 @@ class FakeTransport : public HaloTransport {
 class CopyCluster : public AbstractTimeCluster {
   public:
   CopyCluster(long timeStepRate, long exchangePeriod, const FakeTransport& transport)
-      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate, Executor::Host),
+      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate),
         exchangePeriod_(exchangePeriod), transport_(transport) {}
 
   void setInterval(long receivesBefore, long sendsBefore) {

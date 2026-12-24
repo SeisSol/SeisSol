@@ -99,15 +99,14 @@ struct Dofs {
 template <typename Cfg>
 std::array<double, Quadrature<Cfg>::Count> fromMoments(const model::MaterialOf<Cfg>& material,
                                                        const Dofs<Cfg>& dofs) {
-  using real = Real<Cfg>;
   constexpr auto Variant = configIdOf<Cfg>();
-  alignas(Alignment) std::array<real, tensor::momentQ<Cfg>::size()> linData{};
+  alignas(Alignment) std::array<double, tensor::momentQ<Cfg>::size()> linData{};
   runtime::kernel::momentQCompute linKrnl;
   linKrnl.Q = runtime::init::Q::view(Variant, dofs.dofs.data());
   linKrnl.momentQ = runtime::init::momentQ::view(Variant, linData.data());
   linKrnl.execute(Variant);
 
-  alignas(Alignment) std::array<real, tensor::momentQQ<Cfg>::size()> quadData{};
+  alignas(Alignment) std::array<double, tensor::momentQQ<Cfg>::size()> quadData{};
   runtime::kernel::momentQQCompute quadKrnl;
   quadKrnl.Q = runtime::init::Q::view(Variant, dofs.dofs.data());
   quadKrnl.momentQQ = runtime::init::momentQQ::view(Variant, quadData.data());
@@ -217,7 +216,7 @@ TEST_CASE_TEMPLATE("Nodal energies read the material where they integrate" *
     seissol::quadrature::tetrahedronQuadrature(points.data(), weights, Cfg::ConvergenceOrder + 1);
 
     constexpr auto Variant = configIdOf<Cfg>();
-    alignas(Alignment) std::array<real, tensor::dofsQP<Cfg>::size()> atPointsData{};
+    alignas(Alignment) std::array<double, tensor::dofsQP<Cfg>::size()> atPointsData{};
     runtime::kernel::evalAtQP evalKrnl;
     evalKrnl.Q = runtime::init::Q::view(Variant, dofs.dofs.data());
     evalKrnl.dofsQP = runtime::init::dofsQP::view(Variant, atPointsData.data());

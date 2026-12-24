@@ -56,8 +56,6 @@ auto ruptureFaceCostFactors(const std::vector<ConfigId>& configs,
 /// it already, and for the ones built that are not in `configs`.
 auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double>;
 
-auto hostDeviceSwitch() -> int;
-
 /**
  * What a step of the time, local and neighbor kernels of a layer costs over the number of its
  * cells: measured at a few sizes, linear in between and, below the smallest and beyond the largest

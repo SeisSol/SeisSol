@@ -10,6 +10,7 @@
 #include "Core/IO/Writer/File/AppendWriter.h"
 #include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/Writer/Writer.h"
 #include "WriterHarness.t.h"
 
@@ -152,7 +153,8 @@ TEST_CASE("IO/FileAppend: the executor of a node appends the records of all of i
   info.resizeBuffer(planId, plan.size());
   std::ranges::copy(plan, info.bufferData(planId).begin());
 
-  module::AsyncWriter executor;
+  module::SharedWrites run;
+  module::AsyncWriter executor(run);
   executor.execInit(info, module::AsyncWriterInit{});
   executor.exec(info, module::AsyncWriterExec{});
   executor.execWait(info);

@@ -22,6 +22,14 @@ face, on any number of ranks. Where only the cell on another rank touched the fa
 take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
 rupture on several ranks whose two fluxes differ change at those faces.
 
+Boundary conditions of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the kernels with the nodes of a face read their matrices the right way round)
+
+With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
+gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
+run of its own now.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)
@@ -60,6 +68,16 @@ the cells at the faults at the time of the output, as it takes the slip, and as 
 output does. It used to take the traction at the start of the last time step of each cell. For TPV5
 on a very coarse mesh (19 thousand cells), the values differ by up to 0.2 %.
 
+Clusters on the host in builds for GPUs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since all clusters compute on the GPU)
+
+``SEISSOL_DEVICE_HOST_SWITCH``, which let the clusters below a number of cells compute on the host in
+a build for a GPU, has no effect any more: all clusters compute on the GPU, as they did without it.
+With ``auto``, no cluster ever went to the host. With a number, the results were only right if the
+host and the GPU shared all of the data (``SEISSOL_USM=1``, and with several processes
+``SEISSOL_USM_MPI=1`` as well).
+
 Unified memory on GPUs
 ~~~~~~~~~~~~~~~~~~~~~~
 (since the outputs copy only what they read from the GPU)
@@ -67,8 +85,7 @@ Unified memory on GPUs
 ``SEISSOL_USM`` and ``SEISSOL_USM_MPI`` are off by default on all systems. They used to be on by
 default where the GPU shares its memory with the CPU (e.g. Grace Hopper, Grace Blackwell, MI300A,
 APUs). The host then keeps a copy of the data; on an APU, it takes memory from the same pool as the
-GPU. ``SEISSOL_USM=1`` brings back the former behavior, and running clusters on the host
-(``SEISSOL_DEVICE_HOST_SWITCH``) needs it.
+GPU. ``SEISSOL_USM=1`` brings back the former behavior.
 
 The files of a mesh output in VTKHDF
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

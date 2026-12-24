@@ -8,13 +8,13 @@
 #ifndef SEISSOL_SRC_FEATURES_SOURCETERM_SOLVER_POINTSOURCESTAGE_H_
 #define SEISSOL_SRC_FEATURES_SOURCETERM_SOLVER_POINTSOURCESTAGE_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/ClusterStage.h"
 #include "Features/SourceTerm/Solver/PointSourceCluster.h"
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -23,7 +23,8 @@ namespace seissol::kernels {
 /// The point sources of a cell cluster, added to its cells after each prediction.
 class PointSourceStage : public seissol::solver::ClusterStage {
   public:
-  explicit PointSourceStage(PointSourceClusterPair sources) : sources_(std::move(sources)) {}
+  explicit PointSourceStage(std::unique_ptr<PointSourceCluster> sources)
+      : sources_(std::move(sources)) {}
 
   [[nodiscard]] seissol::solver::StagePhase phase() const override {
     return seissol::solver::StagePhase::AfterPrediction;
@@ -31,35 +32,17 @@ class PointSourceStage : public seissol::solver::ClusterStage {
 
   [[nodiscard]] std::string name() const override { return "computePointSources"; }
 
-  [[nodiscard]] bool hasWork(Executor executor) const override {
-    return sourcesOn(executor) != nullptr;
-  }
+  [[nodiscard]] std::size_t size() const override { return sources_->size(); }
 
-  [[nodiscard]] std::size_t size(Executor executor) const override {
-    const auto* sources = sourcesOn(executor);
-    return sources == nullptr ? 0 : sources->size();
-  }
-
-  void setClock(const double* deviceClock) override {
-    if (sources_.device != nullptr) {
-      sources_.device->setClock(deviceClock);
-    }
-  }
+  void setClock(const double* deviceClock) override { sources_->setClock(deviceClock); }
 
   void run(const seissol::solver::StepParams& params,
-           Executor executor,
            parallel::runtime::StreamRuntime& runtime) override {
-    if (auto* sources = sourcesOn(executor); sources != nullptr) {
-      sources->addTimeIntegratedPointSources(params.time, params.timeStepSize, runtime);
-    }
+    sources_->addTimeIntegratedPointSources(params.time, params.timeStepSize, runtime);
   }
 
   private:
-  [[nodiscard]] PointSourceCluster* sourcesOn(Executor executor) const {
-    return executor == Executor::Device ? sources_.device.get() : sources_.host.get();
-  }
-
-  PointSourceClusterPair sources_;
+  std::unique_ptr<PointSourceCluster> sources_;
 };
 
 } // namespace seissol::kernels

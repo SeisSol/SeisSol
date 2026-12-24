@@ -19,7 +19,7 @@ using namespace solver;
 class MockTimeCluster : public solver::AbstractTimeCluster {
   public:
   MockTimeCluster(double maxTimeStepSize, long timeStepRate)
-      : AbstractTimeCluster(maxTimeStepSize, timeStepRate, Executor::Host) {}
+      : AbstractTimeCluster(maxTimeStepSize, timeStepRate) {}
 
   // NOLINTNEXTLINE
   MAKE_MOCK0(start, void(void), override);
@@ -267,8 +267,8 @@ class LoggingCluster : public solver::AbstractTimeCluster {
                  long timeStepRate,
                  std::vector<ActionRecord>& log,
                  DataReadiness readiness = DataReadiness::AfterPrediction)
-      : AbstractTimeCluster(maxTimeStepSize, timeStepRate, Executor::Host), name_(std::move(name)),
-        log_(log), readiness_(readiness) {}
+      : AbstractTimeCluster(maxTimeStepSize, timeStepRate), name_(std::move(name)), log_(log),
+        readiness_(readiness) {}
 
   [[nodiscard]] DataReadiness dataReadiness() const override { return readiness_; }
 

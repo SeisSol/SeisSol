@@ -10,7 +10,6 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
@@ -50,9 +49,9 @@ class CellStageBase {
                              bool /*recurring*/,
                              parallel::runtime::StreamRuntime& /*runtime*/) {}
 
-  /// a correction on `executor` gets planned, e.g. to count its FLOPs (also when a replay of a
-  /// recording does the work on the device, instead of correctDevice())
-  virtual void countCorrection(Executor /*executor*/) {}
+  /// a correction gets planned, e.g. to count its FLOPs (also when a replay of a recording does the
+  /// work on the device, instead of correctDevice())
+  virtual void countCorrection() {}
 
   /// the end of a phase of the simulation, e.g. to collect what the device counted
   virtual void finishPhase() {}
