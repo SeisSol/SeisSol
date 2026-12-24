@@ -505,9 +505,9 @@ class StreamRuntime {
   void runGraphGeneric(device::DeviceGraphHandle& computeGraphHandle,
                        F&& handler,
                        GraphMode mode = GraphMode::Nodes) {
-    if (building()) {
-      // the work becomes part of the graph being built (e.g. that of a whole super-timestep); a
-      // graph of its own can be neither built nor captured within it
+    if (building() || capturing_) {
+      // the work becomes part of the graph being built (e.g. that of a whole super-timestep) or
+      // captured; a graph of its own can be neither built nor captured within it
       std::invoke(std::forward<F>(handler), *this);
       return;
     }

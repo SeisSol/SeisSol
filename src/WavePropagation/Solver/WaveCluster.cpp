@@ -508,36 +508,53 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
   }
 
-  // With faces of dynamic rupture, the correctors of the other faces run ahead, while the friction
-  // law is still being solved: in a small time cluster, both take the time a kernel needs at least,
-  // no matter how few cells and faces they work on.
-  streamRuntime_.runGraph(
-      initializer::GraphKey(ComputeGraphType::NeighborIntegral),
-      *clusterData_,
-      [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        if (faultFaces_) {
-          neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
-        } else {
-          neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
-        }
-      },
-      true);
+  // the stages follow the last fluxes: in the same graph, if they take the same step again
+  const bool recurring = isRecurringTimestep(timeStepWidth);
+  const bool stagesInGraph = recurring && !cellStages_.empty();
+  const auto correctStages = [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+    for (auto& stage : cellStages_) {
+      stage->correctDevice(params, recurring, streamRuntime);
+    }
+  };
+  const auto runLastFluxes = [&](ComputeGraphType type, const auto& computeFluxes) {
+    streamRuntime_.runGraph(
+        stagesInGraph ? initializer::GraphKey(type, timeStepWidth) : initializer::GraphKey(type),
+        *clusterData_,
+        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+          computeFluxes(streamRuntime);
+          if (stagesInGraph) {
+            correctStages(streamRuntime);
+          }
+        },
+        true);
+    if (!stagesInGraph) {
+      correctStages(streamRuntime_);
+    }
+  };
+
   if (faultFaces_) {
+    // The correctors of the other faces run ahead, while the friction law is still being solved: in
+    // a small time cluster, both take the time a kernel needs at least, no matter how few cells and
+    // faces they work on.
+    streamRuntime_.runGraph(
+        initializer::GraphKey(ComputeGraphType::NeighborIntegral),
+        *clusterData_,
+        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+          neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+        },
+        true);
     if (correctsAheadOfFaces()) {
       waitForFaces();
     }
-    streamRuntime_.runGraph(
-        initializer::GraphKey(ComputeGraphType::FaultFluxes),
-        *clusterData_,
-        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-          neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
-        },
-        true);
-  }
-
-  const bool recurring = isRecurringTimestep(timeStepWidth);
-  for (auto& stage : cellStages_) {
-    stage->correctDevice(params, recurring, streamRuntime_);
+    runLastFluxes(ComputeGraphType::FaultFluxes,
+                  [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+                    neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
+                  });
+  } else {
+    runLastFluxes(ComputeGraphType::NeighborIntegral,
+                  [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+                    neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+                  });
   }
 
   device_.api().popLastProfilingMark();
