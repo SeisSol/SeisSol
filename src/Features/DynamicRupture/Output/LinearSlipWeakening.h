@@ -19,16 +19,13 @@ class LinearSlipWeakening : public ReceiverOutputImpl<LinearSlipWeakening> {
         local.layer->template var<LTSLinearSlipWeakening::Cohesion>(Cfg());
     const double cohesion = cohesions[local.ltsId][local.gpIndex];
 
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
-    return -1.0 * local.frictionCoefficient * std::min(effectiveNormalStress, 0.0) - cohesion;
+    return -1.0 * local.frictionCoefficient * std::min(local.effectiveNormalStress(), 0.0) -
+           cohesion;
   }
 
   template <typename Cfg>
   double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
-    return effectiveNormalStress < 0 ? local.frictionCoefficient : 0.0;
+    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
   }
 };
 } // namespace seissol::dr::output

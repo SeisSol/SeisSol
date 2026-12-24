@@ -876,6 +876,9 @@ class Loading:
     (Tnuc_n, Tnuc_s, Tnuc_d), is the traction T_n n + T_s s + T_d d on the
     face with the normal n; `frame`, called where such a traction is given,
     returns the map of fault_frame, from y and z to the strike and the dip.
+
+    In a porous medium, each of them comes with a pore pressure on the fault,
+    p and nuc_p, which takes a part of the normal stress off the friction.
     """
 
     # the names of a traction in fault coordinates, by the prefix of the
@@ -885,7 +888,9 @@ class Loading:
     def __init__(self, inputs, frame):
         self._frame = frame
         self.initial = self._traction(inputs, "s_")
+        self.initial_pressure = inputs.get("p", default=0.0)
         self.sources = []
+        self.source_pressures = []
         count = int(inputs.get("nucleationcount", default=1))
         for index in range(count):
             suffix = "" if index == 0 else str(index + 1)
@@ -900,6 +905,7 @@ class Loading:
             )
             onset = inputs.get(f"nuc{suffix}_onset", f"s{suffix or ''}_0", default=0.0)
             self.sources.append((self._traction(inputs, prefix), onset, rise))
+            self.source_pressures.append(inputs.get(f"{prefix}p", default=0.0))
 
     def _names(self, prefix):
         if prefix in self._TRACTIONS:
@@ -933,6 +939,17 @@ class Loading:
             along_y += fraction * dy
             along_z += fraction * dz
         return normal, along_y, along_z
+
+    def pore_pressure(self, t):
+        """The pore pressure of the porous medium on the fault."""
+        pressure = self.initial_pressure
+        for value, (_, onset, rise) in zip(self.source_pressures, self.sources):
+            pressure += smooth_step(t - onset, rise) * value
+        return pressure
+
+    def is_dry(self):
+        """Whether no pore pressure is given on the fault."""
+        return self.initial_pressure == 0.0 and not any(self.source_pressures)
 
     def direction_is_fixed(self):
         """Whether the shear traction keeps its direction, so that the slip does."""
@@ -968,12 +985,13 @@ def _arsinh_exp_slope(log_z):
 class SlipWeakening:
     """Linear slip weakening (FL=16, FL=6) and its TP proxy (FL=1058).
 
-    The strength is -C - min(0, sigma_n) mu, with mu a function of the
-    accumulated slip S, and of the time where a forced rupture time is given.
-    The friction coefficient does not depend on the slip rate, so the slip rate
-    is explicit: with the normal stress sigma_n - k V of a slip rate V,
-    V = max(0, tau - strength(sigma_n)) / (eta + mu k), for the traction tau
-    and the radiation damping eta along the slip. With FL=6, the strength
+    The strength is -C - min(0, sigma) mu, with mu a function of the
+    accumulated slip S, and of the time where a forced rupture time is given,
+    and sigma the normal stress sigma_n, or in a porous medium the effective
+    one, sigma_n + p. The friction coefficient does not depend on the slip rate,
+    so the slip rate is explicit: with the normal stress sigma - k V of a slip
+    rate V, V = max(0, tau - strength(sigma)) / (eta + mu k), for the traction
+    tau and the radiation damping eta along the slip. With FL=6, the strength
     itself relaxes towards that of the slip-weakening law at the rate
     (|V| + v*) / L, the form of the Prakash-Clifton regularization that Cochard
     and Rice (2000) use for faults between different media.
@@ -1004,7 +1022,8 @@ class SlipWeakening:
         # slip along y and z, accumulated slip, and with FL=6 the strength
         state = [0.0, 0.0, 0.0]
         if self.law == 6:
-            state.append(self.strength(0.0, state, loading(0.0)[0]))
+            normal = loading(0.0)[0] + loading.pore_pressure(0.0)
+            state.append(self.strength(0.0, state, normal))
         return state
 
     def strength(self, t, state, normal):
@@ -1027,26 +1046,27 @@ class SlipWeakening:
 
     def evaluate(self, t, state, normal, shear, eta, pressure, coupling=0.0):
         friction = self.friction(t, state)
+        effective = normal + pressure
         if self.law == 6:
             rate = max(0.0, shear - state[3]) / eta
         else:
             # the strength grows by mu k V as the slip rate clamps the fault
-            divisor = eta + (friction * coupling if normal < 0.0 else 0.0)
+            divisor = eta + (friction * coupling if effective < 0.0 else 0.0)
             if divisor <= 0.0:
                 raise Unsupported("the fault loses its strength faster than it slips")
-            rate = max(0.0, shear - self.strength(t, state, normal)) / divisor
-        normal_stress = normal - coupling * rate
-        if (normal_stress < 0.0) != (normal < 0.0):
+            rate = max(0.0, shear - self.strength(t, state, effective)) / divisor
+        slipping = effective - coupling * rate
+        if (slipping < 0.0) != (effective < 0.0):
             raise Unsupported("the slip rate opens or closes the fault")
         result = {
             "slip-rate": rate,
             "friction": friction,
             "traction": shear - eta * rate,
-            "normal-stress": normal_stress,
+            "normal-stress": normal - coupling * rate,
         }
         extra = []
         if self.law == 6:
-            strength = self.strength(t, state, normal_stress)
+            strength = self.strength(t, state, slipping)
             extra.append(-(rate + self.v_star) / self.length * (state[3] - strength))
         return result, extra
 
@@ -1088,9 +1108,11 @@ class RateAndState:
         )
         # the state that holds the traction at the start, the initial stress
         # with every nucleation in effect then, at the initial slip rate, under
-        # the effective normal stress, which the initial pore pressure p_0 of
-        # thermal pressurization lowers (its tp_iniPressure is -p_0)
+        # the effective normal stress, which the pore pressure of a porous
+        # medium and the initial one p_0 of thermal pressurization lower (its
+        # tp_iniPressure is -p_0)
         normal, along_y, along_z = loading(0.0)
+        normal += loading.pore_pressure(0.0)
         if int(inputs.get("thermalPress", default=0)):
             normal -= inputs.get("tp_iniPressure", "iniPressure")
         friction = math.hypot(along_y, along_z) / -normal
@@ -1453,12 +1475,6 @@ class Problem:
                     "anelastic and porous media are supported if isotropic"
                 )
             self.relaxation = Relaxation(left, right)
-        # the pore pressure a fault in a porous medium takes as well
-        if any(
-            self.inputs.get(name, default=0.0) != 0.0
-            for name in ("p", "nuc_p", "nuc2_p", "Tnuc_p", "Tnuc2_p")
-        ):
-            raise Unsupported("a pore pressure on the fault is not supported")
         self.impedance = np.linalg.inv(left.admittance + right.admittance)
         self.impedance = 0.5 * (self.impedance + self.impedance.T)
         self.eta_shear = self.impedance[1:, 1:]
@@ -1473,6 +1489,10 @@ class Problem:
         self.eta = float(self.eta_shear[0, 0])
         self._direction = None
         self.loading = Loading(self.inputs, lambda: self.frame)
+        if not self.loading.is_dry() and not all(
+            isinstance(medium.dispersion, Porosity) for medium in (left, right)
+        ):
+            raise Unsupported("a pore pressure on the fault takes a porous medium")
         self.front = None
         if front is not None:
             self._run_along(*front)
@@ -1588,6 +1608,9 @@ class Problem:
 
     def _rates(self, t, state, pressure, memory=None):
         normal, along_y, along_z = self.loading(t)
+        # what the pore fluid takes off the normal stress: that of the medium,
+        # and that of the shear zone with thermal pressurization
+        pressure = pressure + self.loading.pore_pressure(t)
         load = np.array((along_y, along_z))
         if memory is not None:
             # what the relaxing media take off the traction so far
@@ -1640,6 +1663,8 @@ class Problem:
             _, result, direction, _ = self._rates(t, state, pressure, memory)
             row = dict(result)
             row["time"] = t
+            # as SeisSol's Pn0 states it: less the pore pressure of thermal
+            # pressurization, but not that of a porous medium
             row["effective-normal-stress"] = result["normal-stress"] + pressure
             row["slip-rate-y"] = result["slip-rate"] * direction[0]
             row["slip-rate-z"] = result["slip-rate"] * direction[1]
@@ -2492,6 +2517,80 @@ def self_test():
             ),
             1e-12,
         )
+
+    # the pore pressure of a porous medium on the fault carries a part of the
+    # normal stress: where it takes what the latter gains, the friction and its
+    # initial state stay, but the normal stress itself, which is the total one
+    dry = {"s_xx": -120.0e6, "s_xy": 70.0e6, "nuc_xy": 20.0e6}
+    wet = {"s_xx": -140.0e6, "p": 20.0e6, "nuc_xx": -5.0e6, "nuc_p": 5.0e6}
+    aging = {
+        "rs_f0": 0.6,
+        "rs_sr0": 1e-6,
+        "rs_b": 0.012,
+        "rs_iniSlipRate1": 1e-16,
+        "rs_iniSlipRate2": 0.0,
+    }
+    pressurized = {
+        "thermalPress": 1,
+        "tp_thermalDiffusivity": 1.0e-6,
+        "tp_heatCapacity": 2.7e6,
+        "tp_undrainedTPResponse": 0.1e6,
+        "tp_iniTemp": 483.15,
+        "tp_iniPressure": -10.0e6,
+    }
+    shear_zone = {"tp_hydraulicDiffusivity": 4.0e-4, "tp_halfWidthShearZone": 0.005}
+    regularized = {"FL": 6, "pc_vstar": 0.0, "pc_prakashLength": 0.2}
+    for label, parameters, fault in (
+        ("FL=16", {"FL": 16}, friction),
+        ("FL=6", regularized, friction),
+        ("FL=3", {"FL": 3, **aging}, {"rs_a": 0.008, "rs_sl0": 0.02}),
+        (
+            "FL=3 with thermal pressurization",
+            {"FL": 3, **aging, **pressurized},
+            {"rs_a": 0.008, "rs_sl0": 0.02, **shear_zone},
+        ),
+    ):
+        without, with_pressure = (
+            Problem(
+                {"t_0": 0.0625, "XRef": -1.0e5, **parameters},
+                stress | fault,
+                porous,
+                porous,
+            ).solve(0.09, 1e-4)
+            for stress in (dry, dry | wet)
+        )
+        taken = 20.0e6 + 5.0e6 * np.array(
+            [smooth_step(t, 0.0625) for t in without["time"]]
+        )
+        check(
+            f"the pore pressure of a porous medium on the fault, {label}",
+            float(
+                largest(
+                    *(
+                        np.max(np.abs(with_pressure[name] - without[name]))
+                        / np.max(np.abs(without[name]))
+                        for name in ("slip-rate", "slip", "traction", "friction")
+                    ),
+                    np.max(
+                        np.abs(
+                            with_pressure["normal-stress"]
+                            - without["normal-stress"]
+                            + taken
+                        )
+                    )
+                    / 120.0e6,
+                )
+            ),
+            1e-12,
+        )
+    # a medium without pores has none, and SeisSol does not read it there
+    Problem({"FL": 16}, dry | friction, solid, solid)
+    try:
+        Problem({"FL": 16}, dry | wet | friction, solid, solid)
+        refused = False
+    except Unsupported:
+        refused = True
+    check("a medium without pores takes no pore pressure", float(not refused), 0.0)
     return failures
 
 

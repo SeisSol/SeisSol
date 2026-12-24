@@ -425,6 +425,28 @@ inline std::array<Real<Cfg>, 6>
   }
   return stress;
 }
+
+/**
+ * The pore pressure that the stress sources give the medium at a fault point at the given time,
+ * summed as in stressAtTime; it is zero unless the medium is porous.
+ *
+ * @param[in] sources the pore pressure of every source of the face, at this point
+ */
+template <typename Cfg>
+inline Real<Cfg> pressureAtTime(const Real<Cfg> (*sources)[misc::NumPaddedPoints<Cfg>],
+                                const Real<Cfg> (*riseTimes)[misc::NumPaddedPoints<Cfg>],
+                                const Real<Cfg> (*onsets)[misc::NumPaddedPoints<Cfg>],
+                                std::uint32_t sourceCount,
+                                std::uint32_t pointIndex,
+                                Real<Cfg> time) {
+  Real<Cfg> pressure{};
+  for (std::uint32_t source = 0; source < sourceCount; ++source) {
+    pressure += sources[source][pointIndex] *
+                stressSourceFraction<Real<Cfg>>(
+                    time, riseTimes[source][pointIndex], onsets[source][pointIndex]);
+  }
+  return pressure;
+}
 } // namespace seissol::dr
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_MISC_H_
