@@ -93,6 +93,13 @@ constexpr std::size_t surfaceStressSize() {
     return 0;
   }
 }
+/// The alignment of what a cell carries at points, its own ones or those of its faces, where its
+/// material varies: where these are a whole number of vectors, the generated kernels take each such
+/// array to start aligned, on a device those that copy it in blocks of 16 bytes.
+template <typename Cfg>
+constexpr std::size_t pointwiseAlignment() {
+  return NodalMaterial<Cfg> ? Alignment : alignof(Real<Cfg>);
+}
 /// The alignment of what a face carries in its interface variables, where it does.
 template <typename Cfg>
 constexpr std::size_t interfaceAlignment() {
@@ -110,21 +117,25 @@ struct alignas(Alignment) LocalIntegrationData {
   // the rows of the inverse Jacobian and the coefficients of the material, where it does not
   // (FactoredStar): the kernels scale the fixed structures of the operator by them. A curved cell
   // has the rows at every point the operator is formed at.
-  Real<Cfg> referenceGradients[3][zeroGuard(cell_data::referenceGradientCount<Cfg>())]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> referenceGradients[3][zeroGuard(cell_data::referenceGradientCount<Cfg>())]{};
   // one per coefficient, and where the material varies inside the cell one per sample point of it.
   // The sample index is the faster one, so that a coefficient's samples lie together the way the
   // kernel reads them.
-  Real<Cfg> materialCoefficients[zeroGuard(FactoredStar<Cfg> ? StarCoefficientCount<Cfg> : 0)]
-                                [zeroGuard(FactoredStar<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> materialCoefficients[zeroGuard(FactoredStar<Cfg> ? StarCoefficientCount<Cfg> : 0)]
+                                    [zeroGuard(FactoredStar<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
 
   // The scalars the source term is linear in, at the sample points, where a cell forms it from the
   // material it carries rather than from one matrix.
-  Real<Cfg> sourceCoefficients[zeroGuard(NodalSource<Cfg> ? SourceCoefficientCount<Cfg> : 0)]
-                              [zeroGuard(NodalSource<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> sourceCoefficients[zeroGuard(NodalSource<Cfg> ? SourceCoefficientCount<Cfg> : 0)]
+                                  [zeroGuard(NodalSource<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
   // What a sample point deviates from the source term the cell carries for itself, for a solver
   // that factorises that term into a solve of its own.
-  Real<Cfg> sourceDeviation[zeroGuard(NodalSourceDeviation<Cfg> ? SourceDeviationCount<Cfg> : 0)]
-                           [zeroGuard(NodalSourceDeviation<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>()) Real<
+      Cfg> sourceDeviation[zeroGuard(NodalSourceDeviation<Cfg> ? SourceDeviationCount<Cfg> : 0)]
+                          [zeroGuard(NodalSourceDeviation<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
 
   // the operator the corrector of a face applies to the cell's own trace of it, with the rotation
   // folded in. Where the flux reads the material at the points of a face, the corrector reads what
@@ -141,18 +152,19 @@ struct alignas(Alignment) LocalIntegrationData {
   // matrix they fold into: one set, which the corrector applies to the jump of the two traces of
   // the face (see initializer::correctorScalars). The rotation into the face coordinates those
   // scalars are stated in is kept apart; the inverse follows from it inside the kernel.
-  Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
-                            [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
-                            [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
-  Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
-                        [zeroGuard(NodalFlux<Cfg> ? seissol::tensor::T<Cfg>::size() : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                                [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
+                                [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
+                            [zeroGuard(NodalFlux<Cfg> ? seissol::tensor::T<Cfg>::size() : 0)]{};
 
   // Where the flux is more than such scalars, or the face may be curved (InterfaceFlux), a face
   // carries it in its interface variables instead: at every point the scaled outward normal, by its
   // components, and the matrix that makes the state at the face, less the one of the cell, of the
   // jump of the variables of the two sides; in a porous medium also what a skin on the face makes
-  // of the filtration of the cell itself (see initializer::InterfaceFace). Aligned, as the kernels
-  // may read them so where the points of a face are a whole number of vectors.
+  // of the filtration of the cell itself (see initializer::InterfaceFace).
   alignas(cell_data::interfaceAlignment<Cfg>())
       Real<Cfg> faceNormal[zeroGuard(InterfaceFlux<Cfg> ? Cell::NumFaces : 0)]
                           [zeroGuard(InterfaceFlux<Cfg> ? Cell::Dim : 0)]
@@ -165,8 +177,10 @@ struct alignas(Alignment) LocalIntegrationData {
   // Where a cell may be curved, 1 / J at the points the operator is formed at, which the inverse
   // weight of the cell carries on top of the one of its medium, and J there, which its volume term
   // carries (see initializer::CurvedCell, kernels::CurvedSplit).
-  Real<Cfg> weightScale[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
-  Real<Cfg> jacobian[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> weightScale[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
+  alignas(cell_data::pointwiseAlignment<Cfg>())
+      Real<Cfg> jacobian[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
 
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;
