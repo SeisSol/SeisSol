@@ -26,7 +26,10 @@ namespace celltimesteptest {
 
 inline initializer::parameters::TimeSteppingParameters
     timeSteppingOf(const std::string& discretization) {
-  const YAML::Node node = YAML::Load("{discretization: {clusteredlts: 1" + discretization + "}}");
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  const YAML::Node node = YAML::Load("{equations: {freqcentral: 0.5, freqratio: 100}, "
+                                     "discretization: {clusteredlts: 1" +
+                                     discretization + "}}");
   initializer::parameters::ParameterReader reader(node, "", false);
   return initializer::parameters::readTimeSteppingParameters(&reader, {defaultConfig()});
 }
