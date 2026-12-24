@@ -17,15 +17,23 @@
 #include "Parallel/MPI.h"
 
 #include <algorithm>
+#include <async/as/Pin.h>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unistd.h>
 #include <vector>
+
+#ifdef __linux__
+#include <sched.h>
+#include <sys/types.h>
+#endif // __linux__
 
 namespace seissol::unit_test {
 
@@ -410,6 +418,49 @@ TEST_CASE("Energy from the power meters of NVIDIA Grace" * doctest::test_suite("
     REQUIRE(sensors.size() == 1);
     CHECK(sensors[0]->source() == "powercap");
   }
+
+#ifdef __linux__
+  SUBCASE("Their threads run on the CPUs meant for them") {
+    cpu_set_t own;
+    CPU_ZERO(&own);
+    REQUIRE(sched_getaffinity(0, sizeof(cpu_set_t), &own) == 0);
+    int last = CPU_SETSIZE - 1;
+    while (CPU_ISSET(last, &own) == 0) {
+      --last;
+    }
+    async::as::CpuMask cpus{};
+    CPU_ZERO(&cpus.set);
+    CPU_SET(last, &cpus.set);
+
+    const auto threads = [] {
+      std::set<pid_t> ids;
+      for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+        ids.insert(std::stoi(entry.path().filename().string()));
+      }
+      return ids;
+    };
+    const auto before = threads();
+    monitoring::Counters counters;
+    monitoring::EnergyMeter meter;
+    meter.setup(counters, true, root.str(), cpus);
+    std::size_t count = 0;
+    for (const auto thread : threads()) {
+      cpu_set_t mask;
+      CPU_ZERO(&mask);
+      if (!before.contains(thread) && sched_getaffinity(thread, sizeof(cpu_set_t), &mask) == 0) {
+        CHECK(CPU_EQUAL(&mask, &cpus.set));
+        ++count;
+      }
+    }
+    // the first process of a node has the sensors
+    CHECK(count == (seissol::Mpi::mpi.sharedMemMpiRank() == 0 ? 2 : 0));
+    // not so the thread that sets it up
+    cpu_set_t now;
+    CPU_ZERO(&now);
+    REQUIRE(sched_getaffinity(0, sizeof(cpu_set_t), &now) == 0);
+    CHECK(CPU_EQUAL(&now, &own));
+  }
+#endif // __linux__
 
   SUBCASE("The energy meter counts them as the energy of the CPUs") {
     monitoring::Counters counters;

@@ -81,6 +81,29 @@ class Pinning {
    */
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
   /**
+   * The CPUs for a thread that has something to do now and then, for some milliseconds: neither the
+   * main thread nor the communication thread can wait that long, least of all if the kernels run on
+   * a device.
+   *
+   * @param workers The CPUs of the OpenMP workers of this process
+   * @param freeCpus Its share of the CPUs without one (see shareFreeCpus())
+   * @param communicationThread Whether the first one of those is for a communication thread
+   * @param mainThread The CPUs the main thread may run on
+   *
+   * @return the other CPUs without an OpenMP worker; if there are none, those of the workers but
+   * the main thread, which idle most of the time if the kernels run on a device
+   */
+  [[nodiscard]] static std::vector<int> backgroundCpus(const std::vector<int>& workers,
+                                                       const std::vector<int>& freeCpus,
+                                                       bool communicationThread,
+                                                       const std::vector<int>& mainThread);
+  /**
+   * @return The CPUs for the threads of this process that have something to do now and then, e.g.
+   * those that read the power meters of the node (see backgroundCpus()); none if there is no CPU
+   * for them alone. To be called by the main thread. (collective on the processes of the node)
+   */
+  [[nodiscard]] async::as::CpuMask getBackgroundCPUMask() const;
+  /**
    * @return Whether the operating system lets this process run on any CPU in @p mask; it need not,
    * e.g. where a job got only some of the CPUs of its node.
    */

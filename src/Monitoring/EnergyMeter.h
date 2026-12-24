@@ -12,6 +12,7 @@
 #include "Monitoring/Counters.h"
 #include "Monitoring/Energy/Sensor.h"
 
+#include <async/as/Pin.h>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,9 +37,13 @@ class EnergyMeter {
    * @brief Opens the sensors of the nodes and registers the counters with @p counters. Collective.
    *
    * With @p enabled false, no sensor is opened and no counter registered; @p root is the directory
-   * that /sys is below, which is / but in the tests.
+   * that /sys is below, which is / but in the tests. The threads that some sensors have run on
+   * @p cpus; without any, where the calling thread may run.
    */
-  void setup(Counters& counters, bool enabled, const std::string& root = "/");
+  void setup(Counters& counters,
+             bool enabled,
+             const std::string& root = "/",
+             const async::as::CpuMask& cpus = {});
 
   /**
    * @brief For the summary: for each part measured, its counter, the sources that measure it and

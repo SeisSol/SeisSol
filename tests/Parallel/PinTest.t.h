@@ -141,6 +141,20 @@ TEST_CASE("Free CPUs of the processes of a node" * doctest::test_suite("parallel
   }
 }
 
+TEST_CASE("CPUs for the threads that work now and then" * doctest::test_suite("parallel")) {
+  using seissol::parallel::Pinning;
+  using Cpus = std::vector<int>;
+  // those without an OpenMP worker, but not that of the communication thread
+  CHECK(Pinning::backgroundCpus({0, 1, 2}, {3, 4, 5}, true, {0}) == Cpus{4, 5});
+  CHECK(Pinning::backgroundCpus({0, 1, 2}, {3, 4, 5}, false, {0}) == Cpus{3, 4, 5});
+  // none left: with the workers, but not with the main thread
+  CHECK(Pinning::backgroundCpus({0, 1, 2}, {3}, true, {0}) == Cpus{1, 2});
+  CHECK(Pinning::backgroundCpus({0, 1, 2}, {}, false, {0}) == Cpus{1, 2});
+  CHECK(Pinning::backgroundCpus({0}, {}, false, {0}).empty());
+  // the main thread may run on all CPUs, and moves out of the way itself
+  CHECK(Pinning::backgroundCpus({0, 1, 2}, {}, false, {0, 1, 2}).empty());
+}
+
 #ifdef __linux__
 TEST_CASE("First CPU of a mask" * doctest::test_suite("parallel")) {
   using namespace seissol::parallel;

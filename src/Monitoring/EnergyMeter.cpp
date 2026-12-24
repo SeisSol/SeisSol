@@ -14,17 +14,22 @@
 #include "Monitoring/Energy/Sysfs.h"
 #include "Monitoring/Unit.h"
 #include "Parallel/MPI.h"
+#include "Parallel/Pin.h"
 
 #include <array>
+#include <async/as/Pin.h>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <mpi.h>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <utils/logger.h>
+#include <vector>
 
 namespace seissol::monitoring {
 
@@ -79,11 +84,23 @@ const char* EnergyMeter::counterName(energy::Part part) {
   return "";
 }
 
-void EnergyMeter::setup(Counters& counters, bool enabled, const std::string& root) {
+void EnergyMeter::setup(Counters& counters,
+                        bool enabled,
+                        const std::string& root,
+                        const async::as::CpuMask& cpus) {
   enabled_ = enabled;
   const bool leader = seissol::Mpi::mpi.sharedMemMpiRank() == 0;
   if (enabled && leader) {
-    for (auto& sensor : energy::nodeSensors(root)) {
+    // A thread of a sensor runs on the CPUs of the thread that opens the sensor. This must not be
+    // the main thread: a read of a power meter can keep its CPU for some milliseconds.
+    std::vector<std::unique_ptr<energy::Sensor>> sensors;
+    std::thread([&] {
+      if (!parallel::Pinning::freeCPUsMaskEmpty(cpus)) {
+        parallel::Pinning::pinCurrentThread(cpus);
+      }
+      sensors = energy::nodeSensors(root);
+    }).join();
+    for (auto& sensor : sensors) {
       const auto first = sensor->read();
       sensors_.push_back(Sensor{.sensor = std::move(sensor), .last = first});
     }
