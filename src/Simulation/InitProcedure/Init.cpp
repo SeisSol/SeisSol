@@ -240,7 +240,10 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
 
   // the energy is counted from here on, for the whole run
   auto& energyMeter = seissolInstance.energyMeter();
-  energyMeter.setup(seissolInstance.counters(), seissolInstance.env().get<bool>("ENERGY", true));
+  energyMeter.setup(seissolInstance.counters(),
+                    seissolInstance.env().get<bool>("ENERGY", true),
+                    "/",
+                    seissolInstance.pinning().getBackgroundCPUMask());
 
   auto& summary = seissolInstance.runSummary();
   summary["configurations"] = configurationNames(seissolInstance);

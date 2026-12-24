@@ -413,6 +413,32 @@ CpuMask Pinning::getFreeCPUsMask() const {
 #endif // __linux__
 }
 
+std::vector<int> Pinning::backgroundCpus(const std::vector<int>& workers,
+                                         const std::vector<int>& freeCpus,
+                                         bool communicationThread,
+                                         const std::vector<int>& mainThread) {
+  std::vector<int> cpus(freeCpus.begin() + (communicationThread && !freeCpus.empty() ? 1 : 0),
+                        freeCpus.end());
+  if (cpus.empty()) {
+    std::ranges::copy_if(workers, std::back_inserter(cpus), [&](int cpu) {
+      return std::ranges::find(mainThread, cpu) == mainThread.end();
+    });
+  }
+  return cpus;
+}
+
+CpuMask Pinning::getBackgroundCPUMask() const {
+#ifdef __linux__
+  cpu_set_t mainThread;
+  CPU_ZERO(&mainThread);
+  sched_getaffinity(0, sizeof(cpu_set_t), &mainThread);
+  return maskOf(backgroundCpus(
+      cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOf(mainThread)));
+#else
+  return {};
+#endif // __linux__
+}
+
 bool Pinning::mayRunOn([[maybe_unused]] const CpuMask& mask) {
 #ifdef __linux__
   bool success = false;
