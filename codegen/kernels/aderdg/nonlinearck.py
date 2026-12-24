@@ -413,9 +413,10 @@ class NonLinearCK(ADERDGBase):
         if points == 2:
             reference = np.array([-1.0, 1.0])
         else:
+            # (all roots are real, but numpy returns complex numbers from 2.5 on)
             inner = np.polynomial.legendre.legroots(
                 np.polynomial.legendre.legder([0] * (points - 1) + [1])
-            )
+            ).real
             reference = np.concatenate(([-1.0], inner, [1.0]))
         return 0.5 * (reference + 1.0)
 

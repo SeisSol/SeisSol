@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 from kernel_values import (
     CONFIGURATIONS,
+    DAMAGED,
     generated_kernels,
     random_value,
     run,
@@ -50,7 +51,9 @@ PREDICTORS = {
 @pytest.fixture(scope="module")
 def kernels(tmp_path_factory):
     """The kernels of each configuration by their names."""
-    return generated_kernels(tmp_path_factory.mktemp("kernels"))
+    return generated_kernels(
+        tmp_path_factory.mktemp("kernels"), configurations=CONFIGURATIONS | DAMAGED
+    )
 
 
 def tensors(statements):
@@ -112,7 +115,7 @@ def assert_same(device, host):
         assert np.abs(device[name] - value).max() <= 1e-10 * np.abs(value).max(), name
 
 
-@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+@pytest.mark.parametrize("configuration", CONFIGURATIONS | DAMAGED)
 def test_every_kernel_has_a_test(kernels, configuration):
     """Which kernels of the device have none of the host under the same name, and what the
     tests below hold against each other instead."""
@@ -126,7 +129,7 @@ def test_every_kernel_has_a_test(kernels, configuration):
     assert ("gpu_spaceTimePredictor" in device) == (configuration == "poroelastic")
 
 
-@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+@pytest.mark.parametrize("configuration", CONFIGURATIONS | DAMAGED)
 def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
     compared = 0
     for name, device in kernels[configuration].items():
@@ -134,16 +137,21 @@ def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
         if "gpu_" not in name or host is None or name[len("::gpu_") :] in PREDICTORS:
             continue
         values = values_of(device, host)
+        if configuration in DAMAGED:
+            # a state so small that the damage and the breakage grow in the step
+            for operand in values:
+                if operand.startswith("dQ("):
+                    values[operand] = 1e-2 * values[operand]
         assert_same(results(device, values), results(host, values))
         compared += 1
     assert compared > 20
 
 
-@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+@pytest.mark.parametrize("configuration", CONFIGURATIONS | DAMAGED)
 def test_the_predictor_applies_the_volume_term(kernels, configuration):
     """The predictor of a device, and the kernel of the volume term of the host after its
-    predictor; in a cell that may be curved, the volume term comes later, from a kernel of its
-    own (splitVolume)."""
+    predictor; in a cell that may be curved and in a damaged one, the volume term comes later,
+    from a kernel of its own (splitVolume, damageCellIntegral)."""
     of = kernels[configuration]
     compared = 0
     for name, variants in PREDICTORS.items():
@@ -157,7 +165,7 @@ def test_the_predictor_applies_the_volume_term(kernels, configuration):
                 for statement in of[f"::{part}"]
             ]
             host = list(of[f"::{name}"])
-            if not configuration.endswith("-curved"):
+            if not (configuration.endswith("-curved") or configuration in DAMAGED):
                 host += of.get("::volumeExt") or of["::volume"]
 
             values = values_of(device, host)
@@ -190,6 +198,7 @@ def test_the_predictor_applies_the_volume_term(kernels, configuration):
 
 @pytest.mark.parametrize("configuration", CONFIGURATIONS)
 def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
+    """(A damaged cell takes a face after the other on a device as well.)"""
     of = kernels[configuration]
 
     traces = of["::gpu_faceTraces"]

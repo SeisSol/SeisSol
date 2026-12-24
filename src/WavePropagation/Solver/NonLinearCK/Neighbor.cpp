@@ -63,6 +63,9 @@ void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   assert(global.onDevice != nullptr);
   deviceCorrectorPrototype_.bindGlobals(*global.onDevice);
   deviceDrPrototype_.bindGlobals(*global.onDevice);
+  if constexpr (CurvedParameters<Cfg>) {
+    deviceWeightAdjustPrototype_.bindGlobals(*global.onDevice);
+  }
 #endif
 }
 
@@ -159,6 +162,20 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   SEISSOL_OFFSET_ASSERT(NeighborData, specific);
   SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearNeighborData<Cfg>, nAmNm1Shear);
 
+  // Where a cell may be curved, its faces lift into a field of its own (FluxTarget, see
+  // SolverBatches::liftedField), as on the host.
+  const ConditionalKey cellsKey(KernelNames::Time || KernelNames::Volume);
+  if constexpr (CurvedParameters<Cfg>) {
+    if (table.contains(cellsKey)) {
+      auto* updates = table[cellsKey].template get<real*>(inner_keys::Wp::Id::FluxTarget);
+      device_.algorithms().setToValue(updates->getDeviceDataPtr(),
+                                      static_cast<real>(0),
+                                      tensor::curvedUpdate<Cfg>::size(),
+                                      updates->getSize(),
+                                      runtime.stream());
+    }
+  }
+
   // The flux of every face that takes a corrector, from the two traces of the face, into the
   // state: a batch per face (kernels::FusesFaces), with the operands of the face
   // where the integration data of the cell (the constant part) and of the neighbor (the two parts
@@ -177,14 +194,33 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
         krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
         krnl.faceTrace = pointers(inner_keys::Wp::Id::FaceTrace);
         krnl.faceTraceNeighbor = pointers(inner_keys::Wp::Id::FaceTraceNeighbor);
-        krnl.fluxConstant = pointers(inner_keys::Wp::Id::LocalIntegrationData);
-        krnl.extraOffset_fluxConstant = SEISSOL_ARRAY_OFFSET(LocalData, nApNm1, face);
-        krnl.fluxDissipation = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
-        krnl.extraOffset_fluxDissipation = SEISSOL_ARRAY_OFFSET(NeighborData, nAmNm1, face);
-        krnl.fluxDissipationShear = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
-        krnl.extraOffset_fluxDissipationShear =
-            SEISSOL_OFFSET(NeighborData, specific) +
-            SEISSOL_ARRAY_OFFSET(NonLinearNeighborData<Cfg>, nAmNm1Shear, face);
+        if constexpr (requires { krnl.curvedFaceNormal; }) {
+          // where the cell may be curved, the flux at the points of the face, as on the host
+          using SpecificData = NonLinearLocalData<Cfg>;
+          SEISSOL_OFFSET_ASSERT(LocalData, specific);
+          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceNormal);
+          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceScale);
+          SEISSOL_ARRAY_OFFSET_ASSERT(SpecificData, curvedFaceKind);
+          const auto specific = SEISSOL_OFFSET(LocalData, specific);
+          krnl.curvedFaceNormal = pointers(inner_keys::Wp::Id::LocalIntegrationData);
+          krnl.extraOffset_curvedFaceNormal =
+              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceNormal, face);
+          krnl.curvedFaceScale = pointers(inner_keys::Wp::Id::LocalIntegrationData);
+          krnl.extraOffset_curvedFaceScale =
+              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceScale, face);
+          krnl.curvedFaceKind = pointers(inner_keys::Wp::Id::LocalIntegrationData);
+          krnl.extraOffset_curvedFaceKind =
+              specific + SEISSOL_ARRAY_OFFSET(SpecificData, curvedFaceKind, face);
+        } else {
+          krnl.fluxConstant = pointers(inner_keys::Wp::Id::LocalIntegrationData);
+          krnl.extraOffset_fluxConstant = SEISSOL_ARRAY_OFFSET(LocalData, nApNm1, face);
+          krnl.fluxDissipation = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
+          krnl.extraOffset_fluxDissipation = SEISSOL_ARRAY_OFFSET(NeighborData, nAmNm1, face);
+          krnl.fluxDissipationShear = pointers(inner_keys::Wp::Id::NeighborIntegrationData);
+          krnl.extraOffset_fluxDissipationShear =
+              SEISSOL_OFFSET(NeighborData, specific) +
+              SEISSOL_ARRAY_OFFSET(NonLinearNeighborData<Cfg>, nAmNm1Shear, face);
+        }
       });
 
   // the faces towards another medium, which are in batches of their own
@@ -235,6 +271,31 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
           }
         },
         [&](size_t i) { return table.contains(keyOf(i)); });
+  }
+
+  if constexpr (CurvedParameters<Cfg>) {
+    // the inverse of the mass matrix weighed with the Jacobian determinant, to what all the faces
+    // of a cell that may be curved lifted at once, as on the host
+    if (table.contains(cellsKey)) {
+      auto& entry = table[cellsKey];
+      SEISSOL_OFFSET_ASSERT(LocalData, specific);
+      SEISSOL_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedWeight);
+      kernel::gpu_damageWeightAdjust<Cfg> weight = deviceWeightAdjustPrototype_;
+      weight.numElements = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+      weight.curvedUpdate = const_cast<const real**>(
+          entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr());
+      weight.Q = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
+      weight.curvedWeight = const_cast<const real**>(
+          entry.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
+      weight.extraOffset_curvedWeight = SEISSOL_OFFSET(LocalData, specific) +
+                                        SEISSOL_OFFSET(NonLinearLocalData<Cfg>, curvedWeight);
+      auto tmpMem = runtime.memoryHandle<real>(
+          (kernel::gpu_damageWeightAdjust<Cfg>::TmpMaxMemRequiredInBytes * weight.numElements) /
+          sizeof(real));
+      weight.linearAllocator.initialize(tmpMem.get());
+      weight.streamPtr = runtime.stream();
+      weight.execute();
+    }
   }
 #else
   logError() << "No GPU implementation provided";

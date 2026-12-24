@@ -132,9 +132,26 @@ void Local<Cfg>::computeBatchedIntegral(
     krnl.sourceI = constPointers(inner_keys::Wp::Id::SourceIntegral);
     krnl.materialParameters = localIntegrationPtrs;
     krnl.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-      krnl.star(i) = localIntegrationPtrs;
-      krnl.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+    if constexpr (requires { krnl.star; }) {
+      for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
+        krnl.star(i) = localIntegrationPtrs;
+        krnl.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
+      }
+    }
+    // where the cell may be curved, its geometry at the points, as on the host
+    if constexpr (requires { krnl.curvedCofactor; }) {
+      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific);
+      SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedCofactor);
+      SEISSOL_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedWeight);
+      const auto specific = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific);
+      for (std::size_t i = 0; i < Cell::Dim; ++i) {
+        krnl.curvedCofactor(i) = localIntegrationPtrs;
+        krnl.extraOffset_curvedCofactor(i) =
+            specific + SEISSOL_ARRAY_OFFSET(NonLinearLocalData<Cfg>, curvedCofactor, i);
+      }
+      krnl.curvedWeight = localIntegrationPtrs;
+      krnl.extraOffset_curvedWeight =
+          specific + SEISSOL_OFFSET(NonLinearLocalData<Cfg>, curvedWeight);
     }
     auto tmpMem = runtime.memoryHandle<real>(
         (kernel::gpu_damageCellIntegral<Cfg>::TmpMaxMemRequiredInBytes * krnl.numElements) /

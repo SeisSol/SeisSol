@@ -57,6 +57,15 @@ CONFIGURATIONS |= {
     )
     for name, configuration in CONFIGURATIONS.items()
 }
+# A damaged solid, which has no fused simulations, and one way to form its operator.
+DAMAGED = {
+    "damage": ("damage", "nonlinearck", 3, 0),
+    "damage-nodal": ("damage", "nonlinearck", 3, 0, NODAL),
+    "damage-curved": (
+        *("damage", "nonlinearck", 3, 0),
+        ASSEMBLED | {"curvilinear": True},
+    ),
+}
 
 
 class Recorder:
@@ -78,8 +87,8 @@ class Recorder:
         return {}
 
 
-def generated_kernels(directory, simulations=1):
-    """The kernels of each of the CONFIGURATIONS by their names, for so many fused
+def generated_kernels(directory, simulations=1, configurations=CONFIGURATIONS):
+    """The kernels of each of the `configurations` by their names, for so many fused
     simulations; `directory` takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
@@ -102,7 +111,7 @@ def generated_kernels(directory, simulations=1):
                     order,
                     mechanisms,
                     *options,
-                ) in CONFIGURATIONS.items()
+                ) in configurations.items()
             ]
         )
     )
@@ -134,7 +143,7 @@ def generated_kernels(directory, simulations=1):
         patch.setattr(sys, "argv", ["generate.py", *command])
         generate.main()
         generators = Recorder.generators
-    return {name: named_kernels(generators[name]) for name in CONFIGURATIONS}
+    return {name: named_kernels(generators[name]) for name in configurations}
 
 
 def named_kernels(generator: Generator):

@@ -16,6 +16,7 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/NonLinearCK/Storage.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 
@@ -29,7 +30,8 @@ namespace seissol::recording {
  * cell assembles the operator its recursion transports by in the step (Transport) and integrates
  * the sources over the step (SourceIntegral), which the local integral of the cell adds afterwards;
  * on the host, both live on the stack of the cell (LocalTmp), on the device in scratchpads of the
- * layer (see NonLinearCK/Storage.h).
+ * layer (see NonLinearCK/Storage.h). So does what the faces of a cell that may be curved lift
+ * (CurvedParameters) while the neighbor integral of the cell runs.
  */
 template <typename Cfg>
 struct SolverBatches<SolverType::NonLinearCK, Cfg> {
@@ -58,6 +60,16 @@ struct SolverBatches<SolverType::NonLinearCK, Cfg> {
 
   using Flux = NoSolverBatches;
   using Analytical = NoSolverBatches;
+
+  /// What the faces of the cell `cell` of `layer` lift into where a cell may be curved: a field of
+  /// its own, without the Jacobian determinant of the cell, which the neighbor integral clears
+  /// first and applies the inverse of the mass matrix weighed with that determinant to in the end.
+  static real* liftedField(LTS::Layer& layer, std::size_t cell)
+    requires CurvedParameters<Cfg>
+  {
+    auto* update = layer.var<LTS::CurvedUpdateScratch>(Cfg(), initializer::AllocationPlace::Device);
+    return static_cast<real*>(update) + kernels::size<tensor::curvedUpdate<Cfg>>() * cell;
+  }
 };
 
 } // namespace seissol::recording

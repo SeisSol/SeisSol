@@ -574,7 +574,9 @@ strain at three receivers deviates from the exact wave by 3.9e-3, 5.2e-4
 and 3.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.6e-3,
 4.3e-4 and 7.3e-5 on the straight-sided cube. A straight-sided cell of the
 companion computes what a cell of its configuration does, to rounding, at about
-2.3 times the operations per step.
+2.3 times the operations per step. On a GPU, its largest kernel takes 92 KiB of
+shared memory for a cell of order 6 in double precision, where an RTX 3080 or an
+A5000 has 99 KiB.
 
 A fault face of the companion is taken at the points of its rule as well. Each
 point has the frame of the face there -- the normal of the map of the face, and
@@ -594,8 +596,8 @@ background held (``identity-damage-fault1d-background-curved``, on
 ``fault1d-curved``). An on-fault receiver on a curved face reads the impedance of
 the quadrature point next to it, which is given in the frame of that point.
 
-Not done yet: the GPU, and the energies of a curved cell point by point -- they
-weigh its moments with its mean Jacobian determinant.
+Not done yet: the energies of a curved cell point by point -- they weigh its
+moments with its mean Jacobian determinant.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is

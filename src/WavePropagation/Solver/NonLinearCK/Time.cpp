@@ -272,9 +272,24 @@ void Spacetime<Cfg>::computeBatchedAder(
   // into the expansion, as the linear solver does on the device.
   derivative.I = pointers(inner_keys::Wp::Id::Idofs);
   derivative.Q = constPointers(inner_keys::Wp::Id::Dofs);
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
-    derivative.transport(i) = const_cast<const real**>(transportPtrs);
-    derivative.extraOffset_transport(i) = yateto::computeFamilySize<tensor::transport<Cfg>>(1, i);
+  if constexpr (requires { derivative.transport; }) {
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transport<Cfg>>(); ++i) {
+      derivative.transport(i) = const_cast<const real**>(transportPtrs);
+      derivative.extraOffset_transport(i) = yateto::computeFamilySize<tensor::transport<Cfg>>(1, i);
+    }
+  }
+  // where the cell may be curved, the operator is applied at the points, with the metric there
+  // and the density of the cell, as on the host
+  if constexpr (requires { derivative.curvedGradients; }) {
+    SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedGradients);
+    for (std::size_t i = 0; i < Cell::Dim; ++i) {
+      derivative.curvedGradients(i) = localIntegrationPtrs;
+      derivative.extraOffset_curvedGradients(i) =
+          SpecificOffset / sizeof(real) +
+          SEISSOL_ARRAY_OFFSET(NonLinearLocalData<Cfg>, curvedGradients, i);
+    }
+    derivative.materialParameters = localIntegrationPtrs;
+    derivative.extraOffset_materialParameters = ParametersOffset / sizeof(real);
   }
   for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
     derivative.dQ(i) = derivativesPtrs;

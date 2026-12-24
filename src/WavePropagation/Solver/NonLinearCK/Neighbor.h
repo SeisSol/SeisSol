@@ -63,6 +63,8 @@ class Neighbor : public NeighborKernel<Cfg> {
 #ifdef ACL_DEVICE
   kernel::gpu_faceCorrector<Cfg> deviceCorrectorPrototype_;
   dynamicRupture::kernel::gpu_nodalFlux<Cfg> deviceDrPrototype_;
+  std::conditional_t<CurvedParameters<Cfg>, kernel::gpu_damageWeightAdjust<Cfg>, NoKernel>
+      deviceWeightAdjustPrototype_;
   device::DeviceInstance& device_ = device::DeviceInstance::instance();
 #endif
 };
