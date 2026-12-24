@@ -109,6 +109,17 @@ same problem in another form:
    Patches of a fault that slip or open radiate the same from an NRF file as from
    an FSRM file with a point source for each of them (``sources.py``).
 
+``identity-skew48-placed``, ``identity-skew48-mirrored``, ``bitwise-lts-placed``
+   A mesh file in other units, elsewhere or mirrored, which ``displacement`` and
+   ``scalingmatrixx``, ``y`` and ``z`` of ``&MeshNml`` put where another mesh is:
+   the time steps, the clusters and the results are those of that mesh.
+
+``bitwise-*-tags-*``, ``-facemap``, ``-plain``, ``-cells``, ``-identify``
+   A mesh is the same in each format of its file, with the attributes that name
+   the format and without: the boundary conditions with 8, 16 or 32 bits for a
+   face, also translated by a face map (:doc:`fault-tagging`), and the period by
+   the vertices that are the same or by the cells.
+
 ``bitwise-*-restart``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the

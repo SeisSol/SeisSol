@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A face map that swaps what the tags stand for: 3, dynamic rupture by default,
+# for a free surface, and 7, the exact solution, for dynamic rupture.
+regular: 0
+freeSurface: 3
+dynamicRupture: 7

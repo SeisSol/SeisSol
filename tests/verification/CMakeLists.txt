@@ -172,6 +172,34 @@ seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
 # the exact solution of the scenario behind every outer face
 seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
+# meshes elsewhere and in other units, which the run moves back by &MeshNml: by a matrix that turns,
+# shears and stretches; by one that swaps x and y, which mirrors the cells; and by one that
+# stretches the axes by powers of two, which is exact
+set(SEISSOL_PLACED_MESHES skew48-placed skew48-mirrored lts120-placed)
+seissol_add_minimesh(NAME skew48-placed PRESET skew48
+                     ARGS --displacement=12.5,-40,7.3
+                          --scaling=1.5,-0.4,0.3,0.6,0.8,-0.2,-0.1,0.5,1.2)
+seissol_add_minimesh(NAME skew48-mirrored PRESET skew48 ARGS --scaling=0,2,0,0.5,0,0,0,0,1)
+seissol_add_minimesh(NAME lts120-placed PRESET lts120 ARGS --scaling=0.25,0,0,0,1,0,0,0,2)
+
+# the formats of a mesh file: tags of more than 8 and of more than 16 bits, and by a face map of
+# their own; the period by the cells instead of by the vertices; and files that do not say which
+# format they have, or state a period that the boundary conditions do not know of
+seissol_add_minimesh(NAME fault48-i64 PRESET fault48
+                     ARGS --boundary-format i64 --numbers dynamic-rupture=300)
+seissol_add_minimesh(NAME fault48-i32x4 PRESET fault48
+                     ARGS --boundary-format i32x4 --numbers dynamic-rupture=70000)
+seissol_add_minimesh(NAME fault48-facemap PRESET fault48
+                     ARGS --numbers free-surface=3,dynamic-rupture=7)
+seissol_add_minimesh(NAME box48-i64-plain PRESET box48
+                     ARGS --boundary-format i64 --no-format-attributes)
+seissol_add_minimesh(NAME periodicx72-cells PRESET periodicx72 ARGS --topology-format identify-face)
+seissol_add_minimesh(NAME periodicx72-plain PRESET periodicx72 ARGS --no-format-attributes)
+seissol_add_minimesh(NAME periodicx72-cells-plain PRESET periodicx72
+                     ARGS --topology-format identify-face --no-format-attributes)
+seissol_add_minimesh(NAME box72 PRESET box48 ARGS --cells 3,2,2)
+seissol_add_minimesh(NAME box72-identify PRESET box48 ARGS --cells 3,2,2 --identify x --no-check)
+
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py self-test)
@@ -196,10 +224,10 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
-# whose case puts them at points of its outputs, and of the meshes of the waves (below);
-# see minimesh.py locate
+# whose case puts them at points of its outputs, of the meshes of the waves (below), and of the
+# ones that the run moves to where another one is; see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES})
+list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})

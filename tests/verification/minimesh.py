@@ -62,6 +62,10 @@ FACE_TYPES = {
 # not have one. SeisSol warns (and then aborts) if that is violated.
 INTERNAL_FACE_TYPES = frozenset({0, 3})
 
+# from here on, every tag stands for dynamic rupture as well, and the fault map
+# tells the faces apart by it
+FIRST_FAULT_TAG = 65
+
 # name -> (dtype, bits per face; None for one entry per face)
 BOUNDARY_FORMATS = {
     "i32": (np.int32, 8),
@@ -115,6 +119,23 @@ class Spec:
     # them from the origin to the far end, in place of equal spacing: pairs of
     # an axis and the coordinates
     planes: tuple = ()
+    # What the run does to the vertices of the file: it adds the displacement,
+    # and multiplies the sum by the matrix `scaling`, given by its rows, all
+    # nine values in turn (displacement and scalingmatrixx, y, z of &MeshNml).
+    # The file holds the vertices that this puts where the mesh has them.
+    displacement: tuple = (0.0, 0.0, 0.0)
+    scaling: tuple = ()
+    # the numbers that stand for boundary conditions in the file, where they
+    # are not those of FACE_TYPES: pairs of the condition and its number
+    numbers: tuple = ()
+    # axes along which the file states a period, while their planes keep their
+    # boundary condition: a run fits it only if it is told to ignore the period
+    identify: tuple = (False, False, False)
+    # how the file states the period: a class for every vertex, or the vertices
+    # of every cell by their classes ("identify-vertex", "identify-face")
+    topology_format: str = "identify-vertex"
+    # whether the file names its formats, of the boundary and of the period
+    format_attributes: bool = True
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -147,6 +168,23 @@ class Spec:
         """The rotation of the mesh, as a matrix that maps the coordinates of
         the lattice to those of the mesh."""
         return rotation_matrix(self.rotation)
+
+    def identified(self):
+        """Whether the file states a period, for each axis."""
+        return tuple(a or b for a, b in zip(self.periodic, self.identify))
+
+    def placed(self):
+        """Whether the run moves the vertices of the file."""
+        return bool(self.scaling) or any(self.displacement)
+
+    def scaling_matrix(self):
+        return np.reshape(self.scaling or np.eye(3), (3, 3)).astype(np.float64)
+
+    def stored(self, coords):
+        """The vertices in the file that the run moves to `coords`."""
+        if not self.placed():
+            return coords
+        return np.linalg.solve(self.scaling_matrix(), coords.T).T - self.displacement
 
 
 def rotation_matrix(rotations):
@@ -435,6 +473,14 @@ class Mesh:
     groups: np.ndarray  # (nc,) int
     identify: np.ndarray = None  # (nv,) int, only for periodic meshes
 
+    def stored(self):
+        """The coordinates of the vertices in the file."""
+        return self.spec.stored(self.coords)
+
+    def stored_tags(self):
+        """The tags in the file."""
+        return numbered(self.tags, self.spec.numbers)
+
 
 def _jitter(index, axis, seed):
     """A deterministic value in [-1, 1) from an integer lattice position.
@@ -531,7 +577,7 @@ def _vertices(spec):
         # a periodic pair of vertices has to be displaced identically, so the
         # jitter is taken from the reduced index
         reduced = lattice.copy()
-        for axis, periodic in enumerate(spec.periodic):
+        for axis, periodic in enumerate(spec.identified()):
             if periodic:
                 reduced[:, axis] %= spec.cells[axis]
         for vertex in range(lattice.shape[0]):
@@ -657,14 +703,14 @@ def _assign_groups(spec, cubes):
 
 
 def _assign_identify(spec, lattice):
-    if not any(spec.periodic):
+    if not any(spec.identified()):
         return None
     dims = [
         spec.cells[axis] if periodic else spec.cells[axis] + 1
-        for axis, periodic in enumerate(spec.periodic)
+        for axis, periodic in enumerate(spec.identified())
     ]
     reduced = lattice.copy()
-    for axis, periodic in enumerate(spec.periodic):
+    for axis, periodic in enumerate(spec.identified()):
         if periodic:
             reduced[:, axis] %= spec.cells[axis]
     return (reduced[:, 0] * dims[1] + reduced[:, 1]) * dims[2] + reduced[:, 2]
@@ -685,10 +731,10 @@ def _relabel(spec, coords, lattice, connect):
     relabelled_lattice = np.empty_like(lattice)
     relabelled_lattice[new_of_old] = lattice
     classes = None
-    if any(spec.periodic):
+    if any(spec.identified()):
         dims = [
             spec.cells[axis] if periodic else spec.cells[axis] + 1
-            for axis, periodic in enumerate(spec.periodic)
+            for axis, periodic in enumerate(spec.identified())
         ]
         reduced = np.array(
             [
@@ -734,6 +780,9 @@ def build(spec):
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
         coords = coords @ spec.rotation_matrix().T
+    if spec.placed():
+        # the cells of the file are right-handed, also if the run mirrors them
+        connect = _fix_orientation(spec.stored(coords), connect)
     return Mesh(
         spec=spec,
         coords=coords,
@@ -808,6 +857,24 @@ def rupture_face_sides(coords, connect, tags, identify, reference):
 # --------------------------------------------------------------------------
 
 
+def numbered(tags, numbers):
+    """The tags of the file for boundary conditions by the numbers of
+    FACE_TYPES, some of which have another number there (see Spec.numbers)."""
+    result = tags.copy()
+    for condition, number in numbers:
+        result[tags == condition] = number
+    return result
+
+
+def conditions(raw, numbers=()):
+    """Undo :func:`numbered`. Any tag from FIRST_FAULT_TAG on is one of
+    dynamic rupture, as in SeisSol unless its face map says otherwise."""
+    result = np.where(raw >= FIRST_FAULT_TAG, FACE_TYPES["dynamic-rupture"], raw)
+    for condition, number in numbers:
+        result[raw == number] = condition
+    return result
+
+
 def encode_boundary(tags, boundary_format):
     dtype, bits = BOUNDARY_FORMATS[boundary_format]
     if bits is None:
@@ -837,7 +904,8 @@ def decode_boundary(raw, boundary_format):
 
 
 def write(mesh, path):
-    """Write the mesh as PUML/HDF5, matching what PUMgen produces."""
+    """Write the mesh as PUML/HDF5, matching what PUMgen produces unless the
+    specification says otherwise."""
     import h5py
 
     spec = mesh.spec
@@ -847,17 +915,25 @@ def write(mesh, path):
 
     with h5py.File(path, "w") as handle:
         handle.create_dataset("connect", data=mesh.connect.astype(np.uint64))
-        handle.create_dataset("geometry", data=mesh.coords.astype(np.float64))
+        handle.create_dataset("geometry", data=mesh.stored().astype(np.float64))
         handle.create_dataset("group", data=mesh.groups.astype(np.int32))
         handle.create_dataset(
-            "boundary", data=encode_boundary(mesh.tags, spec.boundary_format)
+            "boundary", data=encode_boundary(mesh.stored_tags(), spec.boundary_format)
         )
-        handle.attrs.create("boundary-format", spec.boundary_format, dtype=ascii_str)
-        if mesh.identify is None:
-            handle.attrs.create("topology-format", "geometric", dtype=ascii_str)
-        else:
-            handle.create_dataset("identify", data=mesh.identify.astype(np.uint64))
-            handle.attrs.create("topology-format", "identify-vertex", dtype=ascii_str)
+        topology_format = "geometric"
+        if mesh.identify is not None:
+            topology_format = spec.topology_format
+            if topology_format == "identify-face":
+                name, classes = "topology", mesh.identify[mesh.connect]
+            else:
+                name, classes = "identify", mesh.identify
+            handle.create_dataset(name, data=classes.astype(np.uint64))
+        if spec.format_attributes:
+            for name, value in (
+                ("boundary-format", spec.boundary_format),
+                ("topology-format", topology_format),
+            ):
+                handle.attrs.create(name, value, dtype=ascii_str)
     return path
 
 
@@ -901,9 +977,9 @@ def manifest(mesh, mesh_path):
     digests = {}
     for name, array in (
         ("connect", mesh.connect.astype(np.uint64)),
-        ("geometry", mesh.coords.astype(np.float64)),
+        ("geometry", mesh.stored().astype(np.float64)),
         ("group", mesh.groups.astype(np.int32)),
-        ("boundary", encode_boundary(mesh.tags, mesh.spec.boundary_format)),
+        ("boundary", encode_boundary(mesh.stored_tags(), mesh.spec.boundary_format)),
     ):
         digests[name] = hashlib.sha256(
             np.ascontiguousarray(array).tobytes()
@@ -928,6 +1004,13 @@ def manifest(mesh, mesh_path):
         # what maps the coordinates of the lattice to those of the mesh, for
         # the runner, which turns the case with the mesh
         info["rotation"] = mesh.spec.rotation_matrix().tolist()
+    if mesh.spec.placed():
+        # what the run has to do to the vertices of the file, for the runner,
+        # which tells it to
+        info["placement"] = {
+            "displacement": list(mesh.spec.displacement),
+            "scaling": mesh.spec.scaling_matrix().tolist(),
+        }
     if np.any(mesh.tags == FACE_TYPES["dynamic-rupture"]):
         info["rupture-face-sides"] = {
             f"{plus}/{minus}": count
@@ -1113,15 +1196,17 @@ def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 
     return report
 
 
+# the datasets that state the period of a mesh, and the format each belongs to
+PERIOD_DATASETS = {"topology": "identify-face", "identify": "identify-vertex"}
+
+
 def infer_formats(handle, boundary_format=None):
     """Resolve the boundary and topology format the way SeisSol does.
 
     Meshes written before the attributes existed carry neither, and SeisSol
-    then guesses: rank 2 means one entry per face, rank 1 means a packed
-    32-bit word. The guess cannot distinguish a packed 64-bit word, and the
-    topology guess does not work at all (it looks for an attribute named
-    ``identify`` where the dataset is), so a mesh without the attributes is
-    reported here as the ambiguity it is.
+    then goes by the data: rank 2 means one entry per face, rank 1 means a
+    packed 32-bit word, which a packed 64-bit word cannot be told from; and a
+    mesh is periodic if there is a dataset that states how.
     """
     warnings = []
 
@@ -1153,12 +1238,22 @@ def infer_formats(handle, boundary_format=None):
     topology = handle.attrs.get("topology-format")
     if isinstance(topology, bytes):
         topology = topology.decode("ascii")
+    if topology is None:
+        topology = "geometric"
+        for name, topology_format in PERIOD_DATASETS.items():
+            if name in handle:
+                topology = topology_format
+        warnings.append(
+            f"no topology-format attribute; {topology!r} by the data, as for SeisSol"
+        )
 
     return resolved, topology, warnings
 
 
-def validate_file(path, label=None, boundary_format=None):
-    """Validate a written mesh by reading it back."""
+def validate_file(path, label=None, boundary_format=None, numbers=()):
+    """Validate a written mesh by reading it back. `numbers` are those of the
+    boundary conditions in the file, where the run takes them from a face map
+    (see Spec.numbers)."""
     import h5py
 
     path = Path(path)
@@ -1178,25 +1273,36 @@ def validate_file(path, label=None, boundary_format=None):
         coords = handle["geometry"][:]
         groups = handle["group"][:]
         raw = handle["boundary"][:]
-        identify = handle["identify"][:] if "identify" in handle else None
+        periods = {
+            topology_format: handle[name][:].astype(np.int64)
+            for name, topology_format in PERIOD_DATASETS.items()
+            if name in handle
+        }
 
-    tags = decode_boundary(raw, resolved)
+    identify = periods.get("identify-vertex")
+    if identify is None and "identify-face" in periods:
+        # the class of every vertex, as the cells around it have it
+        identify = np.full(coords.shape[0], -1, dtype=np.int64)
+        identify[connect] = periods["identify-face"]
+        report.require(
+            bool(np.array_equal(identify[connect], periods["identify-face"])),
+            "/topology gives a vertex different classes in different cells",
+        )
+
+    tags = conditions(decode_boundary(raw, resolved), numbers)
     inner = validate(coords, connect, tags, groups, identify, label or str(path))
     inner.notes.insert(0, f"boundary format {resolved}")
     for warning in warnings:
         inner.notes.append(f"warning: {warning}")
 
-    if identify is not None and topology != "identify-vertex":
-        # SeisSol's fallback looks for an *attribute* named identify, not the
-        # dataset, so without the attribute it silently treats the mesh as
-        # non-periodic and computes something else without complaining
+    if periods and topology == "geometric":
         inner.failures.append(
-            "/identify is present but topology-format is "
-            f"{topology!r}; SeisSol would ignore the periodicity"
+            "the file states a period, but its topology-format is 'geometric', "
+            "by which SeisSol ignores it"
         )
-    elif identify is None and topology == "identify-vertex":
+    elif topology != "geometric" and topology not in periods:
         inner.failures.append(
-            "topology-format claims identify-vertex but /identify is missing"
+            f"topology-format claims {topology}, but its dataset is missing"
         )
 
     inner.failures = report.failures + inner.failures
@@ -1225,6 +1331,38 @@ def _parse_tag(text):
             f"unknown boundary condition {text!r}; use a number or one of "
             + ", ".join(sorted(FACE_TYPES))
         ) from error
+
+
+def _parse_matrix(text):
+    parts = text.replace(",", " ").split()
+    if len(parts) != 9:
+        raise argparse.ArgumentTypeError(
+            f"expected nine values, the rows of a matrix in turn, got {text!r}"
+        )
+    matrix = tuple(float(part) for part in parts)
+    if np.linalg.det(np.reshape(matrix, (3, 3))) == 0.0:
+        raise argparse.ArgumentTypeError(f"the matrix {text!r} is singular")
+    return matrix
+
+
+def _parse_numbers(entries):
+    parsed = []
+    for entry in entries:
+        for item in entry.split(","):
+            if not item:
+                continue
+            condition, _, number = item.partition("=")
+            if condition not in FACE_TYPES or not number.isdecimal():
+                raise argparse.ArgumentTypeError(
+                    f"expected condition=number, got {item!r}"
+                )
+            parsed.append((FACE_TYPES[condition], int(number)))
+    return tuple(parsed)
+
+
+def _parse_axes(entries):
+    named = {axis for axis, _ in _parse_plane(entries)}
+    return tuple(axis in named for axis in AXES)
 
 
 def _parse_boundary(entries):
@@ -1276,10 +1414,9 @@ def _apply_overrides(spec, args):
     if args.group_base is not None:
         changes["group_base"] = args.group_base
     if args.periodic:
-        axes = _parse_plane(args.periodic)
-        changes["periodic"] = tuple(
-            any(AXES[axis] == name for name, _ in axes) for axis in range(3)
-        )
+        changes["periodic"] = _parse_axes(args.periodic)
+    if args.identify:
+        changes["identify"] = _parse_axes(args.identify)
     if args.skew is not None:
         changes["skew"] = args.skew
     if args.seed is not None:
@@ -1288,6 +1425,16 @@ def _apply_overrides(spec, args):
         changes["order"] = args.order
     if args.boundary_format is not None:
         changes["boundary_format"] = args.boundary_format
+    if args.numbers:
+        changes["numbers"] = _parse_numbers(args.numbers)
+    if args.displacement is not None:
+        changes["displacement"] = args.displacement
+    if args.scaling is not None:
+        changes["scaling"] = args.scaling
+    if args.topology_format is not None:
+        changes["topology_format"] = args.topology_format
+    if not args.format_attributes:
+        changes["format_attributes"] = False
     return replace(spec, **changes) if changes else spec
 
 
@@ -1324,6 +1471,41 @@ def _add_override_arguments(parser):
         help="cell order, which fixes the contiguous MPI decomposition",
     )
     parser.add_argument("--boundary-format", choices=sorted(BOUNDARY_FORMATS))
+    parser.add_argument(
+        "--numbers",
+        action="append",
+        default=[],
+        metavar="COND=NUMBER",
+        help="the tag of a boundary condition in the file, e.g. dynamic-rupture=300",
+    )
+    parser.add_argument(
+        "--displacement",
+        type=lambda t: _parse_triple(t, float),
+        help="what the run adds to the vertices of the file",
+    )
+    parser.add_argument(
+        "--scaling",
+        type=_parse_matrix,
+        help="the matrix the run then multiplies them by, nine values by rows",
+    )
+    parser.add_argument(
+        "--identify",
+        action="append",
+        default=[],
+        metavar="AXIS",
+        help="state a period in the file, but keep the boundary conditions there",
+    )
+    parser.add_argument(
+        "--topology-format",
+        choices=sorted(PERIOD_DATASETS.values()),
+        help="how the file states a period",
+    )
+    parser.add_argument(
+        "--no-format-attributes",
+        dest="format_attributes",
+        action="store_false",
+        help="leave out the attributes that name the formats of the file",
+    )
 
 
 def _command_list(args):
@@ -1369,7 +1551,13 @@ def _command_generate(args):
     if args.manifest:
         Path(args.manifest).write_text(json.dumps(info, indent=2) + "\n", "utf-8")
     if args.check:
-        report = validate_file(path, label=f"{spec.name} -> {path}")
+        report = validate_file(
+            path,
+            label=f"{spec.name} -> {path}",
+            # by the parameter of the run, where the file does not say
+            boundary_format=None if spec.format_attributes else spec.boundary_format,
+            numbers=spec.numbers,
+        )
         report.show()
         if not report.ok():
             return 1
@@ -1495,7 +1683,9 @@ def _command_locate(args):
             connect = handle["connect"][:].astype(np.int64)
             if args.fault:
                 boundary_format, _, _ = infer_formats(handle)
-                tags = decode_boundary(handle["boundary"][:], boundary_format)
+                tags = conditions(
+                    decode_boundary(handle["boundary"][:], boundary_format)
+                )
         if args.fault:
             margins = [locate_on_fault(coords, connect, tags, p) for p in points]
         else:

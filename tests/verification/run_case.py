@@ -1416,6 +1416,14 @@ def _command_run(args):
     # the contiguous distribution from the file order is the only decomposition
     # that is reproducible across rank counts and partitioner versions
     parameters.set("MeshNml", "PartitioningLib", "'none'")
+    if args.mesh_manifest and "placement" in manifest:
+        # what the run has to do to the vertices of the file (see Spec.scaling
+        # in minimesh.py)
+        placement = manifest["placement"]
+        rows = [placement["displacement"], *placement["scaling"]]
+        keys = ("displacement", "scalingmatrixx", "scalingmatrixy", "scalingmatrixz")
+        for key, row in zip(keys, rows):
+            parameters.set("MeshNml", key, f"'{' '.join(repr(v) for v in row)}'")
     if args.timestep is not None:
         # FixTimeStep caps the step; below the CFL limit of every cell it is
         # the step, which makes runs comparable across meshes, materials and

@@ -2393,3 +2393,114 @@ if (NETCDF)
         LABELS "identity;source;nrf")
   endforeach()
 endif()
+
+# ---------------------------------------------------------------------------
+# Where the run puts the mesh: it adds a displacement to the vertices of the
+# file, and multiplies them by a matrix then (displacement and scalingmatrixx,
+# y, z of &MeshNml), e.g. for a mesh in kilometers. Everything has to follow
+# from the vertices afterwards, also the time steps and the clusters, and the
+# numbering of the vertices of cells that the matrix mirrors. Meshes that this
+# puts where another one is give the results of that one.
+# ---------------------------------------------------------------------------
+
+foreach (placement placed:1e-10:1e-4 mirrored:0:0)
+  string(REPLACE ":" ";" placement ${placement})
+  list(GET placement 0 name)
+  list(GET placement 1 tolerance)
+  list(GET placement 2 single_tolerance)
+  seissol_add_minitest(
+      NAME smoke-skew48-${name}
+      MESH skew48-${name}
+      PARAMETERS wave.par
+      STEPS 20
+      REQUIRE ${SEISSOL_WAVE_MATERIALS}
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;mesh-file")
+  seissol_add_comparison(
+      NAME identity-skew48-${name}
+      REFERENCE smoke-skew48
+      CANDIDATE smoke-skew48-${name}
+      TOLERANCE ${tolerance}
+      SINGLE_TOLERANCE ${single_tolerance}
+      SCALE column
+      LABELS "identity;mesh-file")
+endforeach()
+seissol_add_minitest(
+    NAME lts-placed
+    MESH lts120-placed
+    REQUIRE equations=elastic
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-placed
+    REFERENCE lts-rate2
+    CANDIDATE lts-placed
+    TOLERANCE 0
+    LABELS "bitwise;lts;mesh-file")
+
+# ---------------------------------------------------------------------------
+# The formats of a mesh file. A face has a tag of 8, 16 or 32 bits, which the
+# fault map tells faces of a fault apart by, and which a face map may give
+# another meaning. A periodic mesh states which of its vertices are the same,
+# or the vertices of every cell with those counted once. The file names its
+# formats in attributes; without them, SeisSol goes by the data, and by the
+# parameters pumlboundaryformat and pumltopologyformat of &MeshNml, which take
+# precedence. None of it changes the results.
+# ---------------------------------------------------------------------------
+
+foreach (format i64 i32x4)
+  seissol_add_rupture(NAME rupture-lsw-tags-${format} FL 16 FAULT fault-lsw-tags.yaml
+                      MESH fault48-${format} NO_SNAPSHOT
+                      LABELS mesh-file)
+endforeach()
+seissol_add_rupture(NAME rupture-lsw-facemap FL 16 FAULT fault-lsw.yaml
+                    MESH fault48-facemap NO_SNAPSHOT
+                    SET "MeshNml.facemapfile='facemap.yaml'" FILES facemap.yaml
+                    LABELS mesh-file)
+foreach (case tags-i64 tags-i32x4 facemap)
+  seissol_add_comparison(
+      NAME bitwise-rupture-lsw-${case}
+      REFERENCE rupture-lsw
+      CANDIDATE rupture-lsw-${case}
+      TOLERANCE 0
+      LABELS "bitwise;dr;mesh-file")
+endforeach()
+
+# the cases on meshes that differ in nothing but the file, as name, mesh, ranks and reference, the
+# last of which is empty for the reference itself
+foreach (case
+         "smoke-box48-i64-plain|box48-i64-plain|1|smoke-box48|MeshNml.pumlboundaryformat='i64'"
+         "smoke-periodicx72|periodicx72|1||"
+         "smoke-periodicx72-cells|periodicx72-cells|1|smoke-periodicx72|"
+         "smoke-periodicx72-plain|periodicx72-plain|1|smoke-periodicx72|"
+         "smoke-periodicx72-cells-plain-mpi4|periodicx72-cells-plain|4|smoke-periodicx72|"
+         "smoke-box72|box72|1||"
+         "smoke-box72-identify|box72-identify|1|smoke-box72|MeshNml.pumltopologyformat='geometric'")
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 name)
+  list(GET case 1 mesh)
+  list(GET case 2 ranks)
+  list(GET case 3 reference)
+  list(GET case 4 parameter)
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      STEPS 20
+      RANKS ${ranks}
+      SET ${parameter}
+      REQUIRE equations=elastic
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;mesh-file")
+  if (reference)
+    string(REGEX REPLACE "^smoke-" "bitwise-" comparison ${name})
+    seissol_add_comparison(
+        NAME ${comparison}
+        REFERENCE ${reference}
+        CANDIDATE ${name}
+        TOLERANCE 0
+        LABELS "bitwise;mesh-file")
+  endif()
+endforeach()
