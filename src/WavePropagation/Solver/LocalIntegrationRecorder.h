@@ -8,12 +8,14 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LOCALINTEGRATIONRECORDER_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_LOCALINTEGRATIONRECORDER_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/BatchRecorders/Recorders.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "WavePropagation/Solver/CellData.h"
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace seissol::recording {
@@ -27,9 +29,25 @@ struct PredictorCells {
   std::vector<unsigned> keeping;
 };
 
+/// The predictor writes the time derivatives of all cells out (see derivativeKeepingThreshold()).
+constexpr std::size_t NeverKeepDerivatives = std::numeric_limits<std::size_t>::max();
+
+/**
+ * From how many cells of a layer on the predictor of `config` keeps the time derivatives that
+ * nobody reads, where other cells of the layer write theirs out: keeping them saves their way to
+ * the memory, but takes a launch of its own. In a layer without cells that write, it keeps them
+ * with any number of cells; and with NeverKeepDerivatives, it never does, for a device on which the
+ * kernel that keeps them is not the faster one. How much there is to save depends on the device:
+ * solver::chooseDerivativeKeeping() measures it. NeverKeepDerivatives until something else is set.
+ */
+std::size_t derivativeKeepingThreshold(ConfigId config);
+
+/// Sets derivativeKeepingThreshold(), before the layers get their scratch memory and their batches.
+void setDerivativeKeepingThreshold(ConfigId config, std::size_t cells);
+
 /// Divides the cells of a layer of the configuration `Cfg`: the predictor writes the derivatives
 /// out that somebody reads (see needsDerivatives). It does so for all cells where the kernel cannot
-/// keep them, or where only a few could: a launch for these alone takes longer than it saves.
+/// keep them, or where that does not pay off (see derivativeKeepingThreshold()).
 template <typename Cfg>
 PredictorCells predictorCells(LTS::Layer& layer);
 

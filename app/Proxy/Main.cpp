@@ -13,6 +13,7 @@
 #include "Core/Common/Logging.h"
 #include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
+#include "Simulation/Estimator.h"
 
 #include <array>
 #include <cstddef>
@@ -22,6 +23,7 @@
 #include <sstream>
 #include <string>
 #include <utils/args.h>
+#include <utils/env.h>
 #include <utils/logger.h>
 #include <vector>
 
@@ -190,6 +192,10 @@ int runMain(int argc, char* argv[]) {
     seissol::parallel::runtime::useHsaQueues(queues);
   }
 #endif
+
+  // as in a run of SeisSol
+  seissol::solver::chooseDerivativeKeeping(
+      {config.config}, utils::Env("SEISSOL_").get<std::string>("KEEP_DERIVATIVES", "off"));
 
   const auto output = runProxy(config);
 

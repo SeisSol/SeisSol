@@ -6,6 +6,8 @@
 
   SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+.. _face-traces:
+
 Face traces
 ===========
 
@@ -105,8 +107,9 @@ of a smaller step, those at a fault, and those at a free surface with gravity
 kernel, and only the time integral goes to the memory: the kernel has two members,
 and on a device, each runs over its cells of a layer. That takes TensorForge, and
 the elastic, the acoustic or the anisotropic medium; otherwise, all cells write
-their derivatives. They also do in a layer with cells of both kinds where fewer
-than 1024 could keep them, which are not worth a launch of their own.
+their derivatives. They also do by default: in a layer with cells of both kinds,
+those that keep them take a launch of their own, which does not pay off on every
+device (``SEISSOL_KEEP_DERIVATIVES`` turns it on, see :ref:`gpu-env`).
 
 Across ranks, the cells exchange these per face: what a rank sends of a cell is
 what the cells of the other rank read of it. The buffers that cross to a rank

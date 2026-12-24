@@ -9,6 +9,8 @@
 
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Memory/Batch/Condition.h"
@@ -35,18 +37,35 @@
 using namespace seissol::initializer;
 using namespace seissol::recording;
 
+namespace {
+
+/// see derivativeKeepingThreshold()
+std::vector<std::size_t>& keepingThresholds() {
+  static std::vector<std::size_t> thresholds(seissol::builtConfigCount(), NeverKeepDerivatives);
+  return thresholds;
+}
+
+} // namespace
+
+std::size_t seissol::recording::derivativeKeepingThreshold(seissol::ConfigId config) {
+  return keepingThresholds().at(config);
+}
+
+void seissol::recording::setDerivativeKeepingThreshold(seissol::ConfigId config,
+                                                       std::size_t cells) {
+  keepingThresholds().at(config) = cells;
+}
+
 template <typename Cfg>
 PredictorCells seissol::recording::predictorCells(LTS::Layer& layer) {
-  // if there are cells of both kinds, those that keep their derivatives take a launch of their own:
-  // for fewer cells than this, it costs more than they save
-  constexpr std::size_t WorthALaunch = 1024;
-
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   PredictorCells cells;
   for (unsigned cell = 0; cell < layer.size(); ++cell) {
     (needsDerivatives(cellInformation[cell]) ? cells.writing : cells.keeping).push_back(cell);
   }
-  const bool worthIt = cells.writing.empty() || cells.keeping.size() >= WorthALaunch;
+  const auto threshold = derivativeKeepingThreshold(seissol::configIdOf<Cfg>());
+  const bool worthIt = threshold != NeverKeepDerivatives &&
+                       (cells.writing.empty() || cells.keeping.size() >= threshold);
   if (!kernels::Spacetime<Cfg>::KeepsDerivativesOnDevice || !worthIt) {
     cells.writing.resize(layer.size());
     std::iota(cells.writing.begin(), cells.writing.end(), 0U);
@@ -114,7 +133,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
     }
 
     // only the derivatives that the predictor writes out take memory
-    auto cells = predictorCells<Cfg>(*currentLayer_);
+    const auto cells = predictorCells<Cfg>(*currentLayer_);
     std::vector<real*> derivativesPtrs;
     derivativesPtrs.reserve(cells.writing.size());
     for (const auto cell : cells.writing) {
@@ -136,7 +155,7 @@ void LocalIntegrationRecorder<Cfg>::recordTimeAndVolumeIntegrals() {
     solverBatch.setTo((*currentTable_)[key]);
 
     if constexpr (kernels::Spacetime<Cfg>::KeepsDerivativesOnDevice) {
-      const auto recordCells = [&](ComputationKind kind, std::vector<unsigned>& numbers) {
+      const auto recordCells = [&](ComputationKind kind, const std::vector<unsigned>& numbers) {
         if (!numbers.empty()) {
           const ConditionalKey cellsKey(*KernelNames::Time, *kind);
           checkKey(cellsKey);

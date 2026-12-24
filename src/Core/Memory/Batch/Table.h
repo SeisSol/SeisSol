@@ -72,7 +72,7 @@ class GenericTableEntry {
 class BatchTable {
   public:
   template <typename Tag, typename DataType>
-  void set(BatchVariable<Tag> /*variable*/, std::vector<DataType>& data) {
+  void set(BatchVariable<Tag> /*variable*/, const std::vector<DataType>& data) {
     const auto id = BatchVariable<Tag>::id();
     if (id >= content_.size()) {
       content_.resize(id + 1);

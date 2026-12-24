@@ -38,6 +38,7 @@
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <string>
 #include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
@@ -419,6 +420,11 @@ void initMesh(seissol::SeisSol& seissolInstance) {
 
   // Call the pre mesh initialization hook
   seissolInstance.modules().callHook<ModuleHook::PreMesh>();
+
+  // before anything times the kernels, e.g. for the weights of the partition
+  seissol::solver::chooseDerivativeKeeping(
+      seissolParams.runConfigs.configsWithCompanions(),
+      seissolInstance.env().get<std::string>("KEEP_DERIVATIVES", "off"));
 
   const auto meshFormat = seissolParams.mesh.meshFormat;
 
