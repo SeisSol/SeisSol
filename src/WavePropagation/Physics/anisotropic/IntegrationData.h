@@ -8,15 +8,14 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ANISOTROPIC_INTEGRATIONDATA_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_PHYSICS_ANISOTROPIC_INTEGRATIONDATA_H_
 
-#include "Core/Common/Real.h"
-
 #include <array>
 
 namespace seissol::model {
 
+/// The compliance of the material, in double precision in every configuration, as the energies are.
 template <typename Cfg>
 struct AnisotropicEnergyData {
-  std::array<Real<Cfg>, 36> matS{};
+  std::array<double, 36> matS{};
 };
 
 } // namespace seissol::model

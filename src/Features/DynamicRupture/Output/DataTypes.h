@@ -10,13 +10,13 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Iterator.h"
-#include "Core/Common/Real.h"
 #include "Core/Memory/DataCollector.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/HostActor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "GeneratedCode/general/tensor.h"
 #include "GeneratedCode/tensor.h"
 #include "Geometry.h"
 
@@ -172,30 +172,28 @@ const inline std::vector<std::vector<std::string>> VariableLabels = {{"SRs", "SR
 } // namespace seissol::dr::output
 
 namespace seissol::dr {
-/// The values of the functions of a basis of the configuration `Cfg` at a point.
-template <typename Cfg>
-using BasisValues = std::vector<Real<Cfg>>;
+// The output computes in double precision, whatever the precision of the configuration of a face:
+// the slip rate is the difference of two tractions, which are large against it.
 
-/// The basis functions at an output point on both sides of the fault, for the configuration `Cfg`
-/// of its face; and the face basis at the point in the parametrisation of either side, which the
-/// side writes its traces on the fault face in (see getFaceBasisFunctions).
-template <typename Cfg>
+/// The basis functions at an output point on both sides of the fault, in the order of the
+/// configuration of its face; and the face basis at the point in the parametrisation of either
+/// side, which the side writes its traces on the fault face in (see getFaceBasisFunctions).
 struct PlusMinusBasisFunctions {
-  BasisValues<Cfg> plusSide;
-  BasisValues<Cfg> minusSide;
-  BasisValues<Cfg> faceBasisPlus;
-  BasisValues<Cfg> faceBasisMinus;
+  std::vector<double> plusSide;
+  std::vector<double> minusSide;
+  std::vector<double> faceBasisPlus;
+  std::vector<double> faceBasisMinus;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.
 template <typename Cfg>
 struct FaceTransform {
-  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+  std::array<double, seissol::general::tensor::stressRotationMatrix::size()>
       stressGlbToDipStrikeAligned{};
-  std::array<Real<Cfg>, seissol::tensor::stressRotationMatrix<Cfg>::size()>
+  std::array<double, seissol::general::tensor::stressRotationMatrix::size()>
       stressFaceAlignedToGlb{};
-  std::array<Real<Cfg>, seissol::tensor::Tinv<Cfg>::size()> glbToFaceAlignedData{};
-  Eigen::Matrix<Real<Cfg>, 2, 2> jacobianT2d{Eigen::Matrix<Real<Cfg>, 2, 2>::Zero()};
+  std::array<double, seissol::tensor::rotateToFace<Cfg>::size()> glbToFaceAlignedData{};
+  Eigen::Matrix2d jacobianT2d{Eigen::Matrix2d::Zero()};
 };
 
 /**
@@ -222,12 +220,11 @@ struct QuadraturePointFrame {
   std::array<double, 3> tangent2{};
 
   /// a stress in the frame of the quadrature point, in the one of the point
-  template <typename RealT>
-  [[nodiscard]] std::array<RealT, 6> turn(const std::array<RealT, 6>& stress) const {
-    std::array<RealT, 6> turned{};
+  [[nodiscard]] std::array<double, 6> turn(const std::array<double, 6>& stress) const {
+    std::array<double, 6> turned{};
     for (std::size_t column = 0; column < 6; ++column) {
       for (std::size_t row = 0; row < 6; ++row) {
-        turned[row] += static_cast<RealT>(stressToPoint[row + 6 * column]) * stress[column];
+        turned[row] += stressToPoint[row + 6 * column] * stress[column];
       }
     }
     return turned;
@@ -263,8 +260,7 @@ struct OutputFace {
  */
 struct OutputPoint {
   std::size_t faceId{};
-  /// in the configuration of the face
-  ConfigVariantOf<PlusMinusBasisFunctions> basisFunctions;
+  PlusMinusBasisFunctions basisFunctions;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
   /// On a curved face the frame of the fault turns along the face. A point then gives what it

@@ -59,7 +59,9 @@ namespace seissol::io::writer::file {
 
 Hdf5File::Hdf5File(MPI_Comm comm) : comm_(comm) {}
 
-void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
+void Hdf5File::openFile(const std::string& name,
+                        bool fresh,
+                        const std::optional<std::string>& backupStamp) {
   const hid_t h5falist = _eh(H5Pcreate(H5P_FILE_ACCESS));
 #ifdef H5F_LIBVER_V18
   _eh(H5Pset_libver_bounds(h5falist, H5F_LIBVER_V18, H5F_LIBVER_V18));
@@ -85,7 +87,8 @@ void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
         h5falist, static_cast<hsize_t>(alignment), static_cast<hsize_t>(alignment)));
   }
 
-  _eh(H5Pset_fapl_mpio(h5falist, comm_, outputMpioHints()));
+  const MpioInfo hints;
+  _eh(H5Pset_fapl_mpio(h5falist, comm_, hints.get()));
 
   // Every rank carries out the same plan, so every operation on the metadata happens on all of them
   // in the same order anyway. Read independently, each rank fetches every superblock, object header
@@ -101,8 +104,8 @@ void Hdf5File::openFile(const std::string& name, bool fresh, bool backUp) {
   // one out of the way.
   int exists = 0;
   if (rank == 0) {
-    if (fresh && backUp) {
-      backUpFile(name);
+    if (fresh && backupStamp.has_value()) {
+      backUpFile(name, backupStamp.value());
     } else if (!fresh) {
       exists = seissol::directoryExists(std::filesystem::directory_entry(name)) ? 1 : 0;
     }
@@ -601,7 +604,7 @@ Hdf5File Hdf5Writer::file(const std::string& name) {
     // resuming from a checkpoint keeps it as a backup, since it holds the output before that
     const bool fresh = runFiles_ != nullptr && runFiles_->firstWrite(name);
     Hdf5File file(comm_);
-    file.openFile(name, fresh, fresh && runFiles_->resumed);
+    file.openFile(name, fresh, fresh ? runFiles_->backup() : std::nullopt);
     openFiles_.insert({name, file});
   }
   return openFiles_.at(name);

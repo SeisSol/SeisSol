@@ -26,6 +26,7 @@ from kernels.quantities import (
     voigt_weights,
     well_formed,
 )
+from kernels.widening import Widening
 from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.ast.indices import Indices
 from yateto.ast.transformer import DeduceIndices, EquivalentSparsityPattern
@@ -2659,6 +2660,11 @@ class ADERDGBase(ABC):
         self.finishConfigure(memLayout, clones, kwargs)
         return clones
 
+    def widening(self):
+        """What takes the operands of the kernels of the output to double
+        precision, from the precision of this configuration."""
+        return Widening(self.kwargs["precision"])
+
     def starMatrix(self, dim):
         """The star matrix a time-stepping kernel applies."""
         return self.starAssembled[dim] if self.factoredStar else self.db.star[dim]
@@ -2900,13 +2906,18 @@ class ADERDGBase(ABC):
         energy, is integrated by it exactly rather than by its cell mean.
 
         Multiply by the Jacobi determinant to obtain the physical integral. All
-        three are exact, as opposed to evaluating at quadrature points.
+        three are exact, as opposed to evaluating at quadrature points, and in
+        double precision (see Widening): the energies are sums of them that may
+        cancel, e.g. the energy of the shear in a cell under a large pressure.
 
         Note: this lives in ADERDGBase (not LinearCK), because the
         viscoelastic2 generator derives directly from ADERDGBase and would
         otherwise not get the kernels at all.
         """
         extent = self.numTransportQuantities()
+        widening = self.widening()
+        M3 = widening.constant(self.db.M3)
+
         # Only the cell integral is needed: the integrals of the basis functions,
         # a row of their own where the basis states them. A basis whose first
         # function is the constant one has them as the first row of M3, which
@@ -2919,14 +2930,15 @@ class ADERDGBase(ABC):
             self.I.optPos(),
             (1, extent),
             alignStride=True,
+            datatype=widening.datatype,
         )
         if "basisIntegrals" in self.db:
-            integrals = self.db.basisIntegrals["Ij"]
+            integrals = widening.constant(self.db.basisIntegrals)["Ij"]
         else:
-            integrals = self.db.M3["Ij"].subselect("I", 0)
+            integrals = M3["Ij"].subselect("I", 0)
         generator.add(
             "momentQCompute",
-            momentQ["IJ"] <= integrals * self.I["jJ"],
+            momentQ["IJ"] <= integrals * widening.term(self.I["jJ"]),
             attrs=cold_kernel_attrs(),
         )
 
@@ -2939,10 +2951,12 @@ class ADERDGBase(ABC):
             self.I.optSize(),
             self.I.optPos(),
             (extent, extent),
+            datatype=widening.datatype,
         )
+        I, copyI = widening.copy(self.I)
         generator.add(
             "momentQQCompute",
-            momentQQ["IJ"] <= self.db.M3["ij"] * self.I["iI"] * self.I["jJ"],
+            copyI + [momentQQ["IJ"] <= M3["ij"] * I["iI"] * I["jJ"]],
             attrs=cold_kernel_attrs(),
         )
 
@@ -2962,6 +2976,7 @@ class ADERDGBase(ABC):
             self.I.optPos(),
             (self.num3DBasisFunctions(),),
             alignStride=True,
+            datatype=widening.datatype,
         )
         momentQQweighted = OptionalDimTensor(
             "momentQQweighted",
@@ -2969,11 +2984,15 @@ class ADERDGBase(ABC):
             self.I.optSize(),
             self.I.optPos(),
             (extent, extent),
+            datatype=widening.datatype,
         )
+        M3tri = widening.constant(self.db.M3tri)
         generator.add(
             "momentQQweightedCompute",
-            momentQQweighted["IJ"]
-            <= self.db.M3tri["ijk"] * weight["i"] * self.I["jI"] * self.I["kJ"],
+            copyI
+            + [
+                momentQQweighted["IJ"] <= M3tri["ijk"] * weight["i"] * I["jI"] * I["kJ"]
+            ],
             attrs=cold_kernel_attrs(),
         )
 

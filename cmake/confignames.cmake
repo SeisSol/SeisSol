@@ -37,6 +37,9 @@ set(SOLVERS_viscoelastic  linearckanelastic linearck)
 set(SOLVERS_viscoacoustic linearckanelastic linearck)
 set(SOLVERS_damage        nonlinearck)
 
+# The materials without dynamic rupture, by SupportsDR in their Datastructures.h.
+set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
+
 # The named sets: SEISSOL_CONFIG_SETS lists their names, SEISSOL_CONFIG_SET_<name> the
 # configurations of each.
 #

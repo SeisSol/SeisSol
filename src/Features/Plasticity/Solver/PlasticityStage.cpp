@@ -51,8 +51,7 @@ PlasticityStage<Cfg>::PlasticityStage(monitoring::FlopCounter& flopCounter,
                                       CompoundGlobalData<Cfg> globalData,
                                       LTS::Layer& layer)
     : flopCounter_(flopCounter), tv_(tv), globalData_(globalData), layer_(layer),
-      estimateHost_(Plasticity<Cfg>::metrics(Executor::Host)),
-      estimateDevice_(Plasticity<Cfg>::metrics(Executor::Device)),
+      estimate_(Plasticity<Cfg>::metrics(isDeviceOn() ? Executor::Device : Executor::Host)),
       steps_(countedSteps(layer), OnDevice), sums_(isDeviceOn() ? 2 : 0, OnDevice) {
   const auto* cellInformation = layer_.var<LTS::CellInformation>();
   for (std::size_t i = 0; i < layer_.size(); ++i) {
@@ -94,8 +93,8 @@ seissol::solver::CellCounts PlasticityStage<Cfg>::correctCell(std::size_t cell,
 template <typename Cfg>
 void PlasticityStage<Cfg>::endCorrection(const seissol::solver::CellCounts& counts) {
   const auto [checked, yielded] = counts;
-  flopCounter_.incrementMetric(checkHandle_, estimateHost_.check * checked);
-  flopCounter_.incrementMetric(yieldHandle_, estimateHost_.yield * yielded);
+  flopCounter_.incrementMetric(checkHandle_, estimate_.check * checked);
+  flopCounter_.incrementMetric(yieldHandle_, estimate_.yield * yielded);
 }
 
 template <typename Cfg>
@@ -119,12 +118,11 @@ void PlasticityStage<Cfg>::correctDevice(
 }
 
 template <typename Cfg>
-void PlasticityStage<Cfg>::countCorrection(Executor executor) {
+void PlasticityStage<Cfg>::countCorrection() {
   // here instead of with the device work, which a replay of a recording skips; the cells whose
   // nodes get checked and those that yield get counted on the device, and added at the end of the
   // phase
-  const auto& estimate = executor == Executor::Host ? estimateHost_ : estimateDevice_;
-  flopCounter_.incrementMetric(checkHandle_, estimate.cell * plasticCells_);
+  flopCounter_.incrementMetric(checkHandle_, estimate_.cell * plasticCells_);
 }
 
 template <typename Cfg>
@@ -149,8 +147,8 @@ void PlasticityStage<Cfg>::finishPhase() {
   const memory::MemkindArray<std::int64_t> sums(sums_, memory::Memkind::Standard);
   const auto checked = static_cast<std::uint64_t>(sums[0] - checked_);
   const auto yielded = static_cast<std::uint64_t>(sums[1] - yielded_);
-  flopCounter_.incrementMetric(checkHandle_, estimateDevice_.check * checked);
-  flopCounter_.incrementMetric(yieldHandle_, estimateDevice_.yield * yielded);
+  flopCounter_.incrementMetric(checkHandle_, estimate_.check * checked);
+  flopCounter_.incrementMetric(yieldHandle_, estimate_.yield * yielded);
   checked_ = sums[0];
   yielded_ = sums[1];
 #endif

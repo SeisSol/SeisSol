@@ -12,10 +12,8 @@
 #include "CellCluster.h"
 
 #include "Alignment.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
@@ -42,7 +40,6 @@ CellCluster::CellCluster(unsigned int clusterId,
                          unsigned int profilingId,
                          double maxTimeStepSize,
                          long timeStepRate,
-                         Executor executor,
                          bool printProgress,
                          LTS::Layer* clusterData,
                          LoopStatistics* loopStatistics,
@@ -50,7 +47,6 @@ CellCluster::CellCluster(unsigned int clusterId,
                          ActorStateStatistics* actorStateStatistics)
     : ComputeCluster(maxTimeStepSize,
                      timeStepRate,
-                     executor,
                      clusterData,
                      "compute",
                      /*faces=*/false,
@@ -73,21 +69,20 @@ void CellCluster::runStages(StagePhase phase, const StepParams& params) {
   SCOREP_USER_REGION("runStages", SCOREP_USER_REGION_TYPE_FUNCTION)
   for (std::size_t i = 0; i < stages_.size(); ++i) {
     auto& stage = *stages_[i];
-    if (stage.phase() != phase || !stage.hasWork(executor_)) {
+    if (stage.phase() != phase) {
       continue;
     }
 #ifdef ACL_DEVICE
     device_.api().putProfilingMark(stage.name(), device::ProfilingColors::Blue);
 #endif
-    if (executor_ == Executor::Device) {
+    if constexpr (isDeviceOn()) {
       const auto loop = deviceLoops_.begin(streamRuntime_.stream());
-      stage.run(params, executor_, streamRuntime_);
-      deviceLoops_.end(
-          loop, streamRuntime_.stream(), stageRegions_[i], stage.size(executor_), profilingId_);
+      stage.run(params, streamRuntime_);
+      deviceLoops_.end(loop, streamRuntime_.stream(), stageRegions_[i], stage.size(), profilingId_);
     } else {
       const auto loopBegin = LoopStatistics::begin();
-      stage.run(params, executor_, streamRuntime_);
-      loopStatistics_->end(stageRegions_[i], stage.size(executor_), profilingId_, loopBegin);
+      stage.run(params, streamRuntime_);
+      loopStatistics_->end(stageRegions_[i], stage.size(), profilingId_, loopBegin);
     }
 #ifdef ACL_DEVICE
     device_.api().popLastProfilingMark();
@@ -132,7 +127,7 @@ void CellCluster::predict() {
     return;
   }
 
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     devicePrediction(params);
     runStages(StagePhase::AfterPrediction, params);
   } else {
@@ -145,13 +140,6 @@ void CellCluster::predict() {
                         });
   }
 
-  if (hasDifferentExecutorNeighbor()) {
-    const auto other = executor_ == Executor::Device
-                           ? seissol::initializer::AllocationPlace::Host
-                           : seissol::initializer::AllocationPlace::Device;
-    synchronizeShared(other);
-  }
-
   if (!concurrent()) {
     streamRuntime_.wait();
   }
@@ -162,7 +150,7 @@ void CellCluster::correct() {
   const auto params = stepParams();
   deviceLoops_.collect();
 
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     deviceCorrection(params);
   } else {
     // the correction reads what the neighbors share, and changes the DOFs only
@@ -181,7 +169,7 @@ void CellCluster::correct() {
 void CellCluster::predictOnce(const StepParams& params) {
   // (the device timer would keep the events of the loops otherwise)
   deviceLoops_.collect();
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     devicePrediction(params);
   } else {
     hostPrediction(params)();
@@ -190,7 +178,7 @@ void CellCluster::predictOnce(const StepParams& params) {
 
 void CellCluster::correctOnce(const StepParams& params) {
   deviceLoops_.collect();
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     deviceCorrection(params);
   } else {
     hostCorrection(params);

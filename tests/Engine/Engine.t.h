@@ -14,7 +14,6 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -80,10 +79,8 @@ class IdleStage : public solver::ClusterStage {
     return solver::StagePhase::AfterPrediction;
   }
   [[nodiscard]] std::string name() const override { return "idle"; }
-  [[nodiscard]] bool hasWork(Executor /*executor*/) const override { return false; }
-  [[nodiscard]] std::size_t size(Executor /*executor*/) const override { return 0; }
+  [[nodiscard]] std::size_t size() const override { return 0; }
   void run(const solver::StepParams& /*params*/,
-           Executor /*executor*/,
            parallel::runtime::StreamRuntime& /*runtime*/) override {}
 
   private:

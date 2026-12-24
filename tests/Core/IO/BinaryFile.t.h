@@ -12,9 +12,11 @@
 #include "Core/IO/Writer/Instructions/Binary.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Writer.h"
+#include "TestHelper.h"
 #include "WriterHarness.t.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +25,7 @@
 #include <mpi.h>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -187,6 +190,37 @@ TEST_CASE("IO/BinaryWriter: auto chooses by the file system of the output" *
   REQUIRE(binary.collective().has_value());
   CHECK(binary.collective().value() == !file::outputOnNfs(dir.path));
   CHECK(contents(file) == data);
+}
+
+TEST_CASE("IO/MpioInfo: a file is opened with the MPI-IO hints of the environment" *
+          doctest::test_suite("io")) {
+  using namespace seissol::io::writer;
+  const auto before = file::outputMpioHints().size();
+  const ScopedEnvironment nodes("SEISSOL_IO_MPIO_CB_NODES", "2");
+  // the prefix of the previous writer
+  const ScopedEnvironment striping("XDMFWRITER_MPIO_STRIPING_UNIT", "4096");
+
+  const auto hints = file::outputMpioHints();
+  CHECK(hints.size() >= std::max<std::size_t>(before, 2));
+  const auto set = [&](const std::string& name, const std::string& value) {
+    return std::ranges::find(hints, std::pair{name, value}) != hints.end();
+  };
+  CHECK(set("cb_nodes", "2"));
+  CHECK(set("striping_unit", "4096"));
+
+  const file::MpioInfo info;
+  int count = 0;
+  MPI_Info_get_nkeys(info.get(), &count);
+  REQUIRE(count == static_cast<int>(hints.size()));
+  std::vector<std::string> names;
+  for (int i = 0; i < count; ++i) {
+    std::array<char, MPI_MAX_INFO_KEY + 1> name{};
+    MPI_Info_get_nthkey(info.get(), i, name.data());
+    names.emplace_back(name.data());
+  }
+  for (const auto& [name, _] : hints) {
+    CHECK(std::ranges::find(names, name) != names.end());
+  }
 }
 
 TEST_CASE("IO/BinaryWriter: a fixed layout travels with the plan" * doctest::test_suite("io")) {

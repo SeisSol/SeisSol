@@ -12,7 +12,6 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/RunConfigs.h"
@@ -380,8 +379,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
       wavePropagation.gravitationalAcceleration,
       // (the box has no faces of boundary conditions with data of their own, and no surface)
       nullptr,
-      nullptr,
-      [](std::size_t /*cells*/) { return isDeviceOn() ? Executor::Device : Executor::Host; });
+      nullptr);
   timeManager_ =
       std::make_unique<TimeManager>(run_, [this](AllocationPlace place) { synchronizeTo(place); });
   timeManager_->addClusters(clusterLayout, halo_, storage_, *cellClusters_, {});

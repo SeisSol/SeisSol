@@ -9,7 +9,6 @@
 #define SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_COMPUTECLUSTER_H_
 
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/Executor.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/DeviceTimer.h"
@@ -54,7 +53,6 @@ class ComputeCluster : public AbstractTimeCluster {
   ActResult act() override;
   void finalize() override;
   void finishPhase() override;
-  void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) override;
   void setRunTimeOutputs(bool runTimeOutputs) override;
 
   [[nodiscard]] const double* deviceTime() const override;
@@ -71,7 +69,6 @@ class ComputeCluster : public AbstractTimeCluster {
   /// `faces` says whether it works on faces, for the queue of its stream.
   ComputeCluster(double maxTimeStepSize,
                  long timeStepRate,
-                 Executor executor,
                  initializer::Layer* layer,
                  std::string kind,
                  bool faces,

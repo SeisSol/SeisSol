@@ -77,12 +77,9 @@ void startOutputThread(SeisSol& seissolInstance) {
     return;
   }
   // with unified memory, only the snapshots keep what the host reads apart from the device
-  if (!isDeviceOn() || !seissolInstance.timeManager().clustersOnDevice() ||
-      (useUSM() && !keepOutputSnapshots(seissolInstance.env()))) {
-    logWarning()
-        << "SEISSOL_OUTPUT_THREAD needs a device and all clusters on it, with SEISSOL_USM=1"
-        << "also the snapshots (SEISSOL_OUTPUT_SNAPSHOT=1); the outputs are processed on"
-        << "the main thread.";
+  if (!isDeviceOn() || (useUSM() && !keepOutputSnapshots(seissolInstance.env()))) {
+    logWarning() << "SEISSOL_OUTPUT_THREAD needs a device, with SEISSOL_USM=1 also the snapshots"
+                 << "(SEISSOL_OUTPUT_SNAPSHOT=1); the outputs are processed on the main thread.";
     return;
   }
   // the CPUs the OpenMP threads of the main thread do not use, or else theirs, which are idle while

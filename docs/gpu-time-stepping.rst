@@ -145,7 +145,7 @@ Recording super-timesteps
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 With ``SEISSOL_SUPERSTEP_GRAPHS=1``, the time manager takes the plan one super-timestep at a time.
-A super-timestep can be recorded if it ends before the next synchronization point and no cluster computes on the host.
+A super-timestep can be recorded if it ends before the next synchronization point.
 (The super-timestep that reaches the synchronization point takes the last steps of the clusters, which end exactly there;
 their sizes change from one synchronization interval to the next.)
 Two such super-timesteps do the same GPU work if all clusters have the same step sizes.
@@ -164,8 +164,8 @@ Recording needs a GPU that can build graphs node by node (CUDA 12.3, ROCm 6.3, o
 extension), and no halo exchange, i.e. a single process: the host starts and tests the MPI operations of the
 exchange, which a graph cannot replay.
 If a requirement is missing, a warning says which one, and the super-timesteps (and outputs) run as usual.
-Clusters that compute on the host (``SEISSOL_DEVICE_HOST_SWITCH``) keep all super-timesteps from getting recorded;
-a warning says so. (Clusters without cells stay on the GPU with any switch point.)
+A friction law that computes on the host keeps all super-timesteps from getting recorded as well;
+a warning says so. (All friction laws compute on the GPU at the moment.)
 
 A graph that runs only once (``SEISSOL_SUPERSTEP_GRAPH_MODE=always`` or ``rebuild``) tends not to pay off:
 instantiating it can take the host longer than enqueuing its work directly.
@@ -193,8 +193,8 @@ the GPU computes, with OpenMP teams of its own, and communicates over a duplicat
 The next synchronization point waits for it before it copies to the host again.
 An abort the energy output asks for (see the terminator) takes effect once all ranks have processed the same
 synchronization points, i.e. an epoch later.
-The thread needs all clusters on the GPU, and with unified memory (``SEISSOL_USM=1``) the snapshots (see below);
-otherwise, the outputs get processed on the main thread, as without the switch.
+With unified memory (``SEISSOL_USM=1``), the thread needs the snapshots (see below);
+without them, the outputs get processed on the main thread, as without the switch.
 A synchronization point where an output cannot be processed on the thread (e.g. of the instantaneous time mirror) gets
 processed on the main thread as a whole.
 

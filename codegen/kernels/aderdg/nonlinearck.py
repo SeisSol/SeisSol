@@ -262,6 +262,7 @@ class NonLinearCK(ADERDGBase):
             iniShape,
             alignStride=True,
         )
+        widening = self.widening()
         dofsQP = OptionalDimTensor(
             "dofsQP",
             self.Q.optName(),
@@ -269,6 +270,7 @@ class NonLinearCK(ADERDGBase):
             self.Q.optPos(),
             iniShape,
             alignStride=True,
+            datatype=widening.datatype,
         )
 
         generator.add(
@@ -278,7 +280,9 @@ class NonLinearCK(ADERDGBase):
         )
         generator.add(
             "evalAtQP",
-            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+            dofsQP["kp"]
+            <= widening.constant(self.db.evalAtQP)[self.t("kl")]
+            * widening.term(self.Q["lp"]),
             attrs=cold_kernel_attrs(),
         )
 

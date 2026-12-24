@@ -265,7 +265,8 @@ names ROMIO understands and with an ``MPIO_`` in front, so
 ``ind_rd_buffer_size``, ``ind_wr_buffer_size``, ``romio_ds_read``,
 ``romio_ds_write``, ``cb_buffer_size``, ``cb_nodes``, ``romio_cb_read``,
 ``romio_cb_write``, ``striping_factor`` and ``striping_unit``. Which of them
-help is again a property of the file system.
+help is again a property of the file system. The log lists the ones that are
+set at the start of the run.
 
 .. _asynchronous-output:
 

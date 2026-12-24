@@ -52,6 +52,9 @@ struct HasRelaxation<MaterialT, std::void_t<decltype(std::declval<MaterialT&>().
 /// samples at the points, which are the samples themselves where they are that
 /// set, and otherwise the values the operator is formed from where it is formed
 /// at those points.
+///
+/// The values at the points are in double precision in every configuration, as
+/// the cell moments.
 template <typename Cfg>
 class EnergyQuadrature {
   public:
@@ -78,7 +81,7 @@ class EnergyQuadrature {
     // the view only reads, but takes its data mutable
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
     const auto interpolation = init::materialToQuadrature<Cfg>::view::create(
-        const_cast<real*>(init::materialToQuadrature<Cfg>::Values));
+        const_cast<double*>(init::materialToQuadrature<Cfg>::Values));
     for (std::size_t point = 0; point < Points; ++point) {
       for (std::size_t sample = 0; sample < Samples; ++sample) {
         if (interpolation.isInRange(point, sample) && interpolation(point, sample) != 0) {
@@ -139,7 +142,7 @@ class EnergyQuadrature {
     constexpr auto Variant = configIdOf<Cfg>();
     std::array<double, Count> result{};
 
-    alignas(Alignment) real dofsAtPointsData[tensor::dofsQP<Cfg>::size()];
+    alignas(Alignment) double dofsAtPointsData[tensor::dofsQP<Cfg>::size()];
     runtime::kernel::evalAtQP evalKrnl;
     evalKrnl.Q = runtime::init::Q::view(Variant, dofs);
     evalKrnl.dofsQP = runtime::init::dofsQP::view(Variant, dofsAtPointsData);
@@ -162,7 +165,7 @@ class EnergyQuadrature {
           return values(point, quantity);
         };
         const auto quadratic = [&](std::size_t first, std::size_t second) -> double {
-          return static_cast<double>(values(point, first)) * values(point, second);
+          return values(point, first) * values(point, second);
         };
 
         const auto local =

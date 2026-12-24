@@ -449,6 +449,13 @@ void checkConfig(const ProxyConfig& config) {
     throw std::invalid_argument("A mesh layer runs the kernels without dynamic rupture, in the "
                                 "kernel and the cluster mode.");
   }
+  // the clusters of a GPU build compute on the device, and their halo goes through the buffers
+  // there
+  if (config.mode != Mode::Kernel &&
+      config.executor != (isDeviceOn() ? Executor::Device : Executor::Host)) {
+    throw std::invalid_argument("The cluster and the engine mode run on the device in a GPU build, "
+                                "and on the host otherwise.");
+  }
   if (config.mode == Mode::Engine) {
     if (config.kernels != std::vector<Kernel>{Kernel::All}) {
       throw std::invalid_argument("The engine mode runs whole time steps (the kernels all) only.");
@@ -457,11 +464,6 @@ void checkConfig(const ProxyConfig& config) {
         config.frictionLaw.type != FrictionLaw{}.type) {
       throw std::invalid_argument(
           "The engine mode runs the wave propagation alone: no plasticity, no friction law.");
-    }
-    // (on the device of a GPU build, whose halo goes through the buffers there)
-    if (config.executor != (isDeviceOn() ? Executor::Device : Executor::Host)) {
-      throw std::invalid_argument(
-          "The engine mode runs on the device in a GPU build, and on the host otherwise.");
     }
     int initialized = 0;
     MPI_Initialized(&initialized);

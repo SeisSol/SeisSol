@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATETHERMALPRESSURIZATION_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATETHERMALPRESSURIZATION_H_
 
-#include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -18,7 +17,7 @@ class RateAndStateThermalPressurization
     : public RateAndStateImpl<RateAndStateThermalPressurization> {
   public:
   template <typename Cfg>
-  Real<Cfg> computeFluidPressure(LocalInfo<Cfg>& local) {
+  double computeFluidPressure(LocalInfo<Cfg>& local) {
     return stateAt<LTSThermalPressurization::Pressure>(local, local.gpIndex);
   }
 

@@ -7,13 +7,11 @@
 
 #include "AbstractTimeCluster.h"
 
-#include "Core/Common/Executor.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/Parallel/Trace.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -28,11 +26,8 @@ StepParams AbstractTimeCluster::stepParams() const {
   return computeStepParams(ct_, syncTime_, stepContext_);
 }
 
-AbstractTimeCluster::AbstractTimeCluster(double maxTimeStepSize,
-                                         long timeStepRate,
-                                         Executor executor)
-    : timeOfLastStageChange_(std::chrono::steady_clock::now()), timeStepRate_(timeStepRate),
-      executor_(executor) {
+AbstractTimeCluster::AbstractTimeCluster(double maxTimeStepSize, long timeStepRate)
+    : timeOfLastStageChange_(std::chrono::steady_clock::now()), timeStepRate_(timeStepRate) {
   ct_.maxTimeStepSize = maxTimeStepSize;
   ct_.timeStepRate = timeStepRate;
 }
@@ -284,8 +279,6 @@ bool AbstractTimeCluster::mayCorrect() {
   return stepBasedCorrect;
 }
 
-Executor AbstractTimeCluster::getExecutor() const { return executor_; }
-
 bool AbstractTimeCluster::maySync() { return ct_.stepsSinceLastSync >= ct_.stepsUntilSync; }
 
 void AbstractTimeCluster::connect(AbstractTimeCluster& other) {
@@ -294,8 +287,7 @@ void AbstractTimeCluster::connect(AbstractTimeCluster& other) {
 }
 
 void AbstractTimeCluster::observe(AbstractTimeCluster& other) {
-  auto& neighbor =
-      neighbors_.emplace_back(other.ct_.maxTimeStepSize, other.ct_.timeStepRate, other.executor_);
+  auto& neighbor = neighbors_.emplace_back(other.ct_.maxTimeStepSize, other.ct_.timeStepRate);
   neighbor.progress = &other.progress_;
   neighbor.dataReadiness = other.dataReadiness();
   hostRuntime_.observe(other.hostRuntime_);
@@ -380,11 +372,6 @@ void AbstractTimeCluster::setClusterTimes(double newTimeStepSize) {
 }
 
 std::vector<NeighborCluster>* AbstractTimeCluster::getNeighborClusters() { return &neighbors_; }
-
-bool AbstractTimeCluster::hasDifferentExecutorNeighbor() const {
-  return std::ranges::any_of(neighbors_,
-                             [&](auto& neighbor) { return neighbor.executor != executor_; });
-}
 
 void AbstractTimeCluster::finishPhase() {}
 

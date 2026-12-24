@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Core/Common/Executor.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Plan/TimeSteppingPlan.h"
@@ -27,7 +26,7 @@ namespace timesteppingplan {
 class PlanTestCluster : public AbstractTimeCluster {
   public:
   PlanTestCluster(long timeStepRate, DataReadiness readiness)
-      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate, Executor::Host),
+      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate),
         readiness_(readiness) {}
 
   [[nodiscard]] DataReadiness dataReadiness() const override { return readiness_; }

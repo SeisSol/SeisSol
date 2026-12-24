@@ -19,6 +19,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
@@ -86,27 +87,23 @@ static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
 
 /// The traction both sides interpolate at the points of a fault face of the configuration `Cfg`,
 /// where the impedance belongs to the point (dr::NodalImpedance): at every point, the matrices are
-/// formed from what both sides transport there, as the friction solve forms them, and the two
-/// tractions are weighted with them; without the background of the sides, as the traction of a
-/// fault without its initial stress. The traction is laid out as the slip it is contracted with,
-/// one row of points per component.
+/// formed from what both sides transport there, as the friction solve forms them and in its
+/// precision, and the two tractions are weighted with them, in double precision; without the
+/// background of the sides, as the traction of a fault without its initial stress.
 template <typename Cfg>
 void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
                                const Real<Cfg>* qInterpolatedPlus,
                                const Real<Cfg>* qInterpolatedMinus,
-                               Real<Cfg>* tractionInterpolated) {
+                               double* tractionInterpolated) {
   using real = Real<Cfg>;
   using QI = dr::misc::TransportIndices<Cfg>;
-  constexpr auto Points = dr::misc::NumPaddedPoints<Cfg>;
-  static_assert(tensor::tractionInterpolated<Cfg>::size() == tensor::slipInterpolated<Cfg>::size(),
-                "the traction is laid out as the slip it is contracted with");
-
-  using QShape = const real(*)[Points];
+  using QShape = const real(*)[dr::misc::NumPaddedPoints<Cfg>];
   const auto* qPlus = reinterpret_cast<QShape>(qInterpolatedPlus);
   const auto* qMinus = reinterpret_cast<QShape>(qInterpolatedMinus);
-  auto* traction = reinterpret_cast<real(*)[Points]>(tractionInterpolated);
+  auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
+  traction.setZero();
 
-  for (std::size_t i = 0; i < Points; ++i) {
+  for (std::size_t i = 0; i < dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations; ++i) {
     const auto strain = [i](QShape side, real* into) {
       into[0] = side[QI::EXX][i];
       into[1] = side[QI::EYY][i];
@@ -136,22 +133,26 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
                                    eta,
                                    lateralStress);
 
-    const real tractionPlus[3] = {qPlus[QI::N][i], qPlus[QI::T1][i], qPlus[QI::T2][i]};
-    const real tractionMinus[3] = {qMinus[QI::N][i], qMinus[QI::T1][i], qMinus[QI::T2][i]};
-    real local[3];
-    model::damage::interpolatedTraction(
-        admittancePlus, admittanceMinus, eta, tractionPlus, tractionMinus, local);
+    double local[3];
+    model::damage::interpolatedTraction<double>(
+        toDouble(std::to_array(admittancePlus)).data(),
+        toDouble(std::to_array(admittanceMinus)).data(),
+        toDouble(std::to_array(eta)).data(),
+        std::array<double, 3>{qPlus[QI::N][i], qPlus[QI::T1][i], qPlus[QI::T2][i]}.data(),
+        std::array<double, 3>{qMinus[QI::N][i], qMinus[QI::T1][i], qMinus[QI::T2][i]}.data(),
+        local);
     // without the background, as the traction of a fault without the initial stress
     real background[3];
     model::damage::transportedBackgroundTraction(params.at(i), background);
+    auto tractionOfSim = multisim::simtensor<Cfg>(traction, i % Cfg::NumSimulations);
     for (std::size_t direction = 0; direction < 3; ++direction) {
-      traction[direction][i] = local[direction] - background[direction];
+      tractionOfSim(i / Cfg::NumSimulations, direction) = local[direction] - background[direction];
     }
   }
 }
 
 template <typename Cfg>
-std::array<Real<Cfg>, Cfg::NumSimulations>
+std::array<double, Cfg::NumSimulations>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
                       [[maybe_unused]] const DynamicRupture::SideLocalData<Cfg>& sidePlus,
@@ -166,7 +167,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
 
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
-  alignas(Alignment) real tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
+  alignas(Alignment) double tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
   // what the two cells transport, which is their state where the flux of the solver is linear
   alignas(Alignment) real qPlus[tensor::I<Cfg>::size()];
   alignas(Alignment) real qMinus[tensor::I<Cfg>::size()];
@@ -237,10 +238,12 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
         const auto weightsMinus = init::tractionMinusMatrix<Cfg>::view::create(
             const_cast<real*>(impedanceMatrices.tractionMinus.at(index)));
         weightsPlus.forall([&](const auto* entry, const auto& weight) {
-          tractionOfSim(point, entry[1]) += weight * plusOfSim(point, entry[0]);
+          tractionOfSim(point, entry[1]) +=
+              static_cast<double>(weight) * plusOfSim(point, entry[0]);
         });
         weightsMinus.forall([&](const auto* entry, const auto& weight) {
-          tractionOfSim(point, entry[1]) += weight * minusOfSim(point, entry[0]);
+          tractionOfSim(point, entry[1]) +=
+              static_cast<double>(weight) * minusOfSim(point, entry[0]);
         });
       }
     }
@@ -258,7 +261,7 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
     trKrnl.execute(Variant);
   }
 
-  alignas(Alignment) real staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
+  alignas(Alignment) double staticFrictionalWork[tensor::staticFrictionalWork<Cfg>::size()]{};
 
   runtime::dynamicRupture::kernel::accumulateStaticFrictionalWork feKrnl;
   feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, slip);
@@ -268,26 +271,23 @@ std::array<Real<Cfg>, Cfg::NumSimulations>
       runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
 
-  // a face that may be curved weighs every point with its own surface Jacobian, which rides on
-  // the slip there (written only there, read by the kernel below)
-  // NOLINTNEXTLINE(misc-const-correctness)
-  alignas(Alignment) real weightedSlip[tensor::slipInterpolated<Cfg>::size()]{};
   if constexpr (MayBeCurved<Cfg>) {
-    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slipOfPoints(
-        slip);
-    const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, real> weighted(weightedSlip);
-    for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
-      for (std::size_t index = 0; index < seissol::dr::misc::NumPaddedPoints<Cfg>; ++index) {
-        weighted[direction][index] = slipOfPoints[direction][index] *
-                                     godunovData.surfaceJacobians[index / Cfg::NumSimulations];
+    // a face that may be curved weighs every point with its own surface Jacobian, which rides on
+    // the traction there
+    auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      auto tractionOfSim = multisim::simtensor<Cfg>(traction, sim);
+      for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+        for (std::size_t direction = 0; direction < Cell::Dim; ++direction) {
+          tractionOfSim(point, direction) *= godunovData.surfaceJacobians[point];
+        }
       }
     }
-    feKrnl.slipInterpolated = runtime::init::slipInterpolated::view(Variant, weightedSlip);
     feKrnl.minusSurfaceArea = -0.5;
   }
   feKrnl.execute(Variant);
 
-  std::array<real, Cfg::NumSimulations> frictionalWorkReturn{};
+  std::array<double, Cfg::NumSimulations> frictionalWorkReturn{};
   std::copy_n(staticFrictionalWork, Cfg::NumSimulations, frictionalWorkReturn.begin());
   return frictionalWorkReturn;
 }

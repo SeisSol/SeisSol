@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYSTAGE_H_
 #define SEISSOL_SRC_FEATURES_PLASTICITY_SOLVER_PLASTICITYSTAGE_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
@@ -47,7 +46,7 @@ class PlasticityStage : public seissol::solver::CellStage<Cfg> {
   void correctDevice(const seissol::solver::StepParams& params,
                      bool recurring,
                      parallel::runtime::StreamRuntime& runtime) override;
-  void countCorrection(Executor executor) override;
+  void countCorrection() override;
   void finishPhase() override;
 
   private:
@@ -62,11 +61,9 @@ class PlasticityStage : public seissol::solver::CellStage<Cfg> {
   const model::PlasticityData<Cfg>* plasticity_{nullptr};
   LTSPlasticity::PStrainArray<Cfg>* pstrain_{nullptr};
 
-  // the cells with plasticity, and the FLOPs of the correction of a cell on the host and on the
-  // device
+  // the cells with plasticity, and the FLOPs of the correction of a cell
   std::size_t plasticCells_{0};
-  PlasticityEstimate estimateHost_;
-  PlasticityEstimate estimateDevice_;
+  PlasticityEstimate estimate_;
   std::size_t checkHandle_{};
   std::size_t yieldHandle_{};
 

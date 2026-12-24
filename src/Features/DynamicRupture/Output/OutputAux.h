@@ -15,6 +15,7 @@
 #include "DataTypes.h"
 #include "GeneratedCode/tensor.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -29,6 +30,14 @@ auto unsafeReshape(T* ptr) -> T (*)[N] {
 } // namespace seissol
 
 namespace seissol::dr {
+/// Values of the friction law in double precision, which the output computes in.
+template <typename T, std::size_t N>
+std::array<double, N> toDouble(const std::array<T, N>& values) {
+  std::array<double, N> converted{};
+  std::copy(values.begin(), values.end(), converted.begin());
+  return converted;
+}
+
 int getElementVertexId(int localSideId, int localFaceVertexId);
 
 /// the triangle spanned by a face transform, in whichever space the transform maps to
@@ -90,32 +99,32 @@ double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal);
 
+/// The basis functions of the configuration `Cfg` at a point on a fault face, from both sides.
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
-    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                               const geometry::CellTransform& plusTransform,
-                               const geometry::CellTransform& minusTransform);
+PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                                                   const geometry::CellTransform& plusTransform,
+                                                   const geometry::CellTransform& minusTransform);
 
 /// The face basis of the configuration `Cfg` at the point `pointCoords` of the face `side` of the
 /// cell of `transform` (either side of a fault face), in the parametrisation of that cell: the one
 /// the cell writes its traces on the face in.
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const CoordinateT& pointCoords,
-                                       const geometry::CellTransform& transform,
-                                       std::size_t side);
+std::vector<double> getFaceBasisFunctions(const CoordinateT& pointCoords,
+                                          const geometry::CellTransform& transform,
+                                          std::size_t side);
 
 /// The basis functions of the configuration `Cfg` of the two sides at a point, given in the
 /// reference cell of either side
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
+PlusMinusBasisFunctions
     getPlusMinusBasisFunctions(const geometry::CellTransform::VectorEigenT& plusReference,
                                const geometry::CellTransform::VectorEigenT& minusReference);
 
 /// The face basis of the configuration `Cfg` at the point `reference` of the reference cell of
 /// either side, on its face `side`, in the parametrisation of that cell (see above).
 template <typename Cfg>
-BasisValues<Cfg> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
-                                       std::size_t side);
+std::vector<double> getFaceBasisFunctions(const geometry::CellTransform::VectorEigenT& reference,
+                                          std::size_t side);
 
 /**
  * The point of a face closest to a point in space, as a face coordinate: Gauss-Newton on the

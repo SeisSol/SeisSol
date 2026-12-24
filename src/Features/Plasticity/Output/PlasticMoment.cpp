@@ -149,7 +149,7 @@ void addPlasticMoment(const LTS::Layer& layer,
     // integrating over all collocation points suffices
     const real* __restrict qEta = &pstrainCell[tensor::QStressNodal<Cfg>::size()];
 
-    alignas(Alignment) real qEtaQuad[tensor::QEtaNodalProject<Cfg>::size()]{};
+    alignas(Alignment) double qEtaQuad[tensor::QEtaNodalProject<Cfg>::size()]{};
 
     runtime::kernel::plProject krnl;
     krnl.QEtaNodal = runtime::init::QEtaNodal::view(Variant, qEta);

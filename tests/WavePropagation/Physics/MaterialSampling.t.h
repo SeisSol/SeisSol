@@ -87,7 +87,7 @@ TEST_CASE_TEMPLATE("Material at the points of the volume quadrature" * doctest::
     double weights[Points]{};
     seissol::quadrature::tetrahedronQuadrature(points.data(), weights, PerDirection);
     check(init::materialToQuadrature<Cfg>::view::create(
-              const_cast<real*>(init::materialToQuadrature<Cfg>::Values)),
+              const_cast<double*>(init::materialToQuadrature<Cfg>::Values)),
           Points,
           [&](std::size_t point) {
             return std::array<double, 3>{points[point][0], points[point][1], points[point][2]};

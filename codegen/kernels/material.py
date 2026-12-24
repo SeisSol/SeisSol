@@ -22,6 +22,7 @@ import numpy as np
 from kernels.basis import count, dense
 from yateto import Tensor
 from yateto.input import parseJSONMatrixFile
+from yateto.type import Datatype
 
 #: The sets a build can choose between, as the matrix files name them; the
 #: first one is the default.
@@ -121,7 +122,8 @@ def _interpolation(name, aderdg, samples, points, same):
     """The values the samples give at the points of another set.
 
     The samples give a modal field, and the field has a value at every point;
-    at the samples themselves that is the samples again.
+    at the samples themselves that is the samples again. In double precision in
+    every configuration, as the energies that read it.
     """
 
     if same:
@@ -138,6 +140,7 @@ def _interpolation(name, aderdg, samples, points, same):
             if value != 0.0
         },
         alignStride=aderdg.alignStride(name),
+        datatype=Datatype.F64,
     )
 
 

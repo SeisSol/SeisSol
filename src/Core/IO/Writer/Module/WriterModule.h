@@ -85,6 +85,9 @@ class WriterModule : public seissol::Module, private AsyncWriterModule, private 
   private:
   void setUp() override;
 
+  //! The place of the next call among the writes of all outputs (see AsyncWriterExec::ticket).
+  std::uint64_t nextTicket();
+
   // BufferAllocator, forwarding to ASYNC
   int addBuffer(const void* pointer, std::size_t size) override;
   void resizeBuffer(int id, const void* pointer, std::size_t size) override;

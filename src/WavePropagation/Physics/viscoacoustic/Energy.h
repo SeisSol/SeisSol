@@ -74,8 +74,8 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
   template <typename Cfg>
   struct Moments<Cfg, true> {
-    alignas(Alignment) Real<Cfg> ane[tensor::momentQaneQane<Cfg>::size()]{};
-    alignas(Alignment) Real<Cfg> cross[tensor::momentQQane<Cfg>::size()]{};
+    alignas(Alignment) double ane[tensor::momentQaneQane<Cfg>::size()]{};
+    alignas(Alignment) double cross[tensor::momentQQane<Cfg>::size()]{};
   };
 #endif
 
@@ -112,7 +112,7 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
   template <typename Cfg>
   struct AnelasticAtPoints<Cfg, true> {
-    alignas(Alignment) Real<Cfg> values[tensor::dofsAneQP<Cfg>::size()]{};
+    alignas(Alignment) double values[tensor::dofsAneQP<Cfg>::size()]{};
   };
 #endif
 
@@ -132,7 +132,7 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
   }
 
   template <typename Cfg>
-  static Moments<Cfg> pointMoments([[maybe_unused]] const Real<Cfg>* dofsAtPoints,
+  static Moments<Cfg> pointMoments([[maybe_unused]] const double* dofsAtPoints,
                                    [[maybe_unused]] const AnelasticAtPoints<Cfg>& anelastic,
                                    [[maybe_unused]] std::size_t point) {
     Moments<Cfg> moments{};
@@ -140,10 +140,10 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
     if constexpr (Cfg::Solver == SolverType::LinearCKAnelastic) {
       // the views only read, but take their data mutable
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-      const auto dofsFused = init::dofsQP<Cfg>::view::create(const_cast<Real<Cfg>*>(dofsAtPoints));
+      const auto dofsFused = init::dofsQP<Cfg>::view::create(const_cast<double*>(dofsAtPoints));
       const auto dofsAneFused =
           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-          init::dofsAneQP<Cfg>::view::create(const_cast<Real<Cfg>*>(anelastic.values));
+          init::dofsAneQP<Cfg>::view::create(const_cast<double*>(anelastic.values));
       auto aneFused = init::momentQaneQane<Cfg>::view::create(moments.ane);
       auto crossFused = init::momentQQane<Cfg>::view::create(moments.cross);
       for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {

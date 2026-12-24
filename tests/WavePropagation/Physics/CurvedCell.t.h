@@ -46,6 +46,7 @@
 #include "GeneratedCode/tensor.h"
 #include "InterfaceFaces.h"
 #include "MaterialBuilders.h"
+#include "WavePropagation/Output/MassMatrix.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CurvedCell.h"
@@ -518,7 +519,7 @@ void splitVolumeDoesNoWork() {
   setupSplitCell<Cfg, seissol::geometry::IsoparametricFaceTransform>(cell, materialAt, local);
   const auto pairing = energyPairing<Cfg>(base);
 
-  const auto mass = init::M3<Cfg>::view::create(const_cast<real*>(init::M3<Cfg>::Values));
+  const MassMatrix<Cfg> mass;
   for (std::size_t sample = 0; sample < 3; ++sample) {
     alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> dofs{};
     randomField<Cfg>(dofs.data(), rng);
@@ -535,9 +536,7 @@ void splitVolumeDoesNoWork() {
       for (std::size_t q = 0; q < NQ; ++q) {
         double moment = 0.0;
         for (std::size_t l = 0; l < Basis; ++l) {
-          if (mass.isInRange(k, l)) {
-            moment += static_cast<double>(mass(k, l)) * static_cast<double>(viewBuffer(l, q));
-          }
+          moment += mass(k, l) * static_cast<double>(viewBuffer(l, q));
         }
         const double term = static_cast<double>(viewI(k, q)) * pairing[q] * moment;
         work += term;

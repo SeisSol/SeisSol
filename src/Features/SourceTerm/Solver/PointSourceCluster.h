@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <memory>
 
 namespace seissol::kernels {
 class PointSourceCluster {
@@ -40,11 +39,6 @@ class PointSourceCluster {
    */
   virtual void setClock(const double* /*deviceClock*/) {}
   [[nodiscard]] virtual std::size_t size() const = 0;
-};
-
-struct PointSourceClusterPair {
-  std::unique_ptr<kernels::PointSourceCluster> host{nullptr};
-  std::unique_ptr<kernels::PointSourceCluster> device{nullptr};
 };
 
 /**

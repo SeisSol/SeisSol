@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/PreProcessorMacros.h"
+#include "Core/Common/Real.h"
 #include "Core/Common/RunId.h"
 #include "Core/Common/Unit.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -64,10 +65,6 @@
 #include <utils/logger.h>
 #include <vector>
 
-#ifdef ACL_DEVICE
-#include "Core/Common/Real.h"
-#endif
-
 namespace seissol::writer {
 
 namespace {
@@ -90,7 +87,7 @@ static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
 constexpr std::array MomentumComponents{
     std::string_view{"momentumX"}, std::string_view{"momentumY"}, std::string_view{"momentumZ"}};
 
-/// How many reals the second moments of what a cell of the configuration `Cfg` transports take,
+/// How many values the second moments of what a cell of the configuration `Cfg` transports take,
 /// weighted with its column `WeightColumn` (model::EnergyWeightColumn); one, unused, where the
 /// material of the configuration names no such column.
 template <typename Cfg, std::size_t WeightColumn>
@@ -106,9 +103,8 @@ constexpr std::size_t WeightedMomentSize = [] {
 /// weighted with its column `WeightColumn`, by the trilinear mass form: momentQQweighted(I, J) ==
 /// \int_{T_ref} w I_I I_J, with w the column, per fused simulation.
 template <typename Cfg, std::size_t WeightColumn>
-void computeWeightedMoments(const Real<Cfg>* transported, Real<Cfg>* weighted) {
-  using real = Real<Cfg>;
-  alignas(Alignment) real weightData[tensor::energyWeight<Cfg>::size()]{};
+void computeWeightedMoments(const Real<Cfg>* transported, double* weighted) {
+  alignas(Alignment) double weightData[tensor::energyWeight<Cfg>::size()]{};
   auto weightView = init::energyWeight<Cfg>::view::create(weightData);
   const auto transportedView = init::I<Cfg>::view::create(transported);
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
@@ -128,7 +124,7 @@ void computeWeightedMoments(const Real<Cfg>* transported, Real<Cfg>* weighted) {
 
 /// The view of the weighted second moments of computeWeightedMoments.
 template <typename Cfg>
-auto weightedMomentView(Real<Cfg>* weighted) {
+auto weightedMomentView(double* weighted) {
   return init::momentQQweighted<Cfg>::view::create(weighted);
 }
 
@@ -269,7 +265,9 @@ void addVolumeEnergies(const LTS::Layer& layer,
         transported = transportedData;
       }
 
-      alignas(Alignment) real linData[tensor::momentQ<Cfg>::size()];
+      // The moments, and what follows from them, are in double precision in every
+      // configuration: an energy can be small against the terms it is the sum of.
+      alignas(Alignment) double linData[tensor::momentQ<Cfg>::size()];
       auto lin = init::momentQ<Cfg>::view::create(linData);
       // cell integral of what the cell transports: momentQ(0, J) == \int_{T_ref} I_J
       runtime::kernel::momentQCompute krnl;
@@ -277,7 +275,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       krnl.I = runtime::init::I::view(Variant, transported);
       krnl.execute(Variant);
 
-      alignas(Alignment) real quadData[tensor::momentQQ<Cfg>::size()];
+      alignas(Alignment) double quadData[tensor::momentQQ<Cfg>::size()];
       auto quad = init::momentQQ<Cfg>::view::create(quadData);
       // its second moments: momentQQ(I, J) == \int_{T_ref} I_I I_J
       runtime::kernel::momentQQCompute krnl2;
@@ -289,7 +287,8 @@ void addVolumeEnergies(const LTS::Layer& layer,
       // the second moments with that column as the weight, by the trilinear mass form:
       // momentQQweighted(I, J) == \int_{T_ref} w I_I I_J
       constexpr auto WeightColumn = model::EnergyWeightColumn<EnergyComputeT>::Value;
-      [[maybe_unused]] alignas(Alignment) real weightedData[WeightedMomentSize<Cfg, WeightColumn>];
+      [[maybe_unused]] alignas(
+          Alignment) double weightedData[WeightedMomentSize<Cfg, WeightColumn>];
       if constexpr (WeightColumn != model::NoEnergyWeight) {
         computeWeightedMoments<Cfg, WeightColumn>(transported, weightedData);
       }
@@ -354,7 +353,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       // two-step approach: the kernel produces the modal coefficients of the rotated
       // displacement, and the quadratic form against M2 is evaluated here.
 
-      alignas(Alignment) std::array<real, tensor::faceDisplacementSquared<Cfg>::Size>
+      alignas(Alignment) std::array<double, tensor::faceDisplacementSquared<Cfg>::Size>
           faceDisplacementSquared{};
       {
         runtime::kernel::faceDisplacementSquaredCompute evalKrnl;
@@ -496,7 +495,7 @@ void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
   if (isFileOutputEnabled_) {
     // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
     if (checkpointTime.has_value()) {
-      io::writer::file::backUpFile(outputFileName_);
+      io::writer::file::backUpFile(outputFileName_, seissolInstance_.backupTimeStamp());
     }
     std::size_t nameWidth = 0;
     for (const auto& descriptor : energiesStorage_.descriptors()) {

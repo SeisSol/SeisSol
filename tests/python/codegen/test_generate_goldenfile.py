@@ -48,6 +48,7 @@ def _invoke_generate(
     mode="codegen",
     solver=None,
     target=None,
+    host_arch="hsw",
 ):
     """Run generate.py with the given config. Returns CompletedProcess.
 
@@ -69,7 +70,7 @@ def _invoke_generate(
             "--outputDir",
             str(outdir),
             "--host_arch",
-            "hsw",
+            host_arch,
             "--order",
             str(order),
             "--precision",
@@ -526,6 +527,74 @@ class TestSinglePrecisionSmoke:
         assert (tmp_path / "elastic-o3-f32").is_dir()
 
 
+class TestDatatypes:
+    """What the output computes (the energies, the receivers, the output of the
+    faults) is in double precision in every configuration, see kernels.widening."""
+
+    @staticmethod
+    def _datatypes(init_h):
+        """The datatypes of the tensors that an init.h describes, by their names."""
+        return dict(
+            re.findall(
+                r"^ *struct (\w+) : tensor::\1 \{.*?::yateto::Datatype::(\w+)",
+                init_h.read_text(),
+                re.S | re.M,
+            )
+        )
+
+    def test_output_is_in_double_precision(self, tmp_path):
+        result = _invoke_generate(
+            tmp_path,
+            equation="viscoelastic",
+            precision="s",
+            mechanisms=3,
+            solver="linearckanelastic",
+        )
+        assert result.returncode == 0, result.stderr[-1000:]
+        datatypes = self._datatypes(tmp_path / "viscoelastic-m3-o3-f32" / "init.h")
+        for name in [
+            "momentQ",
+            "momentQQ",
+            "momentQQane",
+            "momentQaneQane",
+            "dofsQP",
+            "dofsAneQP",
+            "materialToQuadrature",
+            "faceDisplacementSquared",
+            "QEtaNodalProject",
+            "basisFunctionsAtPoint",
+            "faceBasisAtPoint",
+            "basisFunctionDerivativesAtPoint",
+            "QAtPoint",
+            "QAtFacePoint",
+            "QDerivativeAtPoint",
+            "rotateToFace",
+            "tractionInterpolated",
+            "staticFrictionalWork",
+        ]:
+            assert datatypes[name] == "F64", name
+        # what it reads from the solver
+        for name in [
+            "Q",
+            "Qane",
+            "QEtaNodal",
+            "rotatedFaceDisplacement",
+            "QInterpolatedPlus",
+            "slipInterpolated",
+            "tractionPlusMatrix",
+        ]:
+            assert datatypes[name] == "F32", name
+
+    def test_nothing_is_converted_in_double_precision(self, generated_elastic_o3):
+        """The kernels of the output read the matrices of the solver; only the
+        quadrature rule of the faults has a copy, for its users in C++."""
+        outdir, _ = generated_elastic_o3
+        datatypes = self._datatypes(outdir / "elastic-o3-f64" / "init.h")
+        assert set(datatypes.values()) == {"F64"}
+        copies = {name for name in datatypes if name.endswith("F64")}
+        assert copies == {"quadpointsF64", "quadweightsF64"}
+
+
 # =============================================================================
 # Fused simulations — catches multi-sim layout regressions
 # =============================================================================
@@ -538,6 +607,22 @@ class TestFusedSimsSmoke:
         assert result.returncode == 0, result.stderr[-1000:]
         # Subfolder name suffixes the multi-sim count with -s<N>
         assert (tmp_path / "elastic-o3-f64-s8").is_dir()
+
+    @pytest.mark.parametrize("host_arch", ["hsw", "skx"])
+    def test_space_time_predictor_generates(self, tmp_path, host_arch):
+        """The predictor of a porous medium takes single rows out of the
+        transposed stiffness matrices, which the memory layout for fused
+        simulations stores sparse on all architectures but Haswell."""
+        result = _invoke_generate(
+            tmp_path,
+            equation="poroelastic",
+            solver="stp",
+            order=3,
+            multi_sims=8,
+            host_arch=host_arch,
+        )
+        assert result.returncode == 0, result.stderr[-1000:]
+        assert (tmp_path / "poroelastic-o3-f64-s8").is_dir()
 
 
 # =============================================================================

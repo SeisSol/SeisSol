@@ -34,7 +34,6 @@
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -121,7 +120,7 @@ void setDirections(FaultDirections& directions,
 template <typename Cfg>
 void setRotations(OutputFrame& frame) {
   using namespace seissol::transformations;
-  using RotationMatrixViewT = yateto::DenseTensorView<2, Real<Cfg>, unsigned>;
+  using RotationMatrixViewT = yateto::DenseTensorView<2, double, unsigned>;
 
   const auto& faultDirections = frame.faultDirections;
   const auto& faceNormal = faultDirections.faceNormal;
@@ -142,14 +141,15 @@ void setRotations(OutputFrame& frame) {
     symmetricTensor2RotationMatrix(faceNormal, tangent1, tangent2, rotationMatrixView, 0, 0);
   }
   {
-    // the face-aligned-to-global direction is not part of the output; it is only needed to
-    // obtain its inverse
-    std::array<Real<Cfg>, seissol::tensor::T<Cfg>::size()> faceAlignedToGlbData{};
-    auto faceAlignedToGlb = init::T<Cfg>::view::create(faceAlignedToGlbData.data());
-    auto glbToFaceAligned = init::Tinv<Cfg>::view::create(transform.glbToFaceAlignedData.data());
-
-    seissol::model::getFaceRotationMatrix<Cfg>(
-        faceNormal, tangent1, tangent2, faceAlignedToGlb, glbToFaceAligned);
+    auto glbToFaceAligned =
+        init::rotateToFace<Cfg>::view::create(transform.glbToFaceAlignedData.data());
+    // what a cell transports, which is its state where the flux of the solver is linear
+    seissol::model::detail::writeRotationBlocks<true>(
+        seissol::model::MaterialOf<Cfg>::TransportGroups,
+        faceNormal,
+        tangent1,
+        tangent2,
+        glbToFaceAligned);
   }
 }
 
@@ -190,10 +190,9 @@ std::array<double, 36> stressBetweenFrames(const geometry::FaultFrame& from,
 }
 
 /// the map from the coordinates of the reference face to the ones along the two tangents, inverted
-template <typename Cfg>
-Eigen::Matrix<Real<Cfg>, 2, 2> jacobian2d(const geometry::FaceTransform::JacobianT& faceJacobian,
-                                          const double* tangent1,
-                                          const double* tangent2) {
+Eigen::Matrix2d jacobian2d(const geometry::FaceTransform::JacobianT& faceJacobian,
+                           const double* tangent1,
+                           const double* tangent2) {
   CoordinateT xab{};
   CoordinateT xac{};
   CoordinateT t1{};
@@ -205,7 +204,7 @@ Eigen::Matrix<Real<Cfg>, 2, 2> jacobian2d(const geometry::FaceTransform::Jacobia
     t2[d] = tangent2[d];
   }
 
-  Eigen::Matrix<Real<Cfg>, 2, 2> matrix;
+  Eigen::Matrix2d matrix;
   matrix(0, 0) = MeshTools::dot(t1, xab);
   matrix(0, 1) = MeshTools::dot(t2, xab);
   matrix(1, 0) = MeshTools::dot(t1, xac);
@@ -645,7 +644,7 @@ void ReceiverBasedOutputBuilder::initJacobian2dMatrices() {
     dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
       std::get<FaceTransform<Cfg>>(face.frame.transform).jacobianT2d =
-          jacobian2d<Cfg>(faceJacobian, fault.tangent1.data(), fault.tangent2.data());
+          jacobian2d(faceJacobian, fault.tangent1.data(), fault.tangent2.data());
 
       if (curvedFaces()) {
         // the rupture velocity is taken at the internal quadrature point nearest to the output
@@ -655,7 +654,7 @@ void ReceiverBasedOutputBuilder::initJacobian2dMatrices() {
           auto& point = topology.points[pointId];
           const auto at = quadraturePoint<Cfg>(point.nearestInternalGpIndex);
           const auto frame = geometry::faultFrameAt(*transform, fault, at);
-          std::get<FaceTransform<Cfg>>(point.frame.value().transform).jacobianT2d = jacobian2d<Cfg>(
+          std::get<FaceTransform<Cfg>>(point.frame.value().transform).jacobianT2d = jacobian2d(
               transform->refToSpaceJacobian(at), frame.tangent1.data(), frame.tangent2.data());
         }
       }
