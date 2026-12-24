@@ -97,6 +97,8 @@ template <typename Cfg>
 void straightCell() {
   using real = Real<Cfg>;
   using CurvedCell = initializer::CurvedCell<Cfg>;
+  // for what the cell stores in the precision of the configuration
+  constexpr double Tolerance = std::is_same_v<real, double> ? 1e-13 : 1e-6;
   const auto cell = seissol::geometry::AffineTransform(straightVertices());
   LocalIntegrationData<Cfg> pointwise{};
   LocalIntegrationData<Cfg> constant{};
@@ -114,7 +116,7 @@ void straightCell() {
   CurvedCell::setWeightScale(cell, pointwise.weightScale);
   for (std::size_t point = 0; point < OperatorPointCount<Cfg>; ++point) {
     REQUIRE(pointwise.weightScale[point] ==
-            doctest::Approx(1.0 / std::abs(cell.determinant())).epsilon(1e-13));
+            doctest::Approx(1.0 / std::abs(cell.determinant())).epsilon(Tolerance));
   }
 
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
@@ -143,7 +145,7 @@ void straightCell() {
     CurvedCell::setConstantRotation(matT.data(), constant.faceRotation[side]);
     for (std::size_t i = 0; i < sizeof(pointwise.faceRotation[side]) / sizeof(real); ++i) {
       REQUIRE(pointwise.faceRotation[side][i] ==
-              AbsApprox(constant.faceRotation[side][i]).epsilon(1e-13));
+              AbsApprox(constant.faceRotation[side][i]).epsilon(Tolerance));
     }
   }
 }
@@ -199,7 +201,9 @@ void curvedFace() {
       for (std::size_t row = 0; row < tensor::T<Cfg>::Shape[0]; ++row) {
         for (std::size_t column = 0; column < tensor::T<Cfg>::Shape[1]; ++column) {
           if (viewT.isInRange(row, column)) {
-            REQUIRE(rotations(node, row, column) == AbsApprox(viewT(row, column)).epsilon(1e-7));
+            constexpr double Tolerance = std::is_same_v<real, double> ? 1e-7 : 1e-6;
+            REQUIRE(rotations(node, row, column) ==
+                    AbsApprox(viewT(row, column)).epsilon(Tolerance));
           }
         }
       }
@@ -309,10 +313,11 @@ void linearField() {
   auto viewQ = init::Q<Cfg>::view::create(update.data());
   auto viewExpected = init::I<Cfg>::view::create(expected.data());
   const double scale = std::max(1.0, constant.cwiseAbs().maxCoeff());
+  constexpr double Tolerance = std::is_same_v<real, double> ? 1e-9 : 1e-5;
   for (std::size_t mode = 0; mode < Basis; ++mode) {
     for (std::size_t quantity = 0; quantity < std::min(NQ, Columns); ++quantity) {
       REQUIRE(viewQ(mode, quantity) ==
-              doctest::Approx(viewExpected(mode, quantity)).epsilon(1e-9).scale(scale));
+              doctest::Approx(viewExpected(mode, quantity)).epsilon(Tolerance).scale(scale));
     }
   }
 }

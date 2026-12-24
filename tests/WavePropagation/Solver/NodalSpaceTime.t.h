@@ -322,7 +322,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         double term = 0.0;
         for (std::size_t mode = 0; mode < Basis; ++mode) {
           for (std::size_t step = 0; step < Order; ++step) {
-            load = std::max(load, std::abs(wHat[step] * viewQ(mode, quantity)));
+            load = std::max<double>(load, std::abs(wHat[step] * viewQ(mode, quantity)));
             worst = std::max(worst, std::abs(residual(mode, quantity * Order + step)));
             term = std::max(term, std::abs(deviationTerm(mode, quantity * Order + step)));
           }
