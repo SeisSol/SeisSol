@@ -34,7 +34,7 @@ method combined with ADER time discretization.
 - CMake ≥ 3.20
 - Python ≥ 3.9 with numpy and setuptools
 - MPI (standard ≥ 2.2), HDF5 (parallel), Eigen ≥ 3.4,
-and [easi](https://github.com/SeisSol/easi) ≥ 1.5
+and [easi](https://github.com/SeisSol/easi) ≥ 1.7.1
 - (recommended) ParMETIS or another supported graph partitioning library
 - (recommended) LIBXSMM, PSpaMM, (for GPUs) TensorForge
 

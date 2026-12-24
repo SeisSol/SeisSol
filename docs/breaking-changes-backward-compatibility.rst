@@ -296,3 +296,11 @@ alike. Four names change with that:
 
 The data next to the first of them follow, e.g. ``<prefix>-volume_cell.h5`` in place of
 ``<prefix>_cell.h5``.
+
+The version of easi
+~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+SeisSol does not build with easi 1.5.0 to 1.7.0 any more, since these versions compute some functions
+in ``!FunctionMap`` incorrectly. Use easi 1.7.1 or later, see :ref:`refused_easi`.

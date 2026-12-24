@@ -50,4 +50,27 @@ This problem also occurs, if you use the ImpalaJIT backend for easi on AARCH64-b
 The crash usually happens then when reading material parameters, i.e. around the log messages of ``Computing LTS weights.``, or after ``Begin init model.``.
 
 In this case (and also all other cases by now), it is best to use the Lua backend for easi instead.
-The ImpalaJIT backend is used for ``!Function`` constructs while the Lua backend uses ``!Lua`` constructs. Since easi v1.5.0, a transpiler for ``!Function`` to ``!Lua`` constructs is included.
+The ImpalaJIT backend is used for ``!Function`` constructs while the Lua backend uses ``!Lua`` constructs. easi also translates ``!Function`` to ``!Lua`` constructs; use v1.7.1 or later for that (see :ref:`refused_easi`).
+
+.. _refused_easi:
+
+CMake refuses the installed easi
+--------------------------------
+
+easi 1.5.0 to 1.7.0 translate the functions in ``!FunctionMap`` to Lua, and some of them compute
+something else afterwards, without an error message:
+
+* ``a - b - c`` is computed as ``a - (b - c)``, and ``a - b + c`` as ``a - (b + c)``,
+* ``a / b / c`` is computed as ``a / (b / c)``, and ``a / b * c`` as ``a / (b * c)``,
+* an assignment to an input variable (e.g. ``x = x - 1000;``) has no effect.
+
+SeisSol then uses wrong parameters. For example, the models of TPV101, TPV104 and TPV105 contain
+``x - 15000.0 - 3000.0``, which yields ``x - 12000.0``.
+
+Hence, CMake evaluates such a function with the easi it has found, and stops if the result is wrong.
+In that case, install easi 1.7.1 or later. The version number alone does not tell, as easi 1.7.1
+reports itself to CMake as version 1.7.0.
+
+Simulations that have run with such an easi are affected if a ``!FunctionMap`` of their models
+contains one of these expressions. easi before 1.5.0, as well as easi 1.5 built with
+``IMPALAJIT=ON``, uses ImpalaJIT instead and is not affected.
