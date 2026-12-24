@@ -435,7 +435,9 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
               const auto position = backmap.get(meshId);
               const auto* dofsAllQuantities = ltsStorage.lookup<LTS::Dofs>(position);
               const auto* dofsSingleQuantity =
-                  dofsAllQuantities + QDofSizePadded * (6 + quantity); // velocities
+                  dofsAllQuantities +
+                  QDofSizePadded *
+                      (seissol::model::MaterialT::TractionQuantities + quantity); // velocities
               kernel::projectBasisToVtkFaceFromVolume vtkproj{};
               memory::AlignedArray<real, multisim::NumSimulations> simselect{};
               alignas(Alignment) std::array<real, MaxVtk2dPoints> alignedTarget{};
