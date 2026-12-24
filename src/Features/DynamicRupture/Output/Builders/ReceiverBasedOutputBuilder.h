@@ -11,7 +11,6 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/InputAux.h"
 #include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Numerical/Transformation.h"
 #include "Core/Parallel/MPI.h"
@@ -30,9 +29,7 @@ class ReceiverBasedOutputBuilder {
   virtual ~ReceiverBasedOutputBuilder() = default;
 
   void setMeshReader(const seissol::geometry::MeshReader* reader);
-  void setLtsData(LTS::Storage& userWpStorage,
-                  LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+  void setLtsData(DynamicRupture::Storage& userDrStorage);
 
   void setVariableList(const std::vector<std::size_t>& variables);
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* faceToLtsMap);
@@ -75,8 +72,6 @@ class ReceiverBasedOutputBuilder {
   void placeOnCurvedFaces(Receivers& receivers) const;
 
   const seissol::geometry::MeshReader* meshReader_{nullptr};
-  LTS::Storage* wpStorage_{nullptr};
-  LTS::Backmap* wpBackmap_{nullptr};
   DynamicRupture::Storage* drStorage_{nullptr};
   std::shared_ptr<ReceiverOutputData> outputData_;
   std::vector<std::size_t> variables_;

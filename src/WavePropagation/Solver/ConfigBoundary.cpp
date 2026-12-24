@@ -44,40 +44,11 @@
 // the global data and the families of the device kernels
 #include "Core/Memory/Typedefs.h"
 #include "WavePropagation/Physics/Common.h"
-
-#include <Device/device.h>
-#include <cstdint>
-#include <functional>
-#include <utility>
 #endif
 
 namespace seissol::kernels {
 
 namespace {
-
-#ifdef ACL_DEVICE
-/// Runs `execute` for the device kernel `krnl` of `numElements` elements with the temporary memory
-/// it needs.
-template <typename Kernel, typename F>
-void executeWithTemporaries(Kernel& krnl,
-                            std::size_t numElements,
-                            seissol::parallel::runtime::StreamRuntime& runtime,
-                            F&& execute) {
-  krnl.numElements = numElements;
-  krnl.streamPtr = runtime.stream();
-  void* temporaries = nullptr;
-  if constexpr (Kernel::TmpMaxMemRequiredInBytes > 0) {
-    const auto& device = ::device::DeviceInstance::instance();
-    temporaries = device.api().allocMemAsync(Kernel::TmpMaxMemRequiredInBytes * numElements,
-                                             runtime.stream());
-    krnl.linearAllocator.initialize(static_cast<std::int8_t*>(temporaries));
-  }
-  std::invoke(std::forward<F>(execute));
-  if (temporaries != nullptr) {
-    ::device::DeviceInstance::instance().api().freeMemAsync(temporaries, runtime.stream());
-  }
-}
-#endif
 
 template <typename Cfg>
 constexpr bool CanonicalOfMaterial = !generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost ||
@@ -342,11 +313,12 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
       auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
       auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
       assert(pool != nullptr);
-      kernel::gpu_fromCanonical<Cfg> krnl;
-      krnl.bindGlobals(*pool);
-      krnl.canonicalTrace = const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
-      krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
-      executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(); });
+      fromCanonicalTraces<Cfg>(
+          *pool,
+          const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr()),
+          traces->getDeviceDataPtr(),
+          traces->getSize(),
+          runtime);
     }
   }
 
@@ -374,7 +346,7 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
           krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
           krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
         }
-        executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(family); });
+        executeBatched(krnl, traces->getSize(), runtime, family);
       }
     }
   }
@@ -419,11 +391,11 @@ void ConfigBoundary<Cfg>::computeBatchedCanonical(
     const auto* pool =
         static_cast<const GlobalData<NeighborCfg>*>(devicePools_.at(configIdOf<NeighborCfg>()));
     assert(pool != nullptr);
-    kernel::gpu_toCanonical<NeighborCfg> krnl;
-    krnl.bindGlobals(*pool);
-    krnl.faceTrace = const_cast<const NeighborReal**>(traces->getDeviceDataPtr());
-    krnl.canonicalTrace = canonical->getDeviceDataPtr();
-    executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(); });
+    toCanonicalTraces<NeighborCfg>(*pool,
+                                   const_cast<const NeighborReal**>(traces->getDeviceDataPtr()),
+                                   canonical->getDeviceDataPtr(),
+                                   traces->getSize(),
+                                   runtime);
   }
 #endif
 }

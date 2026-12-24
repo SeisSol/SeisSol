@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_TIMECOEFFICIENTS_H_
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <vector>
 
@@ -32,6 +33,26 @@ struct StateCoefficients {
   [[nodiscard]] const RealT* data() const { return state.data(); }
   [[nodiscard]] RealT* data() { return state.data(); }
 };
+
+/**
+ * The coefficients of the sum of the operations `coefficients`, each taken with its weight in
+ * `weights`: with evaluations at points in time, that of a quadrature over them.
+ */
+template <typename RealT, std::size_t Order>
+[[nodiscard]] StateCoefficients<RealT, Order>
+    weightedSum(const std::vector<StateCoefficients<RealT, Order>>& coefficients,
+                const std::vector<double>& weights) {
+  assert(coefficients.size() == weights.size());
+  StateCoefficients<RealT, Order> sum;
+  for (std::size_t i = 0; i < Order; ++i) {
+    double value = 0;
+    for (std::size_t operation = 0; operation < weights.size(); ++operation) {
+      value += weights[operation] * coefficients[operation].state[i];
+    }
+    sum.state[i] = static_cast<RealT>(value);
+  }
+  return sum;
+}
 
 /**
  * The time basis of a solver whose expansion in time is the one of its state, in the basis `BasisT`

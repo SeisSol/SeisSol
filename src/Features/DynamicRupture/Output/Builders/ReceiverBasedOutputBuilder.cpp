@@ -22,7 +22,6 @@
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Memory/DataCollector.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/Transformation.h"
@@ -38,7 +37,6 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -46,7 +44,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -63,11 +60,7 @@ void ReceiverBasedOutputBuilder::setMeshReader(const seissol::geometry::MeshRead
   localRank_ = Mpi::mpi.rank();
 }
 
-void ReceiverBasedOutputBuilder::setLtsData(LTS::Storage& userWpStorage,
-                                            LTS::Backmap& userWpBackmap,
-                                            DynamicRupture::Storage& userDrStorage) {
-  wpStorage_ = &userWpStorage;
-  wpBackmap_ = &userWpBackmap;
+void ReceiverBasedOutputBuilder::setLtsData(DynamicRupture::Storage& userDrStorage) {
   drStorage_ = &userDrStorage;
 }
 
@@ -87,25 +80,6 @@ ConfigId ReceiverBasedOutputBuilder::configOfFace(std::size_t faultFaceIndex) co
 }
 
 namespace {
-struct GhostElement {
-  std::pair<std::size_t, int> data;
-  std::size_t copy{};
-  std::size_t index{};
-};
-
-template <typename T1, typename T2>
-struct HashPair {
-  std::size_t operator()(const std::pair<T1, T2>& data) const {
-    // Taken from: https://stackoverflow.com/questions/2590677/how-do-i-combine-hash-values-in-c0x
-    // (probably any other lcg-like hash function would work as well)
-    const std::hash<T1> hasher1;
-    const std::hash<T2> hasher2;
-    std::size_t seed = hasher1(data.first);
-    seed ^= hasher2(data.second) + 0x9e3779b9 + (seed << 6U) + (seed >> 2U);
-    return seed;
-  }
-};
-
 void setDirections(FaultDirections& directions,
                    const double* normal,
                    const double* tangent1,
@@ -392,79 +366,7 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
   }
 }
 
-void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
-  const auto& faultInfo = meshReader_->getFault();
-  const auto& elementsInfo = meshReader_->getElements();
-
-  auto& topology = outputData_->topology;
-
-  // the copies of an element are gathered separately; hence, the keys carry the copy, too
-  const auto copyCount = wpBackmap_->copyCount();
-
-  // by the element (with its copy) and the side of the fault face: what a cell writes on that face
-  std::unordered_map<std::pair<std::size_t, std::size_t>,
-                     std::size_t,
-                     HashPair<std::size_t, std::size_t>>
-      elementIndices;
-  std::unordered_map<std::pair<int, std::size_t>, GhostElement, HashPair<int, std::size_t>>
-      elementIndicesGhost;
-
-  // The gather arrays are built per face: a face needs the traces of the time derivatives that both
-  // of its cells write on it, no matter how many output points sit on it.
-  for (auto& face : topology.faces) {
-    assert(faultInfo[face.faultFaceIndex].element.hasValue());
-    const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
-    const auto& element = elementsInfo[elementIndex];
-
-    const auto elementKey = std::pair<std::size_t, std::size_t>(
-        elementIndex * copyCount + face.copy, faultInfo[face.faultFaceIndex].side);
-    if (!elementIndices.contains(elementKey)) {
-      elementIndices[elementKey] = elementIndices.size();
-    }
-    face.deviceDataPlus = elementIndices.at(elementKey);
-
-    const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
-    if (neighborElementIndex.hasValue()) {
-      const auto neighborKey =
-          std::pair<std::size_t, std::size_t>(neighborElementIndex.value() * copyCount + face.copy,
-                                              faultInfo[face.faultFaceIndex].neighborSide);
-      if (!elementIndices.contains(neighborKey)) {
-        elementIndices[neighborKey] = elementIndices.size();
-      }
-    } else {
-      const auto faultSide = faultInfo[face.faultFaceIndex].side;
-      const auto ghostIndex = std::pair<int, std::size_t>(
-          element.neighborRanks[faultSide], element.mpiIndices[faultSide] * copyCount + face.copy);
-      if (!elementIndicesGhost.contains(ghostIndex)) {
-        const auto index = elementIndicesGhost.size();
-        elementIndicesGhost[ghostIndex] =
-            GhostElement{.data = std::pair<std::size_t, int>(elementIndex, faultSide),
-                         .copy = face.copy,
-                         .index = index};
-      }
-    }
-  }
-
-  // the ghost entries are appended behind the local ones, so their offset is only known once all
-  // local elements have been seen
-  for (auto& face : topology.faces) {
-    const auto neighborElementIndex = faultInfo[face.faultFaceIndex].neighborElement;
-    if (neighborElementIndex.hasValue()) {
-      face.deviceDataMinus = elementIndices.at(
-          std::pair<std::size_t, std::size_t>(neighborElementIndex.value() * copyCount + face.copy,
-                                              faultInfo[face.faultFaceIndex].neighborSide));
-    } else {
-      const auto elementIndex = faultInfo[face.faultFaceIndex].element.value();
-      const auto& element = elementsInfo[elementIndex];
-      const auto faultSide = faultInfo[face.faultFaceIndex].side;
-      const auto ghostIndex = std::pair<int, std::size_t>(
-          element.neighborRanks[faultSide], element.mpiIndices[faultSide] * copyCount + face.copy);
-      face.deviceDataMinus = elementIndices.size() + elementIndicesGhost.at(ghostIndex).index;
-    }
-  }
-
-  outputData_->cellCount = elementIndices.size() + elementIndicesGhost.size();
-
+void ReceiverBasedOutputBuilder::initDeviceCollectors([[maybe_unused]] bool elementwise) {
   if constexpr (isDeviceOn()) {
     if (elementwise) {
       // rely on the data that is copied anyways, whatever the configurations of the faces
@@ -472,44 +374,35 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
       outputData_->deviceDataCollector =
           std::make_unique<seissol::parallel::DataCollectorUntyped>(std::vector<void*>{}, 0, true);
     } else {
-      // setup (sparse) index arrays (for receivers)
+      auto& topology = outputData_->topology;
 
-      // the traces of the time derivatives are gathered with one element size, which is the one of
-      // the configuration of the faces: an output holds the receivers of one layer
-      std::optional<ConfigId> facesConfig;
-      for (const auto& face : topology.faces) {
-        const auto config = configOfFace(face.faultFaceIndex);
-        if (facesConfig.has_value() && facesConfig.value() != config) {
-          logError() << "The on-fault receiver output of a GPU build requires all fault faces with "
-                        "receivers to compute in the same configuration.";
+      // The traces of the time derivatives that the cells of both sides write on a face, no matter
+      // how many output points sit on it: a set per configuration of the cells, as they are laid
+      // out in it.
+      std::vector<std::vector<void*>> traces;
+      std::vector<std::size_t> traceBytes;
+      std::map<ConfigId, std::size_t> setOfConfig;
+      for (auto& face : topology.faces) {
+        const auto& position = face.position;
+        auto& layer = drStorage_->layer(position.color);
+        const auto& sideConfigs =
+            layer.var<DynamicRupture::FaceInformation>()[position.cell].sideConfigs;
+        const std::array ofSides{
+            layer.var<DynamicRupture::TimeDerivativePlusDevice>()[position.cell],
+            layer.var<DynamicRupture::TimeDerivativeMinusDevice>()[position.cell]};
+        for (std::size_t side = 0; side < ofSides.size(); ++side) {
+          assert(ofSides[side] != nullptr);
+          const auto set = setOfConfig.try_emplace(sideConfigs[side], traces.size()).first->second;
+          if (set == traces.size()) {
+            traces.emplace_back();
+            traceBytes.push_back(dispatchConfig(sideConfigs[side], [](auto cfg) -> std::size_t {
+              using Cfg = decltype(cfg);
+              return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
+            }));
+          }
+          face.deviceData[side] = {.set = set, .index = traces[set].size()};
+          traces[set].push_back(ofSides[side]);
         }
-        facesConfig = config;
-      }
-      const auto derivativesBytes =
-          dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
-            using Cfg = decltype(cfg);
-            return seissol::kernels::SolverOf<Cfg>::FaceDerivativesSize * sizeof(Real<Cfg>);
-          });
-
-      std::vector<void*> indexPtrs(outputData_->cellCount);
-
-      for (const auto& [elementKey, arrayIndex] : elementIndices) {
-        const auto [key, side] = elementKey;
-        const auto position = wpBackmap_->get(key / copyCount, key % copyCount);
-        const auto config = wpStorage_->layer(position.color).getIdentifier().config;
-        indexPtrs[arrayIndex] = dispatchConfig(config, [&](auto cfg) -> void* {
-          return wpStorage_->lookup<LTS::FaceBuffersDevice>(cfg, position)[side];
-        });
-        assert(indexPtrs[arrayIndex] != nullptr);
-      }
-      for (const auto& [_, ghost] : elementIndicesGhost) {
-        const auto neighbor = ghost.data;
-        const auto arrayIndex = ghost.index + elementIndices.size();
-
-        const auto position = wpBackmap_->get(neighbor.first, ghost.copy);
-        indexPtrs[arrayIndex] =
-            wpStorage_->lookup<LTS::FaceNeighborsDevice>(position)[neighbor.second];
-        assert(indexPtrs[arrayIndex] != nullptr);
       }
 
       // The traces are in the host-accessible memory of the MPI buffers with SEISSOL_USM_MPI=1.
@@ -518,7 +411,7 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
       // data of the step.
       const bool hostAccessible = useMPIUSM() && !outputData_->extraRuntime.has_value();
       outputData_->deviceDataCollector = std::make_unique<seissol::parallel::DataCollectorUntyped>(
-          indexPtrs, derivativesBytes, hostAccessible);
+          traces, traceBytes, hostAccessible);
 
       std::vector<std::vector<void*>> variablePointers;
       std::vector<std::size_t> variableSizes;

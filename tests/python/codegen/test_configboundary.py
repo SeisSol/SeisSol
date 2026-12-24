@@ -11,7 +11,14 @@ other configurations (kernels.configboundary.plans)."""
 from types import SimpleNamespace
 
 import kernels  # noqa: F401 — establish sys.path via conftest
-from kernels.configboundary import Plan, fault_families, plans
+from kernels.configboundary import (
+    RIEMANN_MATERIAL,
+    Plan,
+    fault_exchange,
+    fault_families,
+    plans,
+)
+from yateto.type import Datatype
 
 
 def config(equations, order, simulations=1, precision="d"):
@@ -79,6 +86,43 @@ def test_a_fault_lies_between_solids():
     assert fault_families(elastic, "elastic") == ["poroelastic"]
     assert fault_families(anisotropic, "elastic") == ["poroelastic"]
     assert fault_families(acoustic, "acoustic") == []
+
+
+def test_a_fault_hands_its_state_on_where_another_configuration_can_lie_behind_it():
+    targets = ["cpu", "gpu"]
+
+    def exchanges(*configs):
+        return [
+            fault_exchange(
+                plan,
+                RIEMANN_MATERIAL[config.equations],
+                "double" if config.precision == "d" else "single",
+                targets,
+            )
+            for config, plan in zip(configs, plans(configs))
+        ]
+
+    # a configuration alone, and a solid next to nothing but a fluid: both sides of a fault are
+    # always in the same configuration; a fluid has no friction law
+    assert exchanges(config("elastic", 6)) == [None]
+    assert exchanges(config("elastic", 6), config("acoustic", 4)) == [None, None]
+    assert exchanges(config("acoustic", 6), config("acoustic", 4)) == [None, None]
+
+    # two solids of one family, and of two
+    for first, second in (("elastic", "elastic"), ("viscoelastic", "poroelastic")):
+        for exchange in exchanges(config(first, 6), config(second, 4)):
+            assert exchange.real == exchange.wide == Datatype.F64
+            assert exchange.targets == ("cpu", "gpu")
+
+
+def test_a_fault_hands_its_state_on_in_the_wider_precision():
+    solids = [config("elastic", 6), config("elastic", 4, precision="s")]
+    double, single = (
+        fault_exchange(plan, "elastic", precision, ["cpu"])
+        for plan, precision in zip(plans(solids), ("double", "single"))
+    )
+    assert (double.real, double.wide) == (Datatype.F64, Datatype.F64)
+    assert (single.real, single.wide) == (Datatype.F32, Datatype.F64)
 
 
 def test_families_are_apart_by_their_fused_simulations():

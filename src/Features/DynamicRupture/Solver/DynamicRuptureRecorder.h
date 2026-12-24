@@ -41,8 +41,9 @@ namespace seissol::dr {
 /// Sets the sizes of the scratchpads of the faces of `faces` on a device.
 void sizeFaceScratchpads(DynamicRupture::Storage& faces);
 
-/// Records the batches of the faces of `faces` on a device, each layer in its configuration.
-void recordFaceBatches(DynamicRupture::Storage& faces);
+/// Records the batches of the faces of `faces` on a device, each layer in its configuration; and
+/// those of their sides in another configuration, which are in `sides`.
+void recordFaceBatches(DynamicRupture::Storage& faces, FaultSides::Storage& sides);
 
 } // namespace seissol::dr
 

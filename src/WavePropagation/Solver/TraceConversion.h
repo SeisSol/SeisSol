@@ -10,6 +10,8 @@
 
 #include "Alignment.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/Typedefs.h"
+#include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -17,6 +19,8 @@
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 namespace seissol::kernels {
@@ -47,6 +51,56 @@ void fromCanonicalTrace(const CanonicalReal<Cfg>* canonical, Real<Cfg>* trace) {
   krnl.faceTraceNeighbor = trace;
   krnl.execute();
 }
+
+#ifdef ACL_DEVICE
+/// Runs the device kernel `krnl`, which has all its operands, for a batch of `count` elements on
+/// the stream of `runtime`, with the temporary memory that it takes; of a family, the member
+/// `index`.
+template <typename KernelT, typename... IndexT>
+void executeBatched(KernelT& krnl,
+                    std::size_t count,
+                    parallel::runtime::StreamRuntime& runtime,
+                    IndexT... index) {
+  krnl.numElements = count;
+  krnl.streamPtr = runtime.stream();
+  if constexpr (KernelT::TmpMaxMemRequiredInBytes > 0) {
+    auto temporaries = runtime.memoryHandle<std::int8_t>(KernelT::TmpMaxMemRequiredInBytes * count);
+    krnl.linearAllocator.initialize(temporaries.get());
+    krnl.execute(index...);
+  } else {
+    krnl.execute(index...);
+  }
+}
+
+/// toCanonicalTrace for the `count` traces of a batch on the device, where the constants of the
+/// kernels are in `pool`.
+template <typename Cfg>
+void toCanonicalTraces(const GlobalData<Cfg>& pool,
+                       const Real<Cfg>** traces,
+                       CanonicalReal<Cfg>** canonical,
+                       std::size_t count,
+                       parallel::runtime::StreamRuntime& runtime) {
+  kernel::gpu_toCanonical<Cfg> krnl;
+  krnl.bindGlobals(pool);
+  krnl.faceTrace = traces;
+  krnl.canonicalTrace = canonical;
+  executeBatched(krnl, count, runtime);
+}
+
+/// The same for fromCanonicalTrace.
+template <typename Cfg>
+void fromCanonicalTraces(const GlobalData<Cfg>& pool,
+                         const CanonicalReal<Cfg>** canonical,
+                         Real<Cfg>** traces,
+                         std::size_t count,
+                         parallel::runtime::StreamRuntime& runtime) {
+  kernel::gpu_fromCanonical<Cfg> krnl;
+  krnl.bindGlobals(pool);
+  krnl.canonicalTrace = canonical;
+  krnl.faceTraceNeighbor = traces;
+  executeBatched(krnl, count, runtime);
+}
+#endif
 
 /// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
 /// `converted`, a trace of the configuration `Cfg` of the cell; if the neighbor is of another

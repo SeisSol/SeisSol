@@ -136,7 +136,7 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
         /*timeStepRate=*/1,
         faces.id(),
         std::vector<solver::PickpointPlan>{},
-        data_.globalData().template get<Cfg>(),
+        data_.globalData(),
         &faces,
         faultSides_,
         isDeviceOn() ? data_.frictionLawDevice() : data_.frictionLaw(),

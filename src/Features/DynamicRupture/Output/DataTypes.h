@@ -249,9 +249,13 @@ struct OutputFace {
   /// the frame of the face, which the output at all of its points is given in where it is plane
   OutputFrame frame;
 
-  // gather indices into ReceiverOutputData::deviceDataCollector
-  std::size_t deviceDataPlus{};
-  std::size_t deviceDataMinus{};
+  /// a block in ReceiverOutputData::deviceDataCollector
+  struct GatheredBlock {
+    std::size_t set{};
+    std::size_t index{};
+  };
+  /// what the cells of the plus and of the minus side wrote on the face
+  std::array<GatheredBlock, 2> deviceData{};
 };
 
 /**
@@ -338,10 +342,9 @@ struct ReceiverOutputData {
   bool isActive{false};
   std::optional<int64_t> clusterId;
 
-  /// the derivatives of the cells next to the faces; one element size, so all faces of one
-  /// configuration
+  /// the traces of the time derivatives that the cells next to the faces write on them: a set per
+  /// configuration of the cells, by its id
   std::unique_ptr<parallel::DataCollectorUntyped> deviceDataCollector;
-  std::size_t cellCount{0};
 
   /// the variables of the faces, all gathered by one kernel; null without any
   std::unique_ptr<parallel::DataCollectorUntyped> deviceVariables;
@@ -358,13 +361,13 @@ struct ReceiverOutputData {
   /// the buffer that the work of the host actor reads at the moment; null for the collectors
   const void* gathered{nullptr};
 
-  /// block `index` of the gathered derivatives
-  [[nodiscard]] const void* gatheredData(std::size_t index) const {
+  /// the block `block` of the gathered derivatives
+  [[nodiscard]] const void* gatheredData(const OutputFace::GatheredBlock& block) const {
     if (gathered != nullptr) {
       return deviceDataCollector->get(
-          0, index, static_cast<const std::uint8_t*>(gathered) + dataOffset);
+          block.set, block.index, static_cast<const std::uint8_t*>(gathered) + dataOffset);
     }
-    return deviceDataCollector->get(index);
+    return deviceDataCollector->get(block.set, block.index);
   }
 
   /// the gathered variable of set `set` of face `face`

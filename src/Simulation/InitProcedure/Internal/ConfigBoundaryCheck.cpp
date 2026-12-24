@@ -79,11 +79,10 @@ std::string obstacleToFault(ConfigId first, ConfigId second) {
       return "a fault needs a solid on both sides";
     }
   }
-  if (isDeviceOn()) {
-    return "not supported on GPUs yet";
-  }
   if (dr::faultConvertible(first, second)) {
-    return "";
+    return isDeviceOn() && !dr::deviceFaultConvertible(first, second)
+               ? "their conversion is generated for GPUs with TensorForge only"
+               : "";
   }
   if (configValue(first).numSimulations != configValue(second).numSimulations) {
     return "they fuse a different number of simulations";

@@ -635,7 +635,9 @@ void SyntheticData<Cfg>::initDevice() {
     if (plasticity) {
       kernels::recordPlasticity(ltsStorage_);
     }
-    dr::recordFaceBatches(drStorage_);
+    // (no face has a side in another configuration)
+    FaultSides::Storage otherSides;
+    dr::recordFaceBatches(drStorage_, otherSides);
   }
 }
 

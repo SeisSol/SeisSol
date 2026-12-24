@@ -121,10 +121,10 @@ void OutputManager::setLtsData(LTS::Storage& userWpStorage,
   impl_->setLtsData(userDrStorage);
   initFaceToLtsMap();
   for (auto& output : pickpointOutputs_) {
-    output->setLtsData(userWpStorage, userWpBackmap, userDrStorage, &faceToLtsMap_);
+    output->setLtsData(userDrStorage, &faceToLtsMap_);
   }
   if (elementwise_.has_value()) {
-    ewOutputBuilder_->setLtsData(userWpStorage, userWpBackmap, userDrStorage);
+    ewOutputBuilder_->setLtsData(userDrStorage);
     ewOutputBuilder_->setFaceToLtsMap(&faceToLtsMap_);
   }
 }

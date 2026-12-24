@@ -521,6 +521,7 @@ def main():
         "exteriorMap",
         "exteriorOffset",
         "faceNormal",
+        "faultState",
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
@@ -625,6 +626,8 @@ def main():
         adg.addTraces(generator, targets)
         adg.add_include_tensors(include_tensors)
 
+        riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
+
         # Common kernels
         include_tensors.update(
             kernels.dynamic_rupture.addKernels(
@@ -634,7 +637,9 @@ def main():
                 args.drQuadRule,
                 targets,
                 isOldGpuInterface,
-                conversions=boundaryPlan.canonical_order is not None,
+                exchange=kernels.configboundary.fault_exchange(
+                    boundaryPlan, riemannMaterial, precision, boundaryTargets
+                ),
             )
         )
 
@@ -684,7 +689,6 @@ def main():
         kernels.vtkproject.includeTensors(args.matricesDir, include_tensors)
         kernels.point.addKernels(generator, adg)
 
-        riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
         kernels.configboundary.add_kernels(
             generator,
             adg,
@@ -854,8 +858,22 @@ def main():
                 "coupledCorrector",
                 "gpu_coupledCorrector",
                 # the faces of a fault between two configurations
-                "dynamicRupture::faultStateTrace",
                 "fromFaultCanonical",
+                "gpu_fromFaultCanonical",
+                *(
+                    f"dynamicRupture::{prefix}{kernel}"
+                    for prefix in ("", "gpu_")
+                    for kernel in (
+                        "toFaultState",
+                        "toFaultChange",
+                        "toFaultChangeTrace",
+                        "fromFaultState",
+                        "fromFaultChange",
+                        "fromFaultChangeTrace",
+                        "fromFaultChangeTraceAbsorbing",
+                    )
+                ),
+                "dynamicRupture::gpu_evaluateAndRotateTraceAtInterpolationPoints",
                 # the predictor on the device: the derivatives in time, or in
                 # space and time at once, by one kernel or a chain of them
                 "gpu_derivative",
