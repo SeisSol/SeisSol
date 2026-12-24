@@ -12,7 +12,7 @@ on:
 env:
   # The release branch pins its containers by digest (they are the tags
   # davschneller-gpu-image of 2025-01-28, which master may update)
-  precomputed-hash: ac9003008fab8d88d98979ce2eabb90f641c346e
+  precomputed-hash: e8dcdf720726e77f5a73b760bd19b691c2a48e11
 
 jobs:
   seissol-build-test:
@@ -320,7 +320,7 @@ jobs:
             energies: true
             receivers: true
             fault: false # NYI
-            volume: false
+            volume: true
             surface: false
           - name: tpv13-fused
             equation: elastic
