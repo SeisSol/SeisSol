@@ -30,6 +30,7 @@ import argparse
 import csv
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -2392,23 +2393,26 @@ def compare_fault1d(
 
     step = series["time"][1] - series["time"][0]
     turn = np.eye(3) if rotation is None else np.asarray(rotation)
+    # fused simulations record at the same points, and the waves in a medium that
+    # relaxes take most of the time of the comparison
+    waves = {}
     for position, (names, rows) in volume_receivers:
         distance = (turn.T @ np.asarray(position, dtype=float))[0]
-        found = _volume_deviations(
-            names, rows, step, _turned_fields(problem.radiated(series, distance), turn)
-        )
+        if distance not in waves:
+            waves[distance] = _turned_fields(problem.radiated(series, distance), turn)
+        found = _volume_deviations(names, rows, step, waves[distance])
         for name, value in found.items():
             worst(name, value)
     return deviations
 
 
 def compare_fault1d_energies(
-    problem, series, energies, simulation, area, extent, rotation=None
+    problem, series, energies, simulations, area, extent, rotation=None
 ):
     """The deviations of the energies that the energy output reports
-    (docs/energy-output.rst) for the simulation `simulation` from those of
-    the exact solution, each relative to the largest value of its exact
-    series.
+    (docs/energy-output.rst) for the `simulations` simulations of the run from
+    those of the exact solution, each relative to the largest value of its
+    exact series; the largest ones of all simulations.
 
     On fault1d, the fault slips uniformly over its area A, and the traction
     of the waves it sends out is -H V, the radiation damping of the slip
@@ -2464,13 +2468,11 @@ def compare_fault1d_energies(
     wanted = ("elastic_kinetic_energy", "elastic_strain_energy")
     if problem.relaxation is not None:
         exact.update(
-            _relaxing_energies(
-                problem, series, energies, simulation, area, extent, rotation
-            )
+            _relaxing_energies(problem, series, energies, area, extent, rotation)
         )
-    elif all((name, simulation) in energies for name in wanted):
+    elif all((name, 0) in energies for name in wanted):
         # at the times of the output only, by Gauss-Legendre on either side
-        times = np.asarray(energies[(wanted[0], simulation)][0])
+        times = np.asarray(energies[(wanted[0], 0)][0])
         kinetic, strain = np.zeros(times.size), np.zeros(times.size)
         momentum, magnitude = np.zeros((times.size, 3)), np.zeros(times.size)
         nodes, weights = np.polynomial.legendre.leggauss(96)
@@ -2500,9 +2502,10 @@ def compare_fault1d_energies(
         for axis, name in enumerate(("momentumX", "momentumY", "momentumZ")):
             exact[name] = (times, momentum[:, axis], float(np.max(magnitude)))
     deviations = {}
-    for name, values in exact.items():
+    for name, simulation in itertools.product(exact, range(simulations)):
         if (name, simulation) not in energies:
             raise SystemExit(f"the energy output holds no {name}")
+        values = exact[name]
         times, measured = energies[(name, simulation)]
         if isinstance(values, tuple):
             # at the times of the output it gives, which are among those of the output
@@ -2521,7 +2524,7 @@ def compare_fault1d_energies(
     return deviations
 
 
-def _relaxing_energies(problem, series, energies, simulation, area, extent, rotation):
+def _relaxing_energies(problem, series, energies, area, extent, rotation):
     """The energies of the energy output within the column, of media whose
     shear wave relaxes (see fault1d.Relaxation), at the times of the output
     until the first front reaches an end of the column: the outflow planes
@@ -2550,10 +2553,10 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     import numpy as np
 
     kinetic_names = ("elastic_kinetic_energy", "poroelastic_kinetic_energy")
-    present = [name for name in kinetic_names if (name, simulation) in energies]
+    present = [name for name in kinetic_names if (name, 0) in energies]
     if not present:
         return {}
-    output = np.asarray(energies[(present[0], simulation)][0])
+    output = np.asarray(energies[(present[0], 0)][0])
     leave = min(
         abs(extent[0]) / problem.left.shear_speed,
         abs(extent[1]) / problem.right.shear_speed,
@@ -2732,12 +2735,17 @@ def compare_front(front, step, fault_receivers, volume_receivers):
     import numpy as np
 
     deviations = {}
+    # by the points, which fused simulations share, and the end times
+    solutions = {}
 
     def solve(point, rows, time):
         """The problem at the point, its solution, and the rows up to the
         time to which it holds."""
-        problem = front.problem_at(point)
-        series = problem.solve(rows[-1][time], step)
+        key = (*point, rows[-1][time])
+        if key not in solutions:
+            problem = front.problem_at(point)
+            solutions[key] = problem, problem.solve(rows[-1][time], step)
+        problem, series = solutions[key]
         rate = series["slip-rate"]
         slipping = np.flatnonzero(rate > 0.0)
         # the time from the rupture time on to the first slip, before which
@@ -3171,6 +3179,16 @@ def _simulations(names, rows):
     return simulations
 
 
+def _of_all(simulations):
+    """The fault and the volume receivers of all fused simulations together: held
+    against the exact solution, the worst of them counts, and what they have in
+    common is computed once."""
+    return (
+        [receiver for faults, _ in simulations for receiver in faults],
+        [receiver for _, volumes in simulations for receiver in volumes],
+    )
+
+
 def _worst(found):
     """The largest deviation per quantity over several comparisons."""
     deviations = {}
@@ -3524,10 +3542,7 @@ def _command_exact(args):
                     f"{model.name} is neither uniform ({uniform}) nor a forced "
                     f"rupture front ({reason})"
                 ) from reason
-            deviations = _worst(
-                compare_front(front, step, faults, volumes)
-                for faults, volumes in simulations
-            )
+            deviations = compare_front(front, step, *_of_all(simulations))
         else:
             problem = fault1d.Problem(rupture, fault, left, right, rotation=rotation)
             if problem.relaxation is not None:
@@ -3543,9 +3558,8 @@ def _command_exact(args):
             end = max([times[-1]] + [max(t) for t, _ in (energies or {}).values()])
             series = problem.solve(math.ceil(end / step) * step, step)
             indices = [round(t / step) for t in times]
-            deviations = _worst(
-                compare_fault1d(problem, series, indices, faults, volumes, rotation)
-                for faults, volumes in simulations
+            deviations = compare_fault1d(
+                problem, series, indices, *_of_all(simulations), rotation
             )
             elementwise = work / f"{prefix}-fault.xdmf"
             if elementwise.exists():
@@ -3575,21 +3589,10 @@ def _command_exact(args):
                 origin = (spec["origin"] or [-0.5 * spec["size"][0]])[0]
                 extent = (origin, origin + spec["size"][0])
                 area = spec["size"][1] * spec["size"][2]
-                deviations = _worst(
-                    [deviations]
-                    + [
-                        compare_fault1d_energies(
-                            problem,
-                            series,
-                            energies,
-                            simulation,
-                            area,
-                            extent,
-                            rotation,
-                        )
-                        for simulation in range(len(simulations))
-                    ]
+                found = compare_fault1d_energies(
+                    problem, series, energies, len(simulations), area, extent, rotation
                 )
+                deviations = _worst([deviations, found])
     except fault1d.Unsupported as reason:
         raise SystemExit(f"the case has no exact solution here: {reason}") from reason
 
