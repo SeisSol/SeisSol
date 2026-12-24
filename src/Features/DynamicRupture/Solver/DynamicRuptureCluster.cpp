@@ -14,7 +14,6 @@
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
-#include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Monitoring/Metric.h"
@@ -24,7 +23,6 @@
 #include "Core/Parallel/Trace.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
-#include "Core/TimeStepping/Actor/ActorStateStatistics.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
@@ -80,18 +78,14 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     DynamicRupture::Layer* layerData,
     const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
     monitoring::FlopCounter& flopCounter,
-    LoopStatistics* loopStatistics,
-    DeviceTimeline* deviceTimeline,
-    ActorStateStatistics* actorStateStatistics)
+    const ClusterContext& context)
     : FaceCluster(maxTimeStepSize,
                   timeStepRate,
                   layerData,
                   "dr",
                   /*faces=*/true,
                   profilingId,
-                  loopStatistics,
-                  deviceTimeline,
-                  actorStateStatistics),
+                  context),
       flopCounter_(flopCounter), globalData_(globalData), layerData_(layerData),
       frictionSolver_(dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactory)) {
   assert(layerData_ != nullptr);

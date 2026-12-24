@@ -301,6 +301,9 @@ class TimeManager {
   //! What the device and the threads did in all epochs so far.
   [[nodiscard]] const EpochActivity& totalEpochActivity() const { return totalActivity_; }
 
+  /// what the device does for the clusters, as far as it times that
+  [[nodiscard]] DeviceTimeline& deviceTimeline() { return deviceTimeline_; }
+
   //! The time this rank spent in the compute kernels so far.
   [[nodiscard]] double kernelTime() const { return loopStatistics_.kernelTime(); }
 

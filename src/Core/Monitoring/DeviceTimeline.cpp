@@ -7,7 +7,6 @@
 
 #include "DeviceTimeline.h"
 
-#include "Core/Monitoring/DeviceTimer.h"
 #include "Core/Parallel/Trace.h"
 
 #include <algorithm>
@@ -35,16 +34,15 @@ namespace seissol {
 namespace {
 #ifdef ACL_DEVICE
 device::AbstractAPI& api() { return device::DeviceInstance::instance().api(); }
-
-// whether the device puts its kernels into the trace
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-bool kernelTrace = false;
 #endif
 } // namespace
 
 DeviceTimeline::~DeviceTimeline() { release(); }
 
-bool DeviceTimeline::active() { return DeviceTimer::available() && DeviceTimer::enabled(); }
+void DeviceTimeline::setUp(bool available, bool enabled) {
+  available_ = available;
+  enabled_ = enabled;
+}
 
 void DeviceTimeline::startKernelTrace([[maybe_unused]] bool requested) {
 #ifdef ACL_DEVICE
@@ -72,7 +70,7 @@ void DeviceTimeline::startKernelTrace([[maybe_unused]] bool requested) {
                             monitoring::Trace::time(begin),
                             monitoring::Trace::time(end));
   });
-  kernelTrace = tracing;
+  kernelTrace_ = tracing;
   if (tracing) {
     logInfo() << "The trace takes each kernel and wait of the device.";
   } else {
@@ -84,9 +82,9 @@ void DeviceTimeline::startKernelTrace([[maybe_unused]] bool requested) {
 
 void DeviceTimeline::stopKernelTrace() {
 #ifdef ACL_DEVICE
-  if (kernelTrace) {
+  if (kernelTrace_) {
     api().traceDevice({});
-    kernelTrace = false;
+    kernelTrace_ = false;
   }
 #endif
 }

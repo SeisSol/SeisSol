@@ -12,13 +12,12 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/DeviceTimer.h"
 #include "Core/Monitoring/FlopCounter.h"
-#include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
-#include "Core/TimeStepping/Actor/ActorStateStatistics.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/ClusterClock.h"
+#include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
 #include "Features/DynamicRupture/Output/PickpointOutput.h"
 #include "Features/DynamicRupture/Output/PickpointSampling.h"
@@ -61,9 +60,7 @@ class DynamicRuptureCluster : public FaceCluster {
                         DynamicRupture::Layer* layerData,
                         const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
                         monitoring::FlopCounter& flopCounter,
-                        LoopStatistics* loopStatistics,
-                        DeviceTimeline* deviceTimeline,
-                        ActorStateStatistics* actorStateStatistics);
+                        const ClusterContext& context);
 
   ~DynamicRuptureCluster() override = default;
 

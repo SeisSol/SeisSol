@@ -17,15 +17,13 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
-#include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/FlopCounter.h"
-#include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
-#include "Core/TimeStepping/Actor/ActorStateStatistics.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/CellStage.h"
+#include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
@@ -72,9 +70,7 @@ class WaveCluster : public CellCluster {
               bool printProgress,
               LTS::Layer* clusterData,
               const Setup& setup,
-              LoopStatistics* loopStatistics,
-              DeviceTimeline* deviceTimeline,
-              ActorStateStatistics* actorStateStatistics);
+              const ClusterContext& context);
 
   ~WaveCluster() override = default;
 

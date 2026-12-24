@@ -23,17 +23,16 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
-#include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/Parallel/Trace.h"
-#include "Core/TimeStepping/Actor/ActorStateStatistics.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/CellCluster.h"
 #include "Core/TimeStepping/Compute/CellStage.h"
+#include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Solver/Interface.h"
@@ -73,9 +72,7 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
                               bool printProgress,
                               LTS::Layer* clusterData,
                               const Setup& setup,
-                              LoopStatistics* loopStatistics,
-                              DeviceTimeline* deviceTimeline,
-                              ActorStateStatistics* actorStateStatistics)
+                              const ClusterContext& context)
     : CellCluster(clusterId,
                   globalClusterId,
                   profilingId,
@@ -83,9 +80,7 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
                   timeStepRate,
                   printProgress,
                   clusterData,
-                  loopStatistics,
-                  deviceTimeline,
-                  actorStateStatistics),
+                  context),
       flopCounter_(setup.flopCounter), configBoundary_(setup.configs),
       globalData_(setup.globalData.template get<Cfg>()),
       gravitationalAcceleration_(setup.gravitationalAcceleration) {

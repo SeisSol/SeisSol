@@ -83,7 +83,7 @@ void DynamicRuptureClusterFactory::prepare(
 std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
     std::size_t layerId,
     const seissol::initializer::ClusterLayout& clusterLayout,
-    const solver::ClusterMonitoring& monitoring) {
+    const solver::ClusterContext& context) {
   auto& layer = storage_.layer(layerId);
   const auto clusterId = layer.getIdentifier().lts;
   return dispatchConfig(layer.getIdentifier().config,
@@ -98,9 +98,7 @@ std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
                               &layer,
                               frictionLaw_,
                               run_.flopCounter(),
-                              monitoring.loopStatistics,
-                              monitoring.deviceTimeline,
-                              monitoring.actorStateStatistics);
+                              context);
                         });
 }
 

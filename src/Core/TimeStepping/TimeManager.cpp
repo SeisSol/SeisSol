@@ -148,8 +148,8 @@ void reportClusterDependencies(LTS::Storage& ltsStorage, const HaloCommunication
   }
 }
 
-/// sets up the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
-void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
+/// the priorities of the streams of the clusters (SEISSOL_STREAM_PRIORITIES)
+parallel::runtime::StreamPriorities streamPriorities(utils::Env& env, std::size_t clusterCount) {
   const auto value = env.get<std::string>("STREAM_PRIORITIES", "none");
   auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
   if (!priorities.has_value()) {
@@ -158,22 +158,21 @@ void setUpStreamPriorities(utils::Env& env, std::size_t clusterCount) {
     priorities = parallel::runtime::streamPrioritiesFromString("none", clusterCount);
   }
   if (priorities.value().mode == parallel::runtime::StreamPriorityMode::None) {
-    parallel::runtime::useStreamPriorities(priorities.value());
-    return;
+    return priorities.value();
   }
   if (!isDeviceOn()) {
     logWarning() << "SEISSOL_STREAM_PRIORITIES only applies to the streams of a GPU.";
-    return;
+    return {};
   }
   if (parallel::runtime::hsaQueues().count > 0) {
     logWarning() << "With HSA queues, their priorities apply (SEISSOL_HSA_QUEUE_PRIORITIES), not"
                  << "SEISSOL_STREAM_PRIORITIES.";
-    return;
+    return {};
   }
-  parallel::runtime::useStreamPriorities(priorities.value());
   logInfo() << "The streams of the clusters have priorities:"
             << parallel::runtime::describeStreamPriorities(priorities.value())
             << "(SEISSOL_STREAM_PRIORITIES).";
+  return priorities.value();
 }
 
 } // namespace
@@ -187,9 +186,15 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   std::vector<std::unique_ptr<GhostCluster>> ghostClusters;
 
   setUpHostScheduling();
-  setUpStreamPriorities(run_.env(), clusterLayout.globalClusterCount);
-  DeviceTimer::available() = DeviceTimer::canTimeEvents();
-  DeviceTimer::enabled() = useDeviceLoopStatistics(run_.env());
+  const auto priorities = streamPriorities(run_.env(), clusterLayout.globalClusterCount);
+  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), useDeviceLoopStatistics(run_.env()));
+  const auto clusterContext = [&](std::size_t profilingId) {
+    return ClusterContext{.loopStatistics = &loopStatistics_,
+                          .deviceTimeline = &deviceTimeline_,
+                          .actorStateStatistics =
+                              &actorStateStatisticsManager_.addCluster(profilingId),
+                          .streamPriorities = priorities};
+  };
 
   // store the time stepping
   this->clusterLayout_ = clusterLayout;
@@ -233,13 +238,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
     // the cluster computes in the configuration of its layer, with the numerics of the factory
     auto& cluster = cellClusters_.emplace_back(cellClusterFactory.makeCluster(
-        layer,
-        clusterLayout,
-        printProgress,
-        ClusterMonitoring{.loopStatistics = &loopStatistics_,
-                          .deviceTimeline = &deviceTimeline_,
-                          .actorStateStatistics =
-                              &actorStateStatisticsManager_.addCluster(profilingId)}));
+        layer, clusterLayout, printProgress, clusterContext(profilingId)));
 
     const auto clusterSize = layer.size();
     const auto dynRupSize = faceCount(layer.id());
@@ -311,13 +310,8 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
 
       const auto clusterId = layer.getIdentifier().lts;
       const auto profilingId = layer.id();
-      auto& cluster = faceClusters_.emplace_back(factory->makeCluster(
-          layer.id(),
-          clusterLayout,
-          ClusterMonitoring{.loopStatistics = &loopStatistics_,
-                            .deviceTimeline = &deviceTimeline_,
-                            .actorStateStatistics =
-                                &actorStateStatisticsManager_.addCluster(profilingId)}));
+      auto& cluster = faceClusters_.emplace_back(
+          factory->makeCluster(layer.id(), clusterLayout, clusterContext(profilingId)));
 
       cluster->setPriority(cellCluster->getPriority());
       clusterSizes_.push_back(ClusterSize{.cluster = cluster.get(),
@@ -516,7 +510,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
             << "(SEISSOL_SUPERSTEP_BRANCHES=1); on some HIP installations, they computed other"
             << "results than the runs without recordings.";
       }
-      if (DeviceTimeline::active()) {
+      if (deviceTimeline_.active()) {
         superStepTimer_ = std::make_unique<DeviceTimer>(
             nullptr, &deviceTimeline_, DeviceTimeline::Kind::SuperSteps);
         superStepTimer_->setTrace([] { return std::string("super-timesteps"); }, "super-timestep");
@@ -1037,7 +1031,7 @@ json::Value TimeManager::printComputationTime() {
   // collective)
   std::array<int, 2> timed{1, 1};
 #ifdef ACL_DEVICE
-  timed = {DeviceTimer::available() ? 1 : 0, DeviceTimer::enabled() ? 1 : 0};
+  timed = {deviceTimeline_.available() ? 1 : 0, deviceTimeline_.enabled() ? 1 : 0};
 #endif
   Mpi::mpi.allreduceContainer(timed, MPI_MIN);
   kernelTimesKnown_ = timed[0] != 0 && timed[1] != 0;
@@ -1112,13 +1106,13 @@ json::Value TimeManager::printActivity() const {
   const auto threadLoops =
       statistics::parallelSummary(capacity > 0 ? total.threadLoops / capacity : 0.0);
   // with a device, the threads may run no loops at all
-  if (!DeviceTimeline::active() || threadLoops.max > 0) {
+  if (!deviceTimeline_.active() || threadLoops.max > 0) {
     logInfo() << "Time the threads spent in loops:" << 100 * threadLoops.mean
               << "% (mean over all ranks; minimum" << 100 * threadLoops.min << "%)";
   }
   activity["threadLoops"] = monitoring::toJson(threadLoops);
 
-  if (DeviceTimeline::active()) {
+  if (deviceTimeline_.active()) {
     const auto share = [&](double time) {
       return statistics::parallelSummary(total.device.span > 0 ? time / total.device.span : 0.0);
     };
@@ -1238,7 +1232,7 @@ void TimeManager::freeDynamicResources() {
       logInfo() << "Host time of the super-timesteps: run directly" << times[0] << "s, replayed"
                 << times[1] << "s, recorded" << times[2] << "s, of that ending the recordings"
                 << times[3] << "s (maximum over all ranks)";
-      if (DeviceTimeline::active()) {
+      if (deviceTimeline_.active()) {
         // from where each could start on the device to where it had run; the steps run directly
         // count in the loop statistics
         auto deviceTimes = superStepDeviceTimes_;
