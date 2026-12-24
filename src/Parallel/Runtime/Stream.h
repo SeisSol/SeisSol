@@ -27,7 +27,7 @@ class ManagedStream {
   ManagedStream();
 
   ManagedStream(const ManagedStream&) = delete;
-  auto operator=(const ManagedStream&) = delete;
+  auto operator=(const ManagedStream&) -> ManagedStream& = delete;
 
   ManagedStream(ManagedStream&& old) noexcept : streamPtr_(old.streamPtr_) {}
 
@@ -49,7 +49,7 @@ class ManagedEvent {
   ManagedEvent();
 
   ManagedEvent(const ManagedEvent&) = delete;
-  auto operator=(const ManagedEvent&) = delete;
+  auto operator=(const ManagedEvent&) -> ManagedEvent& = delete;
 
   ManagedEvent(ManagedEvent&& old) noexcept : eventPtr_(old.eventPtr_) {}
 
@@ -272,7 +272,7 @@ class StreamMemoryHandle {
       : data_(runtime.allocMemory<T>(count)), runtime_(runtime) {}
 
   StreamMemoryHandle(const StreamMemoryHandle&) = delete;
-  auto operator=(const StreamMemoryHandle& stream) = delete;
+  auto operator=(const StreamMemoryHandle& stream) -> StreamMemoryHandle& = delete;
 
   StreamMemoryHandle(StreamMemoryHandle&&) = default;
   auto operator=(StreamMemoryHandle&& stream) -> StreamMemoryHandle& = default;

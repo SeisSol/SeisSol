@@ -56,7 +56,7 @@ For the GPU version, the following packages need to be installed as well:
 
 - A GPU runtime model.
 
-  - CUDA (>= 11.8) for NVIDIA GPUs
+  - CUDA (>= 11.8; with TensorForge: >= 12.4) for NVIDIA GPUs
   - ROCm with HIP (>= 6.0.0) for AMD GPUs
   - SYCL: either AdaptiveCpp (>= 23.10) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.0)
 - gemmforge (>= 0.0.218, for NVIDIA, AMD and Intel GPUs)
