@@ -2218,3 +2218,75 @@ seissol_add_comparison(
     CANDIDATE lts-rate2-commthread-mpi2
     TOLERANCE 0
     LABELS "bitwise;mpi;lts;commthread")
+
+# ---------------------------------------------------------------------------
+# The receivers in HDF5 files instead of a text file each. A table there holds
+# the receivers of all ranks, a row for each of them and each simulation, and
+# columns beside it state what the header of a text file does; run_case.py writes
+# the text files from them, which have to be those of SeisSol to the byte. The
+# tables grow by several writes, of 7 (volume) and 5 (fault) samples, which do
+# not divide the samples of the run. In a run of a solid and a fluid, receivers
+# differ in what they record, and the ones of each go into a table of their own.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_HDF5_RECEIVERS
+    "Output.ReceiverFormat='hdf5'"
+    "Output.ReceiverOutputInterval=4.2724609375e-04")
+set(SEISSOL_HDF5_FAULTRECEIVERS
+    "Pickpoint.format='hdf5'"
+    "Pickpoint.outputinterval=3.0517578125e-04")
+seissol_add_minitest(
+    NAME smoke-box48-hdf5-mpi4
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    RANKS 4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET ${SEISSOL_HDF5_RECEIVERS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;hdf5")
+seissol_add_comparison(
+    NAME bitwise-box48-hdf5-mpi4
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;hdf5")
+seissol_add_rupture(NAME rupture-lsw-hdf5-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4 NO_SNAPSHOT
+                    SET ${SEISSOL_HDF5_RECEIVERS} ${SEISSOL_HDF5_FAULTRECEIVERS}
+                    LABELS "mpi;hdf5")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-hdf5-mpi4
+    REFERENCE rupture-lsw
+    CANDIDATE rupture-lsw-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;hdf5")
+seissol_add_rupture(NAME rupture-lsw-copies-hdf5 FL 16 FAULT fault-lsw.yaml NO_SNAPSHOT
+                    SET "equations.SimCount=${SEISSOL_COPIES_SIMULATIONS}"
+                        ${SEISSOL_HDF5_RECEIVERS} "Output.receiversamplechunk=3"
+                        ${SEISSOL_HDF5_FAULTRECEIVERS} "Pickpoint.samplechunk=4"
+                    LABELS "copies;hdf5")
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-copies-hdf5
+    REFERENCE rupture-lsw-copies
+    CANDIDATE rupture-lsw-copies-hdf5
+    TOLERANCE 0
+    LABELS "bitwise;copies;dr;hdf5")
+seissol_add_minitest(
+    NAME interaction-elastic-o6-f64-acoustic-o4-f64-hdf5-mpi4
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-fluid.yaml
+    STEPS 20
+    RANKS 4
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'" ${SEISSOL_HDF5_RECEIVERS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;interaction;hdf5")
+seissol_add_comparison(
+    NAME bitwise-interaction-hdf5-mpi4
+    REFERENCE interaction-elastic-o6-f64-acoustic-o4-f64
+    CANDIDATE interaction-elastic-o6-f64-acoustic-o4-f64-hdf5-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;interaction;hdf5")

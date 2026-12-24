@@ -349,13 +349,18 @@ RUN_ID = re.compile(
 )
 
 
-def output_bytes(path):
+def output_bytes(path, without=()):
     """Read an output file without the ID of the run that wrote it.
 
     Two runs that compute the same write the same bytes then, and so do a run
-    and a reference stored before SeisSol wrote run IDs.
+    and a reference stored before SeisSol wrote run IDs. The lines of the header
+    of a receiver that state one of the names in `without` are left out as well.
     """
-    return RUN_ID.sub(b"", path.read_bytes())
+    content = RUN_ID.sub(b"", path.read_bytes())
+    for name in without:
+        line = rb"(?m)^# " + re.escape(name.encode()) + rb"\b[^\n]*\n"
+        content = re.sub(line, b"", content)
+    return content
 
 
 def read_receiver(path):
@@ -442,6 +447,126 @@ def read_receiver_header(path):
         if len(parts) >= 2:
             header[parts[0]] = parts[1:]
     return header
+
+
+# the HDF5 files of the receivers, by the kind of their text files: the end of the name of the
+# file, the group in it, and the column with the numbers of the receivers, counted from zero
+HDF5_RECEIVERS = {
+    "receiver": ("receivers", "PointId"),
+    "faultreceiver": ("faultreceivers", "ReceiverId"),
+}
+
+# what the header of a text file states about a receiver, but not the table of its kind
+UNKNOWN_TO_HDF5 = {"receiver": ("cell-global-id",), "faultreceiver": ()}
+
+
+def write_receivers_from_hdf5(directory, name):
+    """Write the receivers of the HDF5 files of a run as the text files that SeisSol writes
+    otherwise, for all that reads them from these.
+
+    The format is the one of SeisSol to the byte, so that a comparison with a run that wrote text
+    files holds every value and all that the columns beside a table state about a receiver. A
+    receiver with fewer samples than the longest one of its table ends in rows without a time,
+    which are left out. Returns what is wrong with the files.
+    """
+    import h5py
+    import numpy as np
+
+    problems = []
+    for kind, (group_name, number_name) in HDF5_RECEIVERS.items():
+        path = directory / f"{name}-{group_name}.h5"
+        if not path.exists():
+            continue
+        tables, counts, columns = {}, {}, {}
+        with h5py.File(path, "r") as handle:
+            for key, values in handle[group_name].items():
+                if not isinstance(values, h5py.Dataset):
+                    # (the group holds the types of its datasets as well)
+                    continue
+                table = re.fullmatch(r"group(\d+)", key)
+                if table is None:
+                    columns[key] = values[:]
+                else:
+                    tables[int(table[1])] = values[:]
+                    counts[int(table[1])] = values.attrs["NumberOfPoints"].item()
+
+        rows = [tuple(map(int, row)) for row in columns["Index"]]
+        held = {table: values.shape[1] for table, values in tables.items()}
+        if held != counts or sorted(rows) != sorted(
+            (table, row) for table, count in counts.items() for row in range(count)
+        ):
+            problems.append(
+                f"{path.name}: its tables hold {held} rows, state {counts}, and have "
+                f"{len(rows)} in Index"
+            )
+            continue
+
+        # the rows of the simulations of each receiver
+        receivers = {}
+        for entry, number in enumerate(columns[number_name]):
+            simulation = int(columns["SimulationIndex"][entry])
+            receivers.setdefault(int(number) + 1, {})[simulation] = entry
+        for number, simulations in sorted(receivers.items()):
+            entries = [entry for _, entry in sorted(simulations.items())]
+            samples = []
+            for entry in entries:
+                table, row = rows[entry]
+                values = tables[table][:, row]
+                samples.append(values[np.isfinite(values["Time"])])
+            text = _receiver_text(
+                kind, number, columns, entries, sorted(simulations), samples
+            )
+            (directory / f"{name}-{kind}-{number:05d}.dat").write_bytes(text.encode())
+    return problems
+
+
+def _receiver_text(kind, number, columns, entries, simulations, samples):
+    """The text file of the receiver of the kind `kind` and the number `number`, whose
+    simulations are in the rows `entries` of the columns beside the table and have the samples
+    `samples` (ReceiverWriter::writeHeader and planText, OutputManager::initPickpointOutput and
+    takePickpointText)."""
+    names = list(samples[0].dtype.names)
+    if len(simulations) > 1:
+        names.insert(1, "SimulationIndex")
+    position = columns["Coordinates"][entries[0]]
+    if kind == "receiver":
+        lines = [
+            f'TITLE = "Temporal Signal for receiver number {number:05d}"',
+            "VARIABLES = " + ",".join(f'"{name}"' for name in names),
+        ]
+        lines += [f"# x{d + 1}       {position[d]:.12e}" for d in range(3)]
+    else:
+        lines = [
+            f'TITLE = "Temporal Signal for fault receiver number {number}"',
+            "VARIABLES = " + " ,".join(f'"{name}"' for name in names),
+        ]
+        lines += [f"# x{d + 1}\t{position[d]:.16e}" for d in range(3)]
+        for label, column in (
+            ("face-global-id", "FaceId"),
+            ("plus-cell-global-id", "PlusCellId"),
+            ("plus-face-side", "PlusFaceSide"),
+            ("minus-cell-global-id", "MinusCellId"),
+            ("minus-face-side", "MinusFaceSide"),
+        ):
+            lines.append(f"# {label}\t{columns[column][entries[0]]}")
+        for component, label in enumerate(("P_0", "T_s", "T_d")):
+            stresses = [
+                f"{columns['InitialStress'][entry][component]:.16e}"
+                for entry in entries
+            ]
+            lines.append("\t".join([f"# {label}"] + stresses))
+
+    for sample in zip(*samples):
+        for simulation, values in zip(simulations, sample):
+            digits = 15 if kind == "receiver" else 16
+            row = [f"{value:.{digits}e}" for value in values.item()]
+            if len(simulations) > 1:
+                row.insert(1, str(simulation))
+            if kind == "receiver":
+                lines.append("".join(f"  {value}" for value in row))
+            else:
+                lines.append("".join(f"{value}\t" for value in row))
+    return "\n".join(lines) + "\n"
 
 
 def receiver_columns(name, simulations):
@@ -711,11 +836,35 @@ def compare_receivers(
     if extra:
         problems.append(f"only in the candidate: {', '.join(extra)}")
 
+    # where one of the runs wrote an HDF5 file, what its table does not state is not compared
+    without = {
+        kind: UNKNOWN_TO_HDF5[kind]
+        for kind, (group, _) in HDF5_RECEIVERS.items()
+        if any(
+            (root / f"{prefix}-{group}.h5").exists() for root in (reference, candidate)
+        )
+    }
+
     identical = True
     for name in sorted(set(left) & set(right)):
-        if not negate and output_bytes(left[name]) == output_bytes(right[name]):
+        kind = "faultreceiver" if "-faultreceiver-" in name else "receiver"
+        unknown = without.get(kind, ())
+        if not negate and output_bytes(left[name], unknown) == output_bytes(
+            right[name], unknown
+        ):
             continue
         identical = False
+        if tolerance == 0.0:
+            # what the headers state is part of the output, which the values below do not show
+            headers = [read_receiver_header(side[name]) for side in (left, right)]
+            differing = sorted(
+                key
+                for key in set(headers[0]) | set(headers[1])
+                if key not in ("run-id", *unknown)
+                and headers[0].get(key) != headers[1].get(key)
+            )
+            if differing:
+                problems.append(f"{name}: the headers differ in {', '.join(differing)}")
         names, rows_left = read_receiver(left[name])
         _, rows_right = read_receiver(right[name])
         if len(rows_left) != len(rows_right):
@@ -1492,6 +1641,9 @@ def _command_run(args):
         problems.append(f"exit code {completed.returncode}")
     else:
         problems += check_log(log, args.timestep, args.lts, args.lts_speedup)
+        problems += write_receivers_from_hdf5(
+            work / Path(prefix).parent, Path(prefix).name
+        )
         problems += check_outputs(
             work,
             prefix,

@@ -95,6 +95,11 @@ same problem in another form:
    communication thread advances the exchange between the ranks
    (``SEISSOL_COMMTHREAD``): bit for bit the same.
 
+``bitwise-*-hdf5*``
+   HDF5 files of the receivers hold what the text files do. ``run_case.py``
+   writes the text files from them, with their headers, and these are the ones
+   that SeisSol writes.
+
 ``bitwise-*-restart``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
