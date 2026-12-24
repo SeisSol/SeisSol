@@ -70,6 +70,16 @@ CpuMask maskOf(const std::vector<int>& cpus) {
 }
 
 /**
+ * The CPUs the calling thread may run on.
+ */
+std::vector<int> cpusOfThisThread() {
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  sched_getaffinity(0, sizeof(cpu_set_t), &set);
+  return cpusOf(set);
+}
+
+/**
  * The CPUs the operating system lets this process run on: of all online ones, those that are left
  * when a thread asks for all of them.
  */
@@ -406,6 +416,15 @@ CpuMask Pinning::getFreeCPUsMask() const {
   auto cpus = ownFreeCpus();
   if (communicationThread_ && cpus.size() > 1) {
     cpus.erase(cpus.begin());
+  } else if (communicationThread_ && cpus.size() == 1 && DeviceBuild) {
+    // A thread that uses MPI must not share the CPU of the communication thread: whenever it takes
+    // the turn of that one within MPI, it waits for the lock that the communication thread holds.
+    // The workers have next to nothing to do.
+    const auto background =
+        backgroundCpus(cpusOf(openmpMask_.set), cpus, communicationThread_, cpusOfThisThread());
+    if (!background.empty()) {
+      cpus = background;
+    }
   }
   return maskOf(cpus);
 #else
@@ -429,11 +448,8 @@ std::vector<int> Pinning::backgroundCpus(const std::vector<int>& workers,
 
 CpuMask Pinning::getBackgroundCPUMask() const {
 #ifdef __linux__
-  cpu_set_t mainThread;
-  CPU_ZERO(&mainThread);
-  sched_getaffinity(0, sizeof(cpu_set_t), &mainThread);
   return maskOf(backgroundCpus(
-      cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOf(mainThread)));
+      cpusOf(openmpMask_.set), ownFreeCpus(), communicationThread_, cpusOfThisThread()));
 #else
   return {};
 #endif // __linux__
