@@ -89,7 +89,7 @@ struct PointSources {
         simulationIndex(source.simulationIndex, memkind), tensor(source.tensor, memkind),
         onsetTime(source.onsetTime, memkind), samplingInterval(source.samplingInterval, memkind),
         sampleRange(source.sampleRange, memkind), sampleOffsets(source.sampleOffsets, memkind),
-        sample(source.sample, memkind) {}
+        sample(source.sample, memkind), numberOfSources(source.numberOfSources) {}
 };
 
 struct CellToPointSourcesMapping {
