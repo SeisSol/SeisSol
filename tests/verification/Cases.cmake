@@ -2290,3 +2290,64 @@ seissol_add_comparison(
     CANDIDATE interaction-elastic-o6-f64-acoustic-o4-f64-hdf5-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;interaction;hdf5")
+
+# ---------------------------------------------------------------------------
+# The output off the path of the computation (SEISSOL_ASYNC_MODE): by a thread
+# of every rank, or by one or two ranks for all ranks of the node. What a run
+# writes that way is what it writes otherwise: the wave field and the free
+# surface hold against the receivers, those of both formats are the same to the
+# byte, and a run restarts from a checkpoint as if it had not stopped. (Where
+# the ranks leave no CPU free, the output shares those of the computation.) The
+# output does not depend on the equations, nor on the precision they are solved
+# in: elastic and double.
+# ---------------------------------------------------------------------------
+
+foreach (mode thread:THREAD:1:2 node:NODE:1:4 nodes:NODE:2:4)
+  string(REPLACE ":" ";" mode ${mode})
+  list(GET mode 0 name)
+  list(GET mode 1 async)
+  list(GET mode 2 executors)
+  list(GET mode 3 ranks)
+  set(asynchronous RANKS ${ranks} ENV "SEISSOL_ASYNC_MODE=${async}")
+  if (async STREQUAL "NODE")
+    list(APPEND asynchronous "SEISSOL_ASYNC_EXECUTORS_PER_NODE=${executors}"
+         EXPECT_LOG "ASYNC mode NODE.*${executors} executor rank")
+  else()
+    list(APPEND asynchronous EXPECT_LOG "ASYNC mode ${async}")
+  endif()
+  seissol_add_output_check(
+      NAME output-box48-async-${name}-mpi${ranks}
+      MESH box48-relabel
+      ${asynchronous}
+      TOLERANCE 1e-10
+      SINGLE_TOLERANCE 1e-4
+      REQUIRE equations=elastic precision=double
+      LABELS "smoke;mpi;async")
+  foreach (format csv hdf5)
+    seissol_add_rupture(NAME rupture-lsw-async-${name}-${format}-mpi${ranks} FL 16
+                        FAULT fault-lsw.yaml NO_SNAPSHOT
+                        REQUIRE precision=double
+                        ${asynchronous}
+                        SET ${SEISSOL_HDF5_RECEIVERS} "Output.ReceiverFormat='${format}'"
+                            ${SEISSOL_HDF5_FAULTRECEIVERS} "Pickpoint.format='${format}'"
+                        LABELS "mpi;async")
+    seissol_add_comparison(
+        NAME bitwise-rupture-lsw-async-${name}-${format}-mpi${ranks}
+        REFERENCE rupture-lsw
+        CANDIDATE rupture-lsw-async-${name}-${format}-mpi${ranks}
+        TOLERANCE 0
+        LABELS "bitwise;mpi;dr;async")
+  endforeach()
+  seissol_add_rupture(NAME rupture-lsw-async-${name}-restart-mpi${ranks} FL 16
+                      FAULT fault-lsw.yaml RESTART 32
+                      REQUIRE precision=double
+                      ${asynchronous}
+                      LABELS "mpi;restart;async")
+  seissol_add_comparison(
+      NAME bitwise-rupture-lsw-async-${name}-restart-mpi${ranks}
+      REFERENCE rupture-lsw
+      CANDIDATE rupture-lsw-async-${name}-restart-mpi${ranks}
+      TOLERANCE 0
+      RECEIVERS volume
+      LABELS "bitwise;mpi;restart;dr;async")
+endforeach()

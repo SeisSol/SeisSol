@@ -100,6 +100,11 @@ same problem in another form:
    writes the text files from them, with their headers, and these are the ones
    that SeisSol writes.
 
+``bitwise-*-async-*``
+   A thread of every rank, or ranks of their own, write the output
+   (``SEISSOL_ASYNC_MODE``): the receivers in both formats and the run continued
+   from a checkpoint are the same.
+
 ``bitwise-*-restart``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
@@ -112,8 +117,9 @@ does, would magnify a difference by rounding beyond any bound.
 The outputs of the wave field and of the free surface
 -----------------------------------------------------
 
-The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
-``output-box48-lts`` write both outputs as values per cell, and those with
+The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart``,
+``output-box48-lts`` and ``output-box48-async-*`` (written off the path of the
+computation) write both outputs as values per cell, and those with
 ``-vtkhdf`` at the end of the name as nodal values of the degree 8
 (``WaveFieldVtkOrder``, ``SurfaceVtkOrder``), with everything the material has
 for them: the unknowns, their time integrals (``int-*``), the integrated strain
