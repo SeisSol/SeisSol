@@ -182,3 +182,15 @@ The numerical flux next to the fault on several ranks
 face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
 take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
 rupture on several ranks whose two fluxes differ change at those faces.
+
+The Godunov flux in anisotropic media
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+In the Godunov flux of an anisotropic medium, the coefficient :math:`c_{46}` stood where
+:math:`c_{56}` belongs. The flux damped the waves at a face not quite as it should then, and the
+results of anisotropic media change. That holds for a medium whose axis of symmetry is a coordinate
+axis as well, since the two coefficients count in the coordinates of each face: in a transversely
+isotropic medium with a vertical axis and 10 to 20 percent of anisotropy, the Godunov states at
+faces of random directions were off by 1.6 percent (median) and by up to 4.3 percent.
