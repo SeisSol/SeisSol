@@ -47,6 +47,7 @@ def _invoke_generate(
     mode="codegen",
     solver=None,
     target=None,
+    host_arch="hsw",
 ):
     """Run generate.py with the given config. Returns CompletedProcess.
 
@@ -66,7 +67,7 @@ def _invoke_generate(
             "--outputDir",
             str(outdir),
             "--host_arch",
-            "hsw",
+            host_arch,
             "--order",
             str(order),
             "--precision",
@@ -552,6 +553,22 @@ class TestFusedSimsSmoke:
         assert result.returncode == 0, result.stderr[-1000:]
         # Subfolder name suffixes the multi-sim count with -s<N>
         assert (tmp_path / "elastic-o3-f64-s8").is_dir()
+
+    @pytest.mark.parametrize("host_arch", ["hsw", "skx"])
+    def test_space_time_predictor_generates(self, tmp_path, host_arch):
+        """The predictor of a porous medium takes single rows out of the
+        transposed stiffness matrices, which the memory layout for fused
+        simulations stores sparse on all architectures but Haswell."""
+        result = _invoke_generate(
+            tmp_path,
+            equation="poroelastic",
+            solver="stp",
+            order=3,
+            multi_sims=8,
+            host_arch=host_arch,
+        )
+        assert result.returncode == 0, result.stderr[-1000:]
+        assert (tmp_path / "poroelastic-o3-f64-s8").is_dir()
 
 
 # =============================================================================
