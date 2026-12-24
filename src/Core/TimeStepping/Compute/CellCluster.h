@@ -104,6 +104,7 @@ class CellCluster : public ComputeCluster {
   void handleNeighborCorrection(const NeighborCluster& /*neighborCluster*/) override {}
   void start() override {}
   void predict() override;
+  void beforeCorrection() override;
   void correct() override;
 
   LTS::Layer* clusterData_;

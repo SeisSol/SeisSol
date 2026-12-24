@@ -182,6 +182,18 @@ class AbstractTimeCluster {
   virtual void correct() = 0;
 
   /**
+   * The device work of a correction that needs nothing from the neighbors: enqueued before the
+   * correction waits for them, so that it does not delay what follows once their work is done.
+   */
+  virtual void beforeCorrection() {}
+
+  /**
+   * The device work of a correction that no neighbor needs: enqueued after the event that the
+   * neighbors wait for.
+   */
+  virtual void afterCorrection() {}
+
+  /**
    * Called when `neighbor` has predicted since the last refresh; its times are updated already.
    */
   virtual void handleNeighborPrediction(const NeighborCluster& neighbor) = 0;

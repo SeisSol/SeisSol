@@ -453,7 +453,6 @@ template <typename Cfg>
 void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
   deviceLoops_.collect();
   if (layerData_->size() == 0) {
-    clock_.advance(params.timeStepSize, streamRuntime_);
     return;
   }
 
@@ -475,12 +474,16 @@ void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
                         });
   }
 
-  // the time of the cluster advances by the same step after the interaction
-  clock_.advance(params.timeStepSize, streamRuntime_);
-
   if (!concurrent()) {
     streamRuntime_.wait();
   }
+}
+
+template <typename Cfg>
+void DynamicRuptureCluster<Cfg>::afterCorrection() {
+  // the time of the cluster advances by the same step after the interaction; the cells next to the
+  // faces need not wait for that
+  clock_.advance(stepParams().timeStepSize, streamRuntime_);
 }
 
 template <typename Cfg>

@@ -73,6 +73,7 @@ void AbstractTimeCluster::unsafePerformAction(ActorAction action) {
     const auto traceStart = traceBegin();
     stepWork_ = prepare(ActorAction::Correct);
     if (deviceWork_) {
+      beforeCorrection();
       const auto access = actionAccess(ActorAction::Correct);
       if (correctsAheadOfFaces()) {
         // correct() waits for the others itself
@@ -82,6 +83,7 @@ void AbstractTimeCluster::unsafePerformAction(ActorAction action) {
       }
       correct();
       publishEvent(access);
+      afterCorrection();
     }
     traceEnd(ActorAction::Correct, traceStart);
     ct_.correctionTime += timeStepSize();
