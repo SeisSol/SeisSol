@@ -2174,30 +2174,37 @@ foreach (flux godunov rusanov)
 endforeach()
 
 # A wave through two damaged solids, one with a quarter of the moduli of the other. At a face between
-# them, both sides damp with the weights of the Godunov flux between the two (see docs/damage.rst).
-# The companion whose cells may be curved, which takes the flux at the points of the face, does on
-# straight cells what its configuration does, to the rounding of the background stress.
+# them, both sides damp with the weights of the Godunov flux between the two, or with those of the
+# Rusanov flux (see docs/damage.rst). The companion whose cells may be curved, which takes the flux at
+# the points of the face, does on straight cells what its configuration does, to the rounding of the
+# background stress.
 set(SEISSOL_DAMAGE_WAVE "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
                         "IniCondition.filename='inicondition-damage-wave.yaml'")
-foreach (order o4 o6)
+foreach (case o4 o6 o4-rusanov)
+  string(SUBSTRING ${case} 0 2 order)
+  set(flux)
+  if (case MATCHES rusanov)
+    set(flux "equations.numflux='rusanov'")
+  endif()
   foreach (variant "" -curved)
     seissol_add_minitest(
-        NAME smoke-damage-contrast-${order}${variant}
+        NAME smoke-damage-contrast-${case}${variant}
         MESH periodic324-halves
         PARAMETERS wave.par
         MATERIAL material-damage-contrast.yaml
         STEPS 20
         REQUIRE configuration=damage-${order}-f64 configurations=damage-${order}-f64-curved
-        SET ${SEISSOL_DAMAGE_WAVE} "equations.Configuration='damage-${order}-f64${variant}'"
+        SET ${SEISSOL_DAMAGE_WAVE} ${flux}
+            "equations.Configuration='damage-${order}-f64${variant}'"
         FILES inicondition-damage-wave.yaml
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;damage")
   endforeach()
   seissol_add_comparison(
-      NAME identity-damage-contrast-${order}-curved
-      REFERENCE smoke-damage-contrast-${order}
-      CANDIDATE smoke-damage-contrast-${order}-curved
+      NAME identity-damage-contrast-${case}-curved
+      REFERENCE smoke-damage-contrast-${case}
+      CANDIDATE smoke-damage-contrast-${case}-curved
       TOLERANCE 2e-8
       SCALE vector
       LABELS "identity;damage")

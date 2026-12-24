@@ -462,18 +462,23 @@ class DamageADERDG(NonLinearCK):
         self.curvedWeight = Tensor("curvedWeight", (nodes,))
         self.curvedFaceNormal = Tensor("curvedFaceNormal", (faceNodes, 3))
         self.curvedFaceScale = Tensor("curvedFaceScale", (faceNodes,))
-        # neighbour, own, mirror, Rusanov, the weights of the strain rows and
-        # of the velocity rows of either family of the upwind flux, and the
-        # inverse density of the cell (see traceCorrector)
+        # neighbour, own, mirror; the weights of the jumps of the strain and of
+        # the velocity themselves, of the strain rows and of the velocity rows
+        # of either family of the upwind flux, and of the strain in the plane
+        # of the face; and the inverse density of the cell (see traceCorrector)
         self.CurvedFaceKindNames = (
             "kindNeighbor",
             "kindOwn",
             "kindMirror",
-            "kindRusanov",
+            "kindRusanovStrain",
+            "kindRusanovVelocity",
             "kindPressureStrain",
             "kindPressureVelocity",
             "kindShearStrain",
             "kindShearVelocity",
+            "kindPlaneStrain",
+            "kindPlaneTrace",
+            "kindPlaneNormal",
             "kindDensity",
         )
         kinds = len(self.CurvedFaceKindNames)
@@ -560,6 +565,9 @@ class DamageADERDG(NonLinearCK):
                 "otherStrain": face("curvedOtherStrain", (6,)),
                 "otherVelocity": face("curvedOtherVelocity", (3,)),
                 "otherStress": face("curvedOtherStress", (6,)),
+                "jumpNormal": face("curvedJumpNormal", (3,)),
+                "jumpNormalNormal": face("curvedJumpNormalNormal"),
+                "jumpPlaneTrace": face("curvedJumpPlaneTrace"),
                 "traction": face("curvedTraction", (3,)),
                 "tractionNormal": face("curvedTractionNormal"),
                 "velocityNormal": face("curvedVelocityNormal"),
@@ -1832,7 +1840,10 @@ class DamageADERDG(NonLinearCK):
         the point: the normal strain from the normal traction over the P
         modulus of the cell, and the normal velocity; the shear strain from
         the shear traction over twice the shear modulus, and the tangential
-        velocity.
+        velocity. The Rusanov flux between two materials takes the two families
+        as well, and the jump e of the strain in the plane of the face: with n
+        the normal, e - (n (x) en + en (x) n) + (n.en) n (x) n, whose trace, tr e
+        - n.en, it damps with a weight of its own (rusanovWeights on the host).
 
         The other side is the neighbour's trace, read through the reflection of
         the face, which is a trace of zeros for an outflow face, as for any face
@@ -1961,6 +1972,12 @@ class DamageADERDG(NonLinearCK):
             t["velocityNormal"]["i"] <= diffVelocity["ia"] * normal["ia"],
             t["shearTraction"]["ib"]
             <= t["traction"]["ib"] - normal["ib"] * t["tractionNormal"]["i"],
+            # the strain in the plane of the face: its parts at the normal, and
+            # its trace
+            t["jumpNormal"]["ib"] <= diffStrain["ic"] * toTensor["cab"] * normal["ia"],
+            t["jumpNormalNormal"]["i"] <= t["jumpNormal"]["ib"] * normal["ib"],
+            t["jumpPlaneTrace"]["i"]
+            <= diffStrain["ic"] * self.trace["c"] - t["jumpNormalNormal"]["i"],
         ]
         pressure = t["pressureSpeed"][""]
         shear = t["shearSpeed"][""]
@@ -1980,15 +1997,41 @@ class DamageADERDG(NonLinearCK):
             flux["ip"]
             <= flux["ip"]
             + pressure
-            * kind["kindRusanov"]
+            * kind["kindRusanovStrain"]
             * scale["i"]
             * diffStrain["ic"]
             * strainRows["cp"]
             + pressure
-            * kind["kindRusanov"]
+            * kind["kindRusanovVelocity"]
             * scale["i"]
             * diffVelocity["ia"]
             * velocityRows["ap"]
+            - 2.0
+            * pressure
+            * kind["kindPlaneStrain"]
+            * scale["i"]
+            * toVoigt["abc"]
+            * normal["ia"]
+            * t["jumpNormal"]["ib"]
+            * strainRows["cp"]
+            + pressure
+            * kind["kindPlaneStrain"]
+            * scale["i"]
+            * t["jumpNormalNormal"]["i"]
+            * t["normalNormal"]["ic"]
+            * strainRows["cp"]
+            + pressure
+            * kind["kindPlaneTrace"]
+            * scale["i"]
+            * t["jumpPlaneTrace"]["i"]
+            * self.trace["c"]
+            * strainRows["cp"]
+            - pressure
+            * kind["kindPlaneNormal"]
+            * scale["i"]
+            * t["jumpPlaneTrace"]["i"]
+            * t["normalNormal"]["ic"]
+            * strainRows["cp"]
             + pressure
             * kind["kindPressureStrain"]
             * scale["i"]

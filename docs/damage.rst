@@ -368,16 +368,21 @@ velocity :math:`Z^+ Z^- / (Z^+ + Z^-) [v]` to the traction. Both cells so find t
 same traction and the same velocity there, without which the scheme gains energy
 at a contrast.
 
-The Rusanov flux damps the jump of the strain instead, but where the moduli jump,
-the exact strain does so as well. A uniform stress at rest there sends off a wave
-of some percent of it (0.5 % with twice the modulus on one side, 4 % with four
-times), which gets shorter with smaller cells, but not weaker. The scheme also
-gains energy at such a face: in a periodic box of cells of 17 m, half of them with
-twice the modulus of the others, a small wave has twice its energy after 4 s at
-order 4, and doubles it every second from then on. With 1.3 times the modulus, the
-energy falls for 20 s and then doubles every 12 s; with 1.1 times, it falls for all
-of the 80 s computed. A damaged solid with larger contrasts than that needs the
-Godunov flux.
+The Rusanov flux damps the jumps of the strain and of the velocity instead, all
+of them with the speed of the P waves. Where the moduli jump, the exact strain does
+so as well, so that this damping would send a wave off a stress at rest, and feed
+others that grow. Between two materials, the flux therefore has the form of the
+Godunov flux above, and on top comes what the Rusanov flux of a material damps
+beyond its Godunov flux: for the shear waves, :math:`(c_p - c_s) / (2 \mu)` times
+the jump of the shear traction to the velocity at the face, and :math:`\rho (c_p -
+c_s) / 2` times that of the tangential velocity to the traction, each from the side
+where it is smaller. Both cells find the same state at the face here as well.
+The strain in the plane of the face, which does not jump in the exact solution,
+is damped as within a material, but with the same stress on both sides, the smaller
+one of the two. The flux so takes energy out of any jump between any two materials,
+and becomes the one within a material as the contrast vanishes. It keeps the normal
+traction of a fault from drifting where the material varies from cell to cell, as it
+does where it is uniform.
 
 **An outflow face absorbs.** It takes the state at rest as the other side of its
 flux, as any face without a neighbour reads it, so what reaches it leaves through

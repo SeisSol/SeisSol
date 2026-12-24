@@ -156,12 +156,16 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   };
 
   /// The damping of the jumps of the traction and of the velocity of each wave family, relative to
-  /// the one of a face within the material of the cell.
+  /// the one of a face within the material of the cell; and the one of the jump of the strain in
+  /// the plane of the face, of its trace and of its deviator, which no wave across the face
+  /// carries, relative to the speed of the P waves.
   struct FamilyWeights {
     double pressureTraction;
     double pressureVelocity;
     double shearTraction;
     double shearVelocity;
+    double planeTrace;
+    double planeDeviator;
   };
 
   /// The weights of a face between the material of the cell and the one of the neighbor: those of
@@ -185,7 +189,87 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     return {.pressureTraction = pressure.first,
             .pressureVelocity = pressure.second,
             .shearTraction = shear.first,
-            .shearVelocity = shear.second};
+            .shearVelocity = shear.second,
+            .planeTrace = 0.0,
+            .planeDeviator = 0.0};
+  }
+
+  /// Whether the undamaged materials of the two sides of a face differ in what its flux depends on.
+  static auto differentMedia(const MaterialT& material, const Material& neighbor) -> bool {
+    return material.getDensity() != neighbor.getDensity() ||
+           material.getLambdaBar() != neighbor.getLambdaBar() ||
+           material.getMuBar() != neighbor.getMuBar();
+  }
+
+  /// The weights of the Rusanov flux at a face between the material of the cell and another one, of
+  /// the neighbor: those of the Godunov flux, and on top what the Rusanov flux of a material damps
+  /// beyond its Godunov flux. That is the jump of the shear waves, by (c_p - c_s) / (2 mu) [sigma]
+  /// and rho (c_p - c_s) / 2 [v], and the jump of the strain in the plane of the face, by c_p / 2.
+  /// Of either, both sides take the smaller of the two materials, so that the damping exceeds that
+  /// of neither, nor needs smaller timesteps.
+  ///
+  /// The strain in the plane of the face does not jump between two welded solids, unlike the rest
+  /// of it. A side is damped by a strain in the plane that has no traction on the face, so that it
+  /// does no work on the waves, and whose stress in the plane is the same on both sides: then the
+  /// flux takes energy out of the jump whatever the two materials are, which the damping of each
+  /// side with its own speed would not. Without this part, a contrast however small would make
+  /// another flux of the Rusanov flux, one that lets the normal traction of a fault drift like the
+  /// Godunov flux.
+  static auto rusanovWeights(const MaterialT& material, const Material& neighbor) -> FamilyWeights {
+    const auto excess = [](const Material& side) -> std::pair<double, double> {
+      const double difference = 0.5 * (side.getPWaveSpeed() - side.getSWaveSpeed());
+      return {difference / side.getMuBar(), difference * side.getDensity()};
+    };
+    const auto own = excess(material);
+    const auto other = excess(neighbor);
+    const double speed = material.getSWaveSpeed();
+    const double impedance = material.getDensity() * speed;
+    const double speedRatio = speed / std::max(speed, neighbor.getSWaveSpeed());
+
+    auto weights = familyWeights(material, neighbor);
+    weights.shearTraction += 2 * impedance * std::min(own.first, other.first) * speedRatio;
+    weights.shearVelocity += 2 / impedance * std::min(own.second, other.second) * speedRatio;
+
+    // the moduli of the trace and of the deviator of a strain in the plane without a traction
+    const auto planeModuli = [](const Material& side) -> std::pair<double, double> {
+      const double lambda = side.getLambdaBar();
+      const double mu = side.getMuBar();
+      return {2 * mu * (3 * lambda + 2 * mu) / (lambda + 2 * mu), 2 * mu};
+    };
+    const auto ownModuli = planeModuli(material);
+    const auto otherModuli = planeModuli(neighbor);
+    const double ownSpeed = material.getPWaveSpeed();
+    const double otherSpeed = neighbor.getPWaveSpeed();
+    const auto planeWeight = [&](double ownModulus, double otherModulus) {
+      return std::min(ownSpeed * ownModulus, otherSpeed * otherModulus) /
+             (ownModulus * std::max(ownSpeed, otherSpeed));
+    };
+    weights.planeTrace = planeWeight(ownModuli.first, otherModuli.first);
+    weights.planeDeviator = planeWeight(ownModuli.second, otherModuli.second);
+    return weights;
+  }
+
+  /// What the flux of a face damps: the wave families and the strain in the plane of the face, by
+  /// their weights, and the jump of the state itself, by a share of the speed of the P waves.
+  struct FaceDamping {
+    FamilyWeights families{};
+    double state{0.0};
+  };
+
+  /// The damping of the Godunov flux (`upwind`) or of the Rusanov flux at a face between the
+  /// material of the cell and the one of the neighbor. The latter damps the state itself within a
+  /// material. Between two, the exact strain jumps but for its part in the plane of the face, so
+  /// that it is the jump of the traction that is an error, and the damping of the whole strain
+  /// would send waves off a face at rest.
+  static auto faceDamping(bool upwind, const MaterialT& material, const Material& neighbor)
+      -> FaceDamping {
+    if (upwind) {
+      return {.families = familyWeights(material, neighbor)};
+    }
+    if (differentMedia(material, neighbor)) {
+      return {.families = rusanovWeights(material, neighbor)};
+    }
+    return {.state = 1.0};
   }
 
   /// The two matrices a face frame splits its coupled quantities into, rotated
@@ -208,7 +292,10 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   ///   eps_nt  <- sigma_nt  / (2 rho c_s), v_t <- c_s v_t,
   ///
   /// and the three strain components a face normal does not transport are fed
-  /// by nothing, which is what their zero eigenvalue says.
+  /// by nothing, which is what their zero eigenvalue says -- unless `weights`
+  /// damps their jump as well, as the Rusanov flux does (rusanovWeights): then
+  /// by themselves, with the speed of the P waves, and with them the normal
+  /// strain that keeps the normal traction of the damping at zero.
   ///
   /// Reading the strain instead would not merely be a different amount of
   /// dissipation. Dissipativity is M |A| being symmetric and positive
@@ -271,6 +358,19 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
          {StrainRow + 5, StressColumn + 5, shearStrain},
          {VelocityRow + 1, VelocityColumn + 1, weights.shearVelocity},
          {VelocityRow + 2, VelocityColumn + 2, weights.shearVelocity}}};
+    // The strain in the plane of the face is 1, 2, and 4. What is transported begins with the state
+    // the cells couple through, so a strain has the same place in both.
+    const double planeOwn = 0.5 * (weights.planeTrace + weights.planeDeviator);
+    const double planeOther = 0.5 * (weights.planeTrace - weights.planeDeviator);
+    const double planeNormal = -lambda / (lambda + 2.0 * mu) * weights.planeTrace;
+    const std::array<FamilyEntry, 7> planeFamily{
+        {{StrainRow + 1, StrainRow + 1, planeOwn},
+         {StrainRow + 1, StrainRow + 2, planeOther},
+         {StrainRow + 2, StrainRow + 1, planeOther},
+         {StrainRow + 2, StrainRow + 2, planeOwn},
+         {StrainRow + 4, StrainRow + 4, weights.planeDeviator},
+         {StrainRow + 0, StrainRow + 1, planeNormal},
+         {StrainRow + 0, StrainRow + 2, planeNormal}}};
 
     // Per pair of groups rather than over the block: a rotation mixes the rows
     // of a group among themselves and no further, so the conjugation is zero
@@ -301,6 +401,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     conjugate(pressureFamily, StrainRow, StrainExtent, StressColumn, StrainExtent, pressure);
     conjugate(
         pressureFamily, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, pressure);
+    conjugate(planeFamily, StrainRow, StrainExtent, StrainRow, StrainExtent, pressure);
     conjugate(shearFamily, StrainRow, StrainExtent, StressColumn, StrainExtent, shear);
     conjugate(shearFamily, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, shear);
   }
@@ -369,24 +470,26 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     // bound scales every mode -- and the first bound is the larger of the
     // two, so that is Rusanov. The two projectors mean each family is scaled
     // with its own speed, and the modes that do not propagate with neither.
+    // Between two materials, the Rusanov flux takes them as well (faceDamping).
     auto dissipation = init::fluxDissipation<Cfg>::view::create(aMinusT);
     auto shear = init::fluxDissipation<Cfg>::view::create(aMinusTShear);
     dissipation.setZero();
     shear.setZero();
     if (!rupture) {
-      if (upwind) {
+      const auto damping = faceDamping(upwind, materialLocal, materialNeighbor);
+      if (damping.state != 0.0) {
+        for (std::size_t row = 0; row < generated::Quantities<Cfg>::CoupledQuantities; ++row) {
+          dissipation(row, row) = 0.5 * faceScale * damping.state;
+        }
+      } else {
         writeUpwindDissipation(normal,
                                tangent1,
                                tangent2,
                                0.5 * faceScale,
                                materialLocal,
-                               familyWeights(materialLocal, materialNeighbor),
+                               damping.families,
                                dissipation,
                                shear);
-      } else {
-        for (std::size_t row = 0; row < generated::Quantities<Cfg>::CoupledQuantities; ++row) {
-          dissipation(row, row) = 0.5 * faceScale;
-        }
       }
     }
 
@@ -579,11 +682,15 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     Neighbor = 0,
     Own,
     Mirror,
-    Rusanov,
+    RusanovStrain,
+    RusanovVelocity,
     PressureStrain,
     PressureVelocity,
     ShearStrain,
     ShearVelocity,
+    PlaneStrain,
+    PlaneTrace,
+    PlaneNormal,
     Density,
     Count
   };
@@ -665,8 +772,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   /// (assembleTabulatedFaceFlux, whose surface is the area, half the surface Jacobian) times J. And
   /// what the face is (CurvedFaceKind): which side the flux reads as the other one -- the
   /// neighbour, or the cell's own trace, mirrored at a free surface -- which flux dissipates, with
-  /// the moduli of the undamaged materials on both sides as the upwind flux of a straight face
-  /// takes them, and the density.
+  /// the moduli of the undamaged materials on both sides as on a straight face, and the density.
   template <typename FaceTransformT>
   static void
       initializeCurvedFace(FaceType faceType,
@@ -704,9 +810,18 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       set(CurvedFaceKind::Neighbor, neighbor ? 1.0 : 0.0);
       set(CurvedFaceKind::Own, neighbor ? 0.0 : 1.0);
       set(CurvedFaceKind::Mirror, freeSurface ? 1.0 : 0.0);
-      const auto weights =
-          upwind ? familyWeights(material, materialNeighbor) : FamilyWeights{0.0, 0.0, 0.0, 0.0};
-      set(CurvedFaceKind::Rusanov, upwind ? 0.0 : 1.0);
+      // The jump of the strain in the plane of the face (writeUpwindDissipation) is that of the
+      // strain, minus its parts at the normal, plus the trace of the rest times the identity and
+      // times the square of the normal.
+      const auto damping = faceDamping(upwind, material, materialNeighbor);
+      const auto& weights = damping.families;
+      const double planeTrace = 0.5 * (weights.planeTrace - weights.planeDeviator);
+      set(CurvedFaceKind::RusanovStrain, damping.state + weights.planeDeviator);
+      set(CurvedFaceKind::RusanovVelocity, damping.state);
+      set(CurvedFaceKind::PlaneStrain, weights.planeDeviator);
+      set(CurvedFaceKind::PlaneTrace, planeTrace);
+      set(CurvedFaceKind::PlaneNormal,
+          planeTrace + lambda / (lambda + 2.0 * mu) * weights.planeTrace);
       set(CurvedFaceKind::PressureStrain, weights.pressureTraction / (lambda + 2.0 * mu));
       set(CurvedFaceKind::PressureVelocity, weights.pressureVelocity);
       set(CurvedFaceKind::ShearStrain, weights.shearTraction * 0.5 / mu);
