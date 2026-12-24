@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Common/Executor.h"
 #include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Solver/TimeStepping/Actor/ActorState.h"
 #include "Solver/TimeStepping/Actor/StepParams.h"
@@ -42,7 +41,7 @@ class RecordingCluster : public AbstractTimeCluster {
   };
 
   RecordingCluster(double maxTimeStepSize, long timeStepRate)
-      : AbstractTimeCluster(maxTimeStepSize, timeStepRate, Executor::Host) {}
+      : AbstractTimeCluster(maxTimeStepSize, timeStepRate) {}
 
   [[nodiscard]] const std::vector<Record>& records() const { return records_; }
 
@@ -109,9 +108,9 @@ TEST_CASE("computeStepContext" * doctest::test_suite("solver")) {
 
   SUBCASE("Smaller, equal and larger neighbors") {
     std::vector<NeighborCluster> neighbors;
-    neighbors.emplace_back(1.0, 1, Executor::Host);
-    neighbors.emplace_back(2.0, 2, Executor::Host);
-    neighbors.emplace_back(4.0, 4, Executor::Host);
+    neighbors.emplace_back(1.0, 1);
+    neighbors.emplace_back(2.0, 2);
+    neighbors.emplace_back(4.0, 4);
     const auto context = computeStepContext(times, neighbors);
     CHECK(context.largerNeighborRate == 4);
     CHECK(context.largestTimeStepSize == 4.0);
@@ -119,7 +118,7 @@ TEST_CASE("computeStepContext" * doctest::test_suite("solver")) {
 
   SUBCASE("Only smaller neighbors") {
     std::vector<NeighborCluster> neighbors;
-    neighbors.emplace_back(1.0, 1, Executor::Host);
+    neighbors.emplace_back(1.0, 1);
     const auto context = computeStepContext(times, neighbors);
     CHECK(context.largerNeighborRate == 0);
     CHECK(context.largestTimeStepSize == 2.0);

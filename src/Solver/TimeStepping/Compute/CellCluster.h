@@ -11,7 +11,6 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_CELLCLUSTER_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_CELLCLUSTER_H_
 
-#include "Common/Executor.h"
 #include "Common/Real.h"
 #include "Initializer/Typedefs.h"
 #include "Kernels/ConfigBoundary.h"
@@ -60,7 +59,7 @@ class CellClusterInterface : public AbstractTimeCluster {
    *
    * @param sourceCluster Contains point sources for cluster
    */
-  virtual void setPointSources(seissol::kernels::PointSourceClusterPair sourceCluster) = 0;
+  virtual void setPointSources(std::unique_ptr<kernels::PointSourceCluster> sourceCluster) = 0;
 
   virtual void setReceiverCluster(kernels::ReceiverCluster* receiverCluster) = 0;
 
@@ -115,7 +114,7 @@ class CellCluster : public CellClusterInterface {
    */
   LTS::Layer* clusterData_;
 
-  seissol::kernels::PointSourceClusterPair sourceCluster_;
+  std::unique_ptr<kernels::PointSourceCluster> sourceCluster_;
 
   enum class ComputePart : std::size_t {
     Local = 0,
@@ -263,7 +262,7 @@ class CellCluster : public CellClusterInterface {
    *
    * @param sourceCluster Contains point sources for cluster
    */
-  void setPointSources(seissol::kernels::PointSourceClusterPair sourceCluster) override;
+  void setPointSources(std::unique_ptr<kernels::PointSourceCluster> sourceCluster) override;
 
   void setReceiverCluster(kernels::ReceiverCluster* receiverCluster) override {
     this->receiverCluster_ = receiverCluster;
@@ -294,8 +293,6 @@ class CellCluster : public CellClusterInterface {
   [[nodiscard]] unsigned int getGlobalClusterId() const;
   [[nodiscard]] HaloType getLayerType() const;
   void setTime(double time) override;
-
-  void synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) override;
 
   /// the copy of the clock the device writes back after each correction (see ClusterClock)
   [[nodiscard]] const double* deviceTime() const override {

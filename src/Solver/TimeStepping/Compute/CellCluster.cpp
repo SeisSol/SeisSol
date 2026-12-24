@@ -56,6 +56,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <utils/logger.h>
@@ -86,8 +87,7 @@ CellCluster<Cfg>::CellCluster(unsigned int clusterId,
                               LoopStatistics* loopStatistics,
                               DeviceTimeline* deviceTimeline,
                               ActorStateStatistics* actorStateStatistics)
-    : CellClusterInterface(
-          maxTimeStepSize, timeStepRate, seissolInstance.executionPlace(clusterData->size())),
+    : CellClusterInterface(maxTimeStepSize, timeStepRate),
       // cluster ids
       settings_(settings), seissolInstance_(seissolInstance),
       configBoundary_(seissolInstance.parameters().model.configs()),
@@ -95,7 +95,6 @@ CellCluster<Cfg>::CellCluster(unsigned int clusterId,
                      parallel::runtime::streamPriorityOf(clusterData->getIdentifier()),
                      parallel::runtime::hsaQueueOf(clusterData->getIdentifier())),
       globalData_(globalData), clusterData_(clusterData),
-      sourceCluster_(seissol::kernels::PointSourceClusterPair{.host = nullptr, .device = nullptr}),
       // cells
       loopStatistics_(loopStatistics),
       deviceLoops_(loopStatistics, deviceTimeline, DeviceTimeline::Kind::Loops),
@@ -167,10 +166,10 @@ CellCluster<Cfg>::CellCluster(unsigned int clusterId,
 }
 
 template <typename Cfg>
-void CellCluster<Cfg>::setPointSources(seissol::kernels::PointSourceClusterPair sourceCluster) {
-  this->sourceCluster_ = std::move(sourceCluster);
-  if (sourceCluster_.device != nullptr) {
-    sourceCluster_.device->setClock(clock_.device());
+void CellCluster<Cfg>::setPointSources(std::unique_ptr<kernels::PointSourceCluster> sourceCluster) {
+  sourceCluster_ = std::move(sourceCluster);
+  if (sourceCluster_ != nullptr) {
+    sourceCluster_->setClock(clock_.device());
   }
 }
 
@@ -179,13 +178,13 @@ void CellCluster<Cfg>::writeReceivers(const StepParams& params,
                                       const kernels::ReceiverCluster::Sampling& sampling) {
   SCOREP_USER_REGION("writeReceivers", SCOREP_USER_REGION_TYPE_FUNCTION)
 
+  constexpr auto Place = isDeviceOn() ? Executor::Device : Executor::Host;
   if (receiverCluster_ != nullptr) {
     if (runTimeOutputs_) {
       receiverCluster_->sampleAtRunTime(
-          clock_.device(), params.time, params.timeStepSize, executor_, streamRuntime_);
+          clock_.device(), params.time, params.timeStepSize, Place, streamRuntime_);
     } else {
-      receiverCluster_->sample(
-          sampling, params.time, params.timeStepSize, executor_, streamRuntime_);
+      receiverCluster_->sample(sampling, params.time, params.timeStepSize, Place, streamRuntime_);
     }
   }
 }
@@ -199,30 +198,22 @@ void CellCluster<Cfg>::computeSources(const StepParams& params) {
 
   // Return when point sources not initialized. This might happen if there
   // are no point sources on this rank.
-  auto* pointSourceCluster = [&]() -> kernels::PointSourceCluster* {
-    if (executor_ == Executor::Device) {
-      return sourceCluster_.device.get();
-    } else {
-      return sourceCluster_.host.get();
-    }
-  }();
-
-  if (pointSourceCluster != nullptr) {
-    if (executor_ == Executor::Device) {
+  if (sourceCluster_ != nullptr) {
+    if constexpr (isDeviceOn()) {
       const auto loop = deviceLoops_.begin(streamRuntime_.stream());
-      pointSourceCluster->addTimeIntegratedPointSources(
+      sourceCluster_->addTimeIntegratedPointSources(
           params.time, params.timeStepSize, streamRuntime_);
       deviceLoops_.end(loop,
                        streamRuntime_.stream(),
                        regionComputePointSources_,
-                       pointSourceCluster->size(),
+                       sourceCluster_->size(),
                        profilingId_);
     } else {
       const auto loopBegin = LoopStatistics::begin();
-      pointSourceCluster->addTimeIntegratedPointSources(
+      sourceCluster_->addTimeIntegratedPointSources(
           params.time, params.timeStepSize, streamRuntime_);
       loopStatistics_->end(
-          regionComputePointSources_, pointSourceCluster->size(), profilingId_, loopBegin);
+          regionComputePointSources_, sourceCluster_->size(), profilingId_, loopBegin);
     }
   }
 #ifdef ACL_DEVICE
@@ -594,7 +585,7 @@ void CellCluster<Cfg>::handleNeighborCorrection(const NeighborCluster& /*...*/) 
 }
 template <typename Cfg>
 bool CellCluster<Cfg>::hostWork() const {
-  return executor_ == Executor::Host || hasDifferentExecutorNeighbor();
+  return !isDeviceOn();
 }
 
 template <typename Cfg>
@@ -671,7 +662,7 @@ void CellCluster<Cfg>::predict() {
     return;
   }
 
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     writeReceivers(params, receiverSampling_);
     computeLocalIntegrationDevice(params);
     computeSources(params);
@@ -686,15 +677,6 @@ void CellCluster<Cfg>::predict() {
                         });
   }
 
-  if (hasDifferentExecutorNeighbor()) {
-    const auto other = executor_ == Executor::Device
-                           ? seissol::initializer::AllocationPlace::Host
-                           : seissol::initializer::AllocationPlace::Device;
-    LTS::withBuffersOf(*clusterData_, [&](auto bucket) {
-      clusterData_->varSynchronizeTo<decltype(bucket)>(other, streamRuntime_.stream());
-    });
-  }
-
   if (!concurrent()) {
     streamRuntime_.wait();
   }
@@ -706,7 +688,7 @@ void CellCluster<Cfg>::correct() {
   const auto params = stepParams();
   deviceLoops_.collect();
 
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     computeNeighboringIntegrationDevice(params);
   } else {
     // the correction reads what the neighbors share, and changes the DOFs only
@@ -735,12 +717,7 @@ ActorEvent CellCluster<Cfg>::recordActionEvent() {
 template <typename Cfg>
 void CellCluster<Cfg>::waitForEvent(SEISSOL_GPU_PARAM const ActorEvent& event) {
 #ifdef ACL_DEVICE
-  if (executor_ == Executor::Host) {
-    // the host kernels run right away, so the host has to wait (they never get recorded)
-    device_.api().syncEventWithHost(event.get());
-  } else {
-    streamRuntime_.eventSync(event);
-  }
+  streamRuntime_.eventSync(event);
 #endif
 }
 
@@ -794,8 +771,7 @@ std::vector<parallel::runtime::StreamRuntime*> CellCluster<Cfg>::runtimes() {
 
 template <typename Cfg>
 void CellCluster<Cfg>::finalize() {
-  sourceCluster_.host.reset(nullptr);
-  sourceCluster_.device.reset(nullptr);
+  sourceCluster_.reset();
   AbstractTimeCluster::finalize();
   deviceLoops_.release();
   clock_.dispose();
@@ -933,16 +909,6 @@ void CellCluster<Cfg>::computeNeighboringIntegrationImplementation(const StepPar
   }
 
   loopStatistics_->end(regionComputeNeighboringIntegration_, clusterSize, profilingId_, loopBegin);
-}
-
-template <typename Cfg>
-void CellCluster<Cfg>::synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) {
-  if constexpr (isDeviceOn()) {
-    if ((place == initializer::AllocationPlace::Host && executor_ == Executor::Device) ||
-        (place == initializer::AllocationPlace::Device && executor_ == Executor::Host)) {
-      clusterData_->synchronizeTo(place, stream);
-    }
-  }
 }
 
 template <typename Cfg>

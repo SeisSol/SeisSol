@@ -7,8 +7,6 @@
 
 #include "ActorState.h"
 
-#include "Common/Executor.h"
-
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -56,10 +54,7 @@ long ClusterTimes::computeStepsUntilSyncTime(double oldSyncTime, double newSyncT
   return std::max(1L, static_cast<long>(std::ceil(ticks - TickTolerance)));
 }
 
-NeighborCluster::NeighborCluster(double maxTimeStepSize,
-                                 int timeStepRate,
-                                 Executor neighborExecutor)
-    : executor(neighborExecutor) {
+NeighborCluster::NeighborCluster(double maxTimeStepSize, int timeStepRate) {
   ct.maxTimeStepSize = maxTimeStepSize;
   ct.timeStepRate = timeStepRate;
 }

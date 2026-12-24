@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_FACECLUSTER_H_
 #define SEISSOL_SRC_SOLVER_TIMESTEPPING_COMPUTE_FACECLUSTER_H_
 
-#include "Common/Executor.h"
 #include "Solver/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Solver/TimeStepping/Actor/ActorState.h"
 #include "Solver/TimeStepping/Actor/StepParams.h"
@@ -30,7 +29,7 @@ class FaceCluster : public AbstractTimeCluster {
   [[nodiscard]] DataReadiness dataReadiness() const final;
 
   protected:
-  FaceCluster(double maxTimeStepSize, long timeStepRate, Executor executor);
+  FaceCluster(double maxTimeStepSize, long timeStepRate);
 
   /**
    * Does the face work of the step described by `params`.

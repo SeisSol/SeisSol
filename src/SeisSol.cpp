@@ -16,7 +16,6 @@
 #include "Parallel/OpenMP.h"
 #include "Parallel/Pin.h"
 
-#include <cstddef>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -147,8 +146,6 @@ void SeisSol::setBackupTimeStamp(const std::string& stamp) {
 void SeisSol::loadCheckpoint(const std::string& file) {
   checkpointLoadFile_ = std::make_optional<std::string>(file);
 }
-
-void SeisSol::setExecutionPlaceCutoff(std::size_t size) { executionPlaceCutoff_ = size; }
 
 void SeisSol::setMeshReader(std::unique_ptr<seissol::geometry::MeshReader> meshReader) {
   if (meshReader_ != nullptr) {

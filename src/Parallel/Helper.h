@@ -160,12 +160,11 @@ inline bool useOutputSnapshot(utils::Env& env) { return env.get<bool>("OUTPUT_SN
 /**
  * Whether the storages keep snapshots of the data that changes (see
  * initializer::DualMemoryContainer::snapshot): for the thread of the outputs, unless
- * SEISSOL_OUTPUT_SNAPSHOT=0, with all clusters on the device.
+ * SEISSOL_OUTPUT_SNAPSHOT=0.
  */
 #ifdef ACL_DEVICE
 inline bool keepOutputSnapshots(utils::Env& env) {
-  return useOutputThread(env) && useOutputSnapshot(env) &&
-         env.get<std::string>("DEVICE_HOST_SWITCH", "none") == "none";
+  return useOutputThread(env) && useOutputSnapshot(env);
 }
 #else
 inline bool keepOutputSnapshots(utils::Env& /*env*/) { return false; }
