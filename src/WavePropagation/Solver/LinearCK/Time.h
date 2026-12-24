@@ -53,6 +53,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                               std::size_t face,
                               real* faceDerivatives) override;
   void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                     std::size_t face,
                                      seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] PerformanceEstimate metrics() const override;

@@ -440,6 +440,25 @@ class StreamRuntime {
     }
   }
 
+  /**
+   * Runs the handler for the parts `i` with `hasWork(i)` out of `count` of some work, none of which
+   * depends on another one, and all of which are short: as the branches of envMany(); but in one
+   * chain with HIP, which runs further branches of a graph on further queues, and would wait longer
+   * for these than the parts take.
+   */
+  template <typename F, typename P>
+  void envShort(size_t count, const F& handler, const P& hasWork) {
+    if constexpr (Backend == DeviceBackend::Hip) {
+      for (size_t i = 0; i < count; ++i) {
+        if (std::invoke(hasWork, i)) {
+          std::invoke(handler, stream(), i);
+        }
+      }
+    } else {
+      envMany(count, handler, hasWork);
+    }
+  }
+
   void wait() {
     if (building() || capturing_ || recordingOuterGraph()) {
       logError() << "Cannot synchronize a stream while a compute graph is being recorded on it.";

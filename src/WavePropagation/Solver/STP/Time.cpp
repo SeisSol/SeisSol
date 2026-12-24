@@ -162,17 +162,18 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedFaceDerivatives(
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM std::size_t face,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  kernels::internal::runFaceBatches<Cfg>(
+  kernels::internal::runFaceBatch<Cfg>(
       deviceFaceDerivativesKrnlPrototype_,
-      *KernelNames::FaceTrace,
-      *ComputationKind::WithDerivatives,
+      kernels::faceDerivativesKey(face),
+      face,
       inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
-      [](auto& krnl, auto& entry, std::size_t /*face*/) {
+      [](auto& krnl, auto& entry) {
         krnl.spaceTimePredictor = const_cast<const real**>(
             entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
         kernels::bindFaceDerivativesBatched<Cfg>(

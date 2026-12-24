@@ -61,6 +61,7 @@
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <Device/AbstractAPI.h>
 #endif
@@ -396,70 +397,73 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
         spacetimeKernel_.computeBatchedAder(
             integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
-        localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
+        // What the prediction alone goes into: the local integral, with the traces of this step;
+        // per face, the velocities the displacements add up; and per face, the traces of the time
+        // derivatives for a neighbor that evaluates them itself.
+        const auto velocitiesKey = [](std::size_t face) {
+          return ConditionalKey(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
+        };
+        constexpr std::size_t LocalIntegral = 2 * Cell::NumFaces;
+        streamRuntime.envShort(
+            LocalIntegral + 1,
+            [&](void* stream, std::size_t part) {
+              if (part == LocalIntegral) {
+                localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
+              } else if (part >= Cell::NumFaces) {
+                spacetimeKernel_.computeBatchedFaceDerivatives(
+                    dataTable, part - Cell::NumFaces, streamRuntime);
+              } else {
+                const ConditionalKey key = velocitiesKey(part);
+                auto& entry = dataTable[key];
+                // NOTE: the integrated velocities are not stored separately; the kernel reads them
+                // as a slice of the integrated dofs, whose start the recorded pointers are.
 
-        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-          const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
-          if (dataTable.contains(key)) {
-            auto& entry = dataTable[key];
-            // NOTE: the integrated velocities are not stored separately; the kernel reads them as a
-            // slice of the integrated dofs, whose start the recorded pointers are.
+                kernel::gpu_addVelocity<Cfg> displacementKrnl;
+                displacementKrnl.faceDisplacement =
+                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
+                displacementKrnl.I = const_cast<const real**>(
+                    entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
+                displacementKrnl.bindGlobals(*globalData_.onDevice);
 
-            kernel::gpu_addVelocity<Cfg> displacementKrnl;
-            displacementKrnl.faceDisplacement =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-            displacementKrnl.I = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
-            displacementKrnl.bindGlobals(*globalData_.onDevice);
+                // Note: this kernel doesn't require tmp. memory
+                displacementKrnl.numElements =
+                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
+                displacementKrnl.streamPtr = stream;
+                displacementKrnl.execute(part);
+              }
+            },
+            [&](std::size_t part) {
+              return part == LocalIntegral ||
+                     dataTable.contains(part >= Cell::NumFaces
+                                            ? kernels::faceDerivativesKey(part - Cell::NumFaces)
+                                            : velocitiesKey(part));
+            });
 
-            // Note: this kernel doesn't require tmp. memory
-            displacementKrnl.numElements =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
-            displacementKrnl.streamPtr = streamRuntime_.stream();
-            displacementKrnl.execute(face);
-          }
-        }
+        // The traces of this step, for a neighbor that does not read them where the cell wrote
+        // them: accumulated over the steps the neighbor takes at once, or, for a neighbor at the
+        // same step on another rank, in the buffer of the face that crosses there.
+        const std::array<ConditionalKey, 2> bufferKeys{
+            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers),
+            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers)};
+        streamRuntime.envShort(
+            bufferKeys.size(),
+            [&](void* stream, std::size_t part) {
+              auto& entry = dataTable[bufferKeys[part]];
+              const auto** traces = const_cast<const real**>(
+                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
+              auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
+              const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
+              const bool accumulates = part == 0 && !resetBuffers;
 
-        // what the cells leave on a face for a neighbor that does not read the trace of this step
-        // where the cell wrote it: the traces of their time derivatives, the trace of this step
-        // accumulated over the steps the neighbor takes at once, or, for a neighbor at the same
-        // step on another rank, the trace of this step in the buffer of the face that crosses there
-        spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, streamRuntime);
-
-        const ConditionalKey crossingKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers);
-        if (dataTable.contains(crossingKey)) {
-          auto& entry = dataTable[crossingKey];
-          device_.algorithms().streamBatchedData(
-              const_cast<const real**>(
-                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr()),
-              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr(),
-              kernels::SolverOf<Cfg>::FaceTraceSize,
-              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize(),
-              streamRuntime_.stream());
-        }
-
-        const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
-        if (dataTable.contains(key)) {
-          auto& entry = dataTable[key];
-          const auto** traces = const_cast<const real**>(
-              entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
-          auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
-          const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
-
-          if (resetBuffers) {
-            device_.algorithms().streamBatchedData(traces,
-                                                   buffers,
-                                                   kernels::SolverOf<Cfg>::FaceTraceSize,
-                                                   count,
-                                                   streamRuntime_.stream());
-          } else {
-            device_.algorithms().accumulateBatchedData(traces,
-                                                       buffers,
-                                                       kernels::SolverOf<Cfg>::FaceTraceSize,
-                                                       count,
-                                                       streamRuntime_.stream());
-          }
-        }
+              if (accumulates) {
+                device_.algorithms().accumulateBatchedData(
+                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
+              } else {
+                device_.algorithms().streamBatchedData(
+                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
+              }
+            },
+            [&](std::size_t part) { return dataTable.contains(bufferKeys[part]); });
       },
       isRecurringTimestep(timeStepWidth));
 
