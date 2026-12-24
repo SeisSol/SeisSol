@@ -273,3 +273,26 @@ The XDMF output of fused simulations
 
 In builds with several fused simulations, the XDMF output of the wave field and of the free surface
 holds the first simulation. It used to mix the values of all of them, and was not usable.
+
+The names of the output files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+Every mesh output is named after the part of the mesh it covers, in the XDMF and in the VTKHDF format
+alike. Four names change with that:
+
++----------------------------------------------+------------------------------------+
+| old                                          | new                                |
++==============================================+====================================+
+| ``<prefix>.xdmf``                            | ``<prefix>-volume.xdmf``           |
++----------------------------------------------+------------------------------------+
+| ``<prefix>-wavefield-<step>.vtkhdf``         | ``<prefix>-volume-<step>.vtkhdf``  |
++----------------------------------------------+------------------------------------+
+| ``<prefix>-free-surface-<step>.vtkhdf``      | ``<prefix>-surface-<step>.vtkhdf`` |
++----------------------------------------------+------------------------------------+
+| ``<prefix>-fault-elementwise-<step>.vtkhdf`` | ``<prefix>-fault-<step>.vtkhdf``   |
++----------------------------------------------+------------------------------------+
+
+The data next to the first of them follow, e.g. ``<prefix>-volume_cell.h5`` in place of
+``<prefix>_cell.h5``.

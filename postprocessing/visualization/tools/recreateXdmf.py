@@ -14,7 +14,7 @@ def generate_new_prefix(prefix, append2prefix):
     prefix = os.path.basename(prefix)
     lsplit = prefix.split("-")
     if len(lsplit) > 1:
-        if lsplit[-1] in ["surface", "low", "fault"]:
+        if lsplit[-1] in ["volume", "surface", "low", "fault"]:
             prefix0 = "-".join(lsplit[0:-1])
             prefix_new = prefix0 + append2prefix + "-" + lsplit[-1]
         else:

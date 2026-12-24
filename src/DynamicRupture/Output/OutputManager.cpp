@@ -244,11 +244,8 @@ void OutputManager::initElementwiseOutput() {
       logError() << "VTK order 0 is currently not supported for the elementwise fault output.";
     }
 
-    io::instance::mesh::VtkHdfWriter writer("fault-elementwise",
-                                            receiverPoints.size() /
-                                                seissol::init::vtk2d::Shape[order][1],
-                                            2,
-                                            order);
+    io::instance::mesh::VtkHdfWriter writer(
+        "fault", receiverPoints.size() / seissol::init::vtk2d::Shape[order][1], 2, order);
 
     writer.addPointProjector([=](double* target, std::size_t index) {
       for (std::size_t i = 0; i < seissol::init::vtk2d::Shape[order][1]; ++i) {
@@ -293,7 +290,7 @@ void OutputManager::initElementwiseOutput() {
 
     io::writer::ScheduledWriter schedWriter;
     schedWriter.interval = printTime;
-    schedWriter.name = "fault-elementwise";
+    schedWriter.name = "fault";
     schedWriter.planWrite = writer.makeWriter();
 
     seissolInstance_.getOutputManager().addOutput(schedWriter);

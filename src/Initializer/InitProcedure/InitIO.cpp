@@ -244,9 +244,9 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
     std::copy(celllist.begin(), celllist.end(), cellIndices);
 
     io::writer::ScheduledWriter schedWriter;
-    schedWriter.name = "wavefield";
+    schedWriter.name = "volume";
     schedWriter.interval = seissolParams.output.waveFieldParameters.interval;
-    auto writer = io::instance::mesh::VtkHdfWriter("wavefield", celllist.size(), 3, order);
+    auto writer = io::instance::mesh::VtkHdfWriter("volume", celllist.size(), 3, order);
 
     writer.addPointProjector([=](double* target, std::size_t index) {
       const auto& element = meshReader.getElements()[cellIndices[index]];
@@ -367,14 +367,14 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
     auto& freeSurfaceIntegrator = seissolInstance.freeSurfaceIntegrator();
     auto& meshReader = seissolInstance.meshReader();
     io::writer::ScheduledWriter schedWriter;
-    schedWriter.name = "free-surface";
+    schedWriter.name = "surface";
     schedWriter.interval = seissolParams.output.freeSurfaceParameters.interval;
     auto* surfaceMeshIds = freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::MeshId>();
     auto* surfaceMeshSides = freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::Side>();
     auto* surfaceLocationFlag =
         freeSurfaceIntegrator.surfaceStorage->var<SurfaceLTS::LocationFlag>();
     auto writer = io::instance::mesh::VtkHdfWriter(
-        "free-surface", freeSurfaceIntegrator.totalNumberOfFreeSurfaces, 2, order);
+        "surface", freeSurfaceIntegrator.totalNumberOfFreeSurfaces, 2, order);
     writer.addPointProjector([=, &freeSurfaceIntegrator](double* target, std::size_t index) {
       auto meshId = surfaceMeshIds[freeSurfaceIntegrator.backmap[index]];
       auto side = surfaceMeshSides[freeSurfaceIntegrator.backmap[index]];

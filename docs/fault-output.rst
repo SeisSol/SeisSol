@@ -145,3 +145,4 @@ High-Order VTKHDF Output
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 The high-order elementwise output can be enabled by setting ``vtkorder`` in the ``elementwise`` section to a positive value, corresponding to the order of the output polynomial per cell.
+It writes one file per output step, ``<prefix>-fault-<step>.vtkhdf``.

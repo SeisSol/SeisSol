@@ -138,8 +138,8 @@ For example, open Paraview and then go through ``File >> import >> prefix-fault.
    Fault slip rate in the along-strike direction (SRs) at 4 seconds in
    TPV5, illustrated in Paraview.
 
-In the wave filed output file (``prefix.xdmf``, ``prefix_vertex.h5`` and
-``prefix_cell.h5``), the variables are shown in :numref:`tablewavefield`.
+In the wave field output file (``prefix-volume.xdmf``, ``prefix-volume_vertex.h5`` and
+``prefix-volume_cell.h5``), the variables are shown in :numref:`tablewavefield`.
 
 .. _tablewavefield:
 .. table::

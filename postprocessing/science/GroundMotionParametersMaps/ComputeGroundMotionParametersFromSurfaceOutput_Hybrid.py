@@ -283,7 +283,7 @@ for per in periods:
    dataName.append('SA%06.5fs' %per)
 
 mypath, fn = os.path.split(args.filename)
-prefix = fn.split('-')[-2] if not isVolumeData else fn.split('.')[-2]
+prefix = fn.split('-')[-2] if not isVolumeData else fn.split('.')[-2].removesuffix(prefixType)
 
 sLowPass=f'_lp{args.lowpass[0]:.1f}' if args.lowpass else ''
 prefixGME = f'{prefix}{sLowPass}-GME'
