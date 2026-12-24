@@ -143,6 +143,7 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       CHECK(params.time == times.correctionTime);
       CHECK(params.timeStepSize == 0.5);
       CHECK(params.neighborTimeStepSize == 0.5);
+      CHECK(params.recurring);
     }
   }
 
@@ -157,6 +158,7 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       CHECK(params.resetBuffers == (substep == 0));
       CHECK(params.subTimeStart == 0.25 * static_cast<double>(substep));
       CHECK(params.neighborTimeStepSize == 0.75);
+      CHECK(params.recurring);
     }
   }
 
@@ -172,6 +174,7 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
     CHECK_FALSE(params.resetBuffers);
     // so is the step of the neighbor, which began at 5.5
     CHECK(params.neighborTimeStepSize == doctest::Approx(1.5));
+    CHECK_FALSE(params.recurring);
   }
 
   SUBCASE("The neighbor's step may be cut off inside its first part") {
@@ -184,6 +187,7 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
     CHECK(params.timeStepSize == doctest::Approx(0.25));
     CHECK(params.subTimeStart == 0.0);
     CHECK(params.neighborTimeStepSize == doctest::Approx(0.25));
+    CHECK_FALSE(params.recurring);
   }
 
   SUBCASE("Before the last step of the neighbor, its steps are complete") {
@@ -195,7 +199,20 @@ TEST_CASE("computeStepParams" * doctest::test_suite("solver")) {
       const auto params = computeStepParams(
           times, 4.5, StepContext{.largerNeighborRate = 2, .largestTimeStepSize = 2.0});
       CHECK(params.neighborTimeStepSize == 2.0);
+      CHECK(params.recurring);
     }
+  }
+
+  SUBCASE("A complete step does not recur inside a step of the neighbor that is cut off") {
+    auto times = clusterTimes(1.0, 1);
+    times.stepsUntilSync = 4;
+    times.stepsSinceLastSync = 2;
+    times.correctionTime = 2.0;
+    const auto params = computeStepParams(
+        times, 3.5, StepContext{.largerNeighborRate = 2, .largestTimeStepSize = 2.0});
+    CHECK(params.timeStepSize == 1.0);
+    CHECK(params.neighborTimeStepSize == 1.5);
+    CHECK_FALSE(params.recurring);
   }
 }
 

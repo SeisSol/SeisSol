@@ -134,6 +134,14 @@ class WaveCluster : public CellCluster {
   void computeNeighboringIntegrationDevice(const StepParams& params);
 
   /**
+   * The first part of computeNeighboringIntegrationDevice(), on the streams of `streamRuntime`: the
+   * traces of the neighbors that did not write them as the cells read them, i.e. those with a
+   * larger time step or of another configuration. The clock of the cluster advances next to them.
+   **/
+  void computeNeighborTracesDevice(const StepParams& params,
+                                   parallel::runtime::StreamRuntime& streamRuntime);
+
+  /**
    * Samples the receivers of the cluster, with the samplings `samplings` planned for the step (one
    * per output, in the order of the outputs).
    **/
@@ -164,6 +172,8 @@ class WaveCluster : public CellCluster {
   double gravitationalAcceleration_;
   //! whether the cells have faces of dynamic rupture
   bool faultFaces_{false};
+  //! whether cells have neighbors with a larger time step, whose traces they evaluate over theirs
+  bool evaluatesTraces_{false};
   // the faces of the boundary conditions and of the surface of the layer of the cluster, on the
   // host
   BoundaryFacesOfLayer<Cfg> boundaryFaces_{};

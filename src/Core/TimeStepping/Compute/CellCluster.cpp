@@ -147,8 +147,11 @@ void CellCluster::predict() {
 
 void CellCluster::beforeCorrection() {
   // The clock is read by work after the prediction only; so it may advance to the next step
-  // already, while the stream has to wait for the neighbors anyway.
-  clock_.advance(stepParams().timeStepSize, streamRuntime_);
+  // already, while the stream has to wait for the neighbors anyway (on the device, with the work of
+  // the correction, see deviceCorrection()).
+  if constexpr (!isDeviceOn()) {
+    clock_.advance(stepParams().timeStepSize, streamRuntime_);
+  }
 }
 
 void CellCluster::correct() {

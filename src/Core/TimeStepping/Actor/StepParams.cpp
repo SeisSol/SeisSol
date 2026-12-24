@@ -39,6 +39,7 @@ StepParams
   params.time = times.correctionTime;
   params.timeStepSize = times.timeStepSize(syncTime);
   params.neighborTimeStepSize = params.timeStepSize;
+  params.recurring = params.timeStepSize == times.maxTimeStepSize;
 
   if (context.largerNeighborRate > 0) {
     assert(times.timeStepRate > 0);
@@ -57,6 +58,8 @@ StepParams
     neighbor.timeStepRate = context.largerNeighborRate;
     params.neighborTimeStepSize = neighbor.timeStepSize(
         params.time - params.subTimeStart, times.stepsSinceLastSync - ticksIntoStep, syncTime);
+    params.recurring =
+        params.recurring && params.neighborTimeStepSize == context.largestTimeStepSize;
   }
 
   return params;

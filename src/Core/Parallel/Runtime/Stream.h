@@ -442,20 +442,21 @@ class StreamRuntime {
 
   /**
    * Runs the handler for the parts `i` with `hasWork(i)` out of `count` of some work, none of which
-   * depends on another one, and all of which are short: as the branches of envMany(); but in one
-   * chain with HIP, which runs further branches of a graph on further queues, and would wait longer
-   * for these than the parts take.
+   * depends on another one, and all of which are short: in a graph, as the branches of envMany().
+   * Work that runs directly is one chain, as the events around its branches would take as long as
+   * the parts; and so are the graphs with HIP, which runs further branches on further queues, and
+   * would wait longer for these.
    */
   template <typename F, typename P>
   void envShort(size_t count, const F& handler, const P& hasWork) {
-    if constexpr (Backend == DeviceBackend::Hip) {
+    if (Backend != DeviceBackend::Hip && (building() || capturing_)) {
+      envMany(count, handler, hasWork);
+    } else {
       for (size_t i = 0; i < count; ++i) {
         if (std::invoke(hasWork, i)) {
           std::invoke(handler, stream(), i);
         }
       }
-    } else {
-      envMany(count, handler, hasWork);
     }
   }
 

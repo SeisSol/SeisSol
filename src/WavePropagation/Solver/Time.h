@@ -16,7 +16,6 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Numerical/BasisFunction.h"
-#include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <cassert>
@@ -68,13 +67,13 @@ class TimeKernel : public Kernel<Cfg> {
     @param faceDerivatives A batch pointer to the traces.
     @param faceTraces A batch pointer to the returned time-evaluated traces.
     @param numElements The number of traces to evaluate.
-    @param runtime The stream to place the operations on.
+    @param stream The stream to place the operations on.
   */
   virtual void evaluateTraceBatched(const Coefficients& coeffs,
                                     const real** faceDerivatives,
                                     real** faceTraces,
                                     std::size_t numElements,
-                                    seissol::parallel::runtime::StreamRuntime& runtime) = 0;
+                                    void* stream) = 0;
 
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;
 };

@@ -133,6 +133,15 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
           return faceType == FaceType::DynamicRupture;
         });
       });
+  evaluatesTraces_ = std::any_of(
+      cellInformation, cellInformation + clusterData_->size(), [](const auto& information) {
+        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+          if (information.ltsSetup.neighborBuffer(face) == BufferType::Derivatives) {
+            return true;
+          }
+        }
+        return false;
+      });
 
   regionComputeLocalIntegration_ = loopStatistics_->getRegion("computeLocalIntegration");
   regionComputeNeighboringIntegration_ =
@@ -379,13 +388,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 
   auto& dataTable = clusterData_->getConditionalTable();
 
-  kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
-
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
-  const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  // what the predictor of the step takes (StepCoefficients)
-  const auto integrationCoeffs = timeBasis.step(timeStepWidth);
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
@@ -394,6 +398,9 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+        kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
+        // what the predictor of the step takes (StepCoefficients)
+        const auto integrationCoeffs = seissol::kernels::timeBasis<Cfg>().step(timeStepWidth);
         spacetimeKernel_.computeBatchedAder(
             integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
@@ -484,6 +491,49 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 }
 
 template <typename Cfg>
+void WaveCluster<Cfg>::computeNeighborTracesDevice(
+    SEISSOL_GPU_PARAM const StepParams& params,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+#ifdef ACL_DEVICE
+  auto& table = clusterData_->getConditionalTable();
+  using TimeCommon = seissol::kernels::TimeCommon<Cfg>;
+
+  // the interval of the step within that of a neighbor with a larger one
+  const auto subtimeCoeffs = seissol::kernels::timeBasis<Cfg>().integrate(
+      params.subTimeStart, params.timeStepSize + params.subTimeStart, params.neighborTimeStepSize);
+  if (!configBoundary_.empty()) {
+    configBoundary_.setIntervals(
+        params.timeStepSize, params.subTimeStart, params.neighborTimeStepSize);
+  }
+
+  // first the neighbors of each other configuration, then those of the same one, and the clock:
+  // only work after the prediction reads that, so it may advance to the next step already
+  const std::size_t otherConfigs = configBoundary_.empty() ? 0 : builtConfigCount();
+  streamRuntime.envShort(
+      otherConfigs + 2,
+      [&](void* stream, std::size_t part) {
+        if (part < otherConfigs) {
+          configBoundary_.computeBatchedCanonical(table, part, stream);
+        } else if (part == otherConfigs) {
+          TimeCommon::computeBatchedNeighborTraces(timeKernel_, subtimeCoeffs, table, stream);
+        } else {
+          clock_.advanceOnStream(params.timeStepSize, stream);
+        }
+      },
+      [&](std::size_t part) {
+        return part > otherConfigs ||
+               (part == otherConfigs ? TimeCommon::hasBatchedNeighborTraces(table)
+                                     : configBoundary_.hasBatchedCanonical(table, part));
+      });
+  if (otherConfigs > 0) {
+    configBoundary_.computeBatchedFromCanonical(table, streamRuntime);
+  }
+#else
+  logError() << "The GPU kernels are disabled in this version of SeisSol.";
+#endif // ACL_DEVICE
+}
+
+template <typename Cfg>
 void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     SEISSOL_GPU_PARAM const StepParams& params) {
 #ifdef ACL_DEVICE
@@ -496,65 +546,52 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
 
   const double timeStepWidth = params.timeStepSize;
   auto& table = clusterData_->getConditionalTable();
+  using StreamRuntime = seissol::parallel::runtime::StreamRuntime;
 
-  const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto subtimeCoeffs = timeBasis.integrate(
-      params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborTimeStepSize);
-
-  seissol::kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
-      timeKernel_, subtimeCoeffs, table, streamRuntime_);
-  if (!configBoundary_.empty()) {
-    configBoundary_.setIntervals(timeStepWidth, params.subTimeStart, params.neighborTimeStepSize);
-    configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
-  }
-
-  // the stages follow the last fluxes: in the same graph, if they take the same step again
+  // A step that comes again runs as one graph, from the traces of the neighbors to the stages of
+  // the cells: each launch takes the host a while, and so do the gaps between them on the device.
   const bool recurring = isRecurringTimestep(timeStepWidth);
-  const bool stagesInGraph = recurring && !cellStages_.empty();
-  const auto correctStages = [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+  // (the traces depend on where the step lies within that of a neighbor with a larger one)
+  const auto runFromTraces = [&](ComputeGraphType type, const auto& handler) {
+    streamRuntime_.runGraph(
+        evaluatesTraces_
+            ? initializer::GraphKey(
+                  type, timeStepWidth, params.subTimeStart, params.neighborTimeStepSize)
+            : initializer::GraphKey(type, timeStepWidth),
+        *clusterData_,
+        [&](StreamRuntime& streamRuntime) {
+          computeNeighborTracesDevice(params, streamRuntime);
+          handler(streamRuntime);
+        },
+        evaluatesTraces_ ? params.recurring : recurring);
+  };
+  const auto correctStages = [&](StreamRuntime& streamRuntime) {
     for (auto& stage : cellStages_) {
       stage->correctDevice(params, recurring, streamRuntime);
     }
   };
-  const auto runLastFluxes = [&](ComputeGraphType type, const auto& computeFluxes) {
-    streamRuntime_.runGraph(
-        stagesInGraph ? initializer::GraphKey(type, timeStepWidth) : initializer::GraphKey(type),
-        *clusterData_,
-        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-          computeFluxes(streamRuntime);
-          if (stagesInGraph) {
-            correctStages(streamRuntime);
-          }
-        },
-        true);
-    if (!stagesInGraph) {
-      correctStages(streamRuntime_);
-    }
-  };
 
-  if (faultFaces_) {
-    // The correctors of the other faces run ahead, while the friction law is still being solved: in
-    // a small time cluster, both take the time a kernel needs at least, no matter how few cells and
+  if (correctsAheadOfFaces()) {
+    // The correctors of the other faces run while the friction law is still being solved: in a
+    // small time cluster, both take the time a kernel needs at least, no matter how few cells and
     // faces they work on.
+    runFromTraces(ComputeGraphType::FaceCorrectors, [&](StreamRuntime& streamRuntime) {
+      neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+    });
+    waitForFaces();
     streamRuntime_.runGraph(
-        initializer::GraphKey(ComputeGraphType::NeighborIntegral),
+        initializer::GraphKey(ComputeGraphType::FaultFluxes, timeStepWidth),
         *clusterData_,
-        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-          neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+        [&](StreamRuntime& streamRuntime) {
+          neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
+          correctStages(streamRuntime);
         },
-        true);
-    if (correctsAheadOfFaces()) {
-      waitForFaces();
-    }
-    runLastFluxes(ComputeGraphType::FaultFluxes,
-                  [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-                    neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
-                  });
+        recurring);
   } else {
-    runLastFluxes(ComputeGraphType::NeighborIntegral,
-                  [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-                    neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
-                  });
+    runFromTraces(ComputeGraphType::NeighborIntegral, [&](StreamRuntime& streamRuntime) {
+      neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+      correctStages(streamRuntime);
+    });
   }
 
   device_.api().popLastProfilingMark();

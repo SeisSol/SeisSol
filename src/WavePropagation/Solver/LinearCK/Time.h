@@ -89,7 +89,7 @@ class Time : public TimeKernel<Cfg> {
                             const real** faceDerivatives,
                             real** faceTraces,
                             std::size_t numElements,
-                            seissol::parallel::runtime::StreamRuntime& runtime) override;
+                            void* stream) override;
   [[nodiscard]] PerformanceEstimate metrics() const override;
 
   private:
