@@ -653,14 +653,14 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance) {
                      ? io::instance::geometry::WriterBackend::Binary
                      : io::instance::geometry::WriterBackend::Hdf5,
       .time = io::instance::geometry::supportedWriterGroup(
-          writerGroupOf(parameters.timeSeries), format, "wavefield"),
+          writerGroupOf(parameters.timeSeries), format, "volume"),
       .compress = seissolParams.output.hdfcompress};
 
   const auto cells = std::make_shared<const std::vector<std::size_t>>(std::move(celllist));
   setup.cells = cells;
 
   io::writer::ScheduledWriter schedWriter;
-  schedWriter.name = "wavefield";
+  schedWriter.name = "volume";
   schedWriter.interval = parameters.interval;
   schedWriter.extraTimes = parameters.extraTimes;
   // the unknowns of the cells, their time integrals and their plastic strain
@@ -669,7 +669,7 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance) {
       .add<LTS::Integrals>(memoryManager.ltsStorage())
       .add<LTS::PStrain>(memoryManager.ltsStorage());
   auto writer = io::instance::geometry::GeometryWriter(
-      "wavefield",
+      "volume",
       cells->size(),
       io::instance::geometry::Shape::Tetrahedron,
       config,

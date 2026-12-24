@@ -693,21 +693,29 @@ def _expect(path: Path, what: str) -> Optional[str]:
     return None
 
 
+# The volume output is <prefix>-volume.xdmf. It was <prefix>-wavefield.xdmf before, and
+# <prefix>.xdmf in the first place; references may still carry these names.
+VOLUME_SUFFIXES = ("-volume", "-wavefield", "")
+
+
 def compare_mesh(
     case: CaseSpec,
     suffix: str,
     category: str,
     epsilon: float,
-    legacy_suffix: Optional[str] = None,
+    legacy_suffixes: Sequence[str] = (),
 ) -> CompareResult:
     """Volume/fault/surface XDMF comparison via compare-mesh.py.
 
-    ``legacy_suffix`` names the file of a reference recorded before the output was
-    renamed; it is used where the reference has no file under the current name.
+    ``legacy_suffixes`` are former names of the output, the latest first: a reference
+    that was recorded under one of them, and has no file under the current name, is
+    found there.
     """
     out_xdmf = case.workdir / f"{case.prefix}{suffix}.xdmf"
     ref_xdmf = case.reference_dir / f"{case.prefix}{suffix}.xdmf"
-    if legacy_suffix is not None and not ref_xdmf.is_file():
+    for legacy_suffix in legacy_suffixes:
+        if ref_xdmf.is_file():
+            break
         ref_xdmf = case.reference_dir / f"{case.prefix}{legacy_suffix}.xdmf"
     for path, what in [(out_xdmf, "output"), (ref_xdmf, "reference")]:
         msg = _expect(path, what)
@@ -849,10 +857,11 @@ def verify_case(
         _apply_xfail(cr, case, tpv_data, category, labels)
         results.append(cr)
 
-    # the wavefield output is named after what it holds; older references predate that
     run(
         "volume",
-        lambda e: compare_mesh(case, "-wavefield", "volume", e, legacy_suffix=""),
+        lambda e: compare_mesh(
+            case, VOLUME_SUFFIXES[0], "volume", e, legacy_suffixes=VOLUME_SUFFIXES[1:]
+        ),
     )
     run("fault", lambda e: compare_mesh(case, "-fault", "fault", e))
     run("surface", lambda e: compare_mesh(case, "-surface", "surface", e))
@@ -903,10 +912,8 @@ def generate_data_skeleton(case: CaseSpec, target: Path) -> None:
     data: dict = {}
 
     # Volume / fault / surface: one XDMF file each; quantities are its data fields.
-    # The volume output was <prefix>.xdmf before it was named after the wavefield.
     for category, suffix in (
-        ("volume", "-wavefield"),
-        ("volume", ""),
+        *(("volume", suffix) for suffix in VOLUME_SUFFIXES),
         ("fault", "-fault"),
         ("surface", "-surface"),
     ):
