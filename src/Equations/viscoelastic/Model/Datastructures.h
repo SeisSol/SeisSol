@@ -7,8 +7,8 @@
 // SPDX-FileContributor: Carsten Uphoff
 // SPDX-FileContributor: Sebastian Wolf
 
-#ifndef SEISSOL_SRC_EQUATIONS_VISCOELASTIC2_MODEL_DATASTRUCTURES_H_
-#define SEISSOL_SRC_EQUATIONS_VISCOELASTIC2_MODEL_DATASTRUCTURES_H_
+#ifndef SEISSOL_SRC_EQUATIONS_VISCOELASTIC_MODEL_DATASTRUCTURES_H_
+#define SEISSOL_SRC_EQUATIONS_VISCOELASTIC_MODEL_DATASTRUCTURES_H_
 
 #include "Common/Constants.h"
 #include "Common/Typedefs.h"
@@ -32,11 +32,6 @@ struct ViscoElasticNeighborData;
 
 template <ViscoImplementation Implementation>
 struct ViscoSolver {
-  using Type = kernels::solver::linearck::Solver;
-};
-
-template <>
-struct ViscoSolver<ViscoImplementation::QuantityExtension> {
   using Type = kernels::solver::linearck::Solver;
 };
 
@@ -106,4 +101,4 @@ struct ViscoElasticMaterialParametrized : public ElasticMaterial {
 using ViscoElasticMaterial = ViscoElasticMaterialParametrized<Config::RelaxationMechanisms>;
 } // namespace seissol::model
 
-#endif // SEISSOL_SRC_EQUATIONS_VISCOELASTIC2_MODEL_DATASTRUCTURES_H_
+#endif // SEISSOL_SRC_EQUATIONS_VISCOELASTIC_MODEL_DATASTRUCTURES_H_

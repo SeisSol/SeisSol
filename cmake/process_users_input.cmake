@@ -158,6 +158,12 @@ check_parameter("PLASTICITY_METHOD" ${PLASTICITY_METHOD} "${PLASTICITY_OPTIONS}"
 # check_parameter("LOG_LEVEL" ${LOG_LEVEL} "${LOG_LEVEL_OPTIONS}")
 check_parameter("LOG_LEVEL_MASTER" ${LOG_LEVEL_MASTER} "${LOG_LEVEL_MASTER_OPTIONS}")
 
+# resolve the alias before anything is looked up by the equation name
+if (EQUATIONS STREQUAL "viscoelastic2")
+    message(STATUS "viscoelastic2 is equivalent to viscoelastic and mapped to it as such.")
+    set(EQUATIONS "viscoelastic" CACHE STRING "" FORCE)
+endif()
+
 string(REPLACE "," ";" GEMM_TOOLS_LIST ${GEMM_TOOLS_LIST})
 
 include(cmake/auto_arch.cmake)
@@ -417,11 +423,11 @@ message(STATUS "Memory alignment has been set to ${ALIGNMENT} B.")
 message(STATUS "Vector size has been set to ${VECTORSIZE} B.")
 
 # check NUMBER_OF_MECHANISMS
-if ((NOT "${EQUATIONS}" MATCHES "viscoelastic.?") AND ${NUMBER_OF_MECHANISMS} GREATER 0)
+if ((NOT "${EQUATIONS}" STREQUAL "viscoelastic") AND ${NUMBER_OF_MECHANISMS} GREATER 0)
     message(FATAL_ERROR "${EQUATIONS} does not support a NUMBER_OF_MECHANISMS > 0.")
 endif()
 
-if ("${EQUATIONS}" MATCHES "viscoelastic.?" AND ${NUMBER_OF_MECHANISMS} LESS 1)
+if ("${EQUATIONS}" STREQUAL "viscoelastic" AND ${NUMBER_OF_MECHANISMS} LESS 1)
     message(FATAL_ERROR "${EQUATIONS} needs a NUMBER_OF_MECHANISMS > 0.")
 endif()
 

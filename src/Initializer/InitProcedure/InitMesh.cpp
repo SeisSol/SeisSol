@@ -101,7 +101,7 @@ void checkBoundaryConditions(
         // the local kernel of the anelastic solver applies no boundary condition with a nodal flux
         // (Kernels/LinearCKAnelastic/Local.cpp); such faces would act as absorbing ones
         if (requiresNodalFlux(faceType)) {
-          unsupportedBy = "the anelastic solver (viscoelastic2)";
+          unsupportedBy = "the anelastic solver (viscoelastic)";
         }
       }
       if constexpr (Config::MaterialType == model::MaterialType::Poroelastic) {

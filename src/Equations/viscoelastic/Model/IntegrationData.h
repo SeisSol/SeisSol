@@ -9,13 +9,18 @@
 #define SEISSOL_SRC_EQUATIONS_VISCOELASTIC_MODEL_INTEGRATIONDATA_H_
 
 #include "GeneratedCode/tensor.h"
+#include "Kernels/Precision.h"
 
 namespace seissol::model {
 
 struct ViscoElasticLocalData {
-  real sourceMatrix[seissol::tensor::ET::size()];
+  real E[tensor::E::size()];
+  real w[tensor::w::size()];
+  real W[tensor::W::size()];
 };
-struct ViscoElasticNeighborData {};
+struct ViscoElasticNeighborData {
+  real w[tensor::w::size()];
+};
 } // namespace seissol::model
 
 #endif // SEISSOL_SRC_EQUATIONS_VISCOELASTIC_MODEL_INTEGRATIONDATA_H_

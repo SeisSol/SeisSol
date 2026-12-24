@@ -104,7 +104,7 @@ void LocalIntegrationRecorder::recordTimeAndVolumeIntegrals() {
 
       // stars
       localPtrs[cell] = reinterpret_cast<real*>(&data.get<LTS::LocalIntegration>());
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
       auto* dofsAne = currentLayer_->var<LTS::DofsAne>(AllocationPlace::Device);
       dofsAnePtrs[cell] = dofsAne[cell];
 
@@ -154,7 +154,7 @@ void LocalIntegrationRecorder::recordTimeAndVolumeIntegrals() {
       (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsForLtsBuffers);
     }
 
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
     (*currentTable_)[key].set(inner_keys::Wp::Id::DofsAne, dofsAnePtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs);
     (*currentTable_)[key].set(inner_keys::Wp::Id::IdofsAne, idofsAnePtrs);
@@ -186,7 +186,7 @@ void LocalIntegrationRecorder::recordLocalFluxIntegral() {
         idofsPtrs.push_back(idofsAddressRegistry_[cell]);
         dofsPtrs.push_back(static_cast<real*>(data.get<LTS::Dofs>()));
         localPtrs.push_back(reinterpret_cast<real*>(&data.get<LTS::LocalIntegration>()));
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
         auto* dofsExt = currentLayer_->var<LTS::DofsExtScratch>(AllocationPlace::Device);
         dofsExtPtrs.push_back(static_cast<real*>(dofsExt) + tensor::Qext::size() * cell);
 #endif
@@ -200,7 +200,7 @@ void LocalIntegrationRecorder::recordLocalFluxIntegral() {
       (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs);
       (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, dofsPtrs);
       (*currentTable_)[key].set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs);
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
       (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, dofsExtPtrs);
 #endif
     }

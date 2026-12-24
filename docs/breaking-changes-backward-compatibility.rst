@@ -209,3 +209,13 @@ at such faces, and waves could grow without bound: in a periodic bar whose wave 
 factor of two, the energy grew by 16 percent every 3750 time steps (order 4, CFL 0.5). Between two
 different poroelastic materials, the Rusanov flux is now the Godunov flux. Within one material, and
 for the Godunov flux, which is the default, the results stay.
+
+The viscoelastic equations
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+``EQUATIONS=viscoelastic2`` is now called ``viscoelastic``; the former name still works. The name of
+the executable follows: ``SeisSol_Release_dhsw_6_viscoelastic2`` becomes
+``SeisSol_Release_dhsw_6_viscoelastic``. The deprecated equations that had the name ``viscoelastic``
+before, with the memory variables among the quantities, are gone.

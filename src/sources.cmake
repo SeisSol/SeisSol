@@ -58,21 +58,12 @@ elseif ("${EQUATIONS}" STREQUAL "acoustic")
 
 elseif ("${EQUATIONS}" STREQUAL "viscoelastic")
   target_sources(seissol-lib PRIVATE
-    Kernels/LinearCK/Local.cpp
-    Kernels/LinearCK/Neighbor.cpp
-    Kernels/LinearCK/Time.cpp
-    )
-  target_include_directories(seissol-common-properties INTERFACE Equations/viscoelastic)
-  target_compile_definitions(seissol-common-properties INTERFACE USE_VISCOELASTIC)
-
-elseif ("${EQUATIONS}" STREQUAL "viscoelastic2")
-  target_sources(seissol-lib PRIVATE
     Kernels/LinearCKAnelastic/Neighbor.cpp
     Kernels/LinearCKAnelastic/Local.cpp
     Kernels/LinearCKAnelastic/Time.cpp
   )
-  target_include_directories(seissol-common-properties INTERFACE Equations/viscoelastic2)
-  target_compile_definitions(seissol-common-properties INTERFACE USE_VISCOELASTIC2)
+  target_include_directories(seissol-common-properties INTERFACE Equations/viscoelastic)
+  target_compile_definitions(seissol-common-properties INTERFACE USE_VISCOELASTIC)
 
 elseif ("${EQUATIONS}" STREQUAL "anisotropic")
   target_sources(seissol-lib PRIVATE
@@ -124,8 +115,6 @@ if (WITH_GPU)
     target_compile_definitions(seissol-device-lib PRIVATE USE_ACOUSTIC)
   elseif ("${EQUATIONS}" STREQUAL "viscoelastic")
     target_compile_definitions(seissol-device-lib PRIVATE USE_VISCOELASTIC)
-  elseif ("${EQUATIONS}" STREQUAL "viscoelastic2")
-    target_compile_definitions(seissol-device-lib PRIVATE USE_VISCOELASTIC2)
   elseif ("${EQUATIONS}" STREQUAL "anisotropic")
     target_compile_definitions(seissol-device-lib PRIVATE USE_ANISOTROPIC)
   elseif ("${EQUATIONS}" STREQUAL "poroelastic")

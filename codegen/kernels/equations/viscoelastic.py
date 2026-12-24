@@ -7,12 +7,17 @@
 # SPDX-FileContributor: Carsten Uphoff
 
 import numpy as np
-from kernels.aderdg import LinearADERDG
-from yateto import Tensor
-from yateto.input import memoryLayoutFromFile, parseXMLMatrixFile
+from kernels.aderdg import ADERDGBase
+from kernels.common import generate_kernel_name_prefix
+from kernels.multsim import OptionalDimTensor
+from yateto import Scalar, Tensor, simpleParameterSpace
+from yateto.ast.node import Add
+from yateto.input import memoryLayoutFromFile, parseJSONMatrixFile, parseXMLMatrixFile
+from yateto.memory import CSCMemoryLayout
+from yateto.util import tensor_collection_from_constant_expression
 
 
-class ViscoelasticADERDG(LinearADERDG):
+class ViscoelasticADERDG(ADERDGBase):
     def __init__(
         self,
         order,
@@ -20,12 +25,12 @@ class ViscoelasticADERDG(LinearADERDG):
         matricesDir,
         memLayout,
         numberOfMechanisms,
-        **kwargs
+        **kwargs,
     ):
-        self.numberOfMechanisms = numberOfMechanisms
-        self.numberOfElasticQuantities = 9
-
         super().__init__(order, multipleSimulations, matricesDir)
+
+        self.numberOfMechanisms = numberOfMechanisms
+
         clones = {
             "star": ["star(0)", "star(1)", "star(2)"],
         }
@@ -34,81 +39,452 @@ class ViscoelasticADERDG(LinearADERDG):
                 "{}/matrices_viscoelastic.xml".format(matricesDir), clones
             )
         )
-
-        star_spp = self.db.star[0].spp().as_ndarray()
-        star_rows, star_cols = star_spp.shape
-        aniso_cols = star_cols - self.numberOfElasticQuantities
-        star_spp_new = np.zeros(
-            (self.numberOfQuantities(), self.numberOfQuantities()), dtype=bool
-        )
-        star_spp_new[0:star_rows, 0:star_cols] = star_spp
-        """ The last 6 columns of star_spp contain the prototype
-        sparsity pattern for a mechanism. Therefore, the spp is repeated
-        for every mechanism. """
-        for mech in range(1, numberOfMechanisms):
-            offset0 = self.numberOfElasticQuantities
-            offsetm = self.numberOfElasticQuantities + mech * aniso_cols
-            star_spp_new[0:star_rows, offsetm : (offsetm + aniso_cols)] = star_spp[
-                0:star_rows, offset0 : (offset0 + aniso_cols)
-            ]
-        for dim in range(3):
-            self.db.star[dim] = Tensor(
-                self.db.star[dim].name(), star_spp_new.shape, spp=star_spp_new
-            )
-
-        source_spp = np.zeros(
-            (self.numberOfQuantities(), self.numberOfQuantities()), dtype=bool
-        )
-        ET_spp = self.db["ET"].spp().as_ndarray()
-        """ ET is a prototype sparsity pattern for a mechanism.
-        Therefore, repeated for every mechanism. See Kaeser
-        and Dumbser 2006, III. Viscoelastic attenuation."""
-        for mech in range(numberOfMechanisms):
-            offset = self.numberOfElasticQuantities + mech * aniso_cols
-            r = slice(offset, offset + aniso_cols)
-            source_spp[r, 0:aniso_cols] = ET_spp
-            source_spp[r, r] = np.identity(aniso_cols, dtype=bool)
-        self.db.ET = Tensor("ET", source_spp.shape, spp=source_spp)
-
         memoryLayoutFromFile(memLayout, self.db, clones)
+
+        self._qShapeExtended = (
+            self.numberOf3DBasisFunctions(),
+            self.numberOfExtendedQuantities(),
+        )
+        self._qShapeAnelastic = (
+            self.numberOf3DBasisFunctions(),
+            self.numberOfAnelasticQuantities(),
+            self.numberOfMechanisms,
+        )
+        self.Qext = OptionalDimTensor(
+            "Qext",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            self._qShapeExtended,
+            alignStride=True,
+        )
+        self.Qane = OptionalDimTensor(
+            "Qane",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            self._qShapeAnelastic,
+            alignStride=True,
+        )
+        self.Iane = OptionalDimTensor(
+            "Iane",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            self._qShapeAnelastic,
+            alignStride=True,
+        )
+
+        self.E = Tensor(
+            "E",
+            (
+                self.numberOfAnelasticQuantities(),
+                self.numberOfMechanisms,
+                self.numberOfQuantities(),
+            ),
+        )
+        self.w = Tensor("w", (self.numberOfMechanisms,))
+
+        self.W = Tensor(
+            "W",
+            (self.numberOfMechanisms, self.numberOfMechanisms),
+            spp=np.eye(self.numberOfMechanisms, dtype=bool),
+            memoryLayoutClass=CSCMemoryLayout,
+        )
+
+        selectElaSpp = np.zeros(
+            (self.numberOfExtendedQuantities(), self.numberOfQuantities())
+        )
+        selectElaSpp[0 : self.numberOfQuantities(), 0 : self.numberOfQuantities()] = (
+            np.eye(self.numberOfQuantities())
+        )
+        self.selectEla = Tensor(
+            "selectEla",
+            (self.numberOfExtendedQuantities(), self.numberOfQuantities()),
+            selectElaSpp,
+            CSCMemoryLayout,
+        )
+
+        selectAneSpp = np.zeros(
+            (
+                self.numberOfExtendedQuantities(),
+                self.numberOfAnelasticQuantities(),
+            )
+        )
+        selectAneSpp[
+            self.numberOfQuantities() : self.numberOfExtendedQuantities(),
+            0 : self.numberOfAnelasticQuantities(),
+        ] = np.eye(self.numberOfAnelasticQuantities())
+        self.selectAne = Tensor(
+            "selectAne",
+            (
+                self.numberOfExtendedQuantities(),
+                self.numberOfAnelasticQuantities(),
+            ),
+            selectAneSpp,
+            CSCMemoryLayout,
+        )
+
+        self.db.update(
+            parseJSONMatrixFile(
+                "{}/nodal/nodalBoundary_matrices_{}.json".format(
+                    matricesDir, self.order
+                ),
+                {},
+                alignStride=self.alignStride,
+                transpose=self.transpose,
+                namespace="nodal",
+            )
+        )
 
         self.kwargs = kwargs
 
     def numberOfQuantities(self):
-        return 9 + 6 * self.numberOfMechanisms
+        return 9
+
+    def numberOfAnelasticQuantities(self):
+        return 6
+
+    def numberOfExtendedQuantities(self):
+        """Return the number of quantities for fused computation of elastic and anelastic update."""
+        return self.numberOfQuantities() + self.numberOfAnelasticQuantities()
+
+    def numberOfFullQuantities(self):
+        """Return the number of quantities when unrolling anelastic tensor into a matrix."""
+        return (
+            self.numberOfQuantities()
+            + self.numberOfMechanisms * self.numberOfAnelasticQuantities()
+        )
+
+    def extendedQTensor(self):
+        return self.Qext
 
     def starMatrix(self, dim):
         return self.db.star[dim]
 
-    def sourceMatrix(self):
-        return self.db.ET
-
     def name(self):
-        return "viscoelastic2"
+        return "viscoelastic"
 
-    def godunov_spp(self):
-        spp = np.zeros(
-            (self.numberOfQuantities(), self.numberOfQuantities()), dtype=bool
+    def addInit(self, generator):
+        super().addInit(generator)
+
+        selectElaFullSpp = np.zeros(
+            (self.numberOfFullQuantities(), self.numberOfQuantities())
         )
-        spp[0 : self.numberOfElasticQuantities, :] = True
-        return spp
-
-    def flux_solver_spp(self):
-        return self.godunov_spp()
-
-    def transformation_spp(self):
-        spp = np.zeros(
-            (self.numberOfQuantities(), self.numberOfQuantities()), dtype=bool
+        selectElaFullSpp[
+            0 : self.numberOfQuantities(), 0 : self.numberOfQuantities()
+        ] = np.eye(self.numberOfQuantities())
+        selectElaFull = Tensor(
+            "selectElaFull",
+            (self.numberOfFullQuantities(), self.numberOfQuantities()),
+            selectElaFullSpp,
+            CSCMemoryLayout,
         )
-        spp[0:6, 0:6] = 1
-        spp[6:9, 6:9] = 1
-        for mechs in range(self.numberOfMechanisms):
-            offset = 9 + mechs * 6
-            spp[offset : (offset + 6), offset : (offset + 6)] = 1
-        return spp
 
-    def transformation_inv_spp(self):
-        return self.transformation_spp()
+        selectAneFullSpp = np.zeros(
+            (
+                self.numberOfFullQuantities(),
+                self.numberOfAnelasticQuantities(),
+                self.numberOfMechanisms,
+            )
+        )
+        for mech in range(self.numberOfMechanisms):
+            q1 = self.numberOfQuantities() + mech * self.numberOfAnelasticQuantities()
+            q2 = q1 + self.numberOfAnelasticQuantities()
+            selectAneFullSpp[q1:q2, :, mech] = np.eye(
+                self.numberOfAnelasticQuantities()
+            )
+        selectAneFull = Tensor(
+            "selectAneFull",
+            (
+                self.numberOfFullQuantities(),
+                self.numberOfAnelasticQuantities(),
+                self.numberOfMechanisms,
+            ),
+            selectAneFullSpp,
+        )
+
+        iniShape = (
+            self.numberOf3DQuadraturePoints(),
+            self.numberOfFullQuantities(),
+        )
+        iniCond = OptionalDimTensor(
+            "iniCond",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            iniShape,
+            alignStride=True,
+        )
+        dofsShape = (
+            self.numberOf3DQuadraturePoints(),
+            self.numberOfQuantities(),
+        )
+        dofsQP = OptionalDimTensor(
+            "dofsQP",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            dofsShape,
+            alignStride=True,
+        )
+
+        projectIniCondEla = (
+            self.Q["kp"]
+            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectElaFull["qp"]
+        )
+        projectIniCondAne = (
+            self.Qane["kpm"]
+            <= self.db.projectQP[self.t("kl")] * iniCond["lq"] * selectAneFull["qpm"]
+        )
+        generator.add("projectIniCond", [projectIniCondEla, projectIniCondAne])
+        generator.add(
+            "evalAtQP",
+            dofsQP["kp"] <= self.db.evalAtQP[self.t("kl")] * self.Q["lp"],
+        )
+
+    def addLocal(self, generator, targets):
+        for target in targets:
+            name_prefix = generate_kernel_name_prefix(target)
+
+            volumeSum = Add()
+            for i in range(3):
+                volumeSum += (
+                    self.db.kDivM[i][self.t("kl")]
+                    * self.I["lq"]
+                    * self.db.star[i]["qp"]
+                )
+            volumeExt = self.Qext["kp"] <= volumeSum
+            generator.add(f"{name_prefix}volumeExt", volumeExt, target=target)
+
+            plusFluxMatrixAccessor = (
+                lambda i: self.db.rDivM[i][self.t("km")] * self.db.fMrT[i][self.t("ml")]
+            )
+            if self.kwargs["enable_premultiply_flux"] and target == "gpu":
+                contractionResult = tensor_collection_from_constant_expression(
+                    "plusFluxMatrices",
+                    plusFluxMatrixAccessor,
+                    simpleParameterSpace(4),
+                    target_indices="kl",
+                )
+                self.db.update(contractionResult)
+                plusFluxMatrixAccessor = lambda i: self.db.plusFluxMatrices[i]["kl"]
+
+            localFluxExt = (
+                lambda i: self.Qext["kp"]
+                <= self.Qext["kp"]
+                + plusFluxMatrixAccessor(i) * self.I["lq"] * self.AplusT["qp"]
+            )
+            localFluxExtPrefetch = lambda i: (
+                self.I if i == 0 else (self.Q if i == 1 else None)
+            )
+            generator.addFamily(
+                f"{name_prefix}localFluxExt",
+                simpleParameterSpace(4),
+                localFluxExt,
+                localFluxExtPrefetch,
+                target=target,
+            )
+
+            local_ops = [
+                self.Qane["kpm"]
+                <= self.Qane["kpm"]
+                + self.w["m"] * self.Qext["kq"] * self.selectAne["qp"]
+                + self.Iane["kpl"] * self.W["lm"],
+                self.Q["kp"]
+                <= self.Q["kp"]
+                + self.Qext["kq"] * self.selectEla["qp"]
+                + self.Iane["kqm"] * self.E["qmp"],
+            ]
+            generator.add(
+                f"{name_prefix}local",
+                local_ops,
+                target=target,
+            )
+
+            if target == "gpu":
+                flux_ops = [
+                    self.Qext["kp"]
+                    <= sum(
+                        [
+                            plusFluxMatrixAccessor(i)
+                            * self.I["lq"]
+                            * self.AplusTAll[i]["qp"]
+                            for i in range(4)
+                        ],
+                        start=self.Qext["kp"],
+                    )
+                ]
+                generator.add(
+                    f"{name_prefix}fluxLocalAll",
+                    flux_ops + local_ops,
+                    target=target,
+                )
+
+    def addNeighbor(self, generator, targets):
+        for target in targets:
+            name_prefix = generate_kernel_name_prefix(target)
+
+            minusFluxMatrixAccessor = (
+                lambda h, j, i: self.db.rDivM[i][self.t("km")]
+                * self.db.fP[h][self.t("mn")]
+                * self.db.rT[j][self.t("nl")]
+            )
+            if self.kwargs["enable_premultiply_flux"] and target == "gpu":
+                contractionResult = tensor_collection_from_constant_expression(
+                    "minusFluxMatrices",
+                    minusFluxMatrixAccessor,
+                    simpleParameterSpace(3, 4, 4),
+                    target_indices="kl",
+                )
+                self.db.update(contractionResult)
+                minusFluxMatrixAccessor = lambda h, j, i: self.db.minusFluxMatrices[
+                    h, j, i
+                ]["kl"]
+
+            neighborFluxExt = (
+                lambda h, j, i: self.Qext["kp"]
+                <= self.Qext["kp"]
+                + minusFluxMatrixAccessor(h, j, i) * self.I["lq"] * self.AminusT["qp"]
+            )
+            neighborFluxExtPrefetch = lambda h, j, i: self.I
+            generator.addFamily(
+                f"{name_prefix}neighborFluxExt",
+                simpleParameterSpace(3, 4, 4),
+                neighborFluxExt,
+                neighborFluxExtPrefetch,
+                target=target,
+            )
+
+            generator.add(
+                f"{name_prefix}neighbor",
+                [
+                    self.Qane["kpm"]
+                    <= self.Qane["kpm"]
+                    + self.w["m"] * self.Qext["kq"] * self.selectAne["qp"],
+                    self.Q["kp"]
+                    <= self.Q["kp"] + self.Qext["kq"] * self.selectEla["qp"],
+                ],
+                target=target,
+            )
+
+    def addTime(self, generator, targets):
+        qShape = (self.numberOf3DBasisFunctions(), self.numberOfQuantities())
+        dQ = [
+            OptionalDimTensor(
+                "dQ({})".format(d),
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                qShape,
+                alignStride=True,
+            )
+            for d in range(self.order)
+        ]
+        self.dQs = dQ
+        dQext = [
+            OptionalDimTensor(
+                "dQext({})".format(d),
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                self._qShapeExtended,
+                alignStride=True,
+            )
+            for d in range(self.order)
+        ]
+        dQane = [
+            OptionalDimTensor(
+                "dQane({})".format(d),
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                self._qShapeAnelastic,
+                alignStride=True,
+            )
+            for d in range(self.order)
+        ]
+
+        powers = [Scalar(f"power({i})") for i in range(self.order)]
+
+        for target in targets:
+            name_prefix = generate_kernel_name_prefix(target)
+
+            derivativeTaylorExpansionEla = Add()
+            # derivativeTaylorExpansionAne = Add()
+            for d in range(0, self.order):
+                derivativeTaylorExpansionEla += powers[d] * dQ[d]["kp"]
+                # derivativeTaylorExpansionAne += powers[d] * dQane[d]['kpm']
+            derivativeTaylorExpansionElaExpr = (
+                self.I["kp"] <= derivativeTaylorExpansionEla
+            )
+            # derivativeTaylorExpansionAneExpr = self.Iane['kpm'] <= derivativeTaylorExpansionAne
+
+            def derivative(kthDer):
+                derivativeSum = Add()
+                for j in range(3):
+                    derivativeSum += (
+                        self.db.kDivMT[j][self.t("kl")]
+                        * dQ[kthDer - 1]["lq"]
+                        * self.db.star[j]["qp"]
+                    )
+                return derivativeSum
+
+            # WARNING: the following kernel may produce incorrect results,
+            # if not executed in the order as specified here
+            # the reason for that is that dQext, dQane (except dQane(0))
+            # and potentially dQ (except dQ(0)) are allocated in temporary arrays
+            # which are smaller than the whole tensor families
+            # (even indices share the same buffer,
+            # and odd indices share the same buffer)
+
+            if target == "gpu":
+                derivativeExpr = [
+                    dQ[0]["kp"] <= self.Q["kp"],
+                    self.I["kp"] <= powers[0] * self.Q["kp"],  # == dQ[0]
+                ]
+            else:
+                derivativeExpr = [
+                    self.I["kp"] <= powers[0] * dQ[0]["kp"],
+                ]
+
+            derivativeExpr += [
+                self.Iane["kpm"] <= powers[0] * dQane[0]["kpm"],
+            ]
+
+            for d in range(1, self.order):
+                derivativeExpr += [
+                    dQext[d]["kp"] <= derivative(d),
+                    dQ[d]["kp"]
+                    <= dQext[d]["kq"] * self.selectEla["qp"]
+                    + dQane[d - 1]["kqm"] * self.E["qmp"],
+                    dQane[d]["kpm"]
+                    <= self.w["m"] * dQext[d]["kq"] * self.selectAne["qp"]
+                    + dQane[d - 1]["kpl"] * self.W["lm"],
+                    self.I["kp"] <= self.I["kp"] + powers[d] * dQ[d]["kp"],
+                    self.Iane["kpm"] <= self.Iane["kpm"] + powers[d] * dQane[d]["kpm"],
+                ]
+            # TODO(David): we'll need to add intermediate results to Yateto,
+            # then the temporary storage needed can be reduced.
+            # for now, we'll interleave the Taylor
+            # expansion with the derivative computation
+            # derivativeExpr += [
+            #   derivativeTaylorExpansionElaExpr,
+            #   derivativeTaylorExpansionAneExpr
+            # ]
+
+            generator.add(f"{name_prefix}derivative", derivativeExpr, target=target)
+            generator.add(
+                f"{name_prefix}derivativeTaylorExpansionEla",
+                derivativeTaylorExpansionElaExpr,
+                target=target,
+            )
+
+    def add_include_tensors(self, include_tensors):
+        super().add_include_tensors(include_tensors)
+        include_tensors.add(self.db.nodes2D)
+        # Nodal flux kernel uses this matrix but is not supported by visco2
+        include_tensors.update([self.db.project2nFaceTo3m[i] for i in range(4)])
 
 
 EQUATION_CLASS = ViscoelasticADERDG

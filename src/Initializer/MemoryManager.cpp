@@ -221,7 +221,7 @@ void MemoryManager::deriveRequiredScratchpadMemoryForWp(bool plasticity, LTS::St
                                                 sizeof(real));
     layer.setEntrySize<LTS::NodalAvgDisplacements>(nodalDisplacementsCounter *
                                                    NodalDisplacementsSize * sizeof(real));
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
     layer.setEntrySize<LTS::IDofsAneScratch>(layer.size() * tensor::Iane::size() * sizeof(real));
     layer.setEntrySize<LTS::DerivativesExtScratch>(
         layer.size() * (tensor::dQext::size(1) + tensor::dQext::size(2)) * sizeof(real));

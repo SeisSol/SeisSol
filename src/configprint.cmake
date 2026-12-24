@@ -39,9 +39,6 @@ configure_file("Alignment.h.in"
 
 if (EQUATIONS STREQUAL "viscoelastic")
   set(PARAMETER_MATERIAL "Viscoelastic")
-  set(PARAMETER_VISCOMODE "QuantityExtension")
-elseif (EQUATIONS STREQUAL "viscoelastic2")
-  set(PARAMETER_MATERIAL "Viscoelastic")
   set(PARAMETER_VISCOMODE "AnelasticTensor")
 else()
   capitalize(${EQUATIONS} PARAMETER_MATERIAL)

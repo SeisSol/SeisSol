@@ -122,7 +122,7 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
 
   const auto* drMappingDevice = currentLayer_->var<LTS::DRMappingDevice>();
 
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
   auto* dofsExt = currentLayer_->var<LTS::DofsExtScratch>(AllocationPlace::Device);
 #endif
 
@@ -152,7 +152,7 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
               idofsAddressRegistry_[neighborBufferPtr]);
           regularPeriodicAminusT[face][faceRelation].push_back(
               reinterpret_cast<real*>(&data.get<LTS::NeighboringIntegration>()));
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
           regularDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
                                                        tensor::Qext::size() * cell);
 #endif
@@ -167,7 +167,7 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
         drDofs[face][faceRelation].push_back(static_cast<real*>(data.get<LTS::Dofs>()));
         drGodunov[face][faceRelation].push_back(drMappingDevice[cell][face].godunov);
         drFluxSolver[face][faceRelation].push_back(drMappingDevice[cell][face].fluxSolver);
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
         drDofsExt[face][faceRelation].push_back(static_cast<real*>(dofsExt) +
                                                 tensor::Qext::size() * cell);
 #endif
@@ -208,7 +208,7 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
                                   regularPeriodicDofs[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::NeighborIntegrationData,
                                   regularPeriodicAminusT[face][faceRelation]);
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
         (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, regularDofsExt[face][faceRelation]);
 #endif
       }
@@ -224,7 +224,7 @@ void NeighIntegrationRecorder::recordNeighborFluxIntegrals() {
         (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, drDofs[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::Godunov, drGodunov[face][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FluxSolver, drFluxSolver[face][faceRelation]);
-#ifdef USE_VISCOELASTIC2
+#ifdef USE_VISCOELASTIC
         (*currentTable_)[key].set(inner_keys::Wp::Id::DofsExt, drDofsExt[face][faceRelation]);
 #endif
       }

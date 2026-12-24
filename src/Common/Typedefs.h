@@ -11,7 +11,7 @@ namespace seissol {
 
 enum class DRQuadRuleType { Stroud, Dunavant, WitherdenVincent };
 
-enum class ViscoImplementation { None, QuantityExtension, AnelasticTensor };
+enum class ViscoImplementation { None, AnelasticTensor };
 
 enum class BuildType { Cpu, Gpu };
 
