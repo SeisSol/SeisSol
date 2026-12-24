@@ -3850,7 +3850,7 @@ def _command_plastic(args):
                         worst["velocity"],
                         float(np.max(np.abs(recorded))) * impedance / scale,
                     )
-        for path in field_outputs(work, prefix, "wavefield"):
+        for path in field_outputs(work, prefix, "volume"):
             # what the stress loses is 2 mu times the plastic strain, whose eta is that of tau
             times, _, fields = read_field_output(path)
             stress, _, _ = plastic_relaxation(
@@ -4364,8 +4364,8 @@ def expected_outputs(names, samples, step, substeps, global_steps):
 
 
 def field_outputs(work, prefix, kind):
-    """The outputs of the run in `work` of the kind `kind`, wavefield or
-    surface, one or several of them (cf. &OutputWaveField<n>)."""
+    """The outputs of the run in `work` of the kind `kind`, volume or
+    surface, one or several of them (cf. &OutputVolume<n>)."""
     prefix = Path(prefix)
     pattern = re.escape(f"{prefix.name}-{kind}") + r"\d*\.(xdmf|vtkhdf)"
     return sorted(
@@ -4427,7 +4427,7 @@ def _command_outputs(args):
     problems = []
     outputs = []
     missing = set(expected)
-    for kind in ("wavefield", "surface"):
+    for kind in ("volume", "surface"):
         found = field_outputs(work, prefix, kind)
         if not found:
             problems.append(f"the case wrote no output of the {kind}")

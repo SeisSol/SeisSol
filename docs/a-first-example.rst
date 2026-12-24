@@ -90,7 +90,7 @@ Result visualization and verification
 
 SeisSol produces various output files:
 
-* :ref:`3D wave field output <wave_field_output>` (:code:`.xdmf`)
+* :ref:`3D wave field output <wave_field_output>` (:code:`-volume.xdmf`)
 * :ref:`2D free surface output <free_surface_output>` (:code:`-surface.xdmf`)
 * :ref:`2D fault output <paraview_output>` (:code:`-fault.xdmf`)
 * :ref:`off_fault_receivers` (:code:`-receiver-<id>.dat`)
