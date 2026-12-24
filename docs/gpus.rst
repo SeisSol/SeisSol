@@ -91,7 +91,7 @@ The launching process of the GPU version of SeisSol is similar as the one of the
 
 .. code-block:: bash
 
-    mpirun -n <M x N> ./SeisSol_dsm70_cuda_* ./parameters.par
+    mpirun -n <M x N> ./seissol-elastic-o6-f64 ./parameters.par
 
 The following device-specific environment variable is supported right now:
 

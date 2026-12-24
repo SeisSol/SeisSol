@@ -200,7 +200,7 @@ Attached is a (preliminary) job script which does the necessary pinning for us.
 
     chmod +x ./select_gpu
 
-    SEISSOL_EXE=$(basename $(realpath ./SeisSol_Release*))
+    SEISSOL_EXE=$(basename $(realpath ./seissol-*-o*-f*))
 
     ulimit -c unlimited
 

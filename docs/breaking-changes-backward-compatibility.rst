@@ -215,10 +215,34 @@ The viscoelastic equations
 
 (since 2.0.0)
 
-``EQUATIONS=viscoelastic2`` is now called ``viscoelastic``; the former name still works. The name of
-the executable follows: ``SeisSol_Release_dhsw_6_viscoelastic2`` becomes
-``SeisSol_Release_dhsw_6_viscoelastic``. The deprecated equations that had the name ``viscoelastic``
-before, with the memory variables among the quantities, are gone.
+``EQUATIONS=viscoelastic2`` is now called ``viscoelastic``; the former name still works. The deprecated
+equations that had the name ``viscoelastic`` before, with the memory variables among the quantities,
+are gone.
+
+The names of the executables
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+The executables are named after what they compute,
+``seissol-<equations>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``, and the proxy is
+called ``proxyseissol-...``. Scripts that start SeisSol by name have to follow:
+
++------------------------------------------------+--------------------------------------------+
+| old                                            | new                                        |
++================================================+============================================+
+| ``SeisSol_Release_dhsw_6_elastic``             | ``seissol-elastic-o6-f64``                 |
++------------------------------------------------+--------------------------------------------+
+| ``SeisSol_Release_sgfx90a_hip_6_elastic``      | ``seissol-elastic-o6-f32``                 |
++------------------------------------------------+--------------------------------------------+
+| ``SeisSol_Release_dskx_4_viscoelastic2``       | ``seissol-viscoelastic-m3-o4-f64``         |
++------------------------------------------------+--------------------------------------------+
+| ``SeisSol_proxy_Release_dhsw_6_elastic``       | ``proxyseissol-elastic-o6-f64``            |
++------------------------------------------------+--------------------------------------------+
+
+The build type and the architecture are no part of the names any more. ``CUSTOM_BINARY_SUFFIX``
+appends a text to them, e.g. to install builds for CPUs and for GPUs next to each other.
+``NEW_BINARY_NAMING=OFF`` keeps the former names.
 
 The XDMF output of fused simulations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

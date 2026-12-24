@@ -128,7 +128,7 @@ to the number of nodes you want to run on. A rule of thumb for optimal performan
   # after loading the module
   unset KMP_AFFINITY
 
-  srun SeisSol_Release_sskx_4_elastic parameters.par
+  srun seissol-elastic-o4-f32 parameters.par
 
 Accessing PyPI
 --------------

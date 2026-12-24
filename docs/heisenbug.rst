@@ -72,7 +72,7 @@ To run on one GPU (here with order 4, elastic), use:
     export OMP_NUM_THREADS=10
     export OMP_PLACES="cores"
     export OMP_PROC_BIND=spread
-    seissol-launch SeisSol_Release_ssm_86_cuda_4_elastic ./parameters.par
+    seissol-launch seissol-elastic-o4-f32 ./parameters.par
 
 (`seissol-launch` is a simple bash helper script).
 
@@ -96,4 +96,4 @@ On 2 ranks, use:
     export OMP_NUM_THREADS=10
     export OMP_PLACES="cores"
     export OMP_PROC_BIND=spread
-    mpirun -n 2 --map-by ppr:2:numa:pe=$OMP_NUM_THREADS --report-bindings seissol-launch SeisSol_Release_ssm_86_cuda_4_elastic ./parameters.par
+    mpirun -n 2 --map-by ppr:2:numa:pe=$OMP_NUM_THREADS --report-bindings seissol-launch seissol-elastic-o4-f32 ./parameters.par

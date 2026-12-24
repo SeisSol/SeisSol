@@ -42,9 +42,8 @@ You may explicitly compile and install multiple of these configurations at the s
     * ``double``: use double precision. Recommended, if your simulation fails with Inf/NaN errors in single precision builds. See also https://github.com/SeisSol/SeisSol/issues/200 .
 
 - ``NUMBER_OF_FUSED_SIMULATIONS``: the number of simulations run simultaneously.
-- ``NEW_BINARY_NAMING``: use an updated binary naming scheme which uses lower-case letters and a shorter notation
-
-Besides these, the host or, if enabled, the device architecture and backend are also encoded in the name of the executable.
+- ``NEW_BINARY_NAMING``: (default on) name the executables after what they compute, ``seissol-<equations>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``, e.g. ``seissol-elastic-o6-f64`` or ``seissol-viscoelastic-m3-o6-f64``. The mechanisms are left out when there are none, the fused simulations when there is only one. The proxy is called ``proxyseissol-...`` likewise. If off, the former names hold, e.g. ``SeisSol_Release_dhsw_6_elastic``, in which the build type and the host architecture (or, if enabled, the device architecture and backend) are encoded as well.
+- ``CUSTOM_BINARY_SUFFIX``: a text to append to the names of the executables and libraries, e.g. ``gpu`` for ``seissol-elastic-o6-f64-gpu``. That keeps builds apart which differ in nothing else that is part of the name.
 
 Generic parameters
 ------------------

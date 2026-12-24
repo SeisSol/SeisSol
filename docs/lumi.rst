@@ -248,4 +248,4 @@ The pinning on the LUMI nodes needs some special attention, since 8 out of the 6
     export SEISSOL_FREE_CPUS_MASK="52-54,60-62,20-22,28-30,4-6,12-14,36-38,44-46"
 
     # see https://github.com/SeisSol/SeisSol/issues/1458 for why the --unbuffered
-    srun --unbuffered --cpu-bind=mask_cpu:${CPU_BIND} seissol-launch SeisSol_Release_sgfx90a_hip_6_elastic parameters.par
+    srun --unbuffered --cpu-bind=mask_cpu:${CPU_BIND} seissol-launch seissol-elastic-o6-f32 parameters.par
