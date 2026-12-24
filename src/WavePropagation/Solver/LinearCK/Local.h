@@ -50,15 +50,10 @@ class Local : public LocalKernel<Cfg> {
   [[nodiscard]] PerformanceEstimate
       metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override;
 
-  [[nodiscard]] PerformanceEstimate
-      curvedMetrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const override {
-    return decltype(curvedSplit_)::metrics(faceTypes);
-  }
-
   protected:
   kernel::volume<Cfg> volumeKernelPrototype_;
   kernel::faceTrace<Cfg> faceTraceKernelPrototype_;
-  // the volume term of a curved cell and what its momentum rows take back on its faces
+  // the volume term of the cells of a configuration whose cells may be curved
   kernels::CurvedSplitT<Cfg> curvedSplit_;
 
   //! the boundary conditions that the local integral computes

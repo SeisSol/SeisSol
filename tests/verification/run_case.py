@@ -4048,6 +4048,61 @@ def _command_waves(args):
     return 1 if problems else 0
 
 
+def _command_steady(args):
+    """Hold the receivers of a case to the initial state, which is a steady one:
+    no quantity may change by more than the tolerance, relative to the largest
+    velocity, or for a stress or a pressure, to the largest one, or to what the
+    impedance makes of that velocity where this is larger."""
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    prefix = Path(parameters.get("Output", "OutputFile"))
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    changes = {}
+    largest = {"velocity": 0.0, "stress": 0.0}
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        if rows.shape[0] < 2:
+            raise SystemExit(f"{path.name} has the initial state only")
+        for column, name in enumerate(map(quantity_of, names)):
+            if name == "Time":
+                continue
+            kind = "velocity" if name.startswith("v") else "stress"
+            largest[kind] = max(largest[kind], float(np.max(np.abs(rows[:, column]))))
+            change = np.max(np.abs(rows[:, column] - rows[0, column]))
+            changes[name] = _larger(changes.get(name, 0.0), float(change))
+    largest["stress"] = max(largest["stress"], args.impedance * largest["velocity"])
+    changes = {
+        name: value / largest["velocity" if name.startswith("v") else "stress"]
+        for name, value in changes.items()
+    }
+    print(
+        "changes of the steady state, relative to the largest velocity and stress: "
+        + ", ".join(f"{name}={value:.3g}" for name, value in changes.items())
+    )
+    problems = [
+        f"{name} changes by {value:.3g}, above {args.tolerance:.3g}"
+        for name, value in changes.items()
+        if not value <= args.tolerance
+    ]
+    result["status"] = "run"
+    result["deviations"] = changes
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 # --------------------------------------------------------------------------
 # outputs against receivers
 # --------------------------------------------------------------------------
@@ -4625,6 +4680,19 @@ def main(argv=None):
     waves.add_argument("--tolerance", type=float, required=True)
     waves.add_argument("--result")
     waves.set_defaults(func=_command_waves)
+
+    steady = commands.add_parser(
+        "steady", help="hold the receivers of a steady state to the initial one"
+    )
+    steady.add_argument("--name", required=True)
+    steady.add_argument("--case-result", required=True)
+    steady.add_argument("--work", required=True)
+    steady.add_argument(
+        "--impedance", type=float, required=True, help="of the media, about"
+    )
+    steady.add_argument("--tolerance", type=float, required=True)
+    steady.add_argument("--result")
+    steady.set_defaults(func=_command_steady)
 
     outputs = commands.add_parser(
         "outputs",

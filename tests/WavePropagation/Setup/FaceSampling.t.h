@@ -237,7 +237,7 @@ TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite
     using Cfg = decltype(cfg);
     forEachConfig([&](auto neighborCfg) {
       using NeighborCfg = decltype(neighborCfg);
-      if constexpr (NodalFlux<Cfg> && NodalFlux<NeighborCfg>) {
+      if constexpr (NodalMaterial<Cfg> && NodalMaterial<NeighborCfg>) {
         CAPTURE(configName(configValue(configIdOf<Cfg>())));
         CAPTURE(configName(configValue(configIdOf<NeighborCfg>())));
         using MaterialT = model::MaterialOf<Cfg>;

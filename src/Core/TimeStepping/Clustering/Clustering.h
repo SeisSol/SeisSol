@@ -38,9 +38,6 @@ struct ClusteringConfig {
   /// proportion to the work of a cell whose faces are all regular, indexed by the id of the
   /// configuration (see WeightAdjustable); empty where no cell can be weight-adjusted.
   std::vector<double> weightAdjustedCostShares;
-  /// The same for what a curved cell adds besides (see Curvilinear); empty where no cell can be
-  /// curved.
-  std::vector<double> curvedCostShares;
   /// The material of a configuration of the run that does not support local time stepping, if any
   /// (see initializer::ltsUnsupportedMaterial); then all cells advance with the same time step.
   std::string ltsUnsupportedMaterial;
@@ -109,7 +106,6 @@ class Clustering {
   std::vector<double> configCostFactors_;
   std::vector<double> ruptureFaceCostFactors_;
   std::vector<double> weightAdjustedCostShares_;
-  std::vector<double> curvedCostShares_;
   std::string ltsUnsupportedMaterial_;
 
   ClusteringResult result_;

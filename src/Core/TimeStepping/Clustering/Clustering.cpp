@@ -49,7 +49,6 @@ Clustering::Clustering(const ClusteringConfig& config,
       faceMap_(config.faceMap), configCostFactors_(config.configCostFactors),
       ruptureFaceCostFactors_(config.ruptureFaceCostFactors),
       weightAdjustedCostShares_(config.weightAdjustedCostShares),
-      curvedCostShares_(config.curvedCostShares),
       ltsUnsupportedMaterial_(config.ltsUnsupportedMaterial) {}
 
 const ClusteringResult&
@@ -198,13 +197,6 @@ std::vector<std::uint64_t>
         static_cast<double>(elementWeights[config]) * weightAdjustedCostShares_[config]));
   }
   assert(timesteps.weightAdjusted.empty() || timesteps.weightAdjusted.size() == cells.size());
-  // and what a curved cell adds besides
-  std::vector<std::uint64_t> curvedWeights(builtConfigCount(), 0);
-  for (std::size_t config = 0; config < curvedCostShares_.size(); ++config) {
-    curvedWeights[config] = static_cast<std::uint64_t>(
-        std::llround(static_cast<double>(elementWeights[config]) * curvedCostShares_[config]));
-  }
-  assert(timesteps.curved.empty() || timesteps.curved.size() == cells.size());
 
   const auto& runConfigs = runConfigs_;
   std::vector<std::uint64_t> cellCosts(cells.size());
@@ -233,9 +225,7 @@ std::vector<std::uint64_t>
     const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
                                 ? weightAdjustedWeights[config]
                                 : 0;
-    const auto costCurved =
-        !timesteps.curved.empty() && timesteps.curved[cell] != 0 ? curvedWeights[config] : 0;
-    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement + costWeight + costCurved;
+    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement + costWeight;
   }
   return cellCosts;
 }

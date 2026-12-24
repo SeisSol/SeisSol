@@ -74,26 +74,74 @@ void fillTrace(Real<Cfg>* trace) {
   }
 }
 
+/// Whether the conversion takes the coupling matrix of the face: towards a neighbor of another
+/// family, unless the face has a corrector of its own (kernels::CoupledCorrectors).
+template <typename Cfg, typename NeighborCfg>
+constexpr bool TakesCoupling =
+    kernels::CoupledConvertible<Cfg, NeighborCfg> && !kernels::CoupledCorrectors<Cfg>;
+
 /// The size of the coupling matrix of a face between a cell of the configuration `Cfg` and a
 /// neighbor of `NeighborCfg`, at least one.
 template <typename Cfg, typename NeighborCfg>
 constexpr std::size_t couplingSize() {
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     return tensor::coupling<Cfg>::size(kernels::FamilyOf<NeighborCfg>);
   } else {
     return 1;
   }
 }
 
+/// What the trace of a neighbor of the configuration `NeighborCfg` converts into for a cell of the
+/// configuration `Cfg`: a face trace of the cell, or for the corrector of a companion the face
+/// trace in the quantities of the family of the neighbor (coupledTrace).
+template <typename Cfg, typename NeighborCfg>
+struct ConvertedTrace {
+  static constexpr bool OfNeighbor =
+      kernels::CoupledConvertible<Cfg, NeighborCfg> && kernels::CoupledCorrectors<Cfg>;
+
+  static constexpr std::size_t size() {
+    if constexpr (OfNeighbor) {
+      return tensor::coupledTrace<Cfg>::size(kernels::FamilyOf<NeighborCfg>);
+    } else {
+      return tensor::faceTrace<Cfg>::size();
+    }
+  }
+
+  static constexpr std::size_t quantities() {
+    if constexpr (OfNeighbor) {
+      return tensor::coupledTrace<Cfg>::Shape[kernels::FamilyOf<NeighborCfg>]
+                                             [multisim::BasisDim<Cfg> + 1];
+    } else {
+      return Quantities<Cfg>;
+    }
+  }
+
+  static auto view(Real<Cfg>* trace) {
+    if constexpr (OfNeighbor) {
+      return init::coupledTrace<Cfg>::template view<kernels::FamilyOf<NeighborCfg>>::create(trace);
+    } else {
+      return init::faceTrace<Cfg>::view::create(trace);
+    }
+  }
+};
+
 /// The coefficients with which the quantities of a neighbor of the configuration `NeighborCfg` make
-/// up the ones of the configuration `Cfg` (a row per quantity of the cell): of the same family, the
-/// quantity of the same name; of the coupled family, the coupling matrix of the face, which this
-/// writes to `coupling` with distinct entries of order one.
+/// up the ones of the converted trace (a row per quantity of ConvertedTrace): of the same family,
+/// the quantity of the same name; of the coupled family, the coupling matrix of the face, which
+/// this writes to `coupling` with distinct entries of order one, or for the corrector of a
+/// companion the quantities of the Riemann problem of the neighbor as they are.
 template <typename Cfg, typename NeighborCfg>
 std::vector<std::vector<double>> quantityMap(Real<Cfg>* coupling) {
-  std::vector<std::vector<double>> map(Quantities<Cfg>,
+  std::vector<std::vector<double>> map(ConvertedTrace<Cfg, NeighborCfg>::quantities(),
                                        std::vector<double>(Quantities<NeighborCfg>));
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  if constexpr (ConvertedTrace<Cfg, NeighborCfg>::OfNeighbor) {
+    constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
+    REQUIRE(map.size() ==
+            generated::ConfigBoundaryKernels<Cfg>::CoupledCanonicalQuantities[Family]);
+    for (std::size_t quantity = 0; quantity < map.size(); ++quantity) {
+      map[quantity][quantity] = 1;
+    }
+  } else if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
     auto view = init::coupling<Cfg>::template view<Family>::create(coupling);
     // the quantities of the Riemann problem of the neighbor, in the quantities of the cell
@@ -156,9 +204,10 @@ void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                                  traceBuffers,
                                  neighborTraces,
                                  coupledTraces);
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                !kernels::CoupledIntoNeighborTrace<Cfg>) {
-    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors)
+  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> ||
+                kernels::TakesCorrector<Cfg, NeighborCfg>) {
+    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors), or
+    // the face has a corrector of its own
     REQUIRE(coupledTraces[0] == converted);
     REQUIRE(neighborTraces[0] == zeroTrace.data());
   } else {
@@ -187,11 +236,12 @@ void checkConversion() {
   const auto neighborView = init::faceTrace<NeighborCfg>::view::create(trace.data());
 
   // the conversion writes all of it
-  alignas(Alignment) std::array<RealT, tensor::faceTrace<Cfg>::size()> buffer{};
+  using ConvertedT = ConvertedTrace<Cfg, NeighborCfg>;
+  static_assert(ConvertedT::size() <= kernels::neighborTraceSize<Cfg>());
+  alignas(Alignment) std::array<RealT, ConvertedT::size()> buffer{};
   buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                !kernels::CoupledIntoNeighborTrace<Cfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     // the corrector takes the converted trace of a neighbor of another family as the cell's own
     // (see applyFaceCorrectors), so the conversion reflects it into the cell's parametrisation of
     // the face; reflected back, it is in the neighbor's, as the comparison below reads it
@@ -223,9 +273,9 @@ void checkConversion() {
         neighborFunctions[point].data(), points[point][0], points[point][1], NeighborDegree);
   }
 
-  const auto converted = init::faceTrace<Cfg>::view::create(buffer.data());
+  const auto converted = ConvertedT::view(buffer.data());
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
+    for (std::size_t quantity = 0; quantity < ConvertedT::quantities(); ++quantity) {
       CAPTURE(quantity);
       const auto& coefficients = map[quantity];
       // the integrals of the difference against the functions of the cell, and of the magnitude of
@@ -304,7 +354,7 @@ template <typename Cfg, typename NeighborCfg>
 void checkBatchedConversion() {
   using RealT = Real<Cfg>;
   using NeighborReal = Real<NeighborCfg>;
-  constexpr auto Size = tensor::faceTrace<Cfg>::size();
+  constexpr auto Size = ConvertedTrace<Cfg, NeighborCfg>::size();
   constexpr auto NeighborSize = tensor::faceTrace<NeighborCfg>::size();
   constexpr auto CanonicalSize = tensor::canonicalTrace<NeighborCfg>::size();
 
@@ -344,7 +394,7 @@ void checkBatchedConversion() {
   device.api().copyTo(deviceTrace, trace.data(), NeighborSize * sizeof(NeighborReal));
   // the coupling matrix of the shared face, as on the host
   std::vector<RealT*> deviceCoupling;
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     deviceCoupling = {static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)))};
     device.api().copyTo(deviceCoupling[0], coupling.data(), sizeof(coupling));
   }

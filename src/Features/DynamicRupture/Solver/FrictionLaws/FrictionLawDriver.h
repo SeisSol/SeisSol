@@ -196,8 +196,6 @@ struct FrictionLawDriver {
                                              ctx.data->qInterpolatedPlus[ctx.ltsFace],
                                              ctx.data->qInterpolatedMinus[ctx.ltsFace],
                                              ctx.args->timeWeights,
-                                             ctx.data->faceInformation[ctx.ltsFace].plusSideCurved,
-                                             ctx.data->faceInformation[ctx.ltsFace].minusSideCurved,
                                              firstPoint(ctx));
       }
 

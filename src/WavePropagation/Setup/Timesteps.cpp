@@ -27,6 +27,7 @@
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Setup/WeightAdjusted.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
 #include <Eigen/Core>
@@ -67,7 +68,8 @@ struct TimestepReport {
 /**
  * The time steps of the cells `cells` of the mesh, which `cellsOfConfig` holds, in the
  * configuration `Cfg`, into `timestep`: each the smallest one the materials of the files of the
- * simulations permit; and whether each is weight-adjusted, for any of them.
+ * simulations permit; and whether each is weight-adjusted, for any of them. By the variant a cell
+ * needs, `adjustedAnyway` says whether it is, or may be, whatever its material does.
  */
 template <typename Cfg>
 void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
@@ -77,6 +79,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
                        bool plasticity,
                        const parameters::SimulationFiles& materialFiles,
                        const data::ModelLoader& models,
+                       const std::array<bool, OperatorVariantCount>& adjustedAnyway,
                        GlobalTimestep& timestep,
                        TimestepReport& report) {
   using Material = seissol::model::MaterialOf<Cfg>;
@@ -97,11 +100,9 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
     sampleSet = queryGens.size();
     queryGens.push_back(
         std::make_shared<NodalPointGenerator>(cellsOfConfig, materialPoints<Cfg>()));
-    // the points of the faces, where the flux reads the material there
-    faceSet = NodalFlux<Cfg> ? queryGens.size() : NoSet;
-    if constexpr (NodalFlux<Cfg>) {
-      queryGens.push_back(std::make_shared<FacePointGenerator>(cellsOfConfig, fluxPoints<Cfg>()));
-    }
+    // the points of the faces, where the flux reads the material
+    faceSet = queryGens.size();
+    queryGens.push_back(std::make_shared<FacePointGenerator>(cellsOfConfig, fluxPoints<Cfg>()));
     operatorSets = queryGens.size();
     if constexpr (Material::SupportsPlasticity) {
       if (plasticity && !samePoints(plasticityPoints<Cfg>(), materialPoints<Cfg>())) {
@@ -181,24 +182,6 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
           }
         }
       }
-      // a weight-adjusted cell sees its wave speeds raised by what the lift without material asks
-      // for (ImpedanceSpread::timestepFactor)
-      double waveSpeedFactor = 1.0;
-      // the projection the jump takes is only formed where the spread asks for it
-      const bool spreads = isWeightAdjusted(spread.ratio(), 1.0, weightAdjustedRatio, 1.0);
-      if (spreads &&
-          isWeightAdjusted(
-              spread.ratio(), jump.ratio(), weightAdjustedRatio, weightAdjustedJumpRatio)) {
-        if (timestep.weightAdjusted[cells[i]] == 0) {
-          ++report.weightAdjusted;
-        }
-        timestep.weightAdjusted[cells[i]] = 1;
-        const double factor = spread.timestepFactor(Cfg::ConvergenceOrder);
-        report.minWeightAdjustedFactor = std::min(report.minWeightAdjustedFactor, factor);
-        waveSpeedFactor = 1.0 / factor;
-      } else if (spreads) {
-        ++report.smooth;
-      }
       const double pWaveVelMean = pWaveVelSum / static_cast<double>(pointsPerCell);
 
       const std::array<Eigen::Vector3d, 4> vertices = cellsOfConfig.elementCoordinates(i);
@@ -209,23 +192,18 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       double thickness = 1.0;
       if (cellsOfConfig.elementTransform) {
         const auto transform = cellsOfConfig.elementTransform(i);
-        // a curved cell is weight-adjusted with the weight J W whatever its material does (see
-        // initializer::CurvedCell); its time step is shortened for its material alone, as above
         if constexpr (Curvilinear<Cfg>) {
           if (seissol::geometry::isCurved(*transform, vertices)) {
             if (timestep.curved[cells[i]] == 0) {
               ++report.curved;
             }
             timestep.curved[cells[i]] = 1;
-            timestep.weightAdjusted[cells[i]] = 1;
           }
         } else if (seissol::geometry::isCurved(*transform, vertices)) {
-          // a build of another configuration with curved cells takes the mesh; a cell of this one
-          // would compute as the straight one of its vertices
+          // it would compute as the straight one of its vertices
           logError() << "The cell" << cells[i] << "of this rank is curved, but its configuration"
                      << configName(configValue(configIdOf<Cfg>())).c_str()
-                     << "has no companion with curved cells (CURVILINEAR builds them for the "
-                        "elastic and the acoustic medium).";
+                     << "has no companion with curved cells in this build.";
         }
         thickness = std::min(1.0, seissol::geometry::relativeThickness(*transform, vertices));
       }
@@ -242,6 +220,32 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
             (materialVaries || (timestep.variants[cells[i]] & 4U) != 0) ? 4U : 0U);
         timestep.variants[cells[i]] = static_cast<std::uint8_t>(
             std::max<std::uint8_t>(variant, timestep.variants[cells[i]] & 3U) | varies);
+      }
+
+      // a weight-adjusted cell sees its wave speeds raised by what the lift without material asks
+      // for (ImpedanceSpread::timestepFactor)
+      double waveSpeedFactor = 1.0;
+      // the projection the jump takes is only formed where the spread asks for it
+      const double ratio = spread.ratio();
+      const bool spreads = isWeightAdjusted(ratio, 1.0, weightAdjustedRatio, 1.0);
+      const bool adjusted =
+          spreads &&
+          isWeightAdjusted(ratio, jump.ratio(), weightAdjustedRatio, weightAdjustedJumpRatio);
+      if (adjusted) {
+        if (timestep.weightAdjusted[cells[i]] == 0) {
+          ++report.weightAdjusted;
+        }
+        timestep.weightAdjusted[cells[i]] = 1;
+      } else if (spreads) {
+        ++report.smooth;
+      }
+      // (the cells that are weight-adjusted whatever their material does are known once the
+      // variants of their neighbours are, see closeVariants)
+      if (adjusted ||
+          (ratio > UnshortenedSpread && adjustedAnyway.at(timestep.variants[cells[i]] & 3U))) {
+        const double factor = spread.timestepFactor(Cfg::ConvergenceOrder);
+        report.minWeightAdjustedFactor = std::min(report.minWeightAdjustedFactor, factor);
+        waveSpeedFactor = 1.0 / factor;
       }
 
       const auto cellTimestep = [&](double waveSpeed) {
@@ -300,6 +304,21 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
         configs.size() == 1 ? cellToVertex
                             : seissol::initializer::CellToVertexArray::subset(cellToVertex, cells);
 
+    // whether a cell is weight-adjusted, or may be, whatever its material does: as every cell of
+    // the companion it computes in is, or for a face towards a medium of another kind that some
+    // cells of the run compute in
+    std::array<bool, OperatorVariantCount> adjustedAnyway{};
+    for (std::size_t variant = 0; variant < adjustedAnyway.size(); ++variant) {
+      const auto needed =
+          std::max(static_cast<OperatorVariant>(variant), configValue(config).variant);
+      const auto companion = variantConfig(baseConfig(config), needed);
+      adjustedAnyway[variant] =
+          kernels::alwaysWeightAdjusted(companion) ||
+          std::ranges::any_of(runConfigs.configsWithCompanions(), [&](ConfigId other) {
+            return kernels::weightAdjustedTowards(companion, other);
+          });
+    }
+
     // with the most capable companion the build has of the configuration, whose samples bound
     // every cell of it and say which ones need a companion (see OperatorVariant): the time steps
     // are those of a build with that companion alone
@@ -317,6 +336,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
                              plasticity,
                              materialFiles,
                              models,
+                             adjustedAnyway,
                              timestep,
                              report);
     });

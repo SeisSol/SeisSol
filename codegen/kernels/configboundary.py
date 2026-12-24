@@ -67,22 +67,28 @@ family of the neighbor:
 For that, toCanonical exists for the configurations of a family that another
 family in the build is coupled to, too.
 
-A companion whose faces carry their flux as scalars at their points (a material
-that varies inside a cell, a curved cell: aderdg.nodalFaceFlux) has no operator
-of the side of the neighbor that a contribution to the Godunov state could be
-applied with. It converts the trace of a neighbor of another family into its
-own quantities instead, as the trace of a neighbor of its own configuration,
-which its corrector reads through R as any (so the conversion is not
-reflected), and takes the Godunov state of the face from the materials of both
-sides at the points of the face, the neighbor's an isotropic one of the medium
-of the companion with the impedances of the neighbor (see
-model::equivalentFaceMaterial):
+A companion, i.e. a configuration whose material varies inside a cell or whose
+cells are curved, has no operator of the side of the neighbor that a
+contribution to the Godunov state could be applied with. Its faces towards
+another family take a corrector of their own instead, in the interface variables
+of the face at its points (interfaceflux.py):
 
-- fromCoupledCanonical(family), into the trace: as fromCanonical, from the
-  canonical form of the coupled family `family`, with the quantities mapped
-  across by the matrix of the face (coupling(family)): a fluid's pressure into
-  the normal stresses of a solid, the normal traction of a solid into the
-  pressure of a fluid, the velocity into the velocity.
+- fromCoupledCanonical(family), of a companion: as fromCanonical, from the
+  canonical form of the coupled family `family` into coupledTrace(family): the
+  trace of the neighbor in its own quantities, in the face basis and in the
+  precision of the cell. It stays in the parametrisation of the neighbor, as any
+  trace of a neighbor does.
+- coupledCorrector(face, family): the corrector of the face `face` towards a
+  neighbor whose trace has the quantities of the family `family`. The media of
+  both sides enter in the matrices of the face at its points (couplingOwn,
+  couplingNeighbor(family); see model::interfaceState).
+
+An anisotropic solid is of the family of the isotropic ones, but no isotropic
+one stands in for it. The scalars that a face of an isotropic solid carries at
+its points (aderdg.nodalFaceFlux) only know isotropic media, so the faces of such
+a companion towards an anisotropic solid take the corrector of their own as
+well, with the index of the family of the cell itself, and read the trace of the
+neighbor as any other within the family.
 """
 
 import os
@@ -163,6 +169,9 @@ class Plan(NamedTuple):
     #: per coupled family with a configuration in the build, by its name: the
     #: order of its canonical form, which fromCoupledCanonical converts from
     coupled: Dict[str, int]
+    #: whether an isotropic solid has an anisotropic one in the build that its
+    #: cells can be face neighbors of
+    anisotropic: bool = False
 
 
 def is_double(args):
@@ -201,6 +210,15 @@ def plans(config_args):
             if other != material and (other, simulations) in orders
         }
         with_family = counts.get((material, simulations), 0) > 1
+        anisotropic = (
+            material == "elastic"
+            and args.equations != "anisotropic"
+            and any(
+                other.equations == "anisotropic"
+                and other.multipleSimulations == simulations
+                for other in config_args
+            )
+        )
         result.append(
             Plan(
                 canonical_order=(
@@ -209,6 +227,7 @@ def plans(config_args):
                 canonical_double=canonical_double,
                 from_family=with_family,
                 coupled=coupled,
+                anisotropic=anisotropic,
             )
         )
     return result
@@ -263,36 +282,47 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
             precision,
             targets,
         )
-    if plan.coupled:
-        if into_trace(aderdg):
-            _add_trace_coupled_kernels(
-                generator,
-                aderdg,
-                plan.coupled,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
-        else:
-            _add_coupled_kernels(
-                generator,
-                aderdg,
-                matrices_dir,
-                plan.coupled,
-                material,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
+    if takes_correctors(aderdg):
+        _add_coupled_correctors(
+            generator,
+            aderdg,
+            plan,
+            material,
+            canonical_type(plan),
+            precision,
+            targets,
+        )
+    elif plan.coupled:
+        _add_coupled_kernels(
+            generator,
+            aderdg,
+            matrices_dir,
+            plan.coupled,
+            material,
+            canonical_type(plan),
+            precision,
+            targets,
+        )
 
 
-def into_trace(aderdg):
-    """Whether the configuration of `aderdg` converts the trace of a neighbor of
-    another family into a trace of its own quantities, which its corrector reads
-    as the trace of a neighbor of its own configuration (see the top of this
-    file), rather than into the contribution of the neighbor to the Godunov
-    state."""
-    return getattr(aderdg, "nodalFaceFlux", False)
+def takes_correctors(aderdg):
+    """Whether the faces of the configuration of `aderdg` towards media of
+    another kind take a corrector of their own (coupledCorrector), as those of a
+    companion do (see the top of this file)."""
+    return getattr(aderdg, "nodalMaterial", False)
+
+
+def corrector_families(aderdg, plan, material):
+    """The families, by name, whose cells a face of the configuration of
+    `aderdg` takes a corrector of its own towards: the coupled ones, and the one
+    of the configuration (`material`) itself where an anisotropic solid may be
+    the neighbor of an isotropic one with scalars at the points of its faces."""
+    if not takes_correctors(aderdg):
+        return []
+    own = plan.anisotropic and aderdg.nodalFaceFlux
+    return [
+        name for name in FAMILIES if name in plan.coupled or (own and name == material)
+    ]
 
 
 def canonical_type(plan):
@@ -592,35 +622,36 @@ def _add_coupled_kernels(
         )
 
 
-def _add_trace_coupled_kernels(generator, aderdg, coupled, wide, precision, targets):
-    """Adds the family fromCoupledCanonical into the trace (see the top of this
-    file), over the index of the coupled family of the neighbor (see FAMILIES),
-    for the coupled families in `coupled` (see Plan), whose canonical forms are
-    of datatype `wide`: per face, the matrix coupling(family) maps the
-    quantities of the canonical form into the quantities of the cell."""
+def _add_coupled_correctors(
+    generator, aderdg, plan, material, wide, precision, targets
+):
+    """Adds the kernels of the faces of a companion that take a corrector of
+    their own (see the top of this file): the family fromCoupledCanonical, over
+    the index of the coupled family of the neighbor (see FAMILIES), whose
+    canonical forms are of datatype `wide`, and the family coupledCorrector, over
+    the face and that index."""
     real = Datatype.F64 if precision == "double" else Datatype.F32
     assert real == wide or wide == Datatype.F64
 
     trace = aderdg.faceTrace
-    converted = aderdg.faceTraceNeighbor
     modes = aderdg.num2DBasisFunctions()
-    quantities = aderdg.numQuantities()
 
+    operands = {}
     shape = {}
     canonical = {}
-    coupling = {}
     change = {}
-    for name, coupled_order in coupled.items():
+    for name in corrector_families(aderdg, plan, material):
         index = FAMILIES.index(name)
-        coupled_count = total_extent(layout(RIEMANN_GROUPS[name]))
-        coupled_modes = num_face_bases(coupled_order)
-
-        shape[index] = (coupled_modes, coupled_count)
+        blocks = layout(RIEMANN_GROUPS[name])
+        operands[index] = aderdg.interface.coupledOperands(
+            index, blocks, own=name not in plan.coupled
+        )
+        if name not in plan.coupled:
+            continue
+        coupled_modes = num_face_bases(plan.coupled[name])
+        shape[index] = (coupled_modes, total_extent(blocks))
         canonical[index] = _fused(
             trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
-        )
-        coupling[index] = Tensor(
-            f"coupling({index})", (coupled_count, quantities), datatype=real
         )
         change[index] = (
             _change_of_order(
@@ -629,41 +660,50 @@ def _add_trace_coupled_kernels(generator, aderdg, coupled, wide, precision, targ
             if coupled_modes != modes
             else None
         )
+    if not operands:
+        return
 
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
 
         def fromCoupledCanonical(index):
             source = canonical[index]
-            if real != wide:
-                narrow = _fused(
-                    trace,
-                    f"{prefix}narrowCoupledCanonicalTrace({index})",
-                    shape[index],
-                    datatype=real,
-                    temporary=True,
-                )
-                narrowing = [narrow["lq"] <= cast(source["lq"], real)]
-            else:
-                narrow = source
-                narrowing = []
-            # in the parametrisation of the neighbor, as a trace of its own the
-            # corrector reads through R
+            converted = operands[index]["trace"]
             if change[index] is None:
-                product = narrow["kq"] * coupling[index]["qp"]
-            else:
-                product = change[index]["kl"] * narrow["lq"] * coupling[index]["qp"]
-            return narrowing + [converted["kp"] <= product]
+                term = source["kp"]
+                return converted["kp"] <= (cast(term, real) if real != wide else term)
+            if real == wide:
+                return converted["kp"] <= change[index]["kl"] * source["lp"]
+            narrow = _fused(
+                trace,
+                f"{prefix}narrowCoupledCanonicalTrace({index})",
+                shape[index],
+                datatype=real,
+                temporary=True,
+            )
+            return [
+                narrow["lp"] <= cast(source["lp"], real),
+                converted["kp"] <= change[index]["kl"] * narrow["lp"],
+            ]
 
-        generator.addFamily(
-            f"{prefix}fromCoupledCanonical",
-            parameterSpaceFromRanges(sorted(canonical)),
-            fromCoupledCanonical,
-            target=target,
-        )
+        if canonical:
+            generator.addFamily(
+                f"{prefix}fromCoupledCanonical",
+                parameterSpaceFromRanges(sorted(canonical)),
+                fromCoupledCanonical,
+                target=target,
+            )
+
+        with aderdg.singleDefinitions(target == "gpu"):
+            generator.addFamily(
+                f"{prefix}coupledCorrector",
+                parameterSpaceFromRanges(range(4), sorted(operands)),
+                aderdg.interface.coupledCorrector,
+                target=target,
+            )
 
 
-def emit_header(aderdg, output_dir, key, plan, targets):
+def emit_header(aderdg, output_dir, key, plan, material, targets):
     """Tells the C++ side which kernels of the configuration `key` exist, and
     for which canonical forms."""
     to_canonical = plan.canonical_order is not None
@@ -678,6 +718,13 @@ def emit_header(aderdg, output_dir, key, plan, targets):
     def coupled_kernels(target):
         return per_family(
             lambda name: boolean(name in plan.coupled and target in targets)
+        )
+
+    correctors = corrector_families(aderdg, plan, material)
+
+    def coupled_correctors(target):
+        return per_family(
+            lambda name: boolean(name in correctors and target in targets)
         )
 
     coupled_orders = per_family(lambda name: str(plan.coupled.get(name, 0)))
@@ -727,10 +774,14 @@ def emit_header(aderdg, output_dir, key, plan, targets):
         f"  static constexpr std::array<bool, 3> CoupledDevice = {coupled_kernels('gpu')};",
         f"  static constexpr std::array<std::size_t, 3> CoupledCanonicalOrder = {coupled_orders};",
         f"  static constexpr std::array<std::size_t, 3> CoupledCanonicalQuantities = {coupled_counts};",
-        "  // whether fromCoupledCanonical converts into what the corrector reads as the trace of a",
-        "  // neighbor of the configuration itself (a companion whose faces carry their flux at their",
-        "  // points), rather than into the contribution of the neighbor to the Godunov state",
-        f"  static constexpr bool CoupledIntoNeighborTrace = {boolean(into_trace(aderdg))};",
+        "  // whether a face towards another medium takes a corrector of its own (a companion), which",
+        "  // reads what fromCoupledCanonical converts as the trace of the neighbor, rather than as the",
+        "  // contribution of the neighbor to the Godunov state",
+        f"  static constexpr bool CoupledCorrectors = {boolean(takes_correctors(aderdg))};",
+        "  // coupledCorrector, by the family of the neighbor, the one of the configuration included,",
+        "  // where an anisotropic solid may be the neighbor of an isotropic one",
+        f"  static constexpr std::array<bool, 3> CorrectorHost = {coupled_correctors('cpu')};",
+        f"  static constexpr std::array<bool, 3> CorrectorDevice = {coupled_correctors('gpu')};",
         "};",
         "",
         "} // namespace seissol::generated",

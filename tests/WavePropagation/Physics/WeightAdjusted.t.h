@@ -131,7 +131,7 @@ void unweightedFluxDecomposes() {
 /// The kernel against the matrices it is made of: the buffer read at the sample points, times the
 /// inverse weight of the material of every point, projected back and added. The rows beyond the
 /// quantities of the medium -- what a face lifts for the memory variables -- carry no material and
-/// are added as they are.
+/// are added as they are, but for the 1 / J of a cell that may be curved.
 template <typename Cfg>
 void kernelAgainstMatrices() {
   using real = Real<Cfg>;
@@ -200,7 +200,15 @@ void kernelAgainstMatrices() {
       Eigen::MatrixXd expected =
           fieldOf<Cfg>(Lifted<Cfg>::Init::view::create(start.data()), simulation);
       expected.leftCols(Weighted) += project * product;
-      expected.rightCols(Quantities - Weighted) += lifted.rightCols(Quantities - Weighted);
+      Eigen::MatrixXd memory = lifted.rightCols(Quantities - Weighted);
+      if constexpr (Curvilinear<Cfg>) {
+        Eigen::MatrixXd atPoints = evaluate * memory;
+        for (std::size_t point = 0; point < Points; ++point) {
+          atPoints.row(point) *= static_cast<double>(local.weightScale[point]);
+        }
+        memory = project * atPoints;
+      }
+      expected.rightCols(Quantities - Weighted) += memory;
       auto sliced = multisim::simtensor<Cfg>(expectedView, simulation);
       for (std::size_t row = 0; row < Basis; ++row) {
         for (std::size_t column = 0; column < Quantities; ++column) {
@@ -497,7 +505,8 @@ TEST_CASE_TEMPLATE("A weight-adjusted cell adds what a plain one does where the 
                        doctest::test_suite("model"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  if constexpr (WeightAdjustable<Cfg>) {
+  // a cell whose faces have no other form is compared with the matrices (NodalCorrector.t.h)
+  if constexpr (WeightAdjustable<Cfg> && !AlwaysWeightAdjusted<Cfg>) {
     weightadjusted::sameWhereConstant<Cfg>();
   }
 }

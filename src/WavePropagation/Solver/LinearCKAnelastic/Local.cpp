@@ -23,6 +23,7 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/CurvedSplit.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
@@ -63,6 +64,7 @@ void Local<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   faceTraceKernelPrototype_.bindGlobals(*global.onHost);
   // the relaxation reads constants too where it is formed at the samples
   localKernelPrototype_.bindGlobals(*global.onHost);
+  curvedSplit_.setGlobalData(global);
 
   boundary_.setGlobalData(global);
 
@@ -85,29 +87,37 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   assert((reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>())) % Vectorsize == 0);
 #endif
 
+  const auto& cellInformation = data.template get<LTS::CellInformation>();
+
   alignas(Alignment) real qext[tensor::Qext<Cfg>::size()];
 
   // A weight-adjusted cell lifts its face terms without material into its flux buffer, which
   // starts empty here and which the neighbour integral finishes and hands to the field and the
-  // memory variables (WeightAdjustable); the volume term goes there through the extended field
-  // either way.
+  // memory variables (WeightAdjustable); the volume term goes there through the extended field,
+  // except where the cells may be curved: they form theirs through their weight too (CurvedSplit).
   real* fluxTarget = qext;
   if constexpr (WeightAdjustable<Cfg>) {
     static_assert(kernels::size<tensor::fluxBuffer<Cfg>>() == tensor::Qext<Cfg>::size(),
                   "the faces of a weight-adjusted cell lift into its flux buffer as into the "
                   "extended field");
-    if (data.template get<LTS::CellInformation>().weightAdjusted) {
+    if (cellInformation.weightAdjusted) {
       fluxTarget = data.template get<LTS::FluxBuffer>();
       std::fill_n(fluxTarget, kernels::size<tensor::fluxBuffer<Cfg>>(), static_cast<real>(0));
     }
   }
+  assert(!AlwaysWeightAdjusted<Cfg> || cellInformation.weightAdjusted);
 
-  kernel::volumeExt<Cfg> volKrnl = volumeKernelPrototype_;
-  volKrnl.Qext = qext;
-  volKrnl.I = timeIntegratedDoFs;
-  kernels::bindStarOperands<Cfg>(volKrnl, data.template get<LTS::LocalIntegration>());
-
-  volKrnl.execute();
+  if constexpr (Curvilinear<Cfg>) {
+    // the local kernel below adds the relaxation alone
+    std::fill_n(qext, tensor::Qext<Cfg>::size(), static_cast<real>(0));
+    curvedSplit_.apply(timeIntegratedDoFs, data, data.template get<LTS::Dofs>());
+  } else {
+    kernel::volumeExt<Cfg> volKrnl = volumeKernelPrototype_;
+    volKrnl.Qext = qext;
+    volKrnl.I = timeIntegratedDoFs;
+    kernels::bindStarOperands<Cfg>(volKrnl, data.template get<LTS::LocalIntegration>());
+    volKrnl.execute();
+  }
 
   // the trace of the time integral on every face, which the corrector of the cell reads together
   // with the one its neighbor writes there
@@ -145,8 +155,13 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
 template <typename Cfg>
 PerformanceEstimate
     Local<Cfg>::metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const {
-  // the device has no volume kernel: the predictor applies the volume term there
-  auto estimate = PerformanceEstimate::fromKernel<seissol::kernel::volumeExt<Cfg>>();
+  PerformanceEstimate estimate;
+  if constexpr (Curvilinear<Cfg>) {
+    estimate += decltype(curvedSplit_)::metrics();
+  } else {
+    // the device has no volume kernel: the predictor applies the volume term there
+    estimate += PerformanceEstimate::fromKernel<seissol::kernel::volumeExt<Cfg>>();
+  }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the trace on every face; both sides of a face cost the same

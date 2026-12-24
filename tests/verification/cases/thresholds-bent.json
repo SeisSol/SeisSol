@@ -1,0 +1,49 @@
+{
+  "comment": [
+    "Error thresholds for the planar wave on curved cells",
+    "(convergence-periodic162-bent), as those of thresholds.json: 1.5 times the",
+    "errors measured with GCC 13 for rome, rounded up."
+  ],
+  "entries": {
+    "elastic/o3/double": {
+      "L2_rel": 0.15,
+      "LInf_rel": 0.67
+    },
+    "elastic/o4/double": {
+      "L2_rel": 0.026,
+      "LInf_rel": 0.2
+    },
+    "elastic/o6/double": {
+      "L2_rel": 0.0004,
+      "LInf_rel": 0.0056
+    },
+    "acoustic/o3/double": {
+      "L2_rel": 0.047,
+      "LInf_rel": 0.27
+    },
+    "acoustic/o4/double": {
+      "L2_rel": 0.0066,
+      "LInf_rel": 0.071
+    },
+    "anisotropic/o3/double": {
+      "L2_rel": 0.15,
+      "LInf_rel": 0.67
+    },
+    "anisotropic/o4/double": {
+      "L2_rel": 0.026,
+      "LInf_rel": 0.2
+    },
+    "viscoelastic/o3/double": {
+      "L2_rel": 0.15,
+      "LInf_rel": 0.66
+    },
+    "viscoelastic/o4/double": {
+      "L2_rel": 0.026,
+      "LInf_rel": 0.2
+    },
+    "poroelastic/o4/double": {
+      "L2_rel": 0.29,
+      "LInf_rel": 3.3
+    }
+  }
+}

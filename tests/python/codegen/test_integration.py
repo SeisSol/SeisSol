@@ -570,14 +570,30 @@ class TestLeftFactor:
         assert len(adg.starAtPoint) == 3
 
 
+def unweightedOperator(adg):
+    """The operator of the configuration without its material, direction by
+    direction: B_d^T of coefficients.WeightEntry."""
+    from kernels import coefficients
+
+    entries = adg.solverCoefficientEntries()
+    count = 1 + max(entry.coefficient for entry in entries)
+    constants = coefficients.unweighted(adg.name(), count)
+    operator = np.zeros((3, adg.numQuantities(), adg.numExtendedQuantities()))
+    for entry in entries:
+        operator[entry.dim, entry.row, entry.column] += (
+            entry.factor * constants[entry.coefficient]
+        )
+    return operator
+
+
 class TestWeightAdjustable:
     """A cell can lift its fluxes without material and apply the inverse weight
     of its medium afterwards where the material varies inside it and the medium
     states its weight; a medium with memory variables takes the one of its base
-    material. The kernel that applies the weight writes every quantity of the
-    medium, and adds the rows a face lifts beyond them -- for the memory
-    variables, or into the extended field of the solver that keeps them apart --
-    as they are."""
+    material, and the relaxation frequencies for the memory variables. The kernel
+    that applies the weight writes every quantity of the medium. The rows a face
+    lifts beyond them, into the extended field of the solver that keeps the
+    memory variables apart, have no weight, and it adds them as they are."""
 
     _make = TestLeftFactor._make
 
@@ -609,9 +625,9 @@ class TestWeightAdjustable:
     @pytest.mark.parametrize(
         "equation, solver, mechanisms, weighted, lifted",
         [
-            ("viscoelastic", "linearck", 3, 9, 27),
+            ("viscoelastic", "linearck", 3, 27, 27),
             ("viscoelastic", "linearckanelastic", 3, 9, 15),
-            ("viscoacoustic", "linearck", 3, 4, 7),
+            ("viscoacoustic", "linearck", 3, 7, 7),
             ("viscoacoustic", "linearckanelastic", 3, 4, 5),
             ("poroelastic", "stp", 0, 13, 13),
         ],
@@ -623,9 +639,8 @@ class TestWeightAdjustable:
         self._check(adg, weighted, lifted)
 
     def test_anisotropic_medium(self):
-        # its weight reaches every pair of stress components, a normal strain
-        # gives a shear stress; its flux is one matrix per side, so it has no
-        # curved cells to check
+        # its weight reaches every pair of stress components: a normal strain
+        # gives a shear stress
         adg = self._make("anisotropic", "linearck")
         self._check(adg, 9, 9)
         reached = np.zeros((9, 9), dtype=bool)
@@ -638,56 +653,79 @@ class TestWeightAdjustable:
 class TestCurvedSplit:
     """A curved cell forms its volume term in the split form: the columns of
     the momentum from the field against the operator, the others from its
-    derivative. Together the two parts are the operator without material, and
-    the own traction of a face is its normal direction in the momentum columns,
-    in the coordinates of the face. A medium with a source term takes no curved
-    cells yet."""
+    derivative. Together the two parts are the operator without material."""
 
     _make = TestLeftFactor._make
 
     @staticmethod
-    def _dense(structures, shape):
-        out = np.zeros(shape)
-        for a, structure in structures.items():
-            for index, value in structure.values().items():
-                out[(a,) + tuple(index)] += float(value)
+    def _dense(structure):
+        out = np.zeros(structure.shape())
+        for index, value in structure.values().items():
+            out[tuple(index)] += float(value)
         return out
 
-    @pytest.mark.parametrize("equation", ["elastic", "acoustic"])
+    @pytest.mark.parametrize("equation", ["elastic", "acoustic", "anisotropic"])
     def test_parts_make_the_operator(self, equation):
         adg = self._make(equation, "linearck", curvilinear=True)
         momentum = adg.momentumColumns()
         assert momentum
-        count = len(adg.splitCoefficients)
-        shape = (count,) + adg.splitStrongStructure[
-            next(iter(adg.splitStrongStructure))
-        ].shape()
-        strong = self._dense(adg.splitStrongStructure, shape)
-        weak = self._dense(adg.splitWeakStructure, shape)
-        expected = np.zeros(shape)
-        for entry in adg.solverCoefficientEntries():
-            expected[
-                entry.coefficient, entry.dim, entry.row, entry.column
-            ] += entry.factor
-        np.testing.assert_allclose(strong + weak, expected, rtol=0, atol=1e-14)
-        columns = np.arange(shape[-1])
+        strong = self._dense(adg.splitStrongStructure)
+        weak = self._dense(adg.splitWeakStructure)
+        np.testing.assert_allclose(
+            strong + weak, unweightedOperator(adg), rtol=0, atol=1e-14
+        )
+        columns = np.arange(strong.shape[-1])
         isMomentum = np.isin(columns, sorted(momentum))
         assert not strong[..., isMomentum].any()
         assert not weak[..., ~isMomentum].any()
 
-    @pytest.mark.parametrize("equation", ["elastic", "acoustic"])
-    def test_own_traction_is_the_normal_flux_of_the_momentum(self, equation):
-        adg = self._make(equation, "linearck", curvilinear=True)
-        momentum = adg.momentumColumns()
-        indices = adg.ownTractionCoefficientIndices()
-        assert indices == sorted(adg.ownTractionStructure)
-        for entry in adg.solverCoefficientEntries():
-            if entry.dim == 0 and entry.column in momentum:
-                assert entry.coefficient in indices
 
-    def test_source_term_takes_no_curved_cells(self):
-        with pytest.raises(ValueError, match="source term"):
-            self._make("viscoelastic", "linearckanelastic", 3, curvilinear=True)
+class TestInterfaceFlux:
+    """A companion states the flux of a face in its interface variables: the
+    traction and the velocity it does work with, taken out of a state and handed
+    to the quantities without the material. In any direction, that has to be the
+    normal flux of the operator without material (interfaceflux.py)."""
+
+    _make = TestLeftFactor._make
+
+    @staticmethod
+    def _dense(operator, normal):
+        out = np.zeros(operator.shape)
+        for direction, structure in operator.parts:
+            scale = 1.0 if direction is None else normal[direction]
+            for index, value in structure.values().items():
+                out[tuple(index)] += scale * float(value)
+        return out
+
+    @pytest.mark.parametrize(
+        "equation, solver, mechanisms, pairs",
+        [
+            ("elastic", "linearck", 0, 3),
+            ("acoustic", "linearck", 0, 1),
+            ("anisotropic", "linearck", 0, 3),
+            ("viscoelastic", "linearck", 3, 3),
+            ("viscoelastic", "linearckanelastic", 3, 3),
+            ("viscoacoustic", "linearck", 3, 1),
+            ("viscoacoustic", "linearckanelastic", 3, 1),
+            ("poroelastic", "stp", 0, 4),
+        ],
+    )
+    def test_lift_of_the_trace_is_the_normal_flux(
+        self, equation, solver, mechanisms, pairs
+    ):
+        adg = self._make(equation, solver, numMechanisms=mechanisms)
+        interface = adg.interface
+        assert interface.pairs == pairs
+        operator = unweightedOperator(adg)
+        rng = np.random.default_rng(20261224)
+        for _ in range(3):
+            normal = rng.standard_normal(3)
+            flux = self._dense(interface.traceOperator, normal) @ self._dense(
+                interface.liftOperator, normal
+            )
+            # the operator has the signs of the left-hand side of the equations
+            expected = -np.einsum("d,dqp->qp", normal, operator)
+            np.testing.assert_allclose(flux, expected, rtol=0, atol=1e-14)
 
 
 class TestFaceTraceLayout:

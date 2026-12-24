@@ -158,8 +158,11 @@ void KernelBench<Cfg>::computeEstimates() {
     aderEstimate_ += spacetimeKernel_.metrics();
     localWOAderEstimate_ += localKernel_.metrics(cellInformation[cell].faceTypes);
     const auto [cellRegular, cellDR] =
-        neighborKernel_.metrics(cellInformation[cell].faceTypes, drMapping[cell]);
+        neighborKernel_.metrics(cellInformation[cell], drMapping[cell]);
     neighborEstimate_ += cellRegular + cellDR;
+    if (cellInformation[cell].weightAdjusted) {
+      neighborEstimate_ += neighborKernel_.weightAdjustMetrics();
+    }
   }
 
   if (data_.hasFaces()) {

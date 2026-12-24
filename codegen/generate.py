@@ -505,7 +505,10 @@ def main():
     optionalTensors = [
         "canonicalTrace",
         "coupledCanonicalTrace",
+        "coupledTrace",
         "coupling",
+        "couplingNeighbor",
+        "couplingOwn",
         "E",
         "ET",
         "Iane",
@@ -515,7 +518,10 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "faceNormal",
         "fluxBuffer",
+        "interfaceFlux",
+        "interfaceSkin",
         "spaceTimePredictor",
         "volumeFused",
         "w",
@@ -687,7 +693,7 @@ def main():
 
         kernels.quantities.emit_header(adg, trueOutputDir, key)
         kernels.configboundary.emit_header(
-            adg, trueOutputDir, key, boundaryPlan, boundaryTargets
+            adg, trueOutputDir, key, boundaryPlan, riemannMaterial, boundaryTargets
         )
 
         # the tables of the materials, which depend on no configuration, once
@@ -713,9 +719,9 @@ def main():
             ),
             flux_blocks=adg.extendedBlocks(),
             flux_diagonal=adg.rusanovDiagonal(),
-            flux_decomposes=adg.fluxDecomposes(),
+            flux_decomposes=adg.fluxDecomposes() and not adg.curvilinear,
+            interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
-            own_traction_indices=adg.ownTractionCoefficientIndices(),
             weight_adjustable=adg.weightAdjustable(),
         )
 
@@ -835,7 +841,10 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
-                "ownTraction",
+                # only where the material varies inside a cell, or a cell is
+                # curved, next to a medium of another kind
+                "coupledCorrector",
+                "gpu_coupledCorrector",
                 # the plasticity on the device: one kernel, or a chain of them
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",

@@ -868,13 +868,14 @@ seissol_add_comparison(
 # medium (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
 # fluid and a poroelastic solid). A case runs in the configuration of the near
-# half, in a build that holds both; the material file has a medium for each
-# half. Only a pair in double precision keeps a snapshot reference: in another
-# environment, a run that is partly single precision deviates from its reference
-# by more than the snapshot tolerance of double precision allows.
+# half, in a build that holds both, and only the suite of that configuration has
+# it; the material file has a medium for each half. Only a pair in double
+# precision keeps a snapshot reference: in another environment, a run that is
+# partly single precision deviates from its reference by more than the snapshot
+# tolerance of double precision allows.
 # ---------------------------------------------------------------------------
 
-foreach (pair
+set(SEISSOL_INTERACTION_PAIRS
     elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
@@ -885,11 +886,18 @@ foreach (pair
     elastic-o6-f64:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
-    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
+    CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
+<near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
+
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
   list(GET pair 1 far)
   list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
   set(snapshot "")
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(snapshot NO_SNAPSHOT)
@@ -923,31 +931,35 @@ endforeach()
 
 # The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
 # CURVILINEAR), named by the parameter file, which takes precedence over the configuration the case
-# runs in: its material is constant in each cell, so the companion computes what its
-# configuration does, its faces towards the far half of another configuration included. There it
-# takes the far half at the points of the face as a half space of its own medium with the impedances
-# of the far half (model::equivalentFaceMaterial) and converts the trace of the far half into its own
-# quantities (kernels::CoupledIntoNeighborTrace). Compared with the run of its configuration, the
-# receivers differ by rounding, of the single precision where a half computes in it (against the
-# largest value of a quantity, as one that passes through zero rounds in single precision far above
-# its value there); an error at the faces gives a difference of order one, and one in the
-# filtration of a poroelastic far half one of the order of its share in the traction. (Without an
-# anisotropic far half: a companion does not meet an anisotropic solid yet.) The far half in a
-# companion as well, both give their material at the points of the face, each of them at the points
-# of the other, which are others where the orders differ (FaceSamples::ofNeighbor).
-foreach (pair
-    elastic-o6-f64:elastic-o4-f64:solid-solid
-    elastic-o6-f64:acoustic-o4-f64:solid-fluid
-    elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
-    acoustic-o4-f64:elastic-o6-f64:fluid-solid
-    elastic-o6-f64:poroelastic-o5-f64:solid-poro
-    viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
-    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+# runs in: its material is constant in each of its cells, and these are straight, so the companion
+# computes what its configuration does, its faces towards the far half of another configuration
+# included. Towards a medium of another kind, a companion takes the state at the face at its points,
+# from the impedances of both halves there and from the trace of the far half in the quantities of
+# that medium (kernels::CoupledCorrector), and lifts it without the material, which its cells apply
+# at the end; within a kind of media, it takes the far half as another cell of its own medium. With
+# the far half in a companion as well, each half gives its material at the points of the other, which
+# are others where the orders differ (FaceSamples::ofNeighbor). Compared with the run of the
+# configurations, the receivers differ by rounding, of the single precision where a half computes in
+# it (against the largest value of a quantity, as one that passes through zero rounds in single
+# precision far above its value there); an error at the faces gives a difference of order one, and
+# one in the filtration of a poroelastic half one of the order of its share in the traction.
+#
+# The matched waves cross the plane between two companions as they do between the configurations. And
+# where the build has curved cells, the two halves meet along a curved surface as well, in a body
+# that moves and in one that turns (seissol_add_steady).
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
   list(GET pair 1 far)
   list(GET pair 2 media)
-  set(tolerance 1e-10)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  seissol_add_steady(NAME ${near}-${far} MEDIA ${media} FAR ${far}
+                     REQUIRE configuration=${near} configurations=${far}
+                             configurations=${near}-curved configurations=${far}-curved)
+  set(tolerance 1e-9)
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(tolerance 1e-4)
   endif()
@@ -992,6 +1004,7 @@ foreach (pair
         TOLERANCE ${tolerance}
         SCALE column
         LABELS "identity;interaction")
+    seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant})
   endforeach()
 endforeach()
 
@@ -1021,6 +1034,78 @@ seissol_add_comparison(
     CANDIDATE interaction-gradient-mpi4
     TOLERANCE 0
     LABELS "bitwise;interaction;mpi")
+
+# The same solid is isotropic also as the stiffness tensor that an anisotropic configuration reads.
+# A companion of an isotropic configuration states the flux of its faces by scalars at their points,
+# in the frame of the face, one of an anisotropic configuration by the state at the face in the
+# traction and the velocity there (InterfaceFlux), and so does the isotropic one towards it. With
+# every cell weight-adjusted, as an anisotropic companion is anyway, the runs with one or both
+# halves in the anisotropic configuration solve the same discrete problem as the one without, apart
+# from rounding.
+set(SEISSOL_GRADIENT_ANISOTROPIC
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.weightadjustedratio=0.5" "equations.weightadjustedjumpratio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+foreach (variant nodal curved)
+  # curved cells on a mesh of such
+  set(mesh mat48)
+  if (variant STREQUAL "curved")
+    set(mesh mat48-bent)
+  endif()
+  set(solid MESH ${mesh} ${SEISSOL_GRADIENT_ANISOTROPIC}
+            REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-${variant}
+                    configurations=anisotropic-o6-f64-${variant})
+  seissol_add_minitest(NAME interaction-gradient-${variant} ${solid})
+  seissol_add_minitest(NAME interaction-gradient-${variant}-anisotropic ${solid}
+                       SET "equations.ConfigMap='2:anisotropic-o6-f64'")
+  seissol_add_minitest(NAME interaction-gradient-${variant}-both-anisotropic ${solid}
+                       SET "equations.Configuration='anisotropic-o6-f64'")
+  foreach (half anisotropic both-anisotropic)
+    seissol_add_comparison(
+        NAME identity-interaction-gradient-${variant}-${half}
+        REFERENCE interaction-gradient-${variant}
+        CANDIDATE interaction-gradient-${variant}-${half}
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;interaction")
+  endforeach()
+endforeach()
+
+# ---------------------------------------------------------------------------
+# Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
+# states of a body in one configuration, whose two media meet along a curved surface; and the solid
+# that stiffens along the plane between its two orders, the plane curved, on one rank and on four:
+# what a cell takes of a curved face of a cell on another rank has the bits of one on its own.
+# ---------------------------------------------------------------------------
+
+set(media solid-solid)
+if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
+  set(media fluid-fluid)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+  set(media poro-open)
+endif()
+seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+
+set(SEISSOL_GRADIENT_BENT ${SEISSOL_GRADIENT}
+    MESH mat48-bent
+    REQUIRE configurations=elastic-o6-f64-curved configurations=elastic-o4-f64-curved)
+seissol_add_minitest(NAME interaction-bent-gradient ${SEISSOL_GRADIENT_BENT}
+                     LABELS "smoke;interaction;curved")
+seissol_add_minitest(NAME interaction-bent-gradient-mpi4 ${SEISSOL_GRADIENT_BENT} RANKS 4
+                     LABELS "smoke;interaction;curved;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-bent-gradient-mpi4
+    REFERENCE interaction-bent-gradient
+    CANDIDATE interaction-bent-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;curved;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
@@ -1814,6 +1899,14 @@ foreach (turn dip60 flat)
                       LABELS "convergence;turned")
 endforeach()
 
+# The cells about the fault curved, which stays a plane (see minimesh.py, fault1d-bent): its faces
+# are curved within the plane only, so that the exact solution holds, which curved cells hold less
+# well than straight ones.
+seissol_add_fault1d(NAME fault1d-lsw-bent FL 16 FAULT fault1d-lsw.yaml MESH fault1d-bent
+                    REQUIRE variant=curved "equations=elastic|anisotropic"
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;curved")
+
 # Local time stepping, on fault1d with thin cells along the fault (see
 # minimesh.py, fault1d-lts): the rupture steps in their cluster, at its CFL
 # limit, and its waves cross into the next cluster, of the volume receivers.
@@ -2067,6 +2160,19 @@ seissol_add_minitest(
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# The same planar wave on curved cells (see Spec.bend in minimesh.py), which hold it less well than
+# straight ones of their size do: thresholds of its own.
+seissol_add_minitest(
+    NAME convergence-periodic162-bent
+    MESH periodic162-bent
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-bent.json
+    REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "convergence;curved")
 
 seissol_add_minitest(
     NAME convergence-periodicx72

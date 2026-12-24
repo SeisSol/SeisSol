@@ -17,6 +17,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
@@ -25,6 +26,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -53,6 +55,7 @@ template <typename Cfg>
 void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   correctorKrnlPrototype_.bindGlobals(*global.onHost);
   drKrnlPrototype_.bindGlobals(*global.onHost);
+  coupledCorrector_.setGlobalData(global);
   weightAdjustment_.setGlobalData(global);
 
 #ifdef ACL_DEVICE
@@ -89,6 +92,9 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   kernel::faceCorrector<Cfg> correctorKrnl = correctorKrnlPrototype_;
   correctorKrnl.Q = fluxTarget;
   kernels::applyFaceCorrectors<Cfg>(correctorKrnl, neighborTraces, data, coupledTraces);
+  if (coupledTraces != nullptr) {
+    coupledCorrector_.apply(data, *coupledTraces, [&](auto& krnl) { krnl.Q = fluxTarget; });
+  }
 
   // the flux the fault supplies on its faces
   for (std::size_t face = 0; face < Cell::NumFaces; face++) {
@@ -129,6 +135,9 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
         SEISSOL_BIND_BATCH(
             krnl, Q, entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(), 0);
       });
+  coupledCorrector_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
+    krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
+  });
 
   // the flux the fault supplies on its faces; the face relations of one face are different cells
   dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
@@ -185,18 +194,13 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
 
 template <typename Cfg>
 std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
-    const std::array<FaceType, Cell::NumFaces>& faceTypes,
+    const CellLocalInformation& cellInformation,
     const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const {
-  // reset flops
-  PerformanceEstimate neigh;
+  PerformanceEstimate neigh = kernels::faceCorrectorMetrics<Cfg>(cellInformation);
   PerformanceEstimate neighDR;
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the corrector of the face; both sides of a face cost the same
-    if (appliesFaceCorrector<Cfg>(faceTypes[face])) {
-      neigh += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face);
-    }
-    if (faceTypes[face] == FaceType::DynamicRupture) {
+    if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
       neighDR += SEISSOL_KERNEL_ESTIMATE(dynamicRupture::kernel::nodalFlux<Cfg>,
                                          dynamicRupture::kernel::gpu_nodalFlux<Cfg>)(
           cellDrMapping[face].side, cellDrMapping[face].faceRelation);

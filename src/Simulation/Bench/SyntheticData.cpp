@@ -37,6 +37,7 @@
 #include "Simulation/Bench/LoopBench.h"
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -235,7 +236,8 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
                                      initializer::EnumLayer<ConfigId>({configIdOf<Cfg>()}));
 
   const bool plasticity = plasticity_ != CellPlasticity::None;
-  const SimulationSettings settings(false, Cfg::NumSimulations, Cfg::NumSimulations);
+  SimulationSettings settings(false, Cfg::NumSimulations, Cfg::NumSimulations);
+  settings.weightAdjusted = AlwaysWeightAdjusted<Cfg>;
   LTS::addTo(ltsStorage_);
   LTS::addWavePropagation(ltsStorage_, settings);
   LTSPlasticity::addTo(ltsStorage_, plasticity);
@@ -307,6 +309,7 @@ void SyntheticData<Cfg>::initCells(FaceType faceType, const ProxyLayer* mesh) {
       secondaryInformation[cell].faceNeighbors[face].cell = neighbor;
     }
     cellInformation[cell].ltsSetup = gts;
+    cellInformation[cell].weightAdjusted = AlwaysWeightAdjusted<Cfg>;
   }
 
 #pragma omp parallel for schedule(static)

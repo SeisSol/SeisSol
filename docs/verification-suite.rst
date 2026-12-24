@@ -134,8 +134,8 @@ exact solution (``run_case.py waves``). The two halves have the same velocity of
 the P waves and the same impedance, so that a P wave crosses the plane as if it
 was none. The initial state splits into two such waves, one in either direction,
 which are cubic polynomials in space and time: every configuration of the order
-4 or above holds them and advances them without an error. What is left is the
-rounding, for which the cases allow :math:`10^{-10}`, or :math:`10^{-5}` with one
+4 or above holds them and advances them without an error (a pair with a lower order
+has no such case). What is left is the rounding, for which the cases allow :math:`10^{-10}`, or :math:`10^{-5}` with one
 of the halves in single precision. The cells of the near half are thin, which
 puts the two halves into different clusters under the local time stepping of
 ``matched-lts-*``. These cases synchronize halfway as well, which cuts off the
@@ -144,6 +144,67 @@ a step shows at the receivers only in the steps after it. The ends of the mesh a
 open, and the solution does not hold there; but a step carries what happens at an
 end across one cell only, which keeps it away from the receivers for the six steps
 of the cases.
+
+The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
+``<near>:<far>:<media>``, each in the suite of its near configuration; ``media`` names
+the two materials (``material-interaction-<media>.yaml``). Another list, for other
+configurations, is an option of cmake.
+
+Companions
+----------
+
+Where the build has the companions of its configurations (``MATERIAL_NODAL``,
+``CURVILINEAR``), every pair runs in them as well, although its material is constant in
+every cell and its cells are straight (:doc:`interface-flux`). A companion then computes
+what its configuration does:
+
+``interaction-<near>-<variant>-<far>`` and ``interaction-<near>-<variant>-<far>-<variant>``
+   One half or both of them in the companion ``nodal`` or ``curved``. The receivers are
+   those of the pair of the configurations, up to rounding
+   (``identity-interaction-*``).
+
+``matched-gts-<variant>-*`` and ``matched-lts-<variant>-*``
+   The waves of the previous section between the two companions, against their exact
+   solution.
+
+``interaction-gradient-*``
+   An isotropic solid that stiffens along the plane between the halves, so that its
+   material varies in the cells and along the faces. The same solid is a stiffness tensor
+   to an anisotropic configuration: with one half or both of them anisotropic, the runs
+   are the one without (``identity-interaction-gradient-*``). On four ranks, the run
+   has the bits of the one on one.
+
+Curved cells
+------------
+
+``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
+it moves the midpoint of every edge off the straight line by a smooth map and writes the
+cells with these midpoints as cells of order two, as PUMGen does. The surfaces inside the
+mesh and its free surfaces bend; the planes of a fault, the open ends and the vertices stay
+where they are, and the edges at the two ends of a period bend alike. The meshes are those
+with ``-bent`` in their name; on them, a run takes the curved companions by itself.
+
+Polynomials on a straight-sided cell are none on a curved one, so few states are exact
+there. Two are steady in any medium, and in two of them that meet along a curved face,
+fluids and porous solids among them:
+
+``moving-*``
+   A uniform pressure in a body that moves as a whole, on a periodic mesh.
+
+``turning-*``
+   A rigid rotation without stress inside free surfaces, from order 3 on: its velocity is
+   linear in space.
+
+The receivers may change by :math:`10^{-10}` of the largest stress or velocity
+(``run_case.py steady``); :math:`10^{-14}` is what they do. An error in the normal, in
+the Jacobian determinant of a point or in what one medium makes of the other gives a
+wave at the first step.
+
+``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
+it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds
+the bits of a run on four ranks, with curved faces between them, against one on one rank;
+``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
+solution (:doc:`verification-exact-solutions`).
 
 Materials and plasticity
 ------------------------

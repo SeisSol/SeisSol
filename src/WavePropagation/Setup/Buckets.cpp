@@ -390,16 +390,16 @@ void setupFaceNeighbors(LTS::Storage& storage, LTS::Layer& layer) {
   }
 }
 
-/// The bytes the coupling matrix of a face of a cell of the configuration `Cfg` towards a
-/// neighbor of the family `family` takes in the bucket, rounded up to the alignment.
+/// The bytes that a face of a cell of the configuration `Cfg` keeps of its coupling to a neighbor
+/// of the family `family` (LTS::Coupling) takes in the bucket, rounded up to the alignment.
 template <typename Cfg>
 constexpr std::size_t couplingBytes(std::size_t family) {
   const auto bytes = kernels::couplingSize<Cfg>(family) * sizeof(Real<Cfg>);
   return (bytes + Alignment - 1) / Alignment * Alignment;
 }
 
-/// Sizes the bucket of the coupling matrices of a layer: one per face of a cell towards a neighbor
-/// of another family in another configuration.
+/// Sizes the bucket of the couplings of a layer: one per face of a cell that keeps any (see
+/// kernels::coupledFace).
 template <typename Cfg>
 void sizeCouplingBucket(LTS::Layer& layer) {
   std::size_t bytes = 0;
@@ -415,9 +415,8 @@ void sizeCouplingBucket(LTS::Layer& layer) {
   layer.setEntrySize<LTS::CouplingMatrices>(bytes);
 }
 
-/// Points each face of the cells of a layer that converts the time integral of its neighbor with a
-/// coupling matrix to its matrix in the bucket, on the host and on the device; the other faces to
-/// null.
+/// Points each face of the cells of a layer that keeps something of the coupling to its neighbor to
+/// its part of the bucket, on the host and on the device; the other faces to null.
 template <typename Cfg>
 void setupCoupling(LTS::Layer& layer) {
   auto* coupling = layer.var<LTS::Coupling>(Cfg());

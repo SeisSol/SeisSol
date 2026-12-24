@@ -13,11 +13,13 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/Neighbor.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
@@ -43,7 +45,7 @@ class Neighbor : public NeighborKernel<Cfg> {
                                        seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
-      metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
+      metrics(const CellLocalInformation& cellInformation,
               const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
 
   [[nodiscard]] PerformanceEstimate weightAdjustMetrics() const override {
@@ -53,6 +55,8 @@ class Neighbor : public NeighborKernel<Cfg> {
   protected:
   kernel::faceCorrector<Cfg> correctorKrnlPrototype_;
   dynamicRupture::kernel::nodalFlux<Cfg> drKrnlPrototype_;
+  // the faces of a companion towards a medium of another kind
+  CoupledCorrectorT<Cfg> coupledCorrector_;
   WeightAdjustmentT<Cfg> weightAdjustment_;
 
 #ifdef ACL_DEVICE

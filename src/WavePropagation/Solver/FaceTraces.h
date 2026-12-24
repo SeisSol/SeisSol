@@ -73,17 +73,26 @@ void bindFaceDerivativesBatched(KernelT& krnl, PtrT** faceDerivatives) {
 }
 
 /// Hands the corrector of a face what it applies to the jump of the two traces of the face, in
-/// whichever of the two shapes the cell carries it: the rotation of the face together with the one
-/// set of scalars at its points, or the matrix of the cell's own side, with the rotation folded in
-/// (see initializer::toCorrectorForm).
+/// whichever of the three shapes the cell carries it: the rotation of the face together with the
+/// one set of scalars at its points (NodalFlux); the normal and the matrix at its points
+/// (InterfaceFlux, see initializer::InterfaceFace); or the matrix of the cell's own side, with the
+/// rotation folded in (see initializer::toCorrectorForm).
 template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
 void bindCorrectorOperands(KernelT& krnl,
                            const LocalIntegrationT<Cfg>& localIntegration,
                            std::size_t face) {
   if constexpr (NodalFlux<Cfg>) {
-    bindFaceRotation<Cfg>(krnl, localIntegration.faceRotation[face]);
+    krnl.T = localIntegration.faceRotation[face];
     for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount<Cfg>; ++coefficient) {
       krnl.fluxCoefficients(coefficient) = localIntegration.fluxCoefficients[face][coefficient];
+    }
+  } else if constexpr (InterfaceFlux<Cfg>) {
+    for (std::size_t d = 0; d < Cell::Dim; ++d) {
+      krnl.faceNormal(d) = localIntegration.faceNormal[face][d];
+    }
+    krnl.interfaceFlux = localIntegration.interfaceFlux[face];
+    if constexpr (InterfaceSkin<Cfg>) {
+      krnl.interfaceSkin = localIntegration.interfaceSkin[face];
     }
   } else {
     krnl.AplusT = localIntegration.nApNm1[face];
@@ -103,7 +112,8 @@ void bindCorrectorOperands(KernelT& krnl,
 /// the neighbor, converted with the coupling matrix of the face into the cell's parametrisation of
 /// the face, is in `coupledTraces` (null for the other faces, or no array at all), to which the
 /// corrector applies the flux of the cell for the side of the neighbor
-/// (NeighboringIntegrationData::nAmNm1) on top, as the cell's own trace.
+/// (NeighboringIntegrationData::nAmNm1) on top, as the cell's own trace. The faces of a companion
+/// with a trace there take a corrector of their own instead (CoupledCorrector), and none here.
 template <typename Cfg, typename KernelT>
 void applyFaceCorrectors(
     const KernelT& prototype,
@@ -116,12 +126,15 @@ void applyFaceCorrectors(
     if (!appliesFaceCorrector<Cfg>(cellInformation.faceTypes[face])) {
       continue;
     }
+    if (NodalMaterial<Cfg> && coupledTraces != nullptr && (*coupledTraces)[face] != nullptr) {
+      continue;
+    }
     krnl.faceTrace = data.template get<LTS::FaceTraces>()[face];
     krnl.faceTraceNeighbor = neighborTraces[face];
     bindCorrectorOperands(krnl, data.template get<LTS::LocalIntegration>(), face);
     krnl.execute(face);
   }
-  if constexpr (!NodalFlux<Cfg>) {
+  if constexpr (!NodalMaterial<Cfg>) {
     if (coupledTraces != nullptr) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         if ((*coupledTraces)[face] != nullptr) {
@@ -219,7 +232,8 @@ void writeFaceTracesBatched(const KernelT& prototype,
 /// corrector (appliesFaceCorrector) reads a trace of zeros on both sides, which its corrector turns
 /// into nothing. The cells with a face towards a neighbor of another family of configurations run
 /// once more, with the converted trace of the neighbor as the own one of that face, zeros
-/// elsewhere, and the operator of the side of the neighbor (NeighboringIntegrationData::nAmNm1).
+/// elsewhere, and the operator of the side of the neighbor (NeighboringIntegrationData::nAmNm1);
+/// those of a companion read zeros there, and take a corrector of their own (CoupledCorrector).
 template <typename Cfg, typename KernelT, typename BindTargetT>
 void applyFaceCorrectorsBatched(const KernelT& prototype,
                                 recording::ConditionalTable& table,
@@ -259,7 +273,7 @@ void applyFaceCorrectorsBatched(const KernelT& prototype,
   }
 
   const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);
-  if constexpr (!NodalFlux<Cfg>) {
+  if constexpr (!NodalMaterial<Cfg>) {
     if (table.contains(coupledKey)) {
       run(table[coupledKey],
           inner_keys::Wp::Id::NeighborIntegrationData,

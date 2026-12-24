@@ -77,7 +77,6 @@ TEST_CASE("LTS Weights" * doctest::test_suite("initializer")) {
                                 .configCostFactors = {},
                                 .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
-                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
 
   const seissol::initializer::parameters::LtsParameters ltsParameters(
@@ -137,7 +136,6 @@ TEST_CASE("The cost of a cell follows its configuration" * doctest::test_suite("
                                   .configCostFactors = std::move(configCostFactors),
                                   .ruptureFaceCostFactors = {},
                                   .weightAdjustedCostShares = {},
-                                  .curvedCostShares = {},
                                   .ltsUnsupportedMaterial = {}};
 
     seissol::initializer::parameters::SeisSolParameters seissolParameters{};
@@ -216,7 +214,6 @@ TEST_CASE("The LTS clustering sees the vertex order of the simulation" *
                                 .configCostFactors = {},
                                 .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
-                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
 
   for (const bool homogenized : {false, true}) {
@@ -280,7 +277,6 @@ TEST_CASE("A cell takes the smallest time step of the materials of the simulatio
                                 .configCostFactors = {},
                                 .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
-                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
 
   const auto timesteps = [&](const std::vector<std::string>& materialFileNames) {
@@ -548,7 +544,6 @@ TEST_CASE("LTS clustering invariants on a mesh" * doctest::test_suite("initializ
                                 .configCostFactors = {},
                                 .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
-                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
 
   const seissol::initializer::parameters::LtsParameters ltsParameters(

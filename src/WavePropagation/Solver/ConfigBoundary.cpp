@@ -27,6 +27,7 @@
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -54,8 +55,9 @@ namespace seissol::kernels {
 namespace {
 
 /// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
-/// `converted`, a trace of the configuration `Cfg` of the cell; with the coupling matrix `coupling`
-/// of the face if the neighbor is of another family.
+/// `converted`, a trace of the configuration `Cfg` of the cell; if the neighbor is of another
+/// family, with the coupling matrix `coupling` of the face, or for a companion into one in the
+/// quantities of the neighbor (CoupledCorrectors).
 template <typename Cfg, typename NeighborCfg>
 void convertNeighborTrace(const Real<NeighborCfg>* trace,
                           Real<Cfg>* converted,
@@ -101,9 +103,13 @@ void convertNeighborTrace(const Real<NeighborCfg>* trace,
     kernel::fromCoupledCanonical<Cfg> fromCoupledCanonical;
     fromCoupledCanonical.bindGlobals(CellPool);
     fromCoupledCanonical.coupledCanonicalTrace(Family) = canonical;
-    assert(coupling != nullptr);
-    fromCoupledCanonical.coupling(Family) = coupling;
-    fromCoupledCanonical.faceTraceNeighbor = converted;
+    if constexpr (CoupledCorrectors<Cfg>) {
+      fromCoupledCanonical.coupledTrace(Family) = converted;
+    } else {
+      assert(coupling != nullptr);
+      fromCoupledCanonical.coupling(Family) = coupling;
+      fromCoupledCanonical.faceTraceNeighbor = converted;
+    }
     fromCoupledCanonical.execute(Family);
   }
 }
@@ -153,7 +159,22 @@ bool coupledFace(const CellLocalInformation& cellInformation,
     if (family != nullptr) {
       *family = FamilyOf<NeighborCfg>;
     }
-    return CoupledConvertible<Cfg, NeighborCfg>;
+    return CoupledConvertible<Cfg, NeighborCfg> || TakesCorrector<Cfg, NeighborCfg>;
+  });
+}
+
+bool alwaysWeightAdjusted(ConfigId config) {
+  return dispatchConfig(config, [](auto cfg) { return AlwaysWeightAdjusted<decltype(cfg)>; });
+}
+
+bool weightAdjustedTowards(ConfigId cell, ConfigId neighbor) {
+  if (traceCompatible(cell, neighbor)) {
+    return false;
+  }
+  return dispatchConfig(cell, [&](auto cellCfg) {
+    return dispatchConfig(neighbor, [&](auto neighborCfg) {
+      return TakesCorrector<decltype(cellCfg), decltype(neighborCfg)>;
+    });
   });
 }
 
@@ -223,6 +244,14 @@ recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family) {
       *KernelNames::ConfigBoundary, *ComputationKind::None, *FaceId::Any, 1 + family);
 }
 
+recording::ConditionalKey correctorKey(std::size_t face, std::size_t family) {
+  using namespace seissol::recording;
+  return ConditionalKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary,
+                        *ComputationKind::None,
+                        face,
+                        family);
+}
+
 } // namespace configboundary
 
 template <typename Cfg>
@@ -280,9 +309,9 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
                                           coupling[face],
                                           faceNeighbors[face],
                                           traceBuffers[face]);
-        if constexpr (CoupledConvertible<Cfg, NeighborCfg> && !CoupledIntoNeighborTrace<Cfg>) {
+        if constexpr (CoupledConvertible<Cfg, NeighborCfg> || TakesCorrector<Cfg, NeighborCfg>) {
           // the corrector applies the flux of the cell alone to the converted trace, and the jump
-          // of the cell's own trace against zero
+          // of the cell's own trace against zero; or the face has a corrector of its own
           neighborTraces[face] = zeroTrace;
           coupledTraces[face] = traceBuffers[face];
         } else {
@@ -337,7 +366,7 @@ std::size_t ConfigBoundary<Cfg>::scratchBytes(ConfigId neighbor) {
       return alignScratch(SolverOf<NeighborCfg>::FaceTraceSize * sizeof(Real<NeighborCfg>)) +
              alignScratch(tensor::canonicalTrace<NeighborCfg>::size() *
                           sizeof(CanonicalReal<NeighborCfg>)) +
-             alignScratch(SolverOf<Cfg>::FaceTraceSize * sizeof(real));
+             alignScratch(neighborTraceSize<Cfg>() * sizeof(real));
     } else {
       return 0;
     }
@@ -392,14 +421,18 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
         auto& entry = table.at(key);
         auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
         auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
-        auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
         assert(pool != nullptr);
         kernel::gpu_fromCoupledCanonical<Cfg> krnl;
         krnl.bindGlobals(*pool);
         krnl.coupledCanonicalTrace(family) =
             const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
-        krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
-        krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+        if constexpr (CoupledCorrectors<Cfg>) {
+          krnl.coupledTrace(family) = traces->getDeviceDataPtr();
+        } else {
+          auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
+          krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
+          krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+        }
         executeWithTemporaries(krnl, traces->getSize(), runtime, [&] { krnl.execute(family); });
       }
     }

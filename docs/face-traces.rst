@@ -40,9 +40,10 @@ it is, here or across ranks.
 The corrector
 -------------
 
-Where a face carries its flux as a handful of scalars at its points -- in a
-build with ``MATERIAL_NODAL`` for one of the isotropic media, elastic,
-viscoelastic or acoustic -- the corrector forms the jump of the two traces, the
+Where a face carries its flux as a handful of scalars at its points -- in the
+companion ``-nodal`` of an isotropic medium, elastic, viscoelastic, acoustic or
+viscoacoustic (see :doc:`build-parameters`) -- the corrector forms the jump of the
+two traces, the
 neighbour's reflected less the cell's own, reads it at the points of the face
 (``traceToFace``), turns it into the coordinates of the face, applies the
 scalars there, turns the result back, integrates it against the face basis with
@@ -58,23 +59,24 @@ of the face carries: there the setup keeps the folded part alone in that matrix,
 and the local integral lifts it from the time integral of the cell
 (``appliesFoldApart``, ``foldedBoundaryFlux``).
 
-That part takes the material of the cell, as the offset of the condition does,
-while the cell's own part takes the material at the points of the face. Where
-the material varies along such a face, the two do not cancel exactly for the
-identity map, and a map that mirrors the tractions is not quite the free
-surface: for an acoustic medium whose bulk modulus varies by a factor of 4 along
-the surface and by up to 2 across a cell, the energies of the two differ by
-1.7e-4, where those of the builds with and without ``MATERIAL_NODAL`` differ by
-1.4e-2. Where the material is constant along the face, they are the same to
-round-off.
+That part takes the one material of the cell, as the offset of the condition does,
+and so does the cell's own part on such a face (``buildsExteriorState``), where the
+other faces of the cell take the material at their points. Were the one of the cell
+and the other of the points, the two would not cancel for the identity map where the
+material varies along the face, by the difference of the two materials.
 
-Where the flux is one matrix per side -- in every build without
-``MATERIAL_NODAL``, and for the poroelastic and the anisotropic medium in every
-build -- each trace takes its own, :math:`t_O A^+ + R\,t_N A^-`, and the lift
-goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face without a
-neighbour applies the matrix of the side outside the cell to the trace of zeros;
-a free surface has no state there, and its matrix of that side is zero
-(``hasExteriorOperator``).
+An anisotropic or a poroelastic companion, a companion with curved cells, and any
+companion on a face towards another kind of medium read the traces at the points of
+the face as well, but as the traction on the face and the velocity, the interface
+variables of the face, to which a matrix per point applies (see
+:doc:`interface-flux`).
+
+Where the flux is one matrix per side -- in the configurations a run names, whose
+material is constant in every cell -- each trace takes its own,
+:math:`t_O A^+ + R\,t_N A^-`, and the lift goes through ``traceLift``,
+:math:`\mathrm{rDivM}(i)\,M_2`. A face without a neighbour applies the matrix of
+the side outside the cell to the trace of zeros; a free surface has no state there,
+and its matrix of that side is zero (``hasExteriorOperator``).
 
 The local integral writes the traces of a cell, the neighbour integral applies
 the correctors of all of its faces; on the device, one kernel writes the traces
@@ -125,7 +127,9 @@ the neighbour's Riemann problem to those of the cell
 the face as well. The converted trace is then the state of the neighbour's side:
 the corrector of the face takes the trace of zeros as the neighbour's, and runs
 once more with the converted trace as the cell's own and the flux matrix of the
-neighbour's side alone. Within a family, the converted trace stays in the
+neighbour's side alone. A cell of a companion keeps the quantities of the
+neighbour's medium and puts both traces into one corrector (``coupledCorrector``,
+see :doc:`interface-flux`). Within a family, the converted trace stays in the
 neighbour's parametrisation, which the corrector reflects as any: the conversions
 commute with the reflection, which keeps the degree of a mode, as the
 :math:`L_2` projection between two orders commutes with a symmetry of the face.

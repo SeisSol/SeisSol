@@ -311,10 +311,6 @@ struct DRFaceInformation {
   //! whether one side of the face is a ghost cell, i.e. the face waits for the halo exchange (set
   //! with the layout, before the clusters)
   bool readsGhost{};
-  // whether the cell of a side is curved, whose momentum rows the fault takes in the weak form (see
-  // FaultSubtractsOwnTrace)
-  bool plusSideCurved{};
-  bool minusSideCurved{};
 };
 
 template <typename Cfg>

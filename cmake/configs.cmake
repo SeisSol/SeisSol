@@ -70,7 +70,6 @@ foreach(_base RANGE ${_base_last})
   list(APPEND SEISSOL_CONFIG_VARIANTS standard)
   list(APPEND SEISSOL_CONFIG_BASES ${_base})
 endforeach()
-set(_curved_skipped)
 set(_nodal_skipped)
 foreach(_base RANGE ${_base_last})
   foreach(FIELD MATERIALS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
@@ -90,14 +89,7 @@ foreach(_base RANGE ${_base_last})
     endif()
   endif()
   if (CURVILINEAR)
-    if (NOT _base_MATERIALS MATCHES "^(elastic|acoustic)$")
-      # a curved face applies its flux at its nodes, as scalars of the face per point, which only
-      # the isotropic media without memory variables have; and a curved cell takes the rate of the
-      # momentum in the weak form, whose volume term together with a source term has not been done
-      list(APPEND _curved_skipped ${_base_name})
-    else()
-      list(APPEND _variants curved)
-    endif()
+    list(APPEND _variants curved)
   endif()
   foreach(_variant IN LISTS _variants)
     list(APPEND _config_names "${_base_name}-${_variant}")
@@ -112,19 +104,6 @@ if (_nodal_skipped)
   message(WARNING "MATERIAL_NODAL=ON: no variant with a material that varies inside a cell for "
     "${_nodal_skipped}: the space-time predictor at the samples does not fit into a block of a GPU.")
 endif()
-if (_curved_skipped)
-  list(LENGTH _curved_skipped _curved_skipped_count)
-  if (_curved_skipped_count EQUAL _base_count)
-    message(FATAL_ERROR "CURVILINEAR=ON is not available for ${_curved_skipped} yet: curved cells "
-      "are done for the elastic and the acoustic medium (a curved face applies its flux as scalars "
-      "of the face per point, and a curved cell takes the rate of the momentum in the weak form, "
-      "whose volume term together with a source term has not been done).")
-  endif()
-  message(WARNING "CURVILINEAR=ON: no companion with curved cells for ${_curved_skipped}: curved "
-    "cells are done for the elastic and the acoustic medium. A mesh with a curved cell of them is "
-    "refused.")
-endif()
-
 set(SEISSOL_CONFIG_TYPES)
 foreach(_name IN LISTS _config_names)
   seissol_config_type(_type ${_name})

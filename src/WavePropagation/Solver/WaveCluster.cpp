@@ -533,9 +533,6 @@ void WaveCluster<Cfg>::computeLocalIntegrationFlops() {
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
     estimate += spacetimeKernel_.metrics();
     estimate += localKernel_.metrics(cellInformation[cell].faceTypes);
-    if (cellInformation[cell].curved) {
-      estimate += localKernel_.curvedMetrics(cellInformation[cell].faceTypes);
-    }
 
     // the traces of the time derivatives on the faces that take them
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -565,7 +562,7 @@ void WaveCluster<Cfg>::computeNeighborIntegrationFlops() {
   const auto* drMapping = clusterData_->var<LTS::DRMapping>(Cfg());
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
     const auto [cellRegular, cellDR] =
-        neighborKernel_.metrics(cellInformation[cell].faceTypes, drMapping[cell]);
+        neighborKernel_.metrics(cellInformation[cell], drMapping[cell]);
 
     estimateRegular += cellRegular;
     estimateDR += cellDR;
@@ -677,7 +674,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
     // Scratch for the neighbours whose trace has to be evaluated or converted here. Written before
     // it is read, so it needs no initialisation; the frame holds it for the whole loop, one copy
     // per range.
-    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::FaceTraceSize];
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::neighborTraceSize<Cfg>()];
     std::array<real*, Cell::NumFaces> traceBuffers{};
     for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
       traceBuffers[i] = traceBuffer[i];

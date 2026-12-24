@@ -121,17 +121,6 @@ void bindSourceDeviationOperands(KernelT& krnl, const LocalIntegrationT<Cfg>& lo
   }
 }
 
-/// Hands a flux kernel the rotation of a face: one for the face, or one per point of it where a
-/// face may be curved.
-template <typename Cfg, typename KernelT, typename RealT>
-void bindFaceRotation(KernelT& krnl, const RealT* rotation) {
-  if constexpr (Curvilinear<Cfg>) {
-    krnl.TNodes = rotation;
-  } else {
-    krnl.T = rotation;
-  }
-}
-
 /// The same as bindStarOperands for a batch of cells of the configuration `Cfg`, where the
 /// operands are offsets into what the cells hold (`localIntegration`) rather than pointers.
 template <typename Cfg, typename KernelT>
@@ -191,6 +180,10 @@ void bindWeightOperandsBatched(KernelT& krnl, const Real<Cfg>** localIntegration
     krnl.nodalCoefficients(a) = localIntegrationPtrs;
     krnl.extraOffset_nodalCoefficients(a) = SEISSOL_ARRAY_OFFSET(Data, materialCoefficients, a);
   }
+  if constexpr (Curvilinear<Cfg>) {
+    krnl.weightScale = localIntegrationPtrs;
+    krnl.extraOffset_weightScale = SEISSOL_OFFSET(Data, weightScale);
+  }
 }
 
 /// The source term of a batch, where it is formed at the sample points.
@@ -240,8 +233,9 @@ constexpr std::size_t fluxCoefficientOffset(std::size_t face, std::size_t coeffi
 } // namespace internal
 
 /// What the correctors of the four faces of a cell apply to the jumps of their traces, for a batch
-/// of the kernel that takes the four at once (see bindCorrectorOperands): each face the rotation of
-/// the face and its scalars, or the matrix of the cell's own side, from the cell's own data.
+/// of the kernel that takes the four at once (see bindCorrectorOperands), from the cell's own data:
+/// each face the rotation of the face and its scalars, the normal and the matrices at its points,
+/// or the matrix of the cell's own side.
 template <typename Cfg, typename KernelT>
 void bindFaceCorrectorOperandsBatched(KernelT& krnl,
                                       const recording::BatchData<Real<Cfg>>& localIntegration) {
@@ -251,19 +245,31 @@ void bindFaceCorrectorOperandsBatched(KernelT& krnl,
     if constexpr (NodalFlux<Cfg>) {
       SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceRotation);
       SEISSOL_ARRAY_OFFSET_ASSERT(Data, fluxCoefficients);
-      if constexpr (Curvilinear<Cfg>) {
-        SEISSOL_BIND_BATCH(krnl,
-                           faceTNodes,
-                           localIntegration,
-                           SEISSOL_ARRAY_OFFSET(Data, faceRotation, face),
-                           face);
-      } else {
-        SEISSOL_BIND_BATCH(
-            krnl, faceT, localIntegration, SEISSOL_ARRAY_OFFSET(Data, faceRotation, face), face);
-      }
+      SEISSOL_BIND_BATCH(
+          krnl, faceT, localIntegration, SEISSOL_ARRAY_OFFSET(Data, faceRotation, face), face);
       for (std::size_t coefficient = 0; coefficient < FluxCoefficientCount<Cfg>; ++coefficient) {
         const auto offset = internal::fluxCoefficientOffset<Data, real>(face, coefficient);
         SEISSOL_BIND_BATCH(krnl, faceFluxCoefficients, localIntegration, offset, face, coefficient);
+      }
+    } else if constexpr (InterfaceFlux<Cfg>) {
+      SEISSOL_ARRAY_OFFSET_ASSERT(Data, faceNormal);
+      SEISSOL_ARRAY_OFFSET_ASSERT(Data, interfaceFlux);
+      for (std::size_t d = 0; d < Cell::Dim; ++d) {
+        const auto offset = SEISSOL_ARRAY_OFFSET(Data, faceNormal, face) + d * FluxFaceNodes<Cfg>;
+        SEISSOL_BIND_BATCH(krnl, faceNormals, localIntegration, offset, face, d);
+      }
+      SEISSOL_BIND_BATCH(krnl,
+                         faceInterfaceFlux,
+                         localIntegration,
+                         SEISSOL_ARRAY_OFFSET(Data, interfaceFlux, face),
+                         face);
+      if constexpr (InterfaceSkin<Cfg>) {
+        SEISSOL_ARRAY_OFFSET_ASSERT(Data, interfaceSkin);
+        SEISSOL_BIND_BATCH(krnl,
+                           faceInterfaceSkin,
+                           localIntegration,
+                           SEISSOL_ARRAY_OFFSET(Data, interfaceSkin, face),
+                           face);
       }
     } else {
       SEISSOL_ARRAY_OFFSET_ASSERT(Data, nApNm1);

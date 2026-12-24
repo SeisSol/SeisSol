@@ -13,6 +13,7 @@
 
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Kernel.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -44,9 +45,8 @@ class NeighborKernel : public Kernel<Cfg> {
    * cell)
    * @param neighborTraces The trace of the neighbor on each face, over the time step of the cell;
    * a trace of zeros on a face without neighbor (LTS::ZeroFaceTrace)
-   * @param coupledTraces The trace of a neighbor of another family of configurations, converted
-   * with the coupling matrix of the face (see ConfigBoundary), on such a face, null on the others;
-   * or null for none at all
+   * @param coupledTraces The converted trace of a neighbor whose medium is of another kind (see
+   * ConfigBoundary), on such a face, null on the others; or null for none at all
    */
   virtual void
       computeNeighborsIntegral(LTS::Ref<Cfg>& data,
@@ -57,8 +57,11 @@ class NeighborKernel : public Kernel<Cfg> {
       computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
                                       seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
+  /// What the neighbor integral of a cell with the information `cellInformation` costs: its regular
+  /// part, but for the weight of a weight-adjusted cell (weightAdjustMetrics), and what the fault
+  /// supplies.
   [[nodiscard]] virtual std::pair<PerformanceEstimate, PerformanceEstimate>
-      metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
+      metrics(const CellLocalInformation& cellInformation,
               const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const = 0;
 
   /// What a weight-adjusted cell adds to the neighbour integral (see WeightAdjustable): nothing,

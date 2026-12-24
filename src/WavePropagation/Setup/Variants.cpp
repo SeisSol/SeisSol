@@ -9,10 +9,12 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/RunConfigs.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Parallel/MPI.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -25,10 +27,11 @@ namespace seissol::initializer {
 
 namespace {
 
-/// What the neighbour of the cell `cell` across its face `face` has: its variant and whether its
-/// material varies, from the cells of this rank or from the ghost metadata.
+/// What the neighbour of the cell `cell` across its face `face` has: its mesh group, its variant
+/// and whether its material varies, from the cells of this rank or from the ghost metadata.
 struct Neighbor {
   bool exists{false};
+  int group{0};
   std::uint8_t variant{0};
   bool materialVaries{false};
 };
@@ -37,21 +40,64 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
   const auto& element = meshReader.getElements()[cell];
   if (element.neighbors[face].hasValue()) {
     const auto& neighbor = meshReader.getElements()[element.neighbors[face].value()];
-    return {.exists = true, .variant = neighbor.variant, .materialVaries = neighbor.materialVaries};
+    return {.exists = true,
+            .group = neighbor.group,
+            .variant = neighbor.variant,
+            .materialVaries = neighbor.materialVaries};
   }
   const auto rank = element.neighborRanks[face];
   if (rank != Mpi::mpi.rank()) {
     const auto& ghost = meshReader.getGhostlayerMetadata().at(rank)[element.mpiIndices[face]];
     return {.exists = true,
+            .group = ghost.group,
             .variant = static_cast<std::uint8_t>(ghost.variant),
             .materialVaries = ghost.materialVaries != 0};
   }
   return {};
 }
 
+/// Which cells are weight-adjusted, with their final variants (see closeVariants).
+void closeWeightAdjusted(geometry::MeshReader& meshReader,
+                         const parameters::RunConfigs& runConfigs) {
+  const auto& elements = meshReader.getElements();
+  std::vector<std::uint8_t> weightAdjusted(elements.size());
+  std::size_t count = 0;
+  std::size_t forced = 0;
+  for (std::size_t cell = 0; cell < elements.size(); ++cell) {
+    const auto& element = elements[cell];
+    const auto config = runConfigs.configOfCell(element.group, element.variant);
+    bool adjusted = kernels::alwaysWeightAdjusted(config);
+    for (std::size_t face = 0; face < Cell::NumFaces && !adjusted; ++face) {
+      if (!isInternalFaceType(element.boundaries[face])) {
+        continue;
+      }
+      const auto neighbor = neighborOf(meshReader, cell, face);
+      adjusted =
+          neighbor.exists && kernels::weightAdjustedTowards(
+                                 config, runConfigs.configOfCell(neighbor.group, neighbor.variant));
+    }
+    forced += adjusted ? 1 : 0;
+    adjusted = adjusted || element.weightAdjusted;
+    count += adjusted ? 1 : 0;
+    weightAdjusted[cell] = adjusted ? 1 : 0;
+  }
+  const auto globalForced = Mpi::mpi.allreduce(forced, MPI_SUM);
+  if (globalForced == 0) {
+    return;
+  }
+  meshReader.setWeightAdjusted(weightAdjusted);
+  meshReader.exchangeGhostlayerMetadata();
+  logInfo() << Mpi::mpi.allreduce(count, MPI_SUM)
+            << "cells are weight-adjusted (they lift their fluxes without their material and apply "
+               "its inverse weight afterwards),"
+            << globalForced
+            << "of them whatever their material does: as every cell of their companion does, or "
+               "for a face towards a medium of another kind.";
+}
+
 } // namespace
 
-void closeVariants(geometry::MeshReader& meshReader) {
+void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfigs& runConfigs) {
   const auto& elements = meshReader.getElements();
   std::vector<std::uint8_t> variants(elements.size());
 
@@ -117,6 +163,8 @@ void closeVariants(geometry::MeshReader& meshReader) {
               << "the curved one;" << standard << "need none." << globalPromoted
               << "of them for their neighbours.";
   }
+
+  closeWeightAdjusted(meshReader, runConfigs);
 }
 
 } // namespace seissol::initializer

@@ -47,6 +47,8 @@
 #include "WavePropagation/Setup/CellLocalMatrices.h"
 #include "WavePropagation/Setup/DeviceBatches.h"
 #include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Setup/Variants.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WaveClusterFactory.h"
 #include "WavePropagation/WavePropagationParameters.h"
@@ -183,8 +185,8 @@ void setMaterials(LTS::Storage& storage,
 }
 
 /// The material of the cells of the configuration `Cfg` at their points, where the run samples it
-/// inside the cells (NodalMaterial) or the faces carry their flux at their points (NodalFlux): the
-/// box has one material per cell, so it is the same at every point.
+/// inside the cells and the faces carry their flux at their points (NodalMaterial): the box has one
+/// material per cell, so it is the same at every point.
 template <typename Cfg>
 initializer::FaceSamples samplesOf(LTS::Storage& storage) {
   initializer::FaceSamples faceSamples;
@@ -201,8 +203,6 @@ initializer::FaceSamples samplesOf(LTS::Storage& storage) {
         }
       }
     }
-  }
-  if constexpr (NodalFlux<Cfg>) {
     auto& flux = faceSamples.of<Cfg>().flux.emplace_back();
     for (auto& layer : storage.leaves()) {
       const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
@@ -282,7 +282,6 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
                                           .configCostFactors = {},
                                           .ruptureFaceCostFactors = {},
                                           .weightAdjustedCostShares = {},
-                                          .curvedCostShares = {},
                                           .ltsUnsupportedMaterial = {}};
   const auto order = dispatchConfig(
       config, [](auto cfg) { return static_cast<std::size_t>(decltype(cfg)::ConvergenceOrder); });
@@ -308,6 +307,7 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   ExponentialWeights weightModel;
   clusterAndPartition(*reader, clustering, weightModel, "None", 1.0);
   reader->exchangeGhostlayerMetadata();
+  closeVariants(*reader, runConfigs);
   reader->linearizeGhostlayer();
   reader->disableDR();
   reader->verifyMeshOrientation();
@@ -323,6 +323,8 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   // the material at the points of the cells, where the build forms the operator there
   settings.materialNodal =
       dispatchConfig(config, [](auto cfg) { return NodalMaterial<decltype(cfg)>; });
+  // and the flux buffers, where the cells lift their fluxes without their material
+  settings.weightAdjusted = kernels::alwaysWeightAdjusted(config);
   LTS::addTo(storage_);
   LTS::addWavePropagation(storage_, settings);
   storage_.setName("box");

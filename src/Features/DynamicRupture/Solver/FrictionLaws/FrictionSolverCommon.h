@@ -489,22 +489,17 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
 }
 
 /**
- * Turns the imposed state of both sides into its jump against the own trace of the side, the two
- * integrated in time with the same weights. The lift of a side then applies the flux of the fault
- * normal to the jump, which is the strong form with the subtraction of the side's own normal flux
- * taken at the points of the fault (see FaultSubtractsOwnTrace). A quantity the lift does not read
- * is left as it is.
- *
- * A side whose cell is curved takes the momentum rows in the weak form, which want the flux of the
- * imposed state alone: of its own trace, the velocity is subtracted, which the stress rows read,
- * and the stress is not, which the momentum rows read.
+ * Turns the imposed state of both sides into what the lift of a side takes where the fault has the
+ * subtraction of the side's own normal flux on itself (see FaultSubtractsOwnTrace), at its points:
+ * the velocity becomes its jump against the own trace of the side, the two integrated in time with
+ * the same weights. The stress stays the imposed one: the cells of such a fault take the momentum
+ * rows, which read it, in the weak form, which wants the flux of the imposed state alone, and the
+ * rows that read the velocity in the strong one (see kernels::CurvedSplit).
  *
  * @param[inout] state
  * @param[in] qInterpolatedPlus
  * @param[in] qInterpolatedMinus
  * @param[in] timeWeights
- * @param[in] plusCurved whether the cell of the plus side is curved
- * @param[in] minusCurved the same for the minus side
  */
 template <typename Cfg, RangeType Type = RangeType::CPU>
 SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
@@ -512,10 +507,7 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
     const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     const Real<Cfg> timeWeights[misc::TimeSteps<Cfg>],
-    bool plusCurved,
-    bool minusCurved,
     uint32_t startIndex = 0) {
-  using real = Real<Cfg>;
   using NumPointsRange = NumPoints<Cfg, Type>::Range;
 
   // what either side reads, a block per time point (see misc::PointColumnBlocks)
@@ -525,16 +517,16 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
       qInterpolatedMinus[0]);
 
   for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
-    const bool velocity = misc::isVelocity(q);
-    const real plus = !plusCurved || velocity ? 1 : 0;
-    const real minus = !minusCurved || velocity ? 1 : 0;
+    if (!misc::isVelocity(q)) {
+      continue;
+    }
     for (std::uint32_t o = 0; o < misc::TimeSteps<Cfg>; ++o) {
       const auto weight = timeWeights[o];
       for (auto index = NumPointsRange::Start; index < NumPointsRange::End;
            index += NumPointsRange::Step) {
         const auto i{startIndex + index};
-        state.plus[q][i] -= plus * weight * qIPlus[o][q][i];
-        state.minus[q][i] -= minus * weight * qIMinus[o][q][i];
+        state.plus[q][i] -= weight * qIPlus[o][q][i];
+        state.minus[q][i] -= weight * qIMinus[o][q][i];
       }
     }
   }

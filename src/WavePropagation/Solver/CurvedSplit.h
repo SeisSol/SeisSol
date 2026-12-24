@@ -8,11 +8,8 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CURVEDSPLIT_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_CURVEDSPLIT_H_
 
-#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
-#include "Core/Kernels/Common.h"
-#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
@@ -22,15 +19,14 @@
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <array>
 #include <cstddef>
 
 namespace seissol::kernels {
 
 /**
- * The corrector of a curved cell (CellLocalInformation::curved) of the configuration `Cfg`.
+ * The volume term of a cell of the configuration `Cfg` whose cells may be curved (Curvilinear).
  *
- * A curved cell is weight-adjusted with the weight J W, J its Jacobian determinant: it is tested
+ * Such a cell is weight-adjusted with the weight J W, J its Jacobian determinant: it is tested
  * with the basis, its faces lift their fluxes without material and with the surface Jacobian alone
  * into its flux buffer, and the inverse weight it applies there carries 1 / J at every point (see
  * initializer::CurvedCell). Its volume term goes through the weight as well, in the split form:
@@ -39,14 +35,15 @@ namespace seissol::kernels {
  * the flux; the strong form alone leaves a remainder there, the error of the rules on the
  * divergence theorem of a curved cell, with which it grows.
  *
- * So a curved cell leaves out the volume term of the predictor and forms its own from its time
- * integral into its flux buffer (kernel::splitVolume). The corrector of every face subtracts the
- * normal flux of the cell's own trace, as for every cell; the weak form of the momentum rows wants
- * the flux alone, so a curved cell adds that normal flux back in those rows, from the trace of
- * each face at the points of the face, with the scale the corrector has there
- * (kernel::ownTraction). A fault face leaves it out: the fault subtracts the own trace of a curved
- * side in the velocity alone (see FaultSubtractsOwnTrace). A constant state gives nothing, and on
- * a straight-sided cell the split form is the strong form.
+ * So the cell leaves out the volume term of the predictor and forms its own from its time integral
+ * into its flux buffer (kernel::splitVolume). The faces of its momentum rows lift the flux of the
+ * state at the face, those of the others its difference to the one of the cell's own trace (see
+ * initializer::InterfaceFace). A constant state gives nothing, and in a straight-sided cell the
+ * split form is the strong form.
+ *
+ * A source term, where the medium has one and the solver applies it together with the volume term
+ * (the drag of the fluid in a porous medium), needs no weight: J cancels in the rate it gives at
+ * every point. The kernel adds it to the field itself.
  *
  * A class of its own, so that a build without the kernels never instantiates what names their
  * operands.
@@ -55,77 +52,48 @@ template <bool Enabled, typename Cfg>
 class CurvedSplit {
   public:
   using real = Real<Cfg>;
-  using VolumeKernelT = kernel::splitVolume<Cfg>;
-  using OwnTractionKernelT = kernel::ownTraction<Cfg>;
+  using KernelT = kernel::splitVolume<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) { bindGlobals(*global.onHost); }
 
-  void bindGlobals(const GlobalData<Cfg>& global) {
-    volumePrototype_.bindGlobals(global);
-    ownTractionPrototype_.bindGlobals(global);
-  }
+  void bindGlobals(const GlobalData<Cfg>& global) { prototype_.bindGlobals(global); }
 
-  /// Adds the volume term of the cell, from its time integral `timeIntegrated`, and the normal
-  /// flux of its own trace on each face that is not a fault, to its flux buffer. The traces of the
-  /// faces are the ones of this step (writeFaceTraces).
-  void apply(const real* timeIntegrated, LTS::Ref<Cfg>& data) const {
+  /// Adds the volume term of the cell, from its time integral `timeIntegrated`, to its flux buffer,
+  /// and the source term that comes with it to `field`, what the step adds to the field.
+  void apply(const real* timeIntegrated, LTS::Ref<Cfg>& data, real* field) const {
     apply(timeIntegrated,
           data.template get<LTS::LocalIntegration>(),
-          data.template get<LTS::CellInformation>(),
-          data.template get<LTS::FaceTraces>(),
-          data.template get<LTS::FluxBuffer>());
+          data.template get<LTS::FluxBuffer>(),
+          field);
   }
 
-  /// The same, with what the cell carries handed over one by one: `faceTraces` the traces of its
-  /// faces, and `fluxBuffer` its flux buffer.
+  /// The same, with what the cell carries handed over one by one.
   void apply(const real* timeIntegrated,
              const LocalIntegrationData<Cfg>& localIntegration,
-             const CellLocalInformation& cellInformation,
-             const std::array<real*, Cell::NumFaces>& faceTraces,
-             real* fluxBuffer) const {
-    VolumeKernelT volume = volumePrototype_;
-    volume.I = timeIntegrated;
-    volume.fluxBuffer = fluxBuffer;
+             real* fluxBuffer,
+             real* field) const {
+    KernelT krnl = prototype_;
+    krnl.I = timeIntegrated;
+    krnl.fluxBuffer = fluxBuffer;
     for (std::size_t dim = 0; dim < Cell::Dim; ++dim) {
-      volume.referenceGradients(dim) = localIntegration.referenceGradients[dim];
+      krnl.referenceGradients(dim) = localIntegration.referenceGradients[dim];
     }
-    for (std::size_t a = 0; a < StarCoefficientCount<Cfg>; ++a) {
-      volume.splitCoefficients(a) = localIntegration.splitCoefficients[a];
+    krnl.jacobian = localIntegration.jacobian;
+    // the solver of the anelastic media applies its source term by itself
+    if constexpr (requires { krnl.Q; }) {
+      krnl.Q = field;
+      kernels::bindSourceOperands(krnl, localIntegration);
     }
-    volume.execute();
-
-    OwnTractionKernelT own = ownTractionPrototype_;
-    own.fluxBuffer = fluxBuffer;
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
-        continue;
-      }
-      own.faceTrace = faceTraces[face];
-      bindFaceRotation<Cfg>(own, localIntegration.faceRotation[face]);
-      for (std::size_t c = 0; c < OwnTractionCoefficientCount<Cfg>; ++c) {
-        own.ownTractionCoefficients(OwnTractionCoefficientIndices<Cfg>[c]) =
-            localIntegration.ownTractionCoefficients[face][c];
-      }
-      own.execute(face);
-    }
+    krnl.execute();
   }
 
-  /// What a curved cell runs on top of a straight-sided one in its local integral.
-  [[nodiscard]] static PerformanceEstimate
-      metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) {
-    auto estimate = PerformanceEstimate::fromKernel<VolumeKernelT>();
-    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-      if (faceTypes[face] != FaceType::DynamicRupture) {
-        // both sides of a face cost the same
-        estimate += PerformanceEstimate::fromKernel<OwnTractionKernelT>(face);
-      }
-    }
-    return estimate;
+  /// What the volume term of such a cell costs.
+  [[nodiscard]] static PerformanceEstimate metrics() {
+    return PerformanceEstimate::fromKernel<KernelT>();
   }
 
   private:
-  VolumeKernelT volumePrototype_;
-  OwnTractionKernelT ownTractionPrototype_;
+  KernelT prototype_;
 };
 
 template <typename Cfg>
@@ -135,16 +103,12 @@ class CurvedSplit<false, Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
   void bindGlobals(const GlobalData<Cfg>& /*global*/) {}
-  void apply(const real* /*timeIntegrated*/, LTS::Ref<Cfg>& /*data*/) const {}
+  void apply(const real* /*timeIntegrated*/, LTS::Ref<Cfg>& /*data*/, real* /*field*/) const {}
   void apply(const real* /*timeIntegrated*/,
              const LocalIntegrationData<Cfg>& /*localIntegration*/,
-             const CellLocalInformation& /*cellInformation*/,
-             const std::array<real*, Cell::NumFaces>& /*faceTraces*/,
-             real* /*fluxBuffer*/) const {}
-  [[nodiscard]] static PerformanceEstimate
-      metrics(const std::array<FaceType, Cell::NumFaces>& /*faceTypes*/) {
-    return {};
-  }
+             real* /*fluxBuffer*/,
+             real* /*field*/) const {}
+  [[nodiscard]] static PerformanceEstimate metrics() { return {}; }
 };
 
 /// The one of the configuration `Cfg` in this build.

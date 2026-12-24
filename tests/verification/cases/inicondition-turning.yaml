@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A body without any stress that turns about an axis through (10, -20, 15), at
+# the rate (0.011, -0.007, 0.009) 1/s: v = rate x (x - axis). Its velocity
+# strains nothing, so that the state does not change (in the linear theory,
+# which leaves the body where it is), whatever the media in it, as long as its
+# surfaces are free.
+!Switch
+[v1]: !AffineMap
+  matrix:
+    s: [0.0, -0.009, -0.007]
+  translation:
+    s: -0.075
+  components: !PolynomialMap
+    map:
+      v1: [1.0, 0.0]
+[v2]: !AffineMap
+  matrix:
+    s: [0.009, 0.0, -0.011]
+  translation:
+    s: 0.075
+  components: !PolynomialMap
+    map:
+      v2: [1.0, 0.0]
+[v3]: !AffineMap
+  matrix:
+    s: [0.007, 0.011, 0.0]
+  translation:
+    s: 0.15
+  components: !PolynomialMap
+    map:
+      v3: [1.0, 0.0]
+[s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, pprime, p, v1_f, v2_f, v3_f]: !ConstantMap
+  map:
+    s_xx: 0.0
+    s_yy: 0.0
+    s_zz: 0.0
+    s_xy: 0.0
+    s_yz: 0.0
+    s_xz: 0.0
+    pprime: 0.0
+    p: 0.0
+    v1_f: 0.0
+    v2_f: 0.0
+    v3_f: 0.0
