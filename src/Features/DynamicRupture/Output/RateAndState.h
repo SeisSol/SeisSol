@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 
-#include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -18,20 +17,17 @@ namespace seissol::dr::output {
 class RateAndState : public ReceiverOutputImpl<RateAndState> {
   public:
   template <typename Cfg>
-  Real<Cfg> computeLocalStrength(LocalInfo<Cfg>& local) {
-    using real = Real<Cfg>;
-    return -1.0 * local.frictionCoefficient *
-           std::min(local.effectiveNormalStress(), static_cast<real>(0.0));
+  double computeLocalStrength(LocalInfo<Cfg>& local) {
+    return -1.0 * local.frictionCoefficient * std::min(local.effectiveNormalStress(), 0.0);
   }
 
   template <typename Cfg>
-  Real<Cfg> computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    using real = Real<Cfg>;
-    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : static_cast<real>(0.0);
+  double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
+    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
   }
 
   template <typename Cfg>
-  Real<Cfg> computeStateVariable(LocalInfo<Cfg>& local) {
+  double computeStateVariable(LocalInfo<Cfg>& local) {
     return stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
   }
 

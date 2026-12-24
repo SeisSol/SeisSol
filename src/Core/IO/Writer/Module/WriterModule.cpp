@@ -32,23 +32,16 @@
 
 namespace seissol::io::writer::module {
 
-namespace {
-/**
- * @brief The place of the next call among the writes of all outputs (see AsyncWriterExec::ticket).
- *
- * With one executor thread per output, on every rank or on the executor ranks of a node, the
- * writes of all outputs have to run in the order they are issued in on the main thread, which is
- * the same on every rank. Synchronously, they run in that order anyway.
- */
-std::uint64_t nextTicket(async::Mode mode) {
-  static std::uint64_t issued = 0;
-  return mode == async::Mode::Sync ? 0 : ++issued;
-}
-} // namespace
-
 WriterModule::WriterModule(std::string prefix, ScheduledWriter settings, OutputContext context)
     : AsyncWriterModule(context.asyncIO.config()), rank_(seissol::Mpi::mpi.rank()),
-      prefix_(std::move(prefix)), settings_(std::move(settings)), context_(context) {}
+      prefix_(std::move(prefix)), executor_(context.asyncIO.writes()),
+      settings_(std::move(settings)), context_(context) {}
+
+std::uint64_t WriterModule::nextTicket() {
+  // synchronously, the writes run in the order they are issued in anyway
+  return context_.asyncIO.config().mode() == async::Mode::Sync ? 0
+                                                               : context_.asyncIO.writes().issue();
+}
 
 void WriterModule::setUp() {
   logInfo() << "Output Writer" << settings_.name << ": setup.";
@@ -167,8 +160,7 @@ void WriterModule::processSyncPoint(double time) {
             << "s)";
   lastWrite_ = time;
   ++writeCount_;
-  call(
-      AsyncWriterExec{.resumed = resumed_, .ticket = nextTicket(context_.asyncIO.config().mode())});
+  call(AsyncWriterExec{.resumed = resumed_, .ticket = nextTicket()});
 }
 
 int WriterModule::addBuffer(const void* pointer, std::size_t size) {
@@ -196,8 +188,7 @@ void WriterModule::simulationEnd() {
   wait();
   // the files the writes kept open for the next one; closing is collective, and takes its turn
   // like a write
-  call(AsyncWriterExec{
-      .resumed = resumed_, .ticket = nextTicket(context_.asyncIO.config().mode()), .close = true});
+  call(AsyncWriterExec{.resumed = resumed_, .ticket = nextTicket(), .close = true});
   wait();
 }
 

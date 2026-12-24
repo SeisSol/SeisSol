@@ -14,7 +14,6 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/PreProcessorMacros.h"
-#include "Core/Common/Real.h"
 #include "Core/Common/RunId.h"
 #include "Core/Data/SimulationFiles.h"
 #include "Core/Geometry/CellTransform.h"
@@ -98,7 +97,6 @@ template <typename Cfg>
 void AnalysisWriter::printAnalysisOf(double simulationTime,
                                      const std::string& configLabel,
                                      const std::string& fileName) {
-  using real = Real<Cfg>;
   const auto& mpi = seissol::Mpi::mpi;
   const auto initialConditionType = initialization_.type;
 
@@ -225,12 +223,12 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
         const auto meshId = secondaryInformation[cell].meshId;
         const int curThreadId = OpenMP::threadId();
 
-        alignas(Alignment) real numericalSolutionData[tensor::dofsQP<Cfg>::size()]{};
-        alignas(Alignment) real analyticalSolutionData[NumQuadPoints * NumQuantities]{};
+        alignas(Alignment) double numericalSolutionData[tensor::dofsQP<Cfg>::size()]{};
+        alignas(Alignment) double analyticalSolutionData[NumQuadPoints * NumQuantities]{};
 
         auto numericalSolution = init::dofsQP<Cfg>::view::create(numericalSolutionData);
-        auto analyticalSolution = yateto::DenseTensorView<2, real>(analyticalSolutionData,
-                                                                   {NumQuadPoints, NumQuantities});
+        auto analyticalSolution = yateto::DenseTensorView<2, double>(
+            analyticalSolutionData, {NumQuadPoints, NumQuantities});
 
         // Needed to weight the integral.
         const auto volume = MeshTools::volume(elements[meshId], vertices);

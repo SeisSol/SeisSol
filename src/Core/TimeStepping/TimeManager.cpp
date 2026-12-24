@@ -11,7 +11,6 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Common/Json.h"
@@ -315,7 +314,6 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
       auto& cluster = faceClusters_.emplace_back(factory->makeCluster(
           layer.id(),
           clusterLayout,
-          cellCluster->getExecutor(),
           ClusterMonitoring{.loopStatistics = &loopStatistics_,
                             .deviceTimeline = &deviceTimeline_,
                             .actorStateStatistics =
@@ -542,8 +540,7 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
       }
       logInfo() << "The outputs decide about their samples when the work of a step runs.";
       if (std::ranges::any_of(clusters_, [](auto* c) { return c->hostWork(); })) {
-        logWarning() << "Some clusters compute on the host (see SEISSOL_DEVICE_HOST_SWITCH), or"
-                     << "exchange data with clusters that do; no super-timestep gets recorded.";
+        logWarning() << "The friction law computes on the host; no super-timestep gets recorded.";
       }
     }
   }
@@ -1268,22 +1265,9 @@ void TimeManager::freeDynamicResources() {
   haloTransports_.reset(nullptr);
 }
 
-bool TimeManager::clustersOnDevice() const {
-  return std::ranges::all_of(
-      clusters_, [](const auto* cluster) { return cluster->getExecutor() == Executor::Device; });
-}
-
 void TimeManager::synchronizeToHost(const initializer::HostData& data,
                                     [[maybe_unused]] bool fromSnapshot) {
 #ifdef ACL_DEVICE
-  bool sameExecutor = true;
-  for (auto& cluster : clusters_) {
-    sameExecutor &= clusters_.front()->getExecutor() == cluster->getExecutor();
-  }
-  if (!sameExecutor) {
-    synchronizeTo(initializer::AllocationPlace::Host);
-    return;
-  }
   if (fromSnapshot && !data.isEverything() && !data.empty()) {
     if (hostSnapshot_ == nullptr) {
       hostSnapshot_ = std::make_unique<initializer::HostSnapshot>();
@@ -1312,24 +1296,6 @@ void TimeManager::copySnapshotToHost() {
   if (hostSnapshot_ != nullptr) {
     hostSnapshot_->copyToHost();
   }
-}
-
-void TimeManager::synchronizeTo(seissol::initializer::AllocationPlace place) {
-#ifdef ACL_DEVICE
-  bool sameExecutor = true;
-  for (auto& cluster : clusters_) {
-    sameExecutor &= clusters_.front()->getExecutor() == cluster->getExecutor();
-  }
-  if (sameExecutor) {
-    synchronizeStorages_(place);
-  } else {
-    auto* stream = device::DeviceInstance::instance().api().getDefaultStream();
-    for (auto& cluster : clusters_) {
-      cluster->synchronizeTo(place, stream);
-    }
-    device::DeviceInstance::instance().api().syncDefaultStreamWithHost();
-  }
-#endif
 }
 
 } // namespace seissol::solver

@@ -5,8 +5,8 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/Executor.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/LoopStatistics.h"
@@ -78,7 +78,6 @@ class ClusterBench : public LoopBench {
   template <typename F>
   void marked(const char* name, F&& work);
 
-  Executor executor_;
   SyntheticData<Cfg> data_;
   monitoring::FlopCounter flopCounter_;
   LoopStatistics loopStatistics_;
@@ -91,7 +90,7 @@ class ClusterBench : public LoopBench {
 };
 
 template <typename Cfg>
-ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : executor_(setup.executor), data_(setup) {
+ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
   // the regions of the loops of the clusters, as the time manager adds them
   loopStatistics_.addRegion("computeLocalIntegration");
   loopStatistics_.addRegion("computeNeighboringIntegration");
@@ -109,7 +108,6 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : executor_(setup.execu
                                                             layer.id(),
                                                             Timestep,
                                                             /*timeStepRate=*/1,
-                                                            executor_,
                                                             /*printProgress=*/false,
                                                             &layer,
                                                             waveSetup,
@@ -130,20 +128,18 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : executor_(setup.execu
 
   if (data_.hasFaces()) {
     DynamicRupture::Layer& faces = data_.faces();
-    faultCluster_ =
-        std::make_unique<solver::DynamicRuptureCluster<Cfg>>(Timestep,
-                                                             /*timeStepRate=*/1,
-                                                             executor_,
-                                                             faces.id(),
-                                                             std::vector<solver::PickpointPlan>{},
-                                                             data_.globalData().template get<Cfg>(),
-                                                             &faces,
-                                                             data_.frictionLaw(),
-                                                             data_.frictionLawDevice(),
-                                                             flopCounter_,
-                                                             &loopStatistics_,
-                                                             nullptr,
-                                                             nullptr);
+    faultCluster_ = std::make_unique<solver::DynamicRuptureCluster<Cfg>>(
+        Timestep,
+        /*timeStepRate=*/1,
+        faces.id(),
+        std::vector<solver::PickpointPlan>{},
+        data_.globalData().template get<Cfg>(),
+        &faces,
+        isDeviceOn() ? data_.frictionLawDevice() : data_.frictionLaw(),
+        flopCounter_,
+        &loopStatistics_,
+        nullptr,
+        nullptr);
   }
 }
 
@@ -184,8 +180,7 @@ template <typename Cfg>
 template <typename F>
 void ClusterBench<Cfg>::marked([[maybe_unused]] const char* name, F&& work) {
 #ifdef LIKWID_PERFMON
-  const bool host = executor_ == Executor::Host;
-  if (host) {
+  if constexpr (!isDeviceOn()) {
 #pragma omp parallel
     {
       LIKWID_MARKER_START(name);
@@ -194,7 +189,7 @@ void ClusterBench<Cfg>::marked([[maybe_unused]] const char* name, F&& work) {
 #endif
   std::invoke(std::forward<F>(work));
 #ifdef LIKWID_PERFMON
-  if (host) {
+  if constexpr (!isDeviceOn()) {
 #pragma omp parallel
     {
       LIKWID_MARKER_STOP(name);

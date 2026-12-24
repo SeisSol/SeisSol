@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_FACECLUSTERFACTORY_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_FACECLUSTERFACTORY_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
@@ -46,10 +45,9 @@ class FaceClusterFactory {
   virtual void prepare(const initializer::ClusterLayout& /*clusterLayout*/) {}
 
   /// the cluster of the faces of the layer `layerId`, which has faces; it takes the time steps of
-  /// its time cluster in `clusterLayout`, and works on the executor of the cells next to it
+  /// its time cluster in `clusterLayout`
   virtual std::unique_ptr<FaceCluster> makeCluster(std::size_t layerId,
                                                    const initializer::ClusterLayout& clusterLayout,
-                                                   Executor executor,
                                                    const ClusterMonitoring& monitoring) = 0;
 };
 

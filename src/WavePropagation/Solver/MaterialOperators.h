@@ -102,6 +102,20 @@ void initializeSpecificNeighborData(const T& material,
   SolverSetup<kernels::SolverOf<Cfg>, T>::initializeSpecificNeighborData(material, neighborData);
 }
 
+/// Tinv of getFaceRotationMatrix alone, into a matrix of its shape of any datatype.
+template <typename Cfg, typename InverseViewT>
+void getInverseFaceRotationMatrix(const CoordinateT& normal,
+                                  const CoordinateT& tangent1,
+                                  const CoordinateT& tangent2,
+                                  InverseViewT& matTinv) {
+  detail::writeRotationBlocks<true>(
+      MaterialOf<Cfg>::template InverseRotationGroups<kernels::SolverOf<Cfg>>,
+      normal,
+      tangent1,
+      tangent2,
+      matTinv);
+}
+
 /**
  * Assembles the face rotation from the material's group declaration.
  *
@@ -125,8 +139,7 @@ void getFaceRotationMatrix(const CoordinateT& normal,
   using SolverT = kernels::SolverOf<Cfg>;
   detail::writeRotationBlocks<false>(
       MaterialT::template RotationGroups<SolverT>, normal, tangent1, tangent2, matT);
-  detail::writeRotationBlocks<true>(
-      MaterialT::template InverseRotationGroups<SolverT>, normal, tangent1, tangent2, matTinv);
+  getInverseFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, matTinv);
 }
 
 template <typename Cfg>

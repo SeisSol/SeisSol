@@ -33,13 +33,15 @@ BinaryFile::BinaryFile(MPI_Comm comm, bool rootOnly, std::size_t maxPiece, bool 
     : comm_(comm), rootOnly_(rootOnly), rank_(Mpi::rankOf(comm)),
       maxPiece_(std::max<std::size_t>(1, maxPiece)), collective_(collective) {}
 bool BinaryFile::rootOnly() const { return rootOnly_; }
-void BinaryFile::openFile(const std::string& name, bool append, bool backUp) {
+void BinaryFile::openFile(const std::string& name,
+                          bool append,
+                          const std::optional<std::string>& backupStamp) {
   if (rootOnly_ && rank_ != 0) {
     return;
   }
-  if (backUp) {
+  if (backupStamp.has_value()) {
     if (rank_ == 0) {
-      backUpFile(name);
+      backUpFile(name, backupStamp.value());
     }
     // no rank may open the file before rank 0 moved the earlier one out of the way
     if (!rootOnly_) {
@@ -49,10 +51,11 @@ void BinaryFile::openFile(const std::string& name, bool append, bool backUp) {
   name_ = name;
   const auto mode = append ? MPI_MODE_APPEND : 0;
   // the same hints the HDF5 backend uses; the payload of an Xdmf output goes through here
+  const MpioInfo hints;
   Mpi::checkFile(MPI_File_open(rootOnly_ ? MPI_COMM_SELF : comm_,
                                name.c_str(),
                                MPI_MODE_CREATE | MPI_MODE_WRONLY | mode,
-                               outputMpioHints(),
+                               hints.get(),
                                &file_),
                  "open",
                  name_);
@@ -237,9 +240,8 @@ BinaryFile& BinaryWriter::openFor(const instructions::BinaryWrite& write) {
   file = std::make_unique<BinaryFile>(
       comm_, rootOnly, BinaryFile::MaxPieceBytes, collective_.value_or(true));
   // as for HDF5: the first write of a resuming run keeps what an earlier run left as a backup
-  const bool backUp =
-      runFiles_ != nullptr && runFiles_->firstWrite(write.filename) && runFiles_->resumed;
-  file->openFile(write.filename, write.append, backUp);
+  const bool first = runFiles_ != nullptr && runFiles_->firstWrite(write.filename);
+  file->openFile(write.filename, write.append, first ? runFiles_->backup() : std::nullopt);
   if (!write.append) {
     // a file begun anew holds nothing, and its data may be laid out anew
     ends_[write.filename] = 0;

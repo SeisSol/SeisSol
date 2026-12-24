@@ -15,6 +15,7 @@
 #include "DataTypes.h"
 #include "GeneratedCode/tensor.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -29,6 +30,14 @@ auto unsafeReshape(T* ptr) -> T (*)[N] {
 } // namespace seissol
 
 namespace seissol::dr {
+/// Values of the friction law in double precision, which the output computes in.
+template <typename T, std::size_t N>
+std::array<double, N> toDouble(const std::array<T, N>& values) {
+  std::array<double, N> converted{};
+  std::copy(values.begin(), values.end(), converted.begin());
+  return converted;
+}
+
 int getElementVertexId(int localSideId, int localFaceVertexId);
 
 /// the triangle spanned by a face transform, in whichever space the transform maps to
@@ -90,11 +99,11 @@ double getDistanceFromPointToFace(const CoordinateT& point,
                                   const ExtTriangle& face,
                                   const CoordinateT& faceNormal);
 
+/// The basis functions of the configuration `Cfg` at a point on a fault face, from both sides.
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
-    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                               const geometry::CellTransform& plusTransform,
-                               const geometry::CellTransform& minusTransform);
+PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                                                   const geometry::CellTransform& plusTransform,
+                                                   const geometry::CellTransform& minusTransform);
 
 /**
  * @brief The averages of the basis functions of a cell over its side @p side, weighted with the
@@ -102,7 +111,7 @@ PlusMinusBasisFunctions<Cfg>
  * the averages of its values over that side.
  */
 template <typename Cfg>
-const BasisFunctionValues<Cfg>& getAverageBasisFunctions(std::size_t side);
+const std::vector<double>& getAverageBasisFunctions(std::size_t side);
 
 double computeTriangleArea(ExtTriangle& triangle);
 

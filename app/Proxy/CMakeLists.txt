@@ -44,7 +44,18 @@ if (TESTING)
             LABELS proxy
         )
     endforeach()
-    foreach(kernel all all_dr local neigh neigh_dr godunov_dr)
+    # The proxy runs the first configuration of the build. Where its material has no dynamic rupture,
+    # there is no friction law to run.
+    set(PROXY_CLUSTER_KERNELS all local neigh neigh_dr)
+    set(PROXY_FRICTION_LAWS)
+    set(PROXY_CLUSTER_FRICTION_LAWS)
+    list(GET SEISSOL_CONFIG_MATERIALS 0 PROXY_MATERIAL)
+    if (NOT PROXY_MATERIAL IN_LIST SEISSOL_MATERIALS_WITHOUT_DR)
+        list(APPEND PROXY_CLUSTER_KERNELS all_dr godunov_dr)
+        set(PROXY_FRICTION_LAWS 0 16 16tp 6 6tp 1058 3 4 7 103 103tp 33 34 35)
+        set(PROXY_CLUSTER_FRICTION_LAWS 16 16tp 3tp 7)
+    endif()
+    foreach(kernel IN LISTS PROXY_CLUSTER_KERNELS)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters): ${kernel}"
             TARGET seissol-proxy-exe
@@ -81,7 +92,7 @@ if (TESTING)
         )
     endforeach()
     # the friction laws: alone in the kernel mode, with the faces in the cluster mode
-    foreach(law 0 16 16tp 6 6tp 1058 3 4 7 103 103tp 33 34 35)
+    foreach(law IN LISTS PROXY_FRICTION_LAWS)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (friction law ${law}): fl"
             TARGET seissol-proxy-exe
@@ -90,7 +101,7 @@ if (TESTING)
             LABELS proxy
         )
     endforeach()
-    foreach(law 16 16tp 3tp 7)
+    foreach(law IN LISTS PROXY_CLUSTER_FRICTION_LAWS)
         seissol_add_proxy_smoke_test(
             NAME "Proxy (clusters, friction law ${law}): all_dr"
             TARGET seissol-proxy-exe

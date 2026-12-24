@@ -12,10 +12,12 @@
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
 #include "Core/IO/Writer/File/BinaryWriter.h"
+#include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/IO/Writer/Instructions/Binary.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Instruction.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/Writer/Writer.h"
 #include "TestHelper.h"
 
@@ -119,34 +121,49 @@ inline std::string preparePlan(seissol::io::writer::Writer& writer, LocalExecInf
 
 /**
  * Materializes the managed buffers of @p writer , serializes the plan, parses it back and executes
- * it on @p comm . Returns the serialized plan, so that a test can inspect it as well.
- *
- * With @p runFiles , the parsed plan is carried out directly against that record of the files a
- * run has written, so that a test can play several runs one after another; otherwise it goes
- * through the executor, which keeps that record for the whole process.
+ * it on @p comm , as one of the writes of the run that @p run belongs to. Returns the serialized
+ * plan, so that a test can inspect it as well.
  */
 inline std::string runPlan(seissol::io::writer::Writer& writer,
                            MPI_Comm comm,
-                           seissol::io::writer::file::RunFiles* runFiles = nullptr) {
+                           seissol::io::writer::module::SharedWrites& run) {
   using namespace seissol::io::writer;
 
   LocalExecInfo info(comm);
   const auto plan = preparePlan(writer, info);
 
-  if (runFiles != nullptr) {
-    WriteInstance instance(comm, runFiles);
-    Writer(plan).write(info, instance);
-    instance.close();
-    return plan;
-  }
-
   // hand it to the real executor rather than writing the plan directly, so that the plan travels
   // the way it does in production
-  module::AsyncWriter executor;
+  module::AsyncWriter executor(run);
   executor.execInit(info, module::AsyncWriterInit{});
   executor.exec(info, module::AsyncWriterExec{});
   executor.execWait(info);
   executor.closeFiles();
+
+  return plan;
+}
+
+//! The same, as the only write of a run.
+inline std::string runPlan(seissol::io::writer::Writer& writer, MPI_Comm comm) {
+  seissol::io::writer::module::SharedWrites run;
+  return runPlan(writer, comm, run);
+}
+
+/**
+ * The same, but carried out directly against @p runFiles , the record of the files a run has
+ * written, so that a test can play several runs one after another.
+ */
+inline std::string runPlan(seissol::io::writer::Writer& writer,
+                           MPI_Comm comm,
+                           seissol::io::writer::file::RunFiles* runFiles) {
+  using namespace seissol::io::writer;
+
+  LocalExecInfo info(comm);
+  const auto plan = preparePlan(writer, info);
+
+  WriteInstance instance(comm, runFiles);
+  Writer(plan).write(info, instance);
+  instance.close();
 
   return plan;
 }

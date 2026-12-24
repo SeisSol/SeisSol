@@ -67,9 +67,11 @@ class BinaryFile {
   /**
    * @brief Opens @p name for writing; unless @p append , from its start.
    *
-   * With @p backUp , an existing file is kept under a backup name first.
+   * With a @p backupStamp , an existing file is kept first, under a backup name with that time.
    */
-  void openFile(const std::string& name, bool append, bool backUp = false);
+  void openFile(const std::string& name,
+                bool append,
+                const std::optional<std::string>& backupStamp = std::nullopt);
   void writeGlobal(const void* data, std::size_t size);
   void writeGlobalAt(const void* data, std::size_t size, std::size_t offset);
   //! Adds the @p size bytes of every rank behind what the file holds, in rank order.

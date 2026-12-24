@@ -9,7 +9,6 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Run/Context.h"
@@ -19,8 +18,6 @@
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Solver/WaveCluster.h"
 
-#include <cstddef>
-#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -32,11 +29,10 @@ WaveClusterFactory::WaveClusterFactory(
     GlobalDataStore& globalData,
     std::vector<ConfigId> configs,
     const std::vector<std::vector<std::unique_ptr<physics::InitialField>>>& initialConditions,
-    double gravitationalAcceleration,
-    std::function<Executor(std::size_t)> executionPlace)
+    double gravitationalAcceleration)
     : run_(run), globalData_(globalData), configs_(std::move(configs)),
-      initialConditions_(initialConditions), gravitationalAcceleration_(gravitationalAcceleration),
-      executionPlace_(std::move(executionPlace)) {}
+      initialConditions_(initialConditions), gravitationalAcceleration_(gravitationalAcceleration) {
+}
 
 std::unique_ptr<CellCluster>
     WaveClusterFactory::makeCluster(LTS::Layer& layer,
@@ -58,7 +54,6 @@ std::unique_ptr<CellCluster>
                                                   layer.id(),
                                                   clusterLayout.timestepRate(clusterId),
                                                   clusterLayout.clusterRate(clusterId),
-                                                  executionPlace_(layer.size()),
                                                   printProgress,
                                                   &layer,
                                                   setup,

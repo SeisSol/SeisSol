@@ -10,7 +10,6 @@
 #include "Config.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/InputAux.h"
-#include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
@@ -276,21 +275,20 @@ double
 }
 
 template <typename Cfg>
-PlusMinusBasisFunctions<Cfg>
-    getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
-                               const geometry::CellTransform& plusTransform,
-                               const geometry::CellTransform& minusTransform) {
+PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
+                                                   const geometry::CellTransform& plusTransform,
+                                                   const geometry::CellTransform& minusTransform) {
 
   Eigen::Vector3d point(pointCoords[0], pointCoords[1], pointCoords[2]);
 
   const auto getBasisFunctions = [&point](const geometry::CellTransform& transform) {
     const auto referenceCoords = transform.spaceToRef(point);
-    const basis_function::SampledBasisFunctions<Real<Cfg>> sampler(
+    const basis_function::SampledBasisFunctions<double> sampler(
         Cfg::ConvergenceOrder, referenceCoords[0], referenceCoords[1], referenceCoords[2]);
     return sampler.data();
   };
 
-  PlusMinusBasisFunctions<Cfg> basisFunctions{};
+  PlusMinusBasisFunctions basisFunctions{};
   basisFunctions.plusSide = getBasisFunctions(plusTransform);
   basisFunctions.minusSide = getBasisFunctions(minusTransform);
 
@@ -298,14 +296,15 @@ PlusMinusBasisFunctions<Cfg>
 }
 
 template <typename Cfg>
-const BasisFunctionValues<Cfg>& getAverageBasisFunctions(std::size_t side) {
+const std::vector<double>& getAverageBasisFunctions(std::size_t side) {
   static const auto Averages = [] {
-    std::array<BasisFunctionValues<Cfg>, Cell::NumFaces> ofSides;
+    std::array<std::vector<double>, Cell::NumFaces> ofSides;
     const auto rule = generateTriangleQuadrature<Cfg>();
     const auto weightSum = std::accumulate(rule.weights.begin(), rule.weights.end(), 0.0);
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
       const geometry::ReferenceFaceMap faceMap(side);
-      std::vector<double> average(basis_function::basisFunctionsForOrder(Cfg::ConvergenceOrder));
+      auto& average = ofSides[side];
+      average.resize(basis_function::basisFunctionsForOrder(Cfg::ConvergenceOrder));
       for (std::size_t point = 0; point < TriangleQuadratureData<Cfg>::Size; ++point) {
         const auto position = faceMap.faceToCell(geometry::ReferenceFaceMap::FaceVectorT(
             rule.points[2 * point], rule.points[2 * point + 1]));
@@ -315,7 +314,6 @@ const BasisFunctionValues<Cfg>& getAverageBasisFunctions(std::size_t side) {
           average[i] += rule.weights[point] / weightSum * sampler.data()[i];
         }
       }
-      ofSides[side].assign(average.begin(), average.end());
     }
     return ofSides;
   }();
@@ -358,11 +356,11 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
   template TriangleQuadratureData<Cfg> generateTriangleQuadrature<Cfg>();                          \
   template void assignNearestGaussianPoint<Cfg>(Receiver & geoPoint,                               \
                                                 const geometry::CellTransform& transform);         \
-  template PlusMinusBasisFunctions<Cfg> getPlusMinusBasisFunctions<Cfg>(                           \
+  template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const CoordinateT& pointCoords,                                                              \
       const geometry::CellTransform& plusTransform,                                                \
       const geometry::CellTransform& minusTransform);                                              \
-  template const BasisFunctionValues<Cfg>& getAverageBasisFunctions<Cfg>(std::size_t side);
+  template const std::vector<double>& getAverageBasisFunctions<Cfg>(std::size_t side);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

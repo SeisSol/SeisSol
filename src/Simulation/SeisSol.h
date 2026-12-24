@@ -10,7 +10,6 @@
 #define SEISSOL_SRC_SIMULATION_SEISSOL_H_
 
 #include "Alignment.h"
-#include "Core/Common/Executor.h"
 #include "Core/IO/AsyncIO.h"
 #include "Core/IO/Manager.h"
 #include "Core/Memory/Typedefs.h"
@@ -111,23 +110,6 @@ class SeisSol : public RunContext {
   std::optional<initializer::MeasuredCellCosts>& cellCosts() { return cellCosts_; }
 
   void loadCheckpoint(const std::string& file);
-
-  Executor executionPlace(std::size_t clusterSize) {
-    constexpr auto DefaultDevice = isDeviceOn() ? Executor::Device : Executor::Host;
-    if (executionPlaceCutoff_.has_value()) {
-      // An empty cluster computes nothing anywhere. On the host, it would only make its neighbors
-      // exchange data with the host, and keep super-timesteps from getting recorded.
-      if (executionPlaceCutoff_.value() <= clusterSize || clusterSize == 0) {
-        return DefaultDevice;
-      } else {
-        return Executor::Host;
-      }
-    } else {
-      return DefaultDevice;
-    }
-  }
-
-  void setExecutionPlaceCutoff(std::size_t size);
 
   initializer::MemoryManager& memoryManager() { return *memoryManager_; }
 
@@ -322,8 +304,6 @@ class SeisSol : public RunContext {
   const initializer::MeasuredCellCosts* measuredCosts_{nullptr};
   std::optional<unsigned> measuringSteps_;
   std::optional<initializer::MeasuredCellCosts> cellCosts_;
-
-  std::optional<std::size_t> executionPlaceCutoff_;
 
   double timestepScale_{1.0};
   std::vector<std::uint64_t> effectiveClusterRates_;

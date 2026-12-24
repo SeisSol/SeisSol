@@ -74,8 +74,8 @@ struct EnergyCompute<ViscoAcousticMaterial<Mechanisms>> {
 #ifdef SEISSOL_KERNELS_LINEARCKANELASTIC
   template <typename Cfg>
   struct Moments<Cfg, true> {
-    alignas(Alignment) Real<Cfg> ane[tensor::momentQaneQane<Cfg>::size()]{};
-    alignas(Alignment) Real<Cfg> cross[tensor::momentQQane<Cfg>::size()]{};
+    alignas(Alignment) double ane[tensor::momentQaneQane<Cfg>::size()]{};
+    alignas(Alignment) double cross[tensor::momentQQane<Cfg>::size()]{};
   };
 #endif
 

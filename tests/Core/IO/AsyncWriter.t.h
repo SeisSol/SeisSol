@@ -9,18 +9,25 @@
 
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
+#include "Core/IO/Writer/File/RunFiles.h"
 #include "Core/IO/Writer/Instructions/Data.h"
+#include "Core/IO/Writer/Instructions/Dimension.h"
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/Writer/Writer.h"
 #include "WriterHarness.t.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mpi.h>
+#include <numeric>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -93,7 +100,8 @@ TEST_CASE("IO/AsyncWriter: the plan and its buffers travel through ExecInfo" *
   // the id has to survive into the serialized plan, otherwise the executor cannot find the data
   CHECK(plan.find("id: " + std::to_string(dataId)) != std::string::npos);
 
-  module::AsyncWriter executor;
+  module::SharedWrites run;
+  module::AsyncWriter executor(run);
   executor.execInit(info, module::AsyncWriterInit{});
   executor.exec(info, module::AsyncWriterExec{});
   executor.execWait(info);
@@ -118,7 +126,8 @@ TEST_CASE("IO/AsyncWriter: the plan and its buffers travel through ExecInfo" *
 TEST_CASE("IO/AsyncWriter: one executor runs several plans" * doctest::test_suite("io")) {
   const unit_test::io::TempDir dir;
 
-  module::AsyncWriter executor;
+  module::SharedWrites run;
+  module::AsyncWriter executor(run);
 
   for (std::int64_t step = 0; step < 3; ++step) {
     const auto file = dir.path + "/async-" + std::to_string(step) + ".h5";
@@ -162,7 +171,8 @@ TEST_CASE("IO/AsyncWriter: a file every write appends to holds every step once c
   const unit_test::io::TempDir dir;
   const auto file = dir.path + "/series.h5";
 
-  module::AsyncWriter executor;
+  module::SharedWrites run;
+  module::AsyncWriter executor(run);
 
   constexpr std::int64_t Steps = 4;
   constexpr std::int64_t Values = 8;
@@ -224,6 +234,105 @@ TEST_CASE("IO/AsyncWriter: the serialized plan is stable" * doctest::test_suite(
   Writer restoredAgain(twice);
   CHECK(restoredAgain.getInstructions().size() == writer.getInstructions().size());
   CHECK(restoredAgain.serialize() == once);
+}
+
+// ---------------------------------------------------------------------------
+// What the writes of all outputs of a run share
+// ---------------------------------------------------------------------------
+
+/**
+ * With a thread per output, the threads come to their writes in any order. A write is collective,
+ * though, so all ranks have to run them in the order the main thread has issued them in.
+ */
+TEST_CASE("IO/SharedWrites: the writes run in the order they are issued in" *
+          doctest::test_suite("io")) {
+  constexpr std::size_t Threads = 4;
+  constexpr std::uint64_t Writes = 200;
+
+  module::SharedWrites run;
+  // the first write belongs to the thread that starts last
+  std::vector<std::vector<std::uint64_t>> tickets(Threads);
+  for (std::uint64_t write = 0; write < Writes; ++write) {
+    tickets[Threads - 1 - (write + write / 3) % Threads].push_back(run.issue());
+  }
+
+  // one without a place waits for none of them, and none for it
+  bool closed = false;
+  run.run(0, [&](file::RunFiles& /*files*/) { closed = true; });
+  CHECK(closed);
+
+  // (the writes exclude each other)
+  std::vector<std::uint64_t> order;
+  std::vector<std::thread> threads;
+  threads.reserve(Threads);
+  for (std::size_t i = 0; i < Threads; ++i) {
+    threads.emplace_back([&, i] {
+      for (const auto ticket : tickets[i]) {
+        run.run(ticket, [&](file::RunFiles& /*files*/) { order.push_back(ticket); });
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  std::vector<std::uint64_t> expected(Writes);
+  std::iota(expected.begin(), expected.end(), std::uint64_t{1});
+  CHECK(order == expected);
+}
+
+/**
+ * Which files are its own is a matter of the run, not of the process: a second run in the same
+ * process finds the files of the first as if another program had left them.
+ */
+TEST_CASE("IO/SharedWrites: a second run in a process does not append to the files of the first" *
+          doctest::test_suite("io")) {
+  const unit_test::io::TempDir dir;
+  const auto file = dir.path + "/series.h5";
+
+  const auto append = [&](module::SharedWrites& run, std::int64_t value, bool resumed) {
+    Writer writer;
+    writer.addInstruction(std::make_shared<instructions::Hdf5DataWrite>(
+        instructions::Hdf5Location(file, {"group"}),
+        "values",
+        WriteInline::createShaped<std::int64_t>({Dimension::appended(1)}, {value}),
+        datatype::inferDatatype<std::int64_t>()));
+    io::LocalExecInfo info;
+    static_cast<void>(io::preparePlan(writer, info));
+
+    module::AsyncWriter executor(run);
+    executor.execInit(info, module::AsyncWriterInit{});
+    executor.exec(info, module::AsyncWriterExec{.resumed = resumed});
+    executor.execWait(info);
+    executor.closeFiles();
+  };
+  const auto content = [](const std::string& path) {
+    reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
+    hdf5.openFile(path);
+    hdf5.openGroup("group");
+    auto values = hdf5.readData<std::int64_t>("values");
+    hdf5.closeGroup();
+    hdf5.closeFile();
+    return values;
+  };
+
+  module::SharedWrites first;
+  append(first, 1, false);
+  append(first, 2, false);
+  CHECK(content(file) == std::vector<std::int64_t>{1, 2});
+
+  module::SharedWrites second;
+  append(second, 3, false);
+  append(second, 4, false);
+  CHECK(content(file) == std::vector<std::int64_t>{3, 4});
+
+  // one that resumes from a checkpoint keeps them, under the time the run gives its backups
+  module::SharedWrites resumed;
+  resumed.setBackupStamp("later");
+  append(resumed, 5, true);
+  append(resumed, 6, true);
+  CHECK(content(file) == std::vector<std::int64_t>{5, 6});
+  CHECK(content(dir.path + "/series.bak_later.h5") == std::vector<std::int64_t>{3, 4});
 }
 
 } // namespace seissol::unit_test

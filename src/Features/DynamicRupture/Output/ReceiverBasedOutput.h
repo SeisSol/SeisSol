@@ -149,10 +149,10 @@ class ReceiverOutputImpl : public ReceiverOutput {
                            double dt,
                            double indt) override;
 
+  /// What the output knows about a point. All values are in double precision, also those that the
+  /// friction law keeps in the precision of the configuration.
   template <typename Cfg>
   struct LocalInfo {
-    using real = Real<Cfg>;
-
     DynamicRupture::Layer* layer{};
     size_t ltsId{};
     int nearestGpIndex{};
@@ -170,25 +170,25 @@ class ReceiverOutputImpl : public ReceiverOutput {
     std::size_t faceId{};
     std::size_t fusedIndex{};
 
-    real iniTraction1{};
-    real iniTraction2{};
+    double iniTraction1{};
+    double iniTraction2{};
 
-    real transientNormalTraction{};
-    real iniNormalTraction{};
+    double transientNormalTraction{};
+    double iniNormalTraction{};
     /// the pore pressure of a porous medium on the fault, of the waves and of the stress sources
-    real transientPorePressure{};
-    real iniPorePressure{};
+    double transientPorePressure{};
+    double iniPorePressure{};
     /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
-    real fluidPressure{};
+    double fluidPressure{};
 
     /// the normal stress and the pore pressure of the waves together, averaged over the face, if
     /// the strength takes them so (friction_law::LinearSlipWeakening::averagesNormalStress)
-    std::optional<real> averageOfWaves;
+    std::optional<double> averageOfWaves;
 
     /// The normal stress that the friction acts on, negative in compression: the total one, of
     /// which the pore pressure of the medium and that of the shear zone take a part (cf.
     /// friction_law::LinearSlipWeakening::calcNormalStress).
-    [[nodiscard]] real effectiveNormalStress() const {
+    [[nodiscard]] double effectiveNormalStress() const {
       if (averageOfWaves.has_value()) {
         return iniNormalTraction + iniPorePressure + averageOfWaves.value() - fluidPressure;
       }
@@ -196,29 +196,29 @@ class ReceiverOutputImpl : public ReceiverOutput {
              fluidPressure;
     }
 
-    real frictionCoefficient{};
-    real stateVariable{};
+    double frictionCoefficient{};
+    double stateVariable{};
 
-    real faultNormalVelocity{};
+    double faultNormalVelocity{};
 
-    real faceAlignedStress22{};
-    real faceAlignedStress33{};
-    real faceAlignedStress12{};
-    real faceAlignedStress13{};
-    real faceAlignedStress23{};
+    double faceAlignedStress22{};
+    double faceAlignedStress33{};
+    double faceAlignedStress12{};
+    double faceAlignedStress13{};
+    double faceAlignedStress23{};
 
-    real updatedTraction1{};
-    real updatedTraction2{};
+    double updatedTraction1{};
+    double updatedTraction2{};
 
-    real slipRateStrike{};
-    real slipRateDip{};
-    /// slip rate in the fault-local frame, filled where the friction reconstruction resolves the
-    /// slip direction itself instead of inheriting it from the trial traction
-    real slipRateTangent1{};
-    real slipRateTangent2{};
+    double slipRateStrike{};
+    double slipRateDip{};
+    /// slip rate in the fault-local frame, as the friction reconstruction resolves it; exactly zero
+    /// where the fault holds
+    double slipRateTangent1{};
+    double slipRateTangent2{};
 
-    real faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
-    real faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
+    double faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
+    double faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
 
     model::IsotropicWaveSpeeds* waveSpeedsPlus{};
     model::IsotropicWaveSpeeds* waveSpeedsMinus{};
@@ -267,13 +267,13 @@ class ReceiverOutputImpl : public ReceiverOutput {
    * the stored state at the end of the step.
    */
   template <typename StorageT, typename Cfg>
-  [[nodiscard]] Real<Cfg> stateAt(const LocalInfo<Cfg>& local, std::size_t index) const {
-    const Real<Cfg> end = getCellData<StorageT>(local)[index];
+  [[nodiscard]] double stateAt(const LocalInfo<Cfg>& local, std::size_t index) const {
+    const double end = getCellData<StorageT>(local)[index];
     const auto* start = getStepStartData<StorageT>(local);
     if (start == nullptr) {
       return end;
     }
-    return stateInStep<Real<Cfg>>(start[index], end, local.positionInStep);
+    return stateInStep<double>(start[index], end, local.positionInStep);
   }
 
   /**
@@ -281,8 +281,8 @@ class ReceiverOutputImpl : public ReceiverOutput {
    * happened by the time of the output; zero, as before any event, otherwise.
    */
   template <typename StorageT, typename Cfg>
-  [[nodiscard]] Real<Cfg> eventAt(const LocalInfo<Cfg>& local, std::size_t index) const {
-    return eventBy<Real<Cfg>>(getCellData<StorageT>(local)[index], local.time);
+  [[nodiscard]] double eventAt(const LocalInfo<Cfg>& local, std::size_t index) const {
+    return eventBy<double>(getCellData<StorageT>(local)[index], local.time);
   }
 
   /**
@@ -291,33 +291,26 @@ class ReceiverOutputImpl : public ReceiverOutput {
     strength does not follow the normal stress.
    */
   template <typename Cfg>
-  Real<Cfg> computeLocalStrengthSlope(LocalInfo<Cfg>& /*local*/) {
+  double computeLocalStrengthSlope(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
   }
   /// The pore pressure of the thermal pressurization, which the friction takes off the normal
   /// stress.
   template <typename Cfg>
-  Real<Cfg> computeFluidPressure(LocalInfo<Cfg>& local) {
+  double computeFluidPressure(LocalInfo<Cfg>& local) {
     if (drParameters_->isThermalPressureOn) {
       return stateAt<LTSThermalPressurization::Pressure>(local, local.gpIndex);
     }
     return 0.0;
   }
   template <typename Cfg>
-  Real<Cfg> computeStateVariable(LocalInfo<Cfg>& /*local*/) {
+  double computeStateVariable(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
   }
   template <typename Cfg>
-  void computeSlipRate(LocalInfo<Cfg>& local,
-                       const std::array<Real<Cfg>, 6>& /*rotatedUpdatedStress*/,
-                       const std::array<Real<Cfg>, 6>& /*rotatedStress*/,
-                       const std::array<double, 3>& /*tangent1*/,
-                       const std::array<double, 3>& /*tangent2*/,
-                       const std::array<double, 3>& /*strike*/,
-                       const std::array<double, 3>& /*dip*/);
-  template <typename Cfg>
-  void adjustRotatedUpdatedStress(std::array<Real<Cfg>, 6>& rotatedUpdatedStress,
-                                  const std::array<Real<Cfg>, 6>& rotatedStress) {}
+  void adjustRotatedUpdatedStress(const LocalInfo<Cfg>& /*local*/,
+                                  std::array<double, 6>& /*rotatedUpdatedStress*/,
+                                  const std::array<double, 6>& /*rotatedStress*/) {}
   template <typename Cfg>
   void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
@@ -331,30 +324,29 @@ class ReceiverOutputImpl : public ReceiverOutput {
                        std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
-  /// The tractions after the friction solve, from the strength and its slope by the normal
-  /// traction, and from the nonlinear radiation damping if the parameters turn it on; the friction
-  /// laws that set the slip rate otherwise provide their own.
+  /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
+  /// strength and its slope by the normal traction, and from the nonlinear radiation damping if the
+  /// parameters turn it on; the friction laws that set the slip rate otherwise provide their own. A
+  /// fault that holds has a slip rate of exactly zero.
   template <typename Cfg>
-  void updateLocalTractions(LocalInfo<Cfg>& local, Real<Cfg> strength, Real<Cfg> strengthSlope);
-  /// The tractions and the fault-normal velocity that the slip rate (slipRate1, slipRate2) along
-  /// (tangent1, tangent2) leaves of the Godunov state.
+  void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope);
+  /// Sets the slip rate along (tangent1, tangent2), and the tractions and the fault-normal velocity
+  /// that it leaves of the Godunov state.
   template <typename Cfg>
-  static void applySlipRate(LocalInfo<Cfg>& local, Real<Cfg> slipRate1, Real<Cfg> slipRate2);
+  static void applySlipRate(LocalInfo<Cfg>& local, double slipRate1, double slipRate2);
   template <typename Cfg>
-  Real<Cfg> computeRuptureVelocity(const Eigen::Matrix<Real<Cfg>, 2, 2>& jacobiT2d,
-                                   const LocalInfo<Cfg>& local);
+  double computeRuptureVelocity(const Eigen::Matrix2d& jacobiT2d, const LocalInfo<Cfg>& local);
+  /// The slip rate along strike and dip as the jump of the velocity.
   template <typename Cfg>
   static void computeSlipRate(LocalInfo<Cfg>& local,
                               const std::array<double, 3>& tangent1,
                               const std::array<double, 3>& tangent2,
                               const std::array<double, 3>& strike,
                               const std::array<double, 3>& dip);
-  /// Writes a fault plane vector given in the (tangent1, tangent2) frame to the slip rate along
-  /// strike and dip.
+  /// The slip rate along strike and dip from the one along (tangent1, tangent2) that the friction
+  /// solve has set.
   template <typename Cfg>
   static void projectOntoStrikeAndDip(LocalInfo<Cfg>& local,
-                                      Real<Cfg> alongTangent1,
-                                      Real<Cfg> alongTangent2,
                                       const std::array<double, 3>& tangent1,
                                       const std::array<double, 3>& tangent2,
                                       const std::array<double, 3>& strike,

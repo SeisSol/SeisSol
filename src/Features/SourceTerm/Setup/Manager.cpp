@@ -31,7 +31,6 @@
 #include "FSRMReader.h"
 #include "Features/SourceTerm/Physics/PointSource.h"
 #include "Features/SourceTerm/Solver/PointSourceCluster.h"
-#include "Features/SourceTerm/Solver/PointSourceClusterOnHost.h"
 #include "Features/SourceTerm/Solver/PointSourceStage.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Features/SourceTerm/Typedefs.h"
@@ -64,6 +63,8 @@
 #ifdef ACL_DEVICE
 #include "Core/Common/Real.h"
 #include "Features/SourceTerm/Solver/PointSourceClusterOnDevice.h"
+#else
+#include "Features/SourceTerm/Solver/PointSourceClusterOnHost.h"
 #endif
 
 namespace seissol::sourceterm {
@@ -86,7 +87,7 @@ void computeMInvJInvPhisAtSources(
 
   const auto transform = seissol::geometry::AffineTransform::fromMeshCell(meshId, mesh);
   const auto xiEtaZeta = transform.spaceToRef(center);
-  const auto basisFunctionsAtPoint = basis_function::SampledBasisFunctions<Real<Cfg>>(
+  const auto basisFunctionsAtSource = basis_function::SampledBasisFunctions<Real<Cfg>>(
       Cfg::ConvergenceOrder, xiEtaZeta(0), xiEtaZeta(1), xiEtaZeta(2));
 
   const double volume = MeshTools::volume(elements[meshId], vertices);
@@ -94,8 +95,8 @@ void computeMInvJInvPhisAtSources(
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::kernel::computeMInvJInvPhisAtSources krnl;
-  krnl.basisFunctionsAtPoint =
-      runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctionsAtPoint.data().data());
+  krnl.basisFunctionsAtSource =
+      runtime::init::basisFunctionsAtSource::view(Variant, basisFunctionsAtSource.data().data());
   krnl.mInvJInvPhisAtSources =
       runtime::init::mInvJInvPhisAtSources::view(Variant, mInvJInvPhisAtSources.data());
   krnl.JInv = jInv;
@@ -374,43 +375,26 @@ auto makePointSourceCluster(const ClusterMapping& mapping,
                             SEISSOL_GPU_PARAM const std::size_t* copies,
                             SEISSOL_GPU_PARAM LTS::Storage& ltsStorage,
                             SEISSOL_GPU_PARAM LTS::Backmap& backmap)
-    -> seissol::kernels::PointSourceClusterPair {
-  const auto hostData =
-      std::pair<std::shared_ptr<ClusterMapping>, std::shared_ptr<PointSources<Cfg>>>(
-          std::make_shared<ClusterMapping>(mapping), std::make_shared<PointSources<Cfg>>(sources));
-
+    -> std::unique_ptr<seissol::kernels::PointSourceCluster> {
 #ifdef ACL_DEVICE
-  using GpuImpl = seissol::kernels::PointSourceClusterOnDevice<Cfg>;
-
-  const auto deviceData =
-      [&]() -> std::pair<std::shared_ptr<ClusterMapping>, std::shared_ptr<PointSources<Cfg>>> {
-    if (useUSM()) {
-      // hostData belongs to the enclosing function: the lambda returns a copy of it, const or not
-      // NOLINTNEXTLINE(performance-no-automatic-move)
-      return hostData;
-    } else {
-      constexpr auto GpuMemkind = seissol::memory::Memkind::DeviceGlobalMemory;
-      auto predeviceClusterMapping = mapping;
-      mapClusterToMesh(predeviceClusterMapping,
-                       meshIds,
-                       copies,
-                       ltsStorage,
-                       backmap,
-                       seissol::initializer::AllocationPlace::Device);
-      const auto deviceClusterMapping =
-          std::make_shared<ClusterMapping>(predeviceClusterMapping, GpuMemkind);
-      const auto devicePointSources = std::make_shared<PointSources<Cfg>>(sources, GpuMemkind);
-      return {deviceClusterMapping, devicePointSources};
-    }
-  }();
+  using Impl = seissol::kernels::PointSourceClusterOnDevice<Cfg>;
+  if (!useUSM()) {
+    constexpr auto GpuMemkind = seissol::memory::Memkind::DeviceGlobalMemory;
+    auto deviceMapping = mapping;
+    mapClusterToMesh(deviceMapping,
+                     meshIds,
+                     copies,
+                     ltsStorage,
+                     backmap,
+                     seissol::initializer::AllocationPlace::Device);
+    return std::make_unique<Impl>(std::make_shared<ClusterMapping>(deviceMapping, GpuMemkind),
+                                  std::make_shared<PointSources<Cfg>>(sources, GpuMemkind));
+  }
 #else
-  using GpuImpl = seissol::kernels::PointSourceClusterOnHost<Cfg>;
-  const auto& deviceData = hostData;
+  using Impl = seissol::kernels::PointSourceClusterOnHost<Cfg>;
 #endif
-
-  return seissol::kernels::PointSourceClusterPair{
-      std::make_unique<kernels::PointSourceClusterOnHost<Cfg>>(hostData.first, hostData.second),
-      std::make_unique<GpuImpl>(deviceData.first, deviceData.second)};
+  return std::make_unique<Impl>(std::make_shared<ClusterMapping>(mapping),
+                                std::make_shared<PointSources<Cfg>>(sources));
 }
 
 template <typename SourceFileT>
@@ -420,7 +404,7 @@ auto loadSourceFile(const char* fileName,
                     LTS::Backmap& backmap,
                     const SimulationSettings& settings,
                     seissol::memory::Memkind memkind)
-    -> std::vector<seissol::kernels::PointSourceClusterPair> {
+    -> std::vector<std::unique_ptr<seissol::kernels::PointSourceCluster>> {
 
   logInfo() << "Reading point source file" << fileName << "...";
 
@@ -469,7 +453,8 @@ auto loadSourceFile(const char* fileName,
   logInfo() << "Mapping point sources to LTS cells...";
   auto clusterMappings = mapPointSourcesToClusters(
       meshIds.data(), copies.data(), numSources, ltsStorage, backmap, memkind);
-  std::vector<seissol::kernels::PointSourceClusterPair> sourceCluster(ltsStorage.numChildren());
+  std::vector<std::unique_ptr<seissol::kernels::PointSourceCluster>> sourceCluster(
+      ltsStorage.numChildren());
 
   for (std::size_t cluster = 0; cluster < ltsStorage.numChildren(); ++cluster) {
     // the sources of a cluster act on cells of the configuration of its layer
@@ -544,7 +529,7 @@ void Manager::loadSources(seissol::initializer::parameters::PointSourceType sour
                           solver::TimeManager& timeManager) {
   const auto memkind =
       useUSM() ? seissol::memory::Memkind::DeviceUnifiedMemory : seissol::memory::Memkind::Standard;
-  auto sourceClusters = std::vector<seissol::kernels::PointSourceClusterPair>();
+  auto sourceClusters = std::vector<std::unique_ptr<seissol::kernels::PointSourceCluster>>();
   if (sourceType == seissol::initializer::parameters::PointSourceType::NrfSource) {
     logInfo() << "Reading an NRF source (type 42).";
 #if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
@@ -560,8 +545,7 @@ void Manager::loadSources(seissol::initializer::parameters::PointSourceType sour
         loadSourceFile<FsrmFile>(fileName, mesh, ltsStorage, backmap, settings, memkind);
   } else if (sourceType == seissol::initializer::parameters::PointSourceType::None) {
     logInfo() << "No source term specified.";
-    sourceClusters =
-        std::vector<seissol::kernels::PointSourceClusterPair>(ltsStorage.numChildren());
+    sourceClusters.resize(ltsStorage.numChildren());
   } else {
     logError() << "The source type" << static_cast<int>(sourceType)
                << "has been defined, but not yet been implemented in SeisSol.";
@@ -573,7 +557,7 @@ void Manager::loadSources(seissol::initializer::parameters::PointSourceType sour
   for (std::size_t layerId = 0; layerId < sourceClusters.size(); ++layerId) {
     auto& sources = sourceClusters[layerId];
     const bool ghost = ltsStorage.layer(layerId).getIdentifier().halo == HaloType::Ghost;
-    if (!ghost && (sources.host != nullptr || sources.device != nullptr)) {
+    if (!ghost && sources != nullptr) {
       timeManager.addStage(
           layerId, std::make_unique<seissol::kernels::PointSourceStage>(std::move(sources)));
     }
