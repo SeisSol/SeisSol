@@ -8,8 +8,12 @@
 #include "Core/Parallel/Pin.h"
 
 #include <async/as/Pin.h>
+#include <cstddef>
 #include <initializer_list>
+#include <numeric>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #ifdef __linux__
 #include <sched.h>
@@ -52,6 +56,88 @@ TEST_CASE("Online Mask Parsing" * doctest::test_suite("parallel")) {
     auto is = Pinning::parseOnlineCpuMask(mask, 5);
     auto should = std::deque<bool>{true, false, false, true, true};
     CHECK(is == should);
+  }
+}
+
+TEST_CASE("Free CPUs of the processes of a node" * doctest::test_suite("parallel")) {
+  using namespace seissol::parallel;
+  using Cpus = std::vector<int>;
+
+  const auto range = [](int first, int last) {
+    Cpus cpus(last - first + 1);
+    std::iota(cpus.begin(), cpus.end(), first);
+    return cpus;
+  };
+  // the hardware threads of core i of n are the CPUs i, i + n, ...
+  const auto makeNode = [&](std::vector<Cpus> workers, int domains, int cores, int threads = 1) {
+    NodeCpus node;
+    for (int cpu = 0; cpu < cores * threads; ++cpu) {
+      node.core.push_back(cpu % cores);
+      node.domain.push_back(cpu % cores * domains / cores);
+    }
+    node.allowed.resize(workers.size(), range(0, cores * threads - 1));
+    node.workers = std::move(workers);
+    return node;
+  };
+
+  SUBCASE("Several processes per domain") {
+    const auto node =
+        makeNode({range(0, 33), range(36, 69), range(72, 105), range(108, 141)}, 2, 144);
+    CHECK(Pinning::shareFreeCpus(node) ==
+          std::vector<Cpus>{{34, 35}, {70, 71}, {106, 107}, {142, 143}});
+  }
+
+  SUBCASE("The free CPUs in one place") {
+    const auto node = makeNode({range(0, 2), range(3, 5)}, 1, 12);
+    CHECK(Pinning::shareFreeCpus(node) == std::vector<Cpus>{{6, 7, 8}, {9, 10, 11}});
+  }
+
+  SUBCASE("In the order of the workers") {
+    const auto node = makeNode({range(4, 6), range(0, 2)}, 1, 8);
+    CHECK(Pinning::shareFreeCpus(node) == std::vector<Cpus>{{7}, {3}});
+  }
+
+  SUBCASE("One process") {
+    CHECK(Pinning::shareFreeCpus(makeNode({range(0, 5)}, 1, 8)) == std::vector<Cpus>{{6, 7}});
+    // the free CPUs of a domain without a worker stay free
+    CHECK(Pinning::shareFreeCpus(makeNode({range(0, 2)}, 2, 8)) == std::vector<Cpus>{{3}});
+    CHECK(Pinning::shareFreeCpus(makeNode({{0, 1, 2, 4, 5, 6}}, 2, 8)) ==
+          std::vector<Cpus>{{3, 7}});
+  }
+
+  SUBCASE("Hardware threads") {
+    // first the cores without a worker, as a whole; then the other threads of the workers' cores
+    CHECK(Pinning::shareFreeCpus(makeNode({range(0, 2), range(4, 6)}, 1, 8, 2)) ==
+          std::vector<Cpus>{{3, 11, 8, 9, 10}, {7, 15, 12, 13, 14}});
+    CHECK(Pinning::shareFreeCpus(makeNode({{0, 5}, {1, 6}}, 1, 5, 2)) ==
+          std::vector<Cpus>{{2, 7}, {3, 8, 4, 9}});
+    // one core without a worker for both
+    CHECK(Pinning::shareFreeCpus(makeNode({{0, 3}, {1, 4}}, 1, 3, 2)) ==
+          std::vector<Cpus>{{2}, {5}});
+  }
+
+  SUBCASE("CPUs a process may not run on") {
+    // cores 0 and 8 are for the operating system
+    auto node = makeNode({range(1, 3), range(9, 11)}, 1, 16);
+    auto allowed = range(1, 7);
+    const auto second = range(9, 15);
+    allowed.insert(allowed.end(), second.begin(), second.end());
+    node.allowed = {allowed, allowed};
+    CHECK(Pinning::shareFreeCpus(node) == std::vector<Cpus>{range(4, 7), range(12, 15)});
+
+    // each process has CPUs of its own
+    node.allowed = {range(0, 7), range(8, 15)};
+    CHECK(Pinning::shareFreeCpus(node) == std::vector<Cpus>{{0, 4, 5, 6, 7}, {8, 12, 13, 14, 15}});
+
+    node.allowed = {range(1, 3), range(9, 15)};
+    CHECK(Pinning::shareFreeCpus(node) == std::vector<Cpus>{{}, range(12, 15)});
+  }
+
+  SUBCASE("Fewer CPUs than processes") {
+    CHECK(Pinning::shareFreeCpus(makeNode({{0}, {1}, {2}, {3}}, 1, 6)) ==
+          std::vector<Cpus>{{4}, {4}, {5}, {5}});
+    CHECK(Pinning::shareFreeCpus(makeNode({range(0, 3), range(4, 7)}, 1, 8)) ==
+          std::vector<Cpus>{{}, {}});
   }
 }
 

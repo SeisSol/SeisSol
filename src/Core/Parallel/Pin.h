@@ -16,14 +16,39 @@
 #include <optional>
 #include <string>
 #include <utils/env.h>
+#include <vector>
 
 namespace seissol::parallel {
+
+/**
+ * What it takes to share out the CPUs of a node that no OpenMP worker uses (see
+ * Pinning::shareFreeCpus).
+ */
+struct NodeCpus {
+  //! per process of the node: the CPUs its OpenMP workers are pinned to
+  std::vector<std::vector<int>> workers;
+  //! per process of the node: the CPUs it may run on at all
+  std::vector<std::vector<int>> allowed;
+  //! per CPU: the part of the node it is in (its NUMA domain, if known)
+  std::vector<int> domain;
+  //! per CPU: the core it is a hardware thread of
+  std::vector<int> core;
+};
 
 class Pinning {
   private:
   async::as::CpuMask openmpMask_{};
   async::as::CpuMask onlineMask_{};
   IntegerMaskParser::MaskType parsedFreeCPUsMask_;
+  // per CPU: its core, named by the first hardware thread of it
+  std::vector<int> cores_;
+  bool communicationThread_{false};
+
+  /**
+   * @return This process's share of the CPUs without an OpenMP worker; the one for the
+   * communication thread comes first. (collective on the processes of the node)
+   */
+  [[nodiscard]] std::vector<int> ownFreeCpus() const;
 
   public:
   Pinning();
@@ -31,7 +56,35 @@ class Pinning {
   static std::deque<bool> parseOnlineCpuMask(std::string s, unsigned numberOfConfiguredCpus);
   async::as::CpuMask computeOnlineCpuMask();
   [[nodiscard]] static async::as::CpuMask getWorkerUnionMask();
+  /**
+   * Shares out the CPUs without an OpenMP worker among the processes of a node: the processes with
+   * workers in a domain get equally many of the free CPUs there. Only if there are fewer CPUs than
+   * processes, some of them get the same one.
+   *
+   * Threads that poll must not meet on a CPU: they would take turns there, each for some
+   * milliseconds, until the scheduler of the operating system moves one of them, and with them all
+   * processes that wait for their messages.
+   *
+   * @return per process: its CPUs, those on cores without any worker first
+   */
+  [[nodiscard]] static std::vector<std::vector<int>> shareFreeCpus(const NodeCpus& node);
+  /**
+   * @return The CPU for the communication thread, which polls all the time and hence gets it for
+   * itself, unless the process has no other free CPU; none if no CPU is free. (collective on the
+   * processes of the node)
+   */
+  [[nodiscard]] async::as::CpuMask getCommunicationCPUMask() const;
+  /**
+   * @return The CPUs for the threads of this process besides the OpenMP workers and the
+   * communication thread, e.g. those that write the output; none if no CPU is free. (collective on
+   * the processes of the node)
+   */
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
+  /**
+   * @return Whether the operating system lets this process run on any CPU in @p mask; it need not,
+   * e.g. where a job got only some of the CPUs of its node.
+   */
+  [[nodiscard]] static bool mayRunOn(const async::as::CpuMask& mask);
   static bool freeCPUsMaskEmpty(const async::as::CpuMask& mask);
   /**
    * @return The lowest CPU in @p mask, or none if the mask is empty.
