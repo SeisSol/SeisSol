@@ -85,8 +85,8 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
 
   PinningInfo commThreadInfo;
   if (seissol::useCommThread(seissol::Mpi::mpi, env)) {
-    const auto freeCpus = pinning.getFreeCPUsMask();
-    commThreadInfo = getPinningInfo(freeCpus.set);
+    const auto cpu = pinning.getCommunicationCPUMask();
+    commThreadInfo = getPinningInfo(cpu.set);
   } else {
     cpu_set_t emptyUnion;
     CPU_ZERO(&emptyUnion);

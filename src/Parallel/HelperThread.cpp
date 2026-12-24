@@ -19,7 +19,7 @@ namespace seissol::parallel {
 
 HelperThread::HelperThread(std::function<bool()> function, const Pinning* pinning)
     : function_(std::move(function)), isFinished_(false), shouldReset_(false),
-      freeMask_(pinning->getFreeCPUsMask()) {}
+      mask_(pinning->getCommunicationCPUMask()) {}
 
 [[nodiscard]] bool HelperThread::finished() const { return isFinished_.load(); }
 
@@ -46,9 +46,9 @@ void HelperThread::start() {
       const device::DeviceInstance& device = device::DeviceInstance::instance();
       device.api().setDevice(device.api().getDeviceId());
 #endif // ACL_DEVICE
-      // Pin this thread to the free CPUs. The mask comes from outside the thread: computing it is
-      // a collective on the node, and it would confuse profilers and debuggers.
-      Pinning::pinCurrentThread(freeMask_);
+      // Pin this thread to its CPU. The mask comes from outside the thread: computing it is a
+      // collective on the node, and it would confuse profilers and debuggers.
+      Pinning::pinCurrentThread(mask_);
       while (!shouldReset_.load() && !isFinished_.load()) {
         isFinished_.store(std::invoke(function_));
       }

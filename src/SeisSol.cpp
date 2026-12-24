@@ -68,15 +68,20 @@ bool SeisSol::init() {
 
   seissol::printCommThreadInfo(seissol::Mpi::mpi, env_);
   if (seissol::useCommThread(seissol::Mpi::mpi, env_)) {
-    const auto freeCpus = pinning_.getFreeCPUsMask();
-    logInfo() << "Communication thread affinity        :"
-              << parallel::Pinning::maskToString(freeCpus) << "("
-              << parallel::Pinning::maskToStringShort(freeCpus).c_str() << ")";
-    if (parallel::Pinning::freeCPUsMaskEmpty(freeCpus)) {
+    const auto cpu = pinning_.getCommunicationCPUMask();
+    logInfo() << "Communication thread affinity        :" << parallel::Pinning::maskToString(cpu)
+              << "(" << parallel::Pinning::maskToStringShort(cpu).c_str() << ")";
+    if (parallel::Pinning::freeCPUsMaskEmpty(cpu)) {
       logError()
           << "There are no free CPUs left. Make sure to leave one for the communication thread. If "
              "you want to run SeisSol without a communication thread (and instead use polling), "
              "then try running with the environment variable \"SEISSOL_COMMTHREAD=0\". ";
+    }
+    const auto unusable = Mpi::mpi.allreduce(parallel::Pinning::mayRunOn(cpu) ? 0 : 1, MPI_SUM);
+    if (unusable > 0) {
+      logWarning() << "The communication threads of" << unusable
+                   << "ranks may not run on the CPUs without an OpenMP worker (e.g. as the job did "
+                      "not get them), and share the CPUs of the main thread instead.";
     }
   }
 
