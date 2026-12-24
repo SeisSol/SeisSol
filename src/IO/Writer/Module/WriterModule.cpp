@@ -78,6 +78,9 @@ void WriterModule::setUp() {
 void WriterModule::startup() {
   logInfo() << "Output Writer" << settings_.name << ": startup, running at interval"
             << settings_.interval;
+  if (!settings_.extraTimes.empty()) {
+    logInfo() << "Output Writer" << settings_.name << ": running also at" << settings_.extraTimes;
+  }
   // the dispatcher runs already; the module joins it, together with all ranks
   seissolInstance_.asyncIO().attach(*this);
   init();
@@ -94,6 +97,7 @@ void WriterModule::startup() {
   seissolInstance_.modules().registerHook(*this, ModuleHook::SimulationEnd);
   seissolInstance_.modules().registerHook(*this, ModuleHook::Shutdown);
   setSyncInterval(settings_.interval);
+  addExtraSyncPoints(settings_.extraTimes);
 }
 
 void WriterModule::simulationStart(std::optional<double> checkpointTime) {
@@ -104,7 +108,7 @@ void WriterModule::simulationStart(std::optional<double> checkpointTime) {
   } else {
     // resume the numbering instead of starting over, which would overwrite the output of the run
     // this one continues
-    writeCount_ = outputCountBefore(startTime, settings_.interval);
+    writeCount_ = outputCountBefore(startTime, settings_.interval, settings_.extraTimes);
     logInfo() << "Output Writer" << settings_.name << ": resuming at output" << writeCount_;
   }
 }

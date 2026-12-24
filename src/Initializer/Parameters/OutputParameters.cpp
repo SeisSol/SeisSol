@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utils/logger.h>
@@ -68,6 +69,27 @@ std::optional<TimeSeriesMode> readTimeSeriesMode(ParameterReader* reader,
           {"incremental", TimeSeriesMode::Incremental},
           {"monolith", TimeSeriesMode::Monolith},
       });
+}
+
+/**
+ * The times that `field` lists, separated by spaces or semicolons; none without the field.
+ */
+std::vector<double> readTimes(ParameterReader* reader, const std::string& field) {
+  auto list = reader->readWithDefault<std::string>(field, "");
+  std::ranges::replace(list, ';', ' ');
+  std::istringstream words(list);
+
+  std::vector<double> times;
+  for (std::string word; words >> word;) {
+    std::istringstream stream(word);
+    double time = -1;
+    stream >> time;
+    if (stream.fail() || !stream.eof() || time < 0) {
+      logError() << "The field" << field << "lists times (in s) from 0 on, but holds" << word;
+    }
+    times.push_back(time);
+  }
+  return times;
 }
 } // namespace
 
@@ -125,12 +147,15 @@ ElementwiseFaultParameters
 
   const auto timeSeries = readTimeSeriesMode(reader, "timeseries", defaultTimeSeries);
 
+  const auto extraTimes = readTimes(reader, "extratimes");
+
   return ElementwiseFaultParameters{.printTimeIntervalSec = printTimeIntervalSec,
                                     .outputMask = outputMask,
                                     .refinementStrategy = refinementStrategy,
                                     .refinement = refinement,
                                     .vtkorder = vtkorder,
-                                    .timeSeries = timeSeries};
+                                    .timeSeries = timeSeries,
+                                    .extraTimes = extraTimes};
 }
 
 EnergyOutputParameters readEnergyParameters(ParameterReader* baseReader) {
@@ -205,13 +230,16 @@ FreeSurfaceOutputParameters
 
   const auto timeSeries = readTimeSeriesMode(reader, "surfacetimeseries", defaultTimeSeries);
 
+  const auto extraTimes = readTimes(reader, "surfaceextratimes");
+
   return FreeSurfaceOutputParameters{.enabled = enabled,
                                      .refinement = refinement,
                                      .interval = interval,
                                      .vtkorder = vtkorder,
                                      .outputMask = surfaceOutputMask,
                                      .projection = projection,
-                                     .timeSeries = timeSeries};
+                                     .timeSeries = timeSeries,
+                                     .extraTimes = extraTimes};
 }
 
 PickpointParameters readPickpointParameters(ParameterReader* baseReader) {
@@ -348,7 +376,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
   const auto boundsString =
       reader->readWithDefault("outputregionbounds", std::string("0.0 0.0 0.0 0.0 0.0 0.0"));
   const auto boundsRaw = convertStringToArray<double, 6>(boundsString);
-  const auto boundsEnabled = std::ranges::none_of(boundsRaw, [](double d) { return d == 0; });
+  // only six zeros, the default, stand for no bounds; a zero among others is a bound as they are
+  const auto boundsEnabled = std::ranges::any_of(boundsRaw, [](double d) { return d != 0; });
   const OutputInterval intervalX = {.lower = boundsRaw[0], .upper = boundsRaw[1]};
   const OutputInterval intervalY = {.lower = boundsRaw[2], .upper = boundsRaw[3]};
   const OutputInterval intervalZ = {.lower = boundsRaw[4], .upper = boundsRaw[5]};
@@ -367,7 +396,7 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
       reader->readWithDefault("integrationmask", std::string("0 0 0 0 0 0 0 0 0"));
   const auto integrationMask = quantityMasks(integrationMaskString, configs);
 
-  const auto groupsRaw = reader->readWithDefault("outputgroups", std::vector<int>());
+  const auto groupsRaw = reader->readList<int>("outputgroups");
   const auto groups = std::unordered_set<int>(groupsRaw.begin(), groupsRaw.end());
 
   const auto vtkorder = reader->readWithDefault("wavefieldvtkorder", -1);
@@ -380,6 +409,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
   const auto projection = readProjectionMethod(reader, "wavefieldprojection", "pointwise");
 
   const auto timeSeries = readTimeSeriesMode(reader, "wavefieldtimeseries", defaultTimeSeries);
+
+  const auto extraTimes = readTimes(reader, "wavefieldextratimes");
 
   if (enabledPre.has_value()) {
     reader->warnDeprecated({"format"});
@@ -397,7 +428,8 @@ WaveFieldOutputParameters readWaveFieldParameters(ParameterReader* baseReader,
                                    .computeRotation = computeRotation,
                                    .computeStrain = computeStrain,
                                    .projection = projection,
-                                   .timeSeries = timeSeries};
+                                   .timeSeries = timeSeries,
+                                   .extraTimes = extraTimes};
 }
 
 OutputParameters readOutputParameters(ParameterReader* baseReader,

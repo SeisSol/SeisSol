@@ -263,12 +263,11 @@ jobs:
         # whose references hold the rounding of a CPU build
         if: ${{ !cancelled() && steps.get-seissol.outcome == 'success' }}
         run: |
+          # the environment MPI runs in on the runners, as in the other jobs
+          source seissol-scripts/scripts/ci/common.sh
           export PATH=$(pwd)/install/bin:$PATH
           export LD_LIBRARY_PATH=$(pwd)/install/lib:$(pwd)/install/lib64:${LD_LIBRARY_PATH:-}
           chmod +x $(pwd)/install/bin/*
-          export OMPI_ALLOW_RUN_AS_ROOT=1
-          export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
-          export OMPI_MCA_rmaps_base_oversubscribe=true
           status=0
           for suite in $(pwd)/install/share/seissol/verification/*/; do
             executable=$(basename ${suite})

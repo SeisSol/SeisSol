@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <numeric>
+#include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
@@ -120,6 +121,47 @@ TEST_CASE("readOutputParameters: the fault output follows the shared setting" *
   const auto params = readOutputParameters(&reader, {defaultConfig()});
 
   CHECK(params.elementwiseParameters.timeSeries == TimeSeriesMode::Incremental);
+}
+
+TEST_CASE("readOutputParameters: each mesh output lists further times of its own" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      wavefieldextratimes: '0.5 2'
+      surfaceextratimes: 1.25
+    elementwise:
+      extratimes: '3 4.5'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.extraTimes == std::vector<double>{0.5, 2});
+  CHECK(params.freeSurfaceParameters.extraTimes == std::vector<double>{1.25});
+  CHECK(params.elementwiseParameters.extraTimes == std::vector<double>{3, 4.5});
+}
+
+TEST_CASE("readOutputParameters: the fault output lists further times" *
+          doctest::test_suite("initializer")) {
+  const auto extraTimes = [](const std::string& elementwise) {
+    const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+)" + elementwise);
+    ParameterReader reader(node, "", false);
+    return readOutputParameters(&reader, {defaultConfig()}).elementwiseParameters.extraTimes;
+  };
+
+  CHECK(extraTimes("").empty());
+  CHECK(extraTimes("    elementwise:\n      extratimes: 1.25\n") == std::vector<double>{1.25});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5 1e-1  4'\n") ==
+        std::vector<double>{2.5, 0.1, 4});
+  CHECK(extraTimes("    elementwise:\n      extratimes: '2.5;1; 4;'\n") ==
+        std::vector<double>{2.5, 1, 4});
 }
 
 TEST_CASE("readOutputParameters: every configuration of the run masks its own quantities" *
@@ -311,6 +353,70 @@ TEST_CASE("readOutputParameters: the directory and the name of the outputs" *
     CHECK(params.outputName == "data");
     CHECK(params.outputDirPerSim);
   }
+}
+
+TEST_CASE("readOutputParameters: the wave field output lists the groups it writes" *
+          doctest::test_suite("initializer")) {
+  // one text, as the converter of the parameter file makes of OutputGroups = 1 2
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputgroups: 1 2
+  )");
+  ParameterReader reader(node, "", false);
+  const auto groups = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.groups;
+
+  CHECK(groups.size() == 2);
+  CHECK(groups.contains(1));
+  CHECK(groups.contains(2));
+}
+
+TEST_CASE("readOutputParameters: the wave field output writes all groups by default" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto params = readOutputParameters(&reader, {defaultConfig()});
+
+  CHECK(params.waveFieldParameters.groups.empty());
+}
+
+TEST_CASE("readOutputParameters: a zero is a bound of the wave field output as any other" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+      outputregionbounds: -5e3 5e3 -10e3 10e3 -8e3 0e0
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK(bounds.enabled);
+  CHECK(bounds.contains(0, 0, -1e3));
+  CHECK_FALSE(bounds.contains(0, 0, 1e3));
+}
+
+TEST_CASE("readOutputParameters: six zeros, the default, do not bound the wave field output" *
+          doctest::test_suite("initializer")) {
+  const YAML::Node node = YAML::Load(R"(
+    output:
+      outputfile: 'out'
+      receiveroutput: 0
+      ioutputmask: '1'
+  )");
+  ParameterReader reader(node, "", false);
+  const auto bounds = readOutputParameters(&reader, {defaultConfig()}).waveFieldParameters.bounds;
+
+  CHECK_FALSE(bounds.enabled);
+  CHECK(bounds.contains(0, 0, 1e3));
 }
 
 } // namespace seissol::unit_test

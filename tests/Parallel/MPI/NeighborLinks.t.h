@@ -37,7 +37,8 @@ TEST_CASE("The links to the neighbor ranks of a halo" * doctest::test_suite("mpi
   for (const auto neighbor : neighbors) {
     REQUIRE(links.contains(neighbor));
     const auto& link = links.at(neighbor);
-    CHECK(link.latency > 0);
+    // 0 for a message that arrives within one tick of MPI_Wtime, which can be a microsecond
+    CHECK(link.latency >= 0);
     CHECK(std::isfinite(link.latency));
     CHECK(link.bytesPerSecond > 0);
     // a larger message takes longer, or as long

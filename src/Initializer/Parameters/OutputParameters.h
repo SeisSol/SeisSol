@@ -73,6 +73,8 @@ struct ElementwiseFaultParameters {
   int vtkorder{-1};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 struct EnergyOutputParameters {
@@ -96,6 +98,8 @@ struct FreeSurfaceOutputParameters {
   ProjectionMethod projection{ProjectionMethod::L2};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 enum class ReceiverOutputFormat { Csv, Hdf5 };
@@ -180,6 +184,8 @@ struct WaveFieldOutputParameters {
   ProjectionMethod projection{ProjectionMethod::Pointwise};
   // none if the parameters choose none (see TimeSeriesMode)
   std::optional<TimeSeriesMode> timeSeries;
+  // times to write at besides the multiples of the interval
+  std::vector<double> extraTimes;
 };
 
 struct OutputParameters {
@@ -214,7 +220,7 @@ struct OutputParameters {
                    std::string outputName,
                    bool outputDirPerSim,
                    const CheckpointParameters& checkpointParameters,
-                   const ElementwiseFaultParameters& elementwiseParameters,
+                   ElementwiseFaultParameters elementwiseParameters,
                    const EnergyOutputParameters& energyParameters,
                    FreeSurfaceOutputParameters freeSurfaceParameters,
                    PickpointParameters pickpointParameters,
@@ -223,7 +229,7 @@ struct OutputParameters {
       : format(format), xdmfWriterBackend(xdmfWriterBackend), hdfcompress(hdfcompress),
         outputPath(std::move(outputPath)), outputName(std::move(outputName)),
         outputDirPerSim(outputDirPerSim), checkpointParameters(checkpointParameters),
-        elementwiseParameters(elementwiseParameters), energyParameters(energyParameters),
+        elementwiseParameters(std::move(elementwiseParameters)), energyParameters(energyParameters),
         freeSurfaceParameters(std::move(freeSurfaceParameters)),
         pickpointParameters(std::move(pickpointParameters)),
         receiverParameters(std::move(receiverParameters)),
