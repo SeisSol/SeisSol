@@ -171,7 +171,7 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
 
   if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto ||
       topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
-    logInfo() << "Inferring boundary format.";
+    logInfo() << "Inferring the formats of the boundary and the topology.";
     MPI_Info info = MPI_INFO_NULL;
     const hid_t plistId = _eh(H5Pcreate(H5P_FILE_ACCESS));
     _eh(H5Pset_fapl_mpio(plistId, seissol::Mpi::mpi.comm(), info));
@@ -181,7 +181,9 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     if (boundaryFormat == seissol::initializer::parameters::BoundaryFormat::Auto) {
       boundaryFormat = seissol::geometry::boundaryFormatOf(dataFile);
     }
-    topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    if (topologyFormat == seissol::initializer::parameters::TopologyFormat::Auto) {
+      topologyFormat = seissol::geometry::topologyFormatOf(dataFile);
+    }
 
     _eh(H5Fclose(dataFile));
     _eh(H5Pclose(plistId));

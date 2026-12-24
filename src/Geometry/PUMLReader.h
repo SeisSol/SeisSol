@@ -158,7 +158,7 @@ auto boundaryFormatOf(hid_t file) -> seissol::initializer::parameters::BoundaryF
 
 /**
  * The topology format of the open mesh file @p file : the one its attribute topology-format names,
- * or else the one the attributes identify or topology imply. Needs no MPI.
+ * or else the one that /identify or /topology implies, if the file has one of them. Needs no MPI.
  */
 auto topologyFormatOf(hid_t file) -> seissol::initializer::parameters::TopologyFormat;
 

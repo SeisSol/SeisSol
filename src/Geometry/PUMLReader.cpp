@@ -522,10 +522,11 @@ auto topologyFormatOf(hid_t file) -> seissol::initializer::parameters::TopologyF
   }
 
   logInfo() << "Topology format not given in PUML file; inferring from data present.";
-  if (H5Aexists(file, "identify") > 0) {
+  // both are datasets, unlike the format
+  if (H5Lexists(file, "identify", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyVertex;
   }
-  if (H5Aexists(file, "topology") > 0) {
+  if (H5Lexists(file, "topology", H5P_DEFAULT) > 0) {
     return TopologyFormat::IdentifyFace;
   }
   return TopologyFormat::Geometric;

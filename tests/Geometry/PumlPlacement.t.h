@@ -8,7 +8,8 @@
 #ifndef SEISSOL_TESTS_GEOMETRY_PUMLPLACEMENT_T_H_
 #define SEISSOL_TESTS_GEOMETRY_PUMLPLACEMENT_T_H_
 
-// Where a run puts the vertices of a mesh file: displaced first, and scaled then.
+// What a run makes of a mesh file beyond the cells it lists: where it puts the vertices (displaced
+// first, and scaled then), and whether it takes the mesh for a periodic one.
 
 #include <doctest.h>
 
@@ -31,6 +32,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <hdf5.h>
 #include <iostream>
 #include <mpi.h>
 #include <string>
@@ -128,6 +131,38 @@ inline std::vector<PlacedCell> placedCells(const Eigen::Vector3d& displacement,
 
 inline bool same(double a, double b) { return std::abs(a - b) <= 1e-10 * std::abs(b); }
 
+/// a mesh file without format attributes, apart from `attribute` for the topology, with the
+/// dataset `name`; as far as topologyFormatOf looks at it
+inline auto topologyFormatWith(const std::string& name, const std::string& attribute = "") {
+  const auto file = tpath("Testing/topology-" + (name.empty() ? "none" : name) +
+                          std::to_string(seissol::Mpi::mpi.rank()) + ".h5");
+  const hid_t target = H5Fcreate(file.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+  if (!name.empty()) {
+    const hsize_t size = 1;
+    const hid_t space = H5Screate_simple(1, &size, nullptr);
+    H5Dclose(H5Dcreate2(
+        target, name.c_str(), H5T_STD_U64LE, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT));
+    H5Sclose(space);
+  }
+  if (!attribute.empty()) {
+    const hid_t space = H5Screate(H5S_SCALAR);
+    const hid_t type = H5Tcopy(H5T_C_S1);
+    H5Tset_size(type, attribute.size());
+    const hid_t handle =
+        H5Acreate2(target, "topology-format", type, space, H5P_DEFAULT, H5P_DEFAULT);
+    H5Awrite(handle, type, attribute.data());
+    H5Aclose(handle);
+    H5Tclose(type);
+    H5Sclose(space);
+  }
+  std::cout.setstate(std::ios_base::failbit);
+  const auto format = seissol::geometry::topologyFormatOf(target);
+  std::cout.clear();
+  H5Fclose(target);
+  static_cast<void>(std::remove(file.c_str()));
+  return format;
+}
+
 } // namespace pumlplacementtest
 
 TEST_CASE("PUMLReader takes the time steps of the displaced and scaled mesh" *
@@ -181,6 +216,19 @@ TEST_CASE("PUMLReader displaces the mesh first, and scales it then" *
                  std::abs(plain[cell].orientedVolume * scaling.determinant())));
     }
   }
+}
+
+TEST_CASE("A mesh file with /identify or /topology is periodic without saying so" *
+          doctest::test_suite("geometry")) {
+  using pumlplacementtest::topologyFormatWith;
+  using seissol::initializer::parameters::TopologyFormat;
+  CHECK(topologyFormatWith("") == TopologyFormat::Geometric);
+  CHECK(topologyFormatWith("identify") == TopologyFormat::IdentifyVertex);
+  CHECK(topologyFormatWith("topology") == TopologyFormat::IdentifyFace);
+  // what the file says goes first
+  CHECK(topologyFormatWith("identify", "geometric") == TopologyFormat::Geometric);
+  CHECK(topologyFormatWith("identify", "identify-vertex") == TopologyFormat::IdentifyVertex);
+  CHECK(topologyFormatWith("topology", "identify-face") == TopologyFormat::IdentifyFace);
 }
 
 } // namespace seissol::unit_test
