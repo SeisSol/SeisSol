@@ -279,14 +279,20 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>
 #                      [MATERIAL file] [RANKS n] [THREADS n] [STEPS n]
-#                      [TIMESTEP dt] [THRESHOLDS file] [EXPECT_ZERO]
+#                      [TIMESTEP dt] [THRESHOLDS file [THRESHOLDS_BY case|mesh]]
+#                      [EXPECT_ZERO]
 #                      [EXPECT_FAILURE regex] [NO_SNAPSHOT] [SNAPSHOT_KEY key]
-#                      [SNAPSHOT_EVERYWHERE] [LTS]
+#                      [SNAPSHOT_EVERYWHERE] [LTS [SPEEDUP s]]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
 #                      [ACTIVITY column:threshold ...]
+#                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [OUTPUT_POINTS degree] [LABELS label ...])
+#
+# EXPECT_SUMMARY requires values of the run summary, the path through its keys
+# separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
+# EXPECT_LOG requires a match in the log, for what the run summary does not know.
 #
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and
@@ -306,7 +312,14 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
-# end time, and the run has to put the cells in more than one cluster.
+# end time, and the run has to put the cells in more than one cluster. SPEEDUP
+# is how many times the cell updates of the clusters global time stepping would
+# take, as SeisSol reports it: a number for how the cells were put in clusters.
+#
+# THRESHOLDS judges the analytical error that SeisSol reports at the end of a
+# run, by the key of the configuration in the file it names. Where the cases of a
+# file differ in their waves, THRESHOLDS_BY puts the name of the case in front of
+# the key, or that of the mesh, if all cases on it are to have the same error.
 #
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
@@ -316,8 +329,8 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;RESTART_SET;LABELS"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;THRESHOLDS_BY;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SPEEDUP"
+      "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;EXPECT_LOG;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -374,11 +387,17 @@ function(seissol_add_minitest)
   if (MT_THRESHOLDS)
     list(APPEND arguments --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/${MT_THRESHOLDS})
   endif()
+  if (MT_THRESHOLDS_BY)
+    list(APPEND arguments --thresholds-by ${MT_THRESHOLDS_BY})
+  endif()
   if (MT_EXPECT_ZERO)
     list(APPEND arguments --expect-zero)
   endif()
   if (MT_LTS)
     list(APPEND arguments --lts)
+  endif()
+  if (MT_SPEEDUP)
+    list(APPEND arguments --lts-speedup ${MT_SPEEDUP})
   endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
@@ -400,6 +419,12 @@ function(seissol_add_minitest)
   endforeach()
   foreach (entry ${MT_ACTIVITY})
     list(APPEND arguments --activity ${entry})
+  endforeach()
+  foreach (entry ${MT_EXPECT_SUMMARY})
+    list(APPEND arguments --expect-summary ${entry})
+  endforeach()
+  foreach (entry ${MT_EXPECT_LOG})
+    list(APPEND arguments "--expect-log=${entry}")
   endforeach()
   foreach (entry ${MT_REQUIRE})
     list(APPEND arguments --require ${entry})
@@ -579,7 +604,8 @@ endfunction()
 # ---------------------------------------------------------------------------
 # seissol_add_output_check(NAME <name> MESH <mesh> [RANKS n] [THREADS n] [LTS]
 #                          [RESTART step] TOLERANCE r SINGLE_TOLERANCE r
-#                          [REQUIRE key=value ...] [SET ...] [LABELS ...])
+#                          [REQUIRE key=value ...] [SET ...] [ENV ...]
+#                          [EXPECT_LOG regex ...] [LABELS ...])
 #
 # A wave whose outputs of the wave field and of the free surface are held
 # against volume receivers at points of both, with every field they know: the
@@ -598,9 +624,9 @@ endfunction()
 
 function(seissol_add_output_check)
   cmake_parse_arguments(OC "LTS" "NAME;MESH;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
-                        "REQUIRE;SET;LABELS" ${ARGN})
+                        "REQUIRE;SET;ENV;EXPECT_LOG;LABELS" ${ARGN})
   set(options "")
-  foreach (option RANKS THREADS RESTART)
+  foreach (option RANKS THREADS RESTART ENV EXPECT_LOG)
     if (OC_${option})
       list(APPEND options ${option} ${OC_${option}})
     endif()
@@ -680,6 +706,7 @@ endfunction()
 # ---------------------------------------------------------------------------
 # seissol_add_rupture(NAME <name> FL <law> FAULT <file> [SET ...] [ENV ...] [MESH mesh]
 #                     [RANKS n] [THREADS n] [EXPECT_FAILURE regex] [EXPECT_ZERO]
+#                     [EXPECT_LOG regex ...] [EXPECT_SUMMARY path=value ...]
 #                     [FILES name ...] [RESTART step [RESTART_SET ...]]
 #                     [REQUIRE key=value ...])
 #
@@ -691,7 +718,7 @@ function(seissol_add_rupture)
   cmake_parse_arguments(RUP
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE"
       "NAME;FL;FAULT;MESH;RANKS;THREADS;EXPECT_FAILURE;RESTART"
-      "SET;ENV;FILES;RESTART_SET;REQUIRE;LABELS"
+      "SET;ENV;FILES;RESTART_SET;REQUIRE;EXPECT_LOG;EXPECT_SUMMARY;LABELS"
       ${ARGN})
   if (NOT RUP_MESH)
     set(RUP_MESH fault48)
@@ -714,9 +741,11 @@ function(seissol_add_rupture)
   if (RUP_NO_SNAPSHOT)
     list(APPEND options NO_SNAPSHOT)
   endif()
-  if (RUP_ENV)
-    list(APPEND options ENV ${RUP_ENV})
-  endif()
+  foreach (option ENV EXPECT_LOG EXPECT_SUMMARY)
+    if (RUP_${option})
+      list(APPEND options ${option} ${RUP_${option}})
+    endif()
+  endforeach()
   if (RUP_RESTART)
     list(APPEND options RESTART ${RUP_RESTART} RESTART_SET ${RUP_RESTART_SET})
   endif()

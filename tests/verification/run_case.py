@@ -1052,10 +1052,15 @@ SI_PREFIXES = {
 
 CLUSTER_LINE = re.compile(r"info \d+ : (\d+) : (\d+) , (\d+) *$", re.M)
 
+# how many times fewer cell updates than with global time stepping the clusters
+# take
+SPEEDUP_LINE = re.compile(r"elementwise LTS; (\S+) clustered LTS")
 
-def check_log(log, timestep, lts=False):
+
+def check_log(log, timestep, lts=False, speedup=None):
     """Check what only the log can tell: the parameters and the time step, or
-    with local time stepping, that the cells fall into more than one cluster."""
+    with local time stepping, that the cells fall into more than one cluster,
+    or that the clusters save as many cell updates as `speedup` says."""
     problems = []
 
     unknown = sorted(
@@ -1078,11 +1083,19 @@ def check_log(log, timestep, lts=False):
             )
             if int(cells) > 0
         ]
-        if len(clusters) < 2:
+        if len(clusters) < 2 and speedup != 1:
             problems.append(
                 "local time stepping put the cells in a single cluster, so that "
                 "the case steps as with global time stepping"
             )
+        if speedup is not None:
+            reported = SPEEDUP_LINE.findall(log)
+            # the log prints six digits
+            if not reported or abs(float(reported[-1]) - speedup) > 1e-5 * speedup:
+                problems.append(
+                    f"global time stepping takes {reported[-1] if reported else '?'} "
+                    f"times the cell updates of the clusters, not {speedup:g} times"
+                )
     elif timestep is not None:
         matches = TIMESTEP_LINE.findall(log)
         if not matches:
@@ -1106,6 +1119,33 @@ def check_log(log, timestep, lts=False):
                         f"{timestep:.6g} s: FixTimeStep only caps the step, and the "
                         "CFL limit of this mesh, material and order is below it"
                     )
+    return problems
+
+
+def check_summary(work, prefix, expectations):
+    """Check values of the run summary (``PATH=VALUE``, the path through the keys separated by
+    dots), e.g. the number of cell updates, which tells how many time steps the run took.
+    """
+    if not expectations:
+        return []
+    path = work / f"{prefix}-summary.json"
+    try:
+        summary = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        return [f"cannot read the run summary {path}: {error}"]
+    problems = []
+    for expectation in expectations:
+        key, _, expected = expectation.partition("=")
+        value = summary
+        for part in key.split("."):
+            if not isinstance(value, dict) or part not in value:
+                value = None
+                break
+            value = value[part]
+        if value is None:
+            problems.append(f"the run summary has no {key}")
+        elif float(value) != float(expected):
+            problems.append(f"the run summary has {key} = {value}, not {expected}")
     return problems
 
 
@@ -1451,7 +1491,7 @@ def _command_run(args):
     if completed.returncode != 0:
         problems.append(f"exit code {completed.returncode}")
     else:
-        problems += check_log(log, args.timestep, args.lts)
+        problems += check_log(log, args.timestep, args.lts, args.lts_speedup)
         problems += check_outputs(
             work,
             prefix,
@@ -1460,6 +1500,12 @@ def _command_run(args):
             args.expect_zero,
             simulation_count(parameters, capabilities),
         )
+        problems += check_summary(work, prefix, args.expect_summary)
+        problems += [
+            f"the log does not contain {pattern!r}"
+            for pattern in args.expect_log
+            if re.search(pattern, log) is None
+        ]
 
     if not problems and args.thresholds:
         key = "{}/o{}/{}".format(
@@ -1469,6 +1515,10 @@ def _command_run(args):
         # them is not the one of a single simulation
         if capabilities["fused"] > 1:
             key += "/s{}".format(capabilities["fused"])
+        if args.thresholds_by == "case":
+            key = f"{args.name}/{key}"
+        elif args.thresholds_by == "mesh":
+            key = f"{manifest['name']}/{key}"
         analysis_problems, observed = check_analysis(
             work, prefix, args.thresholds, key, args.record, capabilities["equations"]
         )
@@ -4165,6 +4215,12 @@ def main(argv=None):
         help="step locally, at the rate 2; the time step then only samples the "
         "volume receivers and sets the end time with the steps",
     )
+    run.add_argument(
+        "--lts-speedup",
+        type=float,
+        help="with --lts, require that global time stepping would take this many times "
+        "the cell updates of the clusters",
+    )
     run.add_argument("--mpiexec", default="")
     # these are passed as --flag=value because their values start with a dash,
     # which argparse would otherwise read as the next option
@@ -4189,6 +4245,11 @@ def main(argv=None):
         "--thresholds", help="judge the analytical error against this table"
     )
     run.add_argument(
+        "--thresholds-by",
+        choices=("case", "mesh"),
+        help="the keys of the table start with the name of the case or of the mesh",
+    )
+    run.add_argument(
         "--record",
         action="store_true",
         default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
@@ -4198,6 +4259,20 @@ def main(argv=None):
         "--expect-failure",
         metavar="REGEX",
         help="require the run to fail with a log line matching REGEX",
+    )
+    run.add_argument(
+        "--expect-summary",
+        action="append",
+        default=[],
+        metavar="PATH=VALUE",
+        help="require a value of the run summary, e.g. simulation.cellUpdates=960",
+    )
+    run.add_argument(
+        "--expect-log",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="require a match in the log of the run",
     )
     run.add_argument(
         "--expect-zero",
