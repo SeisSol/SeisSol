@@ -97,6 +97,12 @@ foreach(component ${_GEMM_TOOLS_LIST})
                         OUTPUT_VARIABLE TENSORFORGE_PATH)
         set(CMAKE_PREFIX_PATH "${TENSORFORGE_PATH}" ${CMAKE_PREFIX_PATH})
         find_package(TensorForge REQUIRED)
+        if (DEVICE_VENDOR STREQUAL "amd" AND TensorForge_VERSION VERSION_LESS 0.1.0)
+            # there is no other sign of it: the kernels compile, run, and compute wrong values
+            message(FATAL_ERROR "TensorForge ${TensorForge_VERSION} generates kernels for AMD GPUs that "
+                                "compute wrong values, e.g. for viscoelastic materials and for fused "
+                                "simulations. Please install TensorForge 0.1.0 or later.")
+        endif()
         set(DEVICE_SRC ${DEVICE_SRC} ${TensorForge_SOURCES})
         set(DEVICE_INCLUDE_DIRS ${DEVICE_INCLUDE_DIRS} ${TensorForge_INCLUDE_DIRS})
 
