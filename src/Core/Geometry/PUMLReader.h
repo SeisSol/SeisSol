@@ -12,6 +12,7 @@
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/MeshParameters.h"
+#include "Core/Geometry/PartitionRefinement.h"
 #include "Core/Parallel/MPI.h"
 #include "MeshReader.h"
 
@@ -216,7 +217,8 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * What the partitioning of the cells takes (see partition()): the weights of the cells, as the
    * partitioner wants them (a block of `weightsPerVertex` per cell), the imbalance it may leave
    * (e.g. 0.05), and what goes along with every cell: its time cluster, its time step, and
-   * whether it is weight-adjusted (one byte per cell).
+   * whether it is weight-adjusted (one byte per cell). Whatever else has a say in where the cells
+   * go is the `refinement`.
    */
   struct Partitioning {
     const std::uint64_t* vertexWeights{nullptr};
@@ -228,6 +230,7 @@ class PUMLReader : public seissol::geometry::MeshReader {
     const std::uint8_t* curved{nullptr};
     /// what each cell needs of the variants of its configuration (GlobalTimestep::variants)
     const std::uint8_t* variants{nullptr};
+    PartitionRefinement* refinement{nullptr};
   };
 
   /**

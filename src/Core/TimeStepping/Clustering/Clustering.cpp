@@ -72,7 +72,8 @@ const ClusteringResult&
 
   auto details =
       timesteps_(CellToVertexArray::fromPUML(meshGeometry, geometryArrays, vertexOrders));
-  auto cellCosts = computeCostsPerTimestep(meshTopology, topologyArrays, details);
+  auto [cellCosts, cellConfigs, ruptureFaces] =
+      computeCostsPerTimestep(meshTopology, topologyArrays, details);
 
   const auto& ltsParameters = lts_;
   // getMaxNumberOfClusters() is validated to be positive, so the decrement cannot wrap
@@ -166,11 +167,14 @@ const ClusteringResult&
                              .ratios = std::move(effectiveRates),
                              .wiggleFactor = wiggleFactor,
                              .cellCosts = std::move(cellCosts),
+                             .elementCost = vertexWeightElement_,
+                             .configs = std::move(cellConfigs),
+                             .ruptureFaces = std::move(ruptureFaces),
                              .timesteps = std::move(details)};
   return result_;
 }
 
-std::vector<std::uint64_t>
+Clustering::CellCosts
     Clustering::computeCostsPerTimestep(const seissol::geometry::PumlMesh& mesh,
                                         const seissol::geometry::PumlCellArrays& arrays,
                                         const GlobalTimestep& timesteps) const {
@@ -199,7 +203,9 @@ std::vector<std::uint64_t>
   assert(timesteps.weightAdjusted.empty() || timesteps.weightAdjusted.size() == cells.size());
 
   const auto& runConfigs = runConfigs_;
-  std::vector<std::uint64_t> cellCosts(cells.size());
+  CellCosts cellCosts{.costs = std::vector<std::uint64_t>(cells.size()),
+                      .configs = std::vector<ConfigId>(cells.size()),
+                      .ruptureFaces = std::vector<std::uint8_t>(cells.size())};
   const auto groups = mesh.data(arrays.group);
   const auto boundaryTags = seissol::geometry::boundaryTagsOf(mesh, arrays);
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
@@ -225,7 +231,9 @@ std::vector<std::uint64_t>
     const auto costWeight = !timesteps.weightAdjusted.empty() && timesteps.weightAdjusted[cell] != 0
                                 ? weightAdjustedWeights[config]
                                 : 0;
-    cellCosts[cell] = costElement + costDynamicRupture + costDisplacement + costWeight;
+    cellCosts.costs[cell] = costElement + costDynamicRupture + costDisplacement + costWeight;
+    cellCosts.configs[cell] = static_cast<ConfigId>(config);
+    cellCosts.ruptureFaces[cell] = static_cast<std::uint8_t>(dynamicRupture);
   }
   return cellCosts;
 }

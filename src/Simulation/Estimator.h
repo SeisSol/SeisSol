@@ -80,6 +80,10 @@ class LayerCost {
    */
   [[nodiscard]] double combinedSaving(std::size_t first, std::size_t second) const;
 
+  /// The fixed part of the time of a small layer, as the number of cells that take as long in a
+  /// large one.
+  [[nodiscard]] double fixedCells() const;
+
   [[nodiscard]] const std::vector<std::pair<std::size_t, double>>& points() const {
     return points_;
   }

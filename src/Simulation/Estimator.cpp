@@ -161,6 +161,16 @@ double LayerCost::combinedSaving(std::size_t first, std::size_t second) const {
   return (*this)(first) + (*this)(second) - (*this)(first + second);
 }
 
+double LayerCost::fixedCells() const {
+  if (points_.size() < 2 || points_.back().second <= points_.front().second) {
+    return 0;
+  }
+  const auto [fewCells, fewTime] = points_.front();
+  const auto [manyCells, manyTime] = points_.back();
+  const auto cellTime = (manyTime - fewTime) / static_cast<double>(manyCells - fewCells);
+  return std::max(0.0, (fewTime / cellTime) - static_cast<double>(fewCells));
+}
+
 auto measureLayerCost(ConfigId config) -> LayerCost {
   constexpr unsigned SmallestCells = 8;
   constexpr unsigned LargestCells = 16384;

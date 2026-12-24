@@ -17,6 +17,7 @@
 #include "Core/Monitoring/RunSummary.h"
 #include "Core/TimeStepping/Clustering/Clustering.h"
 #include "Core/TimeStepping/Clustering/MeshPartitioning.h"
+#include "Core/TimeStepping/Clustering/Placement/ClusterPlacement.h"
 #include "Core/TimeStepping/Clustering/VertexWeights/VertexWeightModel.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
@@ -32,12 +33,16 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mpi.h>
 #include <optional>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <utils/env.h>
 #include <utils/logger.h>
@@ -241,6 +246,48 @@ std::unique_ptr<seissol::geometry::PUMLReader>
 }
 #endif // defined(USE_HDF)
 
+#ifdef USE_HDF
+/// The number of cells or ranks `setting`, if it is one.
+std::optional<std::size_t> parseCount(const std::string& setting) {
+  std::size_t count = 0;
+  const auto* end = setting.data() + setting.size();
+  const auto [parsed, error] = std::from_chars(setting.data(), end, count);
+  return error == std::errc{} && parsed == end ? std::optional(count) : std::nullopt;
+}
+
+/**
+ * Which ranks are reserved for the smallest time cluster (SEISSOL_SMALLEST_CLUSTER_RANKS), and
+ * whether the others are leveled (SEISSOL_PARTITION_LEVELING), see ClusterPlacement. What a step of
+ * a time cluster costs comes from SEISSOL_PARTITION_STEP_COST, or else from the proxy, for
+ * `config`; collective then.
+ */
+seissol::initializer::PlacementSettings placementSettings(utils::Env& env, ConfigId config) {
+  seissol::initializer::PlacementSettings settings;
+  const auto ranks = env.get<std::string>("SMALLEST_CLUSTER_RANKS", "0");
+  settings.reservedRanks = parseCount(ranks);
+  if (!settings.reservedRanks.has_value() && ranks != "auto") {
+    logError() << "SEISSOL_SMALLEST_CLUSTER_RANKS has to be a number of ranks or auto, not"
+               << ranks;
+  }
+  constexpr std::size_t DefaultRounds = 20;
+  settings.levelingRounds = env.get<std::size_t>(
+      "PARTITION_LEVELING", settings.reservedRanks == std::size_t{0} ? 0 : DefaultRounds);
+  if (!settings.changesPartition() || seissol::Mpi::mpi.size() == 1) {
+    return {};
+  }
+
+  const auto stepCost = env.getOptional<double>("PARTITION_STEP_COST");
+  settings.stepCost = stepCost.has_value() ? stepCost.value()
+                                           : seissol::solver::measureLayerCost(config).fixedCells();
+  logInfo() << "For the partition, a step of a layer of a time cluster costs as much as"
+            << settings.stepCost << "cells of" << configName(configValue(config))
+            << (stepCost.has_value() ? "(SEISSOL_PARTITION_STEP_COST)." : "(measured).");
+  // (with "auto", it is not known yet which layers become one)
+  settings.combinedCells = parseCount(env.get<std::string>("ICCOMBINE", "0")).value_or(0);
+  return settings;
+}
+#endif // defined(USE_HDF)
+
 void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& seissolParams,
                   seissol::SeisSol& seissolInstance) {
 #ifdef USE_HDF
@@ -321,6 +368,14 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
     }
   }
 
+  auto placement = placementSettings(env, seissolParams.runConfigs.config);
+  if (placement.changesPartition() && byMeasuredCosts) {
+    logWarning()
+        << "The costs measured in a run before have the steps of the time clusters in them "
+           "already: no ranks are reserved for the smallest one, and none are leveled.";
+    placement = {};
+  }
+
   seissol::Stopwatch watch;
   watch.start();
 
@@ -381,8 +436,12 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
       seissolParams.mesh.meshFormat == seissol::initializer::parameters::MeshFormat::CubeGenerator
           ? generateCube(seissolParams.cubeGenerator, faceMap)
           : readPumlFile(seissolParams, faceMap);
-  seissol::initializer::clusterAndPartition(
-      *meshReader, clustering, *weightModel, seissolParams.mesh.partitioningLib, nodeWeight);
+  seissol::initializer::clusterAndPartition(*meshReader,
+                                            clustering,
+                                            *weightModel,
+                                            seissolParams.mesh.partitioningLib,
+                                            nodeWeight,
+                                            placement);
   seissolInstance.setMeshReader(std::move(meshReader));
   seissolInstance.setTimestepScale(clustering.result().wiggleFactor);
   seissolInstance.setEffectiveClusterRates(clustering.result().ratios);

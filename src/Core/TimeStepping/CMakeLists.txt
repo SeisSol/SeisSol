@@ -21,6 +21,9 @@ add_library(seissol-timestepping OBJECT
     Clustering/LadderOptimizer.cpp
     Clustering/LatticeDpSearch.cpp
     Clustering/MeshPartitioning.cpp
+    Clustering/Placement/CellPatches.cpp
+    Clustering/Placement/ClusterPlacement.cpp
+    Clustering/Placement/RankLeveling.cpp
     Clustering/TimestepHistogram.cpp
     Clustering/VertexWeights/MeasuredWeights.cpp
     Clustering/VertexWeights/VertexWeightModel.cpp

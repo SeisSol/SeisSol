@@ -250,7 +250,9 @@ By default, a cell weighs in the partition of the mesh what a model says it cost
 What a cell really costs depends on the machine, the case and the number of ranks, however:
 on a GPU, the small time clusters at a fault are expensive per cell, as each of their loops has a fixed cost
 that only a few cells share.
-SeisSol can measure the costs instead and partition by them, in two runs or in one:
+A run can take these fixed costs into account by itself, by ranks reserved for the smallest time cluster and by
+leveling the others (see :ref:`partition-steps`).
+SeisSol can also measure the costs and partition by them, in two runs or in one:
 
 .. code-block:: Fortran
 
