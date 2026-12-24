@@ -23,6 +23,7 @@
 
 #include "Alignment.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
 #include "GeneratedCode/init.h"
@@ -113,8 +114,9 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
 
   if constexpr (NodalMaterial<Cfg>) {
     constexpr std::size_t NQ = Material::NumQuantities;
-    constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[0];
-    constexpr std::size_t Order = tensor::spaceTimePredictor<Cfg>::Shape[2];
+    constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
+    constexpr std::size_t Order =
+        tensor::spaceTimePredictor<Cfg>::Shape[multisim::BasisDim<Cfg> + 2];
     constexpr std::size_t Points = MaterialSampleCount<Cfg>;
 
     // no variation at all, then a tenth of the permeability across the cell
@@ -186,9 +188,11 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       // a field the material barely moves
       const std::array<real, NQ> factor{{1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1, 1, 1, 1e9, 1, 1, 1}};
       auto viewQ = init::Q<Cfg>::view::create(dofs.data());
-      for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-        for (std::size_t mode = 0; mode < Basis; ++mode) {
-          viewQ(mode, quantity) = unit(rng) * factor[quantity];
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+          for (std::size_t mode = 0; mode < Basis; ++mode) {
+            multisim::multisimWrap<Cfg>(viewQ, sim, mode, quantity) = unit(rng) * factor[quantity];
+          }
         }
       }
 
@@ -230,125 +234,134 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       const auto cellSource = sourceOf<Cfg>(cellMaterial);
 
       auto viewStp = init::spaceTimePredictor<Cfg>::view::create(stp.data());
-      Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ * Order);
-      for (std::size_t mode = 0; mode < Basis; ++mode) {
-        for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-          for (std::size_t step = 0; step < Order; ++step) {
-            field(mode, quantity * Order + step) = viewStp(mode, quantity, step);
-          }
-        }
-      }
-
-      Eigen::MatrixXd deviationTerm = Eigen::MatrixXd::Zero(Basis, NQ * Order);
-      // the left side: the time operator, and the source the cell carries
-      Eigen::MatrixXd residual = Eigen::MatrixXd::Zero(Basis, NQ * Order);
-      for (std::size_t mode = 0; mode < Basis; ++mode) {
-        for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-          for (std::size_t step = 0; step < Order; ++step) {
-            double value = 0.0;
-            for (std::size_t inner = 0; inner < Order; ++inner) {
-              value += timeOperator(step, inner) * field(mode, quantity * Order + inner);
-            }
-            for (std::size_t other = 0; other < NQ; ++other) {
-              value -= Dt * cellSource(other, quantity) * field(mode, other * Order + step);
-            }
-            residual(mode, quantity * Order + step) = value;
-          }
-        }
-      }
-
-      // the right side: the load, the flux at the samples, and what the samples
-      // ask of the source beyond the cell
-      for (std::size_t mode = 0; mode < Basis; ++mode) {
-        for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-          for (std::size_t step = 0; step < Order; ++step) {
-            residual(mode, quantity * Order + step) -= wHat[step] * viewQ(mode, quantity);
-          }
-        }
-      }
-      // every member of a family has a layout of its own
-      const auto addDirection = [&](auto tag) {
-        constexpr std::size_t Dim = decltype(tag)::value;
-        const auto stiffness = denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
-                                           const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
-                                       Basis,
-                                       Basis);
-        const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
-        Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
-        for (std::size_t point = 0; point < Points; ++point) {
-          const Eigen::MatrixXd star = starOf<Cfg>(sampled[point], gradients[Dim]);
-          for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-            for (std::size_t step = 0; step < Order; ++step) {
-              double value = 0.0;
-              for (std::size_t other = 0; other < NQ; ++other) {
-                value += atPoints(point, other * Order + step) * star(other, quantity);
-              }
-              applied(point, quantity * Order + step) = value;
-            }
-          }
-        }
-        residual -= Dt * project * applied;
-      };
-      addDirection(std::integral_constant<std::size_t, 0>{});
-      addDirection(std::integral_constant<std::size_t, 1>{});
-      addDirection(std::integral_constant<std::size_t, 2>{});
-      {
-        const Eigen::MatrixXd atPoints = evaluate * field;
-        Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
-        for (std::size_t point = 0; point < Points; ++point) {
-          const Eigen::MatrixXd deviation = sourceOf<Cfg>(sampled[point]) - cellSource;
-          for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-            for (std::size_t step = 0; step < Order; ++step) {
-              double value = 0.0;
-              for (std::size_t other = 0; other < NQ; ++other) {
-                value += atPoints(point, other * Order + step) * deviation(other, quantity);
-              }
-              applied(point, quantity * Order + step) = value;
-            }
-          }
-        }
-        deviationTerm = Dt * project * applied;
-        residual -= deviationTerm;
-      }
-
-      // The load is what the residual is measured against, quantity by
-      // quantity: they differ by nine orders of magnitude here, so one number
-      // over all of them would only ever report the stresses.
-      double relative = 0.0;
-      double deviationRelative = 0.0;
-      for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
-        double load = 0.0;
-        double worst = 0.0;
-        double term = 0.0;
+      for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+        const auto start = multisim::simtensor<Cfg>(viewQ, static_cast<int>(sim));
+        const auto predicted = multisim::simtensor<Cfg>(viewStp, static_cast<int>(sim));
+        Eigen::MatrixXd field = Eigen::MatrixXd::Zero(Basis, NQ * Order);
         for (std::size_t mode = 0; mode < Basis; ++mode) {
-          for (std::size_t step = 0; step < Order; ++step) {
-            load = std::max<double>(load, std::abs(wHat[step] * viewQ(mode, quantity)));
-            worst = std::max(worst, std::abs(residual(mode, quantity * Order + step)));
-            term = std::max(term, std::abs(deviationTerm(mode, quantity * Order + step)));
+          for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+            for (std::size_t step = 0; step < Order; ++step) {
+              field(mode, quantity * Order + step) = predicted(mode, quantity, step);
+            }
           }
         }
-        if (load > 0.0) {
-          relative = std::max(relative, worst / load);
-          deviationRelative = std::max(deviationRelative, term / load);
+
+        Eigen::MatrixXd deviationTerm = Eigen::MatrixXd::Zero(Basis, NQ * Order);
+        // the left side: the time operator, and the source the cell carries
+        Eigen::MatrixXd residual = Eigen::MatrixXd::Zero(Basis, NQ * Order);
+        for (std::size_t mode = 0; mode < Basis; ++mode) {
+          for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+            for (std::size_t step = 0; step < Order; ++step) {
+              double value = 0.0;
+              for (std::size_t inner = 0; inner < Order; ++inner) {
+                value += timeOperator(step, inner) * field(mode, quantity * Order + inner);
+              }
+              for (std::size_t other = 0; other < NQ; ++other) {
+                value -= Dt * cellSource(other, quantity) * field(mode, other * Order + step);
+              }
+              residual(mode, quantity * Order + step) = value;
+            }
+          }
         }
-      }
-      // A material that does not vary leaves nothing: the iteration is then the
-      // block sweep it replaces and it is exact. One that varies leaves what it
-      // has not caught up with, and every step of the iteration carries one
-      // more factor of how far the samples are from the cell.
-      const double bar = [&] {
+
+        // the right side: the load, the flux at the samples, and what the samples
+        // ask of the source beyond the cell
+        for (std::size_t mode = 0; mode < Basis; ++mode) {
+          for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+            for (std::size_t step = 0; step < Order; ++step) {
+              residual(mode, quantity * Order + step) -= wHat[step] * start(mode, quantity);
+            }
+          }
+        }
+        // every member of a family has a layout of its own
+        const auto addDirection = [&](auto tag) {
+          constexpr std::size_t Dim = decltype(tag)::value;
+          Eigen::MatrixXd stiffness =
+              denseOf(init::kDivMT<Cfg>::template view<Dim>::create(
+                          const_cast<real*>(init::kDivMT<Cfg>::Values[Dim])),
+                      Basis,
+                      Basis);
+          if constexpr (Cfg::NumSimulations > 1) {
+            // the matrices of the reference cell are stored transposed for fused simulations
+            stiffness.transposeInPlace();
+          }
+          const Eigen::MatrixXd atPoints = evaluate * stiffness * field;
+          Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
+          for (std::size_t point = 0; point < Points; ++point) {
+            const Eigen::MatrixXd star = starOf<Cfg>(sampled[point], gradients[Dim]);
+            for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+              for (std::size_t step = 0; step < Order; ++step) {
+                double value = 0.0;
+                for (std::size_t other = 0; other < NQ; ++other) {
+                  value += atPoints(point, other * Order + step) * star(other, quantity);
+                }
+                applied(point, quantity * Order + step) = value;
+              }
+            }
+          }
+          residual -= Dt * project * applied;
+        };
+        addDirection(std::integral_constant<std::size_t, 0>{});
+        addDirection(std::integral_constant<std::size_t, 1>{});
+        addDirection(std::integral_constant<std::size_t, 2>{});
+        {
+          const Eigen::MatrixXd atPoints = evaluate * field;
+          Eigen::MatrixXd applied = Eigen::MatrixXd::Zero(Points, NQ * Order);
+          for (std::size_t point = 0; point < Points; ++point) {
+            const Eigen::MatrixXd deviation = sourceOf<Cfg>(sampled[point]) - cellSource;
+            for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+              for (std::size_t step = 0; step < Order; ++step) {
+                double value = 0.0;
+                for (std::size_t other = 0; other < NQ; ++other) {
+                  value += atPoints(point, other * Order + step) * deviation(other, quantity);
+                }
+                applied(point, quantity * Order + step) = value;
+              }
+            }
+          }
+          deviationTerm = Dt * project * applied;
+          residual -= deviationTerm;
+        }
+
+        // The load is what the residual is measured against, quantity by
+        // quantity: they differ by nine orders of magnitude here, so one number
+        // over all of them would only ever report the stresses.
+        double relative = 0.0;
+        double deviationRelative = 0.0;
+        for (std::size_t quantity = 0; quantity < NQ; ++quantity) {
+          double load = 0.0;
+          double worst = 0.0;
+          double term = 0.0;
+          for (std::size_t mode = 0; mode < Basis; ++mode) {
+            for (std::size_t step = 0; step < Order; ++step) {
+              load = std::max<double>(load, std::abs(wHat[step] * start(mode, quantity)));
+              worst = std::max(worst, std::abs(residual(mode, quantity * Order + step)));
+              term = std::max(term, std::abs(deviationTerm(mode, quantity * Order + step)));
+            }
+          }
+          if (load > 0.0) {
+            relative = std::max(relative, worst / load);
+            deviationRelative = std::max(deviationRelative, term / load);
+          }
+        }
+        // A material that does not vary leaves nothing: the iteration is then the
+        // block sweep it replaces and it is exact. One that varies leaves what it
+        // has not caught up with, and every step of the iteration carries one
+        // more factor of how far the samples are from the cell.
+        const double bar = [&] {
+          if (variation > 0.0) {
+            return 2e-4;
+          }
+          return std::is_same_v<real, double> ? 1e-12 : 1e-5;
+        }();
+        INFO("simulation " << sim << ", variation " << variation << ", relative residual "
+                           << relative << ", deviation term " << deviationRelative);
+        REQUIRE(relative < bar);
+        // and the term is worth carrying: without it the residual would be its
+        // own size, which is far above what the iteration leaves behind
         if (variation > 0.0) {
-          return 2e-4;
+          REQUIRE(deviationRelative > 10.0 * bar);
         }
-        return std::is_same_v<real, double> ? 1e-12 : 1e-5;
-      }();
-      INFO("variation " << variation << ", relative residual " << relative << ", deviation term "
-                        << deviationRelative);
-      REQUIRE(relative < bar);
-      // and the term is worth carrying: without it the residual would be its
-      // own size, which is far above what the iteration leaves behind
-      if (variation > 0.0) {
-        REQUIRE(deviationRelative > 10.0 * bar);
       }
     }
   }
