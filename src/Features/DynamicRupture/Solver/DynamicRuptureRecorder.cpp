@@ -43,10 +43,11 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
   DRGodunovData<Cfg>* godunovData =
       currentLayer_->var<DynamicRupture::GodunovData>(Cfg(), AllocationPlace::Device);
 
-  real* const* timeDerivativePlus =
-      currentLayer_->var<DynamicRupture::TimeDerivativePlusDevice>(Cfg());
-  real* const* timeDerivativeMinus =
-      currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
+  // of cells in the configuration of the face: a device has no kernels for the faults between two
+  // configurations (see dr::faultConvertible)
+  void* const* timeDerivativePlus = currentLayer_->var<DynamicRupture::TimeDerivativePlusDevice>();
+  void* const* timeDerivativeMinus =
+      currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>();
 
   const auto size = currentLayer_->size();
   if (size > 0) {
@@ -54,13 +55,13 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
     // face, which the kernel of the side reads (see DynamicRupture::batchedSpaceTimeInterpolation).
     constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
     for (std::size_t side = 0; side < dr::misc::NumFaceRelations; ++side) {
-      real* const* timeDerivatives = side == 0 ? timeDerivativePlus : timeDerivativeMinus;
+      void* const* timeDerivatives = side == 0 ? timeDerivativePlus : timeDerivativeMinus;
       std::vector<real*> faceDerivativesPtrs(size);
       std::vector<real*> tracePtrs(size);
       std::vector<real*> qInterpolatedPtrs(size);
       std::vector<real*> tInvTPtrs(size);
       for (std::size_t faceId = 0; faceId < size; ++faceId) {
-        faceDerivativesPtrs[faceId] = timeDerivatives[faceId];
+        faceDerivativesPtrs[faceId] = static_cast<real*>(timeDerivatives[faceId]);
         tracePtrs[faceId] = tracesScratch + (2 * faceId + side) * TraceSize;
         qInterpolatedPtrs[faceId] =
             side == 0 ? &qInterpolatedPlus[faceId][0][0] : &qInterpolatedMinus[faceId][0][0];

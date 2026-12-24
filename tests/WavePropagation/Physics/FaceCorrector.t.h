@@ -80,6 +80,12 @@ template <typename Cfg>
 struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
                                            Cfg::Solver != SolverType::NonLinearCK> {};
 
+/// Those of them whose setup folds the map of a boundary condition into the operator of the cell's
+/// own side. Where the cells may be curved, a condition works at the points of the face instead
+/// (see CurvedBoundary.t.h).
+template <typename Cfg>
+struct FoldsCondition : std::bool_constant<LiftsIntoField<Cfg>::value && !Curvilinear<Cfg>> {};
+
 /// The boundary conditions whose operator the flux itself carries, besides a face with a
 /// neighbour. Gravity and Dirichlet fold the map of their ghost state into the operator of the
 /// cell's own side, checked below (compareFoldedBoundary); what is left of them, and the analytical
@@ -548,7 +554,7 @@ TEST_CASE_TEMPLATE_DEFINE("A boundary condition folded into the flux of the cell
                           FaceCorrectorFold) {
   facecorrectortest::compareFoldedBoundary<Cfg>();
 }
-TEST_CASE_TEMPLATE_APPLY(FaceCorrectorFold, ConfigsWhere<facecorrectortest::LiftsIntoField>);
+TEST_CASE_TEMPLATE_APPLY(FaceCorrectorFold, ConfigsWhere<facecorrectortest::FoldsCondition>);
 
 } // namespace seissol::unit_test
 

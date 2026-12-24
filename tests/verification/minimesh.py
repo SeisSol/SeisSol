@@ -122,9 +122,14 @@ class Spec:
     # second order, by the midpoints of its edges on top of its vertices; 0
     # leaves the cells straight.
     bend: float = 0.0
-    # whether a fault plane and the outer planes bend with the cells whatever
-    # condition they have; without, only free surfaces do (see _bend)
+    # whether the fault planes, and the outer planes whatever condition they
+    # have, bend along; without, the former stay planes, and of the latter all
+    # but free surfaces (see _bend)
+    bend_faults: bool = False
     bend_planes: bool = False
+    # the radius of a sphere that the mesh, a flat layer, is wrapped onto, which
+    # curves its cells as well (see _wrap); 0 leaves it flat
+    sphere: float = 0.0
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -369,6 +374,24 @@ del _name, _seed
 # cluster of their own, with the rupture, and the cells beyond, with the volume
 # receivers, in the next. The fault radiates as on fault1d, and its waves cross
 # from one cluster to the other.
+# a layer below z = 0 in cells of 25 m by 25 m by 20 m, under a surface with
+# gravity, between rigid walls and on a rigid bottom, if the case makes the
+# Dirichlet faces such; and wrapped onto a sphere, of which it covers 60 degrees
+# in longitude and in latitude (see ocean.py)
+PRESETS["layer192"] = Spec(
+    name="layer192",
+    cells=(4, 4, 2),
+    size=(100.0, 100.0, 40.0),
+    origin=(-50.0, -50.0, -40.0),
+    boundary=(
+        ("all", FACE_TYPES["dirichlet"]),
+        ("zmax", FACE_TYPES["free-surface-gravity"]),
+    ),
+)
+PRESETS["layer192-sphere"] = replace(
+    PRESETS["layer192"], name="layer192-sphere", sphere=300.0 / np.pi
+)
+
 PRESETS["fault1d-lts"] = replace(
     PRESETS["fault1d"],
     name="fault1d-lts",
@@ -399,6 +422,16 @@ PRESETS["mat324-lts"] = Spec(
     planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
 )
 
+# a fault along the plane between the two groups, for the faults whose sides
+# compute in different configurations
+for _name, _base in (
+    ("matfault48", "mat48"),
+    ("periodic216-fault", "periodic216-halves"),
+    ("fault324-lts", "mat324-lts"),
+):
+    PRESETS[_name] = replace(PRESETS[_base], name=_name, faults=(("x", None),))
+del _name, _base
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of
@@ -418,15 +451,28 @@ del _name, _rotation
 
 # meshes of curved cells, for the configurations that hold them (CURVILINEAR):
 # the surfaces between the groups and the free surfaces of mat48 are curved as
-# well, a fault and the outflow planes about it stay planes
-BENT = ("mat48", "periodic162", "periodic324", "periodic216-halves", "fault1d")
-for _name in BENT:
-    PRESETS[f"{_name}-bent"] = replace(PRESETS[_name], name=f"{_name}-bent", bend=0.03)
-del _name
+# well. The fault between two groups bends along; those of the column of fault1d
+# and the outflow planes about it stay planes, for which the exact solution holds.
+BENT = {
+    "mat48": False,
+    "periodic162": False,
+    "periodic324": False,
+    "periodic216-halves": False,
+    "fault1d": False,
+    "fault1d-bimaterial": False,
+    "fault1d-long-bimaterial": False,
+    "matfault48": True,
+    "periodic216-fault": True,
+}
+for _name, _faults in BENT.items():
+    PRESETS[f"{_name}-bent"] = replace(
+        PRESETS[_name], name=f"{_name}-bent", bend=0.03, bend_faults=_faults
+    )
+del _name, _faults
 
 # the fault and the outflow planes of fault1d bent with their cells
 PRESETS["fault1d-curved"] = replace(
-    PRESETS["fault1d-bent"], name="fault1d-curved", bend_planes=True
+    PRESETS["fault1d-bent"], name="fault1d-curved", bend_faults=True, bend_planes=True
 )
 # and periodic across the fault as well, with no boundary: a uniform stress has no
 # divergence there, so a locked fault in it has to leave it as it is, wherever its
@@ -578,15 +624,15 @@ BEND_PHASES = ((0.0, 0.4, 1.7), (2.3, 0.0, 0.9), (1.2, 2.9, 0.0))
 def _bend(spec, points):
     """The points of a mesh moved by its smooth displacement (Spec.bend): along
     each axis by a wave over the other two, of a period of the size of the mesh,
-    so that both ends of a periodic mesh move alike. Free surfaces, and what
-    lies inside the mesh, bend along; a fault plane and an outer plane with
-    another condition stay planes, unless they are to bend as well
-    (Spec.bend_planes)."""
+    so that both ends of a periodic mesh move alike. What lies inside the mesh
+    bends along, and so do the outer planes, but for outflow planes, which take
+    waves along their normal only, unless Spec.bend_planes is set; a fault plane
+    stays a plane, unless Spec.bend_faults is."""
     size = np.asarray(spec.size, dtype=np.float64)
     position = (points - np.asarray(spec.resolved_origin())) / size
     tags = spec.boundary_tags()
     faults = _normalise_planes(spec, spec.faults)
-    bending = (FACE_TYPES["regular"], FACE_TYPES["free-surface"])
+    bending = [tag for name, tag in FACE_TYPES.items() if name != "outflow"]
     moved = np.array(points, dtype=np.float64)
     for axis, name in enumerate(AXES):
         displacement = np.full(points.shape[0], spec.bend * size[axis])
@@ -596,11 +642,12 @@ def _bend(spec, points):
                     2.0 * np.pi * position[:, other] + BEND_PHASES[axis][other]
                 )
         still = []
-        if not spec.bend_planes:
-            still = [index / spec.cells[axis] for of, index in faults if of == axis]
-            if not all(tags[f"{name}{end}"] in bending for end in ("min", "max")):
-                displacement *= np.sin(np.pi * position[:, axis])
-                still += [0.0, 1.0]
+        if not spec.bend_faults:
+            still += [index / spec.cells[axis] for of, index in faults if of == axis]
+        ends = [tags[f"{name}{end}"] for end in ("min", "max")]
+        if not (spec.bend_planes or all(tag in bending for tag in ends)):
+            displacement *= np.sin(np.pi * position[:, axis])
+            still += [0.0, 1.0]
         for plane in still:
             if 0.0 < plane < 1.0:
                 displacement *= np.sin(2.0 * np.pi * (position[:, axis] - plane))
@@ -608,6 +655,32 @@ def _bend(spec, points):
             displacement[np.abs(position[:, axis] - plane) < 1e-12] = 0.0
         moved[:, axis] += displacement
     return moved
+
+
+def _wrap(spec, points):
+    """The points of a flat layer wrapped onto a sphere of the radius
+    Spec.sphere: x and y become the lengths of the arcs along the equator and
+    along a meridian on the sphere itself, which the plane z = 0 becomes, and z
+    the height above it. The axis of the sphere is y, and its center lies below
+    the origin, which stays where it is."""
+    longitude, latitude = points[:, 0] / spec.sphere, points[:, 1] / spec.sphere
+    distance = spec.sphere + points[:, 2]
+    return np.column_stack(
+        (
+            distance * np.cos(latitude) * np.sin(longitude),
+            distance * np.sin(latitude),
+            distance * np.cos(latitude) * np.cos(longitude) - spec.sphere,
+        )
+    )
+
+
+def _curve(spec, points):
+    """The points of a mesh where its curved cells have them."""
+    if spec.bend:
+        points = _bend(spec, points)
+    if spec.sphere:
+        points = _wrap(spec, points)
+    return points
 
 
 def _vertex_ids(spec):
@@ -797,15 +870,15 @@ def build(spec):
     if classes is not None:
         identify = classes[identify]
     midpoints = None
-    if spec.bend:
+    if spec.bend or spec.sphere:
         ends = np.array(GMSH_EDGES)
         # both cells of an edge take the same midpoint, in whichever direction
         # each of them has it
         straight = 0.5 * (
             coords[connect[:, ends[:, 0]]] + coords[connect[:, ends[:, 1]]]
         )
-        midpoints = _bend(spec, straight.reshape(-1, 3)).reshape(straight.shape)
-        coords = _bend(spec, coords)
+        midpoints = _curve(spec, straight.reshape(-1, 3)).reshape(straight.shape)
+        coords = _curve(spec, coords)
     if spec.rotation:
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
@@ -1534,6 +1607,8 @@ def _command_list(args):
             details.append(f"skew {spec.skew}")
         if spec.bend:
             details.append(f"curved cells (bend {spec.bend})")
+        if spec.sphere:
+            details.append(f"curved cells (on a sphere of radius {spec.sphere:g})")
         if spec.faults:
             details.append("fault")
         if any(spec.periodic):

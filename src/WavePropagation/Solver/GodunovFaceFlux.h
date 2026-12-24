@@ -40,7 +40,8 @@ struct GodunovFaceOperands {
   const Real<Cfg>* rotation{};
   const Real<Cfg>* inverseRotation{};
   const Real<Cfg>* star{};
-  /// the map of the condition of a Dirichlet face, which folds into the pair
+  /// the map of the condition of a Dirichlet face, which folds into the pair (null where it does
+  /// not, on the faces of cells that may be curved)
   const Real<Cfg>* dirichletMap{};
   /// whether the ghost state of the face is in the frame of the face already, so that the
   /// neighboring solver takes no rotation back (BoundaryProperties::usesFaceAlignedGhostState)
@@ -103,7 +104,9 @@ struct GodunovFaceFluxSetup {
       std::fill_n(aPlusT, tensor::AplusT<Cfg>::size(), Real<Cfg>{0});
     }
 
-    if (faceType == FaceType::Dirichlet) {
+    // Where the cell may be curved, no condition folds into a matrix per face
+    // (LocalBoundary::applyToCurvedFace).
+    if (!Curvilinear<Cfg> && faceType == FaceType::Dirichlet) {
       // the Dirichlet map is constant over the face, so it becomes part of the local flux solver;
       // what is left of the boundary condition is the constant offset
       runtime::kernel::foldDirichlet foldKrnl;
@@ -114,7 +117,7 @@ struct GodunovFaceFluxSetup {
       foldKrnl.execute(Variant);
     }
 
-    if (faceType == FaceType::FreeSurfaceGravity) {
+    if (!Curvilinear<Cfg> && faceType == FaceType::FreeSurfaceGravity) {
       // the free-surface-gravity map is constant over the face, so it becomes part of the local
       // flux solver; what is left of the boundary condition is the displacement-driven offset
       runtime::kernel::foldFreeSurfaceGravity foldKrnl;

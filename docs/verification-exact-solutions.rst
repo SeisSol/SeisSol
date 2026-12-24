@@ -157,6 +157,14 @@ The exact solutions
    which the same quadrature and inversion take. The integration takes steps
    that resolve the frequency of Biot.
 
+   Next to an anisotropic solid, the slip changes the normal stress and sends
+   P waves into the porous medium. They do not disperse where the pore fluid
+   has no viscosity, which the solution takes for granted there: Biot's
+   equations are then those of a chain with two masses, with a fast and a slow
+   wave. The solid has no pores, so no fluid leaves the porous medium at the
+   fault, and the pore pressure there rises by a fixed share of what the slip
+   takes off the normal stress. The friction acts on what is left.
+
    Under plasticity whose Drucker-Prager parameters have no cohesion, friction
    or initial stress, the yield is zero, and every deviatoric stress relaxes
    towards zero with the time :math:`T_v` (Wollherr et al., 2018), as in a
@@ -210,8 +218,12 @@ Case                                                   What it adds
                                                        and state with thermal pressurization, an imposed slip
                                                        rate
 ``fault1d-poroelastic-*``                              porous media (``fault1d-long``), the same, with the
-                                                       frequency of Biot within the band of the rupture, and
-                                                       slip weakening with it at 17 kHz (``-stiff``)
+                                                       frequency of Biot within the band of the rupture and a
+                                                       pore pressure on the fault, and slip weakening with
+                                                       that frequency at 17 kHz (``-stiff``)
+``fault1d-lsw-tilted-porous``, ``-bent``               an anisotropic solid with tilted axes next to a porous
+                                                       one, each in a configuration of its own: the slip
+                                                       changes the normal stress and the pore pressure
 ``fault1d-plastic-*``                                  plasticity without a yield (``fault1d-long``), with
                                                        :math:`T_v` = 1/16 s: slip weakening and rate and state
 ====================================================== =========================================================
@@ -267,7 +279,8 @@ to their time. Where the receivers report something else than the physical
 quantity, they are compared with what they report: the traction of an imposed
 slip rate is that of the Godunov state, i.e. of the welded fault; with thermal
 pressurization, the normal stress is the effective one, and the pore pressure
-a stress, negative where it pushes the faces apart. Where slip weakening
+a stress, negative where it pushes the faces apart; in a porous medium, the
+normal stress is the one without the pore pressure of the medium. Where slip weakening
 heals, the slip rate, the traction and the friction coefficient jump; the time
 it heals, where the friction coefficient first rises, is compared as an event,
 and the jumps themselves are left out. The jump of the slip rate runs along the

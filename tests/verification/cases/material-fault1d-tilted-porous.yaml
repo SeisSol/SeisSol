@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault between an anisotropic solid with tilted axes (group 1, x < 0) and
+# the porous one of material-fault1d-solid-porous.yaml (group 2) with a pore
+# fluid that has no viscosity: its waves do not disperse then, so that the
+# exact solution holds for the slow P wave, at 1240 m/s, as well (see
+# fault1d.py). Group 1 is transversely isotropic, c11 = 9.6e10, c33 = 4.2e10,
+# c44 = 1.3e10, c66 = 3.3e10 and c13 = 1.2e10 about the axis (1, 0.8, 0.6),
+# rounded to four digits after the rotation: more strongly than the media of
+# material-fault1d-anisotropic.yaml, for the slip to change the normal stress,
+# and the pore pressure with it, by enough. A friction that left the pore
+# pressure out would miss the slip rate by 1.8 %. The fastest wave stays below
+# 6000 m/s here as well.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        c11:    5.35e10
+        c12:    2.516e10
+        c13:    2.334e10
+        c14:    3.12e09
+        c15:    -8.1e09
+        c16:    -1.08e10
+        c22:    6.523e10
+        c23:    2.457e10
+        c24:    -9.158e09
+        c25:    5.52e08
+        c26:    -1.526e10
+        c33:    7.713e10
+        c34:    -1.124e10
+        c35:    -1.405e10
+        c36:    -2.736e09
+        c44:    2.657e10
+        c45:    -3.536e09
+        c46:    -4.8e07
+        c55:    2.498e10
+        c56:    2.64e09
+        c66:    2.652e10
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        bulk_solid:   80.0e9
+        rho:          2600.0
+        lambda:       1.62e10
+        mu:           1.62e10
+        porosity:     0.3
+        permeability: 1.0e-9
+        tortuosity:   1.5
+        bulk_fluid:   2.5e9
+        rho_fluid:    1000.0
+        viscosity:    0.0

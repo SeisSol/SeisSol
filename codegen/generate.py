@@ -524,11 +524,17 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "exteriorMap",
+        "exteriorOffset",
+        "exteriorScale",
         "faceNormal",
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
         "spaceTimePredictor",
+        "surfaceNormal",
+        "surfaceStress",
+        "traceToFace",
         "volumeFused",
         "w",
         # only the solver whose flux is nonlinear in its state (NonLinearCK):
@@ -690,6 +696,7 @@ def main():
                 targets,
                 isOldGpuInterface,
                 skipStateShaped=not adg.transportMatchesQuantities(),
+                conversions=boundaryPlan.canonical_order is not None,
             )
         )
 
@@ -910,6 +917,8 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
+                "exteriorFlux",
+                "surfacePressure",
                 # only where the material varies inside a cell, or a cell is
                 # curved, or damaged, next to a medium of another kind
                 "coupledCorrector",
@@ -951,6 +960,9 @@ def main():
                 "gpu_damageStep",
                 "gpu_damageTransport",
                 "gpu_damageWeightAdjust",
+                # the faces of a fault between two configurations
+                "dynamicRupture::faultStateTrace",
+                "fromFaultCanonical",
                 # the plasticity on the device: one kernel, or a chain of them
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",

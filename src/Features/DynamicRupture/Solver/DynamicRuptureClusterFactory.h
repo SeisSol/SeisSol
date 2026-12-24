@@ -30,10 +30,12 @@ namespace seissol::dr {
  */
 class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   public:
-  /// the faces in `storage`, with the global data `globalData`, the friction law `frictionLaw`, and
-  /// the output `outputManager`; the run ends at `endTime`
+  /// the faces in `storage`, whose sides in other configurations are in `sides`, with the global
+  /// data `globalData`, the friction law `frictionLaw`, and the output `outputManager`; the run
+  /// ends at `endTime`
   DynamicRuptureClusterFactory(RunContext& run,
                                DynamicRupture::Storage& storage,
+                               FaultSides::Storage& sides,
                                GlobalDataStore& globalData,
                                const friction_law::FrictionSolverFactory& frictionLaw,
                                output::OutputManager* outputManager,
@@ -41,7 +43,8 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
 
   [[nodiscard]] std::size_t faceCount(std::size_t layerId) const override;
 
-  [[nodiscard]] bool readsGhostCells(std::size_t layerId) const override;
+  [[nodiscard]] std::vector<solver::AdjacentCells>
+      adjacentCells(std::size_t layerId) const override;
 
   /// decides when the receivers of each output on the fault take their samples: at the multiples
   /// of its interval, which may follow the time step of the first time cluster with faces on any
@@ -56,6 +59,7 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   private:
   RunContext& run_;
   DynamicRupture::Storage& storage_;
+  FaultSides::Storage& sides_;
   GlobalDataStore& globalData_;
   const friction_law::FrictionSolverFactory& frictionLaw_;
   output::OutputManager* outputManager_;

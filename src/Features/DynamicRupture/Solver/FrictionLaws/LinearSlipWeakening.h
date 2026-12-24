@@ -142,8 +142,8 @@ class LinearSlipWeakening {
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
 
       // the direction along which the slip rate is decomposed further down; scaled such that
-      // dividing by `divisor` yields the unit slip direction. Only the coupled branch below
-      // changes them, which the check does not see in the other materials.
+      // dividing by `divisor` yields the unit slip direction. Only the branch of a coupled
+      // impedance below changes them, which the check does not see in the other materials.
       // NOLINTBEGIN(misc-const-correctness)
       real dirTraction1 = totalTraction1;
       real dirTraction2 = totalTraction2;
@@ -214,6 +214,14 @@ class LinearSlipWeakening {
       // it carries neither the initial stress nor the min(., 0) clamp.
       ctx.tractionResults.normalStress[pointIndex] =
           ctx.faultStresses.normalStress[pointIndex] - tUN;
+      if constexpr (PorousFault<Cfg>) {
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(impedanceMatrices,
+                                           pointIndex,
+                                           ctx.data->slipRate1[ltsFace][pointIndex],
+                                           ctx.data->slipRate2[ltsFace][pointIndex]);
+      }
       ctx.tractionResults.traction1[pointIndex] = ctx.faultStresses.traction1[pointIndex] - tU1;
       ctx.tractionResults.traction2[pointIndex] = ctx.faultStresses.traction2[pointIndex] - tU2;
       ctx.data->traction1[ltsFace][pointIndex] = ctx.tractionResults.traction1[pointIndex];

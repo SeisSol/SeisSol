@@ -13,6 +13,19 @@ To keep up-to-date with changes in compute-centers and geoscientists' needs, bre
 
 All breaking changes for version 0.9.0 and later are listed here.
 
+The pore pressure on a fault in a porous medium
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the fault output and the initial state take the pore pressure of the medium)
+
+In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
+on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
+fault file) and that of the waves. The slip rates and the shear tractions of the fault output
+(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
+agree with the slip and the peak slip rate next to them. The initial state variable of the
+rate-and-state laws and the initial strength of the Prakash-Clifton regularization (FL=6) used to
+leave it out as well, so that the rupture changes with these laws where the initial state or a
+nucleation in effect at the start has a pore pressure. In media without pores, the results stay.
+
 The numerical flux next to the fault on several ranks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since a rank knows the types of all faces of its ghost cells)

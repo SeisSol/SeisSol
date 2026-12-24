@@ -355,6 +355,22 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
           }
         }
       }
+      if constexpr (MayMeetDamagedSide<Cfg>) {
+        // Of a damaged side, a face that is not damaged itself reads the perturbation of the
+        // background stress alone, whether the boundaries hold it or not. So the background
+        // belongs to the initial stress of the fault here as well.
+        const auto* sideBackground = layer.var<DynamicRupture::SideBackground>(Cfg());
+        for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+          for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+               ++pointIndex) {
+            const auto& background = sideBackground[ltsFace].at(pointIndex);
+            for (std::size_t component = 0; component < background.size(); ++component) {
+              stressInFaultCS[ltsFace * sourceCount + initialSource][component][pointIndex] +=
+                  static_cast<real>(background[component]);
+            }
+          }
+        }
+      }
       // rotate nucleation stress to fault coordinate system
       for (std::uint32_t i = 0; i < drParameters_->nucleationCount; ++i) {
         if (nucleationStressParameterizedByTraction[i]) {

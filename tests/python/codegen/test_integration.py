@@ -497,12 +497,21 @@ class TestFusedVolume:
     the corrector of the host. The device has no volume kernel: its predictor
     applies the volume term, whichever way it forms it."""
 
-    def _make(self, equation, solver, numMechanisms=0, nodal=False, targets=("cpu",)):
+    def _make(
+        self,
+        equation,
+        solver,
+        numMechanisms=0,
+        nodal=False,
+        targets=("cpu",),
+        precision="d",
+    ):
         import importlib
 
         kwargs = dict(
             equations=equation,
             order=4,
+            precision=precision,
             multipleSimulations=1,
             matricesDir=str(MATRICES_DIR),
             memLayout=_default_memLayout(),
@@ -545,6 +554,10 @@ class TestFusedVolume:
         # its derivative chain has a source term, and forms none
         assert not adg.chainFormsVolume()
         assert not self._make("poroelastic", "stp", nodal=True).fusesVolume("cpu")
+        # and in single precision, the two fields cancel too well
+        single = self._make("poroelastic", "stp", precision="s")
+        assert not single.formsVolume()
+        assert not single.fusesVolume("cpu")
 
     @pytest.mark.parametrize(
         "equation,solver,mechanisms,nodal",

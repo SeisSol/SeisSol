@@ -864,6 +864,16 @@ class ADERDGBase(ABC):
         self.weightScale = Tensor("weightScale", (npoints,))
         # J there, which its volume term carries
         self.jacobian = Tensor("jacobian", (npoints,))
+        # the state that a boundary condition prescribes outside of the cell is
+        # read at the points of the face, where its normal is
+        self.INodal = OptionalDimTensor(
+            "INodal",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.numFaceFluxPoints(), self.numQuantities()),
+            alignStride=True,
+        )
 
     def momentumColumns(self):
         """The columns of the operator that give the rate of the momentum: the
@@ -1661,6 +1671,23 @@ class ADERDGBase(ABC):
             product["mp"] <= jump["mq"] * fluxMatrix["qp"],
             target["kp"] <= (target["kp"] + lifted if accumulate else lifted),
         ]
+
+    def prescribedStateFlux(self, face):
+        """The flux of the state INodal outside of a face, which a boundary
+        condition prescribes: at the nodes of the face, with the one matrix of
+        the face for that side, or, where the cell may be curved, at the points of
+        the face, in its interface variables
+        (interfaceflux.InterfaceFlux.prescribedState)."""
+        target = self.extendedQTensor()
+        if self.curvilinear:
+            return self.interface.prescribedState(face, self.INodal, target)
+        return (
+            target["kp"]
+            <= target["kp"]
+            + self.db.project2nFaceTo3m[face]["kn"]
+            * self.INodal["no"]
+            * self.AminusT["op"]
+        )
 
     def faceDerivativeTraces(self):
         """What a cell writes on a face whose neighbour evaluates it over an

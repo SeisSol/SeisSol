@@ -109,8 +109,7 @@ data::DataTable FaultGPGenerator<Cfg>::generate() const {
   return table;
 }
 
-template <typename Cfg>
-data::DataTable FaultSidesGenerator<Cfg>::generate() const {
+data::DataTable FaultSidesGenerator::generate() const {
   const std::vector<Fault>& fault = meshReader_.getFault();
   const std::vector<Element>& elements = meshReader_.getElements();
   const auto cellToVertex = CellToVertexArray::fromMeshReader(meshReader_);
@@ -149,44 +148,36 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
   };
 
   // every point, with the group of its cell; few enough to be set up at once
-  constexpr std::size_t NumPoints = PointsPerSide;
   const auto points = std::make_shared<std::vector<Eigen::Vector3d>>();
   const auto groups = std::make_shared<std::vector<std::int32_t>>();
-  points->reserve(2 * NumPoints * fault.size());
-  groups->reserve(2 * NumPoints * fault.size());
-  const auto pointsView = init::quadpointsF64<Cfg>::view::create(init::quadpointsF64<Cfg>::Values);
-  for (const Fault& f : fault) {
+  points->reserve(sides_.size() * points_.size());
+  groups->reserve(sides_.size() * points_.size());
+  for (const auto& faultSide : sides_) {
+    const Fault& f = fault.at(faultSide.meshFace);
     // the points as the fault places them (see FaultGPGenerator): through the face of the plus
     // side where that side is on this rank, otherwise through the face of the minus side, whose
     // orientation the canonical vertex numbering pins to zero
     std::size_t element = 0;
     std::int8_t side = 0;
     auto sideOrientation = seissol::geometry::FaceOrientation::Local;
-    std::array<SideCell, 2> cells{};
     if (f.element.hasValue()) {
       element = f.element.value();
       side = f.side;
-      cells[0] = ownCell(element);
-      cells[1] = cellAcross(element, side);
     } else {
       assert(f.neighborElement.hasValue());
       element = f.neighborElement.value();
       side = f.neighborSide;
       sideOrientation = seissol::geometry::FaceOrientation::Rotate0;
-      cells[0] = cellAcross(element, side);
-      cells[1] = ownCell(element);
     }
+    const bool onSideOfElement = (faultSide.side == 0) == f.element.hasValue();
+    const auto cell = onSideOfElement ? ownCell(element) : cellAcross(element, side);
     // through the map of the face, which is curved where the cell is
     const auto face =
         seissol::geometry::faceTransformOf(element, side, meshReader_, sideOrientation);
 
-    for (const auto& cell : cells) {
-      for (std::size_t n = 0; n < NumPoints; ++n) {
-        const auto onFace = face->refToSpace(
-            seissol::geometry::FaceTransform::FaceVectorT(pointsView(n, 0), pointsView(n, 1)));
-        points->push_back((1 - InwardPull) * onFace + InwardPull * cell.barycenter);
-        groups->push_back(cell.group);
-      }
+    for (const auto& point : points_) {
+      points->push_back((1 - InwardPull) * face->refToSpace(point) + InwardPull * cell.barycenter);
+      groups->push_back(cell.group);
     }
   }
 
@@ -206,9 +197,7 @@ data::DataTable FaultSidesGenerator<Cfg>::generate() const {
   return table;
 }
 
-#define SEISSOL_INSTANTIATE(Cfg)                                                                   \
-  template class FaultGPGenerator<Cfg>;                                                            \
-  template class FaultSidesGenerator<Cfg>;
+#define SEISSOL_INSTANTIATE(Cfg) template class FaultGPGenerator<Cfg>;
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

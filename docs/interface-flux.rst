@@ -216,13 +216,27 @@ weight-adjusted for its material (``weightadjustedratio = 0``).
 **Boundary conditions.** A free surface and an outflow are states of the interface
 variables. A condition that gives a state outside of the cell -- the free surface
 with gravity, a Dirichlet and an analytical one -- applies a matrix per face to
-that state, from the one material of the cell; so such a face takes the material of
-the cell for the cell's own part as well, and a state that is the same on both
-sides gives no flux. In curved cells these three are refused.
+that state in a ``-nodal`` companion, from the one material of the cell; so such a face
+takes the material of the cell for the cell's own part as well, and a state that is the
+same on both sides gives no flux.
 
-**Dynamic rupture.** The two sides of a fault are of one configuration or its
-companions. The lift of a fault has a frame per face, or per point of a curved one,
-as before; a face of a companion lifts it without the material.
+A curved cell takes that state into the flux at the points of the face, as the one of a
+neighbor: the corrector reads zeros in place of a neighbor, and the matrix :math:`M` of
+the face is applied to the interface variables outside on top. The free surface with
+gravity and a Dirichlet condition give them as an affine map of the state inside,
+:math:`y_\text{outside} = A_\text{face} q + s\, b_\text{face}`, with :math:`s` the length
+of the step, or the pressure of the displaced surface integrated over it. The face holds
+:math:`A_\text{face}` and :math:`b_\text{face}` at its points, where a condition in the
+coordinates of the face has the axes there; they carry nothing of the material. The
+analytical solution is evaluated at the points. Its faces and those of a Dirichlet
+condition have the material at the points. The surface with gravity takes the one
+material of the cell, as the equation of its displacement does.
+
+**Dynamic rupture.** A fault gives each of its sides the traction and the velocity it
+imposes, whatever the medium on the other side, also where the two sides compute in
+different configurations (see :ref:`fault_between_configurations`). The lift of a
+fault has a frame per face, or per point of a curved one, as before; a face of a
+companion lifts it without the material.
 
 Checks
 ------
@@ -253,5 +267,3 @@ What is not done
 - The matrices of a point have 21 independent entries in a solid (the state at a
   face is the same function of either side, and the impedances are symmetric);
   the kernels read all 36.
-- The conditions with a state outside on a curved face, see above.
-- Dynamic rupture between two configurations with different materials.

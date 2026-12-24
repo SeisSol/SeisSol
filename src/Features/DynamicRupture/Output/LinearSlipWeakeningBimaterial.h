@@ -29,9 +29,7 @@ class LinearSlipWeakeningBimaterial : public ReceiverOutputImpl<LinearSlipWeaken
     // evaluated with the slip rate and the sub time step of the friction solve that produced the
     // stored regularized strength. It scales the slope of the unregularized law.
     const auto slipRateMagnitude = stateAt<DynamicRupture::SlipRateMagnitude>(local, local.gpIndex);
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
-    if (effectiveNormalStress >= 0) {
+    if (local.effectiveNormalStress() >= 0) {
       return 0.0;
     }
 

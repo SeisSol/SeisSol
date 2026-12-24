@@ -34,12 +34,15 @@ struct FaultStop {
 
 /**
  * The energies of the faults of a run for the energy output: the frictional work (total and
- * static), the seismic moment and the potency of the faces of `faults`; and the stop of the run
- * once the faults are at rest (FaultStop).
+ * static), the seismic moment and the potency of the faces of `faults`, whose sides in another
+ * configuration are in `sides`; and the stop of the run once the faults are at rest (FaultStop).
  */
 class FaultEnergies : public writer::EnergyContribution {
   public:
-  FaultEnergies(DynamicRupture::Storage& faults, GlobalDataStore& globalData, FaultStop stop);
+  FaultEnergies(DynamicRupture::Storage& faults,
+                const FaultSides::Storage& sides,
+                GlobalDataStore& globalData,
+                FaultStop stop);
 
   void addEnergies(writer::EnergiesStorage& energies, std::size_t simulationCount) override;
 
@@ -63,6 +66,7 @@ class FaultEnergies : public writer::EnergyContribution {
                              const std::string& prefixMessage) const;
 
   DynamicRupture::Storage& faults_;
+  const FaultSides::Storage& sides_;
   GlobalDataStore& globalData_;
   FaultStop stop_;
   bool stopBySlipRate_{false};

@@ -25,9 +25,12 @@
 #include "SolverRecording.h"
 #include "WavePropagation/Physics/InitialField.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -46,7 +49,6 @@
 #include "Core/Common/Offset.h"
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Trace.h"
-#include "WavePropagation/Solver/CellData.h"
 
 #include <cstring>
 #include <utility>
@@ -69,6 +71,10 @@ constexpr bool HasLocalBoundary = !std::is_void_v<kernel::fsgFlux<Cfg>>;
  * of its unknowns Q, or its flux buffer where the cell is weight-adjusted), LinearCKAnelastic to
  * the extended one (Qext), which its kernels of the boundary conditions take in its place.
  *
+ * Where the cells may be curved, no one matrix per face takes the state outside into the flux: the
+ * conditions then work at the points of the face (applyToCurvedFace), on the host only, as all of
+ * such a cell.
+ *
  * A boundary condition that the local integral computes lives here: its kernels, its contribution
  * on the host (apply()) and on the device (applyBatched(); for the analytical boundary, which
  * depends on the time, evaluateAnalyticalStates() and applyAnalyticalFlux()), and its FLOPs
@@ -87,6 +93,10 @@ class LocalBoundary {
     dirichletFlux_.bindGlobals(*global.onHost);
     nodalFlux_.bindGlobals(*global.onHost);
     foldedBoundaryFlux_.bindGlobals(*global.onHost);
+    if constexpr (Curvilinear<Cfg>) {
+      exteriorFlux_.bindGlobals(*global.onHost);
+      surfacePressure_.bindGlobals(*global.onHost);
+    }
 #ifdef ACL_DEVICE
     deviceFsgFlux_.bindGlobals(*global.onDevice);
     deviceDirichletFlux_.bindGlobals(*global.onDevice);
@@ -101,8 +111,9 @@ class LocalBoundary {
    * integral computes it, for the step of the width `timeStepWidth` from `time`;
    * `timeIntegratedDoFs` is the time integral of the cell, from which the map a condition folds
    * into the local flux solver is lifted where the corrector does not apply it (appliesFoldApart),
-   * and which the kernels prefetch from. The data of the face of a condition is in `faces`, those
-   * of the layer of the cell (see Boundary).
+   * and which the kernels prefetch from; where the cell may be curved, its traces have to be
+   * written already (LTS::FaceTraces). The data of the face of a condition is in `faces`, those of
+   * the layer of the cell (see Boundary).
    */
   void apply(std::size_t face,
              real* update,
@@ -115,6 +126,44 @@ class LocalBoundary {
              const std::vector<std::unique_ptr<physics::InitialField>>* initConds,
              const BoundaryFacesOfLayer<Cfg>& faces) {
     const auto faceType = data.template get<LTS::CellInformation>().faceTypes[face];
+    if constexpr (Curvilinear<Cfg>) {
+      applyToCurvedFace(faceType,
+                        face,
+                        update,
+                        data,
+                        tmp,
+                        time,
+                        timeStepWidth,
+                        gravitationalAcceleration,
+                        initConds,
+                        faces);
+    } else {
+      applyToStraightFace(faceType,
+                          face,
+                          update,
+                          timeIntegratedDoFs,
+                          data,
+                          tmp,
+                          time,
+                          timeStepWidth,
+                          gravitationalAcceleration,
+                          initConds,
+                          faces);
+    }
+  }
+
+  private:
+  void applyToStraightFace(FaceType faceType,
+                           std::size_t face,
+                           real* update,
+                           const real* timeIntegratedDoFs,
+                           LTS::Ref<Cfg>& data,
+                           LocalTmp<Cfg>& tmp,
+                           double time,
+                           double timeStepWidth,
+                           double gravitationalAcceleration,
+                           const std::vector<std::unique_ptr<physics::InitialField>>* initConds,
+                           const BoundaryFacesOfLayer<Cfg>& faces) {
     // what the condition of the face folds into the local flux solver, where the corrector does
     // not apply it
     if (appliesFoldApart<Cfg>(faceType)) {
@@ -157,17 +206,9 @@ class LocalBoundary {
       break;
     }
     case FaceType::Analytical: {
-      assert(initConds != nullptr);
-      const auto applyAnalyticalSolution = ApplyAnalyticalSolution<Cfg>(initConds, data);
-
       alignas(Alignment) real dofsFaceBoundaryNodal[tensor::INodal<Cfg>::size()];
-      const auto slot = data.template get<LTS::BoundarySlots>()[face];
-      assert(faces.analytical != nullptr && slot != LTS::NoBoundarySlot);
-      analyticalBoundary_.evaluate(faces.analytical[slot].nodes,
-                                   applyAnalyticalSolution,
-                                   dofsFaceBoundaryNodal,
-                                   time,
-                                   timeStepWidth);
+      evaluateAnalyticalState(
+          face, data, time, timeStepWidth, initConds, faces, dofsFaceBoundaryNodal);
 
       auto kernel = nodalFlux_;
       setUpdate(kernel, update);
@@ -186,6 +227,95 @@ class LocalBoundary {
     }
   }
 
+  /**
+   * The same for a face that may be curved. The corrector of the face reads zeros in place of a
+   * neighbor, and adds the flux of the cell's own trace alone; what the state outside adds to it
+   * comes here, through the matrix of the face at its points, as the one of a neighbor would. A
+   * condition that makes that state an affine map of the one inside has it at the points in
+   * ExteriorState; the analytical boundary gives the state itself there.
+   */
+  void applyToCurvedFace(FaceType faceType,
+                         std::size_t face,
+                         real* update,
+                         LTS::Ref<Cfg>& data,
+                         LocalTmp<Cfg>& tmp,
+                         double time,
+                         double timeStepWidth,
+                         double gravitationalAcceleration,
+                         const std::vector<std::unique_ptr<physics::InitialField>>* initConds,
+                         const BoundaryFacesOfLayer<Cfg>& faces)
+    requires(Curvilinear<Cfg>)
+  {
+    // what the constant part of the condition weighs over the step, at the points
+    alignas(Alignment) real scale[tensor::exteriorScale<Cfg>::size()]{};
+    const auto applyExteriorState = [&](const ExteriorState<Cfg>& exterior) {
+      auto kernel = exteriorFlux_;
+      setUpdate(kernel, update);
+      kernel.faceTrace = data.template get<LTS::FaceTraces>()[face];
+      kernel.exteriorMap = exterior.map;
+      kernel.exteriorOffset = exterior.offset;
+      kernel.exteriorScale = scale;
+      bindInterfaceOperands(kernel, data.template get<LTS::LocalIntegration>(), face);
+      kernel.execute(face);
+    };
+    const auto slot = data.template get<LTS::BoundarySlots>()[face];
+
+    switch (faceType) {
+    case FaceType::FreeSurfaceGravity: {
+      assert(faces.gravity != nullptr && slot != LTS::NoBoundarySlot);
+      // the pressure of the displaced surface
+      auto kernel = surfacePressure_;
+      kernel.g2m = -2 * gravitationalAcceleration;
+      const real localRho = data.template get<LTS::Material>().local->getDensity();
+      kernel.rho = &localRho;
+      kernel.averageNormalDisplacement = tmp.nodalAvgDisplacements[face].data();
+      kernel.exteriorScale = scale;
+      kernel.execute();
+
+      applyExteriorState(faces.gravity[slot].exterior);
+      break;
+    }
+    case FaceType::Dirichlet: {
+      assert(faces.dirichlet != nullptr && slot != LTS::NoBoundarySlot);
+      std::fill_n(scale, tensor::exteriorScale<Cfg>::size(), static_cast<real>(timeStepWidth));
+      applyExteriorState(faces.dirichlet[slot].exterior);
+      break;
+    }
+    case FaceType::Analytical: {
+      alignas(Alignment) real state[tensor::INodal<Cfg>::size()];
+      evaluateAnalyticalState(face, data, time, timeStepWidth, initConds, faces, state);
+
+      auto kernel = nodalFlux_;
+      setUpdate(kernel, update);
+      kernel.INodal = state;
+      bindInterfaceOperands(kernel, data.template get<LTS::LocalIntegration>(), face);
+      kernel.execute(face);
+      break;
+    }
+    default:
+      // no boundary condition of the local integral
+      break;
+    }
+  }
+
+  /// The state of the analytical boundary at the nodes of the face `face` (see AnalyticalFace),
+  /// integrated over the step, into `state`.
+  void evaluateAnalyticalState(std::size_t face,
+                               LTS::Ref<Cfg>& data,
+                               double time,
+                               double timeStepWidth,
+                               const std::vector<std::unique_ptr<physics::InitialField>>* initConds,
+                               const BoundaryFacesOfLayer<Cfg>& faces,
+                               real* state) const {
+    assert(initConds != nullptr);
+    const auto applyAnalyticalSolution = ApplyAnalyticalSolution<Cfg>(initConds, data);
+    const auto slot = data.template get<LTS::BoundarySlots>()[face];
+    assert(faces.analytical != nullptr && slot != LTS::NoBoundarySlot);
+    analyticalBoundary_.evaluate(
+        faces.analytical[slot].nodes, applyAnalyticalSolution, state, time, timeStepWidth);
+  }
+
+  public:
   /// The temporary memory of the kernels of applyBatched() for each cell, in bytes.
   [[nodiscard]] std::size_t batchedTmpMemRequired() const {
 #ifdef ACL_DEVICE
@@ -393,6 +523,16 @@ class LocalBoundary {
 
   private:
   static PerformanceEstimate estimateCondition(FaceType faceType, std::size_t face) {
+    if constexpr (Curvilinear<Cfg>) {
+      const auto exterior =
+          PerformanceEstimate::fromKernel<seissol::kernel::exteriorFlux<Cfg>>(face);
+      if (faceType == FaceType::FreeSurfaceGravity) {
+        return exterior + PerformanceEstimate::fromKernel<seissol::kernel::surfacePressure<Cfg>>();
+      }
+      if (faceType == FaceType::Dirichlet) {
+        return exterior;
+      }
+    }
     switch (faceType) {
     case FaceType::FreeSurfaceGravity:
       return SEISSOL_KERNEL_ESTIMATE(seissol::kernel::fsgFlux<Cfg>,
@@ -471,6 +611,11 @@ class LocalBoundary {
   // what a boundary folds into the local flux solver, where the corrector does not apply it
   // (appliesFoldApart)
   kernel::foldedBoundaryFlux<Cfg> foldedBoundaryFlux_;
+  // the state outside of a face that may be curved, and the pressure of a displaced surface there;
+  // a configuration without curved cells has neither
+  struct NoKernel {};
+  std::conditional_t<Curvilinear<Cfg>, kernel::exteriorFlux<Cfg>, NoKernel> exteriorFlux_;
+  std::conditional_t<Curvilinear<Cfg>, kernel::surfacePressure<Cfg>, NoKernel> surfacePressure_;
   AnalyticalBoundary<Cfg> analyticalBoundary_;
 
 #ifdef ACL_DEVICE

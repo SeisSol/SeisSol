@@ -66,7 +66,8 @@ class OutputManager {
   void setInputParam(seissol::geometry::MeshReader& userMesher, const FaultOutputSetup& setup);
   void setLtsData(LTS::Storage& userWpStorage,
                   LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+                  DynamicRupture::Storage& userDrStorage,
+                  const FaultSides::Storage& faultSides);
   void setBackupTimeStamp(const std::string& stamp) { this->backupTimeStamp_ = stamp; }
 
   void init();

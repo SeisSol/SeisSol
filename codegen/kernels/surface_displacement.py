@@ -295,6 +295,75 @@ def addKernels(generator, aderdg, include_tensors, targets):
     TinvRows, gatherTinvRows = gatherRows(aderdg.Tinv, "TinvRows")
     TRows, gatherTRows = gatherRows(aderdg.T, "TRows")
 
+    # The normal of a curved face turns along it, so the face holds it at its
+    # nodes, together with the weights that make the normal stress there of the
+    # components of the stress.
+    perNode = {
+        "optName": aderdg.Q.optName(),
+        "optSize": aderdg.Q.optSize(),
+        "optPos": aderdg.Q.optPos(),
+    }
+    surfaceNormal = Tensor("surfaceNormal", (num2DBasisFunctions, 3))
+    surfaceStress = Tensor("surfaceStress", (num2DBasisFunctions, vidx))
+    surfaceIntegral = OptionalDimTensor(
+        "Iint", shape=(num2DBasisFunctions,), alignStride=True, **perNode
+    )
+    surfaceValues = OptionalDimTensor(
+        "surfaceValues",
+        shape=(num2DBasisFunctions, aderdg.numQuantities()),
+        temporary=True,
+        **perNode,
+    )
+    surfaceRate = OptionalDimTensor(
+        "surfaceRate", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+    surfaceExcess = OptionalDimTensor(
+        "surfaceExcess", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+    surfaceStep = OptionalDimTensor(
+        "surfaceStep", shape=(num2DBasisFunctions,), temporary=True, **perNode
+    )
+
+    def kernelPerCurvedFace(f):
+        """The same series on a face that may be curved: node by node, along the
+        normal there."""
+        velocity = surfaceValues["np"].subslice("p", vidx, vidx + 3)
+        stress = surfaceValues["np"].subslice("p", 0, vidx)
+        kernel = [
+            surfaceRate["n"] <= faceDisplacement["np"] * surfaceNormal["np"],
+            surfaceIntegral["n"] <= powers[0] * surfaceRate["n"],
+        ]
+        for i in range(1, aderdg.order + 1):
+            kernel += [
+                surfaceValues["np"]
+                <= aderdg.db.V3mTo2nFace[f][aderdg.t("nl")]
+                * aderdg.derivativeInCellBasis(i - 1, "lp", "o"),
+                # what the surface moves on top of the medium inside
+                surfaceExcess["n"]
+                <= -1.0
+                * invImp[""]
+                * (rhoG[""] * surfaceRate["n"] + stress * surfaceStress["np"]),
+                surfaceRate["n"] <= velocity * surfaceNormal["np"] + surfaceExcess["n"],
+                surfaceIntegral["n"]
+                <= surfaceIntegral["n"] + powers[i] * surfaceRate["n"],
+            ]
+            # how far the surface moves along the normal; a displacement of
+            # three components takes the motion of the medium as it is
+            along = coeffs[i] * surfaceRate["n"]
+            if numDisplacementComponents == 3:
+                kernel += [
+                    faceDisplacement["np"]
+                    <= faceDisplacement["np"] + coeffs[i] * velocity
+                ]
+                along = coeffs[i] * surfaceExcess["n"]
+            kernel += [
+                surfaceStep["n"] <= (along if i == 1 else surfaceStep["n"] + along)
+            ]
+        return kernel + [
+            faceDisplacement["np"]
+            <= faceDisplacement["np"] + surfaceStep["n"] * surfaceNormal["np"]
+        ]
+
     for target in targets:
         name_prefix = generate_kernel_name_prefix(target)
 
@@ -409,7 +478,7 @@ def addKernels(generator, aderdg, include_tensors, targets):
         generator.addFamily(
             f"{name_prefix}fsgKernel",
             simpleParameterSpace(4),
-            kernelPerFace,
+            kernelPerCurvedFace if aderdg.curvilinear else kernelPerFace,
             target=target,
         )
 

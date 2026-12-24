@@ -270,8 +270,9 @@ class RateAndState {
   }
 
   /**
-   * Anisotropy: sweeps the slip direction, and with it every direction dependent projection of the
-   * impedance. A no-op for isotropy, where the slip is exactly parallel to the trial traction.
+   * Sweeps the slip direction, and with it every direction dependent projection of the impedance,
+   * where the impedance couples the modes of a face (CoupledImpedance). A no-op elsewhere, where
+   * the slip is exactly parallel to the trial traction.
    *
    * The exact condition is tau0 = (S I + V eta_ss) n with |n| = 1, see common::updateSlipDirection.
    * The strength belonging to the current slip rate is recovered as S = n^T tau0 - V * eta_proj,
@@ -539,8 +540,21 @@ class RateAndState {
       // same space as faultStresses/qInterpolated -- not the effective normal stress used for the
       // friction strength above (which additionally carries the initial stress, the initial
       // pressure, thermal pressurization and the min(., 0) clamp).
-      ctx.tractionResults.normalStress[pointIndex] = ctx.faultStresses.normalStress[pointIndex] -
-                                                     slipRateMagnitude * step.etaNormal[pointIndex];
+      if constexpr (PorousFault<Cfg>) {
+        // the coupling of the step is that of the effective normal stress; here, the total one and
+        // the pore pressure go their own ways
+        ctx.tractionResults.normalStress[pointIndex] =
+            ctx.faultStresses.normalStress[pointIndex] -
+            common::matmulEtaNormal<Cfg>(
+                impAndEta, impedanceMatrices, ctx.faultStresses, pointIndex, slipRate1, slipRate2);
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(impedanceMatrices, pointIndex, slipRate1, slipRate2);
+      } else {
+        ctx.tractionResults.normalStress[pointIndex] =
+            ctx.faultStresses.normalStress[pointIndex] -
+            slipRateMagnitude * step.etaNormal[pointIndex];
+      }
       ctx.tractionResults.traction1[pointIndex] = ctx.faultStresses.traction1[pointIndex] - tU1;
       ctx.tractionResults.traction2[pointIndex] = ctx.faultStresses.traction2[pointIndex] - tU2;
       ctx.data->traction1[ltsFace][pointIndex] = ctx.tractionResults.traction1[pointIndex];
@@ -816,11 +830,12 @@ class RateAndState {
   }
 
   /**
-   * Effective normal stress, including the anisotropic normal/shear coupling.
+   * Effective normal stress, including the normal/shear coupling of the impedance.
    *
-   * With the 3x3 impedance eta, shear slip changes the fault-normal traction:
-   *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n
-   * For every isotropic material etaNormal is zero and this reduces to the previous formula.
+   * With the matrix eta, shear slip changes the fault-normal traction, and the pore pressure of a
+   * porous medium with it:
+   *   sigma(V) = sigma_stick - V * etaNormal,   etaNormal = (eta * n)_n [+ (eta * n)_p]
+   * Between isotropic solids etaNormal is zero and this reduces to the stick.
    *
    * The slip rate is taken from slipRateMagnitude, i.e. from the previous outer fixed-point
    * iteration (or, on entry, from the previous time step). normalStressStick keeps the part that

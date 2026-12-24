@@ -10,8 +10,6 @@
 
 #include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
-#include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
@@ -39,13 +37,11 @@ class ReceiverOutput {
   public:
   virtual ~ReceiverOutput() = default;
 
-  void setLtsData(LTS::Storage& userWpStorage,
-                  LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+  /// The faces of the faults, `userDrStorage`, and their sides in another configuration,
+  /// `userFaultSides`.
+  void setLtsData(DynamicRupture::Storage& userDrStorage,
+                  const FaultSides::Storage& userFaultSides);
 
-  void setMeshReader(seissol::geometry::MeshReader* userMeshReader) {
-    meshReader_ = userMeshReader;
-  }
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* map) { faceToLtsMap_ = map; }
   void setDrParameters(const seissol::initializer::parameters::DRParameters* userDrParameters) {
     drParameters_ = userDrParameters;
@@ -117,10 +113,8 @@ class ReceiverOutput {
   [[nodiscard]] virtual std::vector<std::size_t> getOutputVariables() const;
 
   protected:
-  LTS::Storage* wpStorage_{nullptr};
-  LTS::Backmap* wpBackmap_{nullptr};
   DynamicRupture::Storage* drStorage_{nullptr};
-  seissol::geometry::MeshReader* meshReader_{nullptr};
+  const FaultSides::Storage* faultSides_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
 
@@ -182,7 +176,19 @@ class ReceiverOutputImpl : public ReceiverOutput {
 
     double transientNormalTraction{};
     double iniNormalTraction{};
+    /// the pore pressure of a porous medium on the fault, of the waves and of the stress sources
+    double transientPorePressure{};
+    double iniPorePressure{};
+    /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
     double fluidPressure{};
+
+    /// The normal stress that the friction acts on, negative in compression: the total one, of
+    /// which the pore pressure of the medium and that of the shear zone take a part (as in the
+    /// friction laws).
+    [[nodiscard]] double effectiveNormalStress() const {
+      return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
+             fluidPressure;
+    }
 
     double frictionCoefficient{};
     double stateVariable{};
@@ -310,19 +316,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
   void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
-  /// the traces of the time derivatives the cell `meshId` (of the copy `copy`) writes on its fault
-  /// face `side`
-  template <typename Cfg>
-  void getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                          std::size_t meshId,
-                          std::size_t copy,
-                          std::size_t side);
-  /// the same, which the cell across the face `side` of the cell `meshId` writes there
-  template <typename Cfg>
-  void getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                                  std::size_t meshId,
-                                  std::size_t copy,
-                                  std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The Riemann problem at the point of `local`, where it belongs to the point (NodalImpedance),

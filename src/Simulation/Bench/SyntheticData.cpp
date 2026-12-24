@@ -109,6 +109,26 @@ constexpr double NormalStress = -120.0e6;
   return material;
 }
 
+/// The matrices of the Riemann problem of a fault face whose friction reads them
+/// (dr::FullFaultImpedance), from the scalar impedances of isotropic solids, `impAndEta`; the pore
+/// pressure of a porous medium takes those of the normal stress.
+template <typename Cfg>
+void setDiagonalImpedance(dr::ImpedanceMatrices<Cfg>& matrices,
+                          const dr::ImpedancesAndEta<Cfg>& impAndEta) {
+  constexpr std::size_t Count = dr::TractionCount<Cfg>;
+  for (std::size_t point = 0; point < dr::ImpedancePoints<Cfg>; ++point) {
+    for (std::size_t component = 0; component < Count; ++component) {
+      const auto diagonal = component * Count + component;
+      const bool shear = component == 1 || component == 2;
+      matrices.impedance.at(point)[diagonal] =
+          shear ? impAndEta.invZs(point) : impAndEta.invZp(point);
+      matrices.impedanceNeig.at(point)[diagonal] =
+          shear ? impAndEta.invZsNeig(point) : impAndEta.invZpNeig(point);
+      matrices.eta.at(point)[diagonal] = shear ? impAndEta.etaS(point) : impAndEta.etaP(point);
+    }
+  }
+}
+
 /// The parameters of the parameter file for the friction law `frictionLaw`, from a benchmark of it:
 /// TPV101 for the aging law and its siblings, TPV104 for the fast velocity weakening, TPV105 for
 /// thermal pressurization.
@@ -474,8 +494,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
       faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
   real(*fluxSolverPlus)[kernels::FaultFluxLayout<Cfg>::Size] =
       faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
-  real** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  void** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>();
+  void** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>();
   auto* faceInformation = faults.var<DynamicRupture::FaceInformation>();
 
   std::mt19937 rng(cellCount_);
@@ -508,6 +528,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
     faceInformation[face].minusSide = sideDist(rng);
     // a fault face always addresses the minus side here
     faceInformation[face].faceRelation = 1;
+    faceInformation[face].sideConfigs.fill(configIdOf<Cfg>());
   }
 
   // the same addresses on the device: at the same offsets into the data there
@@ -517,8 +538,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
         faults.var<DynamicRupture::ImposedStatePlus>(Cfg(), initializer::AllocationPlace::Device));
     auto* fluxSolverPlusDevice = reinterpret_cast<real*>(
         faults.var<DynamicRupture::FluxSolverPlus>(Cfg(), initializer::AllocationPlace::Device));
-    real** timeDerivativePlusDevice = faults.var<DynamicRupture::TimeDerivativePlusDevice>(Cfg());
-    real** timeDerivativeMinusDevice = faults.var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
+    void** timeDerivativePlusDevice = faults.var<DynamicRupture::TimeDerivativePlusDevice>();
+    void** timeDerivativeMinusDevice = faults.var<DynamicRupture::TimeDerivativeMinusDevice>();
     for (std::size_t cell = 0; cell < cellCount_; ++cell) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         const auto& mapping = drMapping[cell][face];
@@ -531,9 +552,11 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
     }
     for (std::size_t face = 0; face < faults.size(); ++face) {
       timeDerivativePlusDevice[face] =
-          faceDerivativesOnDevice_ + (timeDerivativePlus[face] - faceDerivatives_);
+          faceDerivativesOnDevice_ +
+          (static_cast<real*>(timeDerivativePlus[face]) - faceDerivatives_);
       timeDerivativeMinusDevice[face] =
-          faceDerivativesOnDevice_ + (timeDerivativeMinus[face] - faceDerivatives_);
+          faceDerivativesOnDevice_ +
+          (static_cast<real*>(timeDerivativeMinus[face]) - faceDerivatives_);
     }
   }
 
@@ -549,12 +572,16 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
 
   // the material on both sides
   auto* impAndEta = faults.var<DynamicRupture::ImpAndEta>(Cfg());
+  auto* impedanceMatrices = faults.var<DynamicRupture::ImpedanceMatrices>(Cfg());
   auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   for (std::size_t face = 0; face < faults.size(); ++face) {
     dr::setWaveSpeeds<Cfg>(waveSpeedsPlus[face], FaultMaterial);
     dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
     dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
+    if constexpr (dr::FullFaultImpedance<Cfg>) {
+      setDiagonalImpedance<Cfg>(impedanceMatrices[face], impAndEta[face]);
+    }
   }
   if constexpr (dr::NodalImpedance<Cfg>) {
     // the impedances belong to the points of the faces, and come from the material and the state

@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault between a solid without pores, that of material-elastic.yaml (group 1,
+# x < 0), and the softer porous one of material-fault1d-poroelastic.yaml
+# (group 2), whose density relaxes within the band of the rupture. The solid is
+# given to an elastic, a viscoelastic, an anisotropic and a damaged configuration
+# alike, as in material-interaction-solid-solid.yaml.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     3.24e10
+        lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0:     3.24e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+        Qp:     120.0
+        Qs:     60.0
+        c11: 9.72e+10
+        c12: 3.24e+10
+        c13: 3.24e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 9.72e+10
+        c23: 3.24e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 9.72e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 3.24e+10
+        c45: 0
+        c46: 0
+        c55: 3.24e+10
+        c56: 0
+        c66: 3.24e+10
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        bulk_solid:   80.0e9
+        rho:          2600.0
+        lambda:       1.62e10
+        mu:           1.62e10
+        porosity:     0.3
+        permeability: 1.0e-9
+        tortuosity:   1.5
+        bulk_fluid:   2.5e9
+        rho_fluid:    1000.0
+        viscosity:    0.001

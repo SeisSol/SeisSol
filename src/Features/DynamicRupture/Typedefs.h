@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_TYPEDEFS_H_
 
 #include "Alignment.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
@@ -21,6 +22,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/damage/FaultImpedance.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -189,6 +191,25 @@ template <typename Cfg>
 using ImpedanceMatrices = ImpedanceMatricesOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /**
+ * What the side of a fault face takes out of the part of its own waves that the face does not read,
+ * where the face computes at a lower order (see kernels::FaultConfigBoundary): an admittance, the
+ * traction to the velocity (normal, tangent1, tangent2, in the coordinates of the fault), and its
+ * inverse, the impedance. Dense and column major, as ImpedanceMatrices::lateralStress.
+ *
+ * It is one for the face, the mean of those of the medium at the points of the side, also where the
+ * material varies inside a cell: what the face does not read is orthogonal to all it reads, and
+ * only stays so if every point takes the same. Then it takes energy out of the cell, whatever the
+ * admittance is.
+ */
+template <typename Cfg>
+struct FaultAbsorption {
+  static constexpr std::size_t Dim = 3;
+
+  alignas(Alignment) Real<Cfg> admittance[Dim * Dim]{};
+  alignas(Alignment) Real<Cfg> impedance[Dim * Dim]{};
+};
+
+/**
  * What a thread of the device keeps of a quantity at the point it handles: the single value of that
  * point. It is read and written with the index of the point, like the values of all points of a
  * face on the host (e.g. FaultStresses<Cfg, Executor::Host>), so that the code of both indexes
@@ -214,15 +235,37 @@ template <typename Cfg>
 constexpr bool NodalImpedance = Cfg::MaterialType == model::MaterialType::Damage;
 
 /**
- * Whether the impedance of a fault of the configuration `Cfg` couples the fault-normal and the two
- * tangential directions. An anisotropic material couples them, and so does every material whose
- * impedance belongs to the node: the tangent of a damaged stress mixes the two shear modes and the
- * normal one as an anisotropic stiffness does. Slip then need not run along the traction that
- * drives it, and it moves the normal traction as it goes.
+ * Whether the traction on a fault of the configuration `Cfg` has the pore pressure as a fourth
+ * component, after the normal and the two tangential ones.
  */
 template <typename Cfg>
-constexpr bool CoupledImpedance =
-    Cfg::MaterialType == model::MaterialType::Anisotropic || NodalImpedance<Cfg>;
+constexpr bool PorousFault = Cfg::MaterialType == model::MaterialType::Poroelastic;
+
+/// How many components the traction on a fault of the configuration `Cfg` has: the dimension of its
+/// admittances and of eta.
+template <typename Cfg>
+constexpr std::uint32_t TractionCount = PorousFault<Cfg> ? 4 : 3;
+
+/**
+ * Whether the impedance of a fault of the configuration `Cfg` couples the fault-normal and the two
+ * tangential directions. An anisotropic solid couples them, and a fault that computes as one of a
+ * porous medium may have such a solid on its other side (see dr::faultConfig). So does every
+ * material whose impedance belongs to the node: the tangent of a damaged stress mixes the two shear
+ * modes and the normal one as an anisotropic stiffness does. Slip then need not run along the
+ * traction that drives it, and it moves the normal traction as it goes, and with it the pore
+ * pressure.
+ */
+template <typename Cfg>
+constexpr bool CoupledImpedance = Cfg::MaterialType == model::MaterialType::Anisotropic ||
+                                  PorousFault<Cfg> || NodalImpedance<Cfg>;
+
+/// Whether the matrices of a fault face of the configuration `Cfg` (ImpedanceMatrices) hold this
+/// impedance, which the media of its two sides make once for all timesteps. Between damaged solids,
+/// the friction law forms the matrices of a point itself (NodalImpedance), and the scalar
+/// impedances (ImpedancesAndEta) are those of the undamaged moduli; everything else uses the scalar
+/// ones alone.
+template <typename Cfg>
+constexpr bool FullFaultImpedance = CoupledImpedance<Cfg> && !NodalImpedance<Cfg>;
 
 /**
  * What the impedance of a node of a fault face of the configuration `Cfg` needs from the material
@@ -249,6 +292,40 @@ using NodalImpedanceParameters =
     std::conditional_t<NodalImpedance<Cfg>,
                        NodalImpedanceParametersOf<Cfg, PointwiseImpedances<Cfg>>,
                        NoNodalImpedanceParameters>;
+
+template <typename Cfg>
+struct HasNodalImpedance {
+  static constexpr bool Value = NodalImpedance<Cfg>;
+};
+
+/// Whether a side of a face of the configuration `Cfg` may be a damaged solid while the face is not
+/// one (see faultConfig()).
+template <typename Cfg>
+constexpr bool MayMeetDamagedSide = !NodalImpedance<Cfg> && anyConfiguration<HasNodalImpedance>();
+
+/**
+ * The background stress of a damaged side of a fault face of the configuration `Cfg` that is not
+ * damaged itself (MayMeetDamagedSide), i.e. the stress of its undamaged solid under its initial
+ * strain (DamageMaterial::backgroundStress): in the coordinates of the fault, in Voigt order; zero
+ * where neither side is damaged. The face reads the perturbation of it alone, so that it belongs to
+ * the initial stress of the fault. Per point as NodalImpedanceParametersOf.
+ */
+template <typename Cfg, bool Pointwise>
+struct SideBackgroundOf {
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
+  [[nodiscard]] constexpr const std::array<double, 6>& at(std::size_t index) const {
+    return values[Pointwise ? index : 0];
+  }
+
+  std::array<std::array<double, 6>, Count> values{};
+};
+
+struct NoSideBackground {};
+template <typename Cfg>
+using SideBackground = std::conditional_t<MayMeetDamagedSide<Cfg>,
+                                          SideBackgroundOf<Cfg, PointwiseImpedances<Cfg>>,
+                                          NoSideBackground>;
 
 /**
  * The Riemann problem at the points of a fault face, where it belongs to them (NodalImpedance):
@@ -310,7 +387,8 @@ struct FaultStresses<Cfg, Executor::Host> : FaultImpedances<Cfg, Executor::Host>
  * FaultStresses::normalStress only if the impedance couples the fault-normal and the tangential
  * directions, which is the case wherever CoupledImpedance holds. It is therefore seeded with the
  * trial value by common::initializeTractionResults, and a friction law only has to overwrite it if
- * it actually changes the normal stress.
+ * it actually changes the normal stress. The same holds for fluidPressure, the pore pressure of a
+ * porous medium, which has no meaning in any other one.
  */
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Host> {
@@ -319,6 +397,7 @@ struct TractionResults<Cfg, Executor::Host> {
   alignas(Alignment) real normalStress[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real traction1[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real traction2[misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real fluidPressure[misc::NumPaddedPoints<Cfg>]{};
 };
 
 /**
@@ -351,7 +430,7 @@ struct FaultStresses<Cfg, Executor::Device> : FaultImpedances<Cfg, Executor::Dev
  * Struct that contains all traction results
  * normalStress in direction of the face normal, traction1, traction2 in the direction of the
  * respective tangential vectors. See TractionResults<Cfg, Executor::Host> for the semantics of
- * normalStress.
+ * normalStress and fluidPressure.
  */
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Device> {
@@ -360,6 +439,7 @@ struct TractionResults<Cfg, Executor::Device> {
   ThreadPointValue<real> normalStress{};
   ThreadPointValue<real> traction1{};
   ThreadPointValue<real> traction2{};
+  ThreadPointValue<real> fluidPressure{};
 };
 
 /**
@@ -384,9 +464,23 @@ struct DRFaceInformation {
   std::uint8_t minusSide{};
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
-  //! whether one side of the face is a ghost cell, i.e. the face waits for the halo exchange (set
-  //! with the layout, before the clusters)
-  bool readsGhost{};
+  //! the layers of the cells of the plus and of the minus side, one of which may be a ghost cell,
+  //! by their colors; set with the layout, before the clusters, which wait for these cells
+  std::array<std::size_t, 2> cellLayers{};
+  //! the configurations the cells of the plus and of the minus side compute in, one of which the
+  //! face computes in (see dr::faultConfig)
+  std::array<ConfigId, 2> sideConfigs{};
+};
+
+/// A side of a face of a fault that computes in another configuration than the face (see
+/// FaultSides).
+struct FaultSideInformation {
+  std::size_t meshFace{};
+  std::size_t copy{};
+  //! 0 for the plus side of the face, 1 for the minus side
+  std::uint8_t side{};
+  //! whether the cell of the side is on this rank, so that it takes what the face imposes on it
+  bool onThisRank{true};
 };
 
 template <typename Cfg>

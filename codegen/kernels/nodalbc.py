@@ -13,6 +13,67 @@ from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.util import tensor_collection_from_constant_expression
 
 
+def addExteriorFlux(generator, aderdg, averageNormalDisplacement, weight):
+    """The conditions that state what is outside of a cell as an affine map of
+    what is inside, the free surface with gravity and the Dirichlet condition,
+    where the cell may be curved.
+
+    The coordinates of the face, in which such a map is mostly stated, turn along
+    a curved face, so that no one matrix per face applies it. The face holds the
+    condition at every point instead, as what the state outside has in the
+    interface variables there (interfaceflux.py):
+
+        y_ext = exteriorMap q + exteriorScale exteriorOffset ,
+
+    q the time integral of the state of the cell there, and exteriorScale what
+    the constant part of the condition weighs over the step: the length of the
+    step, or the pressure of the displaced surface (surfacePressure), `weight`
+    times the displacement `averageNormalDisplacement`, integrated over the step,
+    which the predictor gives at the nodes of the face. The matrix of the face
+    takes that state into the flux as it does the one of a neighbor. The
+    corrector of the face reads zeros there and adds the part of the cell's own
+    trace.
+    """
+    interface = aderdg.interface
+    quantities = aderdg.numQuantities()
+
+    def perSimulation(name, shape):
+        return OptionalDimTensor(
+            name, aderdg.Q.optName(), aderdg.Q.optSize(), aderdg.Q.optPos(), shape
+        )
+
+    exteriorMap = Tensor("exteriorMap", (interface.nodes, quantities, interface.count))
+    exteriorOffset = perSimulation("exteriorOffset", (interface.nodes, interface.count))
+    exteriorScale = perSimulation("exteriorScale", (interface.nodes,))
+    values = aderdg.nodalTemporary("exteriorValues", (interface.nodes, quantities))
+    variables = aderdg.nodalTemporary(
+        "exteriorVariables", (interface.nodes, interface.count)
+    )
+    toPoints = aderdg.traceToFace[aderdg.t("nl")]
+
+    generator.addFamily(
+        "exteriorFlux",
+        simpleParameterSpace(4),
+        lambda face: [
+            values["nq"] <= toPoints * aderdg.faceTrace["lq"],
+            variables["nk"]
+            <= exteriorMap["nqk"] * values["nq"]
+            + exteriorScale["n"] * exteriorOffset["nk"],
+        ]
+        + interface.exteriorState(face, variables, aderdg.extendedQTensor()),
+        target="cpu",
+    )
+    generator.add(
+        "surfacePressure",
+        exteriorScale["n"]
+        <= weight
+        * toPoints
+        * aderdg.db.MV2nTo2m[aderdg.t("lm")]
+        * averageNormalDisplacement["m"],
+        target="cpu",
+    )
+
+
 def addKernels(
     generator,
     aderdg,
@@ -221,6 +282,9 @@ def addKernels(
             target=target,
         )
 
+    if aderdg.curvilinear and "cpu" in targets:
+        addExteriorFlux(generator, aderdg, averageNormalDisplacement, g2m * rho[""])
+
     # To be used as Tinv in flux solver - this way we can save two rotations
     # for the Dirichlet boundary, as ghost cell dofs are already rotated.
     # It stands in for Tinv, so it has to be shaped like Tinv: the two need not
@@ -242,7 +306,14 @@ def addKernels(
         aderdg.INodal.optName(),
         aderdg.INodal.optSize(),
         aderdg.INodal.optPos(),
-        (aderdg.num2DBasisFunctions(), aderdg.numQuantities()),
+        (
+            (
+                aderdg.numFaceFluxPoints()
+                if aderdg.curvilinear
+                else aderdg.num2DBasisFunctions()
+            ),
+            aderdg.numQuantities(),
+        ),
         alignStride=True,
     )
 

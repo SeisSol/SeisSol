@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Outside, the velocity is the one of inicondition-moving.yaml, whatever it is
+# inside, and all else as it is inside: a wall that pushes the body along.
+!ConstantMap
+map:
+  const_v1:   0.3
+  const_v2:  -0.2
+  const_v3:   0.1
+  map_v1_v1:  0.0
+  map_v2_v2:  0.0
+  map_v3_v3:  0.0

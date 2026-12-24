@@ -432,10 +432,12 @@ void PickpointOutput::initTable() {
 }
 
 void PickpointOutput::recordInitial(double time, parallel::runtime::StreamRuntime& runtime) {
-  for (const auto& [id, _] : outputData_) {
+  for (const auto& [id, outputData] : outputData_) {
     // at the start of the expansion the cells hold before the first step; the step size only scales
     // the time basis, and has to be positive for that
+    outputData->initialSample = true;
     record(id, time, 1.0, 0.0, runtime);
+    outputData->initialSample = false;
     finishStep(id, true, runtime);
   }
 }

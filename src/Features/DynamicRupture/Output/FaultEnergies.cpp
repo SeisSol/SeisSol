@@ -20,6 +20,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
@@ -32,7 +33,7 @@
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
-#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
@@ -153,10 +154,10 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
 
 template <typename Cfg>
 std::array<double, Cfg::NumSimulations>
-    computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
-                      const Real<Cfg>* degreesOfFreedomMinus,
-                      [[maybe_unused]] const DynamicRupture::SideLocalData<Cfg>& sidePlus,
-                      [[maybe_unused]] const DynamicRupture::SideLocalData<Cfg>& sideMinus,
+    computeStaticWork(const void* degreesOfFreedomPlus,
+                      const void* degreesOfFreedomMinus,
+                      const kernels::FaultSideData& dataPlus,
+                      const kernels::FaultSideData& dataMinus,
                       [[maybe_unused]] const dr::NodalImpedanceParameters<Cfg>& nodalParams,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
@@ -168,40 +169,16 @@ std::array<double, Cfg::NumSimulations>
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
   alignas(Alignment) double tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
-  // what the two cells transport, which is their state where the flux of the solver is linear
-  alignas(Alignment) real qPlus[tensor::I<Cfg>::size()];
-  alignas(Alignment) real qMinus[tensor::I<Cfg>::size()];
-  alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
-  alignas(Alignment) real traceMinus[tensor::faceTrace<Cfg>::size()];
-
-  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
-    // what a damaged cell transports is a function of its state -- the stress above all -- and
-    // of its material, which each side gives for its own cell
-    alignas(Alignment) real statePlus[tensor::Q<Cfg>::size()];
-    alignas(Alignment) real stateMinus[tensor::Q<Cfg>::size()];
-    // needed to counter potential mis-alignment
-    std::memcpy(statePlus, degreesOfFreedomPlus, sizeof(statePlus));
-    std::memcpy(stateMinus, degreesOfFreedomMinus, sizeof(stateMinus));
-    kernels::Time<Cfg>::stateToTransport(statePlus, sidePlus, qPlus);
-    kernels::Time<Cfg>::stateToTransport(stateMinus, sideMinus, qMinus);
-  } else {
-    static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
-    // needed to counter potential mis-alignment
-    std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
-    std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
-  }
+  alignas(Alignment) real tracePlus[kernels::SolverOf<Cfg>::FaceTraceSize];
+  alignas(Alignment) real traceMinus[kernels::SolverOf<Cfg>::FaceTraceSize];
 
   // the field of each side on the face, in the side's own parametrisation of the face, as the
   // cells write their traces; the evaluation at the points of the fault reads the minus side
   // through the reflection of the face (its member 1)
-  kernel::faceTrace<Cfg> traceKrnl;
-  traceKrnl.bindGlobals(global);
-  traceKrnl.I = qPlus;
-  traceKrnl.faceTrace = tracePlus;
-  traceKrnl.execute(faceInfo.plusSide);
-  traceKrnl.I = qMinus;
-  traceKrnl.faceTrace = traceMinus;
-  traceKrnl.execute(faceInfo.minusSide);
+  kernels::faultTraceOfDofs<Cfg>(
+      faceInfo.sideConfigs[0], faceInfo.plusSide, degreesOfFreedomPlus, dataPlus, tracePlus);
+  kernels::faultTraceOfDofs<Cfg>(
+      faceInfo.sideConfigs[1], faceInfo.minusSide, degreesOfFreedomMinus, dataMinus, traceMinus);
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
@@ -298,12 +275,12 @@ std::array<double, Cfg::NumSimulations>
 /// the copies of the faces hold.
 template <typename Cfg>
 void addFaultEnergies(const DynamicRupture::Layer& layer,
+                      const FaultSides::Storage& sides,
                       const GlobalData<Cfg>& global,
                       std::size_t simulationCount,
                       writer::EnergiesStorage& energies,
                       std::vector<double>& minTimeSinceSlipRateBelowThreshold) {
   using real = Real<Cfg>;
-  using MaterialT = model::MaterialOf<Cfg>;
   constexpr auto SimCount = Cfg::NumSimulations;
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
@@ -321,8 +298,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 
   // the unknowns of the cells at the output time, when the slip is taken as well (those of cells on
   // other ranks come from dofSync)
-  real* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>(Cfg());
-  real* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>(Cfg());
+  void* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>();
+  void* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>();
 
   const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
   const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
@@ -330,8 +307,6 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   const auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   const auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
-  const auto* sideLocalDataPlus = layer.var<DynamicRupture::SideLocalDataPlus>(Cfg());
-  const auto* sideLocalDataMinus = layer.var<DynamicRupture::SideLocalDataMinus>(Cfg());
   const auto* nodalImpedanceParams = layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
   const auto layerSize = layer.size();
 
@@ -343,16 +318,17 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
-      const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
-                                                                       timeDofsMinus[i],
-                                                                       sideLocalDataPlus[i],
-                                                                       sideLocalDataMinus[i],
-                                                                       nodalImpedanceParams[i],
-                                                                       faceInformation[i],
-                                                                       godunovData[i],
-                                                                       impedanceMatrices[i],
-                                                                       drEnergyOutput[i].slip,
-                                                                       global);
+      const auto staticFrictionalWorkIncrease =
+          computeStaticWork<Cfg>(timeDofsPlus[i],
+                                 timeDofsMinus[i],
+                                 kernels::faultSideData<Cfg>(layer, sides, i, 0),
+                                 kernels::faultSideData<Cfg>(layer, sides, i, 1),
+                                 nodalImpedanceParams[i],
+                                 faceInformation[i],
+                                 godunovData[i],
+                                 impedanceMatrices[i],
+                                 drEnergyOutput[i].slip,
+                                 global);
 
       const auto offset = faceInformation[i].copy * SimCount;
 
@@ -379,35 +355,42 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
-        if constexpr (MaterialT::Type == model::MaterialType::Anisotropic) {
+        if constexpr (seissol::dr::FullFaultImpedance<Cfg>) {
           // The modulus turning potency into moment is d^T Gamma d with the fault-local
           // Christoffel matrix Gamma and the unit slip direction d, i.e. the contraction of the
           // moment tensor C_ijkl (n_k d_l + n_l d_k) / 2 with the source geometry. Both the
           // orientation of the fault and the rake enter, so the modulus varies from point to
           // point and cannot be pulled out of the quadrature sum.
-
-          static_assert(MaterialT::Type != model::MaterialType::Anisotropic ||
-                        (tensor::Zplus<Cfg>::size() == 9 && tensor::Zminus<Cfg>::size() == 9));
-
-          const auto admittance = [](const real* data) {
-            return Eigen::Map<const Eigen::Matrix<real, 3, 3>>(data).template cast<double>();
-          };
+          constexpr int Count = seissol::dr::TractionCount<Cfg>;
+          static_assert(tensor::Zplus<Cfg>::size() == Count * Count &&
+                        tensor::Zminus<Cfg>::size() == Count * Count);
           using AnisotropicImpedance = model::ImpedanceCompute<model::AnisotropicMaterial>;
+
+          // The modulus of the medium with the admittance `data` along the slip (d1, d2). A porous
+          // solid has an isotropic frame, whose shear modulus rho * cs^2 is; the fluid carries no
+          // shear. That a side has no pores shows in its admittance: no fluid passes there.
+          const auto modulusAlong = [](const real* data,
+                                       const seissol::dr::WaveSpeeds<Cfg>& speeds,
+                                       std::size_t index,
+                                       double d1,
+                                       double d2) -> double {
+            const Eigen::Matrix<double, Count, Count> admittance =
+                Eigen::Map<const Eigen::Matrix<real, Count, Count>>(data).template cast<double>();
+            if (seissol::dr::PorousFault<Cfg> && admittance(Count - 1, Count - 1) != 0) {
+              return speeds.density(index) * speeds.sWaveVelocity(index) *
+                     speeds.sWaveVelocity(index);
+            }
+            const auto gamma = AnisotropicImpedance::christoffelFromAdmittance(
+                admittance.template topLeftCorner<3, 3>(), speeds.density(index));
+            return gamma(1, 1) * d1 * d1 + (gamma(1, 2) + gamma(2, 1)) * d1 * d2 +
+                   gamma(2, 2) * d2 * d2;
+          };
 
           const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slip(
               drEnergyOutput[i].slip);
 
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             const auto index = k * SimCount + sim;
-
-            // the admittance and the density are read at this point of the face, since a material
-            // varying along the fault gives a different Christoffel matrix there
-            const auto gammaPlus = AnisotropicImpedance::christoffelFromAdmittance(
-                admittance(impedanceMatrices[i].impedance.at(index)),
-                waveSpeedsPlus[i].density(index));
-            const auto gammaMinus = AnisotropicImpedance::christoffelFromAdmittance(
-                admittance(impedanceMatrices[i].impedanceNeig.at(index)),
-                waveSpeedsMinus[i].density(index));
 
             // the rake is taken from the net slip; it is the instantaneous one only as long as
             // the slip direction does not turn during rupture
@@ -417,12 +400,12 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double d1 = magnitude > 0 ? slipStrike / magnitude : 1.0;
             const double d2 = magnitude > 0 ? slipDip / magnitude : 0.0;
 
-            const auto project = [d1, d2](const Eigen::Matrix3d& gamma) {
-              return gamma(1, 1) * d1 * d1 + (gamma(1, 2) + gamma(2, 1)) * d1 * d2 +
-                     gamma(2, 2) * d2 * d2;
-            };
-            const double muPlus = project(gammaPlus);
-            const double muMinus = project(gammaMinus);
+            // the admittance and the density are read at this point of the face, since a material
+            // varying along the fault gives a different Christoffel matrix there
+            const double muPlus = modulusAlong(
+                impedanceMatrices[i].impedance.at(index), waveSpeedsPlus[i], index, d1, d2);
+            const double muMinus = modulusAlong(
+                impedanceMatrices[i].impedanceNeig.at(index), waveSpeedsMinus[i], index, d1, d2);
 
             const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
@@ -431,8 +414,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           potencyIncrease *= areaWeight;
           momentIncrease *= areaWeight;
         } else {
-          // rho * cs^2 is the shear modulus of the frame for every material with an isotropic
-          // one, poroelasticity included -- there the fluid carries no shear
+          // rho * cs^2 is the shear modulus of an isotropic solid, for a damaged one that of its
+          // undamaged moduli
           const auto shearModulus = [&](std::size_t index) {
             const double muPlus = waveSpeedsPlus[i].density(index) *
                                   waveSpeedsPlus[i].sWaveVelocity(index) *
@@ -510,9 +493,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 } // namespace
 
 FaultEnergies::FaultEnergies(DynamicRupture::Storage& faults,
+                             const FaultSides::Storage& sides,
                              GlobalDataStore& globalData,
                              FaultStop stop)
-    : faults_(faults), globalData_(globalData), stop_(stop),
+    : faults_(faults), sides_(sides), globalData_(globalData), stop_(stop),
       // the stop by the slip rates is on exactly when a finite time after the rupture is given
       stopBySlipRate_(stop.maxTimePostRupture < std::numeric_limits<double>::max()),
       stopByMomentRate_(stop.momentRateThreshold > 0) {}
@@ -540,6 +524,7 @@ void FaultEnergies::computeEnergies(writer::EnergiesStorage& energies, bool /*vo
       // (a material without faults has no fault face, see initializeDynamicRuptureMatrices)
       if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
         addFaultEnergies<Cfg>(layer,
+                              sides_,
                               globalData_.onHost<Cfg>(),
                               simulationCount_,
                               energies,

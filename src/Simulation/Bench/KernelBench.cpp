@@ -373,8 +373,8 @@ template <typename Cfg>
 void KernelBench<Cfg>::runGodunovDR() {
   DynamicRupture::Layer& faces = data_.faces();
   const auto* godunovData = faces.var<DynamicRupture::GodunovData>(Cfg());
-  real* const* timeDerivativePlus = faces.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real* const* timeDerivativeMinus = faces.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  void* const* timeDerivativePlus = faces.var<DynamicRupture::TimeDerivativePlus>();
+  void* const* timeDerivativeMinus = faces.var<DynamicRupture::TimeDerivativeMinus>();
   const auto [timePoints, timeWeights] =
       quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, Timestep);
   const auto coeffsCollocate = kernels::timeBasis<Cfg>().collocate(timePoints, Timestep);
@@ -390,8 +390,8 @@ void KernelBench<Cfg>::runGodunovDR() {
 #pragma omp for schedule(static)
     for (std::size_t face = 0; face < faces.size(); ++face) {
       dynRupKernel_.spaceTimeInterpolation(&godunovData[face],
-                                           timeDerivativePlus[face],
-                                           timeDerivativeMinus[face],
+                                           static_cast<const real*>(timeDerivativePlus[face]),
+                                           static_cast<const real*>(timeDerivativeMinus[face]),
                                            qInterpolatedPlus,
                                            qInterpolatedMinus,
                                            coeffsCollocate);

@@ -79,8 +79,9 @@ class ImposedSlipRates {
                                                      evalCardinal1,
                                                      evalCardinal2);
 
-      // the prescribed slip rate also changes the fault-normal traction if the impedance couples
-      // the normal and the tangential directions (CoupledImpedance); zero otherwise
+      // the prescribed slip rate also changes the fault-normal traction, and the pore pressure of
+      // a porous medium, if the impedance couples the normal and the tangential directions
+      // (CoupledImpedance)
       const auto tUN = common::matmulEtaNormal<Cfg>(impAndEta,
                                                     impedanceMatrices,
                                                     ctx.faultStresses,
@@ -111,6 +112,12 @@ class ImposedSlipRates {
 
       ctx.tractionResults.normalStress[pointIndex] =
           ctx.faultStresses.normalStress[pointIndex] - tUN;
+      if constexpr (PorousFault<Cfg>) {
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(
+                impedanceMatrices, pointIndex, evalCardinal1, evalCardinal2);
+      }
       ctx.tractionResults.traction1[pointIndex] = traction1;
       ctx.tractionResults.traction2[pointIndex] = traction2;
     });

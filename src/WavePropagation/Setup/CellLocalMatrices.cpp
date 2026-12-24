@@ -181,26 +181,6 @@ void setFaceScalars(const std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>>
   }
 }
 
-/// What the damaged cell at `position`, of the configuration `Cfg`, writes on its face `side` per
-/// unit of time as long as nothing moves in it, into `trace` (see backgroundTrace): from its
-/// material at the nodes of its step, where it may vary inside the cell, else from its one
-/// material.
-template <typename Cfg>
-void backgroundTraceOf(LTS::Storage& ltsStorage,
-                       const StoragePosition& position,
-                       std::size_t side,
-                       Real<Cfg>* trace) {
-  if constexpr (NodalParameters<Cfg>) {
-    const auto& samples = ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position);
-    backgroundTrace<Cfg>(
-        [&](std::size_t node) { return samples[node].transportedBackground(); }, side, trace);
-  } else {
-    const auto background =
-        ltsStorage.lookup<LTS::MaterialData>(Cfg(), position).transportedBackground();
-    backgroundTrace<Cfg>([&](std::size_t /*node*/) { return background; }, side, trace);
-  }
-}
-
 /// Sets up the corrector of its own that the face `side` of the cell at `position`, of the
 /// configuration `Cfg`, takes towards the cell at `neighborPosition`, of the configuration
 /// `NeighborCfg` (kernels::TakesCorrector), into `coupling`, what the face keeps of it
@@ -541,6 +521,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             }
           }
           if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
+            if (faceType == FaceType::DynamicRupture) {
+              // the fault supplies the flux, whatever the medium on its other side
+              qGodLocal.setZero();
+              qGodNeighbor.setZero();
+              return;
+            }
             if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
                           !kernels::CoupledCorrectors<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
@@ -585,7 +571,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             }
             logError() << "The face between the materials" << MaterialT::Text << "and"
                        << NeighborMaterialT::Text
-                       << "in different configurations is not a regular face.";
+                       << "in different configurations is neither a regular nor a fault face.";
           } else {
             if constexpr (std::is_same_v<model::RiemannQuantitiesOf<MaterialT>,
                                          model::PoroElasticMaterial>) {
@@ -680,7 +666,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
           if (faceType != FaceType::Regular) {
             // no neighbor, or a fault, which supplies the flux
-            if (buildsExteriorState(faceType)) {
+            if (takesOneMaterial<Cfg>(faceType)) {
               ownAtFace.fill(materialLocal);
             }
             if constexpr (InterfaceFlux<Cfg>) {
@@ -765,8 +751,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         auto localState = init::QgodLocal<Cfg>::view::create(localStateData);
         toCorrectorForm<Cfg>(localState);
 
+        // Where the cell may be curved, no condition folds into a matrix per face
+        // (LocalBoundary::applyToCurvedFace).
         const real* dirichletMap = nullptr;
-        if (faceType == FaceType::Dirichlet) {
+        if (!Curvilinear<Cfg> && faceType == FaceType::Dirichlet) {
           if (dirichletFaces == nullptr) {
             logError() << "A Dirichlet face needs the data of its condition, which this setup of "
                           "the cells does not have.";
@@ -842,25 +830,6 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      if constexpr (MayBeCurved<Cfg>) {
-        if (meshReader.geometryOrder() > 1) {
-          // What a face of a cell that computes curved cells supports is what its flux carries at
-          // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
-          // apply it with the one matrix per face, which is a straight face's.
-          const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-          for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-            const auto& element = meshReader.getElements()[secondaryInformation[cell].meshId];
-            for (const auto faceType : element.boundaries) {
-              if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
-                  faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
-                logError() << "A curved cell supports regular, free-surface, outflow and fault "
-                              "faces so far, but has a face of the type"
-                           << std::string(faceTypeName(faceType)) << ".";
-              }
-            }
-          }
-        }
-      }
       initializeCellLocalMatricesOfLayer<Cfg>(
           layer, meshReader, ltsStorage, boundaryStorages, clusterLayout, parameters, faceSamples);
     });

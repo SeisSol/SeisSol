@@ -254,23 +254,17 @@ class LinearCK(ADERDGBase):
                         volumeExpr = self.starAssembly() + self.volumeStatements()
                     generator.add(f"{name_prefix}volume", volumeExpr, target=target)
 
-            localFluxNodal = (
-                lambda i: self.extendedQTensor()["kp"]
-                <= self.extendedQTensor()["kp"]
-                + self.db.project2nFaceTo3m[i]["kn"]
-                * self.INodal["no"]
-                * self.AminusT["op"]
-            )
             localFluxNodalPrefetch = lambda i: (
                 self.I if i == 0 else (self.Q if i == 1 else None)
             )
-            generator.addFamily(
-                f"{name_prefix}localFluxNodal",
-                simpleParameterSpace(4),
-                localFluxNodal,
-                localFluxNodalPrefetch,
-                target=target,
-            )
+            with self.singleDefinitions(target == "gpu"):
+                generator.addFamily(
+                    f"{name_prefix}localFluxNodal",
+                    simpleParameterSpace(4),
+                    self.prescribedStateFlux,
+                    localFluxNodalPrefetch,
+                    target=target,
+                )
 
     def addNeighbor(self, generator, targets):
         if self.weightAdjustable():

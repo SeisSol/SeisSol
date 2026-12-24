@@ -95,8 +95,6 @@ void OutputManager::setInputParam(seissol::geometry::MeshReader& userMesher,
   using namespace initializer;
   meshReader_ = &userMesher;
 
-  impl_->setMeshReader(&userMesher);
-
   impl_->setDrParameters(&drParameters_);
   setup_ = setup;
   for (auto& output : pickpointOutputs_) {
@@ -116,11 +114,12 @@ void OutputManager::setInputParam(seissol::geometry::MeshReader& userMesher,
 
 void OutputManager::setLtsData(LTS::Storage& userWpStorage,
                                LTS::Backmap& userWpBackmap,
-                               DynamicRupture::Storage& userDrStorage) {
+                               DynamicRupture::Storage& userDrStorage,
+                               const FaultSides::Storage& faultSides) {
   wpStorage_ = &userWpStorage;
   wpBackmap_ = &userWpBackmap;
   drStorage_ = &userDrStorage;
-  impl_->setLtsData(userWpStorage, userWpBackmap, userDrStorage);
+  impl_->setLtsData(userDrStorage, faultSides);
   initFaceToLtsMap();
   for (auto& output : pickpointOutputs_) {
     output->setLtsData(userWpStorage, userWpBackmap, userDrStorage, &faceToLtsMap_);

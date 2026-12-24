@@ -8,7 +8,8 @@
 # fault1d-lsw.yaml without its background stress, the nucleation and the
 # friction as there: for a damaged solid that carries the background as an initial
 # strain and whose boundaries hold it (heldbackground), which the fault then takes
-# as its initial stress (see damage-fault1d-background-*).
+# as its initial stress (see damage-fault1d-background-*), and so does a fault next
+# to one, a porous solid among them (see damage-fault-beside-*).
 !ConstantMap
 map:
   s_xx:   0.0
@@ -17,12 +18,14 @@ map:
   s_xy:   0.0
   s_yz:   0.0
   s_xz:   0.0
+  p:      0.0
   nuc_xx: 0.0
   nuc_yy: 0.0
   nuc_zz: 0.0
   nuc_xy: 20.0e6
   nuc_yz: 0.0
   nuc_xz: 0.0
+  nuc_p:  0.0
   mu_s:     0.677
   mu_d:     0.525
   d_c:      0.08

@@ -20,9 +20,10 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
-#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mpi.h>
 #include <span>
@@ -33,21 +34,43 @@ namespace seissol::dr {
 DynamicRuptureClusterFactory::DynamicRuptureClusterFactory(
     RunContext& run,
     DynamicRupture::Storage& storage,
+    FaultSides::Storage& sides,
     GlobalDataStore& globalData,
     const friction_law::FrictionSolverFactory& frictionLaw,
     output::OutputManager* outputManager,
     double endTime)
-    : run_(run), storage_(storage), globalData_(globalData), frictionLaw_(frictionLaw),
-      outputManager_(outputManager), endTime_(endTime) {}
+    : run_(run), storage_(storage), sides_(sides), globalData_(globalData),
+      frictionLaw_(frictionLaw), outputManager_(outputManager), endTime_(endTime) {}
 
 std::size_t DynamicRuptureClusterFactory::faceCount(std::size_t layerId) const {
   return storage_.layer(layerId).size();
 }
 
-bool DynamicRuptureClusterFactory::readsGhostCells(std::size_t layerId) const {
+std::vector<solver::AdjacentCells>
+    DynamicRuptureClusterFactory::adjacentCells(std::size_t layerId) const {
   const auto& layer = storage_.layer(layerId);
-  const std::span faces(layer.var<DynamicRupture::FaceInformation>(), layer.size());
-  return std::ranges::any_of(faces, [](const auto& face) { return face.readsGhost; });
+  const auto& colorMap = storage_.getColorMap();
+  // by the layer of the cells; in the order of the layers, whatever that of the faces
+  std::map<std::size_t, solver::AdjacentCells> adjacent;
+  for (const auto& face : std::span(layer.var<DynamicRupture::FaceInformation>(), layer.size())) {
+    std::array<bool, 2> ghost{};
+    for (std::size_t side = 0; side < ghost.size(); ++side) {
+      ghost[side] = colorMap.argument(face.cellLayers[side]).halo == HaloType::Ghost;
+    }
+    for (std::size_t side = 0; side < ghost.size(); ++side) {
+      if (!ghost[side]) {
+        auto& cells = adjacent[face.cellLayers[side]];
+        cells.layerId = face.cellLayers[side];
+        cells.acrossGhost = cells.acrossGhost || ghost[1 - side];
+      }
+    }
+  }
+  std::vector<solver::AdjacentCells> layers;
+  layers.reserve(adjacent.size());
+  for (const auto& [layerOfCells, cells] : adjacent) {
+    layers.push_back(cells);
+  }
+  return layers;
 }
 
 void DynamicRuptureClusterFactory::prepare(
@@ -96,6 +119,7 @@ std::unique_ptr<solver::FaceCluster> DynamicRuptureClusterFactory::makeCluster(
                               pickpoints_,
                               globalData_.get<Cfg>(),
                               &layer,
+                              sides_,
                               frictionLaw_,
                               run_.flopCounter(),
                               monitoring.loopStatistics,

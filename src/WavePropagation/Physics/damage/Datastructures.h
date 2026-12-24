@@ -161,6 +161,16 @@ struct DamageMaterial : public Material {
 
   [[nodiscard]] double getSWaveSpeed() const override { return std::sqrt(mu0 / rho); }
 
+  /// The solid of the undamaged moduli, as which a cell of another material sees this one at a face
+  /// whose impedances are formed once (see model::faceImpedance).
+  [[nodiscard]] ElasticMaterial undamagedSolid() const {
+    ElasticMaterial solid;
+    solid.rho = rho;
+    solid.lambda = lambda0;
+    solid.mu = mu0;
+    return solid;
+  }
+
   /// The stress of the undamaged material under the initial strain, in Voigt order (xx, yy, zz,
   /// xy, yz, xz): the background of a cell, which the stress it transports carries on top of the
   /// perturbation that the cells of the other materials carry -- unless the boundaries hold it

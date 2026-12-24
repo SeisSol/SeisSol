@@ -753,6 +753,7 @@ COMPONENTS = (
     ("T_s", "T_d"),
     ("Ts0", "Td0"),
     ("v1", "v2", "v3"),
+    ("v1_f", "v2_f", "v3_f"),
     ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
     ("eps_xx", "eps_yy", "eps_zz", "eps_xy", "eps_yz", "eps_xz"),
 )
@@ -2135,6 +2136,32 @@ def _uniform_group(materials, groups):
     return groups[0]
 
 
+def equations_of(parameters, capabilities, groups):
+    """The equations and the number of relaxation mechanisms that the cells of the
+    mesh groups `groups` compute in, which have to be the same in all of them:
+    those of the configuration of the run (`capabilities`), or where the
+    parameter file puts a group into another one (ConfigMap), those that its
+    name states."""
+    names = {}
+    for entry in (parameters.get("equations", "ConfigMap") or "").split(";"):
+        listed, _, name = entry.strip("'\" ").partition(":")
+        names.update({group.strip(): name.strip() for group in listed.split(",")})
+    found = set()
+    for group in groups:
+        name = names.get(str(group))
+        if name is None:
+            mechanisms = int(capabilities.get("mechanisms", 0))
+            found.add((capabilities["equations"], mechanisms))
+            continue
+        parts = re.match(r"([a-z]+)(?:-m(\d+))?-o\d", name)
+        if parts is None:
+            raise SystemExit(f"{name} is no name of a configuration")
+        found.add((parts.group(1), int(parts.group(2) or 0)))
+    if len(found) != 1:
+        raise SystemExit("the medium varies along the fault, which is not uniform then")
+    return found.pop()
+
+
 def _larger(first, second):
     """The larger of two deviations, NaN where either is NaN: NaN compares
     false with everything, so that max() keeps it only where it comes first,
@@ -2330,8 +2357,17 @@ def compare_fault1d(
     turn = np.eye(3) if rotation is None else np.asarray(rotation)
     for position, (names, rows) in volume_receivers:
         distance = (turn.T @ np.asarray(position, dtype=float))[0]
+        medium = problem.left if distance < 0.0 else problem.right
+        fluid = problem.radiated_fluid(series, distance)
         found = _volume_deviations(
-            names, rows, step, _turned_fields(problem.radiated(series, distance), turn)
+            names,
+            rows,
+            step,
+            _turned_fields(problem.radiated(series, distance), turn),
+            # the slip between isotropic media leaves the pore pressure alone
+            pressure=fluid[1] if fluid is not None and np.any(fluid[1]) else None,
+            # only a damaged solid needs it, which is isotropic here
+            stiffness=medium.stiffness,
         )
         for name, value in found.items():
             worst(name, value)
@@ -2361,8 +2397,8 @@ def compare_fault1d_energies(
     column, whose ends at x = `extent` they leave through; the momentum
     turns with a mesh that the matrix `rotation` turned, and its deviation
     is relative to the integral of rho |v| instead, as the momenta of the two
-    sides cancel where their media are alike. In media that relax, see
-    _relaxing_energies.
+    sides cancel where their media are alike. The energies of a porous medium
+    have names of their own. In media that relax, see _relaxing_energies.
     """
     import fault1d
     import numpy as np
@@ -2397,7 +2433,12 @@ def compare_fault1d_energies(
         "total_frictional_work": area * integral(np.einsum("ti,ti->t", rate, resisted)),
         "static_frictional_work": 0.5 * area * np.einsum("ti,ti->t", resisted, slip),
     }
-    wanted = ("elastic_kinetic_energy", "elastic_strain_energy")
+    # of the waves on each side
+    sides = (
+        (problem.left, (extent[0], 0.0)),
+        (problem.right, (0.0, extent[1])),
+    )
+    wanted = {name for medium, _ in sides for name in medium.energy_names}
     if problem.relaxation is not None:
         exact.update(
             _relaxing_energies(
@@ -2406,30 +2447,30 @@ def compare_fault1d_energies(
         )
     elif all((name, simulation) in energies for name in wanted):
         # at the times of the output only, by Gauss-Legendre on either side
-        times = np.asarray(energies[(wanted[0], simulation)][0])
-        kinetic, strain = np.zeros(times.size), np.zeros(times.size)
+        kinetic_name, _ = problem.left.energy_names
+        times = np.asarray(energies[(kinetic_name, simulation)][0])
+
+        def at(field):
+            return np.column_stack(
+                [np.interp(times, time, column) for column in np.atleast_2d(field.T)]
+            )
+
+        sums = {name: np.zeros(times.size) for name in wanted}
         momentum, magnitude = np.zeros((times.size, 3)), np.zeros(times.size)
         nodes, weights = np.polynomial.legendre.leggauss(96)
-        for start, end in ((extent[0], 0.0), (0.0, extent[1])):
-            medium = problem.left if end <= 0.0 else problem.right
-            compliance = np.linalg.inv(medium.stiffness)
+        for medium, (start, end) in sides:
+            kinetic_name, strain_name = medium.energy_names
             for node, weight in zip(nodes, weights):
                 x = 0.5 * (start + end) + 0.5 * (end - start) * node
-                velocity, stress = (
-                    np.column_stack(
-                        [np.interp(times, time, column) for column in field.T]
-                    )
-                    for field in problem.radiated(series, x)
-                )
+                fields = problem.radiated(series, x)
+                fields += problem.radiated_fluid(series, x) or ()
+                kinetic, strain, carried, moved = medium.energies(*map(at, fields))
                 scale = 0.5 * (end - start) * weight * area
-                kinetic += scale * 0.5 * medium.rho * np.sum(velocity**2, axis=1)
-                strain += (
-                    scale * 0.5 * np.einsum("ti,ij,tj->t", stress, compliance, stress)
-                )
-                momentum += scale * medium.rho * velocity
-                magnitude += scale * medium.rho * np.linalg.norm(velocity, axis=1)
-        exact["elastic_kinetic_energy"] = (times, kinetic)
-        exact["elastic_strain_energy"] = (times, strain)
+                sums[kinetic_name] += scale * kinetic
+                sums[strain_name] += scale * strain
+                momentum += scale * carried
+                magnitude += scale * moved
+        exact.update({name: (times, values) for name, values in sums.items()})
         momentum = (
             momentum @ (np.eye(3) if rotation is None else np.asarray(rotation)).T
         )
@@ -2476,20 +2517,19 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
       fluid relative to the skeleton, stores sigma^2 / (2 mu) of its shear
       stress, the pressure staying zero, and Darcy's friction dissipates
       nu / kappa w^2;
-    * plasticity without a yield stores sigma^2 / (2 mu), as the elastic
-      medium does, and turns the stress into the plastic strain at the rate
-      sigma / (2 mu T_v), whose eta grows at its magnitude: the plastic moment
-      is the integral of mu eta.
+    * plasticity without a yield stores sigma^2 / (2 mu), as an elastic
+      medium on the other side of the fault does, and turns the stress into
+      the plastic strain at the rate sigma / (2 mu T_v), whose eta grows at
+      its magnitude: the plastic moment is the integral of mu eta.
 
     The momentum is rho v, of a porous medium rho_bar v + rho_f w."""
     import fault1d
     import numpy as np
 
-    kinetic_names = ("elastic_kinetic_energy", "poroelastic_kinetic_energy")
-    present = [name for name in kinetic_names if (name, simulation) in energies]
-    if not present:
+    kinetic_names = [medium.energy_names[0] for medium in (problem.left, problem.right)]
+    if any((name, simulation) not in energies for name in kinetic_names):
         return {}
-    output = np.asarray(energies[(present[0], simulation)][0])
+    output = np.asarray(energies[(kinetic_names[0], simulation)][0])
     leave = min(
         abs(extent[0]) / problem.left.shear_speed,
         abs(extent[1]) / problem.right.shear_speed,
@@ -2513,6 +2553,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     for start, end in ((extent[0], 0.0), (0.0, extent[1])):
         medium = problem.left if end <= 0.0 else problem.right
         dispersion = medium.dispersion
+        kinetic_name, strain_name = medium.energy_names
         mu = medium.stiffness[3, 3]
         for node, weight in zip(nodes, weights):
             x = 0.5 * (start + end) + 0.5 * (end - start) * node
@@ -2528,7 +2569,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
             if isinstance(dispersion, fault1d.Porosity):
                 fluid = at(fields["fluid"])
                 add(
-                    "poroelastic_kinetic_energy",
+                    kinetic_name,
                     scale
                     * 0.5
                     * np.sum(
@@ -2539,7 +2580,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                     ),
                 )
                 add(
-                    "poroelastic_strain_energy",
+                    strain_name,
                     scale * np.sum(stress**2, axis=1) / (2.0 * mu),
                 )
                 add(
@@ -2552,7 +2593,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                 ) + dispersion.rho_fluid * np.linalg.norm(fluid, axis=1)
             else:
                 add(
-                    "elastic_kinetic_energy",
+                    kinetic_name,
                     scale * 0.5 * medium.rho * np.sum(velocity**2, axis=1),
                 )
                 carried = medium.rho * velocity
@@ -2561,7 +2602,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                 relaxed = mu * (1.0 - float(np.sum(dispersion.s_coefficients)))
                 strain = at(fields["strain"])
                 add(
-                    "elastic_strain_energy",
+                    strain_name,
                     scale * 2.0 * relaxed * np.sum(strain**2, axis=1),
                 )
                 stored, dissipated = 0.0, 0.0
@@ -2573,11 +2614,12 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                     dissipated = dissipated + 4.0 * omega * mu * coefficient * spring
                 add("anelastic_strain_energy", scale * stored)
                 add("viscous_dissipation_rate", scale * dissipated)
-            if isinstance(dispersion, fault1d.Yieldless):
+            if dispersion is None or isinstance(dispersion, fault1d.Yieldless):
                 add(
-                    "elastic_strain_energy",
+                    strain_name,
                     scale * np.sum(stress**2, axis=1) / (2.0 * mu),
                 )
+            if isinstance(dispersion, fault1d.Yieldless):
                 rate = np.linalg.norm(fields["stress"], axis=1) * (
                     dispersion.frequency / (2.0 * mu)
                 )
@@ -2594,11 +2636,15 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     return exact
 
 
-def _volume_deviations(names, rows, step, radiated, end=None):
+def _volume_deviations(
+    names, rows, step, radiated, end=None, pressure=None, stiffness=None
+):
     """The deviations of what a volume receiver records from the velocity
     and the stress of the exact solution, which `radiated` gives per step of
-    its integration, as vectors in global coordinates; up to the time `end`,
-    if given."""
+    its integration, as vectors in global coordinates, and from the pore
+    pressure `pressure`, if given; up to the time `end`, if given. A damaged
+    solid records its strain, whose stress is that of the `stiffness` (in Voigt
+    notation, in the order of fault1d.VOIGT)."""
     import fault1d
     import numpy as np
 
@@ -2608,25 +2654,41 @@ def _volume_deviations(names, rows, step, radiated, end=None):
     # the volume receivers sample on their own, up to a step before the end
     position = recorded[:, names.index("Time")] / step
     samples = np.rint(position).astype(int)
-    velocity, stress = radiated
+    fields = list(radiated)
+    if pressure is not None:
+        fields.append(pressure[:, None])
     if np.all(np.abs(position - samples) <= 1e-6):
-        velocity, stress = velocity[samples], stress[samples]
+        fields = [field[samples] for field in fields]
     else:
         # stepping locally, the rupture steps at its CFL limit, and the volume
         # receivers sample between the points of the integration
-        grid = np.arange(velocity.shape[0]) * step
         times = recorded[:, names.index("Time")]
-        velocity, stress = (
-            np.column_stack([np.interp(times, grid, column) for column in field.T])
-            for field in (velocity, stress)
-        )
+        fields = [
+            np.column_stack(
+                [
+                    np.interp(times, np.arange(field.shape[0]) * step, column)
+                    for column in field.T
+                ]
+            )
+            for field in fields
+        ]
+    velocity, stress = fields[:2]
     deviations = {}
     index = [names.index(name) for name in ("v1", "v2", "v3")]
     error = np.linalg.norm(recorded[:, index] - velocity, axis=1)
     deviations["velocity"] = float(error.max() / np.linalg.norm(velocity, axis=1).max())
-    index = [names.index(f"s_{name}") for name in fault1d.VOIGT]
-    error = np.linalg.norm(recorded[:, index] - stress, axis=1)
+    if "eps_xx" in names:
+        strain = recorded[:, [names.index(f"eps_{name}") for name in fault1d.VOIGT]]
+        # the receivers record the components of the tensor, half the shear
+        strain[:, 3:] *= 2.0
+        stresses = strain @ np.asarray(stiffness).T
+    else:
+        stresses = recorded[:, [names.index(f"s_{name}") for name in fault1d.VOIGT]]
+    error = np.linalg.norm(stresses - stress, axis=1)
     deviations["stress"] = float(error.max() / np.linalg.norm(stress, axis=1).max())
+    if pressure is not None:
+        error = np.abs(recorded[:, names.index("p")] - fields[2][:, 0])
+        deviations["pore-pressure"] = float(error.max() / np.abs(fields[2]).max())
     return deviations
 
 
@@ -3343,9 +3405,8 @@ def _command_exact(args):
             ("xref", "yref", "zref"), turned_point(rupture, rotation.T)
         ):
             rupture[name] = repr(float(value))
-    left, right = (
-        _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
-    )
+    sides = _fault1d_groups(manifest)
+    groups = [_uniform_group(materials, side) for side in sides]
     if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]
@@ -3353,18 +3414,20 @@ def _command_exact(args):
         print(result["reason"][0])
         return SKIP_RETURN_CODE
     capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
-    # a build with anelastic mechanisms fits them to the band of the parameters
-    attenuation = None
-    if int(capabilities.get("mechanisms", 0)) > 0:
-        attenuation = (
-            float(parameters.get("equations", "FreqCentral")),
-            float(parameters.get("equations", "FreqRatio")),
-            int(capabilities["mechanisms"]),
-        )
     try:
-        groups = (left, right)
-        left = fault1d.medium_of(materials, left, attenuation)
-        right = fault1d.medium_of(materials, right, attenuation)
+        media = []
+        for side, group in zip(sides, groups):
+            equations, mechanisms = equations_of(parameters, capabilities, side)
+            # anelastic mechanisms are fitted to the band of the parameters
+            attenuation = None
+            if mechanisms > 0:
+                attenuation = (
+                    float(parameters.get("equations", "FreqCentral")),
+                    float(parameters.get("equations", "FreqRatio")),
+                    mechanisms,
+                )
+            media.append(fault1d.medium_of(materials, group, attenuation, equations))
+        left, right = media
         if (parameters.get("equations", "Plasticity") or "0").strip() != "0":
             # SeisSol relaxes with Tv = 0.1 where the parameters leave it out
             relaxation = float(parameters.get("equations", "Tv") or 0.1)
@@ -4376,10 +4439,12 @@ def _command_waves(args):
     initial state splits into where the media match, that is, have the speed c
     and the impedance Z all over: v1 = f(x - c t) + g(x + c t), and s_xx, or the
     pressure of a fluid, is Z (g - f). The state is one of polynomials in x, the
-    stresses along the plane are half of s_xx, and all else is zero. A damaged
-    solid records its strain, eps_xx = s_xx / (Z c) alone, and a damage and a
-    breakage, which stay zero. What the fluid in the pores of a medium does is
-    not compared."""
+    stresses along the plane are half of s_xx, and all else is zero. Solids that
+    match in the speed and the impedance of the shear waves as well carry such
+    pairs in v2 and s_xy and in v3 and s_xz, where the state has them. A damaged
+    solid records its strain, eps_xx = s_xx / (Z c), and half of a shear stress
+    over that of the shear waves, and a damage and a breakage, which stay zero.
+    What the fluid in the pores of a medium does is not compared."""
     import numpy as np
 
     result = {"name": f"exact-{args.name}"}
@@ -4392,45 +4457,52 @@ def _command_waves(args):
     state = read_polynomials(
         work / parameters.get("IniCondition", "filename").strip("'\"")
     )
-    velocity = np.poly1d(state["v1"])
-    stress = np.poly1d(state["s_xx"]) / args.impedance
-    ahead, back = (velocity - stress) / 2.0, (velocity + stress) / 2.0
+    waves = [("v1", "s_xx", args.speed, args.impedance)]
+    if args.shear_speed is not None:
+        waves += [
+            ("v2", "s_xy", args.shear_speed, args.shear_impedance),
+            ("v3", "s_xz", args.shear_speed, args.shear_impedance),
+        ]
 
     prefix = Path(parameters.get("Output", "OutputFile"))
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
-    modulus = args.impedance * args.speed
     zero = ("v2", "v3", "s_xy", "s_yz", "s_xz", "eps_yy", "eps_zz", "eps_xy")
     zero += ("eps_yz", "eps_xz", "alpha", "breakage")
     deviations = {}
-    velocities = stresses = 0.0
+    scales = {"v": 0.0, "s": 0.0, "e": 0.0}
     for path in paths:
         names, rows = read_receiver(path)
         rows = np.array(rows)
         x = float(read_receiver_header(path)["x1"][0])
-        way = args.speed * rows[:, names.index("Time")]
-        forward, backward = ahead(x - way), back(x + way)
-        normal = args.impedance * (backward - forward)
         exact = dict.fromkeys(zero, 0.0)
-        exact.update(
-            {
-                "v1": forward + backward,
-                "s_xx": normal,
-                "s_yy": normal / 2.0,
-                "s_zz": normal / 2.0,
-                "pprime": normal,
-                "eps_xx": normal / modulus,
-            }
-        )
-        velocities = max(velocities, np.max(np.abs(exact["v1"])))
-        stresses = max(stresses, np.max(np.abs(normal)))
+        for velocity, stress, speed, impedance in waves:
+            sum_of_both = np.poly1d(state[velocity])
+            difference = np.poly1d(state[stress]) / impedance
+            way = speed * rows[:, names.index("Time")]
+            forward = ((sum_of_both - difference) / 2.0)(x - way)
+            backward = ((sum_of_both + difference) / 2.0)(x + way)
+            exact[velocity] = forward + backward
+            exact[stress] = impedance * (backward - forward)
+            strain = exact[stress] / (impedance * speed)
+            exact[stress.replace("s_", "eps_")] = (
+                strain if stress == "s_xx" else strain / 2.0
+            )
+            for kind, values in (
+                ("v", exact[velocity]),
+                ("s", exact[stress]),
+                ("e", strain),
+            ):
+                scales[kind] = max(scales[kind], np.max(np.abs(values)))
+        exact["s_yy"] = exact["s_zz"] = exact["s_xx"] / 2.0
+        exact["pprime"] = exact["s_xx"]
         for column, name in enumerate(map(quantity_of, names)):
             if name in exact:
                 deviation = np.max(np.abs(rows[:, column] - exact[name]))
                 deviations[name] = _larger(deviations.get(name, 0.0), float(deviation))
     # relative to the largest of its kind, the damage and the breakage to one
-    scales = {"v": velocities, "s": stresses, "p": stresses, "e": stresses / modulus}
+    scales["p"] = scales["s"]
     deviations = {
         name: float(value / scales.get(name[0], 1.0))
         for name, value in deviations.items()
@@ -4514,6 +4586,97 @@ def _command_steady(args):
     ]
     result["status"] = "run"
     result["deviations"] = changes
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def _command_ocean(args):
+    """Hold a case with the initial condition Ocean_sphere against the exact
+    oscillation of the ocean (see ocean.py): the stress and the velocity at the
+    receivers, relative to the largest of either there, the energies, relative
+    to their sum, which stays the same, and the relative norms of the error in
+    all cells at the end of the run, which SeisSol finds itself."""
+    import fault1d
+    import numpy as np
+    import ocean
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    condition = parameters.values("IniCondition")
+    material = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )[None]
+    exact = ocean.Ocean(
+        center=[float(value) for value in condition["origin"].split()],
+        radius=float(condition["radius"]),
+        depth=float(condition["width"]),
+        density=material["rho"],
+        modulus=material["lambda"],
+        gravity=float(parameters.get("equations", "GravitationalAcceleration")),
+        pressure=float(condition["magnitude"]),
+    )
+
+    prefix = parameters.get("Output", "OutputFile")
+    paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    largest = {"stress": 0.0, "velocity": 0.0}
+    deviations = dict(largest)
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        point = [float(header[f"x{d}"][0]) for d in (1, 2, 3)]
+        times = rows[:, names.index("Time")]
+        stress = -exact.pressure(point, times)
+        fields = dict.fromkeys(("s_xx", "s_yy", "s_zz", "pprime"), stress)
+        fields |= dict.fromkeys(("s_xy", "s_yz", "s_xz"), 0.0 * stress)
+        fields |= zip(("v1", "v2", "v3"), exact.velocity(point, times))
+        for column, name in enumerate(map(quantity_of, names)):
+            if name not in fields:
+                continue
+            kind = "velocity" if name.startswith("v") else "stress"
+            difference = float(np.max(np.abs(rows[:, column] - fields[name])))
+            deviations[kind] = _larger(deviations[kind], difference)
+            largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
+    deviations = {kind: value / largest[kind] for kind, value in deviations.items()}
+
+    outputs = {
+        "kinetic": "acoustic_kinetic_energy",
+        "potential": "acoustic_potential_energy",
+        "gravitational": "gravitational_potential_energy",
+    }
+    energies = read_energies(energy_file(work, prefix))
+    for name, output in outputs.items():
+        times, values = energies[output, 0]
+        expected = exact.energies(np.array(times))
+        total = sum(expected.values())
+        deviations[f"energy-{name}"] = float(
+            np.max(np.abs(np.array(values) - expected[name]) / total)
+        )
+
+    norms = read_analysis(
+        work / f"{prefix}-analysis.csv", ANALYSIS_VELOCITIES[capabilities["equations"]]
+    )
+    for norm in ("L2_rel", "LInf_rel"):
+        deviations[norm] = max(norms[norm].values())
+
+    key = (
+        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
+        f"{capabilities['precision']}"
+    )
+    problems = judge_deviations(args.thresholds, key, deviations, args.record)
+    result["status"] = "run"
+    result["deviations"] = deviations
     result["problems"] = problems
     record(args.result, result)
     for problem in problems:
@@ -5151,6 +5314,14 @@ def main(argv=None):
     waves.add_argument(
         "--impedance", type=float, required=True, help="of all of the media"
     )
+    waves.add_argument(
+        "--shear-speed",
+        type=float,
+        help="of the shear waves, in all of the media; the state has none without it",
+    )
+    waves.add_argument(
+        "--shear-impedance", type=float, help="of all of the media to shear waves"
+    )
     waves.add_argument("--tolerance", type=float, required=True)
     waves.add_argument("--result")
     waves.set_defaults(func=_command_waves)
@@ -5170,6 +5341,24 @@ def main(argv=None):
     steady.add_argument("--tolerance", type=float, required=True)
     steady.add_argument("--result")
     steady.set_defaults(func=_command_steady)
+
+    ocean = commands.add_parser(
+        "ocean",
+        help="hold an ocean on a sphere against its exact oscillation",
+    )
+    ocean.add_argument("--name", required=True)
+    ocean.add_argument("--case-result", required=True)
+    ocean.add_argument("--work", required=True)
+    ocean.add_argument("--capabilities", required=True)
+    ocean.add_argument("--thresholds", required=True)
+    ocean.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    ocean.add_argument("--result")
+    ocean.set_defaults(func=_command_ocean)
 
     outputs = commands.add_parser(
         "outputs",

@@ -493,8 +493,20 @@ cell. So a pre-stressed damaged solid stays at rest next to any other medium, al
 where its material and its background stress vary inside its cells
 (``damage-rest-beside-*``, below 1e-12 m/s for a background of 40 MPa). Two damaged
 configurations of different orders or precisions exchange all that a damaged cell
-transports, and their faces are the ones of one damaged solid. A fault between a
-damaged cell and a cell of another configuration is not supported.
+transports, and their faces are the ones of one damaged solid.
+
+A fault can lie between a damaged solid and another one too (see
+:ref:`fault_between_configurations`). It solves its friction law in the configuration
+of the other solid, with the undamaged moduli of the damaged one in the impedance of
+that side. What the friction law sees of the damaged side is its velocity and its
+traction without the background of its initial strain; that background joins the
+initial stress of the fault instead, at every point of the fault and whatever
+``heldbackground`` is, on top of the stress of the fault file. So the rule above holds
+here as well: either the fault file or the material carries the background, not both.
+The change that the friction law makes to the traction and the velocity goes back to
+the damaged cell. As at a face without a fault, both sides take the same traction
+whatever the damage does, while the split of the waves into those that leave the fault
+and those that arrive is the exact one where the solid is undamaged at the fault.
 
 *A material that varies inside a cell* computes in the companion
 ``<name>-nodal`` of a build with ``MATERIAL_NODAL`` (see

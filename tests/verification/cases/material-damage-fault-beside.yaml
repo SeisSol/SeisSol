@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# In group 1, the damaged solid of material-damage-fault1d-background.yaml, which has
+# the background stress of fault1d-lsw.yaml as an initial strain; in group 2, a
+# softer medium, as the parameters that the configurations of the other solids read:
+# the solid of group 2 in material-interaction-solid-solid.yaml, or the frame of a
+# porous one. See damage-fault-beside-*.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho: 2700.0
+        lambda0: 32400000000.0
+        mu0: 32400000000.0
+        gammaR: 37000000000.0
+        xi0: 0.75
+        Cd: 0.0
+        eps_xx0: -0.0014814814814814814
+        eps_yy0: 0.00037037037037037035
+        eps_zz0: 0.00037037037037037035
+        eps_xy0: 0.0010802469135802469
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     1.62e10
+        lambda: 1.62e10
+        Qp:     80.0
+        Qs:     40.0
+        c11: 4.86e+10
+        c12: 1.62e+10
+        c13: 1.62e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 4.86e+10
+        c23: 1.62e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 4.86e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 1.62e+10
+        c45: 0
+        c46: 0
+        c55: 1.62e+10
+        c56: 0
+        c66: 1.62e+10
+        bulk_solid:   8.0e10
+        porosity:     0.1
+        permeability: 6.0e-13
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001

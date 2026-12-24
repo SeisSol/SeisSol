@@ -68,6 +68,7 @@ cICType = 'Zero'                  ! Initial Condition
 !Scholte     A Scholte wave to test elastic-acoustic coupling
 !Snell       Snells law to test elastic-acoustic coupling
 !Ocean_0, Ocean_1, Ocean_2 An uncoupled ocean test case for acoustic equations (three modes)
+!Ocean_sphere The free oscillation of an ocean on a sphere (center origin, radius of the surface radius, depth width, largest pressure at the surface magnitude)
 !PressureInjection A Gaussian perturbation of the fluid pressure (poroelastic materials only)
 !easi        Use an easi file for the input condition
 

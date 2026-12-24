@@ -75,13 +75,15 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
       // beginning of the simulation and not only the initial state
       const auto sourceCount = stressSourceCount(*drParameters_);
       const auto* stressSources = layer.var<LTSRateAndState::StressSourceInFaultCS>(Cfg());
+      const auto* stressSourcePressure = layer.var<LTSRateAndState::StressSourcePressure>(Cfg());
       const auto* stressSourceOnset = layer.var<LTSRateAndState::StressSourceOnset>(Cfg());
       const auto* stressSourceRiseTime = layer.var<LTSRateAndState::StressSourceRiseTime>(Cfg());
 
       const auto initialSlipRate =
           misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
-      // the friction law acts on the effective normal stress, from which thermal pressurization
-      // takes the pore pressure; it starts at tp_iniPressure
+      // the friction law acts on the effective normal stress, from which the pore pressure of a
+      // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+      // starts at tp_iniPressure
       const double initialPorePressure =
           drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
@@ -112,16 +114,23 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
                                                        sourceCount,
                                                        pointIndex,
                                                        static_cast<real>(0.0));
-          const auto stateAndFriction =
-              computeInitialStateAndFriction(initialStress[XY],
-                                             initialStress[XZ],
-                                             initialStress[XX] - initialPorePressure,
-                                             rsA[ltsFace][pointIndex],
-                                             rsB[ltsFace][pointIndex],
-                                             rsSl0[ltsFace][pointIndex],
-                                             drParameters_->rsSr0,
-                                             rsF0[ltsFace][pointIndex],
-                                             initialSlipRate);
+          const auto mediumPressure =
+              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
+                                  &stressSourceRiseTime[ltsFace * sourceCount],
+                                  &stressSourceOnset[ltsFace * sourceCount],
+                                  sourceCount,
+                                  pointIndex,
+                                  static_cast<real>(0.0));
+          const auto stateAndFriction = computeInitialStateAndFriction(
+              initialStress[XY],
+              initialStress[XZ],
+              initialStress[XX] + mediumPressure - initialPorePressure,
+              rsA[ltsFace][pointIndex],
+              rsB[ltsFace][pointIndex],
+              rsSl0[ltsFace][pointIndex],
+              drParameters_->rsSr0,
+              rsF0[ltsFace][pointIndex],
+              initialSlipRate);
           stateVariable[ltsFace][pointIndex] = stateAndFriction.stateVariable;
           mu[ltsFace][pointIndex] = stateAndFriction.frictionCoefficient;
         }

@@ -17,17 +17,19 @@
 namespace seissol::dr {
 
 /// The density and the wave speeds of one side of a fault face of the configuration `Cfg`, at the
-/// point `point` of it, from the material `material` there. The scalar impedances are formed from
-/// them rather than from the material again, which for a poroelastic one would solve its
+/// point `point` of it, from those of the medium there, `speeds`. The scalar impedances are formed
+/// from them rather than from the material again, which for a poroelastic one would solve its
 /// eigenproblem once more.
-template <typename Cfg, typename MaterialT>
-void setWaveSpeeds(WaveSpeeds<Cfg>& waveSpeeds, std::size_t point, const MaterialT& material) {
-  waveSpeeds.density.set(point, material.getDensity());
-  waveSpeeds.pWaveVelocity.set(point, material.getPWaveSpeed());
-  waveSpeeds.sWaveVelocity.set(point, material.getSWaveSpeed());
+template <typename Cfg>
+void setWaveSpeeds(WaveSpeeds<Cfg>& waveSpeeds,
+                   std::size_t point,
+                   const model::IsotropicWaveSpeeds& speeds) {
+  waveSpeeds.density.set(point, speeds.density);
+  waveSpeeds.pWaveVelocity.set(point, speeds.pWaveVelocity);
+  waveSpeeds.sWaveVelocity.set(point, speeds.sWaveVelocity);
 }
 
-/// The same from the wave speeds `speeds` of an isotropic material, at every point of the face.
+/// The same at every point of the face.
 template <typename Cfg>
 void setWaveSpeeds(WaveSpeeds<Cfg>& waveSpeeds, const model::IsotropicWaveSpeeds& speeds) {
   waveSpeeds.density.fill(speeds.density);

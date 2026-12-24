@@ -394,6 +394,24 @@ class InterfaceFlux:
                 )
         return statements + self._lift(face, state, normal, target, accumulate)
 
+    def exteriorState(self, face, variables, target):
+        """What the state outside of a face adds to its flux, on top of the
+        corrector, which reads zeros there: the matrix of the face applied to the
+        interface variables `variables` of that state at the points, as the
+        corrector applies it to those of a neighbor."""
+        state = self.aderdg.definedOnce(self.state)
+        return [state["nl"] <= self.matrix["nkl"] * variables["nk"]] + self._lift(
+            face, state, self.normal, target, True
+        )
+
+    def prescribedState(self, face, exterior, target):
+        """The same for a state that is prescribed at the points of the face, in
+        the quantities of the cell."""
+        variables = self.aderdg.definedOnce(self.jumps)
+        return self.traceOperator.apply(
+            exterior, variables, self.normal
+        ) + self.exteriorState(face, variables, target)
+
     def coupledOperands(self, family, blocks, own, background=False):
         """What the corrector of a face towards a neighbor whose trace has the
         quantities `blocks`, the family with the index `family`, reads:

@@ -84,6 +84,13 @@ The gravitational acceleration is set in the equations block:
   GravitationalAcceleration = 9.81
   /
 
+It acts along the normal of the surface, against the elevation. So the surface at rest
+is a level one of the gravity field: a plane, or, with curved cells (see
+:doc:`curvilinear-elements`), e.g. the sphere of an ocean on a planet, along which the
+normal turns from point to point. The oscillation of such an ocean is known in closed
+form, and one of the initial conditions of SeisSol (``Ocean_sphere``, see
+:doc:`initial-condition`).
+
 Absorbing
 ---------
 
@@ -111,7 +118,8 @@ block:
   /
 
 The condition is sampled once per face, at the face barycenter, so it may vary from
-face to face but not within one.
+face to face but not within one. On a curved face, one that is stated in the coordinates
+of the face (see below) refers to those at every point.
 
 With several simulations (fused ones, or more with ``SimCount``), ``BoundaryFileName<i>``
 gives the simulation ``i`` of the run, counted from zero, a condition of its own; a
@@ -174,6 +182,9 @@ quantities keep their positions but refer to those axes, so for an elastic mater
 
 ``frame: 0``, the default, states the condition in global coordinates.
 
+Along a curved face, the normal turns, and the two directions in the face with it: the
+rigid wall below is one everywhere on a sphere.
+
 Examples
 ~~~~~~~~
 
@@ -211,7 +222,8 @@ Analytical
 ----------
 
 The state behind the face is the analytical solution of the configured scenario,
-evaluated at the face nodes and integrated over the timestep. It is used to measure
+evaluated at the face nodes, or at the points the flux of a curved face is integrated at,
+and integrated over the timestep. It is used to measure
 convergence against a known solution rather than to model a physical boundary.
 
 The scenario has to be one that can be evaluated at an arbitrary time, not only at

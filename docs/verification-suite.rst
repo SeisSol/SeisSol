@@ -159,6 +159,38 @@ perturbation, and a face between them has to take the background stress off (see
 background stress does too, along the plane between the halves, and in ``-bent`` that
 plane is curved. The velocities stay below :math:`10^{-12}` m/s.
 
+Between two solids, the plane is a fault in further cases
+(:ref:`fault_between_configurations`):
+
+``interaction-fault-*``
+   A fault without a friction law is none, so the receivers are those of the run without
+   it, up to rounding (``identity-interaction-fault-*``).
+
+``matched-fault-gts-*`` and ``matched-fault-lts-*``
+   The waves of ``matched-*`` through such a fault, and shear waves of both polarizations
+   with them.
+
+``fault1d-lsw-between-*``
+   A rupture against its exact solution, with the radiation damping of the medium of
+   either side (:doc:`verification-exact-solutions`).
+
+``rupture-lsw-between-*``
+   A rupture on four ranks has the bits of the one on one; with the plus and the minus
+   side exchanged, it is the same up to rounding.
+
+``damage-rest-fault-*``
+   The media of ``damage-rest-beside-*``, with such a fault between them.
+
+``damage-fault-beside-*``
+   A rupture between a damaged solid and another one, whose background stress comes from the
+   fault file (``-file``), or from the initial strain of the damaged solid, which the fault
+   then takes for its initial stress, with the boundaries that hold the background
+   (``-held``) and without (``-total``): the three are the same up to rounding, along a plane
+   fault and along a curved one (``-bent``).
+
+``reject-fault-*``
+   A run with a fault that no friction law holds for ends with a message.
+
 Companions
 ----------
 
@@ -183,17 +215,22 @@ what its configuration does:
    are the one without (``identity-interaction-gradient-*``). On four ranks, the run
    has the bits of the one on one.
 
+``rupture-gradient-*``
+   A rupture along the plane between the halves of that solid, whose points each take the
+   impedances of both sides there: with one half anisotropic, it is the rupture in the
+   isotropic solid, and with the halves in two orders, four ranks compute the bits of one.
+
 Curved cells
 ------------
 
 ``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
-it moves the midpoint of every edge off the straight line by a smooth map and writes the
-cells with these midpoints as cells of order two, as PUMGen does. The surfaces inside the
-mesh and its free surfaces bend; the planes of a fault, the open ends and the vertices stay
-where they are, and the edges at the two ends of a period bend alike. The meshes are those
+it moves the mesh by a smooth map and writes the cells with the midpoints of their edges as
+cells of order two, as PUMGen does. The surfaces inside the mesh and its free surfaces bend;
+the open ends stay planes, and so does a fault, but in ``matfault48-bent`` and
+``periodic216-fault-bent``. The two ends of a period bend alike. The meshes are those
 with ``-bent`` in their name; on them, a run takes the curved companions by itself. On
 ``fault1d-curved`` and ``fault1d-periodic-curved``, the plane of the fault and the open ends
-bend too (``Spec.bend_planes``).
+bend too (``Spec.bend_faults``, ``Spec.bend_planes``).
 
 Polynomials on a straight-sided cell are none on a curved one, so few states are exact
 there. Two are steady in any medium, and in two of them that meet along a curved face,
@@ -212,13 +249,52 @@ A damaged solid takes the strain of the pressure as its state. The receivers may
 rotation to that only from order 5 on (:doc:`damage`); at order 3 it may change by
 :math:`10^{-3}`, at order 4 by :math:`10^{-5}`. An error in the normal, in
 the Jacobian determinant of a point or in what one medium makes of the other gives a
-wave at the first step.
+wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved fault
+without a friction law between two solids. In ``moving-dirichlet-*``, the body ends at
+curved surfaces, which a Dirichlet condition moves along with it.
 
 ``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
 it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds
 the bits of a run on four ranks, with curved faces between them, against one on one rank;
 ``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
 solution (:doc:`verification-exact-solutions`).
+
+Boundary conditions
+-------------------
+
+The conditions that give a state outside of the cells (:doc:`boundary-conditions`) have
+cases of their own:
+
+``dirichlet-box48``
+   A wave in a box with a Dirichlet condition in the global coordinates: the velocity
+   along the first axis turns around at the outer faces, plus a constant one.
+
+``gravity-layer192``
+   A layer of a fluid under its surface with gravity, between rigid walls, which are a
+   Dirichlet condition in the coordinates of the faces. Gravity is so strong that the
+   surface moves as fast as sound crosses the depth of the layer.
+
+``ocean-sphere``
+   That layer bent into a sector of a spherical shell, with a surface that is a part of a
+   sphere, and the free oscillation of an ocean there as the initial condition
+   (``Ocean_sphere``, see :doc:`initial-condition`). ``run_case.py ocean`` holds the
+   receivers and the energies, that of the displaced surface among them, against the
+   exact solution over two fifths of a period; ``ocean.py`` computes it, as the
+   eigenfunction of the equations along the radius, apart from SeisSol. The error of the
+   whole field at the end is held to a threshold as well
+   (``tests/verification/cases/thresholds-ocean.json``). On four ranks, the run has the bits
+   of the one on one.
+
+``convergence-box162-analytical`` and ``convergence-box162-analytical-bent``
+   The planar wave of ``convergence-periodic162`` and of ``convergence-periodic162-bent``
+   in the same cells, whose outer faces take the solution itself, not that of the opposite
+   side.
+
+Where the build has the companions, ``dirichlet-box48``, ``gravity-layer192`` and
+``convergence-box162-analytical`` run in them too (``*-nodal``, ``*-curved``), and are the
+runs of the configurations up to rounding (``identity-*``). Only the solution at the outer
+faces enters cells that may be curved at other points than straight ones, so that the last
+of these cases has the threshold of the error alone there.
 
 Materials and plasticity
 ------------------------

@@ -81,8 +81,18 @@ class STP(LinearCK):
         basis at the operator of the cell, which is the solution after as many
         steps as there are degrees. The fixed point at the sample points of a
         material that varies inside the cell stops short of it, so such a cell
-        applies the volume term to the time integral (volumeStatements)."""
-        return not self.nodalMaterial
+        applies the volume term to the time integral (volumeStatements).
+
+        So does a cell in single precision. What a step adds is small against
+        the field, but the difference of two fields has the rounding of the
+        field in it. That of the matrices of the time system is the same in
+        every step, so that a wave grows or decays by some 1e-7 of its size in
+        each. The volume term of the time integral is off by the rounding of
+        what the step adds."""
+        return not self.nodalMaterial and self.kwargs.get("precision") not in (
+            "s",
+            "f32",
+        )
 
     def timeBasisAtEnd(self):
         """The functions of the time basis of the predictor at the end of the

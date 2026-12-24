@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# fault1d-lsw-oblique.yaml next to a porous medium. The pore pressure that the
+# initial state and the nucleation give the medium on the fault takes off what
+# their normal stress adds to that of fault1d-lsw-oblique.yaml, so that the
+# friction acts on the same.
+!ConstantMap
+map:
+  s_xx:   -140.0e6
+  s_yy:   0.0
+  s_zz:   0.0
+  s_xy:   70.0e6
+  s_yz:   0.0
+  s_xz:   30.0e6
+  p:      20.0e6
+  nuc_xx: -5.0e6
+  nuc_yy: 0.0
+  nuc_zz: 0.0
+  nuc_xy: 20.0e6
+  nuc_yz: 0.0
+  nuc_xz: 0.0
+  nuc_p:  5.0e6
+  mu_s:     0.677
+  mu_d:     0.525
+  d_c:      0.08
+  cohesion: 0.0

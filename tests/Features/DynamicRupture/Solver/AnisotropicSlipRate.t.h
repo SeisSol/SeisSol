@@ -8,14 +8,17 @@
 #ifndef SEISSOL_TESTS_DYNAMICRUPTURE_FRICTIONLAWS_ANISOTROPICSLIPRATE_T_H_
 #define SEISSOL_TESTS_DYNAMICRUPTURE_FRICTIONLAWS_ANISOTROPICSLIPRATE_T_H_
 
-// common::solveSlipRate projects the impedance only for an anisotropic material; for every other
-// one, each projection collapses to the scalar impedance and there is nothing to check here. The
-// tests run for the anisotropic configurations of the build.
+// common::solveSlipRate projects the impedance only where it couples the fault-normal and the
+// tangential directions (dr::CoupledImpedance): on a fault in an anisotropic solid, on one that
+// computes as one of a porous medium, which may have such a solid on its other side
+// (dr::FullFaultImpedance: the matrices belong to the face), and on one in a damaged solid, whose
+// impedance belongs to the point and the time step. For every other configuration, each projection
+// collapses to the scalar impedance and there is nothing to check here. The tests run for the
+// configurations of the build with such a coupling.
 
 #include <doctest.h>
 
 #include "Core/Common/Executor.h"
-#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
@@ -26,6 +29,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <type_traits>
 
 namespace seissol::unit_test {
 
@@ -36,13 +40,18 @@ using seissol::dr::ImpedanceMatrices;
 using seissol::dr::ImpedancePoints;
 using seissol::dr::ImpedancesAndEta;
 
+template <typename Cfg>
+struct HasFullFaultImpedance : std::bool_constant<seissol::dr::FullFaultImpedance<Cfg>> {};
+
 /// The point the checks below read the impedance at. A fault that carries one impedance per point
 /// has to be read at the point that is asked for, so this is deliberately not the first one.
 template <typename Cfg>
 constexpr std::size_t Point = ImpedancePoints<Cfg> / 2;
 
 /// eta = (Y+ + Y-)^-1 of a homogeneous fault in a VTI tilted out of the fault plane, rounded.
-/// Symmetric positive definite, with both a shear/shear and a normal/shear coupling.
+/// Symmetric positive definite, with both a shear/shear and a normal/shear coupling. A porous side
+/// adds the pore pressure: it rises by 0.4 of what the normal stress loses, which is what the slip
+/// takes off it as well.
 template <typename Cfg>
 ImpedanceMatrices<Cfg> testImpedance() {
   ImpedanceMatrices<Cfg> impedanceMatrices;
@@ -54,6 +63,13 @@ ImpedanceMatrices<Cfg> testImpedance() {
     eta(0, 1) = eta(1, 0) = 2.11e5;
     eta(0, 2) = eta(2, 0) = 1.9e4;
     eta(1, 2) = eta(2, 1) = -2.1e4;
+    if constexpr (seissol::dr::PorousFault<Cfg>) {
+      for (std::size_t direction = 0; direction < 3; ++direction) {
+        eta(3, direction) = static_cast<Real<Cfg>>(-0.4) * eta(0, direction);
+        eta(direction, 3) = -eta(3, direction);
+      }
+      eta(3, 3) = 1.3e6;
+    }
   }
   return impedanceMatrices;
 }
@@ -74,6 +90,15 @@ ImpedanceMatrices<Cfg> asymmetricImpedance() {
     eta(2, 0) = 5.5e5;
     eta(2, 1) = 6.6e5;
     eta(2, 2) = 2.3e6;
+    if constexpr (seissol::dr::PorousFault<Cfg>) {
+      eta(0, 3) = 7.7e5;
+      eta(1, 3) = 8.8e5;
+      eta(2, 3) = 9.9e5;
+      eta(3, 0) = -1.2e6;
+      eta(3, 1) = -1.3e5;
+      eta(3, 2) = -2.4e5;
+      eta(3, 3) = 1.5e6;
+    }
   }
   return impedanceMatrices;
 }
@@ -86,12 +111,31 @@ ImpedanceMatrices<Cfg> isotropicImpedance(Real<Cfg> etaS) {
     eta(0, 0) = 3.818e6;
     eta(1, 1) = etaS;
     eta(2, 2) = etaS;
+    if constexpr (seissol::dr::PorousFault<Cfg>) {
+      eta(0, 3) = 1.5e6;
+      eta(3, 0) = -1.5e6;
+      eta(3, 3) = 1.3e6;
+    }
   }
   return impedanceMatrices;
 }
 
-/// Residual of tau0 = (S I + V eta_ss) n with S = strength + slope * V * (eta n)_n, relative to
-/// the trial traction. Zero for the exact solution, whatever route produced it.
+/// What the slip rate (v1, v2) takes off the normal stress that the friction acts on: in a porous
+/// medium the effective one, the total one plus the pore pressure.
+template <typename Cfg>
+Real<Cfg> normalCoupling(ImpedanceMatrices<Cfg>& impedanceMatrices, Real<Cfg> v1, Real<Cfg> v2) {
+  const auto eta = init::eta<Cfg>::view::create(impedanceMatrices.eta.at(Point<Cfg>));
+  const Real<Cfg> total = eta(0, 1) * v1 + eta(0, 2) * v2;
+  if constexpr (seissol::dr::PorousFault<Cfg>) {
+    return total + (eta(3, 1) * v1 + eta(3, 2) * v2);
+  } else {
+    return total;
+  }
+}
+
+/// Residual of tau0 = (S I + V eta_ss) n with S = strength + slope * V * c, c the normal coupling
+/// along n, relative to the trial traction. Zero for the exact solution, whatever route produced
+/// it.
 template <typename Cfg>
 Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
                            const seissol::dr::friction_law::common::SlipRateSolution<Cfg>& solution,
@@ -104,8 +148,8 @@ Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
   const real slip1 = solution.slipRate * solution.direction1;
   const real slip2 = solution.slipRate * solution.direction2;
 
-  const real normalTraction = eta(0, 1) * slip1 + eta(0, 2) * slip2;
-  const real localStrength = strength + strengthSlope * normalTraction;
+  const real localStrength =
+      strength + strengthSlope * normalCoupling<Cfg>(impedanceMatrices, slip1, slip2);
 
   const real residual1 =
       traction1 - (eta(1, 1) * slip1 + eta(1, 2) * slip2) - localStrength * solution.direction1;
@@ -123,9 +167,9 @@ Real<Cfg> slipRateResidual(ImpedanceMatrices<Cfg> impedanceMatrices,
 // against the equations it is supposed to satisfy, not against a second implementation of the
 // same sweep, so a regression in either direction shows up here.
 // ---------------------------------------------------------------------------
-TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("dynamicrupture"),
+TEST_CASE_TEMPLATE_DEFINE("Coupled slip rate solve" * doctest::test_suite("dynamicrupture"),
                           Cfg,
-                          AnisotropicSlipRateSolve) {
+                          CoupledSlipRateSolve) {
   using namespace anisotropicsliprate;
   using real = Real<Cfg>;
 
@@ -261,17 +305,16 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic slip rate solve" * doctest::test_suite("d
   }
 }
 
-TEST_CASE_TEMPLATE_APPLY(AnisotropicSlipRateSolve,
-                         ConfigsOfMaterial<model::MaterialType::Anisotropic>);
+TEST_CASE_TEMPLATE_APPLY(CoupledSlipRateSolve,
+                         ConfigsWhere<anisotropicsliprate::HasFullFaultImpedance>);
 
 // ---------------------------------------------------------------------------
 // The projections of eta the friction laws use. They index a flat, column-major array, so the
 // checks below state which index is the row and which the column.
 // ---------------------------------------------------------------------------
-TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
-                              doctest::test_suite("dynamicrupture"),
+TEST_CASE_TEMPLATE_DEFINE("Coupled impedance projections" * doctest::test_suite("dynamicrupture"),
                           Cfg,
-                          AnisotropicImpedanceProjections) {
+                          CoupledImpedanceProjections) {
   using namespace anisotropicsliprate;
   using real = Real<Cfg>;
 
@@ -300,6 +343,25 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
         impAndEta, impedanceMatrices, FaultStresses<Cfg, Executor::Host>{}, Point<Cfg>, V1, V2);
 
     CHECK(wn == doctest::Approx(eta(0, 1) * V1 + eta(0, 2) * V2).epsilon(1e-5));
+
+    if constexpr (seissol::dr::PorousFault<Cfg>) {
+      const auto wp = common::matmulEtaPressure<Cfg>(impedanceMatrices, Point<Cfg>, V1, V2);
+
+      CHECK(wp == doctest::Approx(eta(3, 1) * V1 + eta(3, 2) * V2).epsilon(1e-5));
+    }
+  }
+
+  SUBCASE("the friction follows the normal stress it acts on") {
+    const real etaNormal = common::projectEtaNormal<Cfg>(impAndEta,
+                                                         impedanceMatrices,
+                                                         FaultStresses<Cfg, Executor::Host>{},
+                                                         Point<Cfg>,
+                                                         V1,
+                                                         V2,
+                                                         magnitude);
+
+    CHECK(etaNormal ==
+          doctest::Approx(normalCoupling<Cfg>(impedanceMatrices, n1, n2)).epsilon(1e-5));
   }
 
   SUBCASE("projectEta is the quadratic form of the shear block") {
@@ -337,8 +399,8 @@ TEST_CASE_TEMPLATE_DEFINE("Anisotropic impedance projections" *
   }
 }
 
-TEST_CASE_TEMPLATE_APPLY(AnisotropicImpedanceProjections,
-                         ConfigsOfMaterial<model::MaterialType::Anisotropic>);
+TEST_CASE_TEMPLATE_APPLY(CoupledImpedanceProjections,
+                         ConfigsWhere<anisotropicsliprate::HasFullFaultImpedance>);
 
 // ---------------------------------------------------------------------------
 // Where the impedance belongs to the point (a damaged material), the solve reads the eta the

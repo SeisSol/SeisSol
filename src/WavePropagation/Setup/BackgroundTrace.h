@@ -10,10 +10,14 @@
 
 #include "Alignment.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/Tree/Backmap.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <cstddef>
 
@@ -56,6 +60,26 @@ void backgroundTrace(const StressT& stressAt, std::size_t side, Real<Cfg>* trace
   toFace.I = transported;
   toFace.faceTrace = trace;
   toFace.execute(side);
+}
+
+/// What the damaged cell at `position` in `ltsStorage`, of the configuration `Cfg`, writes on its
+/// face `side` per unit of time as long as nothing moves in it, into `trace` (see
+/// backgroundTrace()): from its material at the nodes of its step, where it may vary inside the
+/// cell, else from its one material. The cell may be a ghost cell.
+template <typename Cfg>
+void backgroundTraceOf(LTS::Storage& ltsStorage,
+                       const StoragePosition& position,
+                       std::size_t side,
+                       Real<Cfg>* trace) {
+  if constexpr (NodalParameters<Cfg>) {
+    const auto& samples = ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position);
+    backgroundTrace<Cfg>(
+        [&](std::size_t node) { return samples[node].transportedBackground(); }, side, trace);
+  } else {
+    const auto background =
+        ltsStorage.lookup<LTS::MaterialData>(Cfg(), position).transportedBackground();
+    backgroundTrace<Cfg>([&](std::size_t /*node*/) { return background; }, side, trace);
+  }
 }
 
 } // namespace seissol::initializer

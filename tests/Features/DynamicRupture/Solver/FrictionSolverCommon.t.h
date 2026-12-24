@@ -71,6 +71,10 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
   const real invZs = 1.0 / zs;
   const real invZpNeig = 1.0 / zpNeig;
   const real invZsNeig = 1.0 / zsNeig;
+  // the pore pressure of a porous medium against the filtration through the fault
+  const real invZf = 1.0 / 12.0;
+  const real invZfNeig = 1.0 / 18.0;
+  const real etaF = 1.0 / (invZf + invZfNeig);
   impAndEta.zp.fill(zp);
   impAndEta.zs.fill(zs);
   impAndEta.zpNeig.fill(zpNeig);
@@ -98,6 +102,11 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
     impedanceNeigView(0, 0) = invZpNeig;
     impedanceNeigView(1, 1) = invZsNeig;
     impedanceNeigView(2, 2) = invZsNeig;
+    if constexpr (PorousFault<Cfg>) {
+      etaView(3, 3) = etaF;
+      impedanceView(3, 3) = invZf;
+      impedanceNeigView(3, 3) = invZfNeig;
+    }
   }
 
   auto qP = [](size_t o, size_t q, size_t p) { return static_cast<real>(o + q + p); };
@@ -107,6 +116,8 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
   // deliberately different from faultStresses.normalStress, so that the postcompute test
   // discriminates between the trial and the post-solve normal stress
   auto tn = [](size_t o, size_t p) { return static_cast<real>(3 * (o + p) + 1); };
+  // likewise for the pore pressure
+  auto tf = [](size_t o, size_t p) { return static_cast<real>(4 * (o + p) + 1); };
 
   // qInterpolated still carries every time step; FaultStresses and TractionResults do not --
   // they hold a single time slice and are refilled on every step of the friction loop.
@@ -125,6 +136,7 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
       tractionResults.normalStress[p] = tn(o, p);
       tractionResults.traction1[p] = t1(o, p);
       tractionResults.traction2[p] = t2(o, p);
+      tractionResults.fluidPressure[p] = tf(o, p);
     }
   };
 
@@ -137,6 +149,9 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
   };
   const auto trialTraction2 = [&](size_t o, size_t p) {
     return etaS * (qM(o, 8, p) - qP(o, 8, p) + invZs * qP(o, 5, p) + invZsNeig * qM(o, 5, p));
+  };
+  const auto trialFluidPressure = [&](size_t o, size_t p) {
+    return etaF * (qM(o, 10, p) - qP(o, 10, p) + invZf * qP(o, 9, p) + invZfNeig * qM(o, 9, p));
   };
 
   SUBCASE("Precompute Stress") {
@@ -156,6 +171,10 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
         CHECK(faultStresses.normalStress[p] == AbsApprox(trialNormalStress(o, p)).epsilon(Epsilon));
         CHECK(faultStresses.traction1[p] == AbsApprox(trialTraction1(o, p)).epsilon(Epsilon));
         CHECK(faultStresses.traction2[p] == AbsApprox(trialTraction2(o, p)).epsilon(Epsilon));
+        if constexpr (PorousFault<Cfg>) {
+          CHECK(faultStresses.fluidPressure[p] ==
+                AbsApprox(trialFluidPressure(o, p)).epsilon(Epsilon));
+        }
       }
     }
 
@@ -191,6 +210,12 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
               AbsApprox(trialNormalStress(o, p)).epsilon(Epsilon));
         // ... i.e. the value put there beforehand is really gone ...
         CHECK(tractionResults.normalStress[p] != AbsApprox(tn(o, p)).epsilon(Epsilon));
+        // ... the pore pressure of a porous medium as well ...
+        if constexpr (PorousFault<Cfg>) {
+          CHECK(tractionResults.fluidPressure[p] ==
+                AbsApprox(trialFluidPressure(o, p)).epsilon(Epsilon));
+          CHECK(tractionResults.fluidPressure[p] != AbsApprox(tf(o, p)).epsilon(Epsilon));
+        }
         // ... and nothing else is touched
         CHECK(tractionResults.traction1[p] == AbsApprox(t1(o, p)).epsilon(Epsilon));
         CHECK(tractionResults.traction2[p] == AbsApprox(t2(o, p)).epsilon(Epsilon));
@@ -229,6 +254,8 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
       real expectedU[2]{};
       real expectedV[2]{};
       real expectedW[2]{};
+      real expectedFluidPressure[2]{};
+      real expectedFluidU[2]{};
       for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
         expectedNormalStress[0] += timeWeights[o] * tn(o, p);
         expectedTraction1[0] += timeWeights[o] * t1(o, p);
@@ -243,6 +270,11 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
         expectedU[1] += timeWeights[o] * (qP(o, 6, p) + invZp * (tn(o, p) - qP(o, 0, p)));
         expectedV[1] += timeWeights[o] * (qP(o, 7, p) + invZs * (t1(o, p) - qP(o, 3, p)));
         expectedW[1] += timeWeights[o] * (qP(o, 8, p) + invZs * (t2(o, p) - qP(o, 5, p)));
+
+        expectedFluidPressure[0] += timeWeights[o] * tf(o, p);
+        expectedFluidU[0] += timeWeights[o] * (qM(o, 10, p) - invZfNeig * (tf(o, p) - qM(o, 9, p)));
+        expectedFluidPressure[1] += timeWeights[o] * tf(o, p);
+        expectedFluidU[1] += timeWeights[o] * (qP(o, 10, p) + invZf * (tf(o, p) - qP(o, 9, p)));
       }
       CHECK(iSMinus[0][p] == AbsApprox(expectedNormalStress[0]).epsilon(Epsilon));
       CHECK(iSMinus[3][p] == AbsApprox(expectedTraction1[0]).epsilon(Epsilon));
@@ -256,6 +288,12 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
       CHECK(iSPlus[6][p] == AbsApprox(expectedU[1]).epsilon(Epsilon));
       CHECK(iSPlus[7][p] == AbsApprox(expectedV[1]).epsilon(Epsilon));
       CHECK(iSPlus[8][p] == AbsApprox(expectedW[1]).epsilon(Epsilon));
+      if constexpr (PorousFault<Cfg>) {
+        CHECK(iSMinus[9][p] == AbsApprox(expectedFluidPressure[0]).epsilon(Epsilon));
+        CHECK(iSMinus[10][p] == AbsApprox(expectedFluidU[0]).epsilon(Epsilon));
+        CHECK(iSPlus[9][p] == AbsApprox(expectedFluidPressure[1]).epsilon(Epsilon));
+        CHECK(iSPlus[10][p] == AbsApprox(expectedFluidU[1]).epsilon(Epsilon));
+      }
 
       // YY, ZZ, YZ take no part in the fault-normal Riemann problem; the accumulator never
       // touches them, so finalizeImposedState has to write the zeros through

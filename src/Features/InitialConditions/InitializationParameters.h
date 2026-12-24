@@ -26,6 +26,7 @@ enum class InitializationType : int {
   Ocean0,
   Ocean1,
   Ocean2,
+  OceanSphere,
   PressureInjection,
   Easi
 };
@@ -38,6 +39,7 @@ struct InitializationParameters {
   std::vector<double> ampField;
   double magnitude{0.0};
   double width{std::numeric_limits<double>::infinity()};
+  double radius{0.0};
   double k{0.0};
   // the easi file of every simulation of the run, the one of the first if not given
   std::vector<std::string> filenames;
