@@ -495,7 +495,7 @@ struct BlockKindName {
 };
 
 constexpr std::array<BlockKindName, 5> BlockKinds = {{
-    {.name = "wavefield", .kind = BlockKind::WaveField},
+    {.name = "volume", .kind = BlockKind::WaveField},
     {.name = "surface", .kind = BlockKind::Surface},
     {.name = "receivers", .kind = BlockKind::Receivers},
     {.name = "faultreceivers", .kind = BlockKind::FaultReceivers},
@@ -848,7 +848,7 @@ OutputParameters readOutputParameters(ParameterReader* baseReader,
   // written
   std::vector<OutputEntry> outputs;
   if (auto waveField = readWaveFieldParameters(baseReader, defaultTimeSeries, configs)) {
-    outputs.push_back({.name = "wavefield", .settings = std::move(waveField.value())});
+    outputs.push_back({.name = "volume", .settings = std::move(waveField.value())});
   }
   if (auto surface = readFreeSurfaceParameters(baseReader, defaultTimeSeries, configs)) {
     outputs.push_back({.name = "surface", .settings = std::move(surface.value())});
