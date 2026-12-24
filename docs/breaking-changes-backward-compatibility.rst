@@ -29,6 +29,19 @@ the tensor, as its definition has it (Wollherr et al., 2018), where it used to c
 component once instead of twice: in pure shear, :math:`\eta` and the plastic moment came out
 :math:`1/\sqrt{2}` of what they are now. The stress, and with it the wave field, stays as it was.
 
+The Rusanov flux between two materials
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the Rusanov flux damps only what is continuous at a face)
+
+At the faces between two materials, the Rusanov flux damps the jumps of the traction, of the velocity
+and of the strain in the plane of the face (see :ref:`numerical_flux`). It used to damp the jumps of
+all quantities as within one material, also those that the exact solution has there. That disturbed
+the stresses in the cells at such faces, and waves could grow without bound: in a periodic bar whose
+wave speeds differ by a factor of two, the energy grew to seventeen orders of magnitude above its
+initial value within 300 thousand time steps. Results change where the material varies, for
+``'rusanov'``, for ``'mixed'`` with ``fluxrpart``, and slightly for ``'godunov-shearcentered'``, each
+as ``numflux`` or as ``numfluxnearfault``. The Godunov flux, which is the default, stays as it was.
+
 The samples of the on-fault receivers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the on-fault receivers sample at fixed times within the time steps)

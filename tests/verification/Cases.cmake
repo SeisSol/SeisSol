@@ -398,6 +398,70 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;flux")
 
+# Two materials in contact, in a state of the same traction, velocity and strain
+# in the plane of the contact, stay as they are, although the stresses in that
+# plane jump (in a fluid, the velocities along it). Every flux keeps the state to
+# rounding; damping its jumps radiates waves of some per cent of the stresses.
+foreach (flux godunov rusanov godunov-shearcentered)
+  seissol_add_minitest(
+      NAME contrast-rest-${flux}
+      MESH periodic216-halves
+      PARAMETERS wave.par
+      MATERIAL "material-contrast-{equations}.yaml"
+      STEPS 100
+      SET "equations.numflux='${flux}'" "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-contrast-{equations}.yaml'"
+      FILES "inicondition-contrast-{equations}.yaml"
+      REQUIRE equations=elastic|anisotropic|acoustic
+      ACTIVITY "v1:1e-2"
+      NO_SNAPSHOT
+      LABELS "smoke;flux")
+  if (NOT flux STREQUAL "godunov")
+    seissol_add_comparison(
+        NAME identity-contrast-rest-${flux}
+        REFERENCE contrast-rest-godunov
+        CANDIDATE contrast-rest-${flux}
+        TOLERANCE 1e-10
+        SINGLE_TOLERANCE 1e-3
+        SCALE column
+        LABELS "identity;flux")
+  endif()
+endforeach()
+# Between two materials that hardly differ, the damping of the Rusanov flux is the
+# one within a material: box48 and mat48 are the same mesh, the latter with a
+# second material in its far half.
+foreach (flux rusanov godunov-shearcentered)
+  seissol_add_minitest(
+      NAME contrast-none-${flux}
+      MESH box48
+      PARAMETERS wave.par
+      STEPS 20
+      SET "equations.numflux='${flux}'"
+      REQUIRE equations=elastic
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;flux")
+  seissol_add_minitest(
+      NAME contrast-slight-${flux}
+      MESH mat48
+      PARAMETERS wave.par
+      MATERIAL material-slight-elastic.yaml
+      STEPS 20
+      SET "equations.numflux='${flux}'"
+      REQUIRE equations=elastic
+      ACTIVITY "v1:1e-12"
+      NO_SNAPSHOT
+      LABELS "smoke;flux")
+  seissol_add_comparison(
+      NAME identity-contrast-slight-${flux}
+      REFERENCE contrast-none-${flux}
+      CANDIDATE contrast-slight-${flux}
+      TOLERANCE 1e-8
+      SINGLE_TOLERANCE 1e-3
+      SCALE column
+      LABELS "identity;flux")
+endforeach()
+
 # ---------------------------------------------------------------------------
 # Stage 1: simulation copies. Twice as many simulations as the configuration
 # fuses are held by two copies of every cell. Each simulation has to carry a

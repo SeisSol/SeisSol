@@ -45,8 +45,8 @@ Fluxes
    * - ``'centered'``
      - The mean of both sides, without damping.
    * - ``'rusanov'``
-     - The mean, and a damping of the jumps of all quantities with the largest wave speed of
-       both sides (the local Lax-Friedrichs flux).
+     - The mean, and a damping of the jumps of all quantities with the largest wave speed (the
+       local Lax-Friedrichs flux); between two materials, see below.
    * - ``'mixed'``
      - ``fluxgpart`` times the Godunov flux and the rest the centered one, and ``fluxrpart``
        times the damping of the Rusanov flux; near the fault ``fluxgpartnearfault`` and
@@ -59,6 +59,29 @@ Fluxes
 
 Every value but ``'mixed'`` and ``'godunov-shearcentered'`` ignores ``fluxgpart`` and
 ``fluxrpart``. The log shows at startup which flux each kind of face takes, with its parts.
+
+The Rusanov flux between two materials
+--------------------------------------
+
+At a face between two materials, the stresses in the plane of the face have a jump in the exact
+solution as well; in a fluid, the velocities along the face do. Damping it would be an error that a
+higher order does not reduce. And with a damping of all jumps as within one material, waves can
+grow, since one cell can gain more energy than the other loses. Therefore, SeisSol damps there the
+jumps of what is continuous at the face: the traction, the velocity, and the strain in the plane of
+the face (in a fluid: the pressure, the normal velocity, and the momentum along the face).
+
+The Rusanov flux there is the Godunov flux and, on top of it, what the Rusanov flux within one
+material damps more than the Godunov flux within it; of the values of the two materials, the face
+takes the smaller one. As the materials approach each other, it becomes the flux within one
+material. The same goes for the damping that ``fluxrpart`` adds in ``'mixed'``, and for the one in
+``'godunov-shearcentered'``.
+
+* In a viscoelastic material, the strain counts without the part that has relaxed. That part
+  differs between materials of different quality factors, which leaves a small error in the
+  stresses in the plane of the face: in a test with quality factors :math:`Q_s` of 50 and 200, up to
+  0.9 % in the cells at the face.
+* Between two poroelastic materials, and between two solids of which one has no shear modulus, the
+  Rusanov flux is the Godunov flux.
 
 The shares of the damping
 -------------------------
@@ -148,9 +171,9 @@ Stability
 ---------
 
 With the Godunov flux and any shares of at least 0, and with the centered flux, no face creates
-energy; neither does the damping of the Rusanov flux within one material. The time stepping,
-however, needs the damping as well: a face that leaves some jumps undamped can make the scheme
-unstable, depending on the order. On the TPV5 benchmark (local time stepping, CFL 0.5), with
+energy; neither does the damping of the Rusanov flux. The time stepping, however, needs the damping
+as well: a face that leaves some jumps undamped can make the scheme unstable, depending on the
+order. On the TPV5 benchmark (local time stepping, CFL 0.5), with
 these fluxes on the faces near the fault:
 
 * ``'centered'`` grew without bound already with order 4, also with CFL 0.1.

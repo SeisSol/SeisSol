@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# Two fluids in contact at x = 0, for inicondition-contrast-acoustic.yaml: group 1
+# is the fluid of material-acoustic.yaml, group 2 is softer and denser.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho: 1000.0
+        mu: 0.0
+        lambda: 2.25e9
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho: 1250.0
+        mu: 0.0
+        lambda: 1.125e9

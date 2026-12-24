@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-elastic.yaml, and in group 2 one whose moduli are larger
+# by a part in 1e10: another material, but the same waves up to that.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho: 2700.0
+        mu: 3.24e10
+        lambda: 3.24e10
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho: 2700.0
+        mu: 32400000003.24
+        lambda: 32400000003.24

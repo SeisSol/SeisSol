@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A state of rest of the two solids of material-contrast-anisotropic.yaml, in a frame
+# that moves: the same traction (s_xx, s_xy, s_xz) = (3, -2, 1) 1e5 Pa on the
+# contact at x = 0, the same velocity, and the same strain in its plane,
+# e_yy = 1e-5, e_zz = -2e-5 and 2 e_yz = 3e-5. The stresses s_yy, s_zz and s_yz
+# in that plane follow from Hooke's law, and jump with the moduli.
+!LayeredModel
+map: !AffineMap
+  matrix:
+    position: [1.0, 0.0, 0.0]
+  translation:
+    position: 0.0
+interpolation: lower
+parameters: [s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, v1, v2, v3]
+nodes:
+  -100.0: [300000.0, 532000.0, -1412000.0, -200000.0, 972000.0, 100000.0, 0.1, -0.25, 0.5]
+  0.0: [300000.0, 312024.793312471, -583907.022146609, -200000.0, 413800.052674181, 100000.0, 0.1, -0.25, 0.5]

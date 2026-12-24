@@ -143,6 +143,7 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
+                periodic216-halves
                 fault2d-periodic mat48 periodicx72 periodic162 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface

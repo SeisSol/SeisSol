@@ -35,6 +35,7 @@
 #include "Model/CommonDatastructures.h"
 #include "Model/FaceCoupling.h"
 #include "Model/RiemannDamping.h"
+#include "Model/RusanovDamping.h"
 #include "Parallel/MPI.h"
 
 #include <Eigen/Core>
@@ -376,6 +377,14 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           rusanovFactor = setting.rpart;
         }
 
+        // where the material changes, the Rusanov flux must not damp the jumps of all quantities
+        // alike (cf. RusanovDamping.h)
+        const bool rusanovJump =
+            rusanovFactor != 0.0 &&
+            !model::sameWaves(
+                materialLocal, wavespeedLocal, *material[cell].neighbor[side], wavespeedNeighbor);
+        const double uniformFactor = rusanovJump ? 0.0 : rusanovFactor;
+
         real centralFluxData[tensor::QgodLocal<Cfg>::size()]{};
         real rusanovPlusData[tensor::QcorrLocal<Cfg>::size()]{};
         real rusanovMinusData[tensor::QcorrNeighbor<Cfg>::size()]{};
@@ -391,37 +400,57 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             centralFluxView(i, i) = 0.5;
           }
           if (rusanovPlusView.isInRange(i, i)) {
-            rusanovPlusView(i, i) = wavespeed * 0.5 * rusanovFactor;
+            rusanovPlusView(i, i) = wavespeed * 0.5 * uniformFactor;
           }
           if (rusanovMinusView.isInRange(i, i)) {
-            rusanovMinusView(i, i) = -wavespeed * 0.5 * rusanovFactor;
+            rusanovMinusView(i, i) = -wavespeed * 0.5 * uniformFactor;
           }
         }
-        // the shares of the upwind damping in the Godunov part of the flux (fluxdamping,
-        // fluxdampingnearfault); the faces that enforce the Godunov flux keep it whole
-        if (!enforceGodunov && godunovShare != 0.0 && !model::isUpwindDamping(setting.damping)) {
-          model::scaleRiemannDamping<model::MaterialOf<Cfg>>(
-              qGodLocal, qGodNeighbor, setting.damping);
-        }
+        if (rusanovJump) {
+          // (the neighbor is of the same family: otherwise, the face enforces the Godunov flux)
+          using MaterialT = model::MaterialOf<Cfg>;
+          const auto damping = model::rusanovDamping<model::RiemannQuantitiesOf<MaterialT>>(
+              nLocalData,
+              materialLocal,
+              wavespeedLocal,
+              *material[cell].neighbor[side],
+              wavespeedNeighbor);
+          model::addRusanovDamping<MaterialT>(damping,
+                                              godunovShare,
+                                              setting.damping,
+                                              rusanovFactor,
+                                              qGodLocal,
+                                              qGodNeighbor,
+                                              rusanovPlusView,
+                                              rusanovMinusView);
+        } else {
+          // the shares of the upwind damping in the Godunov part of the flux (fluxdamping,
+          // fluxdampingnearfault); the faces that enforce the Godunov flux keep it whole
+          if (!enforceGodunov && godunovShare != 0.0 && !model::isUpwindDamping(setting.damping)) {
+            model::scaleRiemannDamping<model::MaterialOf<Cfg>>(
+                qGodLocal, qGodNeighbor, setting.damping);
+          }
 
-        // a share of the Godunov flux between 0 and 1: blend the Godunov states (computed anew for
-        // every face) with the centered flux
-        if (godunovShare != 0.0 && godunovShare != 1.0) {
-          for (size_t i = 0; i < tensor::QgodLocal<Cfg>::Shape[0]; ++i) {
-            for (size_t j = 0; j < tensor::QgodLocal<Cfg>::Shape[1]; ++j) {
-              const real central = i == j ? 0.5 : 0.0;
-              if (qGodLocal.isInRange(i, j)) {
-                qGodLocal(i, j) = godunovShare * qGodLocal(i, j) + (1 - godunovShare) * central;
-              }
-              if (qGodNeighbor.isInRange(i, j)) {
-                qGodNeighbor(i, j) =
-                    godunovShare * qGodNeighbor(i, j) + (1 - godunovShare) * central;
+          // a share of the Godunov flux between 0 and 1: blend the Godunov states (computed anew
+          // for every face) with the centered flux
+          if (godunovShare != 0.0 && godunovShare != 1.0) {
+            for (size_t i = 0; i < tensor::QgodLocal<Cfg>::Shape[0]; ++i) {
+              for (size_t j = 0; j < tensor::QgodLocal<Cfg>::Shape[1]; ++j) {
+                const real central = i == j ? 0.5 : 0.0;
+                if (qGodLocal.isInRange(i, j)) {
+                  qGodLocal(i, j) = godunovShare * qGodLocal(i, j) + (1 - godunovShare) * central;
+                }
+                if (qGodNeighbor.isInRange(i, j)) {
+                  qGodNeighbor(i, j) =
+                      godunovShare * qGodNeighbor(i, j) + (1 - godunovShare) * central;
+                }
               }
             }
           }
         }
-        real* qGodLocalUsed = godunovShare == 0.0 ? centralFluxData : qGodLocalData;
-        real* qGodNeighborUsed = godunovShare == 0.0 ? centralFluxData : qGodNeighborData;
+        const bool centered = godunovShare == 0.0 && !rusanovJump;
+        real* qGodLocalUsed = centered ? centralFluxData : qGodLocalData;
+        real* qGodNeighborUsed = centered ? centralFluxData : qGodNeighborData;
         real* qCorrLocalUsed = rusanovFactor != 0.0 ? rusanovPlusData : rusanovPlusNull;
         real* qCorrNeighborUsed = rusanovFactor != 0.0 ? rusanovMinusData : rusanovMinusNull;
 

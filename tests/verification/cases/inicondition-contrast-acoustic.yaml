@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A steady state of the two fluids of material-contrast-acoustic.yaml: the same
+# pressure and normal velocity at the contact at x = 0, and the same momentum
+# along it, so that the velocity along it jumps with the density.
+!LayeredModel
+map: !AffineMap
+  matrix:
+    position: [1.0, 0.0, 0.0]
+  translation:
+    position: 0.0
+interpolation: lower
+parameters: [pprime, v1, v2, v3]
+nodes:
+  -100.0: [300000.0, 0.1, -0.25, 0.5]
+  0.0: [300000.0, 0.1, -0.2, 0.4]

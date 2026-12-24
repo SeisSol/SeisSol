@@ -200,6 +200,15 @@ PRESETS = {
     "periodic162": Spec(
         name="periodic162", cells=(3, 3, 3), periodic=(True, True, True)
     ),
+    # the same with another medium in the half x > 0 (group 2), for what two
+    # media in contact do without any outer boundary
+    "periodic216-halves": Spec(
+        name="periodic216-halves",
+        cells=(4, 3, 3),
+        size=(400.0 / 3.0, 100.0, 100.0),
+        group_splits=(("x", None),),
+        periodic=(True, True, True),
+    ),
     # a fault plane across a column that is periodic along the fault and open
     # across it. A fault that starts out uniform stays uniform there: each side
     # radiates a plane shear wave straight away from it, which leaves through
