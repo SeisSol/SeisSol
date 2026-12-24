@@ -22,6 +22,14 @@ face, on any number of ranks. Where only the cell on another rank touched the fa
 take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
 rupture on several ranks whose two fluxes differ change at those faces.
 
+Boundary conditions of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the kernels with the nodes of a face read their matrices the right way round)
+
+With fused simulations, the analytical and the Dirichlet boundary condition and the free surface with
+gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
+run of its own now.
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)
