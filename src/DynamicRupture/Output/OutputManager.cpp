@@ -184,6 +184,11 @@ void OutputManager::setLtsData(LTS::Storage& userWpStorage,
 
 void OutputManager::initElementwiseOutput() {
   logInfo() << "Setting up the fault output.";
+  if constexpr (multisim::MultisimEnabled) {
+    logWarning() << "The elementwise fault output holds only the first of the"
+                 << multisim::NumSimulations
+                 << "fused simulations. The fault receivers hold all of them.";
+  }
   ewOutputBuilder_->build(ewOutputData_);
   const auto& seissolParameters = seissolInstance_.getSeisSolParameters();
 

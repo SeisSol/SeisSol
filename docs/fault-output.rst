@@ -39,6 +39,9 @@ The output type generated is determined by the **OutputPointType** variable in t
 | 4 : ParaView file
 | 5 : Both ASCII fault receivers and ParaView file
 
+In a build with several fused simulations (``NUMBER_OF_FUSED_SIMULATIONS``), the fault receivers hold
+all of them, and the ParaView file only the first one.
+
 .. _paraview_output:
 
 Configuring ParaView output

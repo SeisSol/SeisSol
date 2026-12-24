@@ -24,6 +24,7 @@
 #include "ResultWriter/FreeSurfaceWriterExecutor.h"
 #include "SeisSol.h"
 #include "Solver/FreeSurfaceIntegrator.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Core>
 #include <Eigen/Dense>
@@ -129,6 +130,11 @@ void seissol::writer::FreeSurfaceWriter::init(
   freeSurfaceIntegrator_ = freeSurfaceIntegrator;
 
   logInfo() << "Initializing free surface output.";
+  if constexpr (multisim::MultisimEnabled) {
+    logWarning() << "The XDMF free surface output holds only the first of the"
+                 << multisim::NumSimulations
+                 << "fused simulations. The VTKHDF output (surfacevtkorder) holds all of them.";
+  }
 
   // Initialize the asynchronous module
   async::Module<FreeSurfaceWriterExecutor, FreeSurfaceInitParam, FreeSurfaceParam>::init();

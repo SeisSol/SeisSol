@@ -27,6 +27,7 @@
 #include "Numerical/Functions.h"
 #include "Numerical/Quadrature.h"
 #include "Numerical/Transformation.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <algorithm>
 #include <array>
@@ -104,14 +105,15 @@ void FreeSurfaceIntegrator::calculateOutput() const {
         vkrnl.execute(triRefiner.maxDepth);
 
         auto addOutput = [&](const std::array<real*, NumComponents>& output) {
+          const auto componentSize =
+              tensor::subTriangleDofs::size(triRefiner.maxDepth) / NumComponents;
           for (std::size_t component = 0; component < NumComponents; ++component) {
             real* target = output[component] + outputPosition[face] * numberOfSubTriangles_;
-            /// @yateto_todo fix for multiple simulations
-            const real* source =
-                subTriangleDofs + static_cast<size_t>(component * numberOfAlignedSubTriangles_);
+            const real* source = subTriangleDofs + component * componentSize;
             for (std::size_t subtri = 0; subtri < numberOfSubTriangles_; ++subtri) {
-              target[subtri] = source[subtri];
-              if (!std::isfinite(source[subtri])) {
+              // of several fused simulations (whose values take turns), the first one
+              target[subtri] = source[subtri * multisim::NumSimulations];
+              if (!std::isfinite(target[subtri])) {
                 logError() << "Detected Inf/NaN in free surface output. Aborting.";
               }
             }

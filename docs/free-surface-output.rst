@@ -35,6 +35,10 @@ mesh cell. The unknowns are evaluated at the center of each cell.
 subtriangles. Higher SurfaceOutputRefinement would further subdivide
 each subtriangle.
 
+In a build with several fused simulations (``NUMBER_OF_FUSED_SIMULATIONS``), this output holds the
+first simulation only. The high-order VTKHDF output below holds all of them, with the number of
+the simulation at the end of the names, e.g. ``v1-1`` and ``v1-2``.
+
 variables
 ---------
 

@@ -29,6 +29,13 @@ Refinement
   subcells per cell
 | The unknowns are always evaluated at the center of the subcell.
 
+Several fused simulations
+-------------------------
+
+In a build with several fused simulations (``NUMBER_OF_FUSED_SIMULATIONS``), the XDMF output holds the
+first simulation only. The high-order VTKHDF output below holds all of them, with the number of
+the simulation at the end of the names, e.g. ``v1-1`` and ``v1-2``.
+
 .. _wavefield-iouputmask:
 
 iOutputMask

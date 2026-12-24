@@ -13,6 +13,7 @@
 #include "Kernels/Precision.h"
 #include "MockReader.h"
 #include "Numerical/BasisFunction.h"
+#include "Solver/MultipleSimulations.h"
 
 #include <Eigen/Dense>
 #include <array>
@@ -20,6 +21,7 @@
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -38,8 +40,9 @@ TEST_CASE("Variable Subsampler") {
     constexpr std::size_t SubTriangles = 4;
 
     const seissol::refinement::DivideTetrahedronBy4<double> refineBy4;
+    constexpr std::size_t Simulations = multisim::NumSimulations;
     const seissol::refinement::VariableSubsampler<double> subsampler(
-        1, refineBy4, ConvergenceOrder, Quantities, AlignedQuantities, false);
+        1, refineBy4, ConvergenceOrder, Quantities, AlignedQuantities * Simulations, false);
 
     std::array<real, Quantities * SubTriangles> expectedDOFs{};
 
@@ -49,6 +52,12 @@ TEST_CASE("Variable Subsampler") {
     std::array<real, AlignedQuantities * Quantities> dofs{};
     for (std::size_t i = 0; i < dofs.size(); ++i) {
       dofs[i] = rngdist(rnggen);
+    }
+
+    // Those of several fused simulations take turns. The subsampler takes the first simulation.
+    std::vector<real> fusedDofs(dofs.size() * Simulations);
+    for (std::size_t i = 0; i < fusedDofs.size(); ++i) {
+      fusedDofs[i] = i % Simulations == 0 ? dofs[i / Simulations] : rngdist(rnggen);
     }
 
     // compute the expected result (and the subdivision) manually
@@ -72,7 +81,7 @@ TEST_CASE("Variable Subsampler") {
     std::array<real, Quantities * SubTriangles> outDofs{};
 
     for (std::size_t var = 0; var < Quantities; ++var) {
-      subsampler.get(dofs.data(), cellMap.data(), var, &outDofs[var * SubTriangles]);
+      subsampler.get(fusedDofs.data(), cellMap.data(), var, &outDofs[var * SubTriangles]);
     }
     for (std::size_t i = 0; i < Quantities * SubTriangles; ++i) {
       REQUIRE(outDofs[i] == AbsApprox(expectedDOFs[i]).epsilon(Epsilon));

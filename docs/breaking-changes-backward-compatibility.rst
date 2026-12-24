@@ -219,3 +219,11 @@ The viscoelastic equations
 the executable follows: ``SeisSol_Release_dhsw_6_viscoelastic2`` becomes
 ``SeisSol_Release_dhsw_6_viscoelastic``. The deprecated equations that had the name ``viscoelastic``
 before, with the memory variables among the quantities, are gone.
+
+The XDMF output of fused simulations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+In builds with several fused simulations, the XDMF output of the wave field and of the free surface
+holds the first simulation. It used to mix the values of all of them, and was not usable.
