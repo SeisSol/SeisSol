@@ -184,6 +184,14 @@ kernel that lifts a face writes where the batch says the faces of a cell lift
 into (``inner_keys::Wp::Id::FluxTarget``), and the neighbour integral applies the
 weight to the batch (``gpu_weightAdjust``).
 
+The space-time predictor of a poroelastic cell that samples its material is a chain
+of kernels there. A kernel for the whole step would keep the field at the samples for
+every function of the time basis in the shared memory of a block of threads: 122 KiB
+at order 6 in double precision, where an RTX 3080 or an A5000 has 99 KiB. The operator
+does not couple these functions, so ``gpu_predictorOperator`` applies it to one of them
+at a time, and ``gpu_predictorSystem`` solves the time system. The chain fits up to
+order 7.
+
 Which cells, and their time step
 --------------------------------
 
@@ -562,11 +570,8 @@ What is not done
   the others do and compile, but a viscoelastic build with that solver does not,
   weight or not (the energy output has no viscoelastic part for it), so none of
   it ran.
-- The device beyond elastic and acoustic media on NVIDIA GPUs, which ran there
-  (see the checks below). For the viscoelastic media, the host side of the code
-  compiles against the kernels generated for CUDA, but nothing ran. The generator
-  for AMD GPUs stops in TensorForge for the nodal elastic build, also without the
-  weight kernel.
+- GPUs other than those of NVIDIA. The generator writes the kernels for AMD GPUs,
+  but none of them ran.
 - The time step at orders 2, 7 and 8, which take the smallest :math:`c` of the
   orders measured.
 - ``weightadjustedjumpratio`` at orders 2 and 6 to 8: its default of 2 is
@@ -599,15 +604,19 @@ of degree one, from order 3 on, or two, from order 4 on, more than a factor of
 five of a jump by 10 across a plane through the cell, and an unbounded ratio
 where the shear modulus vanishes at some samples only.
 
-The device code: its host side compiles against the kernels the generator writes
-for CUDA, for the elastic, the acoustic and the viscoelastic media with both
-solvers. On an NVIDIA A5000 (``sm_86``), the verification cases hold with the
-nodal material: those of the elastic medium at orders 4 and 6 in double precision
-and at order 6 in single precision, those of the acoustic medium at order 4 in
-double precision. Among them is ``smoke-box48-slab``, whose material jumps inside
-half of the cells. Its receivers deviate from those of the host in double
-precision by at most 4e-15 of the largest stress or velocity, and by 2e-6 in
-single precision; one rank and four give the same bits.
+The device code: every kernel of a cell the generator writes for CUDA gives what
+the one for the host gives, for every medium and companion, in Python on the
+generated code. On an NVIDIA RTX 3080 (``sm_86``), one executable with the elastic
+and the acoustic medium at order 4 and the anisotropic and the poroelastic one at
+order 3 in double precision, and the poroelastic and the viscoacoustic one at
+order 4 and the viscoelastic one at order 3 in single precision, each with its
+nodal and its curved companion, passes the unit checks, the check of the time
+stepping, and the verification suite, faces between two media included. The
+receivers of its cases deviate from those of the host by at most 6e-13 of the
+largest stress, velocity or slip in double precision and by at most 3e-5 in single
+precision. On an NVIDIA A5000, the elastic medium holds at order 6 as well, in both
+precisions, and one rank and four give the same bits for ``smoke-box48-slab``, whose
+material jumps inside half of the cells.
 
 End to end: the runs above -- a weight-adjusted run on a constant material
 against the plain one, elastic, acoustic, viscoelastic, viscoacoustic and

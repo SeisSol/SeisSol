@@ -60,7 +60,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   faceDerivativesKrnlPrototype_.bindGlobals(*global.onHost);
 
 #ifdef ACL_DEVICE
-  deviceKrnlPrototype_.bindGlobals(*global.onDevice);
+  devicePredictor_.bindGlobals(*global.onDevice);
   deviceFaceDerivativesKrnlPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
@@ -191,8 +191,10 @@ PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
 
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::metrics() const {
-  auto estimate = SEISSOL_KERNEL_ESTIMATE(kernel::spaceTimePredictor<Cfg>,
-                                          kernel::gpu_spaceTimePredictor<Cfg>)();
+  auto estimate = PerformanceEstimate::fromKernel<kernel::spaceTimePredictor<Cfg>>();
+#ifdef ACL_DEVICE
+  estimate = estimate.runAs(DevicePredictor<Cfg>::metrics());
+#endif
 
   estimate.nonzeroFlop += 3 * init::star<Cfg>::size(0);
   estimate.hardwareFlop += 3 * init::star<Cfg>::size(0);
@@ -228,46 +230,15 @@ void Spacetime<Cfg>::computeBatchedAder(
 #ifdef ACL_DEVICE
 
   using namespace seissol::recording;
-  kernel::gpu_spaceTimePredictor<Cfg> krnl = deviceKrnlPrototype_;
 
   const ConditionalKey timeVolumeKernelKey(KernelNames::Time || KernelNames::Volume);
   if (dataTable.contains(timeVolumeKernelKey)) {
     auto& entry = dataTable[timeVolumeKernelKey];
 
     const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-    krnl.numElements = numElements;
-
     const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
-    SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
-    // the field at the start of the step, to which the kernel adds the volume term of the corrector
-    // once it has solved the time system; the device has no volume kernel
-    SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
-    krnl.timestep = timeStepWidth;
-
     const auto predictors = data(inner_keys::Wp::Id::Derivatives);
-    SEISSOL_BIND_BATCH(krnl, spaceTimePredictor, predictors, 0);
-
-    // the operator in whichever shape the cells carry it
     const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
-    kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
-    kernels::bindSourceDeviationOperandsBatched<Cfg>(krnl, localIntegration);
-    if constexpr (requires { krnl.ET; }) {
-      // in single precision, the volume term is the one of the time integral
-      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.sourceMatrix);
-      SEISSOL_BIND_BATCH(krnl,
-                         ET,
-                         localIntegration,
-                         SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.sourceMatrix));
-    }
-
-    SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.G);
-    for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
-      SEISSOL_BIND_BATCH(krnl,
-                         Gt,
-                         localIntegration,
-                         SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, specific.G, i),
-                         i);
-    }
 
     // checking the first cell should suffice; if we always work on the same cluster.
     // (which we currently always do)
@@ -276,15 +247,7 @@ void Spacetime<Cfg>::computeBatchedAder(
                   timeStepWidth) /
                  timeStepWidth) < 1e-7;
 
-    if (defaultTimestep) {
-      // Zinv is one flat family, so its members are not spaced by the size of a single entry
-      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.Zinv);
-      for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
-        const auto offset = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv) +
-                            yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i);
-        SEISSOL_BIND_BATCH(krnl, Zinv, localIntegration, offset, i);
-      }
-    } else {
+    if (!defaultTimestep) {
       auto* layerZinvData = layer.var<LTS::ZinvExtra>(Cfg());
       const auto* layerLocalIntegration = layer.var<LTS::LocalIntegration>(Cfg());
       static const auto TraceName = monitoring::Trace::name("space-time predictor");
@@ -301,24 +264,115 @@ void Spacetime<Cfg>::computeBatchedAder(
                                seissol::model::MaterialOf<Cfg>::NumQuantities,
                                decltype(sourceMatrix)>(zinvData, sourceMatrix, timeStepWidth);
       });
-      const auto zinvExtra = data(inner_keys::Wp::Id::ZinvExtra);
-      for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
-        SEISSOL_BIND_BATCH(
-            krnl, Zinv, zinvExtra, yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i), i);
-      }
     }
 
-    krnl.streamPtr = runtime.stream();
+    // what a kernel of the predictor reads and writes, by its part in it
+    const auto bindPredictor = [&](auto& krnl) {
+      krnl.timestep = timeStepWidth;
+      SEISSOL_BIND_BATCH(krnl, spaceTimePredictor, predictors, 0);
+    };
+    const auto bindField = [&](auto& krnl) {
+      SEISSOL_BIND_BATCH(krnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
+    };
+    // the time system
+    const auto bindSystem = [&](auto& krnl) {
+      SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.G);
+      for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
+        SEISSOL_BIND_BATCH(krnl,
+                           Gt,
+                           localIntegration,
+                           SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, specific.G, i),
+                           i);
+      }
+      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.Zinv);
+      const auto zinv = defaultTimestep ? localIntegration : data(inner_keys::Wp::Id::ZinvExtra);
+      const std::size_t zinvOffset =
+          defaultTimestep ? SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.Zinv) : 0;
+      for (std::size_t i = 0; i < seissol::model::MaterialOf<Cfg>::NumQuantities; ++i) {
+        // Zinv is one flat family, so its members are not spaced by the size of a single entry
+        SEISSOL_BIND_BATCH(
+            krnl, Zinv, zinv, zinvOffset + yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, i), i);
+      }
+    };
+    // the operator, in whichever shape the cells carry it
+    const auto bindOperator = [&](auto& krnl) {
+      kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
+      kernels::bindSourceDeviationOperandsBatched<Cfg>(krnl, localIntegration);
+    };
+    const auto bindIntegral = [&](auto& krnl) {
+      SEISSOL_BIND_BATCH(krnl, I, data(inner_keys::Wp::Id::Idofs), 0);
+    };
 
-    // TODO: integrate into the following kernel
-    device::DeviceInstance::instance().algorithms().setToValue(
-        predictors.table,
-        static_cast<real>(0.0),
-        tensor::spaceTimePredictor<Cfg>::size(),
-        krnl.numElements,
-        krnl.streamPtr);
+    const auto execute = [&](auto& krnl) {
+      static_assert(std::decay_t<decltype(krnl)>::TmpMaxMemRequiredInBytes == 0);
+      krnl.numElements = numElements;
+      // (a kernel forgets its stream once it has run)
+      krnl.streamPtr = runtime.stream();
+      krnl.execute();
+    };
 
-    krnl.execute();
+    auto predictor = devicePredictor_;
+    if constexpr (requires { predictor.whole; }) {
+      // TODO: integrate into the following kernel
+      device::DeviceInstance::instance().algorithms().setToValue(
+          predictors.table,
+          static_cast<real>(0.0),
+          tensor::spaceTimePredictor<Cfg>::size(),
+          numElements,
+          runtime.stream());
+
+      // it adds the volume term of the corrector to the field at the start of the step once it has
+      // solved the time system; the device has no volume kernel
+      bindPredictor(predictor.whole);
+      bindField(predictor.whole);
+      bindSystem(predictor.whole);
+      bindOperator(predictor.whole);
+      bindIntegral(predictor.whole);
+      if constexpr (requires { predictor.whole.ET; }) {
+        // in single precision, that volume term is the one of the time integral
+        SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.sourceMatrix);
+        SEISSOL_BIND_BATCH(predictor.whole,
+                           ET,
+                           localIntegration,
+                           SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.sourceMatrix));
+      }
+      execute(predictor.whole);
+    } else {
+      using Chain = DevicePredictor<Cfg>;
+      bindPredictor(predictor.start);
+      bindField(predictor.start);
+      bindSystem(predictor.start);
+      execute(predictor.start);
+
+      predictor.levelOperator.timestep = timeStepWidth;
+      bindField(predictor.levelOperator);
+      bindOperator(predictor.levelOperator);
+      bindPredictor(predictor.system);
+      bindSystem(predictor.system);
+      const auto atStart =
+          init::wHat<Cfg>::view::create(const_cast<real*>(init::wHat<Cfg>::Values));
+      static_assert(Chain::LevelSize == tensor::predictorLevel<Cfg>::size());
+      for (std::size_t i = 0; i < Chain::Steps; ++i) {
+        for (std::size_t level = 0; level < Chain::Levels; ++level) {
+          predictor.levelOperator.timeBasisAtStart = atStart(level);
+          SEISSOL_BIND_BATCH(
+              predictor.levelOperator, predictorLevel, predictors, level * Chain::LevelSize);
+          execute(predictor.levelOperator);
+        }
+        execute(predictor.system);
+      }
+
+      bindPredictor(predictor.finish);
+      bindIntegral(predictor.finish);
+      if constexpr (!Curvilinear<Cfg>) {
+        // the volume term of the corrector, as above; that of a cell that may be curved goes
+        // through its weight (see CurvedSplit)
+        bindField(predictor.finish);
+        kernels::bindStarOperandsBatched<Cfg>(predictor.finish, localIntegration);
+        kernels::bindSourceOperandsBatched<Cfg>(predictor.finish, localIntegration);
+      }
+      execute(predictor.finish);
+    }
   }
 #else
   logError() << "No GPU implementation provided";

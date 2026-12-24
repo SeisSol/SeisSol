@@ -13,6 +13,7 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -21,9 +22,62 @@
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
+#include <type_traits>
 #endif // ACL_DEVICE
 
 namespace seissol::kernels::solver::stp {
+
+#ifdef ACL_DEVICE
+/// The kernels that predict the cells of a batch: one for all, or where the material varies inside
+/// a cell, a chain of them (predictorInSteps in codegen/kernels/aderdg/stp.py), whose temporaries
+/// fit into what a block of threads of a device shares.
+template <typename Cfg, bool InSteps = !std::is_void_v<kernel::gpu_predictorOperator<Cfg>>>
+struct DevicePredictor {
+  kernel::gpu_spaceTimePredictor<Cfg> whole;
+
+  void bindGlobals(const GlobalData<Cfg>& global) { whole.bindGlobals(global); }
+
+  [[nodiscard]] static PerformanceEstimate metrics() {
+    return PerformanceEstimate::fromKernel<kernel::gpu_spaceTimePredictor<Cfg>>();
+  }
+};
+
+template <typename Cfg>
+struct DevicePredictor<Cfg, true> {
+  /// The start of the fixed point: the time system of a cell without its operator.
+  kernel::gpu_predictorStart<Cfg> start;
+  /// A step of the fixed point: the operator on the predictor so far, which leaves the right-hand
+  /// side of the time system in its place, once for each function of the time basis, and the time
+  /// system.
+  kernel::gpu_predictorOperator<Cfg> levelOperator;
+  kernel::gpu_predictorSystem<Cfg> system;
+  /// The time integral of the predictor, and the volume term of the corrector where the predictor
+  /// applies it.
+  kernel::gpu_predictorFinish<Cfg> finish;
+
+  /// How many steps there are: every one gains an order in time, and the start has the first.
+  static constexpr std::size_t Steps = Cfg::ConvergenceOrder - 1;
+
+  /// The functions of the time basis, and the reals the predictor takes for each.
+  static constexpr std::size_t Levels = Cfg::ConvergenceOrder;
+  static constexpr std::size_t LevelSize = tensor::spaceTimePredictor<Cfg>::size() / Levels;
+
+  void bindGlobals(const GlobalData<Cfg>& global) {
+    start.bindGlobals(global);
+    levelOperator.bindGlobals(global);
+    system.bindGlobals(global);
+    finish.bindGlobals(global);
+  }
+
+  [[nodiscard]] static PerformanceEstimate metrics() {
+    return PerformanceEstimate::fromKernel<kernel::gpu_predictorStart<Cfg>>() +
+           PerformanceEstimate::fromKernel<kernel::gpu_predictorOperator<Cfg>>() *
+               (Steps * Levels) +
+           PerformanceEstimate::fromKernel<kernel::gpu_predictorSystem<Cfg>>() * Steps +
+           PerformanceEstimate::fromKernel<kernel::gpu_predictorFinish<Cfg>>();
+  }
+};
+#endif // ACL_DEVICE
 
 template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
@@ -68,7 +122,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
   kernel::faceDerivatives<Cfg> faceDerivativesKrnlPrototype_;
 
 #ifdef ACL_DEVICE
-  kernel::gpu_spaceTimePredictor<Cfg> deviceKrnlPrototype_;
+  DevicePredictor<Cfg> devicePredictor_;
   kernel::gpu_faceDerivatives<Cfg> deviceFaceDerivativesKrnlPrototype_;
 #endif
 };

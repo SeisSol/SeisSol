@@ -1,0 +1,219 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+"""The kernels of a device have to compute what those of the host do.
+
+They do so in other ways: a device takes the four faces of a cell in one kernel, and the
+volume term in the one of the predictor; it keeps to temporaries that are written once, and
+splits a kernel into several where they need more memory than a block of its threads shares.
+So the expressions of its kernels are evaluated here as they stand, with random operands,
+against those of the host that do the same work.
+"""
+
+import functools
+
+import numpy as np
+import pytest
+from kernel_values import (
+    CONFIGURATIONS,
+    generated_kernels,
+    random_value,
+    run,
+    tensors_of,
+)
+
+# how the kernel of the four faces of a cell names the operands of one of them
+OF_FACE = {
+    "faceTrace": "faceTraces",
+    "faceTraceNeighbor": "faceTracesNeighbor",
+    "AplusT": "faceAplusT",
+    "T": "faceT",
+    "fluxCoefficients": "faceFluxCoefficients",
+    "faceNormal": "faceNormals",
+    "interfaceFlux": "faceInterfaceFlux",
+    "interfaceSkin": "faceInterfaceSkin",
+}
+
+# the predictors of the host with the kernel of the device that stands for each, or the first
+# of a chain of them
+CHAIN = [f"gpu_predictor{part}" for part in ("Start", "Operator", "System", "Finish")]
+PREDICTORS = {
+    "derivative": ["gpu_derivative"],
+    "spaceTimePredictor": ["gpu_spaceTimePredictor", CHAIN[0]],
+}
+
+
+@pytest.fixture(scope="module")
+def kernels(tmp_path_factory):
+    """The kernels of each configuration by their names."""
+    return generated_kernels(tmp_path_factory.mktemp("kernels"))
+
+
+def tensors(statements):
+    return functools.reduce(lambda x, y: x | y, map(tensors_of, statements))
+
+
+def of_face(name, face):
+    """The name of an operand of one face in the kernel of the four."""
+    base, _, member = name.partition("(")
+    if base not in OF_FACE:
+        return name
+    index = f"{face},{member}" if member else f"{face})"
+    return f"{OF_FACE[base]}({index}"
+
+
+def results(statements, values):
+    """What the kernels write but for their temporaries."""
+    temporary = {name for name, x in tensors(statements).items() if x.temporary}
+    written = run(statements, values)
+    return {name: value for name, value in written.items() if name not in temporary}
+
+
+def predict_in_steps(kernels, order, values):
+    """What a predictor writes that is a chain of kernels, run as the C++ code does
+    (DevicePredictor in src/WavePropagation/Solver/STP/Time.h)."""
+    written = {}
+
+    def execute(name, **given):
+        written.update(results(kernels[f"::{name}"], values | written | given))
+
+    start, operator, system, finish = CHAIN
+    execute(start)
+    for _ in range(order - 1):
+        for level in range(order):
+            predictor = written["spaceTimePredictor"].copy()
+            execute(
+                operator,
+                predictorLevel=predictor[..., level],
+                timeBasisAtStart=values["wHat"][level],
+            )
+            predictor[..., level] = written.pop("predictorLevel")
+            written["spaceTimePredictor"] = predictor
+        execute(system)
+    execute(finish)
+    return written
+
+
+def values_of(*kernels, **given):
+    """A value for every operand of the kernels, random but for those given."""
+    operands = functools.reduce(lambda x, y: x | y, map(tensors, kernels))
+    return {name: random_value(name, tensor) for name, tensor in operands.items()} | {
+        name: value for name, value in given.items() if name in operands
+    }
+
+
+def assert_same(device, host):
+    assert device.keys() == host.keys()
+    for name, value in host.items():
+        assert np.abs(device[name] - value).max() <= 1e-10 * np.abs(value).max(), name
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_every_kernel_has_a_test(kernels, configuration):
+    """Which kernels of the device have none of the host under the same name, and what the
+    tests below hold against each other instead."""
+    names = {name.split("::")[-1] for name in kernels[configuration]}
+    device = {name for name in names if "gpu_" in name}
+    alone = {name for name in device if name.replace("gpu_", "") not in names}
+    inSteps = configuration.startswith("poroelastic-")
+    # (the integral of the output adds what it reads, and the host does so without a kernel)
+    alone -= {"gpu_faceTraces", "gpu_faceCorrectors", "gpu_integrateDofs"}
+    assert alone == set(CHAIN if inSteps else [])
+    assert ("gpu_spaceTimePredictor" in device) == (configuration == "poroelastic")
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_a_kernel_computes_what_that_of_the_host_does(kernels, configuration):
+    compared = 0
+    for name, device in kernels[configuration].items():
+        host = kernels[configuration].get(name.replace("gpu_", ""))
+        if "gpu_" not in name or host is None or name[len("::gpu_") :] in PREDICTORS:
+            continue
+        values = values_of(device, host)
+        assert_same(results(device, values), results(host, values))
+        compared += 1
+    assert compared > 20
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_predictor_applies_the_volume_term(kernels, configuration):
+    """The predictor of a device, and the kernel of the volume term of the host after its
+    predictor; in a cell that may be curved, the volume term comes later, from a kernel of its
+    own (splitVolume)."""
+    of = kernels[configuration]
+    compared = 0
+    for name, variants in PREDICTORS.items():
+        for variant in variants:
+            if f"::{variant}" not in of:
+                continue
+            inSteps = variant in CHAIN
+            device = [
+                statement
+                for part in (CHAIN if inSteps else [variant])
+                for statement in of[f"::{part}"]
+            ]
+            host = list(of[f"::{name}"])
+            if not configuration.endswith("-curved"):
+                host += of.get("::volumeExt") or of["::volume"]
+
+            values = values_of(device, host)
+            # the first derivative is the field, which the predictor of a device takes itself
+            for first, field in (("dQ(0)", "Q"), ("dQane(0)", "Qane")):
+                if first in values and field in values:
+                    values[first] = values[field]
+            # the stiff source term of a step: the host scales it beforehand
+            for name in [name for name in values if name.startswith("G(")]:
+                scale = values[f"Gt{name[1:]}"].reshape(values[name].shape)
+                values[name] = values["timestep"] * scale
+            # what the kernels sum up from nothing
+            for field in ("Qext", "spaceTimePredictor"):
+                if field in values:
+                    values[field] = np.zeros_like(values[field])
+
+            if inSteps:
+                order = CONFIGURATIONS[configuration][2]
+                found = predict_in_steps(of, order, values)
+            else:
+                found = results(device, values)
+            expected = results(host, values)
+            # what the host hands from the first of the two kernels to the second
+            expected.pop("volumeFused", None)
+            found.pop("dQ(0)", None)
+            assert_same(found, expected)
+            compared += 1
+    assert compared > 0
+
+
+@pytest.mark.parametrize("configuration", CONFIGURATIONS)
+def test_the_faces_of_a_cell_in_one_kernel(kernels, configuration):
+    of = kernels[configuration]
+
+    traces = of["::gpu_faceTraces"]
+    values = values_of(traces)
+    found = results(traces, values)
+    for face in range(4):
+        host = of[f"::_faceTrace_{face}"]
+        host = results(host, values_of(host))["faceTrace"]
+        if "faceTracesBlock" in found:
+            device = found["faceTracesBlock"][..., face]
+        else:
+            device = found[f"faceTraces({face})"]
+        assert_same({"faceTrace": device}, {"faceTrace": host})
+
+    correctors = of["::gpu_faceCorrectors"]
+    values = values_of(correctors)
+    ((target, device),) = results(correctors, values).items()
+    for face in range(4):
+        # one after the other into the same field
+        host = of[f"::_faceCorrector_{face}"]
+        operands = {
+            name: values[of_face(name, face)]
+            for name, tensor in tensors(host).items()
+            if not tensor.temporary
+        }
+        values[target] = results(host, values_of(host, **operands))[target]
+    assert_same({target: device}, {target: values[target]})

@@ -24,9 +24,7 @@ configuration. The companion samples the material as the one of
 ``MATERIAL_NODAL`` does, and assembles its operator at the samples. A material
 that does not vary is carried as samples that agree. A curved face can lie
 between any two media, as a plane one (see :doc:`interface-flux`). On a GPU, the
-companions need ``DEVICE_CODEGEN=tensorforge``, and the poroelastic
-configurations go without one, as with ``MATERIAL_NODAL``: their predictor at
-the samples takes more shared memory than a block has.
+companions need ``DEVICE_CODEGEN=tensorforge``, as with ``MATERIAL_NODAL``.
 
 A run names the configurations as before. A curved cell of the mesh computes in
 the companion of its configuration, and so does the cell on the other side of a
@@ -365,7 +363,6 @@ What is not done
 - The fault output on a curved face: its points are on the face and take the
   frame of the quadrature point they read the fault at, but the triangles the
   elementwise output writes at order zero are plane between their corners.
-- The poroelastic companion on a GPU (see above).
 - ``MATERIAL_OPERATOR=factored``, which would fold the metric at every
   application.
 

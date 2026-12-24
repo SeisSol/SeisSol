@@ -524,6 +524,7 @@ def main():
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
+        "predictorLevel",
         "spaceTimePredictor",
         "surfaceNormal",
         "surfaceStress",
@@ -855,6 +856,14 @@ def main():
                 # the faces of a fault between two configurations
                 "dynamicRupture::faultStateTrace",
                 "fromFaultCanonical",
+                # the predictor on the device: the derivatives in time, or in
+                # space and time at once, by one kernel or a chain of them
+                "gpu_derivative",
+                "gpu_spaceTimePredictor",
+                "gpu_predictorStart",
+                "gpu_predictorOperator",
+                "gpu_predictorSystem",
+                "gpu_predictorFinish",
                 # the plasticity on the device: one kernel, or a chain of them
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",

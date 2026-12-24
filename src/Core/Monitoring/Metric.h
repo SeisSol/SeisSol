@@ -80,20 +80,27 @@ struct PerformanceEstimate {
                                T::outboundBytes(kargs...) + T::inboundBytes(kargs...)};
   }
 
-  /// The estimate of a kernel that a device build runs as its twin `DeviceT`: the hardware FLOP
-  /// and the kernel bytes of the kernel that runs where KernelHardwareFlopSource says so. The
-  /// nonzero FLOP stay those of the host kernel: the operation they count is the same in every
-  /// build, and the device kernels count it in the layout their code generator chose, so builds
-  /// with different code generators would differ in how much useful work they did. Called through
-  /// SEISSOL_KERNEL_ESTIMATE.
-  template <typename HostT, typename DeviceT, typename... Args>
-  constexpr static auto fromKernels(Args... kargs) -> PerformanceEstimate {
-    auto estimate = fromKernel<HostT>(kargs...);
+  /// The estimate of a computation that a device build carries out with other kernels, whose
+  /// estimate is `device`: the hardware FLOP and the kernel bytes of the kernels that run where
+  /// KernelHardwareFlopSource says so. The nonzero FLOP stay those of the host kernels: the
+  /// operation they count is the same in every build, and the device kernels count it in the layout
+  /// their code generator chose, so builds with different code generators would differ in how much
+  /// useful work they did.
+  [[nodiscard]] constexpr auto runAs(const PerformanceEstimate& device) const
+      -> PerformanceEstimate {
+    auto estimate = *this;
     if constexpr (KernelHardwareFlopSource == HardwareFlopSource::DeviceKernels) {
-      estimate.hardwareFlop = DeviceT::hardwareFlops(kargs...);
-      estimate.kernelBytes = DeviceT::outboundBytes(kargs...) + DeviceT::inboundBytes(kargs...);
+      estimate.hardwareFlop = device.hardwareFlop;
+      estimate.kernelBytes = device.kernelBytes;
     }
     return estimate;
+  }
+
+  /// The estimate of a kernel that a device build runs as its twin `DeviceT` (runAs). Called
+  /// through SEISSOL_KERNEL_ESTIMATE.
+  template <typename HostT, typename DeviceT, typename... Args>
+  constexpr static auto fromKernels(Args... kargs) -> PerformanceEstimate {
+    return fromKernel<HostT>(kargs...).runAs(fromKernel<DeviceT>(kargs...));
   }
 };
 

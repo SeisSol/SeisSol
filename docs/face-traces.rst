@@ -220,6 +220,11 @@ poroelastic one in another configuration, plasticity, a Dirichlet face and the
 dynamic rupture cases included; to 2.4e-11 for the rate-and-state fault with
 thermal pressurization, whose friction carries round-off further.
 
+On a GPU (CUDA, TensorForge), every medium passes the verification suite, with the
+receivers of the host (see the checks in :doc:`weight-adjusted-cells`), and the
+dynamic rupture benchmark TPV5 at order 6 in single precision gives what it gives
+on the CPU, for the elastic and for the viscoelastic medium.
+
 What is not done
 ----------------
 
@@ -232,10 +237,3 @@ What is not done
   makes of the cell's own trace on such a face, which the scalars of the face
   would then take point by point as the trace of a neighbour, would take the
   material there, for a buffer per such face.
-- The poroelastic medium on a GPU: the generator writes no kernels for it. On a
-  GPU (CUDA, TensorForge), a build of the elastic medium at order 4 in single
-  precision passes its tests and the verification suite, and the dynamic rupture
-  benchmark TPV5 at order 6 in single precision gives what it gives on the CPU,
-  for the elastic and for the viscoelastic medium; before the move onto the
-  configurations, the elastic medium ran TPV5 on a GPU with the Dubiner and the
-  Bernstein basis, with energies that agreed with those of the CPU by eye.

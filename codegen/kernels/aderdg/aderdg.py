@@ -542,9 +542,11 @@ class ADERDGBase(ABC):
         # Where the metric is one per cell, the operator splits into a constant
         # part and the material (_configureLeftFactor). In a curved cell the
         # metric varies from point to point as the material does, and the two
-        # form the operator at every point together (_configurePointOperator).
+        # form the operator at every point together (_configurePointOperator),
+        # unless the solver applies the metric to the derivatives there
+        # (metricAtPoints).
         self.leftFactor = not self.curvilinear
-        if self.leftFactor:
+        if self.leftFactor or self.metricAtPoints():
             self._configureLeftFactor(entries, count, starSpp, npoints)
         else:
             self._configurePointOperator(entries, count, starSpp, npoints)
@@ -556,6 +558,20 @@ class ADERDGBase(ABC):
         self.interface = interfaceflux.InterfaceFlux(self)
         self._configureWeightAdjust()
         self._configureNodalSource(kwargs)
+
+    def metricAtPoints(self):
+        """Whether the derivatives of a curved cell get its metric at the sample
+        points, before the material, rather than an operator formed there of
+        both.
+
+        The operator of a direction at a point has as many entries as the
+        material reaches in any direction, 24 for an elastic medium and 54 for a
+        porous one, and a cell needs one per direction and point. The metric
+        instead sends the entries of the derivatives to the groups of the
+        operator (_configureLeftFactor), each of them once: 18 and 24 per
+        direction, with the material after that. That takes less work for a
+        porous medium, and none of it has to be kept."""
+        return False
 
     def _configurePointOperator(self, entries, count, starSpp, npoints):
         """Sets up the operator formed at every sample point of a curved cell:
@@ -642,6 +658,31 @@ class ADERDGBase(ABC):
             spp=unit,
             addressing=AddressingMode.IMMEDIATE,
         )
+        # the same for one physical direction, and the unit vector that picks
+        # the column of that direction out of the rows of the inverse Jacobian
+        # at the points (_metricProduct)
+        self.leftUnitOf = [
+            Tensor(
+                f"leftUnitOf({physical})",
+                (quantities, self.leftGroups),
+                spp={
+                    (row, group): value
+                    for (dim, row, group), value in unit.items()
+                    if dim == physical
+                },
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            for physical in range(3)
+        ]
+        self.physicalDirection = [
+            Tensor(
+                f"physicalDirection({physical})",
+                (3,),
+                spp={(physical,): "1.0"},
+                addressing=AddressingMode.IMMEDIATE,
+            )
+            for physical in range(3)
+        ]
         unitPattern = np.zeros((quantities, self.leftGroups), dtype=bool)
         for _, row, group in unit:
             unitPattern[row, group] = True
@@ -2009,6 +2050,26 @@ class ADERDGBase(ABC):
             temporary=True,
         )
 
+    @contextmanager
+    def factoredOperator(self, enabled=True):
+        """Lets a kernel apply the coefficients of the material one after the
+        other wherever it applies the operator, also in a build that asks for
+        the operator at the points (nodalAssembly): what is folded there has to
+        be kept through the kernel, and a device has little room for that."""
+        previous = getattr(self, "_factoredOperator", False)
+        self._factoredOperator = enabled
+        try:
+            yield
+        finally:
+            self._factoredOperator = previous
+
+    def assemblesOperator(self):
+        """Whether the kernel being built folds the coefficients of the material
+        into the operator at the sample points once (nodalAssembly)."""
+        return self.nodalOperatorAssembled and not getattr(
+            self, "_factoredOperator", False
+        )
+
     def nodalAssembly(self):
         """Folds the Jacobian rows into the operator, once per kernel.
 
@@ -2024,13 +2085,17 @@ class ADERDGBase(ABC):
         """
         if not self.nodalMaterial:
             return []
-        if self.leftFactor:
-            statements = [
-                self.leftUnitFolded[dim]["qu"]
-                <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
-                for dim in range(3)
-            ]
-            if self.nodalOperatorAssembled:
+        if self.leftFactor or self.metricAtPoints():
+            statements = (
+                [
+                    self.leftUnitFolded[dim]["qu"]
+                    <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
+                    for dim in range(3)
+                ]
+                if self.leftFactor
+                else []
+            )
+            if self.assemblesOperator():
                 folded = None
                 for a, coefficient in enumerate(self.nodalCoefficients):
                     term = coefficient["n"] * self.leftStructure[a]["up"]
@@ -2089,6 +2154,10 @@ class ADERDGBase(ABC):
         product = self.definedOnce(product)
         if self.leftFactor:
             statements = self._leftProduct(source, operators, spectator, product)
+        elif self.metricAtPoints():
+            statements = self._metricProduct(
+                source, operators, spectator, valuesPrototype, product
+            )
         else:
             statements = []
             for dim in range(3):
@@ -2143,7 +2212,45 @@ class ADERDGBase(ABC):
             values["nu" + spectator]
             <= self.operatorEval["nk"] * modal["ku" + spectator],
         ]
-        if self.nodalOperatorAssembled:
+        return statements + self._materialProduct(values, spectator, product)
+
+    def _metricProduct(self, source, operators, spectator, valuesPrototype, product):
+        """The operator times the derivative at the sample points of a cell
+        whose metric varies inside it, without the operator (metricAtPoints): the
+        derivative of the field in every reference direction, read at the
+        points, goes into the groups with the row of the inverse Jacobian there,
+        and then comes the material."""
+        extents = self._fieldShape(product)[2:]
+        prototype = self._leftValues(spectator, extents)
+        statements = []
+        groups = None
+        for dim in range(3):
+            values = self.definedOnce(valuesPrototype)
+            statements.append(
+                values["nq" + spectator]
+                <= self.operatorEval["nk"]
+                * operators[dim][self.t("kl")]
+                * source["lq" + spectator]
+            )
+            # one temporary per direction in a kernel that writes each once: the
+            # one before ends here
+            total = None if groups is None else groups["nu" + spectator]
+            groups = self.definedOnce(prototype)
+            for physical in range(3):
+                term = (
+                    self.referenceGradients[dim]["nj"]
+                    * self.physicalDirection[physical]["j"]
+                    * (values["nq" + spectator] * self.leftUnitOf[physical]["qu"])
+                )
+                total = term if total is None else total + term
+            statements.append(groups["nu" + spectator] <= total)
+        return statements + self._materialProduct(groups, spectator, product)
+
+    def _materialProduct(self, values, spectator, product):
+        """The groups of the operator at the sample points against the material
+        there (_configureLeftFactor)."""
+        statements = []
+        if self.assemblesOperator():
             terms = [values["nu" + spectator] * self.leftAtPoint["nup"]]
         else:
             terms = [
