@@ -631,19 +631,21 @@ void EnergyOutput::printEnergies() {
     if (shouldComputeVolumeEnergies()) {
       if (shouldPrint(totalElasticEnergy)) {
         logInfo() << std::setprecision(outputPrecision) << fusedPrefix.c_str()
-                  << approxPrefix.c_str() << "Elastic energy (total, % kinematic, % potential): "
+                  << approxPrefix.c_str()
+                  << "Elastic mechanical energy (total, % kinetic, % strain): "
                   << UnitEnergy.formatScientific(totalElasticEnergy, {}, outputPrecision).c_str()
                   << "," << ratioElasticKinematic << "% ," << ratioElasticPotential << "%";
       }
       if (shouldPrint(totalAcousticEnergy)) {
         logInfo() << std::setprecision(outputPrecision) << fusedPrefix.c_str()
-                  << approxPrefix.c_str() << "Acoustic energy (total, % kinematic, % potential): "
+                  << approxPrefix.c_str()
+                  << "Acoustic mechanical energy (total, % kinetic, % potential): "
                   << UnitEnergy.formatScientific(totalAcousticEnergy, {}, outputPrecision).c_str()
                   << "," << ratioAcousticKinematic << "% ," << ratioAcousticPotential << "%";
       }
       if (shouldPrint(energiesStorage_.gravitationalEnergy(sim))) {
         logInfo() << std::setprecision(outputPrecision) << fusedPrefix.c_str()
-                  << approxPrefix.c_str() << "Gravitational energy:"
+                  << approxPrefix.c_str() << "Gravitational potential energy:"
                   << UnitEnergy
                          .formatScientific(
                              energiesStorage_.gravitationalEnergy(sim), {}, outputPrecision)
@@ -724,13 +726,13 @@ void EnergyOutput::writeEnergies(double time) {
   for (size_t sim = 0; sim < multisim::NumSimulations; sim++) {
     const std::string fusedSuffix = std::to_string(sim);
     if (shouldComputeVolumeEnergies()) {
-      out_ << time << ",gravitational_energy," << fusedSuffix << ","
+      out_ << time << ",gravitational_potential_energy," << fusedSuffix << ","
            << energiesStorage_.gravitationalEnergy(sim) << "\n"
-           << time << ",acoustic_energy," << fusedSuffix << ","
+           << time << ",acoustic_potential_energy," << fusedSuffix << ","
            << energiesStorage_.acousticEnergy(sim) << "\n"
            << time << ",acoustic_kinetic_energy," << fusedSuffix << ","
            << energiesStorage_.acousticKineticEnergy(sim) << "\n"
-           << time << ",elastic_energy," << fusedSuffix << ","
+           << time << ",elastic_strain_energy," << fusedSuffix << ","
            << energiesStorage_.elasticEnergy(sim) << "\n"
            << time << ",elastic_kinetic_energy," << fusedSuffix << ","
            << energiesStorage_.elasticKineticEnergy(sim) << "\n"

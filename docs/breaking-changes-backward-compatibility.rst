@@ -244,6 +244,28 @@ The build type and the architecture are no part of the names any more. ``CUSTOM_
 appends a text to them, e.g. to install builds for CPUs and for GPUs next to each other.
 ``NEW_BINARY_NAMING=OFF`` keeps the former names.
 
+The names of the energies
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+Three quantities of the energy output (``<prefix>-energy.csv``) were named after a sum of which they
+are only one part. They carry the name of what they contain now (see :ref:`energy_output`); the
+values are unchanged.
+
++--------------------------+------------------------------------+
+| old                      | new                                |
++==========================+====================================+
+| ``elastic_energy``       | ``elastic_strain_energy``          |
++--------------------------+------------------------------------+
+| ``acoustic_energy``      | ``acoustic_potential_energy``      |
++--------------------------+------------------------------------+
+| ``gravitational_energy`` | ``gravitational_potential_energy`` |
++--------------------------+------------------------------------+
+
+The log follows: ``Elastic mechanical energy``, ``Acoustic mechanical energy`` and ``Gravitational
+potential energy``, with ``kinetic`` for the share that was printed as ``kinematic``.
+
 The XDMF output of fused simulations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
