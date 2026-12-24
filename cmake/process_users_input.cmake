@@ -509,18 +509,13 @@ if (WITH_GPU)
     list(JOIN AUTO_DEVICE_CODEGEN "," DEVICE_CODEGEN)
     message(STATUS "DEVICE_CODEGEN are: ${DEVICE_CODEGEN}")
 
-    if (MATERIAL_NODAL AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
+    if ((MATERIAL_NODAL OR CURVILINEAR) AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
         message(FATAL_ERROR
-            "MATERIAL_NODAL=ON on a GPU needs DEVICE_CODEGEN=tensorforge: the kernels that "
+            "MATERIAL_NODAL=ON and CURVILINEAR=ON on a GPU need DEVICE_CODEGEN=tensorforge: the kernels that "
             "form the operator at the samples have been generated and checked with "
             "tensorforge only, and the explicit Taylor-sum kernel the other generators "
             "enable assumes that every derivative is narrower than the last, which it is "
             "not where the material varies inside a cell.")
-    endif()
-    if (CURVILINEAR)
-        message(FATAL_ERROR
-            "CURVILINEAR=ON is not available on a GPU: a curved face carries its rotation "
-            "per node, and no device kernel has been generated or checked for that yet.")
     endif()
     if (SEISSOL_FACTORED_STAR STREQUAL "on" AND NOT ("tensorforge" IN_LIST AUTO_DEVICE_CODEGEN))
         # the kernels and the host have to agree, so this has to happen before

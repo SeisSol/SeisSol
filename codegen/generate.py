@@ -520,7 +520,6 @@ def main():
         "dQext",
         "exteriorMap",
         "exteriorOffset",
-        "exteriorScale",
         "faceNormal",
         "fluxBuffer",
         "interfaceFlux",
@@ -848,8 +847,7 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
-                "exteriorFlux",
-                "surfacePressure",
+                "gpu_splitVolume",
                 # only where the material varies inside a cell, or a cell is
                 # curved, next to a medium of another kind
                 "coupledCorrector",

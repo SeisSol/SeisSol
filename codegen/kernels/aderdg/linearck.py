@@ -78,8 +78,13 @@ class LinearCK(ADERDGBase):
         (chainDropsDegree), every derivative the chain forms is exact: A dQ(k)
         is dQ(k + 1), and the volume term is the sum of power(k) dQ(k + 1), the
         time integral of the time derivative -- the Taylor expansion at the end
-        of the step less the field at its start."""
-        return self.narrowsDerivatives() or self.chainDropsDegree()
+        of the step less the field at its start.
+
+        A cell that may be curved takes another form of the volume term, which
+        no chain forms (addSplitVolume)."""
+        return not self.curvilinear and (
+            self.narrowsDerivatives() or self.chainDropsDegree()
+        )
 
     def volumeStatements(self):
         """The volume term, applied to the time integral and added to the
@@ -239,20 +244,21 @@ class LinearCK(ADERDGBase):
         )
 
     def addLocal(self, generator, targets):
-        self.addSplitVolume(generator, targets, self.sourceTerm(self.I, self.Q))
+        self.addSplitVolume(generator, targets, lambda: self.sourceTerm(self.I, self.Q))
 
         for target in targets:
             name_prefix = generate_kernel_name_prefix(target)
-            # a device kernel writes each temporary once, see singleDefinitions
-            if not self.predictorAppliesVolume(target):
-                with self.singleDefinitions(target == "gpu"):
-                    if self.fusesVolume(target):
-                        # the derivative kernel formed the volume term already
-                        volumeFused, _ = self.volumeFused()
-                        volumeExpr = [self.Q["kp"] <= self.Q["kp"] + volumeFused["kp"]]
-                    else:
-                        volumeExpr = self.starAssembly() + self.volumeStatements()
-                    generator.add(f"{name_prefix}volume", volumeExpr, target=target)
+            if target == "cpu":
+                # the device has none: its predictor applies the volume term
+                # (predictorAppliesVolume), or a kernel of its own does where a
+                # cell may be curved (addSplitVolume)
+                if self.fusesVolume(target):
+                    # the derivative kernel formed the volume term already
+                    volumeFused, _ = self.volumeFused()
+                    volumeExpr = [self.Q["kp"] <= self.Q["kp"] + volumeFused["kp"]]
+                else:
+                    volumeExpr = self.starAssembly() + self.volumeStatements()
+                generator.add(f"{name_prefix}volume", volumeExpr, target=target)
 
             localFluxNodalPrefetch = lambda i: (
                 self.I if i == 0 else (self.Q if i == 1 else None)

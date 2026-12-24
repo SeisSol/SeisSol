@@ -329,27 +329,39 @@ class LinearCKAnelastic(ADERDGBase):
             with self.singleDefinitions(target == "gpu"):
                 name_prefix = generate_kernel_name_prefix(target)
 
-                if not self.predictorAppliesVolume(target):
+                if target == "cpu":
+                    # the device has none: its predictor applies the volume term
+                    # (predictorAppliesVolume), or a kernel of its own does
+                    # where a cell may be curved (addSplitVolume)
                     generator.add(
                         f"{name_prefix}volumeExt",
                         self.starAssembly() + self.volumeStatements(),
                         target=target,
                     )
 
-                local_ops = [
-                    self.Qane["kpm"]
-                    <= self.Qane["kpm"]
-                    + self.w["m"]
-                    * self.Qext["kp"].subslice(
-                        "p",
-                        self.numQuantities(),
-                        self.numExtendedQuantities(),
-                    )
-                    + self.Iane["kpl"] * self.W["lm"],
-                    self.Q["kp"]
-                    <= self.Q["kp"]
-                    + self.Qext["kp"].subslice("p", 0, self.numQuantities()),
-                ] + self.anelasticSource(self.Iane, self.Q)
+                if self.curvilinear:
+                    # the volume term and the fluxes of the faces of such a cell
+                    # come with its flux buffer, in the neighbour integral
+                    local_ops = [
+                        self.Qane["kpm"]
+                        <= self.Qane["kpm"] + self.Iane["kpl"] * self.W["lm"]
+                    ]
+                else:
+                    local_ops = [
+                        self.Qane["kpm"]
+                        <= self.Qane["kpm"]
+                        + self.w["m"]
+                        * self.Qext["kp"].subslice(
+                            "p",
+                            self.numQuantities(),
+                            self.numExtendedQuantities(),
+                        )
+                        + self.Iane["kpl"] * self.W["lm"],
+                        self.Q["kp"]
+                        <= self.Q["kp"]
+                        + self.Qext["kp"].subslice("p", 0, self.numQuantities()),
+                    ]
+                local_ops += self.anelasticSource(self.Iane, self.Q)
                 generator.add(
                     f"{name_prefix}local",
                     self.overLayer(target, local_ops),

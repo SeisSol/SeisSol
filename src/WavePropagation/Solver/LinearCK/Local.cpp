@@ -166,7 +166,9 @@ void Local<Cfg>::computeBatchedIntegral(
 #ifdef ACL_DEVICE
 
   using namespace seissol::recording;
-  // The predictor has added the volume term to the field already (Spacetime::computeBatchedAder).
+  // The predictor has added the volume term to the field already (Spacetime::computeBatchedAder),
+  // except where the cells may be curved: these form theirs below, through their weight
+  // (CurvedSplit).
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
 
   // the boundary kernels below run on the same temporary memory
@@ -185,6 +187,8 @@ void Local<Cfg>::computeBatchedIntegral(
   // the trace of the time integral on every face, which the corrector of the cell reads together
   // with the one its neighbor writes there
   kernels::writeFaceTracesBatched<Cfg>(deviceFaceTracesKernelPrototype_, dataTable, runtime);
+
+  curvedSplit_.applyBatched(dataTable, runtime);
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the boundary conditions of the face that the local integral computes

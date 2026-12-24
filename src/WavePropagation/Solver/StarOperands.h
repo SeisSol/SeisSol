@@ -300,10 +300,10 @@ void bindFaultFluxOperands(KernelT& krnl, const Real<Cfg>* fluxSolver) {
 }
 
 /// Hands a kernel that takes the values at the points of a fault face into the coordinates of the
-/// fault the rotation of the face (DRGodunovData::dataTinvT): one for the face, or one per point
-/// where the face may be curved.
-template <typename Cfg, typename KernelT, typename RealT>
-void bindFaultRotation(KernelT& krnl, const RealT* rotation) {
+/// fault the rotation of the face (DRGodunovData::dataTinvT), or a batch of kernels those of their
+/// faces: one for the face, or one per point where the face may be curved.
+template <typename Cfg, typename KernelT, typename PtrT>
+void bindFaultRotation(KernelT& krnl, PtrT rotation) {
   if constexpr (Curvilinear<Cfg>) {
     krnl.TinvTPoints = rotation;
   } else {

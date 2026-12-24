@@ -861,6 +861,22 @@ class ADERDGBase(ABC):
             "splitFluxRef", (npoints, columns), over((npoints, columns), weakColumns)
         )
 
+    def sumInto(self, statements, result, terms, first=None):
+        """Appends to `statements` what makes `result` the sum of `first`, where
+        there is one, and the `terms`: a statement per term, or one for all of
+        them in a kernel that writes each temporary once (singleDefinitions). A
+        generator of the terms may append what each term needs itself, as they
+        are taken one after the other."""
+        once = getattr(self, "_singleDefinitions", False)
+        total = first
+        for term in terms:
+            total = term if total is None else total + term
+            if not once:
+                statements.append(result <= total)
+                total = result
+        if once:
+            statements.append(result <= total)
+
     def splitVolumeStatements(self, source, target):
         """The volume term of a curved cell in the split form, added to
         `target`, from the time integral `source` (_configureCurvedSplit).
@@ -874,63 +890,74 @@ class ADERDGBase(ABC):
         derivative of the test functions of that direction (kDivM)."""
         statements = []
         physical = self.definedOnce(self.splitPhysical)
-        for dim in range(3):
-            gradient = self.definedOnce(self.splitGradient)
-            statements.append(
-                gradient["nq"]
-                <= self.operatorEval["nk"]
-                * self.db.kDivMT[dim][self.t("kl")]
-                * source["lr"]
-                * self.splitStrongInputs["rq"]
-            )
-            term = self.referenceGradients[dim]["nj"] * gradient["nq"]
-            statements.append(
-                physical["jnq"] <= (term if dim == 0 else physical["jnq"] + term)
-            )
-        rate = self.definedOnce(self.splitRate)
-        statements += [
-            rate["np"]
-            <= self.jacobian["n"] * physical["jnq"] * self.splitStrongStructure["jqp"],
-            target["kp"] <= target["kp"] + self.operatorProject["kn"] * rate["np"],
-        ]
 
-        values = self.definedOnce(self.splitValues)
-        statements.append(
-            values["nq"]
-            <= self.operatorEval["nk"] * source["kr"] * self.splitWeakInputs["rq"]
-        )
-        flux = self.definedOnce(self.splitFlux)
-        statements.append(
-            flux["jnp"]
-            <= self.jacobian["n"] * values["nq"] * self.splitWeakStructure["jqp"]
-        )
-        for dim in range(3):
-            fluxOfDirection = self.definedOnce(self.splitFluxRef)
+        def derivatives():
+            for dim in range(3):
+                gradient = self.definedOnce(self.splitGradient)
+                statements.append(
+                    gradient["nq"]
+                    <= self.operatorEval["nk"]
+                    * self.db.kDivMT[dim][self.t("kl")]
+                    * source["lr"]
+                    * self.splitStrongInputs["rq"]
+                )
+                yield self.referenceGradients[dim]["nj"] * gradient["nq"]
+
+        def contributions():
+            rate = self.definedOnce(self.splitRate)
             statements.append(
-                fluxOfDirection["np"]
-                <= self.referenceGradients[dim]["nj"] * flux["jnp"]
+                rate["np"]
+                <= self.jacobian["n"]
+                * physical["jnq"]
+                * self.splitStrongStructure["jqp"]
+            )
+            yield self.operatorProject["kn"] * rate["np"]
+
+            values = self.definedOnce(self.splitValues)
+            flux = self.definedOnce(self.splitFlux)
+            statements.append(
+                values["nq"]
+                <= self.operatorEval["nk"] * source["kr"] * self.splitWeakInputs["rq"]
             )
             statements.append(
-                target["kp"]
-                <= target["kp"]
-                + self.db.kDivM[dim][self.t("kl")]
-                * self.operatorProject["ln"]
-                * fluxOfDirection["np"]
+                flux["jnp"]
+                <= self.jacobian["n"] * values["nq"] * self.splitWeakStructure["jqp"]
             )
+            for dim in range(3):
+                fluxOfDirection = self.definedOnce(self.splitFluxRef)
+                statements.append(
+                    fluxOfDirection["np"]
+                    <= self.referenceGradients[dim]["nj"] * flux["jnp"]
+                )
+                yield (
+                    self.db.kDivM[dim][self.t("kl")]
+                    * self.operatorProject["ln"]
+                    * fluxOfDirection["np"]
+                )
+
+        self.sumInto(statements, physical["jnq"], derivatives())
+        self.sumInto(statements, target["kp"], contributions(), target["kp"])
         return statements
 
-    def addSplitVolume(self, generator, targets, source=()):
-        """The kernel of the volume term of a curved cell (_configureCurvedSplit),
-        which the host has. `source` holds the statements of a source term which
-        the solver applies together with the volume term. The rate it gives needs
-        no weight, the Jacobian determinant cancels in it at every point, so it
-        goes to the field itself."""
-        if self.curvilinear and "cpu" in targets:
-            generator.add(
-                "splitVolume",
-                self.splitVolumeStatements(self.I, self.fluxBuffer) + list(source),
-                target="cpu",
-            )
+    def addSplitVolume(self, generator, targets, source=list):
+        """The kernel of the volume term of a curved cell
+        (_configureCurvedSplit). `source` forms the statements of a source term
+        which the solver applies together with the volume term. The rate it gives
+        needs no weight, the Jacobian determinant cancels in it at every point,
+        so it goes to the field itself."""
+        if not self.curvilinear:
+            return
+        for target in targets:
+            # a device kernel writes each temporary once, see singleDefinitions
+            with self.singleDefinitions(target == "gpu"):
+                generator.add(
+                    f"{generate_kernel_name_prefix(target)}splitVolume",
+                    self.overLayer(
+                        target,
+                        self.splitVolumeStatements(self.I, self.fluxBuffer) + source(),
+                    ),
+                    target=target,
+                )
 
     def _configureNodalSource(self, kwargs):
         """The tensors a source term needs where the material varies inside a
@@ -2420,7 +2447,9 @@ class ADERDGBase(ABC):
         """Whether the predictor of a target applies the volume term of the
         corrector itself, so that the target has no volume kernel: on the
         device, which keeps nothing per cell between the kernels of a batch
-        but what the cells hold.
+        but what the cells hold. A cell that may be curved forms its volume term
+        in another form, from the time integral, in a kernel of its own on every
+        target (addSplitVolume).
 
         The volume term is a step of the chain applied to the time integral
         (volumeDerivatives), through the operators the predictor has put
@@ -2431,7 +2460,7 @@ class ADERDGBase(ABC):
         receivers gather it before the predictor runs, the traces and the
         conditions of the boundary read the time integral, the displacement of
         a free surface the derivatives."""
-        return target == "gpu"
+        return target == "gpu" and not self.curvilinear
 
     def sourceTerm(self, source, target):
         """The source term added to a target, in whichever shape this build

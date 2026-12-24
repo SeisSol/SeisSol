@@ -13,65 +13,70 @@ from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.util import tensor_collection_from_constant_expression
 
 
-def addExteriorFlux(generator, aderdg, averageNormalDisplacement, weight):
-    """The conditions that state what is outside of a cell as an affine map of
-    what is inside, the free surface with gravity and the Dirichlet condition,
-    where the cell may be curved.
+def curvedConditionFluxes(aderdg, averageNormalDisplacement, weight, dt):
+    """The fluxes of the conditions that state what is outside of a cell as an
+    affine map of what is inside, the Dirichlet condition and the free surface
+    with gravity, where the cell may be curved: the statements of each, as
+    functions of the face.
 
     The coordinates of the face, in which such a map is mostly stated, turn along
     a curved face, so that no one matrix per face applies it. The face holds the
     condition at every point instead, as what the state outside has in the
     interface variables there (interfaceflux.py):
 
-        y_ext = exteriorMap q + exteriorScale exteriorOffset ,
+        y_ext = exteriorMap q + s exteriorOffset ,
 
-    q the time integral of the state of the cell there, and exteriorScale what
-    the constant part of the condition weighs over the step: the length of the
-    step, or the pressure of the displaced surface (surfacePressure), `weight`
-    times the displacement `averageNormalDisplacement`, integrated over the step,
-    which the predictor gives at the nodes of the face. The matrix of the face
-    takes that state into the flux as it does the one of a neighbor. The
-    corrector of the face reads zeros there and adds the part of the cell's own
-    trace.
+    q the time integral of the state of the cell there, and s what the constant
+    part of the condition weighs over the step: the length of the step, `dt`, or
+    the pressure of the displaced surface, `weight` times the displacement
+    `averageNormalDisplacement`, integrated over the step, which the predictor
+    gives at the nodes of the face. The matrix of the face takes that state into
+    the flux as it does the one of a neighbor. The corrector of the face reads
+    zeros there and adds the part of the cell's own trace.
     """
     interface = aderdg.interface
     quantities = aderdg.numQuantities()
 
-    def perSimulation(name, shape):
-        return OptionalDimTensor(
-            name, aderdg.Q.optName(), aderdg.Q.optSize(), aderdg.Q.optPos(), shape
-        )
-
     exteriorMap = Tensor("exteriorMap", (interface.nodes, quantities, interface.count))
-    exteriorOffset = perSimulation("exteriorOffset", (interface.nodes, interface.count))
-    exteriorScale = perSimulation("exteriorScale", (interface.nodes,))
-    values = aderdg.nodalTemporary("exteriorValues", (interface.nodes, quantities))
-    variables = aderdg.nodalTemporary(
+    exteriorOffset = OptionalDimTensor(
+        "exteriorOffset",
+        aderdg.Q.optName(),
+        aderdg.Q.optSize(),
+        aderdg.Q.optPos(),
+        (interface.nodes, interface.count),
+    )
+    pressurePrototype = aderdg.nodalTemporary("exteriorPressure", (interface.nodes,))
+    valuesPrototype = aderdg.nodalTemporary(
+        "exteriorValues", (interface.nodes, quantities)
+    )
+    variablesPrototype = aderdg.nodalTemporary(
         "exteriorVariables", (interface.nodes, interface.count)
     )
     toPoints = aderdg.traceToFace[aderdg.t("nl")]
 
-    generator.addFamily(
-        "exteriorFlux",
-        simpleParameterSpace(4),
-        lambda face: [
+    def flux(face, scale):
+        values = aderdg.definedOnce(valuesPrototype)
+        variables = aderdg.definedOnce(variablesPrototype)
+        return [
             values["nq"] <= toPoints * aderdg.faceTrace["lq"],
             variables["nk"]
-            <= exteriorMap["nqk"] * values["nq"]
-            + exteriorScale["n"] * exteriorOffset["nk"],
-        ]
-        + interface.exteriorState(face, variables, aderdg.extendedQTensor()),
-        target="cpu",
-    )
-    generator.add(
-        "surfacePressure",
-        exteriorScale["n"]
-        <= weight
-        * toPoints
-        * aderdg.db.MV2nTo2m[aderdg.t("lm")]
-        * averageNormalDisplacement["m"],
-        target="cpu",
-    )
+            <= exteriorMap["nqk"] * values["nq"] + scale * exteriorOffset["nk"],
+        ] + interface.exteriorState(face, variables, aderdg.extendedQTensor())
+
+    def dirichletFlux(face):
+        return flux(face, dt)
+
+    def freeSurfaceGravityFlux(face):
+        pressure = aderdg.definedOnce(pressurePrototype)
+        return [
+            pressure["n"]
+            <= weight
+            * toPoints
+            * aderdg.db.MV2nTo2m[aderdg.t("lm")]
+            * averageNormalDisplacement["m"]
+        ] + flux(face, pressure["n"])
+
+    return dirichletFlux, freeSurfaceGravityFlux
 
 
 def addKernels(
@@ -228,19 +233,26 @@ def addKernels(
             * aderdg.AminusT["op"]
         )
 
-        generator.addFamily(
-            f"{name_prefix}dirichletFlux",
-            simpleParameterSpace(4),
-            dirichlet_flux,
-            target=target,
-        )
+        if aderdg.curvilinear:
+            dirichlet_flux, fsg_flux = curvedConditionFluxes(
+                aderdg, averageNormalDisplacement, g2m * rho[""], dt
+            )
 
-        generator.addFamily(
-            f"{name_prefix}fsgFlux",
-            simpleParameterSpace(4),
-            fsg_flux,
-            target=target,
-        )
+        # a device kernel writes each temporary once, see singleDefinitions
+        with aderdg.singleDefinitions(target == "gpu"):
+            generator.addFamily(
+                f"{name_prefix}dirichletFlux",
+                simpleParameterSpace(4),
+                dirichlet_flux,
+                target=target,
+            )
+
+            generator.addFamily(
+                f"{name_prefix}fsgFlux",
+                simpleParameterSpace(4),
+                fsg_flux,
+                target=target,
+            )
 
         # Where the flux of a face is scalars at its points, the corrector reads
         # those for the cell's own side, and what the folds above add to its
@@ -262,9 +274,6 @@ def addKernels(
             folded_boundary_flux,
             target=target,
         )
-
-    if aderdg.curvilinear and "cpu" in targets:
-        addExteriorFlux(generator, aderdg, averageNormalDisplacement, g2m * rho[""])
 
     # To be used as Tinv in flux solver - this way we can save two rotations
     # for the Dirichlet boundary, as ghost cell dofs are already rotated.

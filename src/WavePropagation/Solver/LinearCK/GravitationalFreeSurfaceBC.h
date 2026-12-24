@@ -124,8 +124,6 @@ class GravitationalFreeSurfaceBc {
       auto** constantData =
           dataTable[key].get<real*>(inner_keys::Wp::Id::FSGData)->getDeviceDataPtr();
 
-      auto** tinvDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::Tinv)->getDeviceDataPtr();
-      auto** tDataPtrs = dataTable[key].get<real*>(inner_keys::Wp::Id::T)->getDeviceDataPtr();
       auto** derivativesPtrs =
           dataTable[key].get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr();
 
@@ -145,8 +143,17 @@ class GravitationalFreeSurfaceBc {
         kernel.dQ(i) = const_cast<const real**>(derivativesPtrs);
         kernel.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
       }
-      kernel.Tinv = const_cast<const real**>(tinvDataPtrs);
-      kernel.T = const_cast<const real**>(tDataPtrs);
+      const auto perFace = [&](auto id) {
+        return const_cast<const real**>(dataTable[key].template get<real*>(id)->getDeviceDataPtr());
+      };
+      if constexpr (Curvilinear<Cfg>) {
+        // the normal turns along a face that may be curved
+        kernel.surfaceNormal = perFace(inner_keys::Wp::Id::SurfaceNormal);
+        kernel.surfaceStress = perFace(inner_keys::Wp::Id::SurfaceStress);
+      } else {
+        kernel.Tinv = perFace(inner_keys::Wp::Id::Tinv);
+        kernel.T = perFace(inner_keys::Wp::Id::T);
+      }
       kernel.faceDisplacement = displacementsPtrs;
       kernel.Iint = integratedDisplacementNodalPtrs;
 

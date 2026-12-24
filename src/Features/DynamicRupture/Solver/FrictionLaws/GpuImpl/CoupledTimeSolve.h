@@ -531,13 +531,13 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
 
   // the imposed state and the slip, summed over the time points
   ImposedState<Cfg, Exec> contribution{};
+  const real timeWeight = timeLane ? args.timeWeights[k] : static_cast<real>(0);
   common::postcomputeImposedStateFromPointValues<Cfg, common::RangeType::GPU>(
-      contribution,
-      tractionResults,
-      impedances,
-      quantities,
-      timeLane ? args.timeWeights[k] : static_cast<real>(0),
-      pointIndex);
+      contribution, tractionResults, impedances, quantities, timeWeight, pointIndex);
+  if constexpr (FaultSubtractsOwnTrace<Cfg>) {
+    common::subtractOwnTracesFromPointValues<Cfg, common::RangeType::GPU>(
+        contribution, quantities, timeWeight, pointIndex);
+  }
   const real slipWeight = timeLane ? args.deltaT[k] : static_cast<real>(0);
   const real sumNormal = lanes.sum(contribution.plus[N][pointIndex]);
   const real sumTraction1 = lanes.sum(contribution.plus[T1][pointIndex]);
