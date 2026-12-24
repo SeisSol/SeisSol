@@ -404,6 +404,8 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Single precision                          | yes, on the host and on the GPU                  |
 +-------------------------------------------+--------------------------------------------------+
+| Fused simulations                         | no; a build with them stops at the configuration |
++-------------------------------------------+--------------------------------------------------+
 | Dynamic rupture                           | yes; the impedance of a point of the fault is a  |
 |                                           | matrix, formed from the state there in every     |
 |                                           | timestep (see below)                             |
