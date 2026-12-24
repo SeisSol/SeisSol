@@ -122,6 +122,8 @@ class Spec:
     # second order, by the midpoints of its edges on top of its vertices; 0
     # leaves the cells straight.
     bend: float = 0.0
+    # whether the fault planes bend along; they stay planes otherwise
+    bend_faults: bool = False
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -375,6 +377,16 @@ PRESETS["mat324-lts"] = Spec(
     planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
 )
 
+# a fault along the plane between the two groups, for the faults whose sides
+# compute in different configurations
+for _name, _base in (
+    ("matfault48", "mat48"),
+    ("periodic216-fault", "periodic216-halves"),
+    ("fault324-lts", "mat324-lts"),
+):
+    PRESETS[_name] = replace(PRESETS[_base], name=_name, faults=(("x", None),))
+del _name, _base
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of
@@ -394,11 +406,23 @@ del _name, _rotation
 
 # meshes of curved cells, for the configurations that hold them (CURVILINEAR):
 # the surfaces between the groups and the free surfaces of mat48 are curved as
-# well, a fault and the outflow planes about it stay planes
-BENT = ("mat48", "periodic162", "periodic216-halves", "fault1d")
-for _name in BENT:
-    PRESETS[f"{_name}-bent"] = replace(PRESETS[_name], name=f"{_name}-bent", bend=0.03)
-del _name
+# well. The fault between two groups bends along; those of the column of fault1d
+# and the outflow planes about it stay planes, for which the exact solution holds.
+BENT = {
+    "mat48": False,
+    "periodic162": False,
+    "periodic216-halves": False,
+    "fault1d": False,
+    "fault1d-bimaterial": False,
+    "fault1d-long-bimaterial": False,
+    "matfault48": True,
+    "periodic216-fault": True,
+}
+for _name, _faults in BENT.items():
+    PRESETS[f"{_name}-bent"] = replace(
+        PRESETS[_name], name=f"{_name}-bent", bend=0.03, bend_faults=_faults
+    )
+del _name, _faults
 
 
 # --------------------------------------------------------------------------
@@ -541,8 +565,8 @@ def _bend(spec, points):
     """The points of a mesh moved by its smooth displacement (Spec.bend): along
     each axis by a wave over the other two, of a period of the size of the mesh,
     so that both ends of a periodic mesh move alike. Free surfaces, and what
-    lies inside the mesh, bend along; a fault plane and an outer plane with
-    another condition stay planes."""
+    lies inside the mesh, bend along; an outer plane with another condition stays
+    a plane, and so does a fault plane, unless Spec.bend_faults is set."""
     size = np.asarray(spec.size, dtype=np.float64)
     position = (points - np.asarray(spec.resolved_origin())) / size
     tags = spec.boundary_tags()
@@ -556,7 +580,9 @@ def _bend(spec, points):
                 displacement *= np.sin(
                     2.0 * np.pi * position[:, other] + BEND_PHASES[axis][other]
                 )
-        still = [index / spec.cells[axis] for of, index in faults if of == axis]
+        still = []
+        if not spec.bend_faults:
+            still += [index / spec.cells[axis] for of, index in faults if of == axis]
         if not all(tags[f"{name}{end}"] in bending for end in ("min", "max")):
             displacement *= np.sin(np.pi * position[:, axis])
             still += [0.0, 1.0]

@@ -173,9 +173,11 @@ that state, from the one material of the cell; so such a face takes the material
 the cell for the cell's own part as well, and a state that is the same on both
 sides gives no flux. In curved cells these three are refused.
 
-**Dynamic rupture.** The two sides of a fault are of one configuration or its
-companions. The lift of a fault has a frame per face, or per point of a curved one,
-as before; a face of a companion lifts it without the material.
+**Dynamic rupture.** A fault gives each of its sides the traction and the velocity it
+imposes, whatever the medium on the other side, also where the two sides compute in
+different configurations (see :ref:`fault_between_configurations`). The lift of a
+fault has a frame per face, or per point of a curved one, as before; a face of a
+companion lifts it without the material.
 
 Checks
 ------
@@ -203,4 +205,4 @@ What is not done
   face is the same function of either side, and the impedances are symmetric);
   the kernels read all 36.
 - The conditions with a state outside on a curved face, see above.
-- Dynamic rupture between two configurations with different materials.
+- A fault between an anisotropic and a poroelastic solid.

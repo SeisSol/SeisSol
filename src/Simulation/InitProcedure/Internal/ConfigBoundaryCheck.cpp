@@ -8,18 +8,23 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/MPI.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <mpi.h>
 #include <sstream>
+#include <string>
 #include <utils/logger.h>
 #include <vector>
 
@@ -48,7 +53,7 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
           continue;
         }
         auto& boundary = boundaries[config * configCount + neighborConfig];
-        // a fault lies between cells of one configuration, a variant of it included
+        // the variants of a configuration are different ones to a fault
         if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
           boundary |= DynamicRuptureFace;
         }
@@ -62,6 +67,34 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
 
   Mpi::mpi.allreduceContainer(boundaries, MPI_BOR);
   return boundaries;
+}
+
+/// Why no fault can lie between cells of the configurations `first` and `second`, which are
+/// different; empty if one can.
+std::string obstacleToFault(ConfigId first, ConfigId second) {
+  for (const auto config : {first, second}) {
+    const bool supported = dispatchConfig(
+        config, [](auto cfg) { return model::MaterialOf<decltype(cfg)>::SupportsDR; });
+    if (!supported) {
+      return "a fault needs a solid on both sides";
+    }
+  }
+  if (isDeviceOn()) {
+    return "not supported on GPUs yet";
+  }
+  if (dr::faultConvertible(first, second)) {
+    return "";
+  }
+  const auto eitherIs = [&](model::MaterialType type) {
+    return configValue(first).materialType == type || configValue(second).materialType == type;
+  };
+  if (eitherIs(model::MaterialType::Anisotropic) && eitherIs(model::MaterialType::Poroelastic)) {
+    return "no friction law for a fault between an anisotropic and a poroelastic solid yet";
+  }
+  if (configValue(first).numSimulations != configValue(second).numSimulations) {
+    return "they fuse a different number of simulations";
+  }
+  return "the conversion of their traces is not generated";
 }
 
 } // namespace
@@ -97,8 +130,11 @@ void checkConfigBoundaries(LTS::Storage& storage) {
         problems << "\n  faces " << pair << ": they fuse a different number of simulations";
       }
       if ((boundary & DynamicRuptureFace) != 0) {
-        ++problemCount;
-        problems << "\n  dynamic rupture faces " << pair << ": not supported";
+        const auto obstacle = obstacleToFault(first, second);
+        if (!obstacle.empty()) {
+          ++problemCount;
+          problems << "\n  dynamic rupture faces " << pair << ": " << obstacle;
+        }
       }
       if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations &&
           !(kernels::deviceConvertible(first, second) &&

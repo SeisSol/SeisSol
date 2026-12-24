@@ -74,7 +74,9 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   /// the faces of the faults: of the plus side, in the layer of the copy cells where one of their
   /// sides is a ghost cell (see layoutDR()), in the order of the faults and of the copies; or all
   /// faces of a time cluster in its interior layer (see combineCopyInteriorDR()), by default where
-  /// its cells are in one layer as well
+  /// its cells are in one layer as well. A face computes in the configuration of one of its two
+  /// cells (see faultConfig()); the sides of the cells of this rank that compute in another one lie
+  /// in a storage of their own (FaultSides)
   void layoutFaces(const solver::FaceLayout& layout) override;
 
   [[nodiscard]] solver::FaceClusterFactory* faceClusters() override { return &clusters_.value(); }
@@ -136,6 +138,7 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   private:
   std::shared_ptr<seissol::initializer::parameters::DRParameters> parameters_;
   DynamicRupture::Storage storage_;
+  FaultSides::Storage sides_;
   output::FaultEnergies energies_;
   DynamicRupture::Backmap backmap_;
   std::unique_ptr<DynamicRupture> descriptor_;

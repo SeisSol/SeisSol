@@ -14,8 +14,6 @@
 #include "Core/Common/Real.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshTools.h"
-#include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
@@ -34,6 +32,7 @@
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
 #include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
@@ -47,7 +46,6 @@
 #include "WavePropagation/Solver/Setup.h"           // IWYU pragma: keep
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -70,11 +68,7 @@
 using namespace seissol::dr::misc::quantity_indices;
 
 namespace seissol::dr::output {
-void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
-                                LTS::Backmap& userWpBackmap,
-                                DynamicRupture::Storage& userDrStorage) {
-  wpStorage_ = &userWpStorage;
-  wpBackmap_ = &userWpBackmap;
+void ReceiverOutput::setLtsData(DynamicRupture::Storage& userDrStorage) {
   drStorage_ = &userDrStorage;
 }
 
@@ -87,37 +81,6 @@ std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
           drStorage_->info<DynamicRupture::DynStressTime>().index,
           drStorage_->info<DynamicRupture::Slip1>().index,
           drStorage_->info<DynamicRupture::Slip2>().index};
-}
-
-template <typename Derived>
-template <typename Cfg>
-void ReceiverOutputImpl<Derived>::getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                                                     std::size_t meshId,
-                                                     std::size_t copy,
-                                                     std::size_t side) {
-  const auto position = wpBackmap_->get(meshId, copy);
-  auto& layer = wpStorage_->layer(position.color);
-  // the traces of the time derivatives the cell writes on the fault face
-  assert(layer.var<LTS::CellInformation>()[position.cell].ltsSetup.faceBuffer(side) ==
-         BufferType::Derivatives);
-  // the cells next to a fault face compute in the configuration of the face
-  assert(layer.getIdentifier().config == configIdOf<Cfg>());
-
-  faceDerivatives = layer.var<LTS::FaceBuffers>(Cfg())[position.cell][side];
-}
-
-template <typename Derived>
-template <typename Cfg>
-void ReceiverOutputImpl<Derived>::getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                                                             std::size_t meshId,
-                                                             std::size_t copy,
-                                                             std::size_t side) {
-  const auto position = wpBackmap_->get(meshId, copy);
-  auto& layer = wpStorage_->layer(position.color);
-
-  faceDerivatives =
-      static_cast<const Real<Cfg>*>(layer.var<LTS::FaceNeighbors>()[position.cell][side]);
-  assert(faceDerivatives != nullptr);
 }
 
 void ReceiverOutput::gatherFaultOutput(const std::shared_ptr<ReceiverOutputData>& outputData,
@@ -301,8 +264,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     double indt) {
   using real = Real<Cfg>;
 
-  const auto& faultInfos = meshReader_->getFault();
-
   // the friction solve advances in the sub intervals of the time quadrature; the stored friction
   // state belongs to the last of them
   const auto frictionTime = seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(
@@ -313,12 +274,13 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
   return [this,
           outputData,
-          &faultInfos,
           outputType,
           slipRateOutputType,
           level,
           timeCoeffs,
           time,
+          dt,
+          indt,
           positionInStep,
           frictionTime](std::size_t faceId) {
     constexpr auto Variant = configIdOf<Cfg>();
@@ -340,8 +302,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     alignas(Alignment) double faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::size()]{};
     alignas(Alignment) double faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::size()]{};
 
-    const auto faceIndex = outFace.faultFaceIndex;
-
     LocalInfo<Cfg> local{};
 
     local.layer = &faceLayer;
@@ -357,39 +317,47 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         &local.layer->template var<DynamicRupture::WaveSpeedsPlus>(Cfg())[local.ltsId];
     local.waveSpeedsMinus =
         &local.layer->template var<DynamicRupture::WaveSpeedsMinus>(Cfg())[local.ltsId];
-    const auto& faultInfo = faultInfos[faceIndex];
 
+    // The fields of the two sides: the elementwise output takes them from the unknowns of the cells
+    // at the time of the output, the on-fault receivers interpolate the traces of the time
+    // derivatives that both cells write on the face. Of a cell that computes in another
+    // configuration than the face, only a trace can be converted, so there both outputs go by it.
+    const auto& information =
+        local.layer->template var<DynamicRupture::FaceInformation>()[local.ltsId];
+    const auto& sideConfigs = information.sideConfigs;
     const bool elementwise = outputType == initializer::parameters::OutputType::Elementwise;
+    const bool fromTraces = !elementwise || sideConfigs[0] != sideConfigs[1];
     if (elementwise) {
-      std::memcpy(dofsPlus,
-                  local.layer->template var<DynamicRupture::TimeDofsPlus>(Cfg())[local.ltsId],
-                  sizeof(dofsPlus));
-      std::memcpy(dofsMinus,
-                  local.layer->template var<DynamicRupture::TimeDofsMinus>(Cfg())[local.ltsId],
-                  sizeof(dofsMinus));
-    } else {
-      // only interpolate for the on-fault receivers, from the traces of the time derivatives both
-      // sides write on the face
-      const real* stePlus = nullptr;
-      const real* steMinus = nullptr;
-
-      if constexpr (isDeviceOn()) {
-        stePlus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataPlus));
-        steMinus = static_cast<const real*>(outputData->gatheredData(outFace.deviceDataMinus));
+      const void* ofPlus = local.layer->template var<DynamicRupture::TimeDofsPlus>()[local.ltsId];
+      const void* ofMinus = local.layer->template var<DynamicRupture::TimeDofsMinus>()[local.ltsId];
+      if (fromTraces) {
+        kernels::faultTraceOfDofs<Cfg>(sideConfigs[0], information.plusSide, ofPlus, tracePlus);
+        kernels::faultTraceOfDofs<Cfg>(sideConfigs[1], information.minusSide, ofMinus, traceMinus);
       } else {
-        getFaceDerivatives<Cfg>(stePlus, faultInfo.element.value(), outFace.copy, faultInfo.side);
-        if (faultInfo.neighborElement.hasValue()) {
-          getFaceDerivatives<Cfg>(
-              steMinus, faultInfo.neighborElement.value(), outFace.copy, faultInfo.neighborSide);
-        } else {
-          getNeighborFaceDerivatives<Cfg>(
-              steMinus, faultInfo.element.value(), outFace.copy, faultInfo.side);
-        }
+        std::memcpy(dofsPlus, ofPlus, sizeof(dofsPlus));
+        std::memcpy(dofsMinus, ofMinus, sizeof(dofsMinus));
+      }
+    } else {
+      const void* ofPlus = nullptr;
+      const void* ofMinus = nullptr;
+      if constexpr (isDeviceOn()) {
+        ofPlus = outputData->gatheredData(outFace.deviceDataPlus);
+        ofMinus = outputData->gatheredData(outFace.deviceDataMinus);
+      } else {
+        ofPlus = local.layer->template var<DynamicRupture::TimeDerivativePlus>()[local.ltsId];
+        ofMinus = local.layer->template var<DynamicRupture::TimeDerivativeMinus>()[local.ltsId];
       }
 
-      kernels::Time<Cfg> timeKernel;
-      timeKernel.evaluateTrace(timeCoeffs, stePlus, tracePlus);
-      timeKernel.evaluateTrace(timeCoeffs, steMinus, traceMinus);
+      const auto traceAtTime = [&](ConfigId config, const void* derivatives, real* trace) {
+        if (config == Variant) {
+          kernels::Time<Cfg> timeKernel;
+          timeKernel.evaluateTrace(timeCoeffs, static_cast<const real*>(derivatives), trace);
+        } else {
+          kernels::faultTraceAtTime<Cfg>(config, indt, dt, derivatives, trace);
+        }
+      };
+      traceAtTime(sideConfigs[0], ofPlus, tracePlus);
+      traceAtTime(sideConfigs[1], ofMinus, traceMinus);
     }
 
     const auto sourceCount = stressSourceCount(*drParameters_);
@@ -429,7 +397,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
       alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
           transform.stressFaceAlignedToGlb.data();
 
-      if (elementwise) {
+      if (!fromTraces) {
         kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
         kernel.basisFunctionsAtPoint =
             runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());

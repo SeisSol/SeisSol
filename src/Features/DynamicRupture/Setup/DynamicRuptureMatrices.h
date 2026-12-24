@@ -18,13 +18,15 @@
 
 namespace seissol::initializer {
 
-/// The matrices of the faces of the faults in `drStorage`; where the material varies inside a
-/// cell, from the material at the points of the faces, which `loader` reads from the files of
-/// `materialSource`.
+/// The matrices of the faces of the faults in `drStorage`, and what the cells that compute in
+/// another configuration than such a face apply of it, `faultSides`; where the material varies
+/// inside a cell, from the material at the points of the faces, which `loader` reads from the files
+/// of `materialSource`.
 void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshReader,
                                       LTS::Storage& ltsStorage,
                                       const LTS::Backmap& backmap,
                                       DynamicRupture::Storage& drStorage,
+                                      FaultSides::Storage& faultSides,
                                       const MaterialSource& materialSource,
                                       const data::ModelLoader& loader);
 

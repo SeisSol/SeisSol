@@ -348,6 +348,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             }
           }
           if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
+            if (faceType == FaceType::DynamicRupture) {
+              // the fault supplies the flux, whatever the medium on its other side
+              qGodLocal.setZero();
+              qGodNeighbor.setZero();
+              return;
+            }
             if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
                           !kernels::CoupledCorrectors<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
@@ -379,7 +385,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             }
             logError() << "The face between the materials" << MaterialT::Text << "and"
                        << NeighborMaterialT::Text
-                       << "in different configurations is not a regular face.";
+                       << "in different configurations is neither a regular nor a fault face.";
           } else {
             if constexpr (std::is_same_v<model::RiemannQuantitiesOf<MaterialT>,
                                          model::PoroElasticMaterial>) {

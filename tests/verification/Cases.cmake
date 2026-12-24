@@ -927,6 +927,38 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   # against their exact solution, with global and with local time stepping.
   string(REPLACE "solid-uniform" "solid-solid" matched ${media})
   seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched})
+
+  # The same plane as a fault without a friction law, which is no fault at all (see
+  # identity-fault48-nofault), between two solids. The points and the quantities of its faces are
+  # those of one of the two sides (dr::faultConfig). Where these are of the lower order, as next to
+  # a poroelastic solid here, what the other side has beyond that order leaves through the fault as
+  # through an outflow, and not as through the face of the other run: a difference of the size of
+  # the discretization error, for which there is the exact solution of the matched waves only.
+  if (media MATCHES "^solid-(solid|uniform|poro)$")
+    seissol_add_minitest(
+        NAME interaction-fault-${near}-${far}
+        ${interaction}
+        MESH matfault48
+        SET ${SEISSOL_WELDED}
+        FILES fault-welded.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction;dr")
+    if (NOT media STREQUAL "solid-poro")
+      set(tolerance ${SEISSOL_WELDED_ROUNDING})
+      if (near MATCHES "-f32" OR far MATCHES "-f32")
+        set(tolerance ${SEISSOL_WELDED_ROUNDING_SINGLE})
+      endif()
+      seissol_add_comparison(
+          NAME identity-interaction-fault-${near}-${far}
+          REFERENCE interaction-${near}-${far}
+          CANDIDATE interaction-fault-${near}-${far}
+          TOLERANCE ${tolerance}
+          SCALE column
+          LABELS "identity;interaction;dr")
+    endif()
+    seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} FAULT)
+  endif()
 endforeach()
 
 # The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
@@ -956,9 +988,13 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
     continue()
   endif()
   string(REPLACE "solid-uniform" "solid-solid" matched ${media})
-  seissol_add_steady(NAME ${near}-${far} MEDIA ${media} FAR ${far}
-                     REQUIRE configuration=${near} configurations=${far}
-                             configurations=${near}-curved configurations=${far}-curved)
+  set(curved_pair NAME ${near}-${far} MEDIA ${media} FAR ${far}
+                  REQUIRE configuration=${near} configurations=${far}
+                          configurations=${near}-curved configurations=${far}-curved)
+  seissol_add_steady(${curved_pair})
+  if (media MATCHES "^solid-(solid|uniform|poro)$")
+    seissol_add_steady(${curved_pair} FAULT)
+  endif()
   set(tolerance 1e-9)
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(tolerance 1e-4)
@@ -1005,7 +1041,35 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         SCALE column
         LABELS "identity;interaction")
     seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant})
+    if (media MATCHES "^solid-(solid|uniform|poro)$")
+      seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant} FAULT)
+    endif()
   endforeach()
+endforeach()
+
+# A fault between a solid and a fluid has no friction law, nor has one between an anisotropic and a
+# poroelastic solid yet: the run ends at its start with a message that names the two.
+foreach (pair elastic-o6-f64:acoustic-o4-f64:solid-fluid
+              anisotropic-o6-f64:poroelastic-o5-f64:solid-poro)
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  set(reason "a fault needs a solid on both sides")
+  if (far MATCHES "poroelastic")
+    set(reason "no friction law for a fault between an anisotropic and a poroelastic solid")
+  endif()
+  seissol_add_minitest(
+      NAME reject-fault-${near}-${far}
+      MESH matfault48
+      PARAMETERS wave.par
+      MATERIAL material-matched-${media}.yaml
+      STEPS 2
+      REQUIRE configuration=${near} configurations=${far}
+      SET "equations.ConfigMap='2:${far}'" ${SEISSOL_WELDED}
+      FILES fault-welded.yaml
+      EXPECT_FAILURE "${reason}"
+      LABELS "smoke;interaction;dr")
 endforeach()
 
 # A solid that stiffens along the plane between its two orders. A build with MATERIAL_NODAL samples
@@ -1932,6 +1996,144 @@ seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fa
                     SET "equations.ConfigMap='2:elastic-o4-f64'"
                         ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS "convergence;interaction")
+
+# A fault along the boundary of two configurations, for the solids of the pairs of the interaction
+# cases: its faces compute in one of the two (dr::faultConfig), into which and out of which they
+# convert the side in the other one. The exact solution takes the radiation damping of either
+# medium, elastic, anelastic or porous, and both sides are compared with it: the receivers of the
+# volume lie in both halves, and the fault receivers and the energies hold values of both. With
+# curved cells, the fault stays a plane, as the exact solution asks for.
+#
+# On the eight faces of matfault48, a rupture on four ranks has the bits of the one on one, although
+# a rank has the material and the traces of the side of another one from there; and one whose plus
+# sides are those of the far half is the same but for the frame its outputs are in.
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG
+      OR NOT media MATCHES "^solid-(solid|uniform|poro)$")
+    continue()
+  endif()
+  set(material material-interaction-solid-solid.yaml)
+  set(porous "")
+  if (media STREQUAL "solid-poro")
+    set(material material-fault1d-solid-porous.yaml)
+    set(porous -porous)
+  endif()
+  # the outflow planes reflect part of what a medium sends out that relaxes
+  set(mesh fault1d-bimaterial)
+  if ("${near}:${far}" MATCHES "viscoelastic|poroelastic")
+    set(mesh fault1d-long-bimaterial)
+  endif()
+  set(between FL 16 FAULT fault1d-lsw${porous}.yaml MATERIAL ${material}
+      REQUIRE configuration=${near} configurations=${far}
+      SET "equations.ConfigMap='2:${far}'"
+          "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
+  seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far} ${between} MESH ${mesh}
+                      LABELS "convergence;interaction")
+  seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
+                      REQUIRE configurations=${near}-curved configurations=${far}-curved
+                      LABELS "convergence;interaction;curved")
+
+  set(between
+      MESH matfault48
+      PARAMETERS rupture.par
+      MATERIAL ${material}
+      FILES fault1d-lsw${porous}.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE configuration=${near} configurations=${far}
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw${porous}.yaml'"
+          "equations.ConfigMap='2:${far}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-6")
+  set(name rupture-lsw-between-${near}-${far})
+  seissol_add_minitest(NAME ${name} ${between} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-mpi4 ${between} RANKS 4 LABELS "dr;interaction;mpi")
+  seissol_add_comparison(
+      NAME bitwise-${name}-mpi4
+      REFERENCE ${name}
+      CANDIDATE ${name}-mpi4
+      TOLERANCE 0
+      LABELS "bitwise;mpi;dr;interaction")
+  seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
+                       LABELS "dr;interaction;mirror")
+  set(tolerance ${SEISSOL_RUPTURE_ROUNDING_lsw})
+  if (near MATCHES "-f32" OR far MATCHES "-f32")
+    set(tolerance ${SEISSOL_RUPTURE_ROUNDING_SINGLE_lsw})
+  endif()
+  seissol_add_comparison(
+      NAME identity-${name}-mirror
+      REFERENCE ${name}
+      CANDIDATE ${name}-mirror
+      TOLERANCE ${tolerance}
+      SCALE column
+      NEGATE ${SEISSOL_TURNED_COLUMNS}
+      LABELS "identity;dr;interaction;mirror")
+endforeach()
+
+# A rupture along the plane between the halves of a solid that stiffens along it (see
+# material-gradient.yaml), in cells that sample their material (MATERIAL_NODAL) and in curved ones
+# (CURVILINEAR), along a curved fault there: every point of the fault takes the impedances of both
+# solids at that point. As the stiffness tensor that an anisotropic configuration reads, the solid is
+# the same one, so that a fault between an elastic and an anisotropic half breaks as one within the
+# elastic solid, apart from rounding (with every cell weight-adjusted, see interaction-gradient-*).
+# With the far half in another order, a plane fault has the same bits on four ranks as on one. A bent
+# one only agrees up to rounding: its points and normals come from the cell in front of the fault or,
+# on a rank without that cell, from the one behind it.
+foreach (variant nodal curved)
+  set(mesh matfault48)
+  if (variant STREQUAL "curved")
+    set(mesh matfault48-bent)
+  endif()
+  set(gradient
+      MESH ${mesh}
+      PARAMETERS rupture.par
+      MATERIAL material-gradient.yaml
+      FILES fault-lsw.yaml faultreceiver.dat
+      STEPS 64
+      REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-${variant}
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "equations.weightadjustedratio=0.5" "equations.weightadjustedjumpratio=1"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-6")
+  set(name rupture-gradient-${variant})
+  seissol_add_minitest(NAME ${name} ${gradient} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-anisotropic ${gradient}
+                       REQUIRE configurations=anisotropic-o6-f64-${variant}
+                       SET "equations.ConfigMap='2:anisotropic-o6-f64'"
+                       LABELS "dr;interaction")
+  seissol_add_comparison(
+      NAME identity-${name}-anisotropic
+      REFERENCE ${name}
+      CANDIDATE ${name}-anisotropic
+      TOLERANCE 1e-9
+      SCALE column
+      LABELS "identity;dr;interaction")
+  set(orders REQUIRE configurations=elastic-o4-f64-${variant}
+             SET "equations.ConfigMap='2:elastic-o4-f64'")
+  seissol_add_minitest(NAME ${name}-orders ${gradient} ${orders} LABELS "dr;interaction")
+  seissol_add_minitest(NAME ${name}-orders-mpi4 ${gradient} ${orders} RANKS 4
+                       LABELS "dr;interaction;mpi")
+  if (variant STREQUAL "curved")
+    seissol_add_comparison(
+        NAME identity-${name}-orders-mpi4
+        REFERENCE ${name}-orders
+        CANDIDATE ${name}-orders-mpi4
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;mpi;dr;interaction")
+  else()
+    seissol_add_comparison(
+        NAME bitwise-${name}-orders-mpi4
+        REFERENCE ${name}-orders
+        CANDIDATE ${name}-orders-mpi4
+        TOLERANCE 0
+        LABELS "bitwise;mpi;dr;interaction")
+  endif()
+endforeach()
 
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of

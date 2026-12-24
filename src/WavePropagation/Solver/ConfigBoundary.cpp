@@ -30,6 +30,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/TraceConversion.h"
 
 #include <any>
 #include <array>
@@ -53,66 +54,6 @@
 namespace seissol::kernels {
 
 namespace {
-
-/// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
-/// `converted`, a trace of the configuration `Cfg` of the cell; if the neighbor is of another
-/// family, with the coupling matrix `coupling` of the face, or for a companion into one in the
-/// quantities of the neighbor (CoupledCorrectors).
-template <typename Cfg, typename NeighborCfg>
-void convertNeighborTrace(const Real<NeighborCfg>* trace,
-                          Real<Cfg>* converted,
-                          const Real<Cfg>* coupling) {
-  using CellKernels = generated::ConfigBoundaryKernels<Cfg>;
-  using NeighborKernels = generated::ConfigBoundaryKernels<NeighborCfg>;
-
-  // the constants of the kernels are in the executable on the host
-  static const auto NeighborPool = seissol::Pool<NeighborCfg>::host();
-  static const auto CellPool = seissol::Pool<Cfg>::host();
-
-  static_assert(std::is_same_v<CanonicalReal<Cfg>, CanonicalReal<NeighborCfg>>);
-  alignas(Alignment) CanonicalReal<NeighborCfg>
-      canonical[tensor::canonicalTrace<NeighborCfg>::size()];
-
-  kernel::toCanonical<NeighborCfg> toCanonical;
-  toCanonical.bindGlobals(NeighborPool);
-  toCanonical.faceTrace = trace;
-  toCanonical.canonicalTrace = canonical;
-  toCanonical.execute();
-
-  if constexpr (FamilyConvertible<Cfg, NeighborCfg>) {
-    // the same canonical form: both configurations are of one family
-    static_assert(CellKernels::CanonicalOrder == NeighborKernels::CanonicalOrder &&
-                  CellKernels::CanonicalQuantities == NeighborKernels::CanonicalQuantities);
-    static_assert(tensor::canonicalTrace<Cfg>::size() ==
-                  tensor::canonicalTrace<NeighborCfg>::size());
-
-    kernel::fromCanonical<Cfg> fromCanonical;
-    fromCanonical.bindGlobals(CellPool);
-    fromCanonical.canonicalTrace = canonical;
-    fromCanonical.faceTraceNeighbor = converted;
-    fromCanonical.execute();
-  } else {
-    // the canonical form of the family of the neighbor, which is coupled to the one of the cell
-    constexpr auto Family = FamilyOf<NeighborCfg>;
-    static_assert(CellKernels::CoupledCanonicalOrder[Family] == NeighborKernels::CanonicalOrder &&
-                  CellKernels::CoupledCanonicalQuantities[Family] ==
-                      NeighborKernels::CanonicalQuantities);
-    static_assert(tensor::coupledCanonicalTrace<Cfg>::size(Family) ==
-                  tensor::canonicalTrace<NeighborCfg>::size());
-
-    kernel::fromCoupledCanonical<Cfg> fromCoupledCanonical;
-    fromCoupledCanonical.bindGlobals(CellPool);
-    fromCoupledCanonical.coupledCanonicalTrace(Family) = canonical;
-    if constexpr (CoupledCorrectors<Cfg>) {
-      fromCoupledCanonical.coupledTrace(Family) = converted;
-    } else {
-      assert(coupling != nullptr);
-      fromCoupledCanonical.coupling(Family) = coupling;
-      fromCoupledCanonical.faceTraceNeighbor = converted;
-    }
-    fromCoupledCanonical.execute(Family);
-  }
-}
 
 #ifdef ACL_DEVICE
 /// Runs `execute` for the device kernel `krnl` of `numElements` elements with the temporary memory

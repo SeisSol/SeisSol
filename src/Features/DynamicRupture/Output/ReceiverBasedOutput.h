@@ -9,8 +9,6 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 
 #include "Core/Common/Real.h"
-#include "Core/Geometry/MeshReader.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
@@ -37,13 +35,8 @@ class ReceiverOutput {
   public:
   virtual ~ReceiverOutput() = default;
 
-  void setLtsData(LTS::Storage& userWpStorage,
-                  LTS::Backmap& userWpBackmap,
-                  DynamicRupture::Storage& userDrStorage);
+  void setLtsData(DynamicRupture::Storage& userDrStorage);
 
-  void setMeshReader(seissol::geometry::MeshReader* userMeshReader) {
-    meshReader_ = userMeshReader;
-  }
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* map) { faceToLtsMap_ = map; }
   void setDrParameters(const seissol::initializer::parameters::DRParameters* userDrParameters) {
     drParameters_ = userDrParameters;
@@ -115,10 +108,7 @@ class ReceiverOutput {
   [[nodiscard]] virtual std::vector<std::size_t> getOutputVariables() const;
 
   protected:
-  LTS::Storage* wpStorage_{nullptr};
-  LTS::Backmap* wpBackmap_{nullptr};
   DynamicRupture::Storage* drStorage_{nullptr};
-  seissol::geometry::MeshReader* meshReader_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
 
@@ -301,19 +291,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
   void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
-  /// the traces of the time derivatives the cell `meshId` (of the copy `copy`) writes on its fault
-  /// face `side`
-  template <typename Cfg>
-  void getFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                          std::size_t meshId,
-                          std::size_t copy,
-                          std::size_t side);
-  /// the same, which the cell across the face `side` of the cell `meshId` writes there
-  template <typename Cfg>
-  void getNeighborFaceDerivatives(const Real<Cfg>*(&faceDerivatives),
-                                  std::size_t meshId,
-                                  std::size_t copy,
-                                  std::size_t side);
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the

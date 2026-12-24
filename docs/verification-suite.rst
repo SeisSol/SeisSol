@@ -150,6 +150,28 @@ The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
 the two materials (``material-interaction-<media>.yaml``). Another list, for other
 configurations, is an option of cmake.
 
+Between two solids, the plane is a fault in further cases
+(:ref:`fault_between_configurations`):
+
+``interaction-fault-*``
+   A fault without a friction law is none, so the receivers are those of the run without
+   it, up to rounding (``identity-interaction-fault-*``).
+
+``matched-fault-gts-*`` and ``matched-fault-lts-*``
+   The waves of ``matched-*`` through such a fault, and shear waves of both polarizations
+   with them.
+
+``fault1d-lsw-between-*``
+   A rupture against its exact solution, with the radiation damping of the medium of
+   either side (:doc:`verification-exact-solutions`).
+
+``rupture-lsw-between-*``
+   A rupture on four ranks has the bits of the one on one; with the plus and the minus
+   side exchanged, it is the same up to rounding.
+
+``reject-fault-*``
+   A run with a fault that no friction law holds for ends with a message.
+
 Companions
 ----------
 
@@ -174,14 +196,19 @@ what its configuration does:
    are the one without (``identity-interaction-gradient-*``). On four ranks, the run
    has the bits of the one on one.
 
+``rupture-gradient-*``
+   A rupture along the plane between the halves of that solid, whose points each take the
+   impedances of both sides there: with one half anisotropic, it is the rupture in the
+   isotropic solid, and with the halves in two orders, four ranks compute the bits of one.
+
 Curved cells
 ------------
 
 ``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
-it moves the midpoint of every edge off the straight line by a smooth map and writes the
-cells with these midpoints as cells of order two, as PUMGen does. The surfaces inside the
-mesh and its free surfaces bend; the planes of a fault, the open ends and the vertices stay
-where they are, and the edges at the two ends of a period bend alike. The meshes are those
+it moves the mesh by a smooth map and writes the cells with the midpoints of their edges as
+cells of order two, as PUMGen does. The surfaces inside the mesh and its free surfaces bend;
+the open ends stay planes, and so does a fault, but in ``matfault48-bent`` and
+``periodic216-fault-bent``. The two ends of a period bend alike. The meshes are those
 with ``-bent`` in their name; on them, a run takes the curved companions by itself.
 
 Polynomials on a straight-sided cell are none on a curved one, so few states are exact
@@ -198,7 +225,8 @@ fluids and porous solids among them:
 The receivers may change by :math:`10^{-10}` of the largest stress or velocity
 (``run_case.py steady``); :math:`10^{-14}` is what they do. An error in the normal, in
 the Jacobian determinant of a point or in what one medium makes of the other gives a
-wave at the first step.
+wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved fault
+without a friction law between two solids.
 
 ``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
 it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds

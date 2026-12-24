@@ -207,12 +207,6 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
   // by the color of their layer; none for a layer without cells
   std::vector<AbstractTimeCluster*> cellClusterBackmap(ltsStorage.getColorMap().size());
 
-  const auto haloId = [&](const auto& id, HaloType halo) {
-    auto cloned = id;
-    cloned.halo = halo;
-    return ltsStorage.getColorMap().colorId(cloned);
-  };
-
   // The progress goes to the log with the steps of one cluster per rank: that of an interior layer
   // with the largest time step there. It need not be the largest cluster globally!
   std::optional<std::size_t> progressLayer;
@@ -304,34 +298,17 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
     }
   }
 
-  // The faces of the features are laid out along the same colors as the cells; the faces of an
-  // interior layer lie between interior or copy cells, those of a copy layer between copy and ghost
-  // cells. E.g. both sides of a dynamic rupture face lie in the same time cluster.
-  // By the color of the copy layer of a time cluster, the clusters of its faces that read ghost
-  // cells: those of the copy layer, and those of the interior layer where it took the faces of the
-  // copy layer (see FaceClusterFactory::readsGhostCells()).
+  // The faces of the features are laid out along the same colors as the cells, each in the time
+  // cluster of the cells it lies at (see FaceClusterFactory).
+  // By the color of a copy layer of cells: the clusters of the faces that read ghost cells across
+  // from cells of the layer.
   std::vector<std::vector<FaceCluster*>> ghostReaders(ltsStorage.getColorMap().size());
   for (const auto& layer : ltsStorage.leaves(Ghost)) {
-    const auto copyId = haloId(layer.getIdentifier(), HaloType::Copy);
     for (auto* factory : faceClusterFactories) {
       const auto faces = factory->faceCount(layer.id());
       if (faces == 0) {
         continue;
       }
-
-      // the cells of the faces: those of the layer, and beside an interior layer also those of the
-      // copy layer; it can even have faces without cells, between two cells of the copy layer
-      std::vector<AbstractTimeCluster*> cellClusters;
-      const auto addCellsOf = [&](std::size_t layerId) {
-        if (cellClusterBackmap[layerId] != nullptr) {
-          cellClusters.push_back(cellClusterBackmap[layerId]);
-        }
-      };
-      addCellsOf(layer.id());
-      if (copyId != layer.id()) {
-        addCellsOf(copyId);
-      }
-      assert(!cellClusters.empty());
 
       const auto clusterId = layer.getIdentifier().lts;
       const auto profilingId = layer.id();
@@ -351,14 +328,16 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
                                           .duplicateCells = 0,
                                           .dynamicRuptureFaces = faces});
 
-      for (auto* cellCluster : cellClusters) {
-        cluster->connect(*cellCluster);
-      }
-
-      if (factory->readsGhostCells(layer.id())) {
-        // (the faces of an interior layer then wait for the halo as those of a copy layer do)
-        cluster->setPriority(ActorPriority::High);
-        ghostReaders[copyId].push_back(cluster.get());
+      const auto adjacentCells = factory->adjacentCells(layer.id());
+      assert(!adjacentCells.empty());
+      for (const auto& cells : adjacentCells) {
+        assert(cellClusterBackmap[cells.layerId] != nullptr);
+        cluster->connect(*cellClusterBackmap[cells.layerId]);
+        if (cells.acrossGhost) {
+          // (the faces of an interior layer then wait for the halo as those of a copy layer do)
+          cluster->setPriority(ActorPriority::High);
+          ghostReaders[cells.layerId].push_back(cluster.get());
+        }
       }
     }
   }

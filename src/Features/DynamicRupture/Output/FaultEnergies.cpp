@@ -19,6 +19,7 @@
 #include "Core/Memory/Typedefs.h"
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
@@ -31,6 +32,7 @@
 #include "WavePropagation/Physics/EnergyBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
@@ -85,8 +87,8 @@ static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
 
 template <typename Cfg>
 std::array<double, Cfg::NumSimulations>
-    computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
-                      const Real<Cfg>* degreesOfFreedomMinus,
+    computeStaticWork(const void* degreesOfFreedomPlus,
+                      const void* degreesOfFreedomMinus,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
                       const dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
@@ -97,27 +99,16 @@ std::array<double, Cfg::NumSimulations>
   alignas(PagesizeStack) real qInterpolatedPlus[tensor::QInterpolatedPlus<Cfg>::size()];
   alignas(PagesizeStack) real qInterpolatedMinus[tensor::QInterpolatedMinus<Cfg>::size()];
   alignas(Alignment) double tractionInterpolated[tensor::tractionInterpolated<Cfg>::size()];
-  alignas(Alignment) real qPlus[tensor::Q<Cfg>::size()];
-  alignas(Alignment) real qMinus[tensor::Q<Cfg>::size()];
-  alignas(Alignment) real tracePlus[tensor::faceTrace<Cfg>::size()];
-  alignas(Alignment) real traceMinus[tensor::faceTrace<Cfg>::size()];
-
-  // needed to counter potential mis-alignment
-  std::memcpy(qPlus, degreesOfFreedomPlus, sizeof(qPlus));
-  std::memcpy(qMinus, degreesOfFreedomMinus, sizeof(qMinus));
+  alignas(Alignment) real tracePlus[kernels::SolverOf<Cfg>::FaceTraceSize];
+  alignas(Alignment) real traceMinus[kernels::SolverOf<Cfg>::FaceTraceSize];
 
   // the field of each side on the face, in the side's own parametrisation of the face, as the
   // cells write their traces; the evaluation at the points of the fault reads the minus side
   // through the reflection of the face (its member 1)
-  static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
-  kernel::faceTrace<Cfg> traceKrnl;
-  traceKrnl.bindGlobals(global);
-  traceKrnl.I = qPlus;
-  traceKrnl.faceTrace = tracePlus;
-  traceKrnl.execute(faceInfo.plusSide);
-  traceKrnl.I = qMinus;
-  traceKrnl.faceTrace = traceMinus;
-  traceKrnl.execute(faceInfo.minusSide);
+  kernels::faultTraceOfDofs<Cfg>(
+      faceInfo.sideConfigs[0], faceInfo.plusSide, degreesOfFreedomPlus, tracePlus);
+  kernels::faultTraceOfDofs<Cfg>(
+      faceInfo.sideConfigs[1], faceInfo.minusSide, degreesOfFreedomMinus, traceMinus);
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
@@ -233,8 +224,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 
   // the unknowns of the cells at the output time, when the slip is taken as well (those of cells on
   // other ranks come from dofSync)
-  real* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>(Cfg());
-  real* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>(Cfg());
+  void* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>();
+  void* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>();
 
   const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
   const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();

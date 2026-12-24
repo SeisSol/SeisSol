@@ -153,6 +153,42 @@ By default, the fault output will be showing regions affected by numerical probl
 Note that this fix only applies to the output, but does not suppress numerical problems in the simulation.
 Also note that that ``SlipRateOutputType=0`` is slightly less accurate than the default ``SlipRateOutputType=1`` without numerical problems.
 
+.. _fault_between_configurations:
+
+Faults between two configurations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The two sides of a fault can compute in different configurations of the executable (see
+:ref:`several_configurations`): in another order or precision, and in another medium, as long as
+both are solids. A fault next to a fluid has no friction law, and neither has one between an
+anisotropic and a poroelastic solid yet. On GPUs, both sides have to compute in the same
+configuration. A run with a face that cannot be computed ends at its start, with a message that
+names the two configurations.
+
+Such a face solves its friction law in the configuration of one of its two sides: of the
+poroelastic one, else of the anisotropic one, else of the one of the higher order, else of the one
+in double precision. The points of the fault, the unknowns of the friction law, what it reads of the
+fault file, and the fault output are those of that configuration. So a face with one poroelastic
+side needs the pore pressure with its initial stress (:code:`p`); a face without one has no pore
+pressure. Both sides take the same time step.
+
+The other side enters by its trace on the face, in time and space: the face evaluates it at the
+points in time of the friction law and converts it as any face between two configurations does. A
+solid without pores is sealed to a poroelastic one: no fluid passes the fault, and the pore pressure
+acts on the poroelastic side alone. What the friction law imposes, the traction and the velocity of
+that side, returns point by point where both sides have the same order. Between two orders, what the
+friction law changed of the state of the side returns as a trace: the L2 projection onto the
+polynomials of the face, which the side adds to its own state and lifts with its own fault rule. So
+both sides take the same traction, and what the fault does to the waves next to it balances what it
+dissipates, as between two cells of one configuration. On a curved face between two orders, the
+projection leaves out how the normal and the area vary over the face, and the balance holds up to
+the error the projection makes of the change; what the friction law leaves alone stays as it is.
+
+Next to a poroelastic or an anisotropic solid of a lower order, the face does not hold all of the
+trace of the other side. The rest never meets the friction law; it leaves that side as through an
+outflow boundary, with one impedance for the whole face, which takes energy out of it and never adds
+any.
+
 Friction laws
 ~~~~~~~~~~~~~
 

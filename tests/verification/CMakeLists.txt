@@ -154,7 +154,10 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial fault1d-across periodic216-halves
-                mat48-bent periodic162-bent periodic216-halves-bent fault1d-bent)
+                matfault48 fault324-lts
+                mat48-bent periodic162-bent periodic216-halves-bent fault1d-bent
+                fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
+                periodic216-fault-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -224,10 +227,13 @@ add_test(NAME verification.faultreceivers
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5
-                 ${SEISSOL_MINIMESH_DIR}/fault1d-bent.puml.h5)
+                 ${SEISSOL_MINIMESH_DIR}/matfault48.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-bent.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial-bent.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial-bent.puml.h5)
 set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
-                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across;minimesh.fault1d-bent"
+                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across;minimesh.matfault48;minimesh.fault1d-bent;minimesh.fault1d-bimaterial-bent;minimesh.fault1d-long-bimaterial-bent"
                      LABELS "verification;smoke;dr")
 
 # the receivers of the rupture front along y, spread out along it
@@ -455,6 +461,12 @@ function(seissol_add_minitest)
            COMMAND ${Python3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${arguments})
 
+  # on a bent mesh, the cells of any configuration form their operator at their points
+  set(timeout ${SEISSOL_CASE_TIMEOUT})
+  if (MT_MESH MATCHES "-bent$" AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
+    math(EXPR timeout "4 * ${SEISSOL_MINITEST_TIMEOUT}")
+  endif()
+
   math(EXPR slots "${MT_RANKS} * ${MT_THREADS}")
   set_tests_properties(verification.${MT_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
       # the runner reports a configuration this build lacks as skipped, so that
@@ -463,7 +475,7 @@ function(seissol_add_minitest)
       FIXTURES_SETUP case.${SEISSOL_VERIFICATION_CONFIG}.${MT_NAME}
       FIXTURES_REQUIRED "minimesh.${MT_MESH};verification"
       PROCESSORS ${slots}
-      TIMEOUT ${SEISSOL_CASE_TIMEOUT}
+      TIMEOUT ${timeout}
       LABELS "verification;${MT_LABELS}")
 
   string(REPLACE ";" "\", \"" requires_json "${MT_REQUIRE}")
@@ -702,7 +714,7 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>
-#                           [VARIANT nodal|curved])
+#                           [VARIANT nodal|curved] [FAULT])
 #
 # Two waves along x that cross the plane between cells of the configuration NEAR and those of FAR,
 # in the media of cases/material-matched-<media>.yaml. These match, so that the waves cross the
@@ -715,9 +727,15 @@ endfunction()
 # what the faster ones have added up over several steps. With VARIANT, both halves compute in their
 # companions of that name, <configuration>-nodal or <configuration>-curved, which hold the waves as
 # well: the media are uniform and the cells are straight (matched-<stepping>-<variant>-...).
+#
+# With FAULT (matched-fault-...), the plane is a fault, which the waves cross as if it was none
+# either, for it has no friction law (see cases/fault-welded.yaml); and the two media, solids, carry
+# shear waves as well (see cases/inicondition-matched-shear.yaml), whose tractions lie in the plane.
+# The cells on both sides of a fault step together, so that with local time stepping, the clusters
+# meet one layer of cells beyond the fault.
 # ---------------------------------------------------------------------------
 function(seissol_add_matched_waves)
-  cmake_parse_arguments(MW "" "NEAR;FAR;MEDIA;VARIANT" "" ${ARGN})
+  cmake_parse_arguments(MW "FAULT" "NEAR;FAR;MEDIA;VARIANT" "" ${ARGN})
   if ("${MW_NEAR}-:${MW_FAR}-" MATCHES "-o[23]-")
     # the waves are cubic, so that a method below order 4 does not hold them
     return()
@@ -735,8 +753,23 @@ function(seissol_add_matched_waves)
   if ("${MW_NEAR}:${MW_FAR}" MATCHES "f32")
     set(tolerance 1e-5)
   endif()
+  set(matched matched)
+  set(mesh mat324-lts)
+  set(state inicondition-matched.yaml)
+  set(shear "")
+  set(fault "")
+  set(labels "exact;interaction")
+  if (MW_FAULT)
+    set(matched matched-fault)
+    set(mesh fault324-lts)
+    set(state inicondition-matched-shear.yaml)
+    set(shear --shear-speed 2000 --shear-impedance 5e6)
+    set(fault SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+              FILES fault-welded.yaml)
+    list(APPEND labels dr)
+  endif()
   foreach (stepping gts lts)
-    set(name matched-${stepping}-${variant}${MW_NEAR}-${MW_FAR})
+    set(name ${matched}-${stepping}-${variant}${MW_NEAR}-${MW_FAR})
     set(options "")
     set(synchronization "")
     if (stepping STREQUAL "lts")
@@ -747,23 +780,24 @@ function(seissol_add_matched_waves)
     endif()
     seissol_add_minitest(
         NAME ${name}
-        MESH mat324-lts
+        MESH ${mesh}
         PARAMETERS wave.par
         MATERIAL material-matched-${MW_MEDIA}.yaml
-        FILES inicondition-matched.yaml
+        FILES ${state}
         TIMESTEP 3.0517578125e-05
         STEPS 6
         ${options}
         ${companions}
+        ${fault}
         REQUIRE configuration=${MW_NEAR} configurations=${MW_FAR}
         # the relaxation frequencies are read where a configuration of the run is anelastic
         SET "equations.ConfigMap='2:${far}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
             "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
-            "IniCondition.filename='inicondition-matched.yaml'"
+            "IniCondition.filename='${state}'"
             ${synchronization}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
-        LABELS "exact;interaction;${stepping}")
+        LABELS "${labels};${stepping}")
     add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py waves
@@ -772,20 +806,22 @@ function(seissol_add_matched_waves)
                      --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
                      --speed 4000
                      --impedance 1e7
+                     ${shear}
                      --tolerance ${tolerance}
                      --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
     set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
         SKIP_RETURN_CODE 77
         FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
         TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-        LABELS "verification;exact;interaction;${stepping}")
+        LABELS "verification;${labels};${stepping}")
     set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-        "    {\"name\": \"exact-${name}\", \"mesh\": \"mat324-lts\", \"requires\": []},\n")
+        "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
   endforeach()
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_steady(NAME <name> MEDIA <media> [FAR <configuration>] [REQUIRE key=value ...])
+# seissol_add_steady(NAME <name> MEDIA <media> [FAR <configuration>] [FAULT]
+#                    [REQUIRE key=value ...])
 #
 # Two steady states of curved cells, of the two media of cases/material-interaction-<media>.yaml,
 # which meet along a curved surface: moving-<name>, a body under a pressure that moves along a
@@ -797,10 +833,12 @@ endfunction()
 # holds them; a wrong normal or scale of a face, or a point of a face that is another one in the cell
 # beyond it, changes them by about the size of the state itself. The far half computes in FAR where
 # that is given. The configurations are the bases, whose cells find that they are curved and take
-# the companion that holds such cells (<configuration>-curved), or this one itself.
+# the companion that holds such cells (<configuration>-curved), or this one itself. With FAULT
+# (moving-fault-<name> and turning-fault-<name>), the surface between the media is a fault without a
+# friction law, curved as well (on periodic216-fault-bent and matfault48-bent).
 # ---------------------------------------------------------------------------
 function(seissol_add_steady)
-  cmake_parse_arguments(ST "" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
+  cmake_parse_arguments(ST "FAULT" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
   set(tolerance 1e-10)
   if ("${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}" MATCHES "f32")
     set(tolerance 1e-4)
@@ -809,12 +847,23 @@ function(seissol_add_steady)
   if (ST_FAR)
     set(far "equations.ConfigMap='2:${ST_FAR}'")
   endif()
+  set(moving_mesh periodic216-halves-bent)
+  set(turning_mesh mat48-bent)
+  set(fault "")
+  set(labels "exact;curved")
+  if (ST_FAULT)
+    set(moving_mesh periodic216-fault-bent)
+    set(turning_mesh matfault48-bent)
+    set(fault SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+              FILES fault-welded.yaml)
+    list(APPEND labels dr)
+  endif()
   foreach (state moving turning)
     set(name ${state}-${ST_NAME})
-    set(mesh mat48-bent)
-    if (state STREQUAL "moving")
-      set(mesh periodic216-halves-bent)
+    if (ST_FAULT)
+      set(name ${state}-fault-${ST_NAME})
     endif()
+    set(mesh ${${state}_mesh})
     seissol_add_minitest(
         NAME ${name}
         MESH ${mesh}
@@ -822,6 +871,7 @@ function(seissol_add_steady)
         MATERIAL material-interaction-${ST_MEDIA}.yaml
         FILES inicondition-${state}.yaml
         STEPS 20
+        ${fault}
         REQUIRE ${ST_REQUIRE}
         # the relaxation frequencies are read where a configuration of the run is anelastic
         SET ${far} "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
@@ -829,7 +879,7 @@ function(seissol_add_steady)
             "IniCondition.filename='inicondition-${state}.yaml'"
         NO_SNAPSHOT
         ACTIVITY "v1:1e-2"
-        LABELS "exact;curved")
+        LABELS "${labels}")
     add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py steady
@@ -843,7 +893,7 @@ function(seissol_add_steady)
         SKIP_RETURN_CODE 77
         FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
         TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-        LABELS "verification;exact;curved")
+        LABELS "verification;${labels}")
     set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
         "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
   endforeach()

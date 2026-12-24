@@ -79,6 +79,8 @@ class ClusterBench : public LoopBench {
   void marked(const char* name, F&& work);
 
   SyntheticData<Cfg> data_;
+  //! no face has a side in another configuration
+  FaultSides::Storage faultSides_;
   monitoring::FlopCounter flopCounter_;
   LoopStatistics loopStatistics_;
   //! the work of the plasticity in a correction
@@ -136,6 +138,7 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
         std::vector<solver::PickpointPlan>{},
         data_.globalData().template get<Cfg>(),
         &faces,
+        faultSides_,
         isDeviceOn() ? data_.frictionLawDevice() : data_.frictionLaw(),
         flopCounter_,
         &loopStatistics_,

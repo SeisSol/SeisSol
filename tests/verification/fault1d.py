@@ -221,16 +221,24 @@ class Medium:
         return float(self.speeds[0])
 
 
-def medium_of(maps, group, attenuation=None):
+def medium_of(maps, group, attenuation=None, equations=None):
     """The medium of a group: rho, and either mu and lambda or the 21 c_ij of an
     anisotropic medium. In a build with anelastic mechanisms, `attenuation`
     gives FreqCentral, FreqRatio and the number of mechanisms, and the quality
     factors Qp and Qs make the medium anelastic; the porosity and the rest of
-    the parameters of SeisSol's porous medium make it porous."""
+    the parameters of SeisSol's porous medium make it porous. A file may state
+    more than one of them, for configurations of different media: `equations`
+    names the one the group computes in, which reads its own parameters and
+    leaves the others aside. Without it, the medium is what the file has the
+    parameters of, a porous one before an anisotropic one."""
     values = dict(maps.get(None, {}))
     values.update(maps.get(group, {}))
+    if equations is None:
+        porous, anisotropic = "porosity" in values, "c11" in values
+    else:
+        porous, anisotropic = equations == "poroelastic", equations == "anisotropic"
     try:
-        if "porosity" in values:
+        if porous:
             porosity = Porosity(
                 values["rho"],
                 values["rho_fluid"],
@@ -240,7 +248,7 @@ def medium_of(maps, group, attenuation=None):
                 values["viscosity"],
             )
             return Medium.porous(values["mu"], values["lambda"], porosity)
-        if "c11" in values:
+        if anisotropic:
             if attenuation is not None:
                 raise Unsupported("an anelastic medium is isotropic here")
             stiffness = np.zeros((6, 6))

@@ -68,7 +68,8 @@ void closeWeightAdjusted(geometry::MeshReader& meshReader,
     const auto config = runConfigs.configOfCell(element.group, element.variant);
     bool adjusted = kernels::alwaysWeightAdjusted(config);
     for (std::size_t face = 0; face < Cell::NumFaces && !adjusted; ++face) {
-      if (!isInternalFaceType(element.boundaries[face])) {
+      // (a fault supplies the flux of a cell itself, whatever the medium on its other side)
+      if (element.boundaries[face] != FaceType::Regular) {
         continue;
       }
       const auto neighbor = neighborOf(meshReader, cell, face);

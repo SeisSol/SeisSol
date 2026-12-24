@@ -11,7 +11,7 @@ other configurations (kernels.configboundary.plans)."""
 from types import SimpleNamespace
 
 import kernels  # noqa: F401 — establish sys.path via conftest
-from kernels.configboundary import Plan, plans
+from kernels.configboundary import Plan, fault_families, plans
 
 
 def config(equations, order, simulations=1, precision="d"):
@@ -62,6 +62,23 @@ def test_a_poroelastic_solid_couples_to_solids_and_fluids():
     assert poroelastic == Plan(4, True, False, {"elastic": 6, "acoustic": 3})
     assert elastic == Plan(6, True, False, {"acoustic": 3, "poroelastic": 4})
     assert acoustic == Plan(3, True, False, {"elastic": 6, "poroelastic": 4})
+
+
+def test_a_fault_lies_between_solids():
+    # a side of the own family converts with the kernels of any other face of it, one of the
+    # other family with a kernel of the fault; a fluid takes no part
+    poroelastic, elastic, anisotropic, acoustic = plans(
+        [
+            config("poroelastic", 4),
+            config("elastic", 6),
+            config("anisotropic", 5),
+            config("acoustic", 3),
+        ]
+    )
+    assert fault_families(poroelastic, "poroelastic") == ["elastic"]
+    assert fault_families(elastic, "elastic") == ["poroelastic"]
+    assert fault_families(anisotropic, "elastic") == ["poroelastic"]
+    assert fault_families(acoustic, "acoustic") == []
 
 
 def test_families_are_apart_by_their_fused_simulations():

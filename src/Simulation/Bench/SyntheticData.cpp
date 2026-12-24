@@ -446,8 +446,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
       faults.var<DynamicRupture::ImposedStatePlus>(Cfg());
   real(*fluxSolverPlus)[kernels::FaultFluxLayout<Cfg>::Size] =
       faults.var<DynamicRupture::FluxSolverPlus>(Cfg());
-  real** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>(Cfg());
-  real** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
+  void** timeDerivativePlus = faults.var<DynamicRupture::TimeDerivativePlus>();
+  void** timeDerivativeMinus = faults.var<DynamicRupture::TimeDerivativeMinus>();
   auto* faceInformation = faults.var<DynamicRupture::FaceInformation>();
 
   std::mt19937 rng(cellCount_);
@@ -480,6 +480,7 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
     faceInformation[face].minusSide = sideDist(rng);
     // a fault face always addresses the minus side here
     faceInformation[face].faceRelation = 1;
+    faceInformation[face].sideConfigs.fill(configIdOf<Cfg>());
   }
 
   // the same addresses on the device: at the same offsets into the data there
@@ -489,8 +490,8 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
         faults.var<DynamicRupture::ImposedStatePlus>(Cfg(), initializer::AllocationPlace::Device));
     auto* fluxSolverPlusDevice = reinterpret_cast<real*>(
         faults.var<DynamicRupture::FluxSolverPlus>(Cfg(), initializer::AllocationPlace::Device));
-    real** timeDerivativePlusDevice = faults.var<DynamicRupture::TimeDerivativePlusDevice>(Cfg());
-    real** timeDerivativeMinusDevice = faults.var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
+    void** timeDerivativePlusDevice = faults.var<DynamicRupture::TimeDerivativePlusDevice>();
+    void** timeDerivativeMinusDevice = faults.var<DynamicRupture::TimeDerivativeMinusDevice>();
     for (std::size_t cell = 0; cell < cellCount_; ++cell) {
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         const auto& mapping = drMapping[cell][face];
@@ -503,9 +504,11 @@ void SyntheticData<Cfg>::initFaults(FrictionLaw frictionLaw) {
     }
     for (std::size_t face = 0; face < faults.size(); ++face) {
       timeDerivativePlusDevice[face] =
-          faceDerivativesOnDevice_ + (timeDerivativePlus[face] - faceDerivatives_);
+          faceDerivativesOnDevice_ +
+          (static_cast<real*>(timeDerivativePlus[face]) - faceDerivatives_);
       timeDerivativeMinusDevice[face] =
-          faceDerivativesOnDevice_ + (timeDerivativeMinus[face] - faceDerivatives_);
+          faceDerivativesOnDevice_ +
+          (static_cast<real*>(timeDerivativeMinus[face]) - faceDerivatives_);
     }
   }
 

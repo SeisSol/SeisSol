@@ -628,6 +628,7 @@ def main():
                 args.drQuadRule,
                 targets,
                 isOldGpuInterface,
+                conversions=boundaryPlan.canonical_order is not None,
             )
         )
 
@@ -845,6 +846,9 @@ def main():
                 # curved, next to a medium of another kind
                 "coupledCorrector",
                 "gpu_coupledCorrector",
+                # the faces of a fault between two configurations
+                "dynamicRupture::faultStateTrace",
+                "fromFaultCanonical",
                 # the plasticity on the device: one kernel, or a chain of them
                 "gpu_plasticity",
                 "gpu_plConvertToNodal",

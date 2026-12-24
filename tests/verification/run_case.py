@@ -2101,6 +2101,32 @@ def _uniform_group(materials, groups):
     return groups[0]
 
 
+def equations_of(parameters, capabilities, groups):
+    """The equations and the number of relaxation mechanisms that the cells of the
+    mesh groups `groups` compute in, which have to be the same in all of them:
+    those of the configuration of the run (`capabilities`), or where the
+    parameter file puts a group into another one (ConfigMap), those that its
+    name states."""
+    names = {}
+    for entry in (parameters.get("equations", "ConfigMap") or "").split(";"):
+        listed, _, name = entry.strip("'\" ").partition(":")
+        names.update({group.strip(): name.strip() for group in listed.split(",")})
+    found = set()
+    for group in groups:
+        name = names.get(str(group))
+        if name is None:
+            mechanisms = int(capabilities.get("mechanisms", 0))
+            found.add((capabilities["equations"], mechanisms))
+            continue
+        parts = re.match(r"([a-z]+)(?:-m(\d+))?-o\d", name)
+        if parts is None:
+            raise SystemExit(f"{name} is no name of a configuration")
+        found.add((parts.group(1), int(parts.group(2) or 0)))
+    if len(found) != 1:
+        raise SystemExit("the medium varies along the fault, which is not uniform then")
+    return found.pop()
+
+
 def _larger(first, second):
     """The larger of two deviations, NaN where either is NaN: NaN compares
     false with everything, so that max() keeps it only where it comes first,
@@ -2442,10 +2468,10 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
       fluid relative to the skeleton, stores sigma^2 / (2 mu) of its shear
       stress, the pressure staying zero, and Darcy's friction dissipates
       nu / kappa w^2;
-    * plasticity without a yield stores sigma^2 / (2 mu), as the elastic
-      medium does, and turns the stress into the plastic strain at the rate
-      sigma / (2 mu T_v), whose eta grows at its magnitude: the plastic moment
-      is the integral of mu eta.
+    * plasticity without a yield stores sigma^2 / (2 mu), as an elastic
+      medium on the other side of the fault does, and turns the stress into
+      the plastic strain at the rate sigma / (2 mu T_v), whose eta grows at
+      its magnitude: the plastic moment is the integral of mu eta.
 
     The momentum is rho v, of a porous medium rho_bar v + rho_f w."""
     import fault1d
@@ -2539,11 +2565,12 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                     dissipated = dissipated + 4.0 * omega * mu * coefficient * spring
                 add("anelastic_strain_energy", scale * stored)
                 add("viscous_dissipation_rate", scale * dissipated)
-            if isinstance(dispersion, fault1d.Yieldless):
+            if dispersion is None or isinstance(dispersion, fault1d.Yieldless):
                 add(
                     "elastic_strain_energy",
                     scale * np.sum(stress**2, axis=1) / (2.0 * mu),
                 )
+            if isinstance(dispersion, fault1d.Yieldless):
                 rate = np.linalg.norm(fields["stress"], axis=1) * (
                     dispersion.frequency / (2.0 * mu)
                 )
@@ -3309,9 +3336,8 @@ def _command_exact(args):
             ("xref", "yref", "zref"), turned_point(rupture, rotation.T)
         ):
             rupture[name] = repr(float(value))
-    left, right = (
-        _uniform_group(materials, groups) for groups in _fault1d_groups(manifest)
-    )
+    sides = _fault1d_groups(manifest)
+    groups = [_uniform_group(materials, side) for side in sides]
     if manifest["spec"]["periodic"][0] and importlib.util.find_spec("scipy") is None:
         result["status"] = "skipped"
         result["reason"] = ["the spectral method needs scipy, which is not installed"]
@@ -3319,18 +3345,20 @@ def _command_exact(args):
         print(result["reason"][0])
         return SKIP_RETURN_CODE
     capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
-    # a build with anelastic mechanisms fits them to the band of the parameters
-    attenuation = None
-    if int(capabilities.get("mechanisms", 0)) > 0:
-        attenuation = (
-            float(parameters.get("equations", "FreqCentral")),
-            float(parameters.get("equations", "FreqRatio")),
-            int(capabilities["mechanisms"]),
-        )
     try:
-        groups = (left, right)
-        left = fault1d.medium_of(materials, left, attenuation)
-        right = fault1d.medium_of(materials, right, attenuation)
+        media = []
+        for side, group in zip(sides, groups):
+            equations, mechanisms = equations_of(parameters, capabilities, side)
+            # anelastic mechanisms are fitted to the band of the parameters
+            attenuation = None
+            if mechanisms > 0:
+                attenuation = (
+                    float(parameters.get("equations", "FreqCentral")),
+                    float(parameters.get("equations", "FreqRatio")),
+                    mechanisms,
+                )
+            media.append(fault1d.medium_of(materials, group, attenuation, equations))
+        left, right = media
         if (parameters.get("equations", "Plasticity") or "0").strip() != "0":
             # SeisSol relaxes with Tv = 0.1 where the parameters leave it out
             relaxation = float(parameters.get("equations", "Tv") or 0.1)
@@ -3979,7 +4007,9 @@ def _command_waves(args):
     initial state splits into where the media match, that is, have the speed c
     and the impedance Z all over: v1 = f(x - c t) + g(x + c t), and s_xx, or the
     pressure of a fluid, is Z (g - f). The state is one of polynomials in x, the
-    stresses along the plane are half of s_xx, and all else is zero. What the
+    stresses along the plane are half of s_xx, and all else is zero. Solids that
+    match in the speed and the impedance of the shear waves as well carry such
+    pairs in v2 and s_xy and in v3 and s_xz, where the state has them. What the
     fluid in the pores of a medium does is not compared."""
     import numpy as np
 
@@ -3993,9 +4023,12 @@ def _command_waves(args):
     state = read_polynomials(
         work / parameters.get("IniCondition", "filename").strip("'\"")
     )
-    velocity = np.poly1d(state["v1"])
-    stress = np.poly1d(state["s_xx"]) / args.impedance
-    ahead, back = (velocity - stress) / 2.0, (velocity + stress) / 2.0
+    waves = [("v1", "s_xx", args.speed, args.impedance)]
+    if args.shear_speed is not None:
+        waves += [
+            ("v2", "s_xy", args.shear_speed, args.shear_impedance),
+            ("v3", "s_xz", args.shear_speed, args.shear_impedance),
+        ]
 
     prefix = Path(parameters.get("Output", "OutputFile"))
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
@@ -4007,21 +4040,21 @@ def _command_waves(args):
         names, rows = read_receiver(path)
         rows = np.array(rows)
         x = float(read_receiver_header(path)["x1"][0])
-        way = args.speed * rows[:, names.index("Time")]
-        forward, backward = ahead(x - way), back(x + way)
-        normal = args.impedance * (backward - forward)
         exact = dict.fromkeys(("v2", "v3", "s_xy", "s_yz", "s_xz"), 0.0)
-        exact.update(
-            {
-                "v1": forward + backward,
-                "s_xx": normal,
-                "s_yy": normal / 2.0,
-                "s_zz": normal / 2.0,
-                "pprime": normal,
-            }
-        )
-        scales["velocity"] = max(scales["velocity"], np.max(np.abs(exact["v1"])))
-        scales["stress"] = max(scales["stress"], np.max(np.abs(normal)))
+        for velocity, stress, speed, impedance in waves:
+            sum_of_both = np.poly1d(state[velocity])
+            difference = np.poly1d(state[stress]) / impedance
+            way = speed * rows[:, names.index("Time")]
+            forward = ((sum_of_both - difference) / 2.0)(x - way)
+            backward = ((sum_of_both + difference) / 2.0)(x + way)
+            exact[velocity] = forward + backward
+            exact[stress] = impedance * (backward - forward)
+            scales["velocity"] = max(
+                scales["velocity"], np.max(np.abs(exact[velocity]))
+            )
+            scales["stress"] = max(scales["stress"], np.max(np.abs(exact[stress])))
+        exact["s_yy"] = exact["s_zz"] = exact["s_xx"] / 2.0
+        exact["pprime"] = exact["s_xx"]
         for column, name in enumerate(map(quantity_of, names)):
             if name in exact:
                 deviation = np.max(np.abs(rows[:, column] - exact[name]))
@@ -4676,6 +4709,14 @@ def main(argv=None):
     )
     waves.add_argument(
         "--impedance", type=float, required=True, help="of all of the media"
+    )
+    waves.add_argument(
+        "--shear-speed",
+        type=float,
+        help="of the shear waves, in all of the media; the state has none without it",
+    )
+    waves.add_argument(
+        "--shear-impedance", type=float, help="of all of the media to shear waves"
     )
     waves.add_argument("--tolerance", type=float, required=True)
     waves.add_argument("--result")

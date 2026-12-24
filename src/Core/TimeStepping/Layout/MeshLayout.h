@@ -8,6 +8,7 @@
 #define SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_MESHLAYOUT_H_
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Memory/Tree/Colormap.h"
 #include "Core/TimeStepping/Layout/Halo.h"
@@ -78,10 +79,19 @@ CombinedLayers combineCopyInteriorWhere(
     const LTSColorMap& colormap,
     const std::function<bool(std::size_t, std::size_t, std::size_t)>& combine);
 
-std::vector<std::vector<std::size_t>> layoutDR(const std::vector<std::size_t>& color,
-                                               const std::vector<std::size_t>& ghostColor,
-                                               const LTSColorMap& colormap,
-                                               const geometry::MeshReader& meshReader);
+/**
+ * The fault faces of the mesh (by their position in MeshReader::getFault()) by the color of their
+ * layer, from the colors of the cells (`color`) and of the ghost cells (`ghostColor`): in the time
+ * cluster of their two sides, which has to be the same; the copy layer of it where one of the sides
+ * is a ghost cell, otherwise the interior one; and in the configuration that `configOfFace` gives,
+ * out of those of the plus and of the minus side.
+ */
+std::vector<std::vector<std::size_t>>
+    layoutDR(const std::vector<std::size_t>& color,
+             const std::vector<std::size_t>& ghostColor,
+             const LTSColorMap& colormap,
+             const geometry::MeshReader& meshReader,
+             const std::function<ConfigId(ConfigId, ConfigId)>& configOfFace);
 
 /**
  * Per color, whether it is the copy layer of a time cluster whose copy and interior layers hold

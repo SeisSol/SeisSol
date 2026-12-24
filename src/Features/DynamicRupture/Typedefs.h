@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_TYPEDEFS_H_
 
 #include "Alignment.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
@@ -19,6 +20,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -186,6 +188,25 @@ template <typename Cfg>
 using ImpedanceMatrices = ImpedanceMatricesOf<Cfg, PointwiseImpedances<Cfg>>;
 
 /**
+ * What the side of a fault face takes out of the part of its own waves that the face does not read,
+ * where the face computes at a lower order (see kernels::FaultConfigBoundary): an admittance, the
+ * traction to the velocity (normal, tangent1, tangent2, in the coordinates of the fault), and its
+ * inverse, the impedance. Dense and column major, as ImpedanceMatrices::lateralStress.
+ *
+ * It is one for the face, the mean of those of the medium at the points of the side, also where the
+ * material varies inside a cell: what the face does not read is orthogonal to all it reads, and
+ * only stays so if every point takes the same. Then it takes energy out of the cell, whatever the
+ * admittance is.
+ */
+template <typename Cfg>
+struct FaultAbsorption {
+  static constexpr std::size_t Dim = 3;
+
+  alignas(Alignment) Real<Cfg> admittance[Dim * Dim]{};
+  alignas(Alignment) Real<Cfg> impedance[Dim * Dim]{};
+};
+
+/**
  * What a thread of the device keeps of a quantity at the point it handles: the single value of that
  * point. It is read and written with the index of the point, like the values of all points of a
  * face on the host (e.g. FaultStresses<Cfg, Executor::Host>), so that the code of both indexes
@@ -308,9 +329,21 @@ struct DRFaceInformation {
   std::uint8_t minusSide{};
   std::uint8_t faceRelation{};
   bool plusSideOnThisRank{};
-  //! whether one side of the face is a ghost cell, i.e. the face waits for the halo exchange (set
-  //! with the layout, before the clusters)
-  bool readsGhost{};
+  //! the layers of the cells of the plus and of the minus side, one of which may be a ghost cell,
+  //! by their colors; set with the layout, before the clusters, which wait for these cells
+  std::array<std::size_t, 2> cellLayers{};
+  //! the configurations the cells of the plus and of the minus side compute in, one of which the
+  //! face computes in (see dr::faultConfig)
+  std::array<ConfigId, 2> sideConfigs{};
+};
+
+/// A side of a face of a fault that computes in another configuration than the face (see
+/// FaultSides).
+struct FaultSideInformation {
+  std::size_t meshFace{};
+  std::size_t copy{};
+  //! 0 for the plus side of the face, 1 for the minus side
+  std::uint8_t side{};
 };
 
 template <typename Cfg>

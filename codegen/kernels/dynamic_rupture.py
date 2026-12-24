@@ -11,6 +11,7 @@ import json
 import numpy as np
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
+from kernels.quantities import voigt_weights
 from yateto import Scalar, Tensor, simpleParameterSpace
 from yateto.input import openMaybeCompressed, parseJSONMatrixFile
 from yateto.memory import CSCMemoryLayout, PatternMemoryLayout
@@ -60,7 +61,11 @@ def addKernels(
     drQuadRule,
     targets,
     isOldGpuInterface,
+    conversions=False,
 ):
+    """Adds the kernels of the faces of the faults of the configuration of
+    `aderdg`; if `conversions`, also what a face between two configurations
+    takes (see kernels.configboundary)."""
 
     clones = dict()
 
@@ -109,7 +114,10 @@ def addKernels(
         TPoints.setMemoryLayout(PatternMemoryLayout, alignStride=False)
     # the rotation into the coordinates of the fault, contracted with the
     # values of a side at the points (index k) and its quantities (index q)
-    rotationIntoFault = TinvTPoints["kqp"] if curvilinear else TinvT["qp"]
+    rotationIntoFault, rotationBack = (
+        TinvTPoints["kq" + index] if curvilinear else TinvT["q" + index]
+        for index in "pr"
+    )
 
     flux_solver_spp = aderdg.flux_solver_spp()
     fluxSolver = Tensor("fluxSolver", flux_solver_spp.shape, spp=flux_solver_spp)
@@ -216,6 +224,10 @@ def addKernels(
         * rotationIntoFault,
         target="cpu",
     )
+    if conversions:
+        addFaultStateTrace(
+            generator, aderdg, db, traceToDR[0], QInterpolated, rotationBack
+        )
 
     steps = aderdg.order
     scalars = [
@@ -539,6 +551,73 @@ def faultTraceEvaluation(aderdg, db):
             )
         )
     return tensors
+
+
+def addFaultStateTrace(generator, aderdg, db, evaluation, QInterpolated, rotation):
+    """Adds faultStateTrace, the way back of what reads a side at the points of
+    the fault (evaluateAndRotateTraceAtInterpolationPoints(0)): the state a face
+    imposes at its points, in the coordinates of the fault, as a trace on the
+    face in the parametrisation of the plus side and in global coordinates. A
+    side in another configuration takes it from there: the trace converts as any
+    other (kernels.configboundary), and the side reads it at the points of its
+    own fault rule, in its own frames.
+
+    The trace is the one whose values at the points are the nearest to the
+    state in the sum with the weights of the rule. Where the rule integrates the
+    product of two functions of the face basis exactly, that is the L2
+    projection, and the integral of the state against a function of the face
+    basis is the same with the rule of the face and with that of the side.
+
+    The rotation back is the transpose of the one into the fault, `rotation` (in
+    the indices q, of the global quantities, and r), but for the weights of the
+    shear stresses (voigt_weights), so a face needs no other.
+    """
+    values = _plainValues(evaluation)
+    if aderdg.transpose("traceToDR"):
+        values = values.T
+    weights = _plainValues(db.quadweights)
+    weighted = values.T * weights
+    projection = np.linalg.solve(weighted @ values, weighted)
+
+    # T = w Tinv^T w^-1
+    shear = np.array(voigt_weights(aderdg.inverseRotationBlocks()))
+    count = aderdg.numQuantities()
+    assert len(shear) == count
+    left, right = (
+        Tensor(name, (count, count), _diagonal(values), CSCMemoryLayout)
+        for name, values in (
+            ("faultStateWeight", shear),
+            ("faultStateWeightInv", 1.0 / shear),
+        )
+    )
+    generator.add(
+        "faultStateTrace",
+        aderdg.faceTrace["mp"]
+        <= Tensor(
+            "faultStateProjection",
+            projection.shape,
+            spp={
+                index: repr(float(value)) for index, value in np.ndenumerate(projection)
+            },
+        )["mk"]
+        * QInterpolated["ku"]
+        * right["ur"]
+        * rotation
+        * left["qp"],
+        attrs=cold_kernel_attrs(),
+    )
+
+
+def _plainValues(tensor):
+    """The values of a constant tensor as they are stored."""
+    values = np.zeros(tensor.shape())
+    for index, value in tensor.values().items():
+        values[index] = float(value)
+    return values
+
+
+def _diagonal(values):
+    return {(i, i): repr(float(value)) for i, value in enumerate(values)}
 
 
 def faultFluxTensors(aderdg, numPoints):

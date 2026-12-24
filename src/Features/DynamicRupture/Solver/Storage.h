@@ -24,6 +24,9 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
+#include "WavePropagation/Solver/SolverSelector.h"
+
+#include <array>
 
 namespace seissol {
 
@@ -55,8 +58,6 @@ struct DynamicRupture {
   // The data of a fault face are held in the reals and the layout of the configuration of its
   // layer.
   template <typename Cfg>
-  using RealPtr = Real<Cfg>*;
-  template <typename Cfg>
   using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
@@ -71,14 +72,19 @@ struct DynamicRupture {
   template <typename Cfg>
   using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
 
-  struct TimeDofsPlus : public initializer::VariantVariable<RealPtr> {};
-  struct TimeDofsMinus : public initializer::VariantVariable<RealPtr> {};
-  /// the traces of the time derivatives of a side on the face, in the parametrisation of the plus
-  /// side (LTS::FaceBuffers)
-  struct TimeDerivativePlus : public initializer::VariantVariable<RealPtr> {};
-  struct TimeDerivativeMinus : public initializer::VariantVariable<RealPtr> {};
-  struct TimeDerivativePlusDevice : public initializer::VariantVariable<RealPtr> {};
-  struct TimeDerivativeMinusDevice : public initializer::VariantVariable<RealPtr> {};
+  // What the cells of the two sides hold is in the reals and the layout of their own configurations
+  // (DRFaceInformation::sideConfigs), so the pointers to it carry no type.
+  struct TimeDofsPlus : public initializer::Variable<void*> {};
+  struct TimeDofsMinus : public initializer::Variable<void*> {};
+  /// the traces of the time derivatives of a side on the face, in the parametrisation of the side
+  /// (LTS::FaceBuffers)
+  struct TimeDerivativePlus : public initializer::Variable<void*> {};
+  struct TimeDerivativeMinus : public initializer::Variable<void*> {};
+  struct TimeDerivativePlusDevice : public initializer::Variable<void*> {};
+  struct TimeDerivativeMinusDevice : public initializer::Variable<void*> {};
+  /// where the plus and the minus side are in the storage of FaultSides: the null position for a
+  /// side in the configuration of the face, and for a ghost cell
+  struct OtherSides : public initializer::Variable<std::array<initializer::StoragePosition, 2>> {};
   struct ImposedStatePlus : public initializer::VariantVariable<QInterpolatedArray> {};
   struct ImposedStateMinus : public initializer::VariantVariable<QInterpolatedArray> {};
   struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
@@ -143,6 +149,7 @@ struct DynamicRupture {
     storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<TimeDerivativeMinusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
+    storage.add<OtherSides>(mask, Alignment, AllocationMode::HostOnly, true);
     storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
     storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
     storage.add<GodunovData>(mask, Alignment, allocationModeDR());
@@ -200,6 +207,45 @@ struct DynamicRupture {
     manager.registerData<DynStressTime>("dynStressTime", storage);
     manager.registerData<DynStressTimePending>("dynStressTimePending", storage);
     manager.registerData<DREnergyOutputVar>("drEnergyOutput", storage);
+  }
+};
+
+/**
+ * The sides of the faces of the faults whose cell computes in another configuration than the face
+ * (see dr::faultConfig), in a storage of their own: as faces of these cells (see Faces), each in
+ * the layer and the configuration of its cell, a cell of this rank. A side holds what the cell
+ * applies of the face (LTS::DRMapping) in its own reals and layout: the state the face imposes on
+ * it, which the face converts after every step (see kernels::FaultConfigBoundary), and the lift.
+ */
+struct FaultSides {
+  template <typename Cfg>
+  using TraceArray = Real<Cfg>[kernels::SolverOf<Cfg>::FaceTraceSize];
+
+  struct SideInformation : public initializer::Variable<FaultSideInformation> {};
+  /// the trace that the cell wrote on the face, integrated over the step as the friction law
+  /// integrates: with its points in time and their weights
+  struct IntegratedTrace : public initializer::VariantVariable<TraceArray> {};
+  struct ImposedState : public initializer::VariantVariable<DynamicRupture::QInterpolatedArray> {};
+  struct FluxSolver : public initializer::VariantVariable<DynamicRupture::FluxSolverArray> {};
+  /// the rotation into the coordinates of the fault, at the points of the configuration of the cell
+  struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
+  struct Absorption : public initializer::VariantVariable<seissol::dr::FaultAbsorption> {};
+
+  using Storage = initializer::Storage;
+  using Layer = initializer::Layer;
+
+  /// Registers the variables of the sides in `storage`, on the host: the faults between two
+  /// configurations have no kernels for a device.
+  static void addTo(Storage& storage) {
+    using namespace seissol::initializer;
+    const auto mask = LayerMask(Ghost);
+    Faces::addTo(storage);
+    storage.add<SideInformation>(mask, Alignment, AllocationMode::HostOnly, true);
+    storage.add<IntegratedTrace>(mask, Alignment, AllocationMode::HostOnly);
+    storage.add<ImposedState>(mask, PagesizeHeap, AllocationMode::HostOnly);
+    storage.add<FluxSolver>(mask, Alignment, AllocationMode::HostOnly);
+    storage.add<GodunovData>(mask, Alignment, AllocationMode::HostOnly);
+    storage.add<Absorption>(mask, Alignment, AllocationMode::HostOnly);
   }
 };
 

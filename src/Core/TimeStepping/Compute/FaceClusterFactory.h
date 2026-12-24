@@ -14,15 +14,24 @@
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace seissol::solver {
+
+/// A layer of cells of this rank that some faces of a layer of faces lie at.
+struct AdjacentCells {
+  /// the layer of the cells
+  std::size_t layerId{};
+  /// whether one of these faces has a ghost cell on its other side, which it reads
+  bool acrossGhost{false};
+};
 
 /**
  * Makes the clusters of a feature whose work lies on faces between cells, such as the dynamic
  * rupture: at most one per layer of the cells, as the layers of its faces have the colors of the
- * cells. The faces of an interior layer lie between interior or copy cells, those of a copy layer
- * between copy and ghost cells; an interior layer may take the faces of the copy layer of its time
- * cluster as well (see readsGhostCells()). The time manager connects the clusters accordingly.
+ * cells. The faces of a layer lie at cells of the time cluster of the layer, of the layers that
+ * adjacentCells() lists, which can compute in another configuration than the faces do. The time
+ * manager connects the clusters accordingly.
  */
 class FaceClusterFactory {
   public:
@@ -37,9 +46,10 @@ class FaceClusterFactory {
   /// the faces of the layer `layerId`; a layer without faces gets no cluster
   [[nodiscard]] virtual std::size_t faceCount(std::size_t layerId) const = 0;
 
-  /// whether faces of the layer `layerId` read ghost cells: those of a copy layer do, and those of
-  /// an interior layer that took the faces of its copy layer; their cluster then waits for the halo
-  [[nodiscard]] virtual bool readsGhostCells(std::size_t layerId) const = 0;
+  /// the layers of the cells of this rank that the faces of the layer `layerId` lie at. Their
+  /// cluster waits for the halo of the layers with `acrossGhost`: those that the faces of a copy
+  /// layer lie at, and those of an interior layer that took the faces of its copy layer
+  [[nodiscard]] virtual std::vector<AdjacentCells> adjacentCells(std::size_t layerId) const = 0;
 
   /// before the clusters get made, with their time steps; on all ranks together
   virtual void prepare(const initializer::ClusterLayout& /*clusterLayout*/) {}

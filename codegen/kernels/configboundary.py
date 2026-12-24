@@ -83,6 +83,17 @@ of the face at its points (interfaceflux.py):
   both sides enter in the matrices of the face at its points (couplingOwn,
   couplingNeighbor(family); see model::interfaceState).
 
+A face of a fault computes in the configuration of one of its two sides (see
+dr::faultConfig). It reads a side of another one as that side would write its
+trace in the configuration of the face, and hands that side the state it imposes
+as a trace again (faultStateTrace of the kernels of the fault). Both convert as
+above; between two families that can meet at a fault (FAULT_FAMILIES), with
+
+- fromFaultCanonical(family): as fromCanonical, from the canonical form of the
+  coupled family `family`: the stress and the velocity of the solid, which are
+  what the friction acts on, and zeros for what the other family does not have
+  (the pressure and the flux of the fluid of a poroelastic solid).
+
 An anisotropic solid is of the family of the isotropic ones, but no isotropic
 one stands in for it. The scalars that a face of an isotropic solid carries at
 its points (aderdg.nodalFaceFlux) only know isotropic media, so the faces of such
@@ -146,6 +157,10 @@ RIEMANN_GROUPS = {
         QuantityGroup("vf", QuantityKind.VECTOR, FaceRole.EXTRA_VELOCITY),
     ),
 }
+
+#: The families whose cells can lie on a fault (cf. SupportsDR of the C++
+#: material models).
+FAULT_FAMILIES = ("elastic", "poroelastic")
 
 
 def family(args):
@@ -281,6 +296,10 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
             canonical_type(plan),
             precision,
             targets,
+        )
+    if "cpu" in targets:
+        _add_fault_kernels(
+            generator, aderdg, plan, material, canonical_type(plan), precision
         )
     if takes_correctors(aderdg):
         _add_coupled_correctors(
@@ -622,6 +641,81 @@ def _add_coupled_kernels(
         )
 
 
+def fault_families(plan, material):
+    """The families, by name, that a face of a fault can have between the cells
+    of the configuration, whose equations pose the Riemann problem in
+    `material`, and those of another family."""
+    if material not in FAULT_FAMILIES:
+        return []
+    return [name for name in FAULT_FAMILIES if name in plan.coupled]
+
+
+def _add_fault_kernels(generator, aderdg, plan, material, wide, precision):
+    """Adds the family fromFaultCanonical, over the index of the coupled family
+    (see the top of this file), whose canonical forms are of datatype `wide`; on
+    the host alone, as the faults between configurations are."""
+    real = Datatype.F64 if precision == "double" else Datatype.F32
+    trace = aderdg.faceTrace
+    modes = aderdg.num2DBasisFunctions()
+    own = {block.group.name: block for block in layout(RIEMANN_GROUPS[material])}
+
+    shape = {}
+    canonical = {}
+    change = {}
+    select = {}
+    for name in fault_families(plan, material):
+        index = FAMILIES.index(name)
+        blocks = layout(RIEMANN_GROUPS[name])
+        shape[index] = (num_face_bases(plan.coupled[name]), total_extent(blocks))
+        canonical[index] = _fused(
+            trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
+        )
+        change[index] = _change_of_order(
+            aderdg, modes, shape[index][0], f"faultChangeOfOrder({index})", real
+        )
+        # by the names of the groups: the stress and the velocity
+        mapping = np.zeros((shape[index][1], aderdg.numQuantities()))
+        for block in blocks:
+            if block.group.name in own:
+                for k in range(block.extent):
+                    mapping[block.offset + k, own[block.group.name].offset + k] = 1.0
+        select[index] = Tensor(
+            f"faultSelect({index})",
+            mapping.shape,
+            mapping,
+            CSCMemoryLayout,
+            datatype=real,
+        )
+    if not canonical:
+        return
+
+    def fromFaultCanonical(index):
+        source = canonical[index]
+        statements = []
+        if real != wide:
+            narrow = _fused(
+                trace,
+                f"narrowCoupledCanonicalTrace({index})",
+                shape[index],
+                datatype=real,
+                temporary=True,
+            )
+            statements.append(narrow["lq"] <= cast(source["lq"], real))
+            source = narrow
+        statements.append(
+            aderdg.faceTraceNeighbor["kp"]
+            <= change[index]["kl"] * source["lq"] * select[index]["qp"]
+        )
+        return statements
+
+    generator.addFamily(
+        "fromFaultCanonical",
+        parameterSpaceFromRanges(sorted(canonical)),
+        fromFaultCanonical,
+        target="cpu",
+    )
+
+
 def _add_coupled_correctors(
     generator, aderdg, plan, material, wide, precision, targets
 ):
@@ -720,6 +814,11 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
             lambda name: boolean(name in plan.coupled and target in targets)
         )
 
+    faults = per_family(
+        lambda name: boolean(
+            name in fault_families(plan, material) and "cpu" in targets
+        )
+    )
     correctors = corrector_families(aderdg, plan, material)
 
     def coupled_correctors(target):
@@ -782,6 +881,9 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
         "  // where an anisotropic solid may be the neighbor of an isotropic one",
         f"  static constexpr std::array<bool, 3> CorrectorHost = {coupled_correctors('cpu')};",
         f"  static constexpr std::array<bool, 3> CorrectorDevice = {coupled_correctors('gpu')};",
+        "  // fromFaultCanonical, by the family of the side of a fault that computes in the other",
+        "  // configuration; next to a side of the own family, fromCanonical does it",
+        f"  static constexpr std::array<bool, 3> FaultHost = {faults};",
         "};",
         "",
         "} // namespace seissol::generated",
