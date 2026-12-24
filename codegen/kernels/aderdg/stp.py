@@ -9,6 +9,7 @@ import numpy as np
 from kernels.common import generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor
+from yateto.memory import DenseMemoryLayout
 
 from .linearck import LinearCK
 
@@ -57,6 +58,13 @@ class STP(LinearCK):
 
     def addTime(self, generator, targets):
         super().addTime(generator, targets)
+
+        if self.Q.hasOptDim():
+            # The predictor takes the modes of one degree after the other out of the
+            # stiffness matrices. In the transposed matrices of fused simulations, these
+            # are rows, and a sparse matrix can only be taken apart by its columns.
+            for dim in range(3):
+                self.db.kDivMT[dim].setMemoryLayout(DenseMemoryLayout)
 
         stpShape = (
             self.num3DBasisFunctions(),
