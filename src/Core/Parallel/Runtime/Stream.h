@@ -393,6 +393,9 @@ class StreamRuntime {
     // a runtime attached to a graph without branches (see attach()) adds them to its chain
     if (building() && (parent_ == nullptr || branches_)) {
       closeOpenNode();
+      if (count > 1 && lastNodes_.empty() && dependencies_.empty()) {
+        addAnchor();
+      }
 
       // fork and join are properties of the graph here, so neither costs an event
       const auto forkDependencies = takeDependencies();
@@ -524,6 +527,9 @@ class StreamRuntime {
         std::invoke(std::forward<F>(handler), *this);
 
         closeOpenNode();
+        if (lastNodes_.size() > 1) {
+          addAnchor();
+        }
         buildGraph_.reset();
         lastNodes_.clear();
         dependencies_.clear();
@@ -802,6 +808,14 @@ class StreamRuntime {
     recordingStream_ = previousRecordingStream;
     return node;
   }
+
+  /**
+   * Adds a kernel that does nothing, as the one node the graph of an action begins or ends with
+   * instead of several branches. CUDA launches such a graph in a fraction of the time: of 16
+   * kernels next to each other, in 1 instead of 16 us on the host, and in 10 instead of 53 us on
+   * the device (GB200, CUDA 13.3); a node without work, which it leaves out, does not help.
+   */
+  void addAnchor();
 
   void beginNode(const std::vector<device::DeviceGraphNodeHandle>& dependencies, void* streamPtr) {
     device().api().graphBeginNode(buildGraph(), dependencies, streamPtr);

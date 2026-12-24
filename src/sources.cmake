@@ -34,6 +34,7 @@ if (WITH_GPU)
     set(DEVICE_SRC ${DEVICE_SRC}
       ${SEISSOL_CODEGEN_DEVICE}
       Core/Common/TypeId.cpp
+      Core/Parallel/DeviceAux/cudahip/AnchorAux.cpp
       Core/Parallel/DeviceAux/cudahip/ClockAux.cpp
       Core/Parallel/DeviceAux/cudahip/GatherAux.cpp
       Core/Parallel/DeviceAux/cudahip/HostCopyAux.cpp
@@ -44,6 +45,7 @@ if (WITH_GPU)
     set(DEVICE_SRC ${DEVICE_SRC}
           ${SEISSOL_CODEGEN_DEVICE}
           Core/Common/TypeId.cpp
+          Core/Parallel/DeviceAux/sycl/AnchorAux.cpp
           Core/Parallel/DeviceAux/sycl/ClockAux.cpp
           Core/Parallel/DeviceAux/sycl/GatherAux.cpp
           Core/Parallel/DeviceAux/sycl/HostCopyAux.cpp

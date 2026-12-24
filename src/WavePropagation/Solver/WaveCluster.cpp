@@ -506,24 +506,24 @@ void WaveCluster<Cfg>::computeNeighborTracesDevice(
         params.timeStepSize, params.subTimeStart, params.neighborTimeStepSize);
   }
 
-  // first the neighbors of each other configuration, then those of the same one, and the clock:
-  // only work after the prediction reads that, so it may advance to the next step already
+  // Only work after the prediction reads the clock, so it may advance to the next step already; the
+  // smallest kernel is the best one to begin a graph with (see StreamRuntime::addAnchor()).
+  streamRuntime.env([&](void* stream) { clock_.advanceOnStream(params.timeStepSize, stream); });
+
+  // the neighbors of each other configuration, and those of the same one
   const std::size_t otherConfigs = configBoundary_.empty() ? 0 : builtConfigCount();
   streamRuntime.envShort(
-      otherConfigs + 2,
+      otherConfigs + 1,
       [&](void* stream, std::size_t part) {
         if (part < otherConfigs) {
           configBoundary_.computeBatchedCanonical(table, part, stream);
-        } else if (part == otherConfigs) {
-          TimeCommon::computeBatchedNeighborTraces(timeKernel_, subtimeCoeffs, table, stream);
         } else {
-          clock_.advanceOnStream(params.timeStepSize, stream);
+          TimeCommon::computeBatchedNeighborTraces(timeKernel_, subtimeCoeffs, table, stream);
         }
       },
       [&](std::size_t part) {
-        return part > otherConfigs ||
-               (part == otherConfigs ? TimeCommon::hasBatchedNeighborTraces(table)
-                                     : configBoundary_.hasBatchedCanonical(table, part));
+        return part < otherConfigs ? configBoundary_.hasBatchedCanonical(table, part)
+                                   : TimeCommon::hasBatchedNeighborTraces(table);
       });
   if (otherConfigs > 0) {
     configBoundary_.computeBatchedFromCanonical(table, streamRuntime);

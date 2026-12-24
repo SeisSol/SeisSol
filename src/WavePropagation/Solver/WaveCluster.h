@@ -136,7 +136,7 @@ class WaveCluster : public CellCluster {
   /**
    * The first part of computeNeighboringIntegrationDevice(), on the streams of `streamRuntime`: the
    * traces of the neighbors that did not write them as the cells read them, i.e. those with a
-   * larger time step or of another configuration. The clock of the cluster advances next to them.
+   * larger time step or of another configuration. The clock of the cluster advances before them.
    **/
   void computeNeighborTracesDevice(const StepParams& params,
                                    parallel::runtime::StreamRuntime& streamRuntime);
