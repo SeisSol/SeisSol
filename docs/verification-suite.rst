@@ -89,6 +89,12 @@ same problem in another form:
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
 
+``bitwise-lts-partition-*``, ``bitwise-*-commthread-*``
+   A graph partitioner distributes the mesh, by each kind of weights
+   (``LtsWeightTypeId``) and by measured costs (``VertexWeightCycles``), and a
+   communication thread advances the exchange between the ranks
+   (``SEISSOL_COMMTHREAD``): bit for bit the same.
+
 ``bitwise-*-restart``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the

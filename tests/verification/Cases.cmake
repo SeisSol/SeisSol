@@ -2138,3 +2138,83 @@ seissol_add_wave(
     REQUIRE equations=elastic|acoustic
     SET "equations.GravitationalAcceleration=9.81e-3" "Discretization.CFL=0.4"
     LABELS "fsg;lts")
+
+# ---------------------------------------------------------------------------
+# The mesh in the parts of a graph partitioner, by the weights of the cells that
+# LtsWeightTypeId names, and by the cost of the cells that two short runs before
+# the actual one measure, instead of in the order of the file: the same bits.
+# ---------------------------------------------------------------------------
+
+if (NOT GRAPH_PARTITIONING_LIBS STREQUAL "none")
+  set(SEISSOL_PARTITIONINGS "")
+  foreach (weights exponential:0 balanced:1 encoded:2)
+    string(REPLACE ":" ";" weights ${weights})
+    list(GET weights 0 name)
+    list(GET weights 1 id)
+    list(APPEND SEISSOL_PARTITIONINGS ${name})
+    set(SEISSOL_PARTITIONING_${name} "Discretization.LtsWeightTypeId=${id}")
+  endforeach()
+  list(APPEND SEISSOL_PARTITIONINGS measured)
+  set(SEISSOL_PARTITIONING_measured "Discretization.VertexWeightCycles=2"
+      "Discretization.VertexWeightCycleSteps=2")
+  set(SEISSOL_PARTITIONING_LOG_measured "Partition cycle 2 of 2")
+  foreach (name ${SEISSOL_PARTITIONINGS})
+    seissol_add_minitest(
+        NAME lts-partition-${name}-mpi4
+        MESH lts120
+        RANKS 4
+        REQUIRE equations=elastic
+        SPEEDUP 2
+        EXPECT_LOG "Using the (?!None)[A-Za-z]+ partition library"
+                   ${SEISSOL_PARTITIONING_LOG_${name}}
+        ${SEISSOL_LTS_WAVE} "MeshNml.PartitioningLib='Default'"
+            ${SEISSOL_PARTITIONING_${name}})
+    seissol_add_comparison(
+        NAME bitwise-lts-partition-${name}-mpi4
+        REFERENCE lts-rate2
+        CANDIDATE lts-partition-${name}-mpi4
+        TOLERANCE 0
+        LABELS "bitwise;mpi;lts;partition")
+  endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# The communication thread, which advances the exchange between the ranks while
+# their threads compute; elsewhere, they poll where the machine has no CPU to
+# spare. Here, the thread shares the first two CPUs with them, so that there is
+# one on every machine. The results are the same bits.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_COMMTHREAD_CASE
+    RANKS 2
+    EXPECT_SUMMARY "parallel.commThread=1"
+    ENV "SEISSOL_COMMTHREAD=1" "SEISSOL_FREE_CPUS_MASK=0-1,0-1")
+seissol_add_minitest(
+    NAME smoke-box48-commthread-mpi2
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;mpi;commthread"
+    ${SEISSOL_COMMTHREAD_CASE})
+seissol_add_comparison(
+    NAME bitwise-box48-commthread-mpi2
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;commthread")
+seissol_add_minitest(
+    NAME lts-rate2-commthread-mpi2
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_COMMTHREAD_CASE}
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-rate2-commthread-mpi2
+    REFERENCE lts-rate2
+    CANDIDATE lts-rate2-commthread-mpi2
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts;commthread")
