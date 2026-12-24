@@ -429,16 +429,14 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Other configurations in the build         | possible, none needed (e.g.                      |
 |                                           | ``CONFIGS=damage-o4-f64``); a damaged cell can   |
-|                                           | meet a cell of another material (see below); a   |
-|                                           | face towards a damaged cell of another order or  |
-|                                           | precision stops the setup                        |
+|                                           | meet a cell of any other material, and of        |
+|                                           | another order or precision (see below)           |
 +-------------------------------------------+--------------------------------------------------+
 | A material that varies inside a cell      | yes, with ``MATERIAL_NODAL``, except for the     |
 |                                           | density (see below)                              |
 +-------------------------------------------+--------------------------------------------------+
 | Curved cells                              | yes, with ``CURVILINEAR``, on the host, faults   |
-|                                           | included; no face towards another material on a  |
-|                                           | cell of that companion yet (see below)           |
+|                                           | included (see below)                             |
 +-------------------------------------------+--------------------------------------------------+
 
 Six of those entries deserve their reason.
@@ -481,28 +479,22 @@ material.
 need the rheology pay for it (a damaged cell costs several times an elastic
 one). A mesh group computes in a damaged configuration with ``ConfigMap`` (see
 :ref:`several_configurations`), e.g. the damage zone around a fault in an
-elastic medium. At a face between the two, a cell of the other material reads
-the stress and the velocity of the damaged cell as the ones of a solid of its
-undamaged moduli, and the damaged cell reads the traction and the velocity of
-its neighbor into what it transports itself. Both take the Godunov flux between
-the two materials, with the impedance of the undamaged medium; the damaged cell
-scales it with the wave speeds of its state, as it scales its faces among its
-own cells. As long as it is undamaged at the face, both sides so apply the same
-flux; the boundary of the region should therefore lie where the damage does not
-reach. The stress of a damaged cell is the total one, the background of its
-initial strain included, while the other materials carry the perturbation of a
-background: a face between them takes the neighbor to carry the background stress
-of the undamaged damaged cell, which the conversions take off and put back. That
-is one value per cell, the one of the material of the cell. For a cell whose
-material varies inside it (see below), it is the background of its mean material,
-which is the right one if the background stress is uniform inside the cell,
-whatever its moduli do. A background stress that varies along such a face, as one
-that grows with depth, leaves a part behind that drives waves there from the
-first time step on (``damage-rest-beside-graded``); the setup warns about it.
-``heldbackground = 1`` avoids it: the damaged cells then transport a perturbation
-as well, and nothing has to be taken off (``damage-rest-beside-held``). A fault
-between a damaged cell and a cell of another configuration is not supported, nor
-is a face between two damaged configurations of different orders or precisions.
+elastic medium, in water or in a porous one. At a face between the two, each side
+reads the traction and the velocity of the other, and both take the Godunov flux
+between the two materials, with the impedances of the undamaged damaged solid (see
+:doc:`interface-flux`). As long as the solid is undamaged at the face, that is the
+exact flux of its waves; the boundary of the region should therefore lie where the
+damage does not reach. The two sides apply the same flux whatever the damage does,
+so none of them gains energy from the face. The stress of a damaged cell is the total
+one, the background of its initial strain included, while the other materials carry
+the perturbation of a background: the face takes the background stress of the damaged
+solid off for its neighbor, at each of its points, and puts it back for the damaged
+cell. So a pre-stressed damaged solid stays at rest next to any other medium, also
+where its material and its background stress vary inside its cells
+(``damage-rest-beside-*``, below 1e-12 m/s for a background of 40 MPa). Two damaged
+configurations of different orders or precisions exchange all that a damaged cell
+transports, and their faces are the ones of one damaged solid. A fault between a
+damaged cell and a cell of another configuration is not supported.
 
 *A material that varies inside a cell* computes in the companion
 ``<name>-nodal`` of a build with ``MATERIAL_NODAL`` (see
@@ -555,13 +547,20 @@ curved cell is not needed here. A uniform pre-strain whose background stress a
 periodic box of curved cells carries in full stays at rest to 7e-15 m/s
 (``damage-rest-curved``): the volume term and the faces of a cell take a uniform
 stress off where the rules integrate the divergence theorem of the cell exactly,
-which they do for cells of the second order. On the periodic cube of
-:math:`n^3` hexahedra cut into six tetrahedra each, its nodes moved by up to 2 of
-its 100 (the curved meshes of ``tests/verification/minimesh.py``), the plane
-wave of ``damage-anisotropy-30`` converges at the order of the scheme: at order
-4 its strain at three receivers deviates from the exact wave by 1.4e-2, 4.5e-4
-and 2.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.9e-3,
-4.8e-4 and 9.2e-5 on the straight-sided cube. A straight-sided cell of the
+which they do for cells of the second order. A body that turns as a whole keeps
+its strain only from order 5 on (``turning-*``, see :doc:`verification-suite`):
+its velocity has the second degree in the coordinates of the reference cell, as
+the normal of a face has, so the points of a face need a rule of the degree
+:math:`O + 3`, and theirs has :math:`2 (O - 1)`. Over the 20 steps of the case,
+the strain changes by 3.3e-4 of the velocity over the wave speed at order 3 and
+by 3.8e-6 at order 4. (A linear medium takes the strong form, which leaves a
+rotation alone from order 3 on.) On the periodic cube of :math:`n^3` hexahedra
+cut into six tetrahedra each, its nodes moved by up to 3 of its 100 (the curved
+meshes of ``tests/verification/minimesh.py``), the plane wave of
+``damage-anisotropy-30`` converges at the order of the scheme: at order 4 its
+strain at three receivers deviates from the exact wave by 3.9e-3, 5.2e-4
+and 3.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.6e-3,
+4.3e-4 and 7.3e-5 on the straight-sided cube. A straight-sided cell of the
 companion computes what a cell of its configuration does, to rounding, at about
 2.3 times the operations per step.
 
@@ -583,9 +582,8 @@ background held (``identity-damage-fault1d-background-curved``, on
 ``fault1d-curved``). An on-fault receiver on a curved face reads the impedance of
 the quadrature point next to it, which is given in the frame of that point.
 
-Not done yet: a face towards a cell of another material, the GPU, and the
-energies of a curved cell point by point -- they weigh its moments with its mean
-Jacobian determinant.
+Not done yet: the GPU, and the energies of a curved cell point by point -- they
+weigh its moments with its mean Jacobian determinant.
 
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is

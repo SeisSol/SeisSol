@@ -5,12 +5,14 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# In group 1, a damaged solid under sigma_xx = sigma_yy = 40 MPa f(z), with
-# f(z) = 1 + sin(2 pi z / 100) / 4, and no other stress: in equilibrium, as
-# sigma_xx does not vary along x, but its traction on a plane across x varies
-# along the plane and inside the cells. In group 2, an elastic solid. (With
-# lambda0 = mu0, the solid has a Poisson ratio of 1/4 and Young's modulus of
-# 5/2 mu0 = 80 GPa: the pre-strain is 3/4 and -1/2 of 40 MPa f(z) / 80 GPa.)
+# In group 1, a damaged solid under sigma_xx = sigma_yy = 40 MPa f(z), and no
+# other stress: in equilibrium, as sigma_xx does not vary along x, but its
+# traction on a plane across x varies along the plane and inside the cells. f is
+# 1, 1.25, 0.75 and 1 on the planes of the mesh at z = -50, -50/3, 50/3 and 50 and
+# linear between them, so that a cell holds the stress without an error. In
+# group 2, the medium of material-damage-beside.yaml. (With lambda0 = mu0, the
+# solid has a Poisson ratio of 1/4 and Young's modulus of 5/2 mu0 = 80 GPa: the
+# pre-strain is 3/4 and -1/2 of 40 MPa f(z) / 80 GPa.)
 !Any
 components:
   - !GroupFilter
@@ -27,11 +29,19 @@ components:
           eps_xy0: 0.0
           eps_yz0: 0.0
           eps_xz0: 0.0
-      [eps_xx0, eps_yy0, eps_zz0]: !FunctionMap
-        map:
-          eps_xx0: return 0.000375 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
-          eps_yy0: return 0.000375 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
-          eps_zz0: return -0.000250 * (1.0 + 0.25 * sin(0.06283185307179587 * z));
+      [eps_xx0, eps_yy0, eps_zz0]: !LayeredModel
+        map: !AffineMap
+          matrix:
+            position: [0.0, 0.0, 1.0]
+          translation:
+            position: 0.0
+        interpolation: linear
+        parameters: [eps_xx0, eps_yy0, eps_zz0]
+        nodes:
+          -50.0: [3.75e-4, 3.75e-4, -2.5e-4]
+          -16.666666666666668: [4.6875e-4, 4.6875e-4, -3.125e-4]
+          16.666666666666668: [2.8125e-4, 2.8125e-4, -1.875e-4]
+          50.0: [3.75e-4, 3.75e-4, -2.5e-4]
   - !GroupFilter
     groups: 2
     components: !ConstantMap
@@ -39,3 +49,33 @@ components:
         rho:    2760.0
         mu:     3.2e10
         lambda: 3.2e10
+        Qp:     120.0
+        Qs:     60.0
+        c11: 9.6e+10
+        c12: 3.2e+10
+        c13: 3.2e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 9.6e+10
+        c23: 3.2e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 9.6e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 3.2e+10
+        c45: 0
+        c46: 0
+        c55: 3.2e+10
+        c56: 0
+        c66: 3.2e+10
+        bulk_solid:   8.0e10
+        porosity:     0.1
+        permeability: 6.0e-13
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001

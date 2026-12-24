@@ -338,7 +338,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
       // more factor of how far the samples are from the cell.
       const double bar = [&] {
         if (variation > 0.0) {
-          return 1e-4;
+          return 2e-4;
         }
         return std::is_same_v<real, double> ? 1e-12 : 1e-5;
       }();

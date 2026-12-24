@@ -57,6 +57,9 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   void recordFaceCorrectors();
   void recordFusedFaceCorrectors();
   void recordFaceCorrectorsByFace();
+  /// The correctors of the faces of a companion or a damaged solid towards a medium of another kind
+  /// (see kernels::CoupledCorrector); `fluxTargets` has what the faces of each cell lift into.
+  void recordCoupledCorrectors(const std::vector<real*>& fluxTargets);
   void recordDynamicRuptureFluxes();
 
   /// Records the face `face` of the cell `cell`, whose neighbor computes in another configuration
@@ -70,11 +73,12 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// The next `bytes` of the scratch of the faces between configurations.
   void* allocateConfigBoundaryScratch(std::size_t bytes);
 
-  // per cell and face: the trace of the neighbor over the time step of the cell; and the trace of a
-  // neighbor of another family, converted with the coupling matrix of the face, null where there
-  // is none (see kernels::applyFaceCorrectors)
+  // per cell and face: the trace of the neighbor over the time step of the cell; and the converted
+  // trace of a neighbor whose medium is of another kind, null where there is none (see
+  // kernels::applyFaceCorrectors and kernels::CoupledCorrector), with its family
   std::vector<std::array<real*, Cell::NumFaces>> neighborTraces_;
   std::vector<std::array<real*, Cell::NumFaces>> coupledTraces_;
+  std::vector<std::array<std::size_t, Cell::NumFaces>> coupledFamilies_;
 
   // the canonical forms, in the same precision for all configurations
   using Canonical = generated::ConfigBoundaryKernels<Cfg>::CanonicalReal;
@@ -94,7 +98,7 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   std::vector<Canonical*> fromCanonical_;
   std::vector<real*> converted_;
   // the same per family of the neighbors of other families (see model::familyIndex), with the
-  // coupling matrices of the faces
+  // coupling matrices of the faces unless they take correctors of their own
   template <typename T>
   using PerFamily = std::array<std::vector<T>, model::FamilyCount>;
   PerFamily<Canonical*> fromCoupledCanonical_;

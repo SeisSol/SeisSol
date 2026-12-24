@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Typedefs.h"
 #include "GeneratedCode/operatorlayout.h"
 
@@ -73,12 +74,29 @@ struct OperatorLayout {
   static constexpr std::size_t FluxCoefficientCount = Tables::FluxNumCoefficients;
   static constexpr std::size_t FluxFaceNodes = Tables::FaceNodes;
 
-  /// Whether the flux operator varies along a face. A material that varies inside a cell varies
-  /// along its faces too, but only where the operator there is the handful of scalars above can a
-  /// face carry it that way; otherwise the face keeps the one operator per side that is built from
-  /// the cell's material. A solver that reads its parameters per point builds the flux of a face
-  /// from a table of its own (kernels::FluxSolverFromTable), from the material of the cell.
+  /// How a face carries its flux where the material varies inside a cell, and so along its faces:
+  /// as the handful of scalars above at every point of it (NodalFlux), where the flux is those in
+  /// the one frame of the face. Otherwise -- a medium whose flux is more than that, or a cell that
+  /// may be curved, whose faces have a frame of their own at every point -- in the interface
+  /// variables of the face at its points (InterfaceFlux; model::InterfaceVariables): the normal and
+  /// one matrix there, in global coordinates. A face lifts such a flux without material, so every
+  /// cell of such a configuration is weight-adjusted (see WeightAdjustable). A solver that reads
+  /// its parameters per point does neither: it builds the flux of a face from a table of its own
+  /// (kernels::FluxSolverFromTable), from the material of the cell.
   static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0 && !NodalParameters;
+  static constexpr bool InterfaceFlux = NodalMaterial && !NodalFlux && !NodalParameters;
+
+  /// How many interface variables like a traction, and as many like a velocity, a cell has at a
+  /// point of a face. Every configuration whose material varies inside a cell has them, since a
+  /// face towards a medium of another kind takes them whatever the others do, and so does every one
+  /// of a damaged material (see kernels::CoupledCorrectors).
+  static constexpr std::size_t InterfacePairs = Tables::InterfacePairs;
+  static constexpr std::size_t InterfaceVariableCount = 2 * InterfacePairs;
+
+  /// Whether a face carries what a skin on it makes of the filtration of the cell itself on top of
+  /// that: in a porous medium, whose pore pressure and filtration are a fourth pair of variables
+  /// (see model::interfaceState).
+  static constexpr bool InterfaceSkin = InterfaceFlux && InterfacePairs > Cell::Dim;
 
   /// How many scalars the lift of a fault face reads at each quadrature point of it, and whether it
   /// does. The lift is the coefficient matrix of the fault normal, which is a handful of scalars of
@@ -88,9 +106,11 @@ struct OperatorLayout {
   static constexpr bool NodalFaultFlux = NodalMaterial && FaultFluxCoefficientCount > 0;
 
   /// Whether a cell may be curved. It then carries the rows of its inverse Jacobian at the points
-  /// the operator is formed at, and a face carries its rotation and its scale at its nodes; which
-  /// cells are curved, the mesh decides (see geometry::MeshReader::geometryOrder).
-  static constexpr bool Curvilinear = Cfg::Curvilinear && NodalFlux;
+  /// the operator is formed at, and a face the normal at its points; which cells are curved, the
+  /// mesh decides (see geometry::MeshReader::geometryOrder). Every cell of such a configuration
+  /// takes the form of a curved one, which on a straight-sided cell is the one it would have
+  /// otherwise.
+  static constexpr bool Curvilinear = Cfg::Curvilinear && NodalMaterial && !NodalParameters;
 
   /// Whether a cell of a solver that reads its parameters per point (NodalParameters: a damaged
   /// material) may be curved. It carries its metric at the points its step evaluates the response
@@ -115,12 +135,6 @@ struct OperatorLayout {
   static constexpr std::size_t PointwiseFaultFluxCount = Tables::PointwiseFaultFluxNumCoefficients;
   static constexpr bool PointwiseFaultFlux = NodalMaterial && PointwiseFaultFluxCount > 0;
 
-  /// How many scalars of the operator without material the normal flux of a curved cell's own
-  /// trace on a face reads in the momentum rows, at each point of the face (see
-  /// kernels::CurvedSplit), and which.
-  static constexpr std::size_t OwnTractionCoefficientCount = Tables::OwnTractionNumCoefficients;
-  static constexpr auto OwnTractionCoefficientIndices = Tables::OwnTractionCoefficientIndices;
-
   /// Whether a cell can lift its fluxes without material and apply the inverse weight of its
   /// medium at the sample points afterwards: weight-adjusted DG (Chan, Hewett and Warburton 2017).
   /// The operator of a medium is the inverse of its weight times one without material, A = W^-1 B;
@@ -129,11 +143,14 @@ struct OperatorLayout {
   /// there, projected back (kernel::weightAdjust). Where the material jumps inside a cell, that
   /// keeps the scheme stable where lifting with the material at the face does not. It needs the
   /// material at the sample points and a medium that states its weight. A medium with memory
-  /// variables takes the weight of its base material; the rows its faces lift for the memory
-  /// variables carry no material and pass through. A face whose flux is one matrix per side forms
-  /// it without material just as a face with its scalars per point does. Which cells take it, the
-  /// run decides (see seissol::initializer::ImpedanceSpread).
+  /// variables takes the weight of its base material, and the rows its faces lift for the memory
+  /// variables the relaxation frequencies. Which cells take it, the run decides (see
+  /// seissol::initializer::ImpedanceSpread), but for the ones with a face whose flux is in its
+  /// interface variables, which has no other form (InterfaceFlux, kernels::CoupledCorrectors).
   static constexpr bool WeightAdjustable = NodalMaterial && Tables::WeightAdjustable;
+
+  /// Whether a cell takes that form whatever its material does.
+  static constexpr bool AlwaysWeightAdjusted = InterfaceFlux;
 
   /// Whether the fault takes the subtraction of the normal flux of the cell's own trace on itself
   /// (the volume term of the corrector is in the strong form, see initializer::toCorrectorForm):
@@ -151,16 +168,23 @@ struct OperatorLayout {
   static_assert(Cfg::Curvilinear == Tables::Curvilinear,
                 "The configuration and its generated code disagree about whether a cell may be "
                 "curved.");
-  static_assert(!Cfg::Curvilinear || NodalFlux || NodalParameters,
-                "A curved face applies its flux at its nodes, which this configuration does not.");
+  static_assert(Tables::InterfaceFlux == InterfaceFlux,
+                "The configuration and its generated code disagree about how a face carries its "
+                "flux.");
+  static_assert(!Curvilinear || InterfaceFlux,
+                "A curved face applies its flux in its interface variables, which this "
+                "configuration does not.");
+  static_assert(!Cfg::Curvilinear || MayBeCurved,
+                "A curved cell takes its operator at its samples, which this configuration does "
+                "not.");
   static_assert(!Cfg::Curvilinear || PointwiseFaultFlux,
                 "A curved fault face applies its lift at its points, which this configuration "
                 "does not.");
   static_assert(!NodalFaultFlux || PointwiseFaultFluxCount == FaultFluxCoefficientCount,
                 "A lift per point of the scalars of the fault normal reads those scalars.");
-  static_assert(!Curvilinear || WeightAdjustable,
-                "A curved cell is weight-adjusted with its Jacobian determinant, which needs a "
-                "medium that states its weight.");
+  static_assert(!InterfaceFlux || WeightAdjustable,
+                "A face with its flux in its interface variables lifts it without material, which "
+                "needs a medium that states its weight.");
 };
 
 template <typename Cfg>
@@ -190,6 +214,14 @@ inline constexpr std::size_t FluxFaceNodes = OperatorLayout<Cfg>::FluxFaceNodes;
 template <typename Cfg>
 inline constexpr bool NodalFlux = OperatorLayout<Cfg>::NodalFlux;
 template <typename Cfg>
+inline constexpr bool InterfaceFlux = OperatorLayout<Cfg>::InterfaceFlux;
+template <typename Cfg>
+inline constexpr std::size_t InterfacePairs = OperatorLayout<Cfg>::InterfacePairs;
+template <typename Cfg>
+inline constexpr std::size_t InterfaceVariableCount = OperatorLayout<Cfg>::InterfaceVariableCount;
+template <typename Cfg>
+inline constexpr bool InterfaceSkin = OperatorLayout<Cfg>::InterfaceSkin;
+template <typename Cfg>
 inline constexpr std::size_t FaultFluxCoefficientCount =
     OperatorLayout<Cfg>::FaultFluxCoefficientCount;
 template <typename Cfg>
@@ -205,13 +237,9 @@ inline constexpr std::size_t PointwiseFaultFluxCount = OperatorLayout<Cfg>::Poin
 template <typename Cfg>
 inline constexpr bool PointwiseFaultFlux = OperatorLayout<Cfg>::PointwiseFaultFlux;
 template <typename Cfg>
-inline constexpr std::size_t OwnTractionCoefficientCount =
-    OperatorLayout<Cfg>::OwnTractionCoefficientCount;
-template <typename Cfg>
-inline constexpr auto OwnTractionCoefficientIndices =
-    OperatorLayout<Cfg>::OwnTractionCoefficientIndices;
-template <typename Cfg>
 inline constexpr bool WeightAdjustable = OperatorLayout<Cfg>::WeightAdjustable;
+template <typename Cfg>
+inline constexpr bool AlwaysWeightAdjusted = OperatorLayout<Cfg>::AlwaysWeightAdjusted;
 template <typename Cfg>
 inline constexpr bool FaultSubtractsOwnTrace = OperatorLayout<Cfg>::FaultSubtractsOwnTrace;
 
@@ -272,13 +300,13 @@ constexpr bool appliesFaceCorrector(FaceType faceType) {
 
 /// Whether the map a boundary condition folds into the local flux solver -- the free surface with
 /// gravity and the Dirichlet condition (BoundarySetup::foldsConditionIntoFluxSolver) -- is applied
-/// apart from the corrector of the face: where that corrector reads the scalars of the face at its
-/// points for the cell's own side (NodalFlux), which the map is none of. The setup then keeps what
-/// the fold adds alone in that solver, and the local integral lifts it from the time integral of
-/// the cell (foldedBoundaryFlux).
+/// apart from the corrector of the face: where that corrector reads the flux of the face at its
+/// points for the cell's own side (NodalMaterial), which the map is none of. The setup then keeps
+/// what the fold adds alone in that solver, and the local integral lifts it from the time integral
+/// of the cell (foldedBoundaryFlux).
 template <typename Cfg>
 constexpr bool appliesFoldApart(FaceType faceType) {
-  return NodalFlux<Cfg> &&
+  return NodalMaterial<Cfg> &&
          (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
 }
 

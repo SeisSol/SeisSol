@@ -26,6 +26,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/FaceTraces.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #ifdef ACL_DEVICE
@@ -55,11 +56,15 @@ namespace seissol::unit_test {
 
 namespace configboundarytest {
 
-/// Whether the configuration `Cfg` is a damaged solid, which converts the trace of a neighbor of
-/// another family into what it transports itself, with its background stress.
+/// Whether the configuration `Cfg` is a damaged solid, whose canonical form is all that its cells
+/// transport.
 template <typename Cfg>
 constexpr bool DamagedConfig =
     kernels::FamilyOf<Cfg> == model::familyIndex<model::DamageMaterial>();
+
+/// The length of the interval of the cell that the traces integrate over, which the background
+/// stress of a damaged solid enters with.
+constexpr double Interval = 0.75;
 
 template <typename Cfg>
 constexpr std::size_t Modes = tensor::faceTrace<Cfg>::Shape[multisim::BasisDim<Cfg>];
@@ -82,108 +87,126 @@ void fillTrace(Real<Cfg>* trace) {
   }
 }
 
+/// Whether the conversion takes the coupling matrix of the face: towards a neighbor of another
+/// family, unless the face has a corrector of its own (kernels::CoupledCorrectors).
+template <typename Cfg, typename NeighborCfg>
+constexpr bool TakesCoupling =
+    kernels::CoupledConvertible<Cfg, NeighborCfg> && !kernels::CoupledCorrectors<Cfg>;
+
 /// The size of the coupling matrix of a face between a cell of the configuration `Cfg` and a
 /// neighbor of `NeighborCfg`, at least one.
 template <typename Cfg, typename NeighborCfg>
 constexpr std::size_t couplingSize() {
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     return tensor::coupling<Cfg>::size(kernels::FamilyOf<NeighborCfg>);
   } else {
     return 1;
   }
 }
 
-/// The interval of the cell that the traces integrate over in the tests, which the background
-/// stress of a damaged solid enters with.
-constexpr double Interval = 0.75;
+/// What the trace of a neighbor of the configuration `NeighborCfg` converts into for a cell of the
+/// configuration `Cfg`: a face trace of the cell, or for the corrector of a companion the face
+/// trace in the quantities of the family of the neighbor (coupledTrace).
+template <typename Cfg, typename NeighborCfg>
+struct ConvertedTrace {
+  static constexpr bool OfNeighbor =
+      kernels::CoupledConvertible<Cfg, NeighborCfg> && kernels::CoupledCorrectors<Cfg>;
 
-/// The trace columns of the canonical form of the family of a damaged solid, its stress and its
-/// velocity, in what the configuration `Cfg` transports.
-template <typename Cfg>
-std::size_t damageCanonicalColumn(std::size_t canonical) {
-  using Material = model::MaterialOf<Cfg>;
-  constexpr auto Stress = model::roleOffset(Material::TransportGroups, model::FaceRole::Traction);
-  constexpr auto Velocity = model::roleOffset(Material::TransportGroups, model::FaceRole::Velocity);
-  return canonical < 6 ? Stress + canonical : Velocity + canonical - 6;
+  static constexpr std::size_t size() {
+    if constexpr (OfNeighbor) {
+      return tensor::coupledTrace<Cfg>::size(kernels::FamilyOf<NeighborCfg>);
+    } else {
+      return tensor::faceTrace<Cfg>::size();
+    }
+  }
+
+  static constexpr std::size_t quantities() {
+    if constexpr (OfNeighbor) {
+      return tensor::coupledTrace<Cfg>::Shape[kernels::FamilyOf<NeighborCfg>]
+                                             [multisim::BasisDim<Cfg> + 1];
+    } else {
+      return Quantities<Cfg>;
+    }
+  }
+
+  static auto view(Real<Cfg>* trace) {
+    if constexpr (OfNeighbor) {
+      return init::coupledTrace<Cfg>::template view<kernels::FamilyOf<NeighborCfg>>::create(trace);
+    } else {
+      return init::faceTrace<Cfg>::view::create(trace);
+    }
+  }
+};
+
+/// The quantity that the row `row` of a coupling matrix (tensor::coupling) reads of what a neighbor
+/// of the configuration `NeighborCfg` transports: those of its Riemann problem, which come first,
+/// or of a damaged solid the stress and the velocity.
+template <typename NeighborCfg>
+std::size_t readOfNeighbor(std::size_t row) {
+  if constexpr (DamagedConfig<NeighborCfg>) {
+    using Material = model::MaterialOf<NeighborCfg>;
+    constexpr std::size_t Stress = 6;
+    return row < Stress
+               ? model::roleOffset(Material::TransportGroups, model::FaceRole::Traction) + row
+               : model::roleOffset(Material::TransportGroups, model::FaceRole::Velocity) + row -
+                     Stress;
+  } else {
+    return row;
+  }
 }
 
-/// What the converted trace of a neighbor is made of, per quantity of the cell: the coefficients of
-/// the quantities of the neighbor (`map`) and a constant (`constant`).
+/// What the converted trace of a neighbor is made of, a row per quantity of ConvertedTrace: the
+/// coefficients of the quantities of the neighbor (`map`), and a constant (`constant`).
 struct Expected {
   std::vector<std::vector<double>> map;
   std::vector<double> constant;
 };
 
-/// The coefficients with which the quantities of a neighbor of the configuration `NeighborCfg` make
-/// up the ones of the configuration `Cfg` (a row per quantity of the cell): of the same family, the
-/// quantity of the same name; of the coupled family, the coupling matrix of the face, which this
-/// writes to `coupling` with distinct entries of order one. A neighbor of a damaged solid gives its
-/// stress and its velocity, and its background stress (a row of the coupling matrix more) enters
-/// with the interval as a constant; a damaged cell takes the stress and the velocity of a neighbor
-/// of another family, the stress plus its own background stress (the per-face data in `coupling`,
-/// with distinct entries as well) times the interval.
+/// What the trace of a neighbor of the configuration `NeighborCfg` converts into: of the same
+/// family, the quantities of the same names, all of them between two damaged solids; of the coupled
+/// family, what the coupling matrix of the face makes of them, which this writes to `coupling` with
+/// distinct entries of order one, and next to a damaged solid the last row of that matrix times the
+/// interval, for its background stress; or for a corrector of its own the quantities of the
+/// canonical form of the neighbor as they are.
 template <typename Cfg, typename NeighborCfg>
-Expected quantityMap(Real<Cfg>* coupling) {
-  Expected expected{.map = std::vector<std::vector<double>>(
-                        Quantities<Cfg>, std::vector<double>(Quantities<NeighborCfg>)),
-                    .constant = std::vector<double>(Quantities<Cfg>)};
+Expected expectedConversion(Real<Cfg>* coupling) {
+  constexpr auto Count = ConvertedTrace<Cfg, NeighborCfg>::quantities();
+  Expected expected{
+      .map = std::vector<std::vector<double>>(Count, std::vector<double>(Quantities<NeighborCfg>)),
+      .constant = std::vector<double>(Count)};
   auto& map = expected.map;
-  const auto entry = [](std::size_t row, std::size_t column) {
-    return std::cos(0.3 + 0.9 * static_cast<double>(row) + 1.7 * static_cast<double>(column));
-  };
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> && DamagedConfig<Cfg>) {
-    // into what the damaged cell transports: the traction of the neighbor into its stress (a
-    // fluid's pressure as an isotropic one), the velocity into its velocity
+  if constexpr (ConvertedTrace<Cfg, NeighborCfg>::OfNeighbor) {
     constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
-    auto view = init::coupling<Cfg>::template view<Family>::create(coupling);
-    REQUIRE(view.shape(0) == Quantities<Cfg>);
-    for (std::size_t quantity = 0; quantity < view.shape(0); ++quantity) {
-      view(quantity) = static_cast<Real<Cfg>>(entry(quantity, 0));
-      expected.constant[quantity] = Interval * view(quantity);
+    REQUIRE(map.size() ==
+            generated::ConfigBoundaryKernels<Cfg>::CoupledCanonicalQuantities[Family]);
+    for (std::size_t quantity = 0; quantity < map.size(); ++quantity) {
+      map[quantity][quantity] = 1;
     }
-    using NeighborGroups = model::CanonicalQuantitiesOf<model::MaterialOf<NeighborCfg>>;
-    std::size_t offset = 0;
-    for (const auto& group : NeighborGroups::PrimaryGroups) {
-      const auto extent = group.extent();
-      if (group.role == model::FaceRole::Traction) {
-        for (std::size_t component = 0; component < 6; ++component) {
-          const auto column = damageCanonicalColumn<Cfg>(component);
-          if (group.kind == model::QuantityKind::SymTensor2) {
-            map[column][offset + component] = 1;
-          } else if (component < 3) {
-            map[column][offset] = 1;
-          }
-        }
-      } else if (group.role == model::FaceRole::Velocity) {
-        for (std::size_t component = 0; component < 3; ++component) {
-          map[damageCanonicalColumn<Cfg>(6 + component)][offset + component] = 1;
-        }
-      }
-      offset += extent;
-    }
-  } else if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  } else if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
-    constexpr auto Count =
-        generated::ConfigBoundaryKernels<Cfg>::CoupledCanonicalQuantities[Family];
-    constexpr bool Damaged = DamagedConfig<NeighborCfg>;
+    using NeighborQuantities = model::CoupledQuantitiesOf<model::MaterialOf<NeighborCfg>>;
     auto view = init::coupling<Cfg>::template view<Family>::create(coupling);
-    // the quantities of the Riemann problem of the neighbor, in the quantities of the cell; from a
-    // damaged one, its background stress in a row more
-    REQUIRE(view.shape(0) == (Damaged ? Count + 1 : Count));
-    REQUIRE(view.shape(1) == Quantities<Cfg>);
-    for (std::size_t neighborQuantity = 0; neighborQuantity < view.shape(0); ++neighborQuantity) {
+    // the quantities of the Riemann problem of the neighbor, in the quantities of the cell
+    constexpr std::size_t Read = NeighborQuantities::NumQuantities;
+    constexpr bool Background = generated::ConfigBoundaryKernels<Cfg>::CoupledBackground[Family];
+    static_assert(Background == DamagedConfig<NeighborCfg>);
+    REQUIRE(view.shape(0) == (Background ? Read + 1 : Read));
+    REQUIRE(view.shape(1) == map.size());
+    for (std::size_t row = 0; row < view.shape(0); ++row) {
       for (std::size_t quantity = 0; quantity < view.shape(1); ++quantity) {
-        view(neighborQuantity, quantity) =
-            static_cast<Real<Cfg>>(entry(neighborQuantity, quantity));
-        if (neighborQuantity == Count) {
-          expected.constant[quantity] = Interval * view(neighborQuantity, quantity);
-        } else if constexpr (Damaged) {
-          map[quantity][damageCanonicalColumn<NeighborCfg>(neighborQuantity)] =
-              view(neighborQuantity, quantity);
+        view(row, quantity) = static_cast<Real<Cfg>>(
+            std::cos(0.3 + 0.9 * static_cast<double>(row) + 1.7 * static_cast<double>(quantity)));
+        if (row < Read) {
+          map[quantity][readOfNeighbor<NeighborCfg>(row)] = view(row, quantity);
         } else {
-          map[quantity][neighborQuantity] = view(neighborQuantity, quantity);
+          expected.constant[quantity] = Interval * view(row, quantity);
         }
       }
+    }
+  } else if constexpr (DamagedConfig<Cfg>) {
+    static_assert(Quantities<Cfg> == Quantities<NeighborCfg>);
+    for (std::size_t quantity = 0; quantity < map.size(); ++quantity) {
+      map[quantity][quantity] = 1;
     }
   } else {
     const auto& names = model::MaterialOf<Cfg>::Quantities;
@@ -233,9 +256,10 @@ void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                                  traceBuffers,
                                  neighborTraces,
                                  coupledTraces);
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                !kernels::CoupledIntoNeighborTrace<Cfg>) {
-    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors)
+  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> ||
+                kernels::TakesCorrector<Cfg, NeighborCfg>) {
+    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors), or
+    // the face has a corrector of its own
     REQUIRE(coupledTraces[0] == converted);
     REQUIRE(neighborTraces[0] == zeroTrace.data());
   } else {
@@ -250,8 +274,7 @@ void checkConversion() {
   using NeighborReal = Real<NeighborCfg>;
 
   alignas(Alignment) std::array<RealT, couplingSize<Cfg, NeighborCfg>()> coupling{};
-  const auto expectedParts = quantityMap<Cfg, NeighborCfg>(coupling.data());
-  const auto& map = expectedParts.map;
+  const auto conversion = expectedConversion<Cfg, NeighborCfg>(coupling.data());
 
   // the precision of the less precise configuration
   const double tolerance =
@@ -266,11 +289,12 @@ void checkConversion() {
   const auto neighborView = init::faceTrace<NeighborCfg>::view::create(trace.data());
 
   // the conversion writes all of it
-  alignas(Alignment) std::array<RealT, tensor::faceTrace<Cfg>::size()> buffer{};
+  using ConvertedT = ConvertedTrace<Cfg, NeighborCfg>;
+  static_assert(ConvertedT::size() <= kernels::neighborTraceSize<Cfg>());
+  alignas(Alignment) std::array<RealT, ConvertedT::size()> buffer{};
   buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                !kernels::CoupledIntoNeighborTrace<Cfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     // the corrector takes the converted trace of a neighbor of another family as the cell's own
     // (see applyFaceCorrectors), so the conversion reflects it into the cell's parametrisation of
     // the face; reflected back, it is in the neighbor's, as the comparison below reads it
@@ -302,11 +326,11 @@ void checkConversion() {
         neighborFunctions[point].data(), points[point][0], points[point][1], NeighborDegree);
   }
 
-  const auto converted = init::faceTrace<Cfg>::view::create(buffer.data());
+  const auto converted = ConvertedT::view(buffer.data());
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-    for (std::size_t quantity = 0; quantity < Quantities<Cfg>; ++quantity) {
+    for (std::size_t quantity = 0; quantity < ConvertedT::quantities(); ++quantity) {
       CAPTURE(quantity);
-      const auto& coefficients = map[quantity];
+      const auto& coefficients = conversion.map[quantity];
       // the integrals of the difference against the functions of the cell, and of the magnitude of
       // the polynomial of the neighbor against them, which the difference is measured by
       std::vector<double> residual(Modes<Cfg>);
@@ -317,7 +341,7 @@ void checkConversion() {
           value +=
               multisim::multisimWrap<Cfg>(converted, sim, mode, quantity) * functions[point][mode];
         }
-        double expected = expectedParts.constant[quantity];
+        double expected = conversion.constant[quantity];
         for (std::size_t neighborQuantity = 0; neighborQuantity < coefficients.size();
              ++neighborQuantity) {
           for (std::size_t mode = 0; mode < Modes<NeighborCfg>; ++mode) {
@@ -383,7 +407,7 @@ template <typename Cfg, typename NeighborCfg>
 void checkBatchedConversion() {
   using RealT = Real<Cfg>;
   using NeighborReal = Real<NeighborCfg>;
-  constexpr auto Size = tensor::faceTrace<Cfg>::size();
+  constexpr auto Size = ConvertedTrace<Cfg, NeighborCfg>::size();
   constexpr auto NeighborSize = tensor::faceTrace<NeighborCfg>::size();
   constexpr auto CanonicalSize = tensor::canonicalTrace<NeighborCfg>::size();
 
@@ -398,7 +422,7 @@ void checkBatchedConversion() {
   fillTrace<NeighborCfg>(trace.data());
 
   alignas(Alignment) std::array<RealT, couplingSize<Cfg, NeighborCfg>()> coupling{};
-  quantityMap<Cfg, NeighborCfg>(coupling.data());
+  expectedConversion<Cfg, NeighborCfg>(coupling.data());
 
   alignas(Alignment) std::array<RealT, Size> expected{};
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), expected.data());
@@ -423,7 +447,7 @@ void checkBatchedConversion() {
   device.api().copyTo(deviceTrace, trace.data(), NeighborSize * sizeof(NeighborReal));
   // the coupling matrix of the shared face, as on the host
   std::vector<RealT*> deviceCoupling;
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
+  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
     deviceCoupling = {static_cast<RealT*>(device.api().allocGlobMem(sizeof(coupling)))};
     device.api().copyTo(deviceCoupling[0], coupling.data(), sizeof(coupling));
   }
@@ -476,16 +500,21 @@ void checkBatchedConversion() {
 TEST_CASE("The canonical form of a family has the quantities of its Riemann problem") {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
-    if constexpr (generated::ConfigBoundaryKernels<Cfg>::Host) {
+    if constexpr (generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost) {
       CAPTURE(configName(configValue(configIdOf<Cfg>())));
       using Material = model::MaterialOf<Cfg>;
       constexpr auto Count = generated::ConfigBoundaryKernels<Cfg>::CanonicalQuantities;
-      using RiemannQuantities = model::RiemannQuantitiesOf<Material>;
-      REQUIRE(Count == RiemannQuantities::NumQuantities);
-      REQUIRE(Count <= configboundarytest::Quantities<Cfg>);
-      // the leading quantities of the configuration, in the order of the Riemann problem
-      for (std::size_t quantity = 0; quantity < Count; ++quantity) {
-        CHECK(Material::Quantities[quantity] == RiemannQuantities::Quantities[quantity]);
+      if constexpr (configboundarytest::DamagedConfig<Cfg>) {
+        // that of a damaged solid reads all that the cells transport
+        REQUIRE(Count == configboundarytest::Quantities<Cfg>);
+      } else {
+        using RiemannQuantities = model::RiemannQuantitiesOf<Material>;
+        REQUIRE(Count == RiemannQuantities::NumQuantities);
+        REQUIRE(Count <= configboundarytest::Quantities<Cfg>);
+        // the leading quantities of the configuration, in the order of the Riemann problem
+        for (std::size_t quantity = 0; quantity < Count; ++quantity) {
+          CHECK(Material::Quantities[quantity] == RiemannQuantities::Quantities[quantity]);
+        }
       }
     }
   });
@@ -526,34 +555,26 @@ TEST_CASE("The trace of a neighbor of another configuration converts into the on
   });
 }
 
-TEST_CASE("A damaged configuration converts into the others, but not into another damaged one") {
-  constexpr auto Damaged = model::familyIndex<model::DamageMaterial>();
+TEST_CASE("Cells of any two media can share a face") {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
     forEachConfig([&](auto neighborCfg) {
       using NeighborCfg = decltype(neighborCfg);
-      if constexpr (!std::is_same_v<Cfg, NeighborCfg> &&
-                    (kernels::FamilyOf<Cfg> == Damaged ||
-                     kernels::FamilyOf<NeighborCfg> == Damaged)) {
-        const auto cell = configName(configValue(configIdOf<Cfg>()));
-        const auto neighbor = configName(configValue(configIdOf<NeighborCfg>()));
-        CAPTURE(cell);
-        CAPTURE(neighbor);
-        constexpr bool Both = kernels::FamilyOf<Cfg> == kernels::FamilyOf<NeighborCfg>;
-        if constexpr (Both || Cfg::NumSimulations != NeighborCfg::NumSimulations) {
-          // what a damaged cell hands its neighbors besides its stress and its velocity is in no
-          // canonical form, so a face between two damaged configurations stops the setup
-          // (checkConfigBoundaries)
-          CHECK_FALSE(kernels::Convertible<Cfg, NeighborCfg>);
-          CHECK_FALSE(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
-        } else {
-          // the families are coupled, in both directions; the damaged side reads the converted
-          // trace as the one of a neighbor of its own configuration, as a companion whose faces
-          // carry their flux at their points does
-          CHECK(kernels::CoupledConvertible<Cfg, NeighborCfg>);
-          CHECK(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
-          CHECK(kernels::CoupledIntoNeighborTrace<Cfg> ==
-                (kernels::FamilyOf<Cfg> == Damaged || NodalFlux<Cfg>));
+      const auto cell = configName(configValue(configIdOf<Cfg>()));
+      const auto neighbor = configName(configValue(configIdOf<NeighborCfg>()));
+      CAPTURE(cell);
+      CAPTURE(neighbor);
+      if constexpr (Cfg::NumSimulations != NeighborCfg::NumSimulations) {
+        CHECK_FALSE(kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()));
+      } else {
+        const bool readsTrace =
+            kernels::traceCompatible(configIdOf<Cfg>(), configIdOf<NeighborCfg>()) ||
+            kernels::convertible(configIdOf<Cfg>(), configIdOf<NeighborCfg>());
+        CHECK(readsTrace);
+        // a companion and a damaged solid take a corrector of their own towards other media
+        constexpr bool Corrector = NodalMaterial<Cfg> || configboundarytest::DamagedConfig<Cfg>;
+        if constexpr (kernels::FamilyOf<Cfg> != kernels::FamilyOf<NeighborCfg>) {
+          CHECK(kernels::TakesCorrector<Cfg, NeighborCfg> == Corrector);
         }
       }
     });

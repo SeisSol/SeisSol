@@ -37,6 +37,7 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
+#include "InterfaceFaces.h"
 #include "MaterialBuilders.h"
 #include "TestConfigs.h"
 #include "VolumeTerm.h"
@@ -45,10 +46,13 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Setup/InterfaceFace.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/CurvedSplit.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/WavePropagationParameters.h"
+#include "WeightApplication.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -113,7 +117,8 @@ auto varying(const MaterialT& base, const VectorT& position) -> MaterialT {
 
 /// The cell data the volume term and the correctors of the faces read, for a material given as a
 /// function of the position; `faceTypes` decides what the corrector of a face is, and
-/// `weightAdjusted` whether the faces lift without material (see WeightAdjustable).
+/// `weightAdjusted` whether the faces lift without material (see WeightAdjustable), as they always
+/// do where the flux is in the interface variables of a face.
 template <typename Cfg, typename FieldT>
 void setupCell(
     const seissol::geometry::AffineTransform& cell,
@@ -143,9 +148,10 @@ void setupCell(
   // from the material at the barycentre, and with a step width that nothing here reads
   seissol::model::initializeSpecificLocalData<Cfg>(
       field(cell.refToSpace(VectorT(Cell::ReferenceBarycenter.data()))), 1.0e-3, &local.specific);
-  // the 1 / |J| the weight of a weight-adjusted cell carries where a cell may be curved
+  // where a cell may be curved, the 1 / |J| its weight carries, and the |J| its volume term reads
   if constexpr (Curvilinear<Cfg>) {
     initializer::CurvedCell<Cfg>::setWeightScale(cell, local.weightScale);
+    initializer::CurvedCell<Cfg>::setJacobian(cell, local.jacobian);
   }
 
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
@@ -160,7 +166,7 @@ void setupCell(
         basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), viewT, viewTinv);
     // a cell keeps the rotation of a face only where it carries the scalars of that face
     if constexpr (NodalFlux<Cfg>) {
-      initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), local.faceRotation[side]);
+      std::copy(matT.begin(), matT.end(), local.faceRotation[side]);
     }
 
     // The matrices of a face take an anisotropic medium in the coordinates of that face, as the
@@ -178,13 +184,26 @@ void setupCell(
       return seissol::model::getRotatedMaterialCoefficients(bond, material);
     };
 
-    // |S| / |J| with the sign of a subtracted flux, as the setup takes it; a weight-adjusted cell
-    // of a build whose cells may be curved lifts with |S| alone, its weight carries the rest
+    // |S| / |J| with the sign of a subtracted flux, as the setup takes it; a cell that may be
+    // curved lifts with |S| alone, its weight carries the rest
     const double fluxScale = -2.0 * face.area() / std::abs(cell.determinant());
-    const double liftScale = Curvilinear<Cfg> && weightAdjusted ? -2.0 * face.area() : fluxScale;
 
     // a cell keeps the scalars of a face at its points only where the flux reads the material there
-    if constexpr (NodalFlux<Cfg>) {
+    if constexpr (InterfaceFlux<Cfg>) {
+      FaceMaterials<Cfg> atFace{};
+      for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+        atFace[node] = field(cell.refToSpace(faceNode<Cfg>(side, node)));
+      }
+      const VectorT normal = basis[0].normalized();
+      setInterfaceFace<Cfg>(initializer::InterfaceFace<Cfg>::straightNormals(
+                                CoordinateT{normal(0), normal(1), normal(2)},
+                                Curvilinear<Cfg> ? 2.0 * face.area() : -fluxScale),
+                            atFace,
+                            atFace,
+                            faceTypes[side],
+                            side,
+                            local);
+    } else if constexpr (NodalFlux<Cfg>) {
       for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
         const auto material = field(cell.refToSpace(faceNode<Cfg>(side, node)));
         std::array<double, FluxCoefficientCount<Cfg>> plus{};
@@ -194,7 +213,7 @@ void setupCell(
             material,
             faceTypes[side],
             initializer::parameters::NumericalFlux::Godunov,
-            liftScale,
+            fluxScale,
             plus,
             minus,
             weightAdjusted);
@@ -224,7 +243,7 @@ void setupCell(
       alignas(Alignment) std::array<real, tensor::QcorrLocal<Cfg>::size()> qcorrLocal{};
 
       kernel::computeFluxSolverLocal<Cfg> localSolver{};
-      localSolver.fluxScale = liftScale;
+      localSolver.fluxScale = fluxScale;
       localSolver.AplusT = local.nApNm1[side];
       localSolver.QgodLocal = godLocal.data();
       localSolver.QcorrLocal = qcorrLocal.data();
@@ -301,6 +320,38 @@ void addCorrectors(const Real<Cfg>* dofs,
 // The checks form the volume term with the volume kernel of the field, which a build of the
 // anelastic solver alone does not have; the helpers above are what the other tests take from here.
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
+/// Adds what the corrector of a cell adds to its field, to `update`: the volume term of its time
+/// integral `dofs` if `withVolume`, and the correctors of its faces as addCorrectors. A cell whose
+/// faces lift without its material (AlwaysWeightAdjusted) collects them in its flux buffer, and one
+/// that may be curved its volume term as well; then it applies its inverse weight. The source term
+/// goes into the field as it is.
+template <typename Cfg, typename NeighborTraceT>
+void addCorrector(Real<Cfg>* dofs,
+                  const NeighborTraceT& neighborTrace,
+                  const LocalIntegrationData<Cfg>& local,
+                  bool withVolume,
+                  Real<Cfg>* update) {
+  if constexpr (AlwaysWeightAdjusted<Cfg>) {
+    alignas(Alignment) std::array<Real<Cfg>, tensor::Q<Cfg>::size()> buffer{};
+    if constexpr (Curvilinear<Cfg>) {
+      if (withVolume) {
+        kernels::CurvedSplitT<Cfg> split{};
+        split.bindGlobals(seissol::Pool<Cfg>::host());
+        split.apply(dofs, local, buffer.data(), update);
+      }
+    } else if (withVolume) {
+      addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs, update, local);
+    }
+    addCorrectors<Cfg>(dofs, neighborTrace, local, buffer.data());
+    weightadjusted::applyWeight<Cfg>(buffer.data(), update, local);
+  } else {
+    if (withVolume) {
+      addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs, update, local);
+    }
+    addCorrectors<Cfg>(dofs, neighborTrace, local, update);
+  }
+}
+
 template <typename Cfg>
 void weakEquivalence() {
   using real = Real<Cfg>;
@@ -332,8 +383,6 @@ void weakEquivalence() {
     }
     alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
 
-    addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs.data(), update.data(), local);
-
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
       // A fault that takes the subtraction of the strong form on itself (FaultSubtractsOwnTrace)
       // leaves its face out of the corrector, and subtracts the same at its own points; the
@@ -343,10 +392,11 @@ void weakEquivalence() {
     }
     // without the neighbours: their traces zero, which leaves every face its own part
     alignas(Alignment) const FaceTraceT<Cfg> zero{};
-    addCorrectors<Cfg>(
+    addCorrector<Cfg>(
         dofs.data(),
         [&](const FaceTraceT<Cfg>& /*own*/, std::size_t /*side*/) { return zero.data(); },
         local,
+        true,
         update.data());
 
     // the weak form, by hand out of the matrices it is made of
@@ -417,7 +467,7 @@ void weakEquivalence() {
       // the quantities differ by orders of magnitude -- a stress by the moduli, a velocity by the
       // inverse density -- and entries of one quantity cancel against each other, so each is
       // measured against the size of its own column
-      constexpr double Tolerance = std::is_same_v<real, double> ? 1e-10 : 1e-4;
+      constexpr double Tolerance = GodunovTolerance<Cfg>;
       for (std::size_t column = 0; column < Columns; ++column) {
         const double scale = std::max(1.0 / CellSize, expected.col(column).cwiseAbs().maxCoeff());
         for (std::size_t row = 0; row < Basis; ++row) {
@@ -475,20 +525,20 @@ void constantState() {
     alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
 
     alignas(Alignment) const FaceTraceT<Cfg> zero{};
-    addCorrectors<Cfg>(
+    addCorrector<Cfg>(
         dofs.data(),
         [&](const FaceTraceT<Cfg>& /*own*/, std::size_t /*side*/) { return zero.data(); },
         local,
+        false,
         localOnly.data());
-
-    addVolumeTerm<Cfg, kernel::volume<Cfg>>(dofs.data(), update.data(), local);
 
     // the neighbour's trace of a constant state is the cell's own, which the reflection of the
     // face keeps
-    addCorrectors<Cfg>(
+    addCorrector<Cfg>(
         dofs.data(),
         [&](const FaceTraceT<Cfg>& own, std::size_t /*side*/) { return own.data(); },
         local,
+        true,
         update.data());
 
     auto viewLocal = init::Q<Cfg>::view::create(localOnly.data());

@@ -19,6 +19,7 @@ from dataclasses import replace
 
 import numpy as np
 import yateto.functions as yf
+from kernels import interfaceflux
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
@@ -662,7 +663,7 @@ class NonLinearCK(ADERDGBase):
         pattern of D -- nine entries, against rebuilding a flux solver.
         """
         fluxScale = Scalar("fluxScale")
-        normal = Tensor("faceNormal", (3,))
+        normal = Tensor("fluxNormal", (3,))
 
         # The bounds of the two wave families, read off a face trace: a bound
         # is one number per cell (transportSpp), so its trace is the constant
@@ -1061,6 +1062,15 @@ class NonLinearCK(ADERDGBase):
         as its host kernels do."""
         return False
 
+    def _configureTraces(self):
+        """The traces of the base, and the corrector of a face towards a medium
+        of another kind, in the interface variables of the face at its points
+        (interfaceflux.py): the pair of a face knows neighbours of this solver
+        alone, since the one side of it applies to all that they transport."""
+        super()._configureTraces()
+        self._configureTraceToFace()
+        self.interface = interfaceflux.InterfaceFlux(self)
+
     def reflectedTraceTemporary(self):
         """Where the corrector keeps the neighbour's trace read through the
         reflection of the face, which it reads three times: twice for the
@@ -1236,10 +1246,12 @@ class NonLinearCK(ADERDGBase):
         return statements
 
     def addTraces(self, generator, targets):
-        """The kernels of the face traces of the base, and the accumulation of
-        the trace of a step into the buffer of a coarser neighbour
-        (accumulateFaceTrace), which is not a plain sum here."""
+        """The kernels of the face traces of the base, the accumulation of the
+        trace of a step into the buffer of a coarser neighbour
+        (accumulateFaceTrace), which is not a plain sum here, and what a cell at
+        rest transports (backgroundTransport)."""
         super().addTraces(generator, targets)
+        self.addBackgroundTransport(generator)
         accumulated = OptionalDimTensor(
             "faceTraceAccumulated",
             self.Q.optName(),
@@ -1254,6 +1266,22 @@ class NonLinearCK(ADERDGBase):
                 self.accumulateTraceStatements(accumulated, self.faceTrace),
                 target=target,
             )
+
+    def addBackgroundTransport(self, generator):
+        """What a cell transports per unit of time where nothing moves in it: the
+        stress of its initial strain, `backgroundNodal` at the nodes the step
+        evaluates its response at, projected as the step projects its stress.
+        The columns besides the stress are left as they are (zero). The setup of
+        a face towards another material reads the trace of it, so that the face
+        takes off exactly what the cell writes there (see
+        configboundary.carries_background)."""
+        background = self.nodalTensor("backgroundNodal", 6)
+        generator.add(
+            "backgroundTransport",
+            self.I["kc"].subslice("c", *self.transportGroupSlice("sigma"))
+            <= self.db.projectNodes[self.t("kl")] * background["lc"],
+            target="cpu",
+        )
 
     def add_include_tensors(self, include_tensors):
         super().add_include_tensors(include_tensors)

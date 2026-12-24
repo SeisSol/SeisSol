@@ -7,9 +7,9 @@
 
 # In group 1, the damaged solid of material-damage-varying.yaml, whose moduli and
 # pre-strain vary inside the cells so that its undamaged stress is uniform; in
-# group 2, an elastic solid. At a face between the two, both sides take the
-# background stress of the damaged cell for that of its mean material, whose mean
-# compliance and mean pre-strain give the uniform stress again.
+# group 2, a medium of its mean moduli, as the parameters that any other
+# configuration reads: a solid, a fluid of the same first parameter of Lame, or
+# the frame of a porous solid.
 !Any
 components:
   - !GroupFilter
@@ -38,3 +38,33 @@ components:
         rho:    2760.0
         mu:     3.2e10
         lambda: 3.2e10
+        Qp:     120.0
+        Qs:     60.0
+        c11: 9.6e+10
+        c12: 3.2e+10
+        c13: 3.2e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 9.6e+10
+        c23: 3.2e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 9.6e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 3.2e+10
+        c45: 0
+        c46: 0
+        c55: 3.2e+10
+        c56: 0
+        c66: 3.2e+10
+        bulk_solid:   8.0e10
+        porosity:     0.1
+        permeability: 6.0e-13
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001

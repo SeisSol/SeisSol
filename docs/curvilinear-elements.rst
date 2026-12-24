@@ -20,12 +20,11 @@ Building and feeding it
 -----------------------
 
 ``CURVILINEAR=ON`` builds a companion configuration ``<name>-curved`` for every
-configuration of a medium whose flux decomposes into scalars per face point and
-that has no source term: elastic and acoustic, not the attenuating, the
-anisotropic or the poroelastic ones. The companion samples the material as the
-one of ``MATERIAL_NODAL`` does, assembles its operator at the samples, and runs
-on the CPU. A material that does not vary is carried as samples that agree. A
-damaged medium has a companion as well, whose scheme is its own: its flux is
+configuration. The companion samples the material as the one of
+``MATERIAL_NODAL`` does, assembles its operator at the samples, and runs on the
+CPU. A material that does not vary is carried as samples that agree. A curved
+face can lie between any two media, as a plane one (see :doc:`interface-flux`).
+A damaged medium has a companion as well, whose scheme is its own: its flux is
 linear in what a cell transports, the volume term stays in the weak form, and a
 face takes its flux at its points with the normal there, a fault face included
 (see :doc:`damage`); the rest of this page is about the other media.
@@ -34,9 +33,8 @@ A run names the configurations as before. A curved cell of the mesh computes in
 the companion of its configuration, and so does the cell on the other side of a
 fault face of it; every other cell computes in its configuration, or in its
 ``-nodal`` companion where its material varies inside it (see
-:doc:`weight-adjusted-cells`). A curved cell of a configuration that has no
-companion is refused. A mesh group can name the companion itself, to have all
-of its cells compute in it.
+:doc:`weight-adjusted-cells`). A mesh group can name the companion itself, to
+have all of its cells compute in it.
 
 Which cells are curved, the mesh decides. PUMGen writes a mesh of gmsh whose
 cells are of a higher order (from its master at ``662398c`` on, msh 2 and 4)
@@ -65,10 +63,8 @@ Whether a cell is curved is decided with its time step (``isCurved``: its
 Jacobian differs from the one of the straight-sided cell through its vertices
 somewhere on a lattice in it), and carried through the partitioning with it. A
 curved cell is weight-adjusted and forms its volume term itself (see below),
-which the load balance counts: a weight-adjusted cell weighs as much more than an
-element as the weight adds to the operations of a cell, and a curved one as much
-more again as its volume term and the traction of its faces add (at order 4,
-elastic, 12 and 32 against the 100 of an element).
+which the load balance counts: a cell weighs what a step of its companion costs
+against one of the configuration of the run (see :ref:`several_configurations`).
 
 A build without ``CURVILINEAR`` takes such a file only where all cells are
 straight-sided -- their nodes within :math:`10^{-8}` of their longest edge of
@@ -86,12 +82,11 @@ where they need it gives the receivers and the energies of a run of all cells in
 the companion to :math:`10^{-14}`, the fault output as well with a fault between
 the two halves, on one rank and on two.
 
-At order 4 a cell carries 1.7 kB of metric at the 24 points the operator is formed at and 17.3 kB
-of face rotations at the 12 points of each face, against 72 B and 1.4 kB for a
-straight-sided cell, and for the corrector of a curved cell 1.9 kB more (elastic):
-:math:`1/\det J` and :math:`\det J` times the coefficients of the operator without
-material at the 24 points, and the two scalars of its own traction at the points
-of its faces.
+At order 4 a cell carries 1.7 kB of metric at the 24 points the operator is
+formed at, against 72 B for a straight-sided cell, 0.4 kB for :math:`\det J` and
+:math:`1/\det J` there, and 15 kB for its faces (elastic): at each of the 12
+points of a face the normal and the matrix its flux applies there (see
+:doc:`interface-flux`).
 
 The scheme on a curved cell
 ---------------------------
@@ -240,21 +235,29 @@ upwind flux: the semi-discrete scheme is stable in the energy of
 :math:`M^{-1} M_{1/(JW)} M^{-1}`.
 
 A curved cell forms that volume term itself, from its time integral read at the
-points the operator is formed at, with :math:`\det J` times the coefficients of
-the operator without material there, into its buffer (``splitVolume``), and
-leaves out the one the predictor forms. The corrector of every face subtracts the
-normal flux of the cell's own trace, as for every cell; the weak form of the
-momentum rows wants the flux alone, so a curved cell adds that normal flux back
-in those rows, at the points of each face and with the scale the corrector has
-there (``ownTraction``). On a fault face the fault does that, see below. A
-constant state gives nothing, and on a straight-sided cell the split form is the
-strong form. The predictor of a curved cell keeps the strong form.
+points the operator is formed at, with :math:`\det J` times the operator without
+material there, into its buffer (``splitVolume``), and leaves out the one the
+predictor forms. The corrector of a face takes the normal flux of the cell's own
+trace off in the rows of the strong form alone; the weak form of the momentum rows
+wants the flux itself. On a fault face the fault does that, see below. A constant
+state gives nothing, and on a straight-sided cell the split form is the strong
+form. The predictor of a curved cell keeps the strong form.
 
-**A curved face has its rotation and its scale per point.** Its flux is
-integrated with the symmetric rule of degree :math:`2(N-1)` on the face; its
-normal turns along it, so the rotation into face coordinates is one per point of
-that rule (``TNodes``), taken from the frame the face has at the point, and so is
-the scale. The flux scalars are formed per point as well.
+**A source term needs no weight.** The rate that the drag of the fluid in a
+poroelastic solid or the relaxation of an attenuating medium gives at a point is
+one of the medium there, whatever the cell looks like: :math:`\det J` weighs both
+sides of it. So a curved cell projects that rate from its sample points as a
+straight-sided one does, and adds it to its field, not to its buffer. The memory
+variables take the rate of the strain as the stress does, in the strong form and
+through :math:`1/\det J`, times their relaxation frequency.
+
+**A curved face has its normal per point.** Its flux is integrated with the
+symmetric rule of degree :math:`2(N-1)` on the face, and its normal turns along it.
+The flux reads the traction and the velocity of a state, and writes the rates of
+the strain and of the momentum, through the normal alone; so a face keeps the
+normal at each of its points, times the surface Jacobian there, and the matrix
+that the Riemann problem of the two materials at the point gives in these
+variables, whatever the media are (see :doc:`interface-flux`).
 
 **The time step** of a curved cell is the one of its vertices times its
 relative thickness (``relativeThickness``): the smallest singular value of the
@@ -290,7 +293,7 @@ fault faces alone (``FaultSubtractsOwnTrace``); the constant state then stays
 constant to :math:`10^{-14}`, as across a plane fault. Of the own trace of a
 curved side the fault subtracts the velocity alone, which the rows of the stress
 read: the rows of the momentum, in the weak form, take the flux of the imposed
-state alone (``DRFaceInformation::plusSideCurved``).
+state alone.
 
 Where it has to be per point
 ----------------------------
@@ -304,10 +307,9 @@ Where it has to be per point
     - Why
   * - Face flux
     - yes, per point
-    - Rotated, the operator of a curved face is not one matrix of the face
-      times one matrix of the quantities, so neither the rotation nor the scale
-      can be folded into what a face stores. This is the one place where it has
-      to be pointwise in any formulation.
+    - The normal of a curved face turns along it, so the operator of the face is
+      not one matrix of the face times one matrix of the quantities. This is the
+      one place where it has to be pointwise in any formulation.
   * - Volume operator, predictor and corrector
     - yes, per operator point
     - The metric multiplies the derivative at the point. One could integrate it
@@ -364,16 +366,9 @@ What is not done
 - The fault output on a curved face: its points are on the face and take the
   frame of the quadrature point they read the fault at, but the triangles the
   elementwise output writes at order zero are plane between their corners.
-- Media with a source term on curved cells -- the attenuating and the
-  poroelastic ones: the source term would have to go through the weight as
-  well, and the volume term of their memory variables or their fluid be split.
-  cmake refuses them.
-- The device path. A curved face's rotation per point has not been generated or
-  checked with tensorforge.
+- The device path: the split volume term and the faults with a frame per point.
 - ``MATERIAL_OPERATOR=factored``, which would fold the metric at every
   application.
-- Memory: the face rotation could be built in the kernel from a normal per
-  point.
 
 Checks
 ------
@@ -381,17 +376,17 @@ Checks
 Unit checks, in either build where they apply: a straight-sided cell evaluated
 at every point carries what it carries as one cell; the isoparametric map passes
 through its nodes, its Jacobian is its derivative, its cofactor matrix is free
-of divergence and gives the face normal (Nanson); on a curved cell the face
-scale and frame per point agree with differencing the map, the scale of a
-weight-adjusted cell being the surface Jacobian alone, and its weight carries
-:math:`1/\det J`; the volume term of the predictor differentiates a linear
-field exactly on a curved cell -- with the metric of one point for the whole
-cell, a mode that has to vanish comes out at a sizeable fraction of the
-derivative; on a straight-sided cell the split volume term and the own traction
-of the faces, through the weight, are the volume term of the predictor, with a
-material that varies inside the cell; on a curved cell the split volume term
-does no work in the energy, and a constant state stays constant where the
-material varies; the strong form with its face terms is the weak form for one
+of divergence and gives the face normal (Nanson); on a curved cell the normal of a
+face at its points, with the surface Jacobian, agrees with differencing the map,
+and the weight carries :math:`1/\det J`; the volume term of the predictor
+differentiates a linear field exactly on a curved cell -- with the metric of one
+point for the whole cell, a mode that has to vanish comes out at a sizeable
+fraction of the derivative; for every medium, on a straight-sided cell the split
+volume term and the traction the faces lift, through the weight, and the source
+term that comes with it are the volume term of the predictor, with a material
+that varies inside the cell; on a curved cell the split volume term does no work
+in the energy, and a constant state stays constant where the material varies; the
+strong form with its face terms is the weak form for one
 material per cell, a fault face included; the time derivatives of the predictor
 are the ones of the matrices for one material per cell, and where the material
 varies from point to point they are the chain formed at the points by hand, each
@@ -402,8 +397,15 @@ face is the normal there with the tangent of the fault turned into it; the fault
 subtracts the trace of a side integrated in time, of a curved side the velocity
 alone; and the output finds the point of a curved face nearest to a point it is
 given. In the code generator, the two parts of the split make the operator
-without material, and the own traction is its normal direction in the momentum
-columns.
+without material, and so do the two parts of a face, what it reads of a state and
+what it lifts, for the direction of its normal.
+
+In the verification suite (see :doc:`verification-suite`), on meshes whose cells
+``minimesh.py`` bends: a uniform pressure in a medium that moves as a whole, and a
+rigid rotation without stress inside free surfaces, stay as they are, in every
+medium and across the curved face between any two of them; a planar wave converges;
+a run on four ranks is the one on one rank; and a rupture on a plane fault between
+curved cells is held against its exact solution.
 
 The runs of the cubes and of the curved fault below were made with the curved
 cells tested with the basis divided by :math:`\det J` and in the strong form
@@ -580,9 +582,7 @@ with the weight and the split as tested with the basis divided by
 quantity, and converges at the same rate
 (the first stress 3.06e-2, 7.02e-3, 2.28e-3 and 4.69e-4 for
 :math:`n = 4, 6, 8, 12`); on the same cubes with straight edges, where no cell is
-curved, the errors are the same to the last digit printed. Per cell and step,
-the curved cube of :math:`8^3` takes 1.43 times the operations of the one with
-straight edges, as the weights of the load balance have it (144 against 100).
+curved, the errors are the same to the last digit printed.
 
 A constant state across the locked fault of the cube of :math:`4^3`, bent by the
 map with :math:`\varepsilon = 0.1` (every cell curved, 32 fault faces), stays

@@ -158,8 +158,11 @@ void KernelBench<Cfg>::computeEstimates() {
     aderEstimate_ += spacetimeKernel_.metrics();
     localWOAderEstimate_ += localKernel_.metrics(cellInformation[cell].faceTypes);
     const auto [cellRegular, cellDR] =
-        neighborKernel_.metrics(cellInformation[cell].faceTypes, drMapping[cell]);
+        neighborKernel_.metrics(cellInformation[cell], drMapping[cell]);
     neighborEstimate_ += cellRegular + cellDR;
+    if (cellInformation[cell].weightAdjusted) {
+      neighborEstimate_ += neighborKernel_.weightAdjustMetrics();
+    }
   }
 
   if (data_.hasFaces()) {
@@ -360,7 +363,7 @@ void KernelBench<Cfg>::runNeighbor() {
                                                       traceBuffers,
                                                       neighborTraces);
 
-      neighborKernel_.computeNeighborsIntegral(local, neighborTraces, nullptr);
+      neighborKernel_.computeNeighborsIntegral(local, neighborTraces, nullptr, Timestep);
     }
     LIKWID_MARKER_STOP("neighboring");
   }
@@ -486,9 +489,9 @@ void KernelBench<Cfg>::runNeighborDevice() {
   kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
       timeKernel_, timeCoeffs, dataTable, runtime_);
 
-  const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
+  const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral, Timestep);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, runtime);
+    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, runtime, Timestep);
   });
 #endif
 }

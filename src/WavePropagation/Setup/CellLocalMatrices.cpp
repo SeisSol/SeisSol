@@ -9,10 +9,10 @@
 
 #include "CellLocalMatrices.h"
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -23,7 +23,6 @@
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/operatorlayout.h"
@@ -34,10 +33,12 @@
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Setup/BackgroundTrace.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Setup/FaceSamples.h"
+#include "WavePropagation/Setup/InterfaceFace.h"
 #include "WavePropagation/Solver/BoundaryHelper.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
 #include "WavePropagation/Solver/CellData.h"
@@ -55,9 +56,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <mpi.h>
 #include <string>
-#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -122,164 +121,126 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
-/// Whether the medium of the configuration `Cfg` is a fluid: whether its traction on a face is a
-/// scalar.
+/// The material of the cell at `position`, a cell of the configuration `Cfg` with the one material
+/// `material`, at the points of its face `side`: its samples there, `faceSamples`, where its
+/// material may vary inside it, else that one.
 template <typename Cfg>
-constexpr bool FluidConfig =
-    model::roleKind(model::CanonicalQuantitiesOf<model::MaterialOf<Cfg>>::PrimaryGroups,
-                    model::FaceRole::Traction) == model::QuantityKind::Scalar;
+auto ownMaterialAtFace(const FaceSamples& faceSamples,
+                       const model::MaterialOf<Cfg>& material,
+                       const StoragePosition& position,
+                       std::size_t side) -> std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>> {
+  std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>> materials{};
+  if constexpr (NodalMaterial<Cfg>) {
+    std::copy_n(faceSamples.atFace<Cfg>(position, side), FluxFaceNodes<Cfg>, materials.begin());
+  } else {
+    materials.fill(material);
+  }
+  return materials;
+}
 
-/// Whether the matrix of writeTraceConversion takes the normal of the face, as the one normal of
-/// all of its points: where a fluid reads the normal traction of a solid.
+/// The material of the neighbor at `position`, a cell of the configuration `NeighborCfg`, at the
+/// points of a face of a cell of the configuration `Cfg`: its samples there, `faceSamples`, where
+/// its material may vary inside it, else its one material. `relation` is the neighbor's side of the
+/// face and how the two sides are turned against each other (CellLocalInformation::faceRelations).
 template <typename Cfg, typename NeighborCfg>
-constexpr bool TraceConversionTakesNormal = FluidConfig<Cfg> && !FluidConfig<NeighborCfg>;
+auto neighborAtFace(const FaceSamples& faceSamples,
+                    LTS::Storage& ltsStorage,
+                    const StoragePosition& position,
+                    const std::array<std::uint8_t, 2>& relation)
+    -> std::array<model::MaterialOf<NeighborCfg>, FluxFaceNodes<Cfg>> {
+  if constexpr (NodalMaterial<NeighborCfg>) {
+    return faceSamples.ofNeighbor<Cfg, NeighborCfg>(position, relation);
+  } else {
+    std::array<model::MaterialOf<NeighborCfg>, FluxFaceNodes<Cfg>> materials{};
+    materials.fill(ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), position));
+    return materials;
+  }
+}
 
-/// Writes to `data` the matrix of a face with the normal `normal` with which a cell of the
-/// configuration `Cfg` converts the canonical form of the family of a neighbor of the configuration
-/// `NeighborCfg` into its own quantities, as the trace of a neighbor of its own medium
-/// (kernels::CoupledIntoNeighborTrace): the stress of a solid into the stress, a fluid's pressure
-/// into the normal stresses of a solid, the normal traction of a solid into the pressure of a
-/// fluid; the velocity into the velocity. The pore pressure of a poroelastic solid stays behind, as
-/// at the sealed face a solid without pores makes. Its filtration stops there, and its impedance
-/// couples that to its normal traction (model::faceImpedance, model::interfaceGodunov): seen from a
-/// solid without pores, its normal traction is the one plus Z_n4 times the filtration across the
-/// face, which a normal stress Z_n4 (q n) n n^T more gives (model::equivalentFaceMaterial takes the
-/// rest of its impedance). A damaged solid carries its background stress, which the cell does not:
-/// a row more takes it off. The neighbor is given by its material at the points of the face,
-/// `neighborSamples`; the matrix is one for the face, so it takes the mean of Z_n4 over them (a
-/// damaged solid gives the one material of its cell).
-template <typename Cfg, typename NeighborCfg, std::size_t SampleCount>
-void writeTraceConversion(
-    Real<Cfg>* data,
-    const CoordinateT& normal,
-    const std::array<model::MaterialOf<NeighborCfg>, SampleCount>& neighborSamples) {
-  using Own = model::RiemannQuantitiesOf<model::MaterialOf<Cfg>>;
-  using Neighbor = model::CanonicalQuantitiesOf<model::MaterialOf<NeighborCfg>>;
-  constexpr auto OwnTraction = model::roleOffset(Own::PrimaryGroups, model::FaceRole::Traction);
-  constexpr auto OwnVelocity = model::roleOffset(Own::PrimaryGroups, model::FaceRole::Velocity);
-  constexpr auto NeighborTraction =
-      model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::Traction);
-  constexpr auto NeighborVelocity =
-      model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::Velocity);
-  constexpr bool OwnFluid = FluidConfig<Cfg>;
-  constexpr bool NeighborFluid = FluidConfig<NeighborCfg>;
-
-  auto view = couplingViewOf<Cfg, NeighborCfg>(data);
-  view.setZero();
-  // rows: the quantities of the neighbor; columns: those of the cell
-  if constexpr (!OwnFluid && !NeighborFluid) {
-    for (std::size_t i = 0; i < 6; ++i) {
-      view(NeighborTraction + i, OwnTraction + i) = 1;
-    }
-  } else if constexpr (!OwnFluid && NeighborFluid) {
-    for (std::size_t i = 0; i < 3; ++i) {
-      view(NeighborTraction, OwnTraction + i) = 1;
-    }
-  } else if constexpr (OwnFluid && !NeighborFluid) {
-    // the normal traction n.s.n, with the stress in Voigt order (xx, yy, zz, xy, yz, xz)
-    const std::array<double, 6> weights{normal[0] * normal[0],
-                                        normal[1] * normal[1],
-                                        normal[2] * normal[2],
-                                        2 * normal[0] * normal[1],
-                                        2 * normal[1] * normal[2],
-                                        2 * normal[0] * normal[2]};
-    for (std::size_t i = 0; i < 6; ++i) {
-      view(NeighborTraction + i, OwnTraction) = static_cast<Real<Cfg>>(weights[i]);
-    }
-  }
-  for (std::size_t i = 0; i < 3; ++i) {
-    view(NeighborVelocity + i, OwnVelocity + i) = 1;
-  }
-  if constexpr (!OwnFluid &&
-                model::roleExtent(Neighbor::PrimaryGroups, model::FaceRole::ExtraVelocity) > 0) {
-    constexpr auto NeighborFiltration =
-        model::roleOffset(Neighbor::PrimaryGroups, model::FaceRole::ExtraVelocity);
-    double filtrationImpedance = 0;
-    for (const auto& sample : neighborSamples) {
-      filtrationImpedance += model::faceImpedance(sample)(0, 3);
-    }
-    filtrationImpedance /= static_cast<double>(SampleCount);
-    // n n^T in Voigt order (xx, yy, zz, xy, yz, xz)
-    const std::array<double, 6> normalNormal{normal[0] * normal[0],
-                                             normal[1] * normal[1],
-                                             normal[2] * normal[2],
-                                             normal[0] * normal[1],
-                                             normal[1] * normal[2],
-                                             normal[0] * normal[2]};
-    for (std::size_t k = 0; k < 3; ++k) {
-      for (std::size_t i = 0; i < 6; ++i) {
-        view(NeighborFiltration + k, OwnTraction + i) =
-            static_cast<Real<Cfg>>(filtrationImpedance * normal[k] * normalNormal[i]);
-      }
-    }
-  }
-  if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
-    // the background stress the neighbor transports, in the last row, mapped as the stress of the
-    // neighbor is (its stress comes first in its canonical form, in Voigt order), with the sign
-    // that takes it off
-    const auto background = neighborSamples[0].transportedBackground();
-    const auto row = view.shape(0) - 1;
-    for (std::size_t p = 0; p < view.shape(1); ++p) {
-      double contribution = 0;
-      for (std::size_t j = 0; j < background.size(); ++j) {
-        contribution += background[j] * view(NeighborTraction + j, p);
-      }
-      view(row, p) = static_cast<Real<Cfg>>(-contribution);
+/// The scalars of the flux of the face `side` of a cell of a companion that takes them (NodalFlux)
+/// at the points of the face, from the material of both cells there; into `local`.
+template <typename Cfg>
+void setFaceScalars(const std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>>& own,
+                    const std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>>& neighbor,
+                    FaceType faceType,
+                    parameters::NumericalFlux flux,
+                    double fluxScale,
+                    bool weightAdjusted,
+                    std::size_t side,
+                    LocalIntegrationData<Cfg>& local) {
+  for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+    std::array<double, FluxCoefficientCount<Cfg>> plus{};
+    std::array<double, FluxCoefficientCount<Cfg>> minus{};
+    fluxScalarsOfNode<Cfg>(
+        own[node], neighbor[node], faceType, flux, fluxScale, plus, minus, weightAdjusted);
+    std::array<double, FluxCoefficientCount<Cfg>> scalars{};
+    correctorScalars(faceType, plus, minus, scalars);
+    for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
+      local.fluxCoefficients[side][c][node] = scalars[c];
     }
   }
 }
 
-/// The faces of damaged cells towards another medium at which the background stress the cell
-/// transports varies inside it, and by how much (see countVaryingBackgrounds).
-struct VaryingBackgrounds {
-  std::size_t faces{0};
-  /// the largest difference to the one of the cell, in Pa
-  double difference{0};
-};
-
-/// Counts the faces of the cells of a layer of the configuration `Cfg` towards another medium whose
-/// background stress varies inside the cell. Both sides of such a face take the background of the
-/// one material of the cell off and put it back (writeTraceConversion), which leaves what a
-/// background that varies differs from it by; that drives waves at the face.
+/// What the damaged cell at `position`, of the configuration `Cfg`, writes on its face `side` per
+/// unit of time as long as nothing moves in it, into `trace` (see backgroundTrace): from its
+/// material at the nodes of its step, where it may vary inside the cell, else from its one
+/// material.
 template <typename Cfg>
-void countVaryingBackgrounds(LTS::Layer& layer, VaryingBackgrounds& found) {
-  if constexpr (NodalParameters<Cfg> && model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
-    // more than the rounding of the mean of a material that does not vary
-    constexpr double Tolerance = 1e-3;
-
-    const auto* cellInformation = layer.var<LTS::CellInformation>();
-    const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
-    const auto* samples = layer.var<LTS::NodalMaterialData>(Cfg());
-    for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-      std::size_t faces = 0;
-      for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-        faces += kernels::coupledFace<Cfg>(cellInformation[cell], side) ? 1 : 0;
-      }
-      if (faces == 0) {
-        continue;
-      }
-      // the layer holds materials of exactly this type
-      // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
-      const auto background = materialData[cell].transportedBackground();
-      double size = 0;
-      double difference = 0;
-      for (const auto& sample : samples[cell]) {
-        const auto atPoint = sample.transportedBackground();
-        for (std::size_t i = 0; i < background.size(); ++i) {
-          size = std::max(size, std::abs(atPoint[i]));
-          difference = std::max(difference, std::abs(atPoint[i] - background[i]));
-        }
-      }
-      if (difference > Tolerance * size) {
-        found.faces += faces;
-        found.difference = std::max(found.difference, difference);
-      }
-    }
+void backgroundTraceOf(LTS::Storage& ltsStorage,
+                       const StoragePosition& position,
+                       std::size_t side,
+                       Real<Cfg>* trace) {
+  if constexpr (NodalParameters<Cfg>) {
+    const auto& samples = ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position);
+    backgroundTrace<Cfg>(
+        [&](std::size_t node) { return samples[node].transportedBackground(); }, side, trace);
+  } else {
+    const auto background =
+        ltsStorage.lookup<LTS::MaterialData>(Cfg(), position).transportedBackground();
+    backgroundTrace<Cfg>([&](std::size_t /*node*/) { return background; }, side, trace);
   }
+}
+
+/// Sets up the corrector of its own that the face `side` of the cell at `position`, of the
+/// configuration `Cfg`, takes towards the cell at `neighborPosition`, of the configuration
+/// `NeighborCfg` (kernels::TakesCorrector), into `coupling`, what the face keeps of it
+/// (LTS::Coupling): with the scaled outward normals `normals` at the points of the face and the
+/// conductance `conductance` between the two cells. `relation` is the neighbor's side of the face
+/// and how the two sides are turned against each other (CellLocalInformation::faceRelations).
+template <typename Cfg, typename NeighborCfg>
+void setCoupledFace(LTS::Storage& ltsStorage,
+                    const FaceSamples& faceSamples,
+                    const StoragePosition& position,
+                    std::size_t side,
+                    const StoragePosition& neighborPosition,
+                    const std::array<std::uint8_t, 2>& relation,
+                    const typename InterfaceFace<Cfg>::Normals& normals,
+                    double conductance,
+                    Real<Cfg>* coupling) {
+  using FaceFlux = InterfaceFace<Cfg>;
+  const auto& material = ltsStorage.lookup<LTS::MaterialData>(Cfg(), position);
+  const auto own = ownMaterialAtFace<Cfg>(faceSamples, material, position, side);
+  const auto neighbor =
+      neighborAtFace<Cfg, NeighborCfg>(faceSamples, ltsStorage, neighborPosition, relation);
+
+  // next to a damaged solid, on either side, the face takes its background stress off
+  typename FaceFlux::Background background{};
+  if constexpr (model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
+    alignas(Alignment) Real<Cfg> trace[kernels::SolverOf<Cfg>::FaceTraceSize];
+    backgroundTraceOf<Cfg>(ltsStorage, position, side, trace);
+    background = FaceFlux::template backgroundOf<Cfg>(trace, normals);
+  } else if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
+    alignas(Alignment) Real<NeighborCfg> trace[kernels::SolverOf<NeighborCfg>::FaceTraceSize];
+    backgroundTraceOf<NeighborCfg>(ltsStorage, neighborPosition, relation[0], trace);
+    background = FaceFlux::template backgroundOf<NeighborCfg>(trace, normals);
+  }
+
+  FaceFlux::template setCoupled<NeighborCfg>(
+      normals, own, neighbor, conductance, material.rho, background, coupling);
 }
 
 /// The star matrices and flux solvers of the cells of a layer of the configuration `Cfg`; where the
-/// faces carry their flux at their points (NodalFlux), from the material there, `faceSamples`.
+/// faces carry their flux at their points (NodalMaterial), from the material there, `faceSamples`.
 template <typename Cfg>
 void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                         const seissol::geometry::MeshReader& meshReader,
@@ -370,10 +331,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           CurvedCell<Cfg>::setGradients(*curvedTransform,
                                         localIntegration[cell].referenceGradients);
           CurvedCell<Cfg>::setWeightScale(*curvedTransform, localIntegration[cell].weightScale);
-          CurvedCell<Cfg>::setSplitCoefficients(
-              *curvedTransform,
-              layer.var<LTS::NodalMaterialData>(Cfg())[cell].data(),
-              localIntegration[cell].splitCoefficients);
+          CurvedCell<Cfg>::setJacobian(*curvedTransform, localIntegration[cell].jacobian);
         } else {
           CurvedCell<Cfg>::setConstantGradients(grad, localIntegration[cell].referenceGradients);
         }
@@ -482,63 +440,52 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         if constexpr (kernels::FluxSolverFromTable<Cfg>) {
           using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
           if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
-            // A neighbor of another family, whose trace the cell converts into what it transports
-            // itself (see kernels::CoupledIntoNeighborTrace): the Godunov flux between the two
-            // materials, whatever the run asks for elsewhere, and the background stress of the
-            // cell, which the conversion puts back.
+            // A neighbor of another medium: the face takes a corrector of its own, with the Godunov
+            // flux between the two materials, whatever the run asks for elsewhere, and reads none
+            // of the matrices.
             dispatchConfig(cellInformation[cell].neighborConfigIds[side], [&](auto neighborCfg) {
               using NeighborCfg = decltype(neighborCfg);
-              if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg>) {
-                using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
-                const auto& neighborMaterial =
-                    dynamic_cast<const NeighborMaterialT&>(*material[cell].neighbor[side]);
-                std::array<double, 36> nLocalData{};
-                seissol::model::getBondMatrix(normal, tangent1, tangent2, nLocalData);
-                // the face bounds the region of the mesh of either side
-                const auto conductance = seissol::model::seriesConductance(
-                    model::sideConductance(materialLocal, true),
-                    model::sideConductance(neighborMaterial, true));
-                Setup::assembleCoupledFaceFlux(
-                    surface,
-                    volume,
-                    normal,
-                    tangent1,
-                    tangent2,
-                    materialLocal,
-                    seissol::model::faceImpedance(seissol::model::getRotatedMaterialCoefficients(
-                        nLocalData, neighborMaterial)),
-                    conductance,
-                    localIntegration[cell].nApNm1[side],
-                    neighboringIntegration[cell].nAmNm1[side],
-                    neighboringIntegration[cell].specific.nAmNm1Shear[side]);
-
-                assert(coupling[cell][side] != nullptr);
-                auto backgroundView = couplingViewOf<Cfg, NeighborCfg>(coupling[cell][side]);
-                backgroundView.setZero();
-                const auto background = materialLocal.transportedBackground();
-                constexpr auto StressColumn = model::roleOffset(
-                    model::MaterialOf<Cfg>::TransportGroups, model::FaceRole::Traction);
-                for (std::size_t j = 0; j < background.size(); ++j) {
-                  backgroundView(StressColumn + j) = static_cast<real>(background[j]);
+              if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
+                using FaceFlux = InterfaceFace<Cfg>;
+                // the outward normal; the weight of a cell that may be curved has the |J|
+                typename FaceFlux::Normals normals{};
+                if constexpr (CurvedParameters<Cfg>) {
+                  normals = FaceFlux::curvedNormals(
+                      *seissol::geometry::faceTransformOf(meshId, side, meshReader));
+                } else {
+                  normals = FaceFlux::straightNormals(normal, 2.0 * surface / (6.0 * volume));
                 }
+                assert(coupling[cell][side] != nullptr);
+                // (sealed, as a damaged solid has no pores, see model::sideConductance)
+                setCoupledFace<Cfg, NeighborCfg>(ltsStorage,
+                                                 faceSamples,
+                                                 StoragePosition(layer.id(), cell, 0),
+                                                 side,
+                                                 secondaryInformation[cell].faceNeighbors[side],
+                                                 cellInformation[cell].faceRelations[side],
+                                                 normals,
+                                                 0.0,
+                                                 coupling[cell][side]);
               }
             });
-          } else {
-            Setup::assembleTabulatedFaceFlux(
-                cellInformation[cell].faceTypes[side],
-                side,
-                surface,
-                volume,
-                normal,
-                tangent1,
-                tangent2,
-                materialLocal,
-                *material[cell].neighbor[side],
-                localIntegration[cell].nApNm1[side],
-                neighboringIntegration[cell].nAmNm1[side],
-                neighboringIntegration[cell].specific.nAmNm1Shear[side],
-                fluxDefault == parameters::NumericalFlux::Godunov);
+            std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
+            std::fill_n(
+                neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
+            continue;
           }
+          Setup::assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
+                                           side,
+                                           surface,
+                                           volume,
+                                           normal,
+                                           tangent1,
+                                           tangent2,
+                                           materialLocal,
+                                           *material[cell].neighbor[side],
+                                           localIntegration[cell].nApNm1[side],
+                                           neighboringIntegration[cell].nAmNm1[side],
+                                           neighboringIntegration[cell].specific.nAmNm1Shear[side],
+                                           fluxDefault == parameters::NumericalFlux::Godunov);
           if constexpr (CurvedParameters<Cfg>) {
             // where the cell may be curved, its corrector takes the flux of the face at the points
             // of the face, with its normal and its scale there (the pair above is not read)
@@ -583,22 +530,19 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           const auto conductance = seissol::model::seriesConductance(
               model::sideConductance(materialLocal, regionBoundary),
               model::sideConductance(neighborMaterial, regionBoundary));
-          if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
-            // (a damaged cell reads a coupled neighbor as one of its own configuration and sets its
-            // faces up above; a companion whose faces carry their flux at their points reads it so
-            // as well, kernels::CoupledIntoNeighborTrace)
-            if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                          kernels::CoupledIntoNeighborTrace<Cfg>) {
-              if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
-                // its flux at the points of the face, with the neighbor as a material of the
-                // medium of the cell there, and the matrix that converts the trace of the
-                // neighbor (see below); none of the matrices here
-                interfaceState = true;
-                return;
-              }
+          if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
+            if (faceType == FaceType::Regular) {
+              // a face of a companion with a corrector of its own, set up below; none of the
+              // matrices here
+              qGodLocal.setZero();
+              qGodNeighbor.setZero();
+              interfaceState = true;
+              return;
             }
+          }
+          if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
             if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                          !kernels::CoupledIntoNeighborTrace<Cfg>) {
+                          !kernels::CoupledCorrectors<Cfg>) {
               if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
                 // the Godunov state of the cell goes into AplusT, and the contribution of the
                 // neighbor into the coupling matrix of the face, with which the time integral of
@@ -665,8 +609,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         seissol::model::getFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, matT, matTinv);
 
         // Scale with |S_side|/|J| and multiply with -1 as the flux matrices
-        // must be subtracted.
-        const double fluxScale = -2.0 * surface / (6.0 * volume);
+        // must be subtracted. The weight of a cell that may be curved has the |J| (see CurvedCell).
+        const double fluxScale = -2.0 * surface / (Curvilinear<Cfg> ? 1.0 : 6.0 * volume);
 
         const auto wavespeedLocal = materialLocal.getMaxWaveSpeed();
         const auto wavespeedNeighbor = material[cell].neighbor[side]->getMaxWaveSpeed();
@@ -712,123 +656,96 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
         const auto flux = enforceGodunov ? parameters::NumericalFlux::Godunov : fluxDefault;
 
-        if constexpr (NodalFlux<Cfg>) {
-          // the operator at the points of the face, from the material of both cells there; the
-          // rotation is the face's own and the same for both sides, so it is kept once -- once per
-          // point, where the face may be curved, and so is the scale
-          std::array<double, FluxFaceNodes<Cfg>> nodeScale{};
+        if constexpr (NodalFlux<Cfg> || InterfaceFlux<Cfg>) {
+          // the flux of the face at its points, from the material of both cells there
+          using FaceFlux = InterfaceFace<Cfg>;
+          auto& local = localIntegration[cell];
+          typename FaceFlux::Normals normals{};
           if constexpr (Curvilinear<Cfg>) {
-            CurvedCell<Cfg>::setFace(*curvedTransform,
-                                     *seissol::geometry::faceTransformOf(meshId, side, meshReader),
-                                     weightAdjusted,
-                                     localIntegration[cell].faceRotation[side],
-                                     nodeScale);
+            normals = FaceFlux::curvedNormals(
+                *seissol::geometry::faceTransformOf(meshId, side, meshReader));
           } else {
-            CurvedCell<Cfg>::setConstantRotation(matTData,
-                                                 localIntegration[cell].faceRotation[side]);
-            nodeScale.fill(fluxScale);
+            // the outward normal: the flux of the matrices is subtracted
+            normals = FaceFlux::straightNormals(normal, -fluxScale);
+          }
+          if constexpr (InterfaceFlux<Cfg>) {
+            FaceFlux::setNormals(normals, &local.faceNormal[side][0][0]);
+          } else {
+            // the scalars are in the coordinates of the face
+            std::copy_n(matTData, tensor::T<Cfg>::size(), local.faceRotation[side]);
           }
 
-          using FaceMaterialT = FaceSamplesOf<Cfg>::MaterialT;
-          std::array<FaceMaterialT, FluxFaceNodes<Cfg>> ownAtFace{};
-          std::copy_n(faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side),
-                      FluxFaceNodes<Cfg>,
-                      ownAtFace.begin());
-          // a boundary face has no neighbor; the matrix form takes the cell's own material for
-          // both sides and so does this
-          auto neighborAtFace = ownAtFace;
-          if (isInternalFaceType(cellInformation[cell].faceTypes[side])) {
-            const auto neighborPosition = secondaryInformation[cell].faceNeighbors[side];
-            const auto neighborConfig = cellInformation[cell].neighborConfigIds[side];
-            const auto& relation = cellInformation[cell].faceRelations[side];
-            if (neighborConfig == configIdOf<Cfg>()) {
-              neighborAtFace = faceSamples.ofNeighbor<Cfg, Cfg>(neighborPosition, relation);
+          auto ownAtFace = ownMaterialAtFace<Cfg>(
+              faceSamples, materialLocal, StoragePosition(layer.id(), cell, 0), side);
+
+          if (faceType != FaceType::Regular) {
+            // no neighbor, or a fault, which supplies the flux
+            if (buildsExteriorState(faceType)) {
+              ownAtFace.fill(materialLocal);
+            }
+            if constexpr (InterfaceFlux<Cfg>) {
+              FaceFlux::setBoundary(normals,
+                                    ownAtFace,
+                                    faceType,
+                                    local.interfaceFlux[side],
+                                    InterfaceSkin<Cfg> ? &local.interfaceSkin[side][0] : nullptr);
             } else {
-              // a neighbor in another configuration: at the points of the face, its samples where
-              // its material may vary inside it, else its one material
-              dispatchConfig(neighborConfig, [&](auto neighborCfg) {
-                using NeighborCfg = decltype(neighborCfg);
-                using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
-                std::array<NeighborMaterialT, FluxFaceNodes<Cfg>> neighborSamples{};
-                if constexpr (NodalFlux<NeighborCfg>) {
-                  neighborSamples =
-                      faceSamples.ofNeighbor<Cfg, NeighborCfg>(neighborPosition, relation);
-                } else {
-                  neighborSamples.fill(
-                      ltsStorage.lookup<LTS::MaterialData>(NeighborCfg(), neighborPosition));
+              setFaceScalars<Cfg>(
+                  ownAtFace, ownAtFace, faceType, flux, fluxScale, weightAdjusted, side, local);
+            }
+          } else {
+            dispatchConfig(neighborConfig, [&](auto neighborCfg) {
+              using NeighborCfg = decltype(neighborCfg);
+              using MaterialT = model::MaterialOf<Cfg>;
+              using NeighborMaterialT = model::MaterialOf<NeighborCfg>;
+              const auto neighborMaterials =
+                  neighborAtFace<Cfg, NeighborCfg>(faceSamples,
+                                                   ltsStorage,
+                                                   secondaryInformation[cell].faceNeighbors[side],
+                                                   cellInformation[cell].faceRelations[side]);
+              // what lies between the two cells is a property of their regions of the mesh
+              [[maybe_unused]] const auto conductance = model::seriesConductance(
+                  model::sideConductance(materialLocal, regionBoundary),
+                  model::sideConductance(
+                      dynamic_cast<const NeighborMaterialT&>(*material[cell].neighbor[side]),
+                      regionBoundary));
+              if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
+                assert(coupling[cell][side] != nullptr && weightAdjusted);
+                setCoupledFace<Cfg, NeighborCfg>(ltsStorage,
+                                                 faceSamples,
+                                                 StoragePosition(layer.id(), cell, 0),
+                                                 side,
+                                                 secondaryInformation[cell].faceNeighbors[side],
+                                                 cellInformation[cell].faceRelations[side],
+                                                 normals,
+                                                 conductance,
+                                                 coupling[cell][side]);
+              } else if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
+                logError() << "The face between the materials" << MaterialT::Text << "and"
+                           << NeighborMaterialT::Text << "has no corrector in this build.";
+              } else if constexpr (InterfaceFlux<Cfg>) {
+                FaceFlux::setRegular(normals,
+                                     ownAtFace,
+                                     neighborMaterials,
+                                     conductance,
+                                     local.interfaceFlux[side],
+                                     InterfaceSkin<Cfg> ? &local.interfaceSkin[side][0] : nullptr);
+              } else {
+                std::array<MaterialT, FluxFaceNodes<Cfg>> neighborOfMedium{};
+                for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+                  neighborOfMedium[node] =
+                      model::asMediumOf(ownAtFace[node], neighborMaterials[node]);
                 }
-                if constexpr (std::is_same_v<NeighborMaterialT, FaceMaterialT>) {
-                  neighborAtFace = std::move(neighborSamples);
-                } else {
-                  // A neighbor of another medium: at each point of the face, a material of the
-                  // medium of the cell with the impedances of the neighbor there
-                  // (model::equivalentFaceMaterial); and, of another family, the matrix that
-                  // converts its trace into the quantities of the cell.
-                  for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
-                    const auto equivalent =
-                        model::equivalentFaceMaterial(ownAtFace[node], neighborSamples[node]);
-                    if (!equivalent.has_value()) {
-                      logError() << "A face between a cell of a companion configuration (whose "
-                                    "material varies inside it, or which is curved) and a cell "
-                                    "of an anisotropic solid, or between a fluid of a companion "
-                                    "and a poroelastic solid, is not supported yet:"
-                                 << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
-                                 << configName(configValue(neighborConfig)).c_str();
-                    }
-                    neighborAtFace[node] = equivalent.value();
-                  }
-                  if constexpr (!model::SameFamily<FaceMaterialT, NeighborMaterialT> &&
-                                kernels::CoupledConvertible<Cfg, NeighborCfg> &&
-                                kernels::CoupledIntoNeighborTrace<Cfg>) {
-                    if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
-                      assert(coupling[cell][side] != nullptr);
-                      writeTraceConversion<Cfg, NeighborCfg>(
-                          coupling[cell][side], normal, neighborSamples);
-                      if constexpr (Curvilinear<Cfg> &&
-                                    TraceConversionTakesNormal<Cfg, NeighborCfg>) {
-                        // the normal traction at a point of a curved face takes the normal there,
-                        // which the one matrix of the face does not have
-                        if (!CurvedCell<Cfg>::straightFace(
-                                *seissol::geometry::faceTransformOf(meshId, side, meshReader),
-                                normal)) {
-                          logError() << "A curved face between a fluid of a companion "
-                                        "configuration and a solid of another family is not "
-                                        "supported yet:"
-                                     << configName(configValue(configIdOf<Cfg>())).c_str() << "and"
-                                     << configName(configValue(neighborConfig)).c_str();
-                        }
-                      }
-                    }
-                  }
-                }
-              });
-            }
-          }
-
-          for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
-            std::array<double, FluxCoefficientCount<Cfg>> plus{};
-            std::array<double, FluxCoefficientCount<Cfg>> minus{};
-            fluxScalarsOfNode<Cfg>(ownAtFace[node],
-                                   neighborAtFace[node],
-                                   cellInformation[cell].faceTypes[side],
-                                   flux,
-                                   nodeScale[node],
-                                   plus,
-                                   minus,
-                                   weightAdjusted);
-            std::array<double, FluxCoefficientCount<Cfg>> scalars{};
-            correctorScalars(cellInformation[cell].faceTypes[side], plus, minus, scalars);
-            for (std::size_t c = 0; c < FluxCoefficientCount<Cfg>; ++c) {
-              localIntegration[cell].fluxCoefficients[side][c][node] = scalars[c];
-            }
-            if constexpr (Curvilinear<Cfg>) {
-              // what the momentum rows of a curved cell take back of the flux the corrector
-              // subtracts at this point (see kernels::CurvedSplit)
-              CurvedCell<Cfg>::setOwnTraction(ownAtFace[node],
-                                              nodeScale[node],
-                                              node,
-                                              localIntegration[cell].ownTractionCoefficients[side]);
-            }
+                setFaceScalars<Cfg>(ownAtFace,
+                                    neighborOfMedium,
+                                    faceType,
+                                    flux,
+                                    fluxScale,
+                                    weightAdjusted,
+                                    side,
+                                    local);
+              }
+            });
           }
         }
 
@@ -922,40 +839,23 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
                   "A build with CURVILINEAR=ON takes them as they are.";
   }
 
-  VaryingBackgrounds varyingBackgrounds;
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       if constexpr (MayBeCurved<Cfg>) {
-        // A damaged cell that may be curved takes no face towards a cell of another family yet,
-        // whatever the mesh: it forms the flux of a face at the points of the face, and lifts a
-        // fault there too, without its Jacobian determinant.
-        if (meshReader.geometryOrder() > 1 || CurvedParameters<Cfg>) {
+        if (meshReader.geometryOrder() > 1) {
           // What a face of a cell that computes curved cells supports is what its flux carries at
           // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
           // apply it with the one matrix per face, which is a straight face's.
           const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-          const auto* cellInformation = layer.var<LTS::CellInformation>();
           for (std::size_t cell = 0; cell < layer.size(); ++cell) {
             const auto& element = meshReader.getElements()[secondaryInformation[cell].meshId];
-            for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-              const auto faceType = element.boundaries[side];
-              const bool supported =
-                  faceType == FaceType::Regular || faceType == FaceType::FreeSurface ||
-                  faceType == FaceType::Outflow || faceType == FaceType::DynamicRupture;
-              if (!supported && (meshReader.geometryOrder() > 1 || !CurvedParameters<Cfg>)) {
-                logError() << "A curved cell of"
-                           << configName(configValue(configIdOf<Cfg>())).c_str()
-                           << "supports regular, free-surface, outflow and fault faces so far, "
-                              "but has a face of the type"
+            for (const auto faceType : element.boundaries) {
+              if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
+                  faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
+                logError() << "A curved cell supports regular, free-surface, outflow and fault "
+                              "faces so far, but has a face of the type"
                            << std::string(faceTypeName(faceType)) << ".";
-              }
-              if constexpr (CurvedParameters<Cfg>) {
-                if (kernels::coupledFace<Cfg>(cellInformation[cell], side)) {
-                  logError() << "A cell of" << configName(configValue(configIdOf<Cfg>())).c_str()
-                             << "has a face towards a cell of another family, which a damaged cell "
-                                "that may be curved does not support yet.";
-                }
               }
             }
           }
@@ -963,23 +863,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
       }
       initializeCellLocalMatricesOfLayer<Cfg>(
           layer, meshReader, ltsStorage, boundaryStorages, clusterLayout, parameters, faceSamples);
-      countVaryingBackgrounds<Cfg>(layer, varyingBackgrounds);
     });
-  }
-
-  if constexpr (AnyNodalParameters) {
-    const auto faces = Mpi::mpi.allreduce(varyingBackgrounds.faces, MPI_SUM);
-    const auto difference = Mpi::mpi.allreduce(varyingBackgrounds.difference, MPI_MAX);
-    if (faces > 0) {
-      logWarning()
-          << "At" << faces
-          << "faces between a damaged cell and another medium, the background stress of the "
-             "initial strain varies inside the damaged cell, by up to"
-          << difference
-          << "Pa from the one of its mean material. Such a face takes only the latter off, "
-             "and the rest drives waves from the first time step on. The option "
-             "heldbackground = 1 keeps the background out of what the cells transport.";
-    }
   }
 }
 

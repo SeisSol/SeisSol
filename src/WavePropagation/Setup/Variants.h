@@ -12,6 +12,10 @@ namespace seissol::geometry {
 class MeshReader;
 } // namespace seissol::geometry
 
+namespace seissol::initializer::parameters {
+struct RunConfigs;
+} // namespace seissol::initializer::parameters
+
 namespace seissol::initializer {
 
 /**
@@ -25,10 +29,16 @@ namespace seissol::initializer {
  * - the two sides of a fault face take the higher of their variants, since a face of a fault lies
  *   between cells of one configuration.
  *
- * Exchanges the variants with the neighbouring ranks as it goes (the ghost metadata of the mesh),
- * and leaves the ghost cells with their final ones.
+ * And with those, in the configurations `runConfigs` of the run, which cells are weight-adjusted
+ * (Element::weightAdjusted): the ones whose material asked for it with their time step, every cell
+ * of a companion that lifts its fluxes in no other way (kernels::alwaysWeightAdjusted), and a cell
+ * of a companion with a face towards a medium of another kind, whose corrector does not either
+ * (kernels::weightAdjustedTowards).
+ *
+ * Exchanges both with the neighbouring ranks as it goes (the ghost metadata of the mesh), and
+ * leaves the ghost cells with their final ones.
  */
-void closeVariants(geometry::MeshReader& meshReader);
+void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfigs& runConfigs);
 
 } // namespace seissol::initializer
 

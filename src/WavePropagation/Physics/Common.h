@@ -236,9 +236,9 @@ constexpr std::size_t NoFamily = FamilyCount;
 /// codegen/kernels/configboundary.py): the solids, the fluids, the poroelastic solids and the
 /// damaged solids. The cells of any two families can be face neighbors; at their face, both meet
 /// in the interface variables (see coupledGodunov). The cells of a damaged solid hand their
-/// neighbors what they transport rather than the quantities of a Riemann problem: a family of its
-/// own, whose canonical form has the stress and the velocity of what they transport, laid out as
-/// the ones of an elastic solid (CanonicalQuantitiesOf). A material in none of them: NoFamily.
+/// neighbors all that they transport rather than the quantities of a Riemann problem: a family of
+/// its own, of whose canonical form the cells of the others read the stress and the velocity
+/// (CoupledQuantitiesOf). A material in none of them: NoFamily.
 template <typename MaterialT>
 constexpr std::size_t familyIndex() {
   using QuantitiesT = RiemannQuantitiesOf<MaterialT>;
@@ -255,11 +255,11 @@ constexpr std::size_t familyIndex() {
   }
 }
 
-/// The material whose quantities of the Riemann problem the canonical form of the family of the
-/// material `MaterialT` has (see familyIndex): those of an elastic solid for a damaged one, else
-/// its own.
+/// The material whose quantities the cells of another family read of a cell of the material
+/// `MaterialT` (see familyIndex): those of its Riemann problem, or of a damaged solid the stress
+/// and the velocity, laid out as the ones of an elastic one.
 template <typename MaterialT>
-using CanonicalQuantitiesOf =
+using CoupledQuantitiesOf =
     std::conditional_t<std::is_same_v<RiemannQuantitiesOf<MaterialT>, DamageMaterial>,
                        ElasticMaterial,
                        RiemannQuantitiesOf<MaterialT>>;

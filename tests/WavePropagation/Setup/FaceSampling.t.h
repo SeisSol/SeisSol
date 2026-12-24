@@ -31,6 +31,7 @@
 #include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -237,7 +238,8 @@ TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite
     using Cfg = decltype(cfg);
     forEachConfig([&](auto neighborCfg) {
       using NeighborCfg = decltype(neighborCfg);
-      if constexpr (NodalFlux<Cfg> && NodalFlux<NeighborCfg>) {
+      if constexpr ((NodalMaterial<Cfg> || kernels::CoupledCorrectors<Cfg>) &&
+                    NodalMaterial<NeighborCfg>) {
         CAPTURE(configName(configValue(configIdOf<Cfg>())));
         CAPTURE(configName(configValue(configIdOf<NeighborCfg>())));
         using MaterialT = model::MaterialOf<Cfg>;

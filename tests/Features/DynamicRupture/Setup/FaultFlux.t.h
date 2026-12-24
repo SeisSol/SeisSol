@@ -259,17 +259,22 @@ void pointwiseAgainstMatrix() {
     const auto cell = coefficients::configuredMaterial<Material>(rng);
     const auto frame = randomFrame(rng);
 
-    // The material is turned into the coordinates of the face once, by its frame. Where the face
-    // may be curved, every point has a rotation and a scale of its own besides; a curved face
-    // takes no medium a rotation changes, so the one frame of the material stays exact there.
+    // Where the face may be curved, every point has a frame -- which turns the material into its
+    // coordinates as well -- and a scale of its own.
     std::vector<std::array<real, tensor::T<Cfg>::size()>> matT(Points);
     std::array<double, Points> fluxScale{};
+    seissol::initializer::FaultBondMatrices<Cfg> bond{};
     for (std::size_t point = 0; point < Points; ++point) {
-      matT[point] = rotationOf<Cfg>(Curvilinear<Cfg> && point > 0 ? randomFrame(rng) : frame);
+      const auto frameOfPoint = Curvilinear<Cfg> && point > 0 ? randomFrame(rng) : frame;
+      matT[point] = rotationOf<Cfg>(frameOfPoint);
       fluxScale[point] = Curvilinear<Cfg> || point == 0 ? -0.37 * positive(rng) : fluxScale[0];
+      if (point < bond.matrices.size()) {
+        seissol::model::getBondMatrix(frameOfPoint.normal,
+                                      frameOfPoint.tangent1,
+                                      frameOfPoint.tangent2,
+                                      bond.matrices[point]);
+      }
     }
-    std::array<double, 36> bond{};
-    seissol::model::getBondMatrix(frame.normal, frame.tangent1, frame.tangent2, bond);
     alignas(Alignment) const auto rotation = storedRotation<Cfg>(matT);
 
     // A material of its own at every point, set up the way the fault sets up the material at
@@ -294,7 +299,8 @@ void pointwiseAgainstMatrix() {
       }
       // the kernel of the matrix form takes its operands aligned
       alignas(Alignment) const std::array<real, tensor::T<Cfg>::size()> matTOfPoint = matT[point];
-      lifts[point] = matrixForm<Cfg>(reference, bond, matTOfPoint.data(), fluxScale[point]);
+      lifts[point] =
+          matrixForm<Cfg>(reference, bond.at(point), matTOfPoint.data(), fluxScale[point]);
     }
     for (std::size_t point = Points * Simulations; point < atPoints.size(); ++point) {
       atPoints[point] = cell;
@@ -387,8 +393,10 @@ void weightAdjustedSameWhereConstant() {
     const auto material = coefficients::configuredMaterial<Material>(rng);
     const auto frame = randomFrame(rng);
     std::vector<std::array<real, tensor::T<Cfg>::size()>> matT(Points, rotationOf<Cfg>(frame));
-    std::array<double, 36> bond{};
-    seissol::model::getBondMatrix(frame.normal, frame.tangent1, frame.tangent2, bond);
+    seissol::initializer::FaultBondMatrices<Cfg> bond{};
+    for (auto& matrix : bond.matrices) {
+      seissol::model::getBondMatrix(frame.normal, frame.tangent1, frame.tangent2, matrix);
+    }
     // the rotation the face stores: the one of the face, at every point where it may be curved
     alignas(Alignment) const auto rotation = storedRotation<Cfg>(matT);
 

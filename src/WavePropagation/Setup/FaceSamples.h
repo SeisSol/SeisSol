@@ -26,7 +26,7 @@ namespace seissol::initializer {
 
 /**
  * The material at the points the flux of the faces of the cells is integrated at, where a face
- * carries its flux at those points (NodalFlux), for the cells of the configuration `Cfg`. It is
+ * carries its flux at those points (NodalMaterial), for the cells of the configuration `Cfg`. It is
  * queried directly, each point pulled slightly into the cell it is asked for (see InwardPull), so
  * that the two sides of a face see the material of their own cells there.
  */

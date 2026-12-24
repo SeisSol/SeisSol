@@ -26,7 +26,9 @@
 //
 // Where the flux is the scalars at the points of a face, the corrector applies one set of them to
 // the jump of the two traces, the neighbour's less the cell's own; the part of either side is then
-// checked with the other trace zero, with the scalars of that part.
+// checked with the other trace zero, with the scalars of that part. Where it is in the interface
+// variables at the points (InterfaceFlux), the face has the matrices of both materials there, and
+// lifts without the material of the cell: the reference then is the flux without it.
 //
 // A face without a neighbour reads a trace of zeros as the neighbour's, against the operator the
 // setup stores for the side outside the cell, which is zero where there is none
@@ -48,13 +50,14 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
+#include "InterfaceFaces.h"
 #include "MaterialBuilders.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
-#include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Setup/InterfaceFace.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 
@@ -180,10 +183,26 @@ void setScalars(const GodViewT& god,
   }
 }
 
-/// A face rotation of a general orthonormal frame: the first tangent of a face is one of its
-/// edges, so nothing may lean on a particular choice.
+/// The coordinates of a face: a general orthonormal frame, the normal first. The first tangent of a
+/// face is one of its edges, so nothing may lean on a particular choice.
+struct FaceFrame {
+  std::array<CoordinateT, Cell::Dim> directions{};
+
+  [[nodiscard]] const CoordinateT& normal() const { return directions[0]; }
+
+  /// `material` in these coordinates, as the setup turns it before it forms the matrices of a face;
+  /// an isotropic one is the same in every frame.
+  template <typename MaterialT>
+  [[nodiscard]] MaterialT turned(const MaterialT& material) const {
+    std::array<double, 36> bond{};
+    seissol::model::getBondMatrix(directions[0], directions[1], directions[2], bond);
+    return seissol::model::getRotatedMaterialCoefficients(bond, material);
+  }
+};
+
+/// A random frame, with its rotations.
 template <typename Cfg>
-void randomRotation(std::mt19937& rng, Real<Cfg>* matT, Real<Cfg>* matTinv) {
+FaceFrame randomRotation(std::mt19937& rng, Real<Cfg>* matT, Real<Cfg>* matTinv) {
   std::normal_distribution<double> gauss(0.0, 1.0);
   Eigen::Matrix3d noise;
   for (int i = 0; i < 3; ++i) {
@@ -195,13 +214,15 @@ void randomRotation(std::mt19937& rng, Real<Cfg>* matT, Real<Cfg>* matTinv) {
   if (frame.determinant() < 0) {
     frame.col(2) *= -1.0;
   }
+  FaceFrame result;
+  for (int i = 0; i < 3; ++i) {
+    result.directions[i] = CoordinateT{frame(0, i), frame(1, i), frame(2, i)};
+  }
   auto viewT = init::T<Cfg>::view::create(matT);
   auto viewTinv = init::Tinv<Cfg>::view::create(matTinv);
-  seissol::model::getFaceRotationMatrix<Cfg>(CoordinateT{frame(0, 0), frame(1, 0), frame(2, 0)},
-                                             CoordinateT{frame(0, 1), frame(1, 1), frame(2, 1)},
-                                             CoordinateT{frame(0, 2), frame(1, 2), frame(2, 2)},
-                                             viewT,
-                                             viewTinv);
+  seissol::model::getFaceRotationMatrix<Cfg>(
+      result.directions[0], result.directions[1], result.directions[2], viewT, viewTinv);
+  return result;
 }
 
 /// Requires the update `got` of every fused simulation to be `expected` of that simulation.
@@ -211,7 +232,7 @@ void requireUpdate(const Eigen::MatrixXd& got, const Eigen::MatrixXd& expected) 
   // follows the size of that quantity in the update, not its own. The quantities themselves
   // differ by orders of magnitude -- a stress by the moduli, a velocity by the inverse density --
   // so each is measured against its own column.
-  constexpr double Tolerance = std::is_same_v<Real<Cfg>, double> ? 1e-10 : 1e-4;
+  constexpr double Tolerance = GodunovTolerance<Cfg>;
   for (Eigen::Index column = 0; column < expected.cols(); ++column) {
     const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
     for (Eigen::Index row = 0; row < expected.rows(); ++row) {
@@ -236,11 +257,13 @@ void compareAgainstVolumeForm(FaceType faceType) {
 
   for (std::size_t sample = 0; sample < 4; ++sample) {
     const auto local = coefficients::configuredMaterial<Material>(rng);
-    const auto neighbor = coefficients::configuredMaterial<Material>(rng);
+    // a face without neighbor has the material of the cell on both sides
+    const auto neighbor =
+        faceType == FaceType::Regular ? coefficients::configuredMaterial<Material>(rng) : local;
 
     alignas(Alignment) std::array<real, tensor::T<Cfg>::size()> matT{};
     alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> matTinv{};
-    randomRotation<Cfg>(rng, matT.data(), matTinv.data());
+    const auto frame = randomRotation<Cfg>(rng, matT.data(), matTinv.data());
 
     const double fluxScale = -0.37 * positive(rng);
 
@@ -250,11 +273,12 @@ void compareAgainstVolumeForm(FaceType faceType) {
     auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
     auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
     seissol::model::getTransposedGodunovState(
-        local, neighbor, faceType, viewGodLocal, viewGodNeighbor);
-    initializer::toCorrectorForm<Cfg>(viewGodLocal);
+        frame.turned(local), frame.turned(neighbor), faceType, viewGodLocal, viewGodNeighbor);
+    takeOwnTraceOff<Cfg>(viewGodLocal);
     alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
     auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
-    seissol::model::getTransposedCoefficientMatrix<Cfg>(local, 0, viewStar);
+    initializer::liftedCoefficientMatrix<Cfg>(
+        frame.turned(local), AlwaysWeightAdjusted<Cfg>, viewStar);
 
     // the operator of either side with the rotation folded in, from the kernels the setup runs
     alignas(Alignment) std::array<real, tensor::AplusT<Cfg>::size()> aplus{};
@@ -297,8 +321,19 @@ void compareAgainstVolumeForm(FaceType faceType) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       LocalIntegrationData<Cfg> localData{};
       if constexpr (NodalFlux<Cfg>) {
-        initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(),
-                                                          localData.faceRotation[face]);
+        std::copy(matT.begin(), matT.end(), localData.faceRotation[face]);
+      } else if constexpr (InterfaceFlux<Cfg>) {
+        FaceMaterials<Cfg> ownAtFace{};
+        FaceMaterials<Cfg> neighborAtFace{};
+        ownAtFace.fill(local);
+        neighborAtFace.fill(neighbor);
+        setInterfaceFace<Cfg>(
+            initializer::InterfaceFace<Cfg>::straightNormals(frame.normal(), -fluxScale),
+            ownAtFace,
+            neighborAtFace,
+            faceType,
+            face,
+            localData);
       } else {
         std::copy(aplus.begin(), aplus.end(), localData.nApNm1[face]);
       }
@@ -371,7 +406,7 @@ void compareFoldedBoundary() {
 
   alignas(Alignment) std::array<real, tensor::T<Cfg>::size()> matT{};
   alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> matTinv{};
-  randomRotation<Cfg>(rng, matT.data(), matTinv.data());
+  const auto frame = randomRotation<Cfg>(rng, matT.data(), matTinv.data());
   // the ghost state is given in the coordinates of the face already
   alignas(Alignment) std::array<real, tensor::Tinv<Cfg>::size()> identityTinv{};
   {
@@ -389,12 +424,13 @@ void compareFoldedBoundary() {
   alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighbor{};
   auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
   auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
+  const auto materialInFace = frame.turned(material);
   seissol::model::getTransposedGodunovState(
-      material, material, FaceType::Dirichlet, viewGodLocal, viewGodNeighbor);
-  initializer::toCorrectorForm<Cfg>(viewGodLocal);
+      materialInFace, materialInFace, FaceType::Dirichlet, viewGodLocal, viewGodNeighbor);
+  takeOwnTraceOff<Cfg>(viewGodLocal);
   alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
   auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
-  seissol::model::getTransposedCoefficientMatrix<Cfg>(material, 0, viewStar);
+  initializer::liftedCoefficientMatrix<Cfg>(materialInFace, AlwaysWeightAdjusted<Cfg>, viewStar);
 
   alignas(Alignment) std::array<real, tensor::AplusT<Cfg>::size()> aplus{};
   alignas(Alignment) std::array<real, tensor::AminusT<Cfg>::size()> aminus{};
@@ -446,9 +482,21 @@ void compareFoldedBoundary() {
     if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
       // the setup keeps the folded part alone
       std::copy(folded.begin(), folded.end(), localData.nApNm1[face]);
-      initializer::CurvedCell<Cfg>::setConstantRotation(matT.data(), localData.faceRotation[face]);
-      // a face without a neighbour takes its own part negated against the trace of zeros
-      setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
+      if constexpr (NodalFlux<Cfg>) {
+        std::copy(matT.begin(), matT.end(), localData.faceRotation[face]);
+        // a face without a neighbour takes its own part negated against the trace of zeros
+        setScalars<Cfg>(viewGodLocal, viewStar, -fluxScale, face, localData);
+      } else {
+        FaceMaterials<Cfg> atFace{};
+        atFace.fill(material);
+        setInterfaceFace<Cfg>(
+            initializer::InterfaceFace<Cfg>::straightNormals(frame.normal(), -fluxScale),
+            atFace,
+            atFace,
+            FaceType::Dirichlet,
+            face,
+            localData);
+      }
     } else {
       for (std::size_t i = 0; i < aplus.size(); ++i) {
         localData.nApNm1[face][i] = aplus[i] + folded[i];

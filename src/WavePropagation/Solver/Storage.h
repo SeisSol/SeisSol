@@ -72,9 +72,11 @@ struct DofsHalo : public initializer::VariantVariable<DofsArray> {};
 struct FaceNeighbors : public initializer::Variable<std::array<void*, Cell::NumFaces>> {};
 struct LocalIntegration : public initializer::VariantVariable<LocalIntegrationData> {};
 struct NeighboringIntegration : public initializer::VariantVariable<NeighboringIntegrationData> {};
-// per face towards a neighbor of another family in another configuration: the coupling matrix
-// of the face, the contribution of the neighbor to the Godunov state in the quantities of the
-// cell (see kernels::ConfigBoundary), in the bucket CouplingMatrices; null for the other faces
+// per face towards a neighbor of another family in another configuration, what the face keeps of
+// the coupling of the two (see kernels::ConfigBoundary), in the bucket CouplingMatrices; null for
+// the other faces. That is the coupling matrix, the contribution of the neighbor to the Godunov
+// state in the quantities of the cell; a companion keeps what the corrector of its own that such a
+// face takes applies at the points of it (kernels::CouplingLayout)
 struct Coupling : public initializer::VariantVariable<FaceRealPtrs> {};
 struct CouplingMatrices : public initializer::VariantBucket<Real> {};
 struct MaterialData : public initializer::VariantVariable<model::MaterialOf> {};

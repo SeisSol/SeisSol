@@ -20,5 +20,5 @@
 #endif // SEISSOL_KERNELS_STP
 
 #ifdef SEISSOL_KERNELS_NONLINEARCK
-#include "DamageCoupling.t.h"
+#include "DamageFaceFlux.t.h"
 #endif // SEISSOL_KERNELS_NONLINEARCK

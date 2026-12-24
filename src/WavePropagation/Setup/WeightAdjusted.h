@@ -50,6 +50,14 @@ constexpr double weightAdjustedTimestepScale(std::size_t order) {
 }
 
 /**
+ * How far the impedances of a cell may spread before its time step is shortened (see
+ * ImpedanceSpread) where it is weight-adjusted whatever its material does (AlwaysWeightAdjusted, or
+ * a face towards a medium of another kind): the smallest c that ran through at any order (see
+ * weightAdjustedTimestepScale), up to which the time step its wave speeds permit does.
+ */
+inline constexpr double UnshortenedSpread = 1.5;
+
+/**
  * Which cells are weight-adjusted (see WeightAdjustable), and how much shorter their time step is.
  *
  * A cell is where its impedances spread by more than the ratio the run asks for
@@ -121,8 +129,8 @@ class ImpedanceSpread {
  * of its P and of its S impedances at the samples the operator is formed at, their projection onto
  * the polynomials of one degree below the cell's with the weights of the rule the samples are of,
  * and the spread of what the projection leaves, at the samples and, where the flux reads the
- * material at the points of the faces (NodalFlux), at those points as well, as a ratio: one where
- * it leaves nothing.
+ * material at the points of the faces (NodalMaterial), at those points as well, as a ratio: one
+ * where it leaves nothing.
  *
  * A material that varies smoothly inside the cell is close to such a polynomial, a jump is not,
  * and the plain lift grows where a jump cuts a cell (see ImpedanceSpread). A jump between a face
@@ -144,7 +152,7 @@ class ImpedanceJump {
   /// how many points of the faces of a cell the material is read at where the flux varies along a
   /// face: those it is integrated at, face by face (FacePointGenerator::fluxPoints)
   static constexpr std::size_t FacePoints =
-      NodalFlux<Cfg> ? Cell::NumFaces * FluxFaceNodes<Cfg> : 0;
+      NodalMaterial<Cfg> ? Cell::NumFaces * FluxFaceNodes<Cfg> : 0;
 
   /// The modes of the cell the polynomials up to one degree below the cell's are given in: the
   /// projection onto them with the weights of the rule of the samples (init::materialFit) has a row

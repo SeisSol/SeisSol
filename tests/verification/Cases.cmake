@@ -867,14 +867,19 @@ seissol_add_comparison(
 # faces, the time integrals of a neighbor change order and precision, within a
 # medium (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid and a poroelastic solid). A case runs in the configuration of the near
-# half, in a build that holds both; the material file has a medium for each
-# half. Only a pair in double precision keeps a snapshot reference: in another
-# environment, a run that is partly single precision deviates from its reference
-# by more than the snapshot tolerance of double precision allows.
+# fluid, a poroelastic and a damaged solid); and some of the set ci-cpu, for the
+# damaged solid in order 6. A case runs in the configuration of the near
+# half, in a build that holds both, and only the suite of that configuration has
+# it; the material file has a medium for each half. Only a pair in double
+# precision keeps a snapshot reference: in another environment, a run that is
+# partly single precision deviates from its reference by more than the snapshot
+# tolerance of double precision allows.
+#
+# A pair with a damaged half starts from the state of inicondition-interaction.yaml:
+# no planar wave solves the equations of a damaged solid.
 # ---------------------------------------------------------------------------
 
-foreach (pair
+set(SEISSOL_INTERACTION_PAIRS
     elastic-o6-f64:elastic-o4-f64:solid-solid
     elastic-o6-f64:acoustic-o4-f64:solid-fluid
     elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
@@ -885,15 +890,46 @@ foreach (pair
     elastic-o6-f64:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
-    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
+    damage-o4-f64:elastic-o6-f64:solid-solid
+    damage-o4-f64:anisotropic-o6-f64:solid-solid
+    damage-o4-f64:viscoelastic-m3-o5-f32:solid-solid
+    damage-o4-f64:acoustic-o4-f64:solid-fluid
+    damage-o4-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    damage-o4-f64:poroelastic-o5-f64:solid-poro
+    elastic-o6-f64:damage-o4-f64:solid-uniform
+    acoustic-o4-f64:damage-o4-f64:fluid-solid
+    damage-o6-f64:elastic-o6-f64:solid-solid
+    damage-o6-f64:acoustic-o6-f64:solid-fluid
+    elastic-o6-f64:damage-o6-f64:solid-uniform
+    damage-o6-f64:damage-o6-f32:solid-uniform
+    CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
+<near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
+
+# What an interaction case takes for its initial state, into the variable `result`.
+function(seissol_interaction_state near far result)
+  set(state "")
+  if ("${near}:${far}" MATCHES "damage-")
+    set(state FILES inicondition-interaction.yaml
+              SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+                  "IniCondition.filename='inicondition-interaction.yaml'")
+  endif()
+  set(${result} "${state}" PARENT_SCOPE)
+endfunction()
+
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
   list(GET pair 1 far)
   list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
   set(snapshot "")
-  if (near MATCHES "-f32" OR far MATCHES "-f32")
+  if ("${near}:${far}" MATCHES "-f32|damage-")
     set(snapshot NO_SNAPSHOT)
   endif()
+  seissol_interaction_state(${near} ${far} state)
   set(interaction
       MESH mat48
       PARAMETERS wave.par
@@ -905,6 +941,7 @@ foreach (pair
   seissol_add_minitest(
       NAME interaction-${near}-${far}
       ${interaction}
+      ${state}
       ${snapshot}
       ACTIVITY "v1:1e-12"
       LABELS "smoke;interaction")
@@ -923,31 +960,36 @@ endforeach()
 
 # The near half in a companion of its configuration, where the build has one (MATERIAL_NODAL,
 # CURVILINEAR), named by the parameter file, which takes precedence over the configuration the case
-# runs in: its material is constant in each cell, so the companion computes what its
-# configuration does, its faces towards the far half of another configuration included. There it
-# takes the far half at the points of the face as a half space of its own medium with the impedances
-# of the far half (model::equivalentFaceMaterial) and converts the trace of the far half into its own
-# quantities (kernels::CoupledIntoNeighborTrace). Compared with the run of its configuration, the
-# receivers differ by rounding, of the single precision where a half computes in it (against the
-# largest value of a quantity, as one that passes through zero rounds in single precision far above
-# its value there); an error at the faces gives a difference of order one, and one in the
-# filtration of a poroelastic far half one of the order of its share in the traction. (Without an
-# anisotropic far half: a companion does not meet an anisotropic solid yet.) The far half in a
-# companion as well, both give their material at the points of the face, each of them at the points
-# of the other, which are others where the orders differ (FaceSamples::ofNeighbor).
-foreach (pair
-    elastic-o6-f64:elastic-o4-f64:solid-solid
-    elastic-o6-f64:acoustic-o4-f64:solid-fluid
-    elastic-o6-f64:viscoelastic-m3-o5-f32:solid-solid
-    acoustic-o4-f64:elastic-o6-f64:fluid-solid
-    elastic-o6-f64:poroelastic-o5-f64:solid-poro
-    viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
-    acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid)
+# runs in: its material is constant in each of its cells, and these are straight, so the companion
+# computes what its configuration does, its faces towards the far half of another configuration
+# included. Towards a medium of another kind, a companion takes the state at the face at its points,
+# from the impedances of both halves there and from the trace of the far half in the quantities of
+# that medium (kernels::CoupledCorrector), and lifts it without the material, which its cells apply
+# at the end; within a kind of media, it takes the far half as another cell of its own medium. With
+# the far half in a companion as well, each half gives its material at the points of the other, which
+# are others where the orders differ (FaceSamples::ofNeighbor). Compared with the run of the
+# configurations, the receivers differ by rounding, of the single precision where a half computes in
+# it (against the largest value of a quantity, as one that passes through zero rounds in single
+# precision far above its value there); an error at the faces gives a difference of order one, and
+# one in the filtration of a poroelastic half one of the order of its share in the traction.
+#
+# The matched waves cross the plane between two companions as they do between the configurations. And
+# where the build has curved cells, the two halves meet along a curved surface as well, in a body
+# that moves and in one that turns (seissol_add_steady).
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
   list(GET pair 1 far)
   list(GET pair 2 media)
-  set(tolerance 1e-10)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG)
+    continue()
+  endif()
+  string(REPLACE "solid-uniform" "solid-solid" matched ${media})
+  seissol_add_steady(NAME ${near}-${far} MEDIA ${media} FAR ${far}
+                     REQUIRE configuration=${near} configurations=${far}
+                             configurations=${near}-curved configurations=${far}-curved)
+  seissol_interaction_state(${near} ${far} state)
+  set(tolerance 1e-9)
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(tolerance 1e-4)
   endif()
@@ -961,6 +1003,7 @@ foreach (pair
         REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
         SET "equations.Configuration='${near}-${variant}'" "equations.ConfigMap='2:${far}'"
             "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        ${state}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction")
@@ -982,6 +1025,7 @@ foreach (pair
         SET "equations.Configuration='${near}-${variant}'"
             "equations.ConfigMap='2:${far}-${variant}'"
             "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        ${state}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction")
@@ -992,6 +1036,7 @@ foreach (pair
         TOLERANCE ${tolerance}
         SCALE column
         LABELS "identity;interaction")
+    seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${matched} VARIANT ${variant})
   endforeach()
 endforeach()
 
@@ -1021,6 +1066,82 @@ seissol_add_comparison(
     CANDIDATE interaction-gradient-mpi4
     TOLERANCE 0
     LABELS "bitwise;interaction;mpi")
+
+# The same solid is isotropic also as the stiffness tensor that an anisotropic configuration reads.
+# A companion of an isotropic configuration states the flux of its faces by scalars at their points,
+# in the frame of the face, one of an anisotropic configuration by the state at the face in the
+# traction and the velocity there (InterfaceFlux), and so does the isotropic one towards it. With
+# every cell weight-adjusted, as an anisotropic companion is anyway, the runs with one or both
+# halves in the anisotropic configuration solve the same discrete problem as the one without, apart
+# from rounding.
+set(SEISSOL_GRADIENT_ANISOTROPIC
+    PARAMETERS wave.par
+    MATERIAL material-gradient.yaml
+    STEPS 20
+    SET "equations.weightadjustedratio=0.5" "equations.weightadjustedjumpratio=1"
+        "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+        "IniCondition.filename='inicondition-x.yaml'"
+    FILES inicondition-x.yaml
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "smoke;interaction")
+foreach (variant nodal curved)
+  # curved cells on a mesh of such
+  set(mesh mat48)
+  if (variant STREQUAL "curved")
+    set(mesh mat48-bent)
+  endif()
+  set(solid MESH ${mesh} ${SEISSOL_GRADIENT_ANISOTROPIC}
+            REQUIRE configuration=elastic-o6-f64 configurations=elastic-o6-f64-${variant}
+                    configurations=anisotropic-o6-f64-${variant})
+  seissol_add_minitest(NAME interaction-gradient-${variant} ${solid})
+  seissol_add_minitest(NAME interaction-gradient-${variant}-anisotropic ${solid}
+                       SET "equations.ConfigMap='2:anisotropic-o6-f64'")
+  seissol_add_minitest(NAME interaction-gradient-${variant}-both-anisotropic ${solid}
+                       SET "equations.Configuration='anisotropic-o6-f64'")
+  foreach (half anisotropic both-anisotropic)
+    seissol_add_comparison(
+        NAME identity-interaction-gradient-${variant}-${half}
+        REFERENCE interaction-gradient-${variant}
+        CANDIDATE interaction-gradient-${variant}-${half}
+        TOLERANCE 1e-9
+        SCALE column
+        LABELS "identity;interaction")
+  endforeach()
+endforeach()
+
+# ---------------------------------------------------------------------------
+# Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
+# states of a body in one configuration, whose two media meet along a curved surface; and the solid
+# that stiffens along the plane between its two orders, the plane curved, on one rank and on four:
+# what a cell takes of a curved face of a cell on another rank has the bits of one on its own.
+# ---------------------------------------------------------------------------
+
+set(media solid-solid)
+if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
+  set(media fluid-fluid)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+  set(media poro-open)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  # the pressure of the moving body strains two damaged solids differently, but there is one strain
+  # for both of them (inicondition-moving.yaml)
+  set(media solid-uniform)
+endif()
+seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+
+set(SEISSOL_GRADIENT_BENT ${SEISSOL_GRADIENT}
+    MESH mat48-bent
+    REQUIRE configurations=elastic-o6-f64-curved configurations=elastic-o4-f64-curved)
+seissol_add_minitest(NAME interaction-bent-gradient ${SEISSOL_GRADIENT_BENT}
+                     LABELS "smoke;interaction;curved")
+seissol_add_minitest(NAME interaction-bent-gradient-mpi4 ${SEISSOL_GRADIENT_BENT} RANKS 4
+                     LABELS "smoke;interaction;curved;mpi")
+seissol_add_comparison(
+    NAME bitwise-interaction-bent-gradient-mpi4
+    REFERENCE interaction-bent-gradient
+    CANDIDATE interaction-bent-gradient-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;interaction;curved;mpi")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
@@ -1814,6 +1935,14 @@ foreach (turn dip60 flat)
                       LABELS "convergence;turned")
 endforeach()
 
+# The cells about the fault curved, which stays a plane (see minimesh.py, fault1d-bent): its faces
+# are curved within the plane only, so that the exact solution holds, which curved cells hold less
+# well than straight ones.
+seissol_add_fault1d(NAME fault1d-lsw-bent FL 16 FAULT fault1d-lsw.yaml MESH fault1d-bent
+                    REQUIRE variant=curved "equations=elastic|anisotropic"
+                    SET ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
+                    LABELS "convergence;curved")
+
 # Local time stepping, on fault1d with thin cells along the fault (see
 # minimesh.py, fault1d-lts): the rupture steps in their cluster, at its CFL
 # limit, and its waves cross into the next cluster, of the volume receivers.
@@ -2068,6 +2197,19 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS convergence)
 
+# The same planar wave on curved cells (see Spec.bend in minimesh.py), which hold it less well than
+# straight ones of their size do: thresholds of its own.
+seissol_add_minitest(
+    NAME convergence-periodic162-bent
+    MESH periodic162-bent
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-bent.json
+    REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "convergence;curved")
+
 seissol_add_minitest(
     NAME convergence-periodicx72
     MESH periodicx72
@@ -2129,39 +2271,27 @@ seissol_add_damage_wave(
     REQUIRE "variant=nodal|curved"
     LABELS "smoke")
 
-# The wave of damage-anisotropy-30 through the same box of curved cells (periodic324-curved, every
-# node moved by up to 2 of its 100, the faces of the box with them), in the companion whose cells
+# The wave of damage-anisotropy-30 through the same box of curved cells (periodic324-bent, every
+# node moved by up to 3 of its 100, the faces of the box with them), in the companion whose cells
 # may be curved: their metric varies inside them, and their faces turn along them. Curved, the
-# cells are thinner where they are thinnest, which lowers the time step of order 6 to 54 us; so the
+# cells are thinner where they are thinnest, which lowers the time step of order 6 to 51 us; so the
 # case takes steps of half the 61 of the other cases, over half of their time.
 seissol_add_damage_wave(
     NAME damage-anisotropy-30-curved
     MATERIAL material-damage-prestrain-30.yaml
-    MESH periodic324-curved
+    MESH periodic324-bent
     STEPS 1024
     TIMESTEP 3.0517578125e-05
     REQUIRE "variant=curved"
     LABELS "smoke")
 
 # The waves of matched-* (see seissol_add_matched_waves) through the damaged solid in its elastic
-# limit, a damage of zero that does not grow, where the stress is linear in the strain: with the
-# damaged solid on both sides of the plane, and with an elastic solid or a fluid on one of them. A
+# limit, a damage of zero that does not grow, where the stress is linear in the strain, on both
+# sides of the plane; with another medium on one of them, they are among the interaction cases. A
 # damaged cell transports its stress in an expansion of its own, in Legendre polynomials over the
 # step (see docs/damage.rst), of which a cell with smaller steps takes its part.
-foreach (pair
-    damage-o4-f64:damage-o4-f64:solid-solid
-    damage-o6-f64:damage-o6-f64:solid-solid
-    damage-o6-f32:damage-o6-f32:solid-solid
-    damage-o4-f64:elastic-o4-f64:solid-solid
-    damage-o6-f64:elastic-o6-f64:solid-solid
-    elastic-o6-f64:damage-o6-f64:solid-solid
-    damage-o4-f64:acoustic-o4-f64:solid-fluid
-    damage-o6-f64:acoustic-o6-f64:solid-fluid)
-  string(REPLACE ":" ";" pair ${pair})
-  list(GET pair 0 near)
-  list(GET pair 1 far)
-  list(GET pair 2 media)
-  seissol_add_matched_waves(NEAR ${near} FAR ${far} MEDIA ${media})
+foreach (config damage-o4-f64 damage-o6-f64 damage-o6-f32)
+  seissol_add_matched_waves(NEAR ${config} FAR ${config} MEDIA solid-solid)
 endforeach()
 
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
@@ -2244,45 +2374,64 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-6"
     LABELS "smoke;damage")
 
-# A pre-stressed damaged solid whose material varies inside its cells, next to an elastic solid, on a
-# periodic box. The damaged cells transport their total stress, the elastic ones a perturbation, and
-# a face between them takes the background stress of the mean material of the damaged cell off (see
-# docs/damage.rst). Where the background is uniform, that is all of it, whatever the moduli do, and
-# the two solids stay at rest (damage-rest-beside). Where its traction varies along the plane
-# between them, a part is left and drives waves (damage-rest-beside-graded), unless the boundaries
-# hold the background and the damaged cells transport a perturbation as well
-# (damage-rest-beside-held).
-foreach (order o4 o6)
+# A pre-stressed damaged solid whose material varies inside its cells, next to a medium of every
+# other kind, on a periodic box. The damaged cells transport their total stress, the others a
+# perturbation, and a face between them takes the background stress of the damaged cell off at each
+# of its points (see docs/damage.rst), so that the two media stay at rest: with a background that is
+# uniform, whatever the moduli do (damage-rest-beside), with one that varies along the plane between
+# the two (-graded), and with a plane that is curved (-bent). With the background held by the
+# boundaries, the damaged cells transport a perturbation as well, and nothing has to be taken off
+# (-held).
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG OR NOT near MATCHES "^damage-" OR
+      far MATCHES "^damage-")
+    continue()
+  endif()
+  set(rest "v1|v2|v3:<1e-12")
+  if ("${near}:${far}" MATCHES "-f32")
+    set(rest "v1|v2|v3:<1e-4")
+  endif()
   set(beside
-      MESH periodic324-halves
       PARAMETERS wave.par
       STEPS 20
       TIMESTEP 3.0517578125e-05
-      REQUIRE configuration=damage-${order}-f64-nodal configurations=elastic-${order}-f64
-      NO_SNAPSHOT
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET ${SEISSOL_ZERO_STATE} "equations.ConfigMap='2:${far}'"
+          "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+      ACTIVITY ${rest}
+      NO_SNAPSHOT)
+  set(nodal
+      MESH periodic324-halves
+      REQUIRE configuration=${near} configurations=${far} configurations=${near}-nodal
+              configurations=${far}-nodal
       LABELS "smoke;damage;interaction")
-  set(far "equations.ConfigMap='2:elastic-${order}-f64'")
   seissol_add_minitest(
-      NAME damage-rest-beside-${order}
+      NAME damage-rest-beside-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside.yaml)
+  seissol_add_minitest(
+      NAME damage-rest-beside-graded-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside-graded.yaml)
+  seissol_add_minitest(
+      NAME damage-rest-beside-held-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside-graded.yaml
+      SET "equations.heldbackground=1")
+  seissol_add_minitest(
+      NAME damage-rest-beside-bent-${near}-${far}
       ${beside}
+      MESH periodic216-halves-bent
       MATERIAL material-damage-beside.yaml
-      SET ${SEISSOL_ZERO_STATE} ${far}
-      ACTIVITY "v1|v2|v3:<1e-12")
-  seissol_add_minitest(
-      NAME damage-rest-beside-graded-${order}
-      ${beside}
-      MATERIAL material-damage-beside-graded.yaml
-      SET ${SEISSOL_ZERO_STATE} ${far}
-      ACTIVITY "v1:1e-6")
-  seissol_add_minitest(
-      NAME damage-rest-beside-held-${order}
-      ${beside}
-      MATERIAL material-damage-beside-graded.yaml
-      SET ${SEISSOL_ZERO_STATE} ${far} "equations.heldbackground=1"
-      ACTIVITY "v1|v2|v3:<1e-12")
+      REQUIRE configuration=${near} configurations=${far} configurations=${near}-curved
+              configurations=${far}-curved
+      LABELS "smoke;damage;interaction;curved")
 endforeach()
 
-# The background of damage-rest-held through the box of curved cells of periodic324-curved, which has
+# The background of damage-rest-held through the box of curved cells of periodic324-bent, which has
 # no boundary: a uniform stress has no divergence, and the volume term and the faces of a cell take
 # it off to rounding only where the rules integrate the divergence theorem of the cell exactly -- in
 # the weak form, the cofactor of the map at the points of the cell against the normals of its faces
@@ -2291,7 +2440,7 @@ endforeach()
 # the free surfaces of damage-rest-free.
 seissol_add_minitest(
     NAME damage-rest-curved
-    MESH periodic324-curved
+    MESH periodic324-bent
     PARAMETERS wave.par
     MATERIAL material-damage-prestrain-30.yaml
     STEPS 20

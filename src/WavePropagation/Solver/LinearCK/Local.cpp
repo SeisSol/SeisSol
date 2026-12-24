@@ -108,8 +108,8 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
 
   // A weight-adjusted cell lifts its face terms without material into its flux buffer, which
   // starts empty here and which the neighbour integral finishes (WeightAdjustable); the volume
-  // term goes to the field, except for a curved cell, which forms its own through its weight
-  // (CurvedSplit).
+  // term goes to the field, except where the cells may be curved: they form theirs through their
+  // weight too (CurvedSplit).
   real* fluxTarget = update;
   if constexpr (WeightAdjustable<Cfg>) {
     static_assert(
@@ -120,10 +120,9 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
       std::fill_n(fluxTarget, kernels::size<tensor::fluxBuffer<Cfg>>(), static_cast<real>(0));
     }
   }
-  const bool curved = Curvilinear<Cfg> && cellInformation.curved;
-  assert(!curved || cellInformation.weightAdjusted);
+  assert(!AlwaysWeightAdjusted<Cfg> || cellInformation.weightAdjusted);
 
-  if (!curved) {
+  if constexpr (!Curvilinear<Cfg>) {
     kernel::volume<Cfg> volKrnl = volumeKernelPrototype_;
     volKrnl.Q = update;
     bindVolumeOperands<Cfg>(volKrnl, timeIntegratedDoFs, data, tmp);
@@ -134,8 +133,8 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   // with the one its neighbor writes there
   kernels::writeFaceTraces<Cfg>(faceTraceKernelPrototype_, timeIntegratedDoFs, data);
 
-  if (curved) {
-    curvedSplit_.apply(timeIntegratedDoFs, data);
+  if constexpr (Curvilinear<Cfg>) {
+    curvedSplit_.apply(timeIntegratedDoFs, data, update);
   }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -233,8 +232,12 @@ template <typename Cfg>
 PerformanceEstimate
     Local<Cfg>::metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes) const {
   PerformanceEstimate estimate;
-  // the device has no volume kernel: the predictor applies the volume term there
-  estimate += PerformanceEstimate::fromKernel<seissol::kernel::volume<Cfg>>();
+  if constexpr (Curvilinear<Cfg>) {
+    estimate += decltype(curvedSplit_)::metrics();
+  } else {
+    // the device has no volume kernel: the predictor applies the volume term there
+    estimate += PerformanceEstimate::fromKernel<seissol::kernel::volume<Cfg>>();
+  }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the trace on every face; both sides of a face cost the same

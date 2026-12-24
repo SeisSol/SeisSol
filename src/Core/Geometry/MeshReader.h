@@ -139,6 +139,9 @@ class MeshReader {
   /** The variants of the cells (Element::variant), in the order of getElements(). */
   void setVariants(const std::vector<std::uint8_t>& variants);
 
+  /** Whether each cell is weight-adjusted (Element::weightAdjusted), in the same order. */
+  void setWeightAdjusted(const std::vector<std::uint8_t>& weightAdjusted);
+
   /// Sets the time steps of the cells, and which of them are weight-adjusted and which curved (none
   /// where `weightAdjusted` or `curved` is empty), for a reader that does not compute them while
   /// reading (see inlineTimestepCompute()); the cells all go into cluster 0 then (global time

@@ -28,10 +28,12 @@ def test_a_configuration_alone_converts_nothing():
 
 
 def test_anisotropic_is_of_the_family_of_the_isotropic_solids():
-    result = plans(
+    # and the isotropic ones know that their cells can be next to an anisotropic one
+    elastic, viscoelastic, anisotropic = plans(
         [config("elastic", 6), config("viscoelastic", 5), config("anisotropic", 4)]
     )
-    assert result == [Plan(6, True, True, {})] * 3
+    assert elastic == viscoelastic == Plan(6, True, True, {}, anisotropic=True)
+    assert anisotropic == Plan(6, True, True, {})
 
 
 def test_the_solids_couple_to_a_fluid():
@@ -39,7 +41,7 @@ def test_the_solids_couple_to_a_fluid():
         [config("elastic", 5), config("anisotropic", 6), config("acoustic", 4)]
     )
     # the canonical form of the solids has the order of the anisotropic one, which the fluid reads
-    assert elastic == Plan(6, True, True, {"acoustic": 4})
+    assert elastic == Plan(6, True, True, {"acoustic": 4}, anisotropic=True)
     assert anisotropic == Plan(6, True, True, {"acoustic": 4})
     assert acoustic == Plan(4, True, False, {"elastic": 6})
 

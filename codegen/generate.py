@@ -506,9 +506,15 @@ def main():
     # some configurations have: in the others, the key names no tensor
     # (`void`), which kernels::size and kernels::familySize count as empty.
     optionalTensors = [
+        "backgroundNodal",
+        "backgroundVariables",
         "canonicalTrace",
         "coupledCanonicalTrace",
+        "coupledTrace",
         "coupling",
+        "couplingBackground",
+        "couplingNeighbor",
+        "couplingOwn",
         "E",
         "ET",
         "Iane",
@@ -518,7 +524,10 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "faceNormal",
         "fluxBuffer",
+        "interfaceFlux",
+        "interfaceSkin",
         "spaceTimePredictor",
         "volumeFused",
         "w",
@@ -776,10 +785,11 @@ def main():
             ),
             flux_blocks=adg.extendedBlocks(),
             flux_diagonal=adg.rusanovDiagonal(),
-            flux_decomposes=adg.fluxDecomposes(),
+            flux_decomposes=adg.fluxDecomposes() and not adg.curvilinear,
+            interface_flux=adg.nodalMaterial and not adg.nodalFaceFlux,
+            interface_pairs=adg.interface.pairs if adg.interface is not None else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
             pointwise_fault_flux=adg.pointwiseFaultFluxCount(),
-            own_traction_indices=adg.ownTractionCoefficientIndices(),
             weight_adjustable=adg.weightAdjustable(),
             nodal_parameters=getattr(adg, "nodalParameters", False),
         )
@@ -900,7 +910,13 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
-                "ownTraction",
+                # only where the material varies inside a cell, or a cell is
+                # curved, or damaged, next to a medium of another kind
+                "coupledCorrector",
+                "gpu_coupledCorrector",
+                # and there, only next to a damaged solid, or in one
+                "backgroundTransport",
+                "backgroundVariables",
                 # only the solvers whose flux is the flux of their state: the
                 # flux solvers of a face and what a boundary condition folds
                 # into them, and the boundary conditions that the local

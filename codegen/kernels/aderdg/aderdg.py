@@ -10,14 +10,13 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
 import numpy as np
-from kernels import addressing, coefficients, material
+from kernels import addressing, coefficients, interfaceflux, material
 from kernels.basis import Basis, count, dense, shared, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
     FaceRole,
     extra_face_blocks,
-    face_block,
     layout,
     role_offset,
     rotation_spp,
@@ -213,13 +212,6 @@ class ADERDGBase(ABC):
                 and name not in ("faceQuadPoints", "faceQuadWeights"),
             )
         )
-        # The rotation once per point of a face, for a face whose normal turns
-        # along it. It is declared in every build, used or not, so that the host
-        # can size what a face stores without asking which build it is.
-        rotationNodesSpp = np.broadcast_to(
-            trans_spp, (self.numFaceFluxPoints(),) + tuple(trans_spp.shape)
-        ).copy()
-        self.TNodes = Tensor("TNodes", rotationNodesSpp.shape, spp=rotationNodesSpp)
         godunov_spp = self.godunov_spp()
         self.QgodLocal = Tensor("QgodLocal", godunov_spp.shape, spp=godunov_spp)
         self.QgodNeighbor = Tensor("QgodNeighbor", godunov_spp.shape, spp=godunov_spp)
@@ -544,8 +536,6 @@ class ADERDGBase(ABC):
             return
         self.T.setMemoryLayout(CSCMemoryLayout)
         self.Tinv.setMemoryLayout(CSCMemoryLayout)
-        # one block-diagonal rotation per point, packed by the pattern they share
-        self.TNodes.setMemoryLayout(PatternMemoryLayout, alignStride=False)
 
     def _configureStarAssembly(self, kwargs):
         """Sets up the tensors a cell carries where it holds the coefficients
@@ -560,6 +550,7 @@ class ADERDGBase(ABC):
         # the build got as far as the nodal configuration
         self.nodalMaterial = False
         self.nodalFaceFlux = False
+        self.interface = None
         self.narrowDerivatives = False
         # the points the operator is formed at: the barycentre, where it is one
         # per cell; the nodal configuration replaces it with its point set
@@ -646,11 +637,11 @@ class ADERDGBase(ABC):
         # either depending on the solver.
         for derivative in list(self.db.kDivM.values()) + list(self.db.kDivMT.values()):
             derivative.setMemoryLayout(PatternMemoryLayout, alignStride=False)
-        # A face carries its operator as scalars only where that operator is
-        # those scalars. Where it is not, the material still varies inside the
-        # cell and the face keeps the one operator per side that is assembled
-        # from the material of the two cells sharing it.
-        self.nodalFaceFlux = self.fluxDecomposes()
+        # A face states its flux at its points: as a handful of scalars where the
+        # flux is those scalars in the one frame of the face, and otherwise -- a
+        # medium whose flux is more than that, a curved face, whose frame turns
+        # along it -- in the interface variables of the face (interfaceflux.py).
+        self.nodalFaceFlux = self.fluxDecomposes() and not self.curvilinear
 
         self.materialPoints = kwargs["material_points"]
         points = material.tensors(self._matricesDir, self, self.materialPoints)
@@ -704,6 +695,7 @@ class ADERDGBase(ABC):
 
         if self.nodalFaceFlux:
             self._configureNodalFlux()
+        self.interface = interfaceflux.InterfaceFlux(self)
         self._configureWeightAdjust()
         self._configureNodalSource(kwargs)
 
@@ -851,9 +843,8 @@ class ADERDGBase(ABC):
         (weightScale, see weightAdjust). Its volume term goes through the
         weight as well, in the split form (_configureCurvedSplit).
 
-        A face carries its rotation per point, since its normal turns along it;
-        that makes the flux one that has to be applied at the points of the
-        face, which is where only a flux decomposed into scalars per point is.
+        The normal of a face turns along it, so the flux of a face is the one in
+        the interface variables, with the normal at every point (interfaceflux.py).
         """
         if (
             kwargs.get("material_operator", coefficients.OPERATOR_FORMS[0])
@@ -864,23 +855,30 @@ class ADERDGBase(ABC):
                 "which is the assembled form; MATERIAL_OPERATOR=factored would "
                 "fold it at every application"
             )
-        if not self.fluxDecomposes():
-            raise ValueError(
-                "a curved face needs its flux at its points, and this layout's "
-                "flux is not the scalars per point that form takes"
-            )
         self.referenceGradients = [
             Tensor(f"referenceGradients({dim})", (npoints, 3)) for dim in range(3)
         ]
         # 1 / J at the points the operator is formed at, which the inverse
         # weight of a curved cell carries on top of the one of its medium
         self.weightScale = Tensor("weightScale", (npoints,))
+        # J there, which its volume term carries
+        self.jacobian = Tensor("jacobian", (npoints,))
 
     def momentumColumns(self):
         """The columns of the operator that give the rate of the momentum: the
-        ones of the velocity, which the divergence of the stress drives."""
-        velocity = face_block(self.quantityBlocks(), FaceRole.VELOCITY)
-        return set(range(velocity.offset, velocity.offset + velocity.extent))
+        ones of the velocity, which the divergence of the stress drives, and in
+        a porous medium the ones of the filtration, which the gradient of the
+        pressure drives."""
+        blocks = [
+            block
+            for block in self.quantityBlocks()
+            if block.group.role in (FaceRole.VELOCITY, FaceRole.EXTRA_VELOCITY)
+        ]
+        return {
+            column
+            for block in blocks
+            for column in range(block.offset, block.offset + block.extent)
+        }
 
     def _configureCurvedSplit(self, entries, count, starSpp, npoints):
         """Sets up the split form of the corrector of a curved cell.
@@ -906,83 +904,51 @@ class ADERDGBase(ABC):
           points against the operator, projected back, against the derivatives
           of the test functions (kDivM).
 
-        The faces lift the strong form of the flux as on any face. For the
-        momentum rows the weak form wants the flux alone, so a curved cell adds
-        the normal flux of its own trace for those rows back (ownTraction), at
-        the points of each face and with the scale of the face there, except on
-        a fault, whose lift leaves the traction of the cell's own trace in
-        place (see FaultSubtractsOwnTrace on the host).
+        For the momentum rows, the faces lift the flux itself then, not its
+        difference to the normal flux of the cell's own trace
+        (interfaceflux.InterfaceFlux.corrector).
 
-        A curved cell holds J times the coefficients of the operator without
-        material at its points (splitCoefficients) and those times the scale of
-        each point of each face (ownTractionCoefficients). A constant state
-        gives nothing, and on a straight-sided cell the split form is the
-        strong form: the rules integrate both exactly there.
+        The operator without material is the same in every cell, so its entries
+        are constants of the kernel, and a cell holds J at its points alone
+        (jacobian). The relaxation mechanisms take the rate of the strain
+        without their relaxation frequency, which comes with the weight. A
+        constant state gives nothing, and on a straight-sided cell the split
+        form is the strong form: the rules integrate both exactly there.
         """
-        if self.sourceStructurePrototype() is not None:
-            raise ValueError(
-                "a curved cell takes the momentum rows in the weak form, and its "
-                "volume term together with a source term is not done yet"
-            )
         momentum = self.momentumColumns()
+        constants = coefficients.unweighted(self.name(), count)
 
-        def structures(name, keep, dims=(0, 1, 2), shape=None, factor=None):
-            # one immediate per coefficient that has entries in the columns
-            # `keep` takes, as _configurePointOperator states them
-            result = {}
-            for a in range(count):
-                values = {}
-                for entry in entries:
-                    if (
-                        entry.coefficient != a
-                        or entry.dim not in dims
-                        or not keep(entry.column)
-                    ):
-                        continue
-                    idx = (
-                        (entry.dim, entry.row, entry.column)
-                        if shape is None
-                        else (entry.row, entry.column)
-                    )
-                    scale = 1.0 if factor is None else factor(entry)
-                    values[idx] = repr(
-                        float(values.get(idx, 0.0)) + entry.factor * scale
-                    )
-                if values:
-                    result[a] = Tensor(
-                        f"{name}({a})",
-                        (3,) + tuple(starSpp.shape) if shape is None else shape,
-                        spp=values,
-                        addressing=AddressingMode.IMMEDIATE,
-                    )
-            return result
+        def structure(name, keep):
+            values = {}
+            for entry in entries:
+                value = entry.factor * constants[entry.coefficient]
+                if value != 0.0 and keep(entry.column):
+                    index = (entry.dim, entry.row, entry.column)
+                    values[index] = values.get(index, 0.0) + value
+            return Tensor(
+                name,
+                (3,) + tuple(starSpp.shape),
+                spp={index: repr(value) for index, value in values.items()},
+                addressing=AddressingMode.IMMEDIATE,
+            )
 
-        self.splitCoefficients = [
-            Tensor(f"splitCoefficients({a})", (npoints,)) for a in range(count)
-        ]
         # the structures without the metric, which the kernel applies to the
         # field in physical coordinates (_configurePointOperator states them
         # with it): the columns of the strong form, read from the derivative,
         # and the momentum columns, read from the field
-        self.splitStrongStructure = structures(
+        self.splitStrongStructure = structure(
             "splitStrongStructure", lambda column: column not in momentum
         )
-        self.splitWeakStructure = structures(
+        self.splitWeakStructure = structure(
             "splitWeakStructure", lambda column: column in momentum
         )
         quantities, columns = starSpp.shape
 
-        def rowsOf(parts):
-            rows = np.zeros(quantities, dtype=bool)
-            for structure in parts.values():
-                rows |= structure.spp().as_ndarray().any(axis=(0, 2))
-            return rows
+        def rowsOf(structure):
+            return structure.spp().as_ndarray().any(axis=(0, 2))
 
-        def columnsOf(parts):
-            used = np.zeros(columns, dtype=bool)
-            for structure in parts.values():
-                used |= structure.spp().as_ndarray().any(axis=(0, 1))
-            return used
+        def columnsOf(structure):
+            return structure.spp().as_ndarray().any(axis=(0, 1))
 
         def inputs(name, rows):
             # the quantities a part reads, so that the field is read at the
@@ -1027,79 +993,16 @@ class ADERDGBase(ABC):
             "splitFluxRef", (npoints, columns), over((npoints, columns), weakColumns)
         )
 
-        # The normal flux of the cell's own trace in the momentum rows, in the
-        # coordinates of a face, where the normal is the first direction: the
-        # entries of that direction, with the Voigt weights of the flux
-        # (_configureNodalFlux) folded in.
-        weights = voigt_weights(self.quantityBlocks())
-        extended = self.numExtendedQuantities()
-        self.ownTractionStructure = structures(
-            "ownTractionStructure",
-            lambda column: column in momentum,
-            dims=(0,),
-            shape=(extended, extended),
-            factor=lambda entry: weights[entry.row],
-        )
-        self._ownTractionIndices = sorted(self.ownTractionStructure)
-        faceNodes = self.numFaceFluxPoints()
-        self.ownTractionCoefficients = {
-            a: Tensor(f"ownTractionCoefficients({a})", (faceNodes,))
-            for a in self._ownTractionIndices
-        }
-        # the field reaches the face with the rotation of every quantity of a
-        # block that the own traction reads, and with no other one: the inverse
-        # Voigt weights of the flux restricted to those blocks
-        read = set()
-        for structure in self.ownTractionStructure.values():
-            read |= set(np.nonzero(structure.spp().as_ndarray().any(axis=1))[0])
-        blocks = [
-            block
-            for block in self.quantityBlocks()
-            if read & set(range(block.offset, block.offset + block.extent))
-        ]
-        self.ownTractionWeights = Tensor(
-            "ownTractionWeights",
-            (self.numQuantities(), extended),
-            spp={
-                (q, q): repr(1.0 / weights[q])
-                for block in blocks
-                for q in range(block.offset, block.offset + block.extent)
-            },
-            addressing=AddressingMode.IMMEDIATE,
-        )
-        # the temporaries of nodalFlux, with the entries the own traction has
-        readRows = np.zeros(extended, dtype=bool)
-        for block in blocks:
-            readRows[block.offset : block.offset + block.extent] = True
-        writes = np.zeros(extended, dtype=bool)
-        for column in momentum:
-            writes[column] = True
-        shape = (faceNodes, extended)
-        self.ownTractionTemporaries = (
-            self.nodalTemporary("ownTractionValues", shape, over(shape, readRows)),
-            self.nodalTemporary("ownTractionRotated", shape, over(shape, readRows)),
-            self.nodalTemporary("ownTractionProduct", shape, over(shape, writes)),
-            self.nodalTemporary("ownTractionBack", shape, over(shape, writes)),
-        )
-
-    def ownTractionCoefficientIndices(self):
-        """The scalars of the operator without material the own traction of a
-        face reads at each of its points (_configureCurvedSplit), as indices
-        into the scalars the solver's operator is linear in. Empty where no
-        cell may be curved."""
-        return list(getattr(self, "_ownTractionIndices", []))
-
     def splitVolumeStatements(self, source, target):
         """The volume term of a curved cell in the split form, added to
         `target`, from the time integral `source` (_configureCurvedSplit).
 
         The strong columns: the derivative of the field at the points in each
         reference direction, turned into the physical one with the rows of the
-        inverse Jacobian, against the structure and the coefficients (J times
-        those of the operator without material), projected back. The momentum
-        columns: the field at the points against the structure and the
-        coefficients, the flux of each physical direction, turned into the one
-        of each reference direction, projected back and tested with the
+        inverse Jacobian, against the operator without material and J, projected
+        back. The momentum columns: the field at the points against the operator
+        without material and J, the flux of each physical direction, turned into
+        the one of each reference direction, projected back and tested with the
         derivative of the test functions of that direction (kDivM)."""
         statements = []
         physical = self.definedOnce(self.splitPhysical)
@@ -1117,17 +1020,11 @@ class ADERDGBase(ABC):
                 physical["jnq"] <= (term if dim == 0 else physical["jnq"] + term)
             )
         rate = self.definedOnce(self.splitRate)
-        terms = [
-            self.splitCoefficients[a]["n"] * physical["jnq"] * structure["jqp"]
-            for a, structure in self.splitStrongStructure.items()
+        statements += [
+            rate["np"]
+            <= self.jacobian["n"] * physical["jnq"] * self.splitStrongStructure["jqp"],
+            target["kp"] <= target["kp"] + self.operatorProject["kn"] * rate["np"],
         ]
-        for position, term in enumerate(terms):
-            statements.append(
-                rate["np"] <= (term if position == 0 else rate["np"] + term)
-            )
-        statements.append(
-            target["kp"] <= target["kp"] + self.operatorProject["kn"] * rate["np"]
-        )
 
         values = self.definedOnce(self.splitValues)
         statements.append(
@@ -1135,14 +1032,10 @@ class ADERDGBase(ABC):
             <= self.operatorEval["nk"] * source["kr"] * self.splitWeakInputs["rq"]
         )
         flux = self.definedOnce(self.splitFlux)
-        terms = [
-            self.splitCoefficients[a]["n"] * values["nq"] * structure["jqp"]
-            for a, structure in self.splitWeakStructure.items()
-        ]
-        for position, term in enumerate(terms):
-            statements.append(
-                flux["jnp"] <= (term if position == 0 else flux["jnp"] + term)
-            )
+        statements.append(
+            flux["jnp"]
+            <= self.jacobian["n"] * values["nq"] * self.splitWeakStructure["jqp"]
+        )
         for dim in range(3):
             fluxOfDirection = self.definedOnce(self.splitFluxRef)
             statements.append(
@@ -1158,31 +1051,18 @@ class ADERDGBase(ABC):
             )
         return statements
 
-    def ownTractionStatements(self, face, source, target):
-        """The normal flux of the cell's own trace `source` on the face `face`,
-        in the momentum rows, added to `target` (_configureCurvedSplit): read
-        at the points of the face as the corrector reads the jump there, in the
-        cell's own parametrisation of the face."""
-        return self.nodalFlux(
-            source,
-            target,
-            self.traceToFace[self.t("nl")],
-            self.faceLift(face),
-            [self.ownTractionCoefficients[a] for a in self._ownTractionIndices],
-            structures=[self.ownTractionStructure[a] for a in self._ownTractionIndices],
-            voigt=self.ownTractionWeights,
-            temporaries=self.ownTractionTemporaries,
-        )
-
-    def faceRotation(self):
-        """The rotation a face's flux is applied with: one per face, or one per
-        point where a face may be curved."""
-        return self.TNodes if getattr(self, "curvilinear", False) else self.T
-
-    def faceRotationIndices(self):
-        """How the rotation is contracted into the face coordinates and back:
-        a curved face has a rotation per point, which is an index of its own."""
-        return ("nqk", "npl") if getattr(self, "curvilinear", False) else ("qk", "pl")
+    def addSplitVolume(self, generator, targets, source=()):
+        """The kernel of the volume term of a curved cell (_configureCurvedSplit),
+        which the host has. `source` holds the statements of a source term which
+        the solver applies together with the volume term. The rate it gives needs
+        no weight, the Jacobian determinant cancels in it at every point, so it
+        goes to the field itself."""
+        if self.curvilinear and "cpu" in targets:
+            generator.add(
+                "splitVolume",
+                self.splitVolumeStatements(self.I, self.fluxBuffer) + list(source),
+                target="cpu",
+            )
 
     def _configureNodalSource(self, kwargs):
         """The tensors a source term needs where the material varies inside a
@@ -1346,7 +1226,11 @@ class ADERDGBase(ABC):
         of a solver that keeps the memory variables apart. The weight reaches
         the quantities of the medium itself. The rows the faces lift beyond
         those -- the memory variables, or the strain rate a solver hands to
-        them -- carry no material, so they pass through as they are.
+        them -- carry no material: they take the coefficient that their columns
+        of the operator have, the relaxation frequency of their mechanism, and
+        in a curved cell 1 / J. Where a solver holds the frequencies elsewhere
+        and the cell is straight-sided, nothing is left of that, and the rows
+        pass through as they are.
         """
         self._weightStructure = {}
         decomposition = coefficients.weighted(self.name())
@@ -1354,16 +1238,28 @@ class ADERDGBase(ABC):
             return
         weighted = total_extent(layout(self.primaryGroups()))
         lifted = self.numExtendedQuantities()
+        weights = {}
+        for entry in decomposition.weight:
+            values = weights.setdefault(entry.coefficient, {})
+            values[(entry.row, entry.column)] = float(entry.factor)
+        base = len(decomposition.coefficients)
+        relaxed = {
+            entry.column: entry.coefficient
+            for entry in self.solverCoefficientEntries()
+            if entry.column >= weighted
+        }
+        if relaxed and (self.curvilinear or self.mechanismRepetitions() > 0):
+            assert len(relaxed) == lifted - weighted
+            for column, coefficient in relaxed.items():
+                assert coefficient >= base
+                weights.setdefault(coefficient, {})[(column, column)] = 1.0
+            weighted = lifted
         self._weightedQuantities = weighted
-        for a in sorted({entry.coefficient for entry in decomposition.weight}):
+        for a in sorted(weights):
             self._weightStructure[a] = Tensor(
                 f"weightStructure({a})",
                 (weighted, weighted),
-                spp={
-                    (entry.row, entry.column): repr(float(entry.factor))
-                    for entry in decomposition.weight
-                    if entry.coefficient == a
-                },
+                spp={index: repr(value) for index, value in weights[a].items()},
                 addressing=AddressingMode.IMMEDIATE,
             )
         # what the faces of a cell lift without material, before the weight
@@ -1452,6 +1348,10 @@ class ADERDGBase(ABC):
         parametrisation from there: it forms the jump of its own trace and the
         reflected one, reads it at its points through V2m (traceToFace) or
         applies the flux to it and lifts it through rDivM(i) M2 (traceLift).
+        Where the flux varies along a face, the corrector takes the first of the
+        two (nodalMaterial), and the flux is scalars at the points
+        (nodalFaceFlux) or the one in the interface variables of the face
+        (interfaceflux.py).
 
         The traces carry no padding: a face has as many modes as its basis,
         which is what the cells exchange.
@@ -1486,22 +1386,17 @@ class ADERDGBase(ABC):
             self.Q.optPos(),
             shape,
         )
-        if self.nodalFaceFlux:
-            # the jump read at the points of the face
-            self.traceToFace = tensor_from_constant_expression(
-                "traceToFace",
-                self.db.V2mToFaceQuad[self.t("nm")],
-                target_indices=self.t("nm"),
-                tensor_args={"alignStride": self.alignStride("traceToFace")},
-                zero_tolerance=1e-14,
-            )
+        if self.nodalMaterial:
+            self._configureTraceToFace()
             self.traceJump = self.nodalTemporary("traceJump", shape)
-            # one set of scalars per face: the corrector applies them to the jump
-            faceNodes = self.numFaceFluxPoints()
-            self.fluxCoefficients = [
-                Tensor(f"fluxCoefficients({a})", (faceNodes,))
-                for a in range(len(self.fluxStructure))
-            ]
+            if self.nodalFaceFlux:
+                # one set of scalars per face: the corrector applies them to the
+                # jump
+                faceNodes = self.numFaceFluxPoints()
+                self.fluxCoefficients = [
+                    Tensor(f"fluxCoefficients({a})", (faceNodes,))
+                    for a in range(len(self.fluxStructure))
+                ]
         else:
             # (the product in extended precision, which leaves the entries that
             # are short decimals in the Dubiner basis so)
@@ -1527,6 +1422,17 @@ class ADERDGBase(ABC):
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
+
+    def _configureTraceToFace(self):
+        """The operator that reads a trace, or the jump of two, at the points of
+        the face."""
+        self.traceToFace = tensor_from_constant_expression(
+            "traceToFace",
+            self.db.V2mToFaceQuad[self.t("nm")],
+            target_indices=self.t("nm"),
+            tensor_args={"alignStride": self.alignStride("traceToFace")},
+            zero_tolerance=1e-14,
+        )
 
     def _faceOperator(self, name, matrix, args):
         """An operator of the traces formed from the matrix files, without the
@@ -1606,9 +1512,10 @@ class ADERDGBase(ABC):
         The four faces of such a kernel read their operands at once, so each
         has tensors of its own: its two traces (faceTraces, faceTracesNeighbor),
         and the operator of the corrector in the shape the cell carries it,
-        laid out as the one of a single face (faceAplusT, or the rotation and
-        the scalars per point). The operators of the traces and of the
-        reflection are constants, the same for every cell.
+        laid out as the one of a single face (faceAplusT, the rotation and the
+        scalars per point, or the normal and the matrix per point). The
+        operators of the traces and of the reflection are constants, the same
+        for every cell.
         """
         modes = self.num2DBasisFunctions()
         shape = (modes, self.numTransportQuantities())
@@ -1654,32 +1561,28 @@ class ADERDGBase(ABC):
                 alignStride=False,
             )
         if self.nodalFaceFlux:
-            rotation = self.faceRotation()
-            self.faceRotations = [
-                cloneOperand(rotation, f"face{rotation.name()}({face})")
+            self._faceOperands = [
+                {
+                    "rotation": cloneOperand(self.T, f"faceT({face})"),
+                    "coefficients": [
+                        cloneOperand(coefficient, f"faceFluxCoefficients({face},{a})")
+                        for a, coefficient in enumerate(self.fluxCoefficients)
+                    ],
+                }
                 for face in range(4)
             ]
-            self.faceFluxCoefficients = [
-                [
-                    cloneOperand(coefficient, f"faceFluxCoefficients({face},{a})")
-                    for a, coefficient in enumerate(self.fluxCoefficients)
-                ]
-                for face in range(4)
-            ]
+        elif self.nodalMaterial:
+            self._faceOperands = self.interface.operands("face", cloneOperand)
         else:
-            self.faceAplusT = [
-                cloneOperand(self.AplusT, f"faceAplusT({face})") for face in range(4)
+            self._faceOperands = [
+                {"fluxMatrix": cloneOperand(self.AplusT, f"faceAplusT({face})")}
+                for face in range(4)
             ]
 
     def faceOperands(self, face):
         """What the corrector of a face reads of the cell in a kernel that takes
         the four faces of a cell at once (_configureFusedFaces)."""
-        if self.nodalFaceFlux:
-            return {
-                "rotation": self.faceRotations[face],
-                "coefficients": self.faceFluxCoefficients[face],
-            }
-        return {"fluxMatrix": self.faceAplusT[face]}
+        return self._faceOperands[face]
 
     def reflectedTrace(self, trace):
         """The trace `trace`, which a neighbour wrote in its parametrisation of
@@ -1707,7 +1610,9 @@ class ADERDGBase(ABC):
         carries is applied to it: for a regular face the neighbour's part of
         the Godunov state, which is the local part less the identity, negated.
         A face without neighbour reads a zero trace there and carries the local
-        scalars negated, so that the same statements apply its own flux.
+        scalars negated, so that the same statements apply its own flux. The
+        flux in the interface variables of the face goes the same way, see
+        interfaceflux.InterfaceFlux.corrector.
 
         Where the flux is one matrix per side, the matrix of the cell's own side
         is its flux less the normal flux (toCorrectorForm); on a regular face
@@ -1725,6 +1630,16 @@ class ADERDGBase(ABC):
         neighbor = self.faceTraceNeighbor if neighborTrace is None else neighborTrace
         operands = operands or {}
         target = self.extendedQTensor() if target is None else target
+        if self.nodalMaterial and not self.nodalFaceFlux:
+            return self.interface.corrector(
+                face,
+                own,
+                neighbor,
+                target,
+                operands=operands,
+                jump=self.traceJump,
+                accumulate=accumulate,
+            )
         jump = self.definedOnce(self.traceJump)
         if self.nodalFaceFlux:
             statements = [jump["mq"] <= self.reflectedTrace(neighbor) - own["mq"]]
@@ -1934,10 +1849,11 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if not self.kwargs.get("coupled", False):
+                    if self.nodalMaterial or not self.kwargs.get("coupled", False):
                         # otherwise, the cells with a face towards another
                         # family of configurations run it once more by
-                        # themselves
+                        # themselves; those of a companion have a corrector for
+                        # such a face (configboundary.py)
                         correctors = self.overLayer(
                             target, correctors, tables=self.faceCorrectorTables()
                         )
@@ -2017,9 +1933,6 @@ class ADERDGBase(ABC):
         lift,
         coefficientsOfFace,
         rotation=None,
-        structures=None,
-        voigt=None,
-        temporaries=None,
         accumulate=True,
     ):
         """One face contribution where the operator varies along the face.
@@ -2036,40 +1949,31 @@ class ADERDGBase(ABC):
         first and the mode index second; `lift` goes the other way. Both come
         indexed, because how a matrix is laid out is the caller's to state.
         `rotation` is the tensor the rotation is read from, the one of the
-        single face a kernel applies where not given (faceRotation).
-        `structures` are the fixed entries the scalars scale, one per scalar,
-        those of the flux where not given, and `voigt` the inverse Voigt
-        weights the field reaches the face with, all of them where not given.
-        `temporaries` are the four the field passes through, the ones of the
-        flux where not given. Without `accumulate`, the target is written
-        instead of added to.
+        single face a kernel applies where not given. Without `accumulate`, the
+        target is written instead of added to.
         """
-        rotation = self.faceRotation() if rotation is None else rotation
-        structures = self.fluxStructure if structures is None else structures
-        voigt = self.inverseVoigtWeights if voigt is None else voigt
-        into, back = self.faceRotationIndices()
-        if temporaries is None:
-            temporaries = (
+        rotation = self.T if rotation is None else rotation
+        faceValues, faceRotated, faceProduct, faceBack = (
+            self.definedOnce(temporary)
+            for temporary in (
                 self.faceValues,
                 self.faceRotated,
                 self.faceProduct,
                 self.faceBack,
             )
-        faceValues, faceRotated, faceProduct, faceBack = (
-            self.definedOnce(temporary) for temporary in temporaries
         )
         statements = [
-            faceValues["nq"] <= toFace * source["lk"] * voigt["kq"],
-            faceRotated["nk"] <= faceValues["nq"] * rotation[into],
+            faceValues["nq"] <= toFace * source["lk"] * self.inverseVoigtWeights["kq"],
+            faceRotated["nk"] <= faceValues["nq"] * rotation["qk"],
         ]
         first = True
-        for coefficient, structure in zip(coefficientsOfFace, structures):
+        for coefficient, structure in zip(coefficientsOfFace, self.fluxStructure):
             term = coefficient["n"] * faceRotated["nk"] * structure["kl"]
             statements.append(
                 faceProduct["nl"] <= (term if first else faceProduct["nl"] + term)
             )
             first = False
-        statements.append(faceBack["np"] <= faceProduct["nl"] * rotation[back])
+        statements.append(faceBack["np"] <= faceProduct["nl"] * rotation["pl"])
         lifted = lift * faceBack["np"]
         statements.append(
             target["kp"] <= (target["kp"] + lifted if accumulate else lifted)
@@ -3104,10 +3008,9 @@ class ADERDGBase(ABC):
         # has to reach the generated code.
         for orientation in self.db.fP.values():
             include_tensors.add(orientation)
-        # what a face stores where its rotation is per point, where those points
-        # are, and where the operator is formed, in every build so that the host
-        # can read them without asking which build it is
-        include_tensors.add(self.TNodes)
+        # where the points of a face are, and where the operator is formed, in
+        # every build so that the host can read them without asking which build
+        # it is
         include_tensors.add(self.db.faceQuadPoints)
         include_tensors.add(self.db.faceQuadWeights)
         include_tensors.add(self.db.V2mToFaceQuad)

@@ -16,10 +16,12 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
 #include "Simulation/Bench/Proxy.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Solver.h"
 
@@ -362,47 +364,32 @@ auto ruptureFaceCostFactors(const std::vector<ConfigId>& configs,
   return factors;
 }
 
-namespace {
-
-/// What `extra` of a cell of each configuration in `configs` adds to the work of a cell of it whose
-/// faces are all regular, in proportion to that work; 0 for the others built.
-template <typename ExtraT>
-auto costShares(const std::vector<ConfigId>& configs, const ExtraT& extra) -> std::vector<double> {
+auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
   std::vector<double> shares(builtConfigCount(), 0.0);
   for (const auto config : configs) {
-    shares[config] = dispatchConfig(config, [&](auto cfg) {
+    shares[config] = dispatchConfig(config, [&](auto cfg) -> double {
       using Cfg = decltype(cfg);
+      if constexpr (AlwaysWeightAdjusted<Cfg>) {
+        // what a cell costs has it already
+        return 0.0;
+      }
       const kernels::Spacetime<Cfg> spacetime{};
       const kernels::Local<Cfg> local{};
       const kernels::Neighbor<Cfg> neighbor{};
-      std::array<FaceType, Cell::NumFaces> faceTypes{};
-      faceTypes.fill(FaceType::Regular);
+      CellLocalInformation cellInformation;
+      cellInformation.faceTypes.fill(FaceType::Regular);
+      cellInformation.neighborConfigIds.fill(configIdOf<Cfg>());
       const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
       auto regular = spacetime.metrics();
-      regular += local.metrics(faceTypes);
-      regular += neighbor.metrics(faceTypes, drMapping).first;
-      const PerformanceEstimate added = extra(local, neighbor, faceTypes);
-      return regular.hardwareFlop == 0 ? 0.0
-                                       : static_cast<double>(added.hardwareFlop) /
-                                             static_cast<double>(regular.hardwareFlop);
+      regular += local.metrics(cellInformation.faceTypes);
+      regular += neighbor.metrics(cellInformation, drMapping).first;
+      return regular.hardwareFlop == 0
+                 ? 0.0
+                 : static_cast<double>(neighbor.weightAdjustMetrics().hardwareFlop) /
+                       static_cast<double>(regular.hardwareFlop);
     });
   }
   return shares;
-}
-
-} // namespace
-
-auto weightAdjustedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
-  return costShares(configs,
-                    [](const auto& /*local*/, const auto& neighbor, const auto& /*faces*/) {
-                      return neighbor.weightAdjustMetrics();
-                    });
-}
-
-auto curvedCostShares(const std::vector<ConfigId>& configs) -> std::vector<double> {
-  return costShares(configs, [](const auto& local, const auto& /*neighbor*/, const auto& faces) {
-    return local.curvedMetrics(faces);
-  });
 }
 
 auto hostDeviceSwitch() -> int {

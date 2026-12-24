@@ -580,6 +580,18 @@ def weighted(equation: str):
     return decomposition
 
 
+def unweighted(equation: str, count: int):
+    """The `count` coefficients of the operator of an equation without its
+    material (`Decomposition.unweighted`): the ones of the medium, and one for
+    every block of a relaxation mechanism, whose relaxation frequency comes with
+    the weight (aderdg._configureWeightAdjust)."""
+    decomposition = weighted(equation)
+    if decomposition is None:
+        raise ValueError(f"the medium of {equation} does not state its weight")
+    medium = list(decomposition.unweighted)
+    return medium + [1.0] * (count - len(medium))
+
+
 #: A coefficient read off the material. It varies from cell to cell, and
 #: within a cell wherever the material is sampled at the nodal points.
 MATERIAL = "Material"
@@ -854,9 +866,10 @@ def generate_layout(
     flux_blocks=(),
     flux_diagonal=None,
     flux_decomposes: bool = True,
+    interface_flux: bool = False,
+    interface_pairs: int = 0,
     fault_flux_indices=(),
     pointwise_fault_flux: int = 0,
-    own_traction_indices=(),
     weight_adjustable: bool = False,
     nodal_parameters: bool = False,
 ) -> None:
@@ -963,23 +976,15 @@ def generate_layout(
     ]
 
     lines += [
-        "// the scalars of the operator without material the normal flux of the\n",
-        "// cell's own trace on a face of a curved cell reads in the momentum rows,\n",
-        "// at each point of the face, as indices into the scalars the solver's\n",
-        "// operator is linear in. None, where no cell may be curved.\n",
-        "inline constexpr std::size_t OwnTractionNumCoefficients = "
-        f"{len(own_traction_indices)};\n",
+        "// whether every face carries its flux in its interface variables at its\n",
+        "// points instead (see kernels/interfaceflux.py), and how many variables\n",
+        "// like a traction, and as many like a velocity, a cell has there; none,\n",
+        "// where not even a face towards a medium of another kind takes them\n",
+        "inline constexpr bool InterfaceFlux = "
+        f"{'true' if interface_flux else 'false'};\n",
+        f"inline constexpr std::size_t InterfacePairs = {interface_pairs};\n",
+        "\n",
     ]
-    if own_traction_indices:
-        lines += _table(
-            "std::size_t",
-            "OwnTractionCoefficientIndices",
-            [str(index) for index in own_traction_indices],
-        )
-    else:
-        lines.append(
-            "inline constexpr std::array<std::size_t, 0> OwnTractionCoefficientIndices{};\n\n"
-        )
 
     lines += [
         "// how many samples of the material a cell carries. One, where the\n",

@@ -45,9 +45,9 @@ through R as any. Hence the number of kernels grows linearly with the number of
 configurations, and the kernels of a configuration only depend on the
 canonical form of its family.
 
-The families (FAMILIES: the solids, the fluids and the poroelastic solids) pose
-the Riemann problem in different quantities, but the cells of any two of them
-can be face neighbors as well: their families are coupled. A cell of the one
+The families (FAMILIES: the solids, the fluids, the poroelastic solids and the
+damaged solids) pose the Riemann problem in different quantities, but the cells
+of any two of them can be face neighbors as well: their families are coupled. A cell of the one
 converts the trace of a neighbor of the other from the canonical form of the
 family of the neighbor:
 
@@ -67,51 +67,52 @@ family of the neighbor:
 For that, toCanonical exists for the configurations of a family that another
 family in the build is coupled to, too.
 
-A damaged solid (equations/damage.py) is a family of its own, coupled to the
-others; two damaged configurations convert into neither. Its cells hand their
-neighbors what they transport (see NonLinearCK), and the canonical form of its
-family is the part of it that the Riemann problem of a solid reads: the stress
-the cell evaluates and its velocity, laid out as for an elastic solid. That
-stress is the total one, the background of the initial strain included, while
-the cells of the other families carry the perturbation of a background: a face
-between the two takes the neighbor to carry the undamaged background stress
-sigma0 of the damaged cell (model::DamageMaterial::backgroundStress), which the
-conversions take off and put back. As the traces are time integrals, it enters
-them times the interval of the cell that reads them (the scalar `interval`), on
-the constant function of the face basis (faceOne):
+A companion, i.e. a configuration whose material varies inside a cell or whose
+cells are curved, has no operator of the side of the neighbor that a
+contribution to the Godunov state could be applied with, and neither has a
+damaged solid, whose flux is no matrix of its state. Their faces towards another
+family take a corrector of their own instead, in the interface variables of the
+face at its points (interfaceflux.py):
 
-- a cell of another family converts the trace of a damaged neighbor with
-  fromCoupledCanonical(damage), as from any coupled family, with a coupling
-  matrix of one row more: the contribution of -sigma0 to the Godunov state;
-- a damaged cell converts the trace of a neighbor of another family with
-  fromCoupledCanonical(family) into what it transports itself: the stress
-  tensor (a fluid's pressure as an isotropic one) plus sigma0 (per face,
-  coupling(family)), and the velocity. Nothing else, which its corrector does
-  not read at such a face, and no bounds of wave speeds, so that it scales the
-  flux there with its own. Its corrector reads the converted trace as the one
-  of a neighbor of its own configuration, through R, so this conversion is not
-  reflected; the Godunov flux between the two materials is in the matrices of
-  the face that the corrector scales (cf. SolverSetup::assembleCoupledFaceFlux
-  of NonLinearCK).
+- fromCoupledCanonical(family), of such a cell: as fromCanonical, from the
+  canonical form of the coupled family `family` into coupledTrace(family): the
+  trace of the neighbor in its own quantities, in the face basis and in the
+  precision of the cell. It stays in the parametrisation of the neighbor, as any
+  trace of a neighbor does.
+- coupledCorrector(face, family): the corrector of the face `face` towards a
+  neighbor whose trace has the quantities of the family `family`. The media of
+  both sides enter in the matrices of the face at its points (couplingOwn,
+  couplingNeighbor(family); see model::interfaceState).
 
-A companion whose faces carry their flux as scalars at their points (a material
-that varies inside a cell, a curved cell: aderdg.nodalFaceFlux) has no operator
-of the side of the neighbor that a contribution to the Godunov state could be
-applied with. It converts the trace of a neighbor of another family into its
-own quantities instead, as the trace of a neighbor of its own configuration,
-which its corrector reads through R as any (so the conversion is not
-reflected), and takes the Godunov state of the face from the materials of both
-sides at the points of the face, the neighbor's an isotropic one of the medium
-of the companion with the impedances of the neighbor (see
-model::equivalentFaceMaterial):
+An anisotropic solid is of the family of the isotropic ones, but no isotropic
+one stands in for it. The scalars that a face of an isotropic solid carries at
+its points (aderdg.nodalFaceFlux) only know isotropic media, so the faces of such
+a companion towards an anisotropic solid take the corrector of their own as
+well, with the index of the family of the cell itself, and read the trace of the
+neighbor as any other within the family.
 
-- fromCoupledCanonical(family), into the trace: as fromCanonical, from the
-  canonical form of the coupled family `family`, with the quantities mapped
-  across by the matrix of the face (coupling(family)): a fluid's pressure into
-  the normal stresses of a solid, the normal traction of a solid into the
-  pressure of a fluid, the velocity into the velocity; from a damaged
-  neighbor, with one row more, as for any cell of another family: its
-  background stress, -sigma0 in the quantities of the cell.
+A damaged solid (equations/damage.py) is a family of its own. Its cells hand
+their neighbors all that they transport (see NonLinearCK), and that is the
+canonical form of its family: its strain and its velocity, the stress it
+evaluates, its internal variables, and the bounds of its wave speeds, which are
+the constant mode of the face and so the same in every order of the basis. A
+cell of another family reads the stress and the velocity out of it
+(RIEMANN_READS). That stress is the total one, the background of the initial
+strain included, while the cells of the other families carry the perturbation of
+a background: a face between the two takes the neighbor to carry the background
+stress sigma0 of the damaged cell (model::DamageMaterial::backgroundStress), and
+both sides take it off what the damaged one writes. As the traces are time
+integrals, it enters them times the interval of the cell that reads them (the
+scalar `interval`):
+
+- where the neighbor has a matrix on its face (coupling), that has one row more:
+  the contribution of -sigma0 to the Godunov state, on the constant function of
+  the face basis (faceOne);
+- in a corrector of its own, a face keeps what sigma0 makes of the state at its
+  points (couplingBackground). The setup reads sigma0 out of the trace that a
+  damaged cell at rest writes (backgroundTransport, backgroundVariables), so that
+  it also takes a background off that varies inside the cell or that a curved
+  face does not see alike everywhere, to rounding.
 """
 
 import os
@@ -131,7 +132,7 @@ from kernels.quantities import (
 from yateto import Scalar, Tensor, parameterSpaceFromRanges
 from yateto.functions import cast
 from yateto.memory import CSCMemoryLayout
-from yateto.type import Datatype
+from yateto.type import AddressingMode, Datatype
 
 #: The material whose quantities the Riemann problem of each equation has (cf.
 #: RiemannQuantitiesOf in the C++ material models): an anisotropic solid has
@@ -143,9 +144,6 @@ RIEMANN_MATERIAL = {
     "viscoacoustic": "acoustic",
     "anisotropic": "elastic",
     "poroelastic": "poroelastic",
-    # a damaged solid hands its neighbours what it transports (its strain, its
-    # velocity and the stress it evaluates), not the quantities of an elastic
-    # Riemann problem: a family of its own (see the top of this file)
     "damage": "damage",
 }
 
@@ -158,12 +156,9 @@ DAMAGE = "damage"
 #: cells of any two families can be face neighbors: their families are coupled.
 FAMILIES = ("elastic", "acoustic", "poroelastic", DAMAGE)
 
-#: The families whose configurations convert into each other: all but the
-#: damaged solids, whose configurations convert into none (see plans).
-CONVERTING_FAMILIES = ("elastic", "acoustic", "poroelastic")
-
-#: The quantities of the Riemann problem of each family, as its equations lay
-#: them out.
+#: The quantities of the canonical form of each family, as its equations lay them
+#: out: the ones of its Riemann problem, or all that a damaged solid transports
+#: (NonLinearCK.transportGroups).
 RIEMANN_GROUPS = {
     "elastic": (
         QuantityGroup("s", QuantityKind.SYM_TENSOR2, FaceRole.TRACTION),
@@ -179,13 +174,21 @@ RIEMANN_GROUPS = {
         QuantityGroup("p", QuantityKind.SCALAR, FaceRole.EXTRA_TRACTION),
         QuantityGroup("vf", QuantityKind.VECTOR, FaceRole.EXTRA_VELOCITY),
     ),
-    # of what a damaged solid transports, what the Riemann problem of a solid
-    # reads: the stress it evaluates and its velocity
     DAMAGE: (
-        QuantityGroup("s", QuantityKind.SYM_TENSOR2, FaceRole.TRACTION),
+        QuantityGroup("eps", QuantityKind.SYM_TENSOR2),
         QuantityGroup("v", QuantityKind.VECTOR, FaceRole.VELOCITY),
+        QuantityGroup("sigma", QuantityKind.SYM_TENSOR2, FaceRole.TRACTION),
+        QuantityGroup("alpha", QuantityKind.INVARIANT),
+        QuantityGroup("breakage", QuantityKind.INVARIANT),
+        QuantityGroup("waveIntegral", QuantityKind.INVARIANT),
+        QuantityGroup("shearIntegral", QuantityKind.INVARIANT),
     ),
 }
+
+#: The groups of the canonical form of a family that a coupling matrix reads
+#: (coupling), in its order, where those are not all of them: the stress and the
+#: velocity of a damaged solid, as an elastic one lays them out.
+RIEMANN_READS = {DAMAGE: ("sigma", "v")}
 
 
 def family(args):
@@ -209,6 +212,9 @@ class Plan(NamedTuple):
     #: per coupled family with a configuration in the build, by its name: the
     #: order of its canonical form, which fromCoupledCanonical converts from
     coupled: Dict[str, int]
+    #: whether an isotropic solid has an anisotropic one in the build that its
+    #: cells can be face neighbors of
+    anisotropic: bool = False
 
 
 def is_double(args):
@@ -220,10 +226,9 @@ def plans(config_args):
     """Per configuration: its Plan. The canonical form of a family has the
     largest order of the family in the build, and double precision if any
     configuration of the build has it. toCanonical and fromCanonical exist for
-    the configurations of a family of CONVERTING_FAMILIES with more than one
-    configuration in the build; toCanonical and fromCoupledCanonical for those
-    of a family that another family in the build is coupled to, for each of
-    them."""
+    the configurations of a family with more than one configuration in the
+    build; toCanonical and fromCoupledCanonical for those of a family that
+    another family in the build is coupled to, for each of them."""
     canonical_double = any(is_double(args) for args in config_args)
     orders = {}
     counts = {}
@@ -247,13 +252,15 @@ def plans(config_args):
             for other in FAMILIES
             if other != material and (other, simulations) in orders
         }
-        # what a damaged solid hands its neighbors besides its stress and its
-        # velocity (the bounds of its waves among it) is in no canonical form:
-        # its configurations do not convert into each other (cf.
-        # kernels::Convertible)
-        with_family = (
-            material in CONVERTING_FAMILIES
-            and counts.get((material, simulations), 0) > 1
+        with_family = counts.get((material, simulations), 0) > 1
+        anisotropic = (
+            material == "elastic"
+            and args.equations != "anisotropic"
+            and any(
+                other.equations == "anisotropic"
+                and other.multipleSimulations == simulations
+                for other in config_args
+            )
         )
         result.append(
             Plan(
@@ -263,6 +270,7 @@ def plans(config_args):
                 canonical_double=canonical_double,
                 from_family=with_family,
                 coupled=coupled,
+                anisotropic=anisotropic,
             )
         )
     return result
@@ -283,14 +291,34 @@ def _dense(tensor):
     return matrix
 
 
-def canonical_quantities(aderdg, material=None):
-    """The quantities of the canonical form of the family of `material`: for a
-    damaged solid, the ones of RIEMANN_GROUPS; for the others, the quantities
-    of the Riemann problem, the primary ones, which every configuration of a
-    family has first, in the same order."""
-    if material == DAMAGE:
-        return total_extent(layout(RIEMANN_GROUPS[DAMAGE]))
-    return total_extent(layout(aderdg.primaryGroups()))
+def canonical_quantities(aderdg, material):
+    """The quantities of the canonical form of the family that poses the Riemann
+    problem in `material`, which every configuration of the family hands its
+    neighbors first, in the same order."""
+    groups = RIEMANN_GROUPS[material]
+    handed = tuple(block.group for block in aderdg.transportBlocks())
+    assert handed[: len(groups)] == groups, f"{aderdg.name()} hands others {handed}"
+    return total_extent(layout(groups))
+
+
+def _riemann_reads(name):
+    """What a coupling matrix reads of the canonical form of the family `name`,
+    as the indices of the quantities there; None where that is all of it."""
+    if name not in RIEMANN_READS:
+        return None
+    blocks = {block.group.name: block for block in layout(RIEMANN_GROUPS[name])}
+    return [
+        blocks[group].offset + k
+        for group in RIEMANN_READS[name]
+        for k in range(blocks[group].extent)
+    ]
+
+
+def carries_background(material, neighbor):
+    """Whether a face between cells of the families `material` and `neighbor`
+    takes a background stress off the traces: where one of them is a damaged
+    solid (see the top of this file)."""
+    return DAMAGE in (material, neighbor)
 
 
 def _fused(integral, name, shape, datatype, **kwargs):
@@ -342,66 +370,58 @@ def add_kernels(generator, aderdg, matrices_dir, plan, material, precision, targ
     `aderdg`, whose equations pose the Riemann problem in `material`, for
     `targets`."""
     if plan.canonical_order is not None:
-        if material == DAMAGE:
-            _add_damage_canonical(
-                generator,
-                aderdg,
-                plan.canonical_order,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
-        else:
-            _add_family_kernels(
-                generator,
-                aderdg,
-                matrices_dir,
-                plan.canonical_order,
-                plan.from_family,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
-    if plan.coupled:
-        if material == DAMAGE:
-            _add_damage_coupled_kernels(
-                generator,
-                aderdg,
-                plan.coupled,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
-        elif into_trace(aderdg, material):
-            _add_trace_coupled_kernels(
-                generator,
-                aderdg,
-                plan.coupled,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
-        else:
-            _add_coupled_kernels(
-                generator,
-                aderdg,
-                matrices_dir,
-                plan.coupled,
-                material,
-                canonical_type(plan),
-                precision,
-                targets,
-            )
+        _add_family_kernels(
+            generator,
+            aderdg,
+            matrices_dir,
+            plan.canonical_order,
+            plan.from_family,
+            material,
+            canonical_type(plan),
+            precision,
+            targets,
+        )
+    if takes_correctors(aderdg):
+        _add_coupled_correctors(
+            generator,
+            aderdg,
+            plan,
+            material,
+            canonical_type(plan),
+            precision,
+            targets,
+        )
+    elif plan.coupled:
+        _add_coupled_kernels(
+            generator,
+            aderdg,
+            matrices_dir,
+            plan.coupled,
+            material,
+            canonical_type(plan),
+            precision,
+            targets,
+        )
 
 
-def into_trace(aderdg, material):
-    """Whether the configuration of `aderdg`, whose equations pose the Riemann
-    problem in `material`, converts the trace of a neighbor of another family
-    into a trace of its own quantities, which its corrector reads as the trace
-    of a neighbor of its own configuration (see the top of this file), rather
-    than into the contribution of the neighbor to the Godunov state: a damaged
-    solid, and a companion whose faces carry their flux at their points."""
-    return material == DAMAGE or getattr(aderdg, "nodalFaceFlux", False)
+def takes_correctors(aderdg):
+    """Whether the faces of the configuration of `aderdg` towards media of
+    another kind take a corrector of their own (coupledCorrector), as those of a
+    companion and of a damaged solid do (see the top of this file)."""
+    return aderdg.interface is not None
+
+
+def corrector_families(aderdg, plan, material):
+    """The families, by name, whose cells a face of the configuration of
+    `aderdg` takes a corrector of its own towards: the coupled ones, and the one
+    of the configuration (`material`) itself where an anisotropic solid may be
+    the neighbor of an isotropic one with scalars at the points of its faces."""
+    if not takes_correctors(aderdg):
+        return []
+    own = plan.anisotropic and aderdg.nodalFaceFlux
+    return [
+        name for name in FAMILIES if name in plan.coupled or (own and name == material)
+    ]
 
 
 def canonical_type(plan):
@@ -513,21 +533,22 @@ def _add_family_kernels(
     matrices_dir,
     canonical_order,
     from_family,
+    material,
     wide,
     precision,
     targets,
 ):
     """Adds toCanonical and, if `from_family`, fromCanonical, with the
-    canonical form of datatype `wide`."""
+    canonical form of the family of `material`, of datatype `wide`."""
     real = Datatype.F64 if precision == "double" else Datatype.F32
     assert real == wide or wide == Datatype.F64
 
     trace = aderdg.faceTrace
     converted = aderdg.faceTraceNeighbor
     modes = aderdg.num2DBasisFunctions()
-    quantities = aderdg.numQuantities()
+    quantities = aderdg.numTransportQuantities()
     canonical_modes = num_face_bases(canonical_order)
-    canonical_count = canonical_quantities(aderdg)
+    canonical_count = canonical_quantities(aderdg, material)
     assert modes <= canonical_modes and canonical_count <= quantities
 
     def fused(name, shape, **kwargs):
@@ -635,6 +656,7 @@ def _add_coupled_kernels(
     canonical = {}
     coupling = {}
     change = {}
+    reads = {}
     for name, coupled_order in coupled.items():
         index = FAMILIES.index(name)
         coupled_count = total_extent(layout(RIEMANN_GROUPS[name]))
@@ -645,15 +667,28 @@ def _add_coupled_kernels(
             trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
         )
 
-        # per face: the quantities of the neighbor into the contribution of the
-        # neighbor to the Godunov state, in the quantities of the cell and in the
-        # precision of the configuration; from a damaged solid, with one row
-        # more, the contribution of the background stress it does not carry
-        # (see the top of this file)
-        rows = coupled_count + 1 if name == DAMAGE else coupled_count
+        # per face: the quantities of the neighbor (RIEMANN_READS) into the
+        # contribution of the neighbor to the Godunov state, in the quantities of
+        # the cell and in the precision of the configuration; and next to a
+        # damaged solid, as the last row, the contribution of the background
+        # stress that the cell does not carry (see the top of this file)
+        read = _riemann_reads(name)
+        rows = coupled_count if read is None else len(read)
+        background = carries_background(material, name)
         coupling[index] = Tensor(
-            f"coupling({index})", (rows, quantities), datatype=real
+            f"coupling({index})", (rows + background, quantities), datatype=real
         )
+        reads[index] = (
+            None
+            if read is None
+            else Tensor(
+                f"coupledReads({index})",
+                (coupled_count, rows + background),
+                spp={(q, row): "1.0" for row, q in enumerate(read)},
+                addressing=AddressingMode.IMMEDIATE,
+            )
+        )
+        assert not background or read is not None
 
         # the face basis: projected from a larger order, padded from a smaller one
         change[index] = (
@@ -665,17 +700,24 @@ def _add_coupled_kernels(
         )
 
     # for the background stress of a damaged neighbor: the interval the traces
-    # integrate over, the constant function on the face basis, and the row of
-    # the coupling matrix that holds it
-    if DAMAGE in coupled:
-        interval = Scalar("interval")
-        one = _fused_constant(trace, "faceOne", _face_one(aderdg), real)
-        damaged = FAMILIES.index(DAMAGE)
-        rows = coupling[damaged].shape()[0]
-        backgroundRow = np.zeros((rows,))
-        backgroundRow[rows - 1] = 1.0
-        pickBackground = Tensor(
-            "couplingBackgroundRow", (rows,), backgroundRow, datatype=real
+    # integrate over, the constant function on the face basis, and the row of the
+    # coupling matrix that holds it
+    backgrounds = {}
+    for name in coupled:
+        if not carries_background(material, name):
+            continue
+        index = FAMILIES.index(name)
+        rows = coupling[index].shape()[0]
+        backgrounds[index] = (
+            Scalar("interval")
+            * _fused_constant(trace, "faceOne", _face_one(aderdg), real)["k"]
+            * Tensor(
+                "couplingBackgroundRow",
+                (rows,),
+                spp={(rows - 1,): "1.0"},
+                addressing=AddressingMode.IMMEDIATE,
+            )["q"]
+            * coupling[index]["qp"]
         )
 
     for target in targets:
@@ -698,27 +740,18 @@ def _add_coupled_kernels(
 
             # into the cell's parametrisation of the face, as the cell's own
             # trace (see applyFaceCorrectors)
-            reflection = aderdg.traceReflection[aderdg.t("km")]
-            count = shape[index][1]
-            # the rows of the quantities of the neighbor (all but the one of the
-            # background of a damaged solid)
-            matrix = (
-                coupling[index]["qp"].subslice("q", 0, count)
-                if index == FAMILIES.index(DAMAGE)
-                else coupling[index]["qp"]
-            )
+            product = aderdg.traceReflection[aderdg.t("km")]
             if change[index] is None:
-                product = reflection * narrow["mq"] * matrix
+                product = product * narrow["mr"]
             else:
-                product = reflection * change[index]["ml"] * narrow["lq"] * matrix
-            if index == FAMILIES.index(DAMAGE):
-                # the background stress of the damaged neighbor, which it carries
-                # and the cell does not: constant on the face, so the reflection
-                # keeps it
-                product = (
-                    product
-                    + interval * one["k"] * pickBackground["q"] * coupling[index]["qp"]
-                )
+                product = product * change[index]["ml"] * narrow["lr"]
+            if reads[index] is None:
+                product = product * coupling[index]["rp"]
+            else:
+                product = product * reads[index]["rq"] * coupling[index]["qp"]
+            if index in backgrounds:
+                # (constant on the face, so the reflection keeps it)
+                product = product + backgrounds[index]
             return narrowing + [converted["kp"] <= product]
 
         generator.addFamily(
@@ -729,280 +762,96 @@ def _add_coupled_kernels(
         )
 
 
-def _damage_selection(aderdg):
-    """What of the transported quantities of a damaged solid (rows) the
-    canonical form of its family has (columns, as RIEMANN_GROUPS lays them out):
-    the stress it evaluates and its velocity."""
-    transported = {FaceRole.TRACTION: "sigma", FaceRole.VELOCITY: "v"}
-    columns = []
-    for group in RIEMANN_GROUPS[DAMAGE]:
-        start, stop = aderdg.transportGroupSlice(transported[group.role])
-        assert stop - start == group.extent
-        columns += range(start, stop)
-    select = np.zeros((aderdg.numTransportQuantities(), len(columns)))
-    for canonical, column in enumerate(columns):
-        select[column, canonical] = 1.0
-    return select
-
-
-def _damage_transport_map(aderdg, name):
-    """The canonical form of the coupled family `name` (rows) into what a
-    damaged solid transports (columns): the traction of its Riemann problem
-    into the stress tensor, a fluid's pressure as an isotropic one, and the
-    velocity into the velocity. Nothing else: the corrector of a damaged cell
-    reads nothing else at such a face, and the bounds of the wave speeds stay
-    zero, so that it scales the flux with its own."""
-    stress = aderdg.transportGroupSlice("sigma")[0]
-    velocity = aderdg.transportGroupSlice("v")[0]
-    blocks = layout(RIEMANN_GROUPS[name])
-    matrix = np.zeros((total_extent(blocks), aderdg.numTransportQuantities()))
-    for block in blocks:
-        group = block.group
-        if group.role is FaceRole.TRACTION:
-            if group.kind is QuantityKind.SYM_TENSOR2:
-                for component in range(block.extent):
-                    matrix[block.offset + component, stress + component] = 1.0
-            else:
-                # the pressure of a fluid, its mean normal stress: the diagonal
-                # (in Voigt order) of an isotropic stress
-                assert group.kind is QuantityKind.SCALAR
-                for component in range(3):
-                    matrix[block.offset, stress + component] = 1.0
-        elif group.role is FaceRole.VELOCITY:
-            for component in range(block.extent):
-                matrix[block.offset + component, velocity + component] = 1.0
-        # the pore pressure and the filtration of a poroelastic solid stay
-        # behind: a damaged solid has no pores, the face is sealed
-    return matrix
-
-
-def _add_damage_canonical(generator, aderdg, canonical_order, wide, precision, targets):
-    """Adds toCanonical of a damaged solid, into the canonical form of its
-    family (see the top of this file) of datatype `wide`: as for the other
-    families, with the stress and the velocity selected from what it
-    transports."""
+def _add_coupled_correctors(
+    generator, aderdg, plan, material, wide, precision, targets
+):
+    """Adds the kernels of the faces of a cell that take a corrector of their
+    own (see the top of this file): the family fromCoupledCanonical, over
+    the index of the coupled family of the neighbor (see FAMILIES), whose
+    canonical forms are of datatype `wide`, and the family coupledCorrector, over
+    the face and that index."""
     real = Datatype.F64 if precision == "double" else Datatype.F32
     assert real == wide or wide == Datatype.F64
 
     trace = aderdg.faceTrace
     modes = aderdg.num2DBasisFunctions()
-    canonical_modes = num_face_bases(canonical_order)
-    select = _damage_selection(aderdg)
-    count = select.shape[1]
-    assert modes <= canonical_modes
 
-    canonical = _fused(trace, "canonicalTrace", (canonical_modes, count), datatype=wide)
-    padded = modes < canonical_modes
-    embed = _change_of_order(aderdg, canonical_modes, modes, "canonicalEmbed", real)
-    selectTo = Tensor(
-        "canonicalSelect", select.shape, select, CSCMemoryLayout, datatype=real
-    )
+    operands = {}
+    shape = {}
+    canonical = {}
+    change = {}
+    for name in corrector_families(aderdg, plan, material):
+        index = FAMILIES.index(name)
+        blocks = layout(RIEMANN_GROUPS[name])
+        operands[index] = aderdg.interface.coupledOperands(
+            index,
+            blocks,
+            own=name not in plan.coupled,
+            background=carries_background(material, name),
+        )
+        if name not in plan.coupled:
+            continue
+        coupled_modes = num_face_bases(plan.coupled[name])
+        shape[index] = (coupled_modes, total_extent(blocks))
+        canonical[index] = _fused(
+            trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
+        )
+        change[index] = (
+            _change_of_order(
+                aderdg, modes, coupled_modes, f"coupledChangeOfOrder({index})", real
+            )
+            if coupled_modes != modes
+            else None
+        )
+    if not operands:
+        return
 
     for target in targets:
         prefix = generate_kernel_name_prefix(target)
-        # pad and select first, then widen
-        if padded:
-            product = embed["kl"] * trace["lp"] * selectTo["pq"]
-        else:
-            product = trace["kp"] * selectTo["pq"]
-        if real != wide:
+
+        def fromCoupledCanonical(index):
+            source = canonical[index]
+            converted = operands[index]["trace"]
+            if change[index] is None:
+                term = source["kp"]
+                return converted["kp"] <= (cast(term, real) if real != wide else term)
+            if real == wide:
+                return converted["kp"] <= change[index]["kl"] * source["lp"]
             narrow = _fused(
                 trace,
-                f"{prefix}narrowCanonicalTrace",
-                (canonical_modes, count),
+                f"{prefix}narrowCoupledCanonicalTrace({index})",
+                shape[index],
                 datatype=real,
                 temporary=True,
             )
-            toCanonical = [
-                narrow["kq"] <= product,
-                canonical["kq"] <= cast(narrow["kq"], wide),
-            ]
-        else:
-            toCanonical = canonical["kq"] <= product
-        generator.add(f"{prefix}toCanonical", toCanonical, target=target)
-
-
-def _add_damage_coupled_kernels(generator, aderdg, coupled, wide, precision, targets):
-    """Adds the family fromCoupledCanonical of a damaged solid, over the index
-    of the coupled family of the neighbor (see FAMILIES), for the coupled
-    families in `coupled` (see Plan), whose canonical forms are of datatype
-    `wide`: into what the cell transports, with the background stress of the
-    cell per face (coupling(family)), and not reflected (see the top of this
-    file)."""
-    real = Datatype.F64 if precision == "double" else Datatype.F32
-    assert real == wide or wide == Datatype.F64
-
-    trace = aderdg.faceTrace
-    converted = aderdg.faceTraceNeighbor
-    modes = aderdg.num2DBasisFunctions()
-    transported = aderdg.numTransportQuantities()
-
-    interval = Scalar("interval")
-    one = _fused_constant(trace, "faceOne", _face_one(aderdg), real)
-
-    shape = {}
-    canonical = {}
-    mapping = {}
-    background = {}
-    change = {}
-    for name, coupled_order in coupled.items():
-        index = FAMILIES.index(name)
-        coupled_count = total_extent(layout(RIEMANN_GROUPS[name]))
-        coupled_modes = num_face_bases(coupled_order)
-
-        shape[index] = (coupled_modes, coupled_count)
-        canonical[index] = _fused(
-            trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
-        )
-        matrix = _damage_transport_map(aderdg, name)
-        mapping[index] = Tensor(
-            f"coupledTransportMap({index})",
-            matrix.shape,
-            matrix,
-            CSCMemoryLayout,
-            datatype=real,
-        )
-        # per face: the background stress of the cell, in its stress columns
-        background[index] = Tensor(f"coupling({index})", (transported,), datatype=real)
-        change[index] = (
-            _change_of_order(
-                aderdg, modes, coupled_modes, f"coupledChangeOfOrder({index})", real
-            )
-            if coupled_modes != modes
-            else None
-        )
-
-    for target in targets:
-        prefix = generate_kernel_name_prefix(target)
-
-        def fromCoupledCanonical(index):
-            source = canonical[index]
-            if real != wide:
-                narrow = _fused(
-                    trace,
-                    f"{prefix}narrowCoupledCanonicalTrace({index})",
-                    shape[index],
-                    datatype=real,
-                    temporary=True,
-                )
-                narrowing = [narrow["lq"] <= cast(source["lq"], real)]
-            else:
-                narrow = source
-                narrowing = []
-
-            if change[index] is None:
-                product = narrow["kq"] * mapping[index]["qp"]
-            else:
-                product = change[index]["kl"] * narrow["lq"] * mapping[index]["qp"]
-            return narrowing + [
-                converted["kp"]
-                <= product + interval * one["k"] * background[index]["p"]
+            return [
+                narrow["lp"] <= cast(source["lp"], real),
+                converted["kp"] <= change[index]["kl"] * narrow["lp"],
             ]
 
-        generator.addFamily(
-            f"{prefix}fromCoupledCanonical",
-            parameterSpaceFromRanges(sorted(canonical)),
-            fromCoupledCanonical,
-            target=target,
-        )
-
-
-def _add_trace_coupled_kernels(generator, aderdg, coupled, wide, precision, targets):
-    """Adds the family fromCoupledCanonical into the trace (see the top of this
-    file), over the index of the coupled family of the neighbor (see FAMILIES),
-    for the coupled families in `coupled` (see Plan), whose canonical forms are
-    of datatype `wide`: per face, the matrix coupling(family) maps the
-    quantities of the canonical form into the quantities of the cell; from a
-    damaged neighbor with one row more, the background stress it carries and
-    the cell does not, as in _add_coupled_kernels."""
-    real = Datatype.F64 if precision == "double" else Datatype.F32
-    assert real == wide or wide == Datatype.F64
-
-    trace = aderdg.faceTrace
-    converted = aderdg.faceTraceNeighbor
-    modes = aderdg.num2DBasisFunctions()
-    quantities = aderdg.numQuantities()
-
-    shape = {}
-    canonical = {}
-    coupling = {}
-    change = {}
-    for name, coupled_order in coupled.items():
-        index = FAMILIES.index(name)
-        coupled_count = total_extent(layout(RIEMANN_GROUPS[name]))
-        coupled_modes = num_face_bases(coupled_order)
-
-        shape[index] = (coupled_modes, coupled_count)
-        canonical[index] = _fused(
-            trace, f"coupledCanonicalTrace({index})", shape[index], datatype=wide
-        )
-        rows = coupled_count + 1 if name == DAMAGE else coupled_count
-        coupling[index] = Tensor(
-            f"coupling({index})", (rows, quantities), datatype=real
-        )
-        change[index] = (
-            _change_of_order(
-                aderdg, modes, coupled_modes, f"coupledChangeOfOrder({index})", real
+        if canonical:
+            generator.addFamily(
+                f"{prefix}fromCoupledCanonical",
+                parameterSpaceFromRanges(sorted(canonical)),
+                fromCoupledCanonical,
+                target=target,
             )
-            if coupled_modes != modes
-            else None
-        )
 
-    # for the background stress of a damaged neighbor, as in _add_coupled_kernels
-    if DAMAGE in coupled:
-        interval = Scalar("interval")
-        one = _fused_constant(trace, "faceOne", _face_one(aderdg), real)
-        damaged = FAMILIES.index(DAMAGE)
-        rows = coupling[damaged].shape()[0]
-        backgroundRow = np.zeros((rows,))
-        backgroundRow[rows - 1] = 1.0
-        pickBackground = Tensor(
-            "couplingBackgroundRow", (rows,), backgroundRow, datatype=real
-        )
-
-    for target in targets:
-        prefix = generate_kernel_name_prefix(target)
-
-        def fromCoupledCanonical(index):
-            source = canonical[index]
-            if real != wide:
-                narrow = _fused(
-                    trace,
-                    f"{prefix}narrowCoupledCanonicalTrace({index})",
-                    shape[index],
-                    datatype=real,
-                    temporary=True,
-                )
-                narrowing = [narrow["lq"] <= cast(source["lq"], real)]
-            else:
-                narrow = source
-                narrowing = []
-            # in the parametrisation of the neighbor, as a trace of its own the
-            # corrector reads through R
-            count = shape[index][1]
-            damaged = index == FAMILIES.index(DAMAGE)
-            matrix = (
-                coupling[index]["qp"].subslice("q", 0, count)
-                if damaged
-                else coupling[index]["qp"]
+        with aderdg.singleDefinitions(target == "gpu"):
+            generator.addFamily(
+                f"{prefix}coupledCorrector",
+                parameterSpaceFromRanges(range(4), sorted(operands)),
+                aderdg.interface.coupledCorrector,
+                target=target,
             )
-            if change[index] is None:
-                product = narrow["kq"] * matrix
-            else:
-                product = change[index]["kl"] * narrow["lq"] * matrix
-            if damaged:
-                # constant on the face, so that the reflection keeps it
-                product = (
-                    product
-                    + interval * one["k"] * pickBackground["q"] * coupling[index]["qp"]
-                )
-            return narrowing + [converted["kp"] <= product]
 
-        generator.addFamily(
-            f"{prefix}fromCoupledCanonical",
-            parameterSpaceFromRanges(sorted(canonical)),
-            fromCoupledCanonical,
-            target=target,
+    # what the setup of a face forms the background stress of a damaged side from
+    if any(operand["background"] for operand in operands.values()):
+        damaged = None if material == DAMAGE else FAMILIES.index(DAMAGE)
+        generator.add(
+            "backgroundVariables",
+            aderdg.interface.backgroundVariables(damaged),
+            target="cpu",
         )
 
 
@@ -1025,6 +874,19 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
             lambda name: boolean(name in plan.coupled and target in targets)
         )
 
+    correctors = corrector_families(aderdg, plan, material)
+
+    def coupled_correctors(target):
+        return per_family(
+            lambda name: boolean(name in correctors and target in targets)
+        )
+
+    backgrounds = per_family(
+        lambda name: boolean(
+            (name in plan.coupled or name in correctors)
+            and carries_background(material, name)
+        )
+    )
     coupled_orders = per_family(lambda name: str(plan.coupled.get(name, 0)))
     coupled_counts = per_family(
         lambda name: (
@@ -1072,11 +934,17 @@ def emit_header(aderdg, output_dir, key, plan, material, targets):
         f"  static constexpr std::array<bool, {families}> CoupledDevice = {coupled_kernels('gpu')};",
         f"  static constexpr std::array<std::size_t, {families}> CoupledCanonicalOrder = {coupled_orders};",
         f"  static constexpr std::array<std::size_t, {families}> CoupledCanonicalQuantities = {coupled_counts};",
-        "  // whether fromCoupledCanonical converts into what the corrector reads as the trace of a",
-        "  // neighbor of the configuration itself (a damaged solid, with its background stress; a",
-        "  // companion whose faces carry their flux at their points), rather than into the",
-        "  // contribution of the neighbor to the Godunov state",
-        f"  static constexpr bool CoupledIntoNeighborTrace = {boolean(into_trace(aderdg, material))};",
+        "  // whether a face towards another medium takes a corrector of its own (a companion, a",
+        "  // damaged solid), which reads what fromCoupledCanonical converts as the trace of the",
+        "  // neighbor, rather than as the contribution of the neighbor to the Godunov state",
+        f"  static constexpr bool CoupledCorrectors = {boolean(takes_correctors(aderdg))};",
+        "  // coupledCorrector, by the family of the neighbor, the one of the configuration included,",
+        "  // where an anisotropic solid may be the neighbor of an isotropic one",
+        f"  static constexpr std::array<bool, {families}> CorrectorHost = {coupled_correctors('cpu')};",
+        f"  static constexpr std::array<bool, {families}> CorrectorDevice = {coupled_correctors('gpu')};",
+        "  // by the family of the neighbor: whether a face takes the background stress of a damaged",
+        "  // solid on either side off the traces",
+        f"  static constexpr std::array<bool, {families}> CoupledBackground = {backgrounds};",
         "};",
         "",
         "} // namespace seissol::generated",

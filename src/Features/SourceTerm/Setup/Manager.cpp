@@ -123,9 +123,9 @@ void applyInverseJacobianWeight(const seissol::geometry::CellTransform& transfor
  * Computes mInvJInvPhisAtSources[i] = |J|^-1 * M_ii^-1 * phi_i(xi, eta, zeta),
  * where xi, eta, zeta is the point in the reference tetrahedron corresponding to x, y, z.
  *
- * A curved cell tests with the basis and weighs with J (see initializer::CurvedCell), so it takes
- * phi(xi, eta, zeta) through the inverse of its weight instead: M^-1 M_{1/J} M^-1 phi, with
- * M_{1/J} the mass matrix weighted with 1 / J at the points the operator is formed at.
+ * A cell that may be curved tests with the basis and weighs with J (see initializer::CurvedCell),
+ * so it takes phi(xi, eta, zeta) through the inverse of its weight instead: M^-1 M_{1/J} M^-1 phi,
+ * with M_{1/J} the mass matrix weighted with 1 / J at the points the operator is formed at.
  */
 template <typename Cfg>
 void computeMInvJInvPhisAtSources(
@@ -144,13 +144,12 @@ void computeMInvJInvPhisAtSources(
 
   // A point source is a delta in space, and in reference coordinates a delta divided by the
   // Jacobian determinant at the point; for a straight-sided cell that is six times its volume. A
-  // curved cell takes the delta through its weight instead, below.
-  const bool curved = MayBeCurved<Cfg> && elements[meshId].curved;
-  double jInv = 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
-  if (curved) {
-    jInv = 1.0;
-  } else if (mesh.geometryOrder() > 1) {
-    jInv = 1.0 / std::abs(transform->refToSpaceJacobian(xiEtaZeta).determinant());
+  // cell that may be curved takes the delta through its weight instead, below.
+  double jInv = 1.0;
+  if constexpr (!MayBeCurved<Cfg>) {
+    jInv = mesh.geometryOrder() > 1
+               ? 1.0 / std::abs(transform->refToSpaceJacobian(xiEtaZeta).determinant())
+               : 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
   }
 
   constexpr auto Variant = configIdOf<Cfg>();
@@ -163,9 +162,7 @@ void computeMInvJInvPhisAtSources(
   krnl.execute(Variant);
 
   if constexpr (MayBeCurved<Cfg>) {
-    if (curved) {
-      applyInverseJacobianWeight<Cfg>(*transform, mInvJInvPhisAtSources.data());
-    }
+    applyInverseJacobianWeight<Cfg>(*transform, mInvJInvPhisAtSources.data());
   }
 }
 

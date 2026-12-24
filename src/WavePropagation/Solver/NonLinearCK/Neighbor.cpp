@@ -13,6 +13,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
@@ -20,11 +21,12 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/NonLinearCK/Solver.h"
 #include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
-#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -52,6 +54,7 @@ template <typename Cfg>
 void Neighbor<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   correctorPrototype_.bindGlobals(*global.onHost);
   drPrototype_.bindGlobals(*global.onHost);
+  coupledCorrector_.setGlobalData(global);
   if constexpr (CurvedParameters<Cfg>) {
     weightAdjustPrototype_.bindGlobals(*global.onHost);
   }
@@ -67,12 +70,8 @@ template <typename Cfg>
 void Neighbor<Cfg>::computeNeighborsIntegral(
     LTS::Ref<Cfg>& data,
     const std::array<const real*, Cell::NumFaces>& neighborTraces,
-    const std::array<const real*, Cell::NumFaces>* coupledTraces) {
-  // a neighbor of another configuration comes converted into what the cell transports, as the
-  // trace of a neighbor of its own configuration (see kernels::CoupledIntoNeighborTrace), with the
-  // Godunov flux between the two materials in the matrices of the face: nothing comes apart
-  assert(coupledTraces == nullptr ||
-         std::ranges::all_of(*coupledTraces, [](const real* trace) { return trace == nullptr; }));
+    const std::array<const real*, Cell::NumFaces>* coupledTraces,
+    double timeStepWidth) {
   assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
 
   const auto& cellInformation = data.template get<LTS::CellInformation>();
@@ -97,6 +96,11 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
       continue;
     }
 
+    if (coupledTraces != nullptr && (*coupledTraces)[face] != nullptr) {
+      // a neighbor of another medium: the face has a corrector of its own, below
+      continue;
+    }
+
     // The flux of the face, from the two traces: a face without a neighbour reads a trace of zeros
     // there (LTS::ZeroFaceTrace), so that its own pair, into which its ghost rule is folded, is all
     // it applies, scaled with its own bound.
@@ -115,6 +119,10 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
       krnl.fluxDissipationShear = neighboringIntegration.specific.nAmNm1Shear[face];
     }
     krnl.execute(face);
+  }
+  if (coupledTraces != nullptr) {
+    coupledCorrector_.apply(
+        data, *coupledTraces, timeStepWidth, [&](auto& krnl) { krnl.Q = update; });
   }
 
   real* dofs = data.template get<LTS::Dofs>();
@@ -137,7 +145,8 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 template <typename Cfg>
 void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime,
+    SEISSOL_GPU_PARAM double timeStepWidth) {
 #ifdef ACL_DEVICE
   static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
                 *seissol::recording::DrFaceRelations::Count);
@@ -177,6 +186,11 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
             SEISSOL_OFFSET(NeighborData, specific) +
             SEISSOL_ARRAY_OFFSET(NonLinearNeighborData<Cfg>, nAmNm1Shear, face);
       });
+
+  // the faces towards another medium, which are in batches of their own
+  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, [](auto& krnl, auto& entry) {
+    krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
+  });
 
   // the flux the fault imposes on its faces, as the linear solvers lift it; the face relations of
   // one face are different cells
@@ -229,20 +243,23 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
 
 template <typename Cfg>
 std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
-    const std::array<FaceType, Cell::NumFaces>& faceTypes,
+    const CellLocalInformation& cellInformation,
     const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const {
-  PerformanceEstimate estimate;
+  PerformanceEstimate estimate =
+      kernels::faceCorrectorMetrics<Cfg>(cellInformation, Solver<Cfg>::CorrectsFaultFaces);
   PerformanceEstimate drEstimate;
   std::uint64_t reals = 2 * tensor::Q<Cfg>::size();
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (faceTypes[face] == FaceType::DynamicRupture) {
+    if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
       drEstimate += PerformanceEstimate::fromKernel<dynamicRupture::kernel::nodalFlux<Cfg>>(
           cellDrMapping[face].side, cellDrMapping[face].faceRelation);
       continue;
     }
-    estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face);
-    // the two traces and the pair of the face, in two parts
-    reals += 2 * Solver<Cfg>::FaceTraceSize + 3 * tensor::AplusT<Cfg>::size();
+    // the two traces, and the pair of the face, in two parts, or what a corrector of its own takes
+    std::size_t family = 0;
+    reals += 2 * Solver<Cfg>::FaceTraceSize + (coupledFace<Cfg>(cellInformation, face, &family)
+                                                   ? couplingSize<Cfg>(family)
+                                                   : 3 * tensor::AplusT<Cfg>::size());
   }
   if constexpr (CurvedParameters<Cfg>) {
     // and the inverse of the mass matrix weighed with J, applied to what the faces lifted

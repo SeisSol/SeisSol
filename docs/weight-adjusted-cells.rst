@@ -20,8 +20,9 @@ whole cell, and the cell multiplies what reaches the other side of the jump with
 the material there. A cell whose material spreads too far is therefore
 *weight-adjusted* (Chan, Hewett and Warburton 2017): its faces lift the flux
 without the material, and the cell applies the material once all of them are in,
-at its sample points. This page says what that is, which cells take it, what it
-costs, and what is not done yet.
+at its sample points. This page says what that is, which cells take it and what it
+costs. The faces of some cells have no other form, so that these are
+weight-adjusted whatever their material does (see :doc:`interface-flux`).
 
 When the plain lift grows
 -------------------------
@@ -147,10 +148,11 @@ A weight-adjusted cell
   it is contracted with that changes (``fluxScalarsOfNode``). The scalars a face
   carries keep their positions. Two of them become zero: without material the
   flux of a face reaches no transverse normal strain, which only the weight turns
-  into stress, inside the cell. The same goes for a face whose flux is one matrix
-  per side, as the one of a poroelastic medium is (``liftedCoefficientMatrix``),
-  for the lift of a fault face and for the boundary conditions that apply a
-  matrix per face;
+  into stress, inside the cell. The same goes for the lift of a fault face and for
+  the boundary conditions that apply a matrix per face
+  (``liftedCoefficientMatrix``); the faces that state their flux in the traction
+  and the velocity, among them all of an anisotropic and of a poroelastic
+  companion, lift without the material anyway (see :doc:`interface-flux`);
 * collects those lifts in a buffer of its own (``LTS::FluxBuffer``), which the
   local integral clears and the neighbour integral finishes. The buffer has the
   shape of what the faces lift into: the field, or for the solver that keeps the
@@ -185,13 +187,19 @@ weight to the batch (``gpu_weightAdjust``).
 Which cells, and their time step
 --------------------------------
 
-``weightadjustedratio`` in ``&equations`` decides first: a cell may be
+Weight-adjusted whatever their material does are the cells of the companions of an
+anisotropic and of a poroelastic solid, those of every companion with curved cells,
+and in the others the ones with a face towards another kind of medium. The rest are
+where their material asks for it.
+
+``weightadjustedratio`` in ``&equations`` decides that first: a cell may be
 weight-adjusted where its impedances spread by more than that ratio over the
 points its material is asked at -- the largest ratio between two of its P
 impedances, or between two of its S impedances at points that carry shear
 (``ImpedanceSpread``). An anisotropic medium gives the impedances of its
 isotropic average there, from the means of its normal and of its shear
-constants. It is 2 by default in a build that can do it, and 0 adjusts no cell.
+constants. It is 2 by default in a build that can do it, and 0 adjusts no cell for
+its material.
 The decision is taken where the time step of a cell is, and carried with it
 through the partitioning.
 
@@ -372,6 +380,12 @@ order 3, 1 at orders 4 and 6, 1.2 at order 5. Orders 2, 7 and 8 are not measured
 and take the smallest, 1 (``weightAdjustedTimestepScale``). The shear waves of an
 elastic medium count the same way, weighed with their speed against the fastest
 P wave. Where the material only varies smoothly, that is more than needed.
+
+A cell that is weight-adjusted whatever its material does keeps the time step of
+its wave speeds as long as its impedances spread by no more than 1.5, the smallest
+:math:`c` of the table (``UnshortenedSpread``); from there on, it is shortened as
+that of the others, also where ``weightadjustedratio`` adjusts no cell for its
+material.
 
 End to end
 ----------

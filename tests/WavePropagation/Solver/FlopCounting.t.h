@@ -9,9 +9,12 @@
 
 #include "Alignment.h"
 #include "Config.h"
+#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Typedefs.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -23,6 +26,16 @@
 #include <cstddef>
 
 namespace seissol::unit_test {
+
+/// What the neighbor integral reads of a cell of the configuration `Cfg` whose faces are all of the
+/// type `faceType`, next to cells of the same configuration.
+template <typename Cfg>
+CellLocalInformation uniformCell(FaceType faceType) {
+  CellLocalInformation cell;
+  cell.faceTypes.fill(faceType);
+  cell.neighborConfigIds.fill(configIdOf<Cfg>());
+  return cell;
+}
 
 // ---------------------------------------------------------------------------
 // Spacetime (ADER) flops and bytes
@@ -127,12 +140,9 @@ TEST_CASE_TEMPLATE("Neighbor metrics all Regular" * doctest::test_suite("kernel"
                    SEISSOL_CONFIG_TYPES) {
   const kernels::Neighbor<Cfg> neighbor;
 
-  std::array<FaceType, Cell::NumFaces> faceTypes{};
-  faceTypes.fill(FaceType::Regular);
-
   const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
 
-  const auto [metric, metricDR] = neighbor.metrics(faceTypes, drMapping);
+  const auto [metric, metricDR] = neighbor.metrics(uniformCell<Cfg>(FaceType::Regular), drMapping);
 
   SUBCASE("Metrics are positive") {
     CHECK(metric.nonzeroFlop > 0);
@@ -156,12 +166,10 @@ TEST_CASE_TEMPLATE_DEFINE("Neighbor metrics with DR faces" * doctest::test_suite
                           NeighborMetricsDR) {
   const kernels::Neighbor<Cfg> neighbor;
 
-  std::array<FaceType, Cell::NumFaces> faceTypes{};
-  faceTypes.fill(FaceType::DynamicRupture);
-
   const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
 
-  const auto [metric, metricDR] = neighbor.metrics(faceTypes, drMapping);
+  const auto [metric, metricDR] =
+      neighbor.metrics(uniformCell<Cfg>(FaceType::DynamicRupture), drMapping);
 
   SUBCASE("DR metrics are positive") {
     CHECK(metricDR.nonzeroFlop > 0);
@@ -173,9 +181,8 @@ TEST_CASE_TEMPLATE_DEFINE("Neighbor metrics with DR faces" * doctest::test_suite
   SUBCASE("DR hardware >= nonzero") { CHECK(metricDR.hardwareFlop >= metricDR.nonzeroFlop); }
 
   SUBCASE("A fault face takes the corrector unless the fault subtracts the own trace") {
-    std::array<FaceType, Cell::NumFaces> faceTypesReg{};
-    faceTypesReg.fill(FaceType::Regular);
-    const auto [metricReg, metricRegDR] = neighbor.metrics(faceTypesReg, drMapping);
+    const auto [metricReg, metricRegDR] =
+        neighbor.metrics(uniformCell<Cfg>(FaceType::Regular), drMapping);
     if constexpr (!FaultSubtractsOwnTrace<Cfg> && kernels::CorrectsFaultFaces<Cfg>) {
       // the corrector of a fault face takes off the normal flux of the cell's own trace
       // (appliesFaceCorrector)
@@ -214,7 +221,8 @@ TEST_CASE_TEMPLATE("Kernel flop ordering: Ader < Local < Neighbor" * doctest::te
 
   const kernels::Neighbor<Cfg> neighbor;
   const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
-  const auto [neighborMetrics, drMetrics] = neighbor.metrics(faceTypes, drMapping);
+  const auto [neighborMetrics, drMetrics] =
+      neighbor.metrics(uniformCell<Cfg>(FaceType::Regular), drMapping);
 
   // All three kernels should have non-trivial cost: each computes every degree of freedom of the
   // cell at least once. Beyond that, the cost depends on the configuration; in order 2, the ADER

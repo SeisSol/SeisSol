@@ -105,7 +105,7 @@ void postMeshread(seissol::geometry::MeshReader& meshReader,
   logInfo() << "Exchanging ghostlayer metadata.";
   meshReader.exchangeGhostlayerMetadata();
   // the companions the cells compute in, once their neighbours are known
-  seissol::initializer::closeVariants(meshReader);
+  seissol::initializer::closeVariants(meshReader, seissolInstance.parameters().runConfigs);
 
   meshReader.linearizeGhostlayer();
 
@@ -345,8 +345,6 @@ void readMeshPUML(const seissol::initializer::parameters::SeisSolParameters& sei
       .weightAdjustedCostShares = AnyWeightAdjustable
                                       ? seissol::solver::weightAdjustedCostShares(configs)
                                       : std::vector<double>{},
-      .curvedCostShares =
-          AnyCurvilinear ? seissol::solver::curvedCostShares(configs) : std::vector<double>{},
       .ltsUnsupportedMaterial =
           seissol::initializer::ltsUnsupportedMaterial(seissolParams.runConfigs)};
 

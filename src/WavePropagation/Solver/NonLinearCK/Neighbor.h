@@ -13,6 +13,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/Neighbor.h"
 
 #ifdef ACL_DEVICE
@@ -25,24 +26,25 @@ namespace seissol::kernels::solver::nonlinearck {
 
 /// The corrector of every face of a damaged cell: the flux of the face, formed from the cell's own
 /// trace of what it transports and the one its neighbour wrote there (a trace of zeros where there
-/// is no neighbour, whose ghost rule the pair of the face carries), and the flux a fault imposes
-/// on its faces.
+/// is no neighbour, whose ghost rule the pair of the face carries), the flux a fault imposes on its
+/// faces, and on the faces towards another medium the corrector of their own (CoupledCorrector).
 template <typename Cfg>
 class Neighbor : public NeighborKernel<Cfg> {
   public:
   using real = Real<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
-  void computeNeighborsIntegral(
-      LTS::Ref<Cfg>& data,
-      const std::array<const real*, Cell::NumFaces>& neighborTraces,
-      const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
+  void computeNeighborsIntegral(LTS::Ref<Cfg>& data,
+                                const std::array<const real*, Cell::NumFaces>& neighborTraces,
+                                const std::array<const real*, Cell::NumFaces>* coupledTraces,
+                                double timeStepWidth) override;
 
   void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
-                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+                                       seissol::parallel::runtime::StreamRuntime& runtime,
+                                       double timeStepWidth) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
-      metrics(const std::array<FaceType, Cell::NumFaces>& faceTypes,
+      metrics(const CellLocalInformation& cellInformation,
               const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const override;
 
   private:
@@ -51,6 +53,8 @@ class Neighbor : public NeighborKernel<Cfg> {
 
   kernel::faceCorrector<Cfg> correctorPrototype_;
   dynamicRupture::kernel::nodalFlux<Cfg> drPrototype_;
+  // the faces towards another medium
+  CoupledCorrectorT<Cfg> coupledCorrector_;
   // the inverse of the mass matrix weighed with the Jacobian determinant, which a cell that may be
   // curved applies to what its faces lifted (CurvedParameters)
   std::conditional_t<CurvedParameters<Cfg>, kernel::damageWeightAdjust<Cfg>, NoKernel>

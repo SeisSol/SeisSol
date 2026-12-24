@@ -20,7 +20,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <optional>
 #include <type_traits>
 #include <vector>
 #include <yateto.h>
@@ -57,7 +56,7 @@
  * other quantities in the Godunov state of a cell are those of the cell.
  *
  * A damaged solid meets the others as a solid of its undamaged moduli, with the stress it evaluates
- * and its velocity (see CanonicalQuantitiesOf); the state at such a face is exact for it as long as
+ * and its velocity (see CoupledQuantitiesOf); the state at such a face is exact for it as long as
  * it is undamaged there.
  */
 namespace seissol::model {
@@ -108,49 +107,22 @@ InterfaceImpedance faceImpedance(const MaterialT& material) {
   return impedance;
 }
 
-/// A material of the medium of `own` with the impedances of the neighbor `neighbor` at a face, in
-/// place of the neighbor in the Godunov state of a face whose flux takes a material of one medium
-/// on both sides (a companion whose faces carry their flux at their points, see
-/// initializer::initializeCellLocalMatrices). The state at a face between two isotropic half
-/// spaces depends on their impedances alone, the normal one and the shear one (see
-/// interfaceGodunov), so the neighbor becomes a half space of the medium of `own`, whose other
-/// parameters it keeps, with the density of the neighbor and the moduli that give its impedances:
-/// a fluid has no shear impedance, so as a solid it has no shear modulus, and a solid as a fluid
-/// keeps its normal impedance. Empty where the neighbor is no such half space: an anisotropic
-/// solid, whose impedance couples the directions of the face, and a poroelastic solid next to a
-/// fluid, which meet in the pore pressure and the filtration as well. A solid without pores seals
-/// the face and meets the frame of a poroelastic solid, whose impedance couples its normal
-/// traction to the filtration that stops there: that part of the impedance comes with the trace of
-/// the neighbor, which the companion converts (see initializer::initializeCellLocalMatrices).
+/// The neighbor `neighbor` at a face as a material of the medium of `own`, for a flux that takes
+/// one medium on both sides (initializer::fluxScalarsOfNode). Both are isotropic solids or both
+/// fluids, of which the state at a face reads the density and the moduli alone (faceImpedance); the
+/// other parameters are those of `own`.
 template <typename MaterialT, typename NeighborT>
-std::optional<MaterialT> equivalentFaceMaterial(const MaterialT& own, const NeighborT& neighbor) {
-  constexpr bool OwnFluid = std::is_same_v<RiemannQuantitiesOf<MaterialT>, AcousticMaterial>;
-  if constexpr (std::is_same_v<RiemannMaterialOf<NeighborT>, AnisotropicMaterial> ||
-                (OwnFluid && std::is_same_v<RiemannQuantitiesOf<NeighborT>, PoroElasticMaterial>)) {
-    return std::nullopt;
-  } else {
-    const InterfaceImpedance impedance = faceImpedance(neighbor);
-    const double normal = impedance(0, 0);
-    const double shear = impedance(1, 1);
-    // isotropic in the face: no coupling between its directions, the same shear both ways
-    const Eigen::Matrix3d block = impedance.topLeftCorner<3, 3>();
-    const double scale = block.cwiseAbs().maxCoeff();
-    Eigen::Matrix3d offDiagonal = block;
-    offDiagonal.diagonal().setZero();
-    if (offDiagonal.cwiseAbs().maxCoeff() > 1e-12 * scale ||
-        std::abs(impedance(2, 2) - shear) > 1e-12 * scale) {
-      return std::nullopt;
-    }
-    MaterialT equivalent = own;
-    equivalent.rho = neighbor.rho;
-    if constexpr (OwnFluid) {
-      equivalent.lambda = normal * normal / neighbor.rho;
-    } else {
-      equivalent.mu = shear * shear / neighbor.rho;
-      equivalent.lambda = normal * normal / neighbor.rho - 2 * equivalent.mu;
-    }
-    return equivalent;
+MaterialT asMediumOf(const MaterialT& own, const NeighborT& neighbor) {
+  static_assert(std::is_same_v<RiemannMaterialOf<MaterialT>, RiemannMaterialOf<NeighborT>> &&
+                    !std::is_same_v<RiemannMaterialOf<MaterialT>, AnisotropicMaterial>,
+                "both are isotropic solids, or both fluids");
+  MaterialT material = own;
+  material.rho = neighbor.rho;
+  material.lambda = neighbor.lambda;
+  if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, ElasticMaterial>) {
+    material.mu = neighbor.mu;
   }
+  return material;
 }
 
 /// The hydraulic conductance of one side of a face of a cell of the material `material`: zero for
@@ -160,7 +132,7 @@ std::optional<MaterialT> equivalentFaceMaterial(const MaterialT& own, const Neig
 template <typename MaterialT>
 double sideConductance(const MaterialT& material, bool regionBoundary) {
   constexpr auto Unbounded = std::numeric_limits<double>::infinity();
-  if constexpr (std::is_same_v<CanonicalQuantitiesOf<MaterialT>, ElasticMaterial>) {
+  if constexpr (std::is_same_v<CoupledQuantitiesOf<MaterialT>, ElasticMaterial>) {
     return 0;
   } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, AcousticMaterial>) {
     return Unbounded;
@@ -192,7 +164,7 @@ inline double seriesConductance(double first, double second) {
 /// fluid the mean normal stress, its pressure (see the top of this file).
 template <typename MaterialT>
 Eigen::MatrixXd interfaceIn() {
-  constexpr auto Groups = CanonicalQuantitiesOf<MaterialT>::PrimaryGroups;
+  constexpr auto Groups = CoupledQuantitiesOf<MaterialT>::PrimaryGroups;
   constexpr auto Traction = roleOffset(Groups, FaceRole::Traction);
   constexpr auto Velocity = roleOffset(Groups, FaceRole::Velocity);
   Eigen::MatrixXd in = Eigen::MatrixXd::Zero(8, totalExtent(Groups));
@@ -221,7 +193,7 @@ Eigen::MatrixXd interfaceIn() {
 /// the frame plus the filtration (see the top of this file).
 template <typename MaterialT>
 Eigen::MatrixXd interfaceOut() {
-  constexpr auto Groups = CanonicalQuantitiesOf<MaterialT>::PrimaryGroups;
+  constexpr auto Groups = CoupledQuantitiesOf<MaterialT>::PrimaryGroups;
   if constexpr (roleKind(Groups, FaceRole::Traction) == QuantityKind::Scalar) {
     constexpr auto Traction = roleOffset(Groups, FaceRole::Traction);
     constexpr auto Velocity = roleOffset(Groups, FaceRole::Velocity);
@@ -246,6 +218,24 @@ struct InterfaceGodunov {
   InterfaceMap neighbor;
 };
 
+/// The conductance of a face without a skin.
+inline constexpr double Unsealed = std::numeric_limits<double>::infinity();
+
+/// The inverse of the impedance `impedance` of the traction and the velocity at a face, or of a sum
+/// of two, on the directions it has an impedance in, and zero on the others: a medium without shear
+/// stiffness carries no shear traction, so that the velocity along the face that comes with none
+/// stays free, and stays zero here.
+inline Eigen::Matrix3d impedanceInverse(const Eigen::Matrix3d& impedance) {
+  constexpr double Vanishing = 1e-12;
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(impedance);
+  Eigen::Vector3d inverse = solver.eigenvalues();
+  const double largest = inverse.maxCoeff();
+  for (int i = 0; i < 3; ++i) {
+    inverse(i) = inverse(i) > Vanishing * largest ? 1 / inverse(i) : 0.0;
+  }
+  return solver.eigenvectors() * inverse.asDiagonal() * solver.eigenvectors().transpose();
+}
+
 /// The state at a face between half spaces of the impedances `zLocal` (the cell) and `zNeighbor`,
 /// with a skin of the conductance `conductance` between them (see the top of this file).
 inline InterfaceGodunov interfaceGodunov(const InterfaceImpedance& zLocal,
@@ -255,7 +245,7 @@ inline InterfaceGodunov interfaceGodunov(const InterfaceImpedance& zLocal,
   InterfaceImpedance w = InterfaceImpedance::Zero();
   if (conductance == 0) {
     // sealed: no filtration, and the pore pressures of both sides apart
-    w.topLeftCorner<3, 3>() = sum.topLeftCorner<3, 3>().inverse();
+    w.topLeftCorner<3, 3>() = impedanceInverse(sum.topLeftCorner<3, 3>());
   } else if (std::isinf(conductance)) {
     w = sum.inverse();
   } else {
@@ -324,9 +314,9 @@ Eigen::MatrixXd coupledNeighborMap(const CoupledGodunov& godunov,
                                    const CoordinateT& tangent1,
                                    const CoordinateT& tangent2) {
   const auto toGlobal = quantityRotation<false>(
-      CanonicalQuantitiesOf<MaterialT>::PrimaryGroups, normal, tangent1, tangent2);
+      CoupledQuantitiesOf<MaterialT>::PrimaryGroups, normal, tangent1, tangent2);
   const auto toFace = quantityRotation<true>(
-      CanonicalQuantitiesOf<NeighborT>::PrimaryGroups, normal, tangent1, tangent2);
+      CoupledQuantitiesOf<NeighborT>::PrimaryGroups, normal, tangent1, tangent2);
   return (toGlobal * godunov.neighbor * toFace).transpose();
 }
 

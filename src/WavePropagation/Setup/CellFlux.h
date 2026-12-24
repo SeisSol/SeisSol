@@ -66,6 +66,17 @@ void toCorrectorForm(ViewT& godunovLocal) {
 constexpr bool hasExteriorOperator(FaceType faceType) { return faceType != FaceType::FreeSurface; }
 
 /**
+ * Whether a boundary condition of this type builds a state outside the cell. That operator takes it
+ * into the flux with the one material of the cell; the part of the cell's own side then takes the
+ * same one, also where the material varies along the face. With two materials, a state that is the
+ * same on both sides of the face would change.
+ */
+constexpr bool buildsExteriorState(FaceType faceType) {
+  return faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet ||
+         faceType == FaceType::Analytical;
+}
+
+/**
  * The transposed coefficient matrix of the face normal a side of a cell of the configuration `Cfg`
  * lifts its flux with: the one of its material, or the one without material where the cell applies
  * the inverse weight of its medium after the lift (see WeightAdjustable).

@@ -15,7 +15,8 @@ drift in the numerics is visible in a handful of numbers.
 
 The meshes are generated rather than checked in: the specification is text, the
 HDF5 file is a build artifact. A generated mesh can be parameterised (skew,
-fault plane, periodicity, cell ordering), which a checked-in binary cannot.
+fault plane, periodicity, cell ordering, curved cells), which a checked-in binary
+cannot.
 
 Cell ordering matters: PUML's ``none`` partitioner keeps the contiguous
 distribution implied by the file order, so the order chosen here fully
@@ -115,12 +116,15 @@ class Spec:
     # them from the origin to the far end, in place of equal spacing: pairs of
     # an axis and the coordinates
     planes: tuple = ()
-    # cells of the second order, curved: every node -- the vertices and the
-    # midpoints of the edges -- moved by this times the smallest edge of the box
-    # times a smooth field periodic over the box (see curve_field), written as
-    # PUMGen writes a mesh of gmsh of a higher order. 0 keeps the cells straight
-    # and of the first order.
-    curve: float = 0.0
+    # the amplitude of a smooth displacement of the whole mesh, as a fraction of
+    # its size along each axis, which curves the edges and the faces of the
+    # cells (see _bend). The file then gives every cell as a tetrahedron of the
+    # second order, by the midpoints of its edges on top of its vertices; 0
+    # leaves the cells straight.
+    bend: float = 0.0
+    # whether a fault plane and the outer planes bend with the cells whatever
+    # condition they have; without, only free surfaces do (see _bend)
+    bend_planes: bool = False
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -219,13 +223,14 @@ PRESETS = {
         periodic=(True, True, True),
         group_splits=(("x", None),),
     ),
-    # periodic324 with its cells curved, by up to 2 on the 100 of the box, for a
-    # build with CURVILINEAR: the box is still periodic, its faces curved
-    "periodic324-curved": Spec(
-        name="periodic324-curved",
-        cells=(6, 3, 3),
+    # periodic162 with another medium in the half x > 0 (group 2), for what two
+    # media in contact do without any outer boundary
+    "periodic216-halves": Spec(
+        name="periodic216-halves",
+        cells=(4, 3, 3),
+        size=(400.0 / 3.0, 100.0, 100.0),
+        group_splits=(("x", None),),
         periodic=(True, True, True),
-        curve=0.02,
     ),
     # a periodic column along x, for Riemann problems along x whose waves stay
     # clear of each other for a while (see damageriemann.py)
@@ -371,23 +376,6 @@ PRESETS["fault1d-lts"] = replace(
     planes=(("x", (-48.0, -8.0, 0.0, 8.0, 48.0)),),
 )
 
-# fault1d with its cells curved, by up to 2 on the 100 of the box, for a build
-# with CURVILINEAR: the fault plane and the outflow planes bend (see curve_field,
-# which moves a plane x = const along x by an amount that depends on y and z)
-PRESETS["fault1d-curved"] = replace(
-    PRESETS["fault1d"], name="fault1d-curved", curve=0.02
-)
-# and periodic across the fault as well, with no boundary: a uniform stress has no
-# divergence there, so a locked fault in it has to leave it as it is, wherever its
-# lift and the faces of the curved cells around it agree
-PRESETS["fault1d-periodic-curved"] = replace(
-    PRESETS["fault1d"],
-    name="fault1d-periodic-curved",
-    boundary=(),
-    periodic=(True, True, True),
-    curve=0.02,
-)
-
 # box48-relabel with a layer of thin cells, which local time stepping puts in a
 # cluster of their own, as those of fault1d-lts.
 PRESETS["box48-lts"] = replace(
@@ -428,6 +416,29 @@ for _name, _rotation in TURNED.items():
 del _name, _rotation
 
 
+# meshes of curved cells, for the configurations that hold them (CURVILINEAR):
+# the surfaces between the groups and the free surfaces of mat48 are curved as
+# well, a fault and the outflow planes about it stay planes
+BENT = ("mat48", "periodic162", "periodic324", "periodic216-halves", "fault1d")
+for _name in BENT:
+    PRESETS[f"{_name}-bent"] = replace(PRESETS[_name], name=f"{_name}-bent", bend=0.03)
+del _name
+
+# the fault and the outflow planes of fault1d bent with their cells
+PRESETS["fault1d-curved"] = replace(
+    PRESETS["fault1d-bent"], name="fault1d-curved", bend_planes=True
+)
+# and periodic across the fault as well, with no boundary: a uniform stress has no
+# divergence there, so a locked fault in it has to leave it as it is, wherever its
+# lift and the faces of the curved cells around it agree
+PRESETS["fault1d-periodic-curved"] = replace(
+    PRESETS["fault1d-curved"],
+    name="fault1d-periodic-curved",
+    boundary=(),
+    periodic=(True, True, True),
+)
+
+
 # --------------------------------------------------------------------------
 # construction
 # --------------------------------------------------------------------------
@@ -442,42 +453,9 @@ class Mesh:
     tags: np.ndarray  # (nc, 4) int, in PUML face order
     groups: np.ndarray  # (nc,) int
     identify: np.ndarray = None  # (nv,) int, only for periodic meshes
-    # (nc, 6, 3) float64, the nodes of a cell of the second order beyond its
-    # vertices in the order of gmsh, only for curved meshes (Spec.curve)
-    nodes: np.ndarray = None
-
-
-# the edges of a tetrahedron in the order of gmsh, each from its first vertex to
-# its second: the nodes of a cell of the second order beyond its vertices
-GMSH_EDGES = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
-
-
-def curve_field(points, lower, size, amplitude):
-    """The field the nodes of a curved mesh are moved by: `amplitude` times
-    the smallest edge of the box times
-
-        (sin(2 pi y + 0.3) cos(2 pi z), cos(2 pi x - 0.2) sin(2 pi z + 0.5),
-         sin(2 pi x + 0.7) cos(2 pi y - 0.4))
-
-    in the coordinates of the box scaled to the unit cube. No component depends
-    on its own coordinate, so a plane x = const moves along x by an amount that
-    depends on y and z alone: the planes at the two ends of a periodic box stay
-    translates of each other, and become curved."""
-    size = np.asarray(size, dtype=np.float64)
-    u = 2.0 * np.pi * (points - np.asarray(lower, dtype=np.float64)) / size
-    x, y, z = u[:, 0], u[:, 1], u[:, 2]
-    return (
-        amplitude
-        * size.min()
-        * np.stack(
-            [
-                np.sin(y + 0.3) * np.cos(z),
-                np.cos(x - 0.2) * np.sin(z + 0.5),
-                np.sin(x + 0.7) * np.cos(y - 0.4),
-            ],
-            axis=1,
-        )
-    )
+    # (nc, 6, 3) float64, the midpoints of the edges in the order of gmsh, only
+    # for meshes with curved cells
+    midpoints: np.ndarray = None
 
 
 def _jitter(index, axis, seed):
@@ -586,6 +564,50 @@ def _vertices(spec):
                 coords[vertex, axis] += spec.skew * spacing[axis] * offset
 
     return coords, lattice
+
+
+# The pairs of vertices whose edges the midpoints of a tetrahedron of the second
+# order lie on, in the order of gmsh, in which a mesh file gives them.
+GMSH_EDGES = ((0, 1), (1, 2), (2, 0), (3, 0), (3, 2), (3, 1))
+
+# The phases of the displacement along each axis (rows) with the position along
+# the other two, so that it is zero at none of the vertices.
+BEND_PHASES = ((0.0, 0.4, 1.7), (2.3, 0.0, 0.9), (1.2, 2.9, 0.0))
+
+
+def _bend(spec, points):
+    """The points of a mesh moved by its smooth displacement (Spec.bend): along
+    each axis by a wave over the other two, of a period of the size of the mesh,
+    so that both ends of a periodic mesh move alike. Free surfaces, and what
+    lies inside the mesh, bend along; a fault plane and an outer plane with
+    another condition stay planes, unless they are to bend as well
+    (Spec.bend_planes)."""
+    size = np.asarray(spec.size, dtype=np.float64)
+    position = (points - np.asarray(spec.resolved_origin())) / size
+    tags = spec.boundary_tags()
+    faults = _normalise_planes(spec, spec.faults)
+    bending = (FACE_TYPES["regular"], FACE_TYPES["free-surface"])
+    moved = np.array(points, dtype=np.float64)
+    for axis, name in enumerate(AXES):
+        displacement = np.full(points.shape[0], spec.bend * size[axis])
+        for other in range(3):
+            if other != axis:
+                displacement *= np.sin(
+                    2.0 * np.pi * position[:, other] + BEND_PHASES[axis][other]
+                )
+        still = []
+        if not spec.bend_planes:
+            still = [index / spec.cells[axis] for of, index in faults if of == axis]
+            if not all(tags[f"{name}{end}"] in bending for end in ("min", "max")):
+                displacement *= np.sin(np.pi * position[:, axis])
+                still += [0.0, 1.0]
+        for plane in still:
+            if 0.0 < plane < 1.0:
+                displacement *= np.sin(2.0 * np.pi * (position[:, axis] - plane))
+            # exactly, where the sine rounds
+            displacement[np.abs(position[:, axis] - plane) < 1e-12] = 0.0
+        moved[:, axis] += displacement
+    return moved
 
 
 def _vertex_ids(spec):
@@ -774,27 +796,22 @@ def build(spec):
     identify = _assign_identify(spec, lattice)
     if classes is not None:
         identify = classes[identify]
+    midpoints = None
+    if spec.bend:
+        ends = np.array(GMSH_EDGES)
+        # both cells of an edge take the same midpoint, in whichever direction
+        # each of them has it
+        straight = 0.5 * (
+            coords[connect[:, ends[:, 0]]] + coords[connect[:, ends[:, 1]]]
+        )
+        midpoints = _bend(spec, straight.reshape(-1, 3)).reshape(straight.shape)
+        coords = _bend(spec, coords)
     if spec.rotation:
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
         coords = coords @ spec.rotation_matrix().T
-    nodes = None
-    if spec.curve:
-        if spec.rotation:
-            raise ValueError(f"{spec.name}: a curved mesh is not rotated")
-        lower = spec.resolved_origin()
-        midpoints = np.stack(
-            [
-                0.5 * (coords[connect[:, a]] + coords[connect[:, b]])
-                for a, b in GMSH_EDGES
-            ],
-            axis=1,
-        )
-        flat = midpoints.reshape(-1, 3)
-        nodes = (flat + curve_field(flat, lower, spec.size, spec.curve)).reshape(
-            midpoints.shape
-        )
-        coords = coords + curve_field(coords, lower, spec.size, spec.curve)
+        if midpoints is not None:
+            midpoints = midpoints @ spec.rotation_matrix().T
     return Mesh(
         spec=spec,
         coords=coords,
@@ -803,7 +820,7 @@ def build(spec):
         tags=_assign_tags(spec, connect, lattice),
         groups=_assign_groups(spec, cubes),
         identify=identify,
-        nodes=nodes,
+        midpoints=midpoints,
     )
 
 
@@ -920,18 +937,20 @@ def write(mesh, path):
         else:
             handle.create_dataset("identify", data=mesh.identify.astype(np.uint64))
             handle.attrs.create("topology-format", "identify-vertex", dtype=ascii_str)
-        if mesh.nodes is not None:
-            # as PUMGen writes the cells of a mesh of gmsh of a higher order
-            cells, count = mesh.nodes.shape[0], mesh.nodes.shape[1]
+        if mesh.midpoints is not None:
+            # the order of every cell and its nodes beyond the vertices, one cell
+            # after the other, each from where the offsets say (see
+            # docs/curvilinear-elements.rst)
+            cells, values = mesh.midpoints.shape[0], mesh.midpoints[0].size
+            handle.create_dataset("order", data=np.full(cells, 2, dtype=np.uint8))
             nodes = handle.create_dataset(
-                "geometry_ho", data=mesh.nodes.reshape(-1).astype(np.float64)
+                "geometry_ho", data=mesh.midpoints.astype(np.float64).reshape(-1)
             )
             nodes.attrs.create("node-ordering", "gmsh", dtype=ascii_str)
             handle.create_dataset(
                 "geometry_ho_offsets",
-                data=np.arange(cells + 1, dtype=np.uint64) * np.uint64(3 * count),
+                data=(np.arange(cells + 1) * values).astype(np.uint64),
             )
-            handle.create_dataset("order", data=np.full(cells, 2, dtype=np.uint8))
     return path
 
 
@@ -973,15 +992,15 @@ def manifest(mesh, mesh_path):
     numerics.
     """
     digests = {}
-    arrays = [
+    datasets = [
         ("connect", mesh.connect.astype(np.uint64)),
         ("geometry", mesh.coords.astype(np.float64)),
         ("group", mesh.groups.astype(np.int32)),
         ("boundary", encode_boundary(mesh.tags, mesh.spec.boundary_format)),
     ]
-    if mesh.nodes is not None:
-        arrays.append(("geometry_ho", mesh.nodes.reshape(-1).astype(np.float64)))
-    for name, array in arrays:
+    if mesh.midpoints is not None:
+        datasets.append(("geometry_ho", mesh.midpoints.astype(np.float64)))
+    for name, array in datasets:
         digests[name] = hashlib.sha256(
             np.ascontiguousarray(array).tobytes()
         ).hexdigest()
@@ -1079,7 +1098,82 @@ def block_distribution(entities, ranks):
     return [per_rank + 1] * missing + [per_rank] * (ranks - missing)
 
 
-def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 4)):
+def shape_functions(points):
+    """The shape functions of a tetrahedron of the second order at points given
+    by their coordinates 1 to 3 of the four barycentric ones, points by nodes,
+    and their derivatives along these three, points by nodes by directions: the
+    vertices first, then the midpoints of GMSH_EDGES."""
+    points = np.atleast_2d(points)
+    barycentric = np.column_stack([1.0 - points.sum(axis=1), points])
+    slopes = np.vstack([[-1.0, -1.0, -1.0], np.eye(3)])
+    values = [barycentric[:, k] * (2.0 * barycentric[:, k] - 1.0) for k in range(4)]
+    derivatives = [
+        (4.0 * barycentric[:, k] - 1.0)[:, None] * slopes[k] for k in range(4)
+    ]
+    for a, b in GMSH_EDGES:
+        values.append(4.0 * barycentric[:, a] * barycentric[:, b])
+        derivatives.append(
+            4.0 * barycentric[:, a, None] * slopes[b]
+            + 4.0 * barycentric[:, b, None] * slopes[a]
+        )
+    return np.stack(values, axis=1), np.stack(derivatives, axis=1)
+
+
+def validate_midpoints(report, coords, connect, midpoints, topology):
+    """Check the cells of a mesh of the second order: that the map of each has a
+    positive Jacobian determinant, and that all cells of an edge bend it alike,
+    so that their faces fit."""
+    nodes = np.concatenate([coords[connect], midpoints], axis=1)
+    samples = np.array(
+        [(i, j, k) for i in range(5) for j in range(5 - i) for k in range(5 - i - j)]
+    )
+    _, derivatives = shape_functions(samples / 4.0)
+    determinants = np.linalg.det(np.einsum("cni,pnj->cpij", nodes, derivatives))
+    report.require(
+        bool(np.all(determinants > 0.0)),
+        f"{int(np.sum(np.any(determinants <= 0.0, axis=1)))} curved cells fold over",
+    )
+
+    offsets = {}
+    largest = 0.0
+    apart = 0
+    for cell in range(connect.shape[0]):
+        for index, (a, b) in enumerate(GMSH_EDGES):
+            ends = coords[connect[cell, [a, b]]]
+            offset = midpoints[cell, index] - ends.mean(axis=0)
+            length = np.linalg.norm(ends[1] - ends[0])
+            largest = max(largest, np.linalg.norm(offset) / length)
+            # an edge of a periodic mesh is told from another between the same
+            # vertices by its direction
+            key = tuple(sorted((int(topology[cell, a]), int(topology[cell, b]))))
+            alike = [
+                known
+                for direction, known in offsets.setdefault(key, [])
+                if np.allclose(np.abs(direction), np.abs(ends[1] - ends[0]), atol=1e-6)
+            ]
+            if alike and not np.allclose(
+                alike[0], offset, rtol=0.0, atol=1e-9 * length
+            ):
+                apart += 1
+            offsets[key].append((ends[1] - ends[0], offset))
+    report.require(apart == 0, f"{apart} edges bend differently in two of their cells")
+    report.note(
+        "curved cells: edges off the straight line by up to "
+        f"{largest:.3f} of their length, smallest Jacobian determinant "
+        f"{(determinants.min(axis=1) / determinants.mean(axis=1)).min():.3f} of the mean"
+    )
+
+
+def validate(
+    coords,
+    connect,
+    tags,
+    groups,
+    identify,
+    label,
+    rank_counts=(2, 3, 4),
+    midpoints=None,
+):
     """Check everything SeisSol will later assume about the mesh."""
     report = Report(label)
     cells, vertices = connect.shape[0], coords.shape[0]
@@ -1185,9 +1279,25 @@ def validate(coords, connect, tags, groups, identify, label, rank_counts=(2, 3, 
         )
         report.note(f"{ranks} ranks: {sizes} cells, {cut} faces cut")
 
+    if midpoints is not None and np.all(volume > 0.0):
+        validate_midpoints(report, coords, connect, midpoints, topology)
+
     if cells > 200:
         report.note(f"{cells} cells is beyond what this tooling is meant for")
     return report
+
+
+def read_midpoints(handle):
+    """The midpoints of the edges of all cells of a mesh file of the second
+    order, cells by GMSH_EDGES by directions; None for one of straight cells."""
+    if "geometry_ho" not in handle:
+        return None
+    cells = handle["connect"].shape[0]
+    order = handle["order"][:]
+    offsets = handle["geometry_ho_offsets"][:]
+    if np.any(order != 2) or not np.array_equal(offsets, 18 * np.arange(cells + 1)):
+        raise ValueError("only meshes whose cells are all of the second order are read")
+    return handle["geometry_ho"][:].reshape(cells, 6, 3)
 
 
 def infer_formats(handle, boundary_format=None):
@@ -1256,9 +1366,18 @@ def validate_file(path, label=None, boundary_format=None):
         groups = handle["group"][:]
         raw = handle["boundary"][:]
         identify = handle["identify"][:] if "identify" in handle else None
+        midpoints = read_midpoints(handle)
 
     tags = decode_boundary(raw, resolved)
-    inner = validate(coords, connect, tags, groups, identify, label or str(path))
+    inner = validate(
+        coords,
+        connect,
+        tags,
+        groups,
+        identify,
+        label or str(path),
+        midpoints=midpoints,
+    )
     inner.notes.insert(0, f"boundary format {resolved}")
     for warning in warnings:
         inner.notes.append(f"warning: {warning}")
@@ -1361,6 +1480,8 @@ def _apply_overrides(spec, args):
         changes["skew"] = args.skew
     if args.seed is not None:
         changes["seed"] = args.seed
+    if args.bend is not None:
+        changes["bend"] = args.bend
     if args.order is not None:
         changes["order"] = args.order
     if args.boundary_format is not None:
@@ -1396,6 +1517,9 @@ def _add_override_arguments(parser):
     parser.add_argument("--skew", type=float, help="displacement as a fraction of h")
     parser.add_argument("--seed", type=int)
     parser.add_argument(
+        "--bend", type=float, help="curve the cells, by a fraction of the size"
+    )
+    parser.add_argument(
         "--order",
         choices=("lexicographic", "morton", "slab-x", "slab-y", "slab-z"),
         help="cell order, which fixes the contiguous MPI decomposition",
@@ -1408,6 +1532,8 @@ def _command_list(args):
         details = [f"{spec.cell_count()} cells"]
         if spec.skew:
             details.append(f"skew {spec.skew}")
+        if spec.bend:
+            details.append(f"curved cells (bend {spec.bend})")
         if spec.faults:
             details.append("fault")
         if any(spec.periodic):
@@ -1507,52 +1633,42 @@ def _command_self_test(args):
     return 1 if failed else 0
 
 
-def _quadratic_map(corners, nodes, local):
-    """The map of a cell of the second order at the reference coordinates
-    `local` and its Jacobian: the vertices `corners` and the nodes `nodes` in
-    the middle of its edges, in the order of gmsh (GMSH_EDGES)."""
-    weights = np.array([1.0 - local.sum(), local[0], local[1], local[2]])
-    # the derivatives of the barycentric coordinates along the reference axes
-    gradients = np.array([[-1.0, -1.0, -1.0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
-    point = np.zeros(3)
-    jacobian = np.zeros((3, 3))
-    for vertex in range(4):
-        w = weights[vertex]
-        point += w * (2.0 * w - 1.0) * corners[vertex]
-        jacobian += np.outer(corners[vertex], (4.0 * w - 1.0) * gradients[vertex])
-    for edge, (a, b) in enumerate(GMSH_EDGES):
-        point += 4.0 * weights[a] * weights[b] * nodes[edge]
-        jacobian += np.outer(
-            nodes[edge], 4.0 * (weights[a] * gradients[b] + weights[b] * gradients[a])
-        )
-    return point, jacobian
-
-
-def locate(coords, connect, point, nodes=None):
+def locate(coords, connect, point, midpoints=None):
     """Return the smallest barycentric coordinate of a point in its cell.
 
     The value is negative if no cell contains the point, zero if it lies on a
-    face, an edge or a vertex, and positive if it is strictly interior. Where a
-    cell is of the second order (`nodes`, its nodes beyond the vertices as
-    Mesh.nodes has them), the coordinates are those of its curved map, found by
-    Newton's method from the ones of the straight-sided cell.
+    face, an edge or a vertex, and positive if it is strictly interior. In a
+    curved cell (`midpoints`), the coordinates are those of the reference cell
+    that its map takes to the point.
     """
     best = -np.inf
-    target = np.asarray(point, dtype=np.float64)
     for index, cell in enumerate(connect):
         x = coords[cell]
         frame = np.column_stack([x[1] - x[0], x[2] - x[0], x[3] - x[0]])
-        local = np.linalg.solve(frame, target - x[0])
-        if nodes is not None:
-            for _ in range(50):
-                mapped, jacobian = _quadratic_map(x, nodes[index], local)
-                step = np.linalg.solve(jacobian, target - mapped)
-                local = local + step
-                if np.max(np.abs(step)) < 1e-13:
-                    break
+        local = np.linalg.solve(frame, np.asarray(point) - x[0])
+        # the cells whose edges bend by a few percent of their length hold
+        # nothing that lies far outside of the straight ones
+        if midpoints is not None and min(1.0 - local.sum(), *local) > -0.5:
+            local = _invert(np.vstack([x, midpoints[index]]), point, local)
         smallest = min(1.0 - local.sum(), *local)
         best = max(best, smallest)
     return best
+
+
+def _invert(nodes, point, start):
+    """The coordinates of the reference cell that the map of a tetrahedron of the
+    second order takes to a point, by Newton's method."""
+    local = np.array(start)
+    for _ in range(50):
+        values, derivatives = shape_functions(local)
+        step = np.linalg.solve(
+            nodes.T @ derivatives[0], np.asarray(point) - nodes.T @ values[0]
+        )
+        local += step
+        if np.abs(step).max() < 1e-13:
+            return local
+    # a point that the cell does not hold
+    return np.full(3, -np.inf)
 
 
 def locate_on_fault(coords, connect, tags, point, tolerance=1e-9):
@@ -1599,22 +1715,17 @@ def _command_locate(args):
             points.append([float(value) for value in line.split()])
     failed = False
     for path in args.files:
-        nodes = None
         with h5py.File(path, "r") as handle:
             coords = handle["geometry"][:]
             connect = handle["connect"][:].astype(np.int64)
+            midpoints = read_midpoints(handle)
             if args.fault:
                 boundary_format, _, _ = infer_formats(handle)
                 tags = decode_boundary(handle["boundary"][:], boundary_format)
-            if "geometry_ho" in handle:
-                # cells of the second order, as Spec.curve writes them
-                nodes = handle["geometry_ho"][:].reshape(connect.shape[0], -1, 3)
-                if nodes.shape[1] != len(GMSH_EDGES):
-                    raise SystemExit(f"{path}: cells of an order other than two")
         if args.fault:
             margins = [locate_on_fault(coords, connect, tags, p) for p in points]
         else:
-            margins = [locate(coords, connect, point, nodes) for point in points]
+            margins = [locate(coords, connect, point, midpoints) for point in points]
         worst = min(margins)
         ok = worst >= args.margin
         failed |= not ok

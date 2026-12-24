@@ -70,7 +70,6 @@ inline std::unique_ptr<seissol::geometry::PUMLReader>
                                 .configCostFactors = {},
                                 .ruptureFaceCostFactors = {},
                                 .weightAdjustedCostShares = {},
-                                .curvedCostShares = {},
                                 .ltsUnsupportedMaterial = {}};
   Clustering clustering(config,
                         parameters.runConfigs,

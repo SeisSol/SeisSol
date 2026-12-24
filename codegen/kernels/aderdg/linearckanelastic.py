@@ -306,6 +306,9 @@ class LinearCKAnelastic(ADERDGBase):
         return statements + [self.Qext["kp"] <= volumeSum]
 
     def addLocal(self, generator, targets):
+        # the relaxation, the source term of this solver, is in the local kernel
+        self.addSplitVolume(generator, targets)
+
         for target in targets:
             # a device kernel writes each temporary once, see
             # singleDefinitions

@@ -172,6 +172,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   basic-code-structure
   curvilinear-elements
   weight-adjusted-cells
+  interface-flux
   face-traces
   architecture
   extending-seissol

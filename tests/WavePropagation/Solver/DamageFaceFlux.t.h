@@ -16,7 +16,6 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Solver/NonLinearCK/Setup.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -31,7 +30,7 @@
 
 namespace seissol::unit_test {
 
-namespace damagecoupling {
+namespace damagefaceflux {
 
 /// A face in general position: its normal and two tangents, orthonormal.
 struct Face {
@@ -210,130 +209,7 @@ void checkFaceRate(const std::vector<double>& rate,
   }
 }
 
-/// Checks that a coupled face of a damaged cell of the configuration `Cfg` towards a neighbor of
-/// the impedance `neighborImpedance` (in the coordinates of the face) and the conductance
-/// `conductance` applies the Godunov state between the two (checkFaceRate). Returns the rate of the
-/// velocity in the coordinates of the face.
-template <typename Cfg>
-Eigen::Vector3d checkGodunovRate(const Eigen::Matrix4d& neighborImpedance,
-                                 double conductance,
-                                 const Eigen::Matrix<double, 6, 1>& neighborStress,
-                                 const Eigen::Vector3d& neighborVelocity) {
-  using Material = model::MaterialOf<Cfg>;
-  using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, Material>;
-  const auto material = damagedMaterial();
-  const auto face = generalFace();
-
-  FacePair<Cfg> pair;
-  Setup::assembleCoupledFaceFlux(Surface,
-                                 Volume,
-                                 face.normal,
-                                 face.tangent1,
-                                 face.tangent2,
-                                 material,
-                                 neighborImpedance,
-                                 conductance,
-                                 pair.constant.data(),
-                                 pair.pressure.data(),
-                                 pair.shear.data());
-
-  Eigen::Matrix<double, 6, 1> ownStress;
-  ownStress << 1.3e6, -2.1e6, 0.4e6, 0.9e6, -0.6e6, 1.7e6;
-  const Eigen::Vector3d ownVelocity(0.31, -0.12, 0.57);
-  const auto own = transported<Cfg>(ownStress, ownVelocity);
-  const auto neighbor = transported<Cfg>(neighborStress, neighborVelocity);
-  const auto rate = faceRate<Cfg>(pair,
-                                  own,
-                                  neighbor,
-                                  std::sqrt((material.lambda0 + 2 * material.mu0) / material.rho),
-                                  std::sqrt(material.mu0 / material.rho));
-
-  // the state at the face, in its coordinates
-  const auto frame = faceFrame(face);
-  const Eigen::Vector3d normal = frame.row(0).transpose();
-  const auto godunov =
-      model::interfaceGodunov(model::faceImpedance(material), neighborImpedance, conductance);
-  Eigen::Matrix<double, 8, 1> ownInterface = Eigen::Matrix<double, 8, 1>::Zero();
-  Eigen::Matrix<double, 8, 1> neighborInterface = Eigen::Matrix<double, 8, 1>::Zero();
-  ownInterface.head<3>() = frame * traction(ownStress, normal);
-  ownInterface.segment<3>(4) = frame * ownVelocity;
-  neighborInterface.head<3>() = frame * traction(neighborStress, normal);
-  neighborInterface.segment<3>(4) = frame * neighborVelocity;
-  const Eigen::Matrix<double, 8, 1> state =
-      godunov.local * ownInterface + godunov.neighbor * neighborInterface;
-  const Eigen::Vector3d faceTraction = frame.transpose() * state.head<3>();
-  const Eigen::Vector3d faceVelocity = frame.transpose() * state.segment<3>(4);
-
-  checkFaceRate<Cfg>(rate, face, material.rho, faceTraction, faceVelocity);
-
-  constexpr auto VelocityRow =
-      model::roleOffset(Material::PrimaryGroups, model::FaceRole::Velocity);
-  Eigen::Vector3d velocityRate;
-  for (std::size_t i = 0; i < 3; ++i) {
-    velocityRate(static_cast<Eigen::Index>(i)) = rate[VelocityRow + i];
-  }
-  return frame * velocityRate;
-}
-
-} // namespace damagecoupling
-
-TEST_CASE(
-    "Towards its own undamaged material, a coupled face of a damaged cell is its upwind face") {
-  forEachConfig([&](auto cfg) {
-    using Cfg = decltype(cfg);
-    if constexpr (kernels::FluxSolverFromTable<Cfg>) {
-      CAPTURE(configName(configValue(configIdOf<Cfg>())));
-      using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-      const auto material = damagecoupling::damagedMaterial();
-      const auto face = damagecoupling::generalFace();
-
-      damagecoupling::FacePair<Cfg> upwind;
-      Setup::assembleTabulatedFaceFlux(FaceType::Regular,
-                                       0,
-                                       damagecoupling::Surface,
-                                       damagecoupling::Volume,
-                                       face.normal,
-                                       face.tangent1,
-                                       face.tangent2,
-                                       material,
-                                       material,
-                                       upwind.constant.data(),
-                                       upwind.pressure.data(),
-                                       upwind.shear.data(),
-                                       true);
-      damagecoupling::FacePair<Cfg> coupled;
-      // two solids: a sealed face
-      Setup::assembleCoupledFaceFlux(damagecoupling::Surface,
-                                     damagecoupling::Volume,
-                                     face.normal,
-                                     face.tangent1,
-                                     face.tangent2,
-                                     material,
-                                     model::faceImpedance(material),
-                                     0.0,
-                                     coupled.constant.data(),
-                                     coupled.pressure.data(),
-                                     coupled.shear.data());
-
-      const auto compare = [](const std::vector<Real<Cfg>>& expected,
-                              const std::vector<Real<Cfg>>& actual) {
-        double scale = 0;
-        for (const auto value : expected) {
-          scale = std::max(scale, std::abs(static_cast<double>(value)));
-        }
-        const double tolerance = std::is_same_v<Real<Cfg>, float> ? 1e-5 : 1e-12;
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-          CAPTURE(i);
-          CHECK(static_cast<double>(actual[i]) ==
-                doctest::Approx(static_cast<double>(expected[i])).epsilon(tolerance).scale(scale));
-        }
-      };
-      compare(upwind.constant, coupled.constant);
-      compare(upwind.pressure, coupled.pressure);
-      compare(upwind.shear, coupled.shear);
-    }
-  });
-}
+} // namespace damagefaceflux
 
 TEST_CASE("Both sides of a face between damaged cells of two materials find the same state") {
   bool upwind = true;
@@ -345,14 +221,14 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
     if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
       CAPTURE(configName(configValue(configIdOf<Cfg>())));
       using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-      const auto material = damagecoupling::damagedMaterial();
+      const auto material = damagefaceflux::damagedMaterial();
       auto soft = material;
       soft.rho = 2100.0;
       soft.lambda0 = 0.9e10;
       soft.mu0 = 0.4e10;
 
       // the face as the neighbor sees it: turned around the second tangent
-      const auto face = damagecoupling::generalFace();
+      const auto face = damagefaceflux::generalFace();
       auto turned = face;
       for (std::size_t i = 0; i < 3; ++i) {
         turned.normal[i] = -face.normal[i];
@@ -365,8 +241,8 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
       Eigen::Matrix<double, 6, 1> neighborStress;
       neighborStress << -0.7e6, 1.1e6, 2.3e6, -0.4e6, 0.8e6, -1.2e6;
       const Eigen::Vector3d neighborVelocity(-0.22, 0.45, 0.09);
-      const auto own = damagecoupling::transported<Cfg>(ownStress, ownVelocity);
-      const auto neighbor = damagecoupling::transported<Cfg>(neighborStress, neighborVelocity);
+      const auto own = damagefaceflux::transported<Cfg>(ownStress, ownVelocity);
+      const auto neighbor = damagefaceflux::transported<Cfg>(neighborStress, neighborVelocity);
 
       // the speeds of a step, the larger ones of the two sides, lowered by the damage of either
       const double softening = 0.8;
@@ -374,16 +250,16 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
           softening * std::max(material.getPWaveSpeed(), soft.getPWaveSpeed());
       const double shearSpeed =
           softening * std::max(material.getSWaveSpeed(), soft.getSWaveSpeed());
-      const auto rateOf = [&](const damagecoupling::Face& side,
+      const auto rateOf = [&](const damagefaceflux::Face& side,
                               const auto& ownMaterial,
                               const auto& neighborMaterial,
                               const std::vector<double>& ownTrace,
                               const std::vector<double>& neighborTrace) {
-        damagecoupling::FacePair<Cfg> pair;
+        damagefaceflux::FacePair<Cfg> pair;
         Setup::assembleTabulatedFaceFlux(FaceType::Regular,
                                          0,
-                                         damagecoupling::Surface,
-                                         damagecoupling::Volume,
+                                         damagefaceflux::Surface,
+                                         damagefaceflux::Volume,
                                          side.normal,
                                          side.tangent1,
                                          side.tangent2,
@@ -393,7 +269,7 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
                                          pair.pressure.data(),
                                          pair.shear.data(),
                                          upwind);
-        return damagecoupling::faceRate<Cfg>(
+        return damagefaceflux::faceRate<Cfg>(
             pair, ownTrace, neighborTrace, pressureSpeed, shearSpeed);
       };
 
@@ -401,11 +277,11 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
       // the Godunov flux between the two undamaged materials, which the softening lowers. The
       // Rusanov flux damps the shear waves of either material like its P waves, and the smaller of
       // what that adds on the two sides comes on top.
-      const auto frame = damagecoupling::faceFrame(face);
+      const auto frame = damagefaceflux::faceFrame(face);
       const Eigen::Vector3d normal = frame.row(0).transpose();
-      const Eigen::Vector3d tractions = frame * damagecoupling::traction(ownStress, normal);
+      const Eigen::Vector3d tractions = frame * damagefaceflux::traction(ownStress, normal);
       const Eigen::Vector3d neighborTractions =
-          frame * damagecoupling::traction(neighborStress, normal);
+          frame * damagefaceflux::traction(neighborStress, normal);
       const Eigen::Vector3d velocities = frame * ownVelocity;
       const Eigen::Vector3d neighborVelocities = frame * neighborVelocity;
       Eigen::Vector3d stateTraction = 0.5 * (tractions + neighborTractions);
@@ -429,13 +305,13 @@ TEST_CASE("Both sides of a face between damaged cells of two materials find the 
       const Eigen::Vector3d faceTraction = frame.transpose() * stateTraction;
       const Eigen::Vector3d faceVelocity = frame.transpose() * stateVelocity;
 
-      damagecoupling::checkFaceRate<Cfg>(rateOf(face, material, soft, own, neighbor),
+      damagefaceflux::checkFaceRate<Cfg>(rateOf(face, material, soft, own, neighbor),
                                          face,
                                          material.rho,
                                          faceTraction,
                                          faceVelocity);
       // on the other side, the traction acts on the opposite normal
-      damagecoupling::checkFaceRate<Cfg>(rateOf(turned, soft, material, neighbor, own),
+      damagefaceflux::checkFaceRate<Cfg>(rateOf(turned, soft, material, neighbor, own),
                                          turned,
                                          soft.rho,
                                          -faceTraction,
@@ -453,30 +329,30 @@ TEST_CASE("The Rusanov flux between two damaged materials becomes the one within
     if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
       CAPTURE(configName(configValue(configIdOf<Cfg>())));
       using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
-      const auto material = damagecoupling::damagedMaterial();
+      const auto material = damagefaceflux::damagedMaterial();
       auto nearby = material;
       nearby.rho *= 1 + 1e-10;
-      const auto face = damagecoupling::generalFace();
+      const auto face = damagefaceflux::generalFace();
 
       Eigen::Matrix<double, 6, 1> ownStrain;
       ownStrain << 1.1e-4, -0.7e-4, 0.4e-4, 0.3e-4, -0.5e-4, 0.2e-4;
       Eigen::Matrix<double, 6, 1> neighborStrain;
       neighborStrain << 0.6e-4, 0.2e-4, -0.9e-4, -0.8e-4, 0.1e-4, 0.7e-4;
       const auto own =
-          damagecoupling::transported<Cfg>(damagecoupling::undamagedStress(material, ownStrain),
+          damagefaceflux::transported<Cfg>(damagefaceflux::undamagedStress(material, ownStrain),
                                            Eigen::Vector3d(0.31, -0.12, 0.57),
                                            ownStrain);
-      const auto neighbor = damagecoupling::transported<Cfg>(
-          damagecoupling::undamagedStress(material, neighborStrain),
+      const auto neighbor = damagefaceflux::transported<Cfg>(
+          damagefaceflux::undamagedStress(material, neighborStrain),
           Eigen::Vector3d(-0.22, 0.45, 0.09),
           neighborStrain);
 
       const auto rateWith = [&](const auto& neighborMaterial) {
-        damagecoupling::FacePair<Cfg> pair;
+        damagefaceflux::FacePair<Cfg> pair;
         Setup::assembleTabulatedFaceFlux(FaceType::Regular,
                                          0,
-                                         damagecoupling::Surface,
-                                         damagecoupling::Volume,
+                                         damagefaceflux::Surface,
+                                         damagefaceflux::Volume,
                                          face.normal,
                                          face.tangent1,
                                          face.tangent2,
@@ -486,7 +362,7 @@ TEST_CASE("The Rusanov flux between two damaged materials becomes the one within
                                          pair.pressure.data(),
                                          pair.shear.data(),
                                          false);
-        return damagecoupling::faceRate<Cfg>(
+        return damagefaceflux::faceRate<Cfg>(
             pair, own, neighbor, material.getPWaveSpeed(), material.getSWaveSpeed());
       };
       const auto within = rateWith(material);
@@ -534,14 +410,14 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
       CAPTURE(configName(configValue(configIdOf<Cfg>())));
       using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
       using Strain = Eigen::Matrix<double, 6, 1>;
-      const auto stiff = damagecoupling::damagedMaterial();
+      const auto stiff = damagefaceflux::damagedMaterial();
       auto soft = stiff;
       soft.rho *= contrast == 1.0 ? 1.0 : 0.7;
       soft.lambda0 *= contrast == 1.0 ? 1.0 : 0.5;
       soft.mu0 *= contrast;
 
       // the face as the neighbor sees it: turned around the second tangent
-      const auto face = damagecoupling::generalFace();
+      const auto face = damagefaceflux::generalFace();
       auto turned = face;
       for (std::size_t i = 0; i < 3; ++i) {
         turned.normal[i] = -face.normal[i];
@@ -549,25 +425,25 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
       }
       const double pressureSpeed = std::max(stiff.getPWaveSpeed(), soft.getPWaveSpeed());
       const double shearSpeed = std::max(stiff.getSWaveSpeed(), soft.getSWaveSpeed());
-      const double faceScale = 2.0 * damagecoupling::Surface / (6.0 * damagecoupling::Volume);
+      const double faceScale = 2.0 * damagefaceflux::Surface / (6.0 * damagefaceflux::Volume);
 
       constexpr auto StrainRow =
           model::roleOffset(model::MaterialOf<Cfg>::PrimaryGroups, model::FaceRole::Traction);
       constexpr auto VelocityRow =
           model::roleOffset(model::MaterialOf<Cfg>::PrimaryGroups, model::FaceRole::Velocity);
       // the rate of the energy of one side, and the size of its terms
-      const auto energyRate = [&](const damagecoupling::Face& side,
+      const auto energyRate = [&](const damagefaceflux::Face& side,
                                   const auto& material,
                                   const auto& neighborMaterial,
                                   const Strain& strain,
                                   const Eigen::Vector3d& velocity,
                                   const Strain& neighborStrain,
                                   const Eigen::Vector3d& neighborVelocity) {
-        damagecoupling::FacePair<Cfg> pair;
+        damagefaceflux::FacePair<Cfg> pair;
         Setup::assembleTabulatedFaceFlux(FaceType::Regular,
                                          0,
-                                         damagecoupling::Surface,
-                                         damagecoupling::Volume,
+                                         damagefaceflux::Surface,
+                                         damagefaceflux::Volume,
                                          side.normal,
                                          side.tangent1,
                                          side.tangent2,
@@ -577,18 +453,18 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
                                          pair.pressure.data(),
                                          pair.shear.data(),
                                          upwind);
-        const Strain stress = damagecoupling::undamagedStress(material, strain);
-        const auto rate = damagecoupling::faceRate<Cfg>(
+        const Strain stress = damagefaceflux::undamagedStress(material, strain);
+        const auto rate = damagefaceflux::faceRate<Cfg>(
             pair,
-            damagecoupling::transported<Cfg>(stress, velocity, strain),
-            damagecoupling::transported<Cfg>(
-                damagecoupling::undamagedStress(neighborMaterial, neighborStrain),
+            damagefaceflux::transported<Cfg>(stress, velocity, strain),
+            damagefaceflux::transported<Cfg>(
+                damagefaceflux::undamagedStress(neighborMaterial, neighborStrain),
                 neighborVelocity,
                 neighborStrain),
             pressureSpeed,
             shearSpeed);
-        const Eigen::Vector3d normal = damagecoupling::faceFrame(side).row(0).transpose();
-        double energy = -faceScale * damagecoupling::traction(stress, normal).dot(velocity);
+        const Eigen::Vector3d normal = damagefaceflux::faceFrame(side).row(0).transpose();
+        double energy = -faceScale * damagefaceflux::traction(stress, normal).dot(velocity);
         double size = std::abs(energy);
         for (std::size_t i = 0; i < 6; ++i) {
           const double work =
@@ -631,45 +507,6 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
         const auto neighbor = energyRate(
             turned, soft, stiff, neighborStrain, neighborVelocity, ownStrain, ownVelocity);
         CHECK(own[0] + neighbor[0] <= 1e-12 * (own[1] + neighbor[1]));
-      }
-    }
-  });
-}
-
-TEST_CASE("A coupled face of a damaged cell applies the Godunov state of the two materials") {
-  forEachConfig([&](auto cfg) {
-    using Cfg = decltype(cfg);
-    if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
-      CAPTURE(configName(configValue(configIdOf<Cfg>())));
-      Eigen::Matrix<double, 6, 1> neighborStress;
-      neighborStress << -0.7e6, 1.1e6, 2.3e6, -0.4e6, 0.8e6, -1.2e6;
-      const Eigen::Vector3d neighborVelocity(-0.22, 0.45, 0.09);
-
-      SUBCASE("an elastic neighbor of another impedance") {
-        model::ElasticMaterial elastic{};
-        elastic.rho = 2200.0;
-        elastic.lambda = 1.1e10;
-        elastic.mu = 0.9e10;
-        damagecoupling::checkGodunovRate<Cfg>(
-            model::faceImpedance(elastic), 0.0, neighborStress, neighborVelocity);
-      }
-
-      SUBCASE("an acoustic neighbor, along which the cell slides freely") {
-        model::AcousticMaterial acoustic{};
-        acoustic.rho = 1000.0;
-        acoustic.lambda = 2.25e9;
-        // as the conversion hands it over: the pressure as an isotropic stress
-        Eigen::Matrix<double, 6, 1> pressure;
-        pressure << 0.6e6, 0.6e6, 0.6e6, 0.0, 0.0, 0.0;
-        const auto conductance = model::seriesConductance(
-            model::sideConductance(damagecoupling::damagedMaterial(), true),
-            model::sideConductance(acoustic, true));
-        const auto rate = damagecoupling::checkGodunovRate<Cfg>(
-            model::faceImpedance(acoustic), conductance, pressure, neighborVelocity);
-        // no shear traction at the face: the tangential velocity changes not through it
-        const double scale = std::abs(rate(0));
-        CHECK(rate(1) == doctest::Approx(0.0).scale(scale).epsilon(1e-10));
-        CHECK(rate(2) == doctest::Approx(0.0).scale(scale).epsilon(1e-10));
       }
     }
   });

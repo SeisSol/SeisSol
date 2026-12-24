@@ -503,18 +503,22 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
   }
 
+  // a graph keeps the time step it was recorded with, where a face takes the background stress of a
+  // damaged solid off its traces over it
+  const bool recurring = isRecurringTimestep(timeStepWidth);
+  constexpr bool DependsOnTimeStep = kernels::CorrectorTakesInterval<Cfg>;
   const ComputeGraphType graphType = ComputeGraphType::NeighborIntegral;
-  const auto computeGraphKey = initializer::GraphKey(graphType);
+  const auto computeGraphKey =
+      initializer::GraphKey(graphType, DependsOnTimeStep ? timeStepWidth : 0.0);
 
   streamRuntime_.runGraph(
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime, timeStepWidth);
       },
-      true);
+      recurring || !DependsOnTimeStep);
 
-  const bool recurring = isRecurringTimestep(timeStepWidth);
   for (auto& stage : cellStages_) {
     stage->correctDevice(params, recurring, streamRuntime_);
   }
@@ -539,9 +543,6 @@ void WaveCluster<Cfg>::computeLocalIntegrationFlops() {
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
     estimate += spacetimeKernel_.metrics();
     estimate += localKernel_.metrics(cellInformation[cell].faceTypes);
-    if (cellInformation[cell].curved) {
-      estimate += localKernel_.curvedMetrics(cellInformation[cell].faceTypes);
-    }
 
     // the traces of the time derivatives on the faces that take them
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -571,7 +572,7 @@ void WaveCluster<Cfg>::computeNeighborIntegrationFlops() {
   const auto* drMapping = clusterData_->var<LTS::DRMapping>(Cfg());
   for (std::size_t cell = 0; cell < clusterData_->size(); ++cell) {
     const auto [cellRegular, cellDR] =
-        neighborKernel_.metrics(cellInformation[cell].faceTypes, drMapping[cell]);
+        neighborKernel_.metrics(cellInformation[cell], drMapping[cell]);
 
     estimateRegular += cellRegular;
     estimateDR += cellDR;
@@ -683,7 +684,7 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
     // Scratch for the neighbours whose trace has to be evaluated or converted here. Written before
     // it is read, so it needs no initialisation; the frame holds it for the whole loop, one copy
     // per range.
-    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::FaceTraceSize];
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::neighborTraceSize<Cfg>()];
     std::array<real*, Cell::NumFaces> traceBuffers{};
     for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
       traceBuffers[i] = traceBuffer[i];
@@ -710,9 +711,9 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
                                               traceBuffers,
                                               neighborTraces,
                                               coupledTraces);
-        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, &coupledTraces);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, &coupledTraces, timestep);
       } else {
-        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, nullptr);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, nullptr, timestep);
       }
 
       // the stages work on the cell while its data are still in the cache

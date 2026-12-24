@@ -5,6 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_FACECOUPLING_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_FACECOUPLING_T_H_
+
 #include <doctest.h>
 
 #include "Core/Common/BasicTypedefs.h"
@@ -668,3 +671,5 @@ TEST_CASE("The conductances of both sides of a face add up in series" *
 }
 
 } // namespace seissol::unit_test
+
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_FACECOUPLING_T_H_

@@ -505,6 +505,12 @@ void MeshReader::setVariants(const std::vector<std::uint8_t>& variants) {
   }
 }
 
+void MeshReader::setWeightAdjusted(const std::vector<std::uint8_t>& weightAdjusted) {
+  for (auto [cell, adjusted] : seissol::common::zip(elements_, weightAdjusted)) {
+    cell.weightAdjusted = adjusted != 0;
+  }
+}
+
 void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
                               const std::vector<std::uint8_t>& weightAdjusted,
                               const std::vector<std::uint8_t>& curved,
@@ -515,9 +521,7 @@ void MeshReader::setTimesteps(const std::vector<double>& cellTimesteps,
     // enforce GTS in the case here
     cell.clusterId = 0;
   }
-  for (auto [cell, adjusted] : seissol::common::zip(elements_, weightAdjusted)) {
-    cell.weightAdjusted = adjusted != 0;
-  }
+  setWeightAdjusted(weightAdjusted);
   for (auto [cell, isCurved] : seissol::common::zip(elements_, curved)) {
     cell.curved = isCurved != 0;
   }

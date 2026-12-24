@@ -24,8 +24,7 @@ struct GlobalTimestep {
   // whether a cell is weight-adjusted (see WeightAdjustable), one byte per cell, so that the
   // partitioning can carry it along with the time step it went into
   std::vector<std::uint8_t> weightAdjusted;
-  // whether a cell is curved (see initializer::CurvedCell), the same way; a curved cell is
-  // weight-adjusted as well
+  // whether a cell is curved (see initializer::CurvedCell), the same way
   std::vector<std::uint8_t> curved;
   // what a cell needs of the variants of its configuration (see OperatorVariant), the same way: the
   // variant in the low two bits (curved where it is curved and the build has curved companions,

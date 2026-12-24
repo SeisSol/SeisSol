@@ -48,6 +48,7 @@
 #include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -184,7 +185,7 @@ void initializeCellMaterialOfConfig(
   // The material where the faces need it, asked for there rather than taken from the samples
   // inside the cells: the flux of a face is integrated at points of its own, and the two cells
   // sharing a face each see the material of their own side there.
-  if constexpr (NodalFlux<Cfg>) {
+  if constexpr (NodalMaterial<Cfg>) {
     faceSamples.of<Cfg>().flux = materialAtFaces<MaterialT>(
         seissolInstance, ctvOfConfig, seissol::initializer::fluxPoints<Cfg>());
   }
@@ -301,7 +302,7 @@ void sampleAtPointsOfNeighbors(seissol::SeisSol& seissolInstance,
                                const seissol::initializer::CellToVertexArray& ctv,
                                const std::vector<std::size_t>& cells,
                                FaceSamples& faceSamples) {
-  if constexpr (NodalFlux<Cfg>) {
+  if constexpr (NodalMaterial<Cfg>) {
     // by the number of points of a face: the points, and which of the queried cells need them
     struct Request {
       seissol::initializer::FacePoints points;
@@ -310,7 +311,10 @@ void sampleAtPointsOfNeighbors(seissol::SeisSol& seissolInstance,
     std::map<std::size_t, Request> requests;
     forEachConfig([&](auto neighborCfg) {
       using NeighborCfg = decltype(neighborCfg);
-      if constexpr (NodalFlux<NeighborCfg> && FluxFaceNodes<NeighborCfg> != FluxFaceNodes<Cfg>) {
+      // all faces of a cell whose material varies inside it, and those towards a medium of another
+      // kind where they take a corrector of their own
+      if constexpr ((NodalMaterial<NeighborCfg> || kernels::CoupledCorrectors<NeighborCfg>) &&
+                    FluxFaceNodes<NeighborCfg> != FluxFaceNodes<Cfg>) {
         std::set<std::size_t> queried;
         for (const auto& layer : seissolInstance.memoryManager().ltsStorage().leaves(Ghost)) {
           if (layer.getIdentifier().config != configIdOf<NeighborCfg>()) {

@@ -32,6 +32,21 @@
 namespace seissol::initializer {
 
 /**
+ * The rotation of a material into the coordinates of a fault face of the configuration `Cfg` (see
+ * model::getBondMatrix) at each of its quadrature points: one for the whole face, or one per point
+ * where the face may be curved.
+ */
+template <typename Cfg>
+struct FaultBondMatrices {
+  static constexpr std::size_t Count = Curvilinear<Cfg> ? dr::misc::NumBoundaryGaussPoints<Cfg> : 1;
+  std::array<std::array<double, 36>, Count> matrices{};
+
+  [[nodiscard]] const std::array<double, 36>& at(std::size_t point) const {
+    return matrices[Curvilinear<Cfg> ? point : 0];
+  }
+};
+
+/**
  * The lift of one side of a fault face of the configuration `Cfg`, where the face carries it as one
  * matrix (see kernels::FaultFluxLayout); `target` takes tensor::fluxSolver<Cfg>::size() reals.
  *
@@ -95,7 +110,8 @@ void setMatrixFaultFlux(Real<Cfg>* target,
  * one number for the whole domain anyway, so it is taken from the cell.
  *
  * `atPoints` holds the material at the points of the face in the order the impedances read it,
- * with the fused simulations innermost.
+ * with the fused simulations innermost, and `bond` the rotation of a material into the coordinates
+ * of the face there.
  *
  * The side of a weight-adjusted cell lifts with the matrix without material instead, as its other
  * faces do (see liftedCoefficientMatrix).
@@ -107,7 +123,7 @@ void setPointwiseFaultFlux(
     const std::array<double, dr::misc::NumBoundaryGaussPoints<Cfg>>& fluxScale,
     const std::array<MaterialT, Points>& atPoints,
     const MaterialT& cellMaterial,
-    const std::array<double, 36>& bond,
+    const FaultBondMatrices<Cfg>& bond,
     bool weightAdjusted = false) {
   using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, MaterialT>;
   using Layout = kernels::FaultFluxLayout<Cfg>;
@@ -131,7 +147,7 @@ void setPointwiseFaultFlux(
   for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
     // the material is one field, so every fused simulation sees the same at a point
     const auto ofPoint = coefficientsOf(seissol::model::getRotatedMaterialCoefficients(
-        bond, atPoints[point * Cfg::NumSimulations]));
+        bond.at(point), atPoints[point * Cfg::NumSimulations]));
     for (std::size_t coefficient = 0; coefficient < FaultFluxCoefficientCount<Cfg>; ++coefficient) {
       const auto index = generated::OperatorTables<Cfg>::FaultFluxCoefficientIndices[coefficient];
       const double value =

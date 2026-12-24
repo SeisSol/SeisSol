@@ -44,18 +44,23 @@ constexpr std::size_t referenceGradientCount() {
   }
 }
 
-/// The size of the rotation of a face a cell keeps (LocalIntegrationData::faceRotation): one per
-/// point of the face for a curved cell, none where the flux does not read the material at the
-/// points of a face.
+/// The entries of the matrices a cell keeps at the points of a face where that carries its flux in
+/// its interface variables (LocalIntegrationData::interfaceFlux), and of what a skin on the face
+/// adds in a porous medium (LocalIntegrationData::interfaceSkin).
 template <typename Cfg>
-constexpr std::size_t faceRotationSize() {
-  if constexpr (!NodalFlux<Cfg>) {
-    return 0;
-  } else if constexpr (Curvilinear<Cfg>) {
-    return seissol::tensor::TNodes<Cfg>::size();
-  } else {
-    return seissol::tensor::T<Cfg>::size();
-  }
+constexpr std::size_t interfaceFluxSize() {
+  return InterfaceFlux<Cfg>
+             ? FluxFaceNodes<Cfg> * InterfaceVariableCount<Cfg> * InterfaceVariableCount<Cfg>
+             : 0;
+}
+template <typename Cfg>
+constexpr std::size_t interfaceSkinSize() {
+  return InterfaceSkin<Cfg> ? FluxFaceNodes<Cfg> * InterfaceVariableCount<Cfg> : 0;
+}
+/// The alignment of what a face carries in its interface variables, where it does.
+template <typename Cfg>
+constexpr std::size_t interfaceAlignment() {
+  return InterfaceFlux<Cfg> ? Alignment : alignof(Real<Cfg>);
 }
 } // namespace cell_data
 
@@ -86,41 +91,46 @@ struct alignas(Alignment) LocalIntegrationData {
                            [zeroGuard(NodalSourceDeviation<Cfg> ? MaterialSampleCount<Cfg> : 0)]{};
 
   // the operator the corrector of a face applies to the cell's own trace of it, with the rotation
-  // folded in. Where the flux reads the material at the points of a face, the corrector reads the
-  // scalars below instead, on the host and on the device alike; there, a face whose boundary
-  // condition folds its map into this operator keeps that part alone, which the local integral
-  // applies (appliesFoldApart), and no kernel reads it on the other faces. Where a column is a
-  // whole number of vectors (the four quantities of an acoustic medium), the kernels that fold a
-  // boundary map into it store it aligned; every face of it starts aligned then, as the whole does.
+  // folded in. Where the flux reads the material at the points of a face, the corrector reads what
+  // the face carries there instead (see below), on the host and on the device alike; there, a face
+  // whose boundary condition folds its map into this operator keeps that part alone, which the
+  // local integral applies (appliesFoldApart), and no kernel reads it on the other faces. Where a
+  // column is a whole number of vectors (the four quantities of an acoustic medium), the kernels
+  // that fold a boundary map into it store it aligned; every face of it starts aligned then, as the
+  // whole does.
   alignas(Alignment) Real<Cfg> nApNm1[4][seissol::tensor::AplusT<Cfg>::size()]{};
 
   // Where the material varies along a face, the flux operator does too, and a face carries the
   // scalars it is built from at the points of that face its flux is integrated at, rather than the
   // matrix they fold into: one set, which the corrector applies to the jump of the two traces of
   // the face (see initializer::correctorScalars). The rotation into the face coordinates those
-  // scalars are stated in is kept apart; the inverse follows from it inside the kernel. A face that
-  // may be curved keeps one per point.
+  // scalars are stated in is kept apart; the inverse follows from it inside the kernel.
   Real<Cfg> fluxCoefficients[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
                             [zeroGuard(NodalFlux<Cfg> ? FluxCoefficientCount<Cfg> : 0)]
                             [zeroGuard(NodalFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
   Real<Cfg> faceRotation[zeroGuard(NodalFlux<Cfg> ? Cell::NumFaces : 0)]
-                        [zeroGuard(cell_data::faceRotationSize<Cfg>())]{};
+                        [zeroGuard(NodalFlux<Cfg> ? seissol::tensor::T<Cfg>::size() : 0)]{};
 
-  // 1 / J at the points the operator is formed at, which the inverse weight of a weight-adjusted
-  // cell carries on top of the one of its medium where a cell may be curved (see
-  // initializer::CurvedCell)
+  // Where the flux is more than such scalars, or the face may be curved (InterfaceFlux), a face
+  // carries it in its interface variables instead: at every point the scaled outward normal, by its
+  // components, and the matrix that makes the state at the face, less the one of the cell, of the
+  // jump of the variables of the two sides; in a porous medium also what a skin on the face makes
+  // of the filtration of the cell itself (see initializer::InterfaceFace). Aligned, as the kernels
+  // may read them so where the points of a face are a whole number of vectors.
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> faceNormal[zeroGuard(InterfaceFlux<Cfg> ? Cell::NumFaces : 0)]
+                          [zeroGuard(InterfaceFlux<Cfg> ? Cell::Dim : 0)]
+                          [zeroGuard(InterfaceFlux<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  alignas(cell_data::interfaceAlignment<Cfg>()) Real<Cfg> interfaceFlux[zeroGuard(
+      InterfaceFlux<Cfg> ? Cell::NumFaces : 0)][zeroGuard(cell_data::interfaceFluxSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>()) Real<Cfg> interfaceSkin[zeroGuard(
+      InterfaceSkin<Cfg> ? Cell::NumFaces : 0)][zeroGuard(cell_data::interfaceSkinSize<Cfg>())]{};
+
+  // Where a cell may be curved, 1 / J at the points the operator is formed at, which the inverse
+  // weight of the cell carries on top of the one of its medium, and J there, which its volume term
+  // carries (see initializer::CurvedCell, kernels::CurvedSplit).
   Real<Cfg> weightScale[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
-
-  // What the corrector of a curved cell reads (see kernels::CurvedSplit): J times the coefficients
-  // of the operator without material at the points the operator is formed at, which its volume
-  // term reads; and at every point of every face the scale of the face there times the
-  // coefficients of the operator without material the normal flux of the cell's own trace reads in
-  // the momentum rows.
-  Real<Cfg> splitCoefficients[zeroGuard(Curvilinear<Cfg> ? StarCoefficientCount<Cfg> : 0)]
-                             [zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
-  Real<Cfg> ownTractionCoefficients[zeroGuard(Curvilinear<Cfg> ? Cell::NumFaces : 0)][zeroGuard(
-      Curvilinear<Cfg> ? OwnTractionCoefficientCount<Cfg> : 0)]
-                                   [zeroGuard(Curvilinear<Cfg> ? FluxFaceNodes<Cfg> : 0)]{};
+  Real<Cfg> jacobian[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
 
   // solver-specific data
   seissol::kernels::SolverOf<Cfg>::LocalData specific;

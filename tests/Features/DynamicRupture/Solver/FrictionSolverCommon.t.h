@@ -269,43 +269,34 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
   }
 
   SUBCASE("Subtract Own Traces") {
-    // the jump against the own trace of either side, the trace integrated with the time weights;
-    // a side whose cell is curved has its trace subtracted in the velocity alone, of the solid and,
-    // in a poroelastic medium, of the fluid
+    // the jump against the own trace of either side in the velocity, of the solid and, in a
+    // poroelastic medium, of the fluid, the trace integrated with the time weights; the stress
+    // stays as it is
     const auto before = [](int side, size_t q, size_t p) {
       return static_cast<real>(side * (1.0 + q) + 0.01 * p);
     };
-    for (const auto& [plusCurved, minusCurved] :
-         std::array<std::pair<bool, bool>, 3>{{{false, false}, {true, false}, {false, true}}}) {
-      ImposedState<Cfg, Executor::Host> state{};
-      for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
-        for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
-          state.plus[q][p] = before(1, q, p);
-          state.minus[q][p] = before(-2, q, p);
-        }
+    ImposedState<Cfg, Executor::Host> state{};
+    for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
+      for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
+        state.plus[q][p] = before(1, q, p);
+        state.minus[q][p] = before(-2, q, p);
       }
-      friction_law::common::subtractOwnTraces<Cfg>(
-          state, qInterpolatedPlus, qInterpolatedMinus, timeWeights, plusCurved, minusCurved);
-      for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
-        using QI = misc::TransportIndices<Cfg>;
-        const bool velocity =
-            q == QI::U || q == QI::V || q == QI::W || q == QI::FU || q == QI::FV || q == QI::FW;
-        for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
-          real tracePlus = 0;
-          real traceMinus = 0;
-          for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
-            tracePlus += timeWeights[o] * qP(o, q, p);
-            traceMinus += timeWeights[o] * qM(o, q, p);
-          }
-          if (plusCurved && !velocity) {
-            tracePlus = 0;
-          }
-          if (minusCurved && !velocity) {
-            traceMinus = 0;
-          }
-          CHECK(state.plus[q][p] == AbsApprox(before(1, q, p) - tracePlus).epsilon(Epsilon));
-          CHECK(state.minus[q][p] == AbsApprox(before(-2, q, p) - traceMinus).epsilon(Epsilon));
+    }
+    friction_law::common::subtractOwnTraces<Cfg>(
+        state, qInterpolatedPlus, qInterpolatedMinus, timeWeights);
+    for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
+      using QI = misc::TransportIndices<Cfg>;
+      const bool velocity =
+          q == QI::U || q == QI::V || q == QI::W || q == QI::FU || q == QI::FV || q == QI::FW;
+      for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
+        real tracePlus = 0;
+        real traceMinus = 0;
+        for (size_t o = 0; velocity && o < misc::TimeSteps<Cfg>; o++) {
+          tracePlus += timeWeights[o] * qP(o, q, p);
+          traceMinus += timeWeights[o] * qM(o, q, p);
         }
+        CHECK(state.plus[q][p] == AbsApprox(before(1, q, p) - tracePlus).epsilon(Epsilon));
+        CHECK(state.minus[q][p] == AbsApprox(before(-2, q, p) - traceMinus).epsilon(Epsilon));
       }
     }
   }

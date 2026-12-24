@@ -253,10 +253,35 @@ void copyEigenToYateto(const Eigen::Matrix<T, Dim1, Dim2>& matrix,
   }
 }
 
+/// The rotation of a material into the coordinates of the fault face `meshFace` at its quadrature
+/// points.
+template <typename Cfg>
+FaultBondMatrices<Cfg> faultBondMatrices(const seissol::geometry::MeshReader& meshReader,
+                                         std::size_t meshFace) {
+  FaultBondMatrices<Cfg> bond;
+  if constexpr (Curvilinear<Cfg>) {
+    const auto coordinates = [](const auto& vector) {
+      return CoordinateT{vector(0), vector(1), vector(2)};
+    };
+    const auto frames = seissol::dr::faultFramesAtPoints<Cfg>(meshFace, meshReader);
+    for (std::size_t point = 0; point < frames.size(); ++point) {
+      seissol::model::getBondMatrix(coordinates(frames[point].normal),
+                                    coordinates(frames[point].tangent1),
+                                    coordinates(frames[point].tangent2),
+                                    bond.matrices[point]);
+    }
+  } else {
+    // the normal/tangent vectors are already normalized
+    const auto& fault = meshReader.getFault()[meshFace];
+    seissol::model::getBondMatrix(fault.normal, fault.tangent1, fault.tangent2, bond.matrices[0]);
+  }
+  return bond;
+}
+
 /**
  * The "general" material case: impedance, eta and traction averaging matrices of a face whose
  * admittance is a full matrix, from the admittances of both sides, at the point `point` of the
- * face.
+ * face, where `bond` rotates a material into its coordinates.
  *
  * A template, so that the `if constexpr` below depends on MaterialT: every configuration
  * instantiates it with its own material, but the body is only compiled for the materials that take
@@ -266,7 +291,7 @@ void copyEigenToYateto(const Eigen::Matrix<T, Dim1, Dim2>& matrix,
  * included, uses the scalar impedances.
  */
 template <typename Cfg, typename MaterialT>
-void initializeFaultImpedance(const Fault& fault,
+void initializeFaultImpedance(const std::array<double, 36>& bond,
                               std::size_t meshFace,
                               std::size_t point,
                               const MaterialT& plusMaterial,
@@ -280,10 +305,6 @@ void initializeFaultImpedance(const Fault& fault,
     // Zplus, Zminus and eta all share this dimension in the code generator
     static_assert(N == tensor::Zminus<Cfg>::Shape[0],
                   "The impedance tensors of the code generator do not match the material.");
-
-    // the normal/tangent vectors are already normalized
-    std::array<double, 36> bond{};
-    seissol::model::getBondMatrix(fault.normal, fault.tangent1, fault.tangent2, bond);
 
     const auto plusLocal = seissol::model::getRotatedMaterialCoefficients(bond, plusMaterial);
     const auto minusLocal = seissol::model::getRotatedMaterialCoefficients(bond, minusMaterial);
@@ -694,16 +715,13 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
 
     // The cell of a side, where it is on this rank; a side on another rank is set up there. A side
-    // whose cell is weight-adjusted lifts without material, as its other faces do, and one whose
-    // cell is curved takes the momentum rows in the weak form (see FaultSubtractsOwnTrace).
+    // whose cell is weight-adjusted lifts without material, as its other faces do.
     const auto* plusCell =
         plusLtsId.has_value() ? &ltsStorage.lookup<LTS::CellInformation>(*plusLtsId) : nullptr;
     const auto* minusCell =
         minusLtsId.has_value() ? &ltsStorage.lookup<LTS::CellInformation>(*minusLtsId) : nullptr;
     const bool plusWeightAdjusted = plusCell != nullptr && plusCell->weightAdjusted;
     const bool minusWeightAdjusted = minusCell != nullptr && minusCell->weightAdjusted;
-    faceInformation[ltsFace].plusSideCurved = plusCell != nullptr && plusCell->curved;
-    faceInformation[ltsFace].minusSideCurved = minusCell != nullptr && minusCell->curved;
 
     // The material at the points of the fault. Where it does not vary inside a cell every point
     // sees the cell's own material, so the two arrays hold one entry and the loops below collapse.
@@ -743,12 +761,18 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
           impAndEta[ltsFace], point, waveSpeedsPlus[ltsFace], waveSpeedsMinus[ltsFace]);
     }
 
+    // The material in the coordinates of the fault, which the impedances and the lift are formed
+    // from; rotating an isotropic material changes nothing. A curved face has coordinates of its
+    // own at every point.
+    const auto bond = faultBondMatrices<Cfg>(meshReader, meshFace);
+
     switch (plusMaterial->getMaterialType()) {
     case seissol::model::MaterialType::Anisotropic:
       [[fallthrough]];
     case seissol::model::MaterialType::Poroelastic: {
       for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
-        initializeFaultImpedance<Cfg>(fault[meshFace],
+        // the padding takes the coordinates of the first point
+        initializeFaultImpedance<Cfg>(bond.at(dr::quadraturePointOf<Cfg>(point).value_or(0)),
                                       meshFace,
                                       point,
                                       plusAtPoints[point],
@@ -844,10 +868,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     // coordinates of the face, which T rotates back, so it is the x Jacobian of the material in
     // those coordinates, as for every other face (cf. CellLocalMatrices.cpp); that of the material
     // as given only coincides with it for a material that is the same in every direction. Either
-    // form of the lift takes the material rotated so, with the bond matrix of the face.
-    std::array<double, 36> bond{};
-    seissol::model::getBondMatrix(
-        fault[meshFace].normal, fault[meshFace].tangent1, fault[meshFace].tangent2, bond);
+    // form of the lift takes the material rotated so, with `bond`.
     if constexpr (kernels::TransportsMoreThanState<Cfg>) {
       // what the solver of either side keeps of its material, with which the elementwise output
       // forms what the cell transports from its state
@@ -913,9 +934,7 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
     }
     if constexpr (NodalFaultFlux<Cfg>) {
       // the lift of every point from the material there, as the impedances are, with the rotation
-      // and the scale of the point where the face may be curved; a curved face takes only media
-      // that a rotation leaves as they are (see CURVILINEAR), so the frame of the face does for the
-      // material at all of its points
+      // and the scale of the point where the face may be curved
       std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalesPlus{};
       std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> scalesMinus{};
       scalesPlus.fill(fluxScalePlus);
@@ -955,13 +974,13 @@ void initializeDynamicRuptureMatricesOfLayer(DynamicRupture::Layer& layer,
                               matTData,
                               fluxScalePlus,
                               *plusMaterial,
-                              bond,
+                              bond.at(0),
                               plusWeightAdjusted);
       setMatrixFaultFlux<Cfg>(fluxSolverMinus[ltsFace],
                               matTData,
                               fluxScaleMinus,
                               *minusMaterial,
-                              bond,
+                              bond.at(0),
                               minusWeightAdjusted);
     }
   }

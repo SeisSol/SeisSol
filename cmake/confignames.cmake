@@ -62,10 +62,11 @@ set(SOLVERS_damage        nonlinearck)
 # well, which pose the Riemann problem in different materials, and the anisotropic solid meets a
 # fluid; the poroelastic solid of order 5 lifts the order 6 of the solids and pads the order 4 of
 # the fluids, which lift its order 5 and the solids pad it. The elastic solid comes in a second
-# order, 4, as in a run that takes a lower order in a part of the mesh. Its unit tests, its
-# verification cases with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its
-# sanitizer job check these conversions, which no other set takes, since all of their configurations
-# of one simulation share their order.
+# order, 4, as in a run that takes a lower order in a part of the mesh. The damaged solid, whose
+# equations are nonlinear, meets all of them in order 4. Its unit tests, its verification cases with
+# ConfigMap (interaction-* in tests/verification/Cases.cmake) and its sanitizer job check these
+# conversions, which no other set takes, since all of their configurations of one simulation share
+# their order.
 #
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
@@ -115,7 +116,8 @@ set(SEISSOL_CONFIG_SET_ci-interaction
   viscoelastic-m3-o5-f32
   acoustic-o4-f64
   viscoacoustic-m3-o4-f32
-  poroelastic-o5-f64)
+  poroelastic-o5-f64
+  damage-o4-f64)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})

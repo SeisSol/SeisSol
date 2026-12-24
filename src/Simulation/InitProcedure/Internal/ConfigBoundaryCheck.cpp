@@ -84,7 +84,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       const auto& secondValue = configValue(second);
       const auto pair = "between " + configName(firstValue) + " and " + configName(secondValue);
       // the cells of any two materials of the families can be face neighbors (see
-      // model::coupledGodunov), but not those of two damaged configurations
+      // model::coupledGodunov)
       const bool sameSimulations = firstValue.numSimulations == secondValue.numSimulations;
       const bool convertible =
           kernels::convertible(first, second) && kernels::convertible(second, first);
@@ -102,9 +102,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       if ((boundary & AnyFace) != 0 && sameSimulations && baseConfig(first) != baseConfig(second) &&
           !convertible) {
         ++problemCount;
-        problems << "\n  faces " << pair
-                 << ": no conversion between them (two configurations of a damaged material do not "
-                    "convert into each other)";
+        problems << "\n  faces " << pair << ": no conversion between them";
       }
       if ((boundary & DynamicRuptureFace) != 0) {
         ++problemCount;

@@ -13,6 +13,7 @@
 #include "Core/Common/Real.h"
 #include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/InitialField.h"
+#include "WavePropagation/Solver/CurvedSplit.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/Local.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
@@ -50,6 +51,9 @@ class Local : public LocalKernel<Cfg> {
   kernel::volumeExt<Cfg> volumeKernelPrototype_;
   kernel::faceTrace<Cfg> faceTraceKernelPrototype_;
   kernel::local<Cfg> localKernelPrototype_;
+
+  //! the volume term of a cell that may be curved
+  CurvedSplitT<Cfg> curvedSplit_;
 
   //! the boundary conditions that the local integral computes
   LocalBoundary<Cfg> boundary_;

@@ -151,13 +151,13 @@ endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
                 fault2d-periodic mat48 mat324-lts periodicx72 periodic162 periodic324
-                periodic324-curved periodic324-halves fault1d-curved
-                fault1d-periodic-curved
-                column1296 open96
+                periodic324-halves column1296 open96
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across)
+                fault1d-long fault1d-long-bimaterial fault1d-across periodic216-halves
+                mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
+                fault1d-curved fault1d-periodic-curved)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -226,10 +226,11 @@ add_test(NAME verification.faultreceivers
                  ${SEISSOL_MINIMESH_DIR}/fault1d-bimaterial.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long.puml.h5
                  ${SEISSOL_MINIMESH_DIR}/fault1d-long-bimaterial.puml.h5
-                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5)
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-across.puml.h5
+                 ${SEISSOL_MINIMESH_DIR}/fault1d-bent.puml.h5)
 set_tests_properties(verification.faultreceivers PROPERTIES
                      FIXTURES_REQUIRED
-                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across"
+                     "minimesh.fault48;minimesh.faultskew48;minimesh.fault1d;minimesh.fault1d-bimaterial;minimesh.fault1d-long;minimesh.fault1d-long-bimaterial;minimesh.fault1d-across;minimesh.fault1d-bent"
                      LABELS "verification;smoke;dr")
 
 # the receivers of the rupture front along y, spread out along it
@@ -709,7 +710,8 @@ function(seissol_add_output_check)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>)
+# seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>
+#                           [VARIANT nodal|curved])
 #
 # Two waves along x that cross the plane between cells of the configuration NEAR and those of FAR,
 # in the media of cases/material-matched-<media>.yaml. These match, so that the waves cross the
@@ -719,16 +721,31 @@ endfunction()
 # matched-lts-<near>-<far> a local one that has a cluster on each side of the plane (see mat324-lts
 # in minimesh.py): there, the faster cells evaluate the predictor of a neighbor over their part of
 # its step, in the time basis of its configuration, before they convert it, and the slower ones read
-# what the faster ones have added up over several steps.
+# what the faster ones have added up over several steps. With VARIANT, both halves compute in their
+# companions of that name, <configuration>-nodal or <configuration>-curved, which hold the waves as
+# well: the media are uniform and the cells are straight (matched-<stepping>-<variant>-...).
 # ---------------------------------------------------------------------------
 function(seissol_add_matched_waves)
-  cmake_parse_arguments(MW "" "NEAR;FAR;MEDIA" "" ${ARGN})
+  cmake_parse_arguments(MW "" "NEAR;FAR;MEDIA;VARIANT" "" ${ARGN})
+  if ("${MW_NEAR}-:${MW_FAR}-" MATCHES "-o[23]-")
+    # the waves are cubic, so that a method below order 4 does not hold them
+    return()
+  endif()
+  set(companions "")
+  set(far ${MW_FAR})
+  set(variant "")
+  if (MW_VARIANT)
+    set(far ${MW_FAR}-${MW_VARIANT})
+    set(variant ${MW_VARIANT}-)
+    set(companions REQUIRE configurations=${MW_NEAR}-${MW_VARIANT} configurations=${far}
+                   SET "equations.Configuration='${MW_NEAR}-${MW_VARIANT}'")
+  endif()
   set(tolerance 1e-10)
   if ("${MW_NEAR}:${MW_FAR}" MATCHES "f32")
     set(tolerance 1e-5)
   endif()
   foreach (stepping gts lts)
-    set(name matched-${stepping}-${MW_NEAR}-${MW_FAR})
+    set(name matched-${stepping}-${variant}${MW_NEAR}-${MW_FAR})
     set(options "")
     set(synchronization "")
     if (stepping STREQUAL "lts")
@@ -746,9 +763,10 @@ function(seissol_add_matched_waves)
         TIMESTEP 3.0517578125e-05
         STEPS 6
         ${options}
+        ${companions}
         REQUIRE configuration=${MW_NEAR} configurations=${MW_FAR}
         # the relaxation frequencies are read where a configuration of the run is anelastic
-        SET "equations.ConfigMap='2:${MW_FAR}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        SET "equations.ConfigMap='2:${far}'" "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
             "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
             "IniCondition.filename='inicondition-matched.yaml'"
             ${synchronization}
@@ -772,6 +790,85 @@ function(seissol_add_matched_waves)
         LABELS "verification;exact;interaction;${stepping}")
     set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
         "    {\"name\": \"exact-${name}\", \"mesh\": \"mat324-lts\", \"requires\": []},\n")
+  endforeach()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_steady(NAME <name> MEDIA <media> [FAR <configuration>] [REQUIRE key=value ...])
+#
+# Two steady states of curved cells, of the two media of cases/material-interaction-<media>.yaml,
+# which meet along a curved surface: moving-<name>, a body under a pressure that moves along a
+# straight line (on periodic216-halves-bent), and turning-<name>, one without any stress that turns
+# (on mat48-bent, whose outer surfaces are free and curved as well). Nothing changes in either of
+# them, whatever the media are. A curved cell holds both states as they are, the velocity of the
+# second one from order 3 on, since it is linear in space and thus a polynomial of the coordinates
+# of the reference cell. So the receivers may change by rounding only, to which run_case.py steady
+# holds them; a wrong normal or scale of a face, or a point of a face that is another one in the cell
+# beyond it, changes them by about the size of the state itself. The far half computes in FAR where
+# that is given. The configurations are the bases, whose cells find that they are curved and take
+# the companion that holds such cells (<configuration>-curved), or this one itself.
+#
+# A damaged cell takes the rate of its strain in the weak form, so a rotation leaves its strain only
+# where the points of a face integrate the test functions with the velocity and the normal exactly:
+# the degree O + 3 on faces of the second order, of 2 (O - 1), hence from order 5 on. Below, the
+# strain changes by 3.3e-4 (order 3) and 3.8e-6 (order 4) of the velocity over the wave speed.
+# ---------------------------------------------------------------------------
+function(seissol_add_steady)
+  cmake_parse_arguments(ST "" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
+  set(configurations "${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}")
+  set(far "")
+  if (ST_FAR)
+    set(far "equations.ConfigMap='2:${ST_FAR}'")
+  endif()
+  foreach (state moving turning)
+    set(name ${state}-${ST_NAME})
+    set(tolerance 1e-10)
+    if (configurations MATCHES "f32")
+      set(tolerance 1e-4)
+    endif()
+    if (state STREQUAL "turning")
+      if (configurations MATCHES "damage-o3")
+        set(tolerance 1e-3)
+      elseif (configurations MATCHES "damage-o4" AND NOT configurations MATCHES "f32")
+        set(tolerance 1e-5)
+      endif()
+    endif()
+    set(mesh mat48-bent)
+    if (state STREQUAL "moving")
+      set(mesh periodic216-halves-bent)
+    endif()
+    seissol_add_minitest(
+        NAME ${name}
+        MESH ${mesh}
+        PARAMETERS wave.par
+        MATERIAL material-interaction-${ST_MEDIA}.yaml
+        FILES inicondition-${state}.yaml
+        STEPS 20
+        REQUIRE ${ST_REQUIRE}
+        # the relaxation frequencies are read where a configuration of the run is anelastic
+        SET ${far} "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+            "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+            "IniCondition.filename='inicondition-${state}.yaml'"
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-2"
+        LABELS "exact;curved")
+    add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py steady
+                     --name ${name}
+                     --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
+                     --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
+                     --speed 4000
+                     --impedance 1e7
+                     --tolerance ${tolerance}
+                     --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
+    set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+        SKIP_RETURN_CODE 77
+        FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
+        TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+        LABELS "verification;exact;curved")
+    set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+        "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
   endforeach()
 endfunction()
 
@@ -1196,7 +1293,7 @@ foreach (SEISSOL_VERIFICATION_CONFIG IN LISTS verification_configs)
   endif()
   # what the configuration is, for capabilities.json and the snapshot keys; the quadrature rule of
   # the dynamic rupture faces is the one of the executable
-  foreach (property MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS VARIANTS)
+  foreach (property VARIANTS MATERIALS SOLVERS MECHANISMS ORDERS PRECISIONS SIMULATIONS)
     list(GET SEISSOL_CONFIG_${property} ${index} SEISSOL_CAP_${property})
   endforeach()
   set(SEISSOL_CAP_DRQUADRULE ${DR_QUAD_RULE})

@@ -6,8 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 # The solids of material-elastic.yaml, with the quality factors that a
-# viscoelastic configuration reads as well, and as the stiffness tensors that an
-# anisotropic one reads instead, as in material-anisotropic.yaml; an elastic one
+# viscoelastic configuration reads as well, as the stiffness tensors that an
+# anisotropic one reads instead, as in material-anisotropic.yaml, and as the
+# undamaged moduli of a damaged one, whose damage does not grow; an elastic one
 # leaves them aside. Group 2, the far half of mat48, is the softer solid.
 !Any
 components:
@@ -18,6 +19,17 @@ components:
         rho:    2700.0
         mu:     3.24e10
         lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0:     3.24e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     120.0
         Qs:     60.0
         c11: 9.72e+10
@@ -48,6 +60,17 @@ components:
         rho:    2700.0
         mu:     1.62e10
         lambda: 1.62e10
+        lambda0: 1.62e10
+        mu0:     1.62e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     80.0
         Qs:     40.0
         c11: 4.86e+10
