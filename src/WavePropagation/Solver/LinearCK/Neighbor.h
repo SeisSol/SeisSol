@@ -41,8 +41,11 @@ class Neighbor : public NeighborKernel<Cfg> {
       const std::array<const real*, Cell::NumFaces>& neighborTraces,
       const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
 
-  void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
-                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+  void computeBatchedFaceCorrectors(recording::ConditionalTable& table,
+                                    seissol::parallel::runtime::StreamRuntime& runtime) override;
+
+  void computeBatchedFaultFluxes(recording::ConditionalTable& table,
+                                 seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
       metrics(const CellLocalInformation& cellInformation,

@@ -396,6 +396,15 @@ bool DynamicRuptureCluster<Cfg>::hostWork() const {
 }
 
 template <typename Cfg>
+bool DynamicRuptureCluster<Cfg>::samplesOutputs() const {
+  // (what gets decided at run time may happen in any step)
+  return FaceCluster::samplesOutputs() ||
+         (runTimeOutputs_ && std::ranges::any_of(pickpoints_, [&](const auto& slot) {
+            return slot.output->hasReceivers(layerData_->id());
+          }));
+}
+
+template <typename Cfg>
 bool DynamicRuptureCluster<Cfg>::outputsAhead(long steps) const {
   if (layerData_->size() == 0 || runTimeOutputs_) {
     return false;

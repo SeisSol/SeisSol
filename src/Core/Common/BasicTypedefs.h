@@ -137,6 +137,7 @@ enum class ComputeGraphType {
   AccumulatedVelocities = 0,
   StreamedVelocities,
   NeighborIntegral,
+  FaultFluxes,
   DynamicRuptureInterface,
   Plasticity,
   Count

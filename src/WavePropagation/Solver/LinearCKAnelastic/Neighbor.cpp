@@ -155,13 +155,11 @@ std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
 }
 
 template <typename Cfg>
-void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
+void Neighbor<Cfg>::computeBatchedFaceCorrectors(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
-
   using namespace seissol::recording;
-  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
 
   {
     const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
@@ -188,9 +186,21 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
             entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(),
             0);
       });
+#else
+  logError() << "No GPU implementation provided";
+#endif
+}
+
+template <typename Cfg>
+void Neighbor<Cfg>::computeBatchedFaultFluxes(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+#ifdef ACL_DEVICE
+  using namespace seissol::recording;
 
   // the flux the fault supplies on its faces: in each round for one face of a cell at the most (see
   // the NeighIntegrationRecorder), so its batches can run at the same time
+  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
   for (std::size_t round = 0; round < Cell::NumFaces; ++round) {
     const auto keyOf = [&](std::size_t faceRelation) {
       return ConditionalKey(

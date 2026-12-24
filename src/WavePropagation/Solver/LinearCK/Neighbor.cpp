@@ -120,13 +120,10 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 }
 
 template <typename Cfg>
-void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
+void Neighbor<Cfg>::computeBatchedFaceCorrectors(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
-  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
-                *seissol::recording::DrFaceRelations::Count);
-
   using namespace seissol::recording;
 
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
@@ -138,6 +135,20 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   coupledCorrector_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
     krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
   });
+#else
+  logError() << "No GPU implementation provided";
+#endif
+}
+
+template <typename Cfg>
+void Neighbor<Cfg>::computeBatchedFaultFluxes(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+#ifdef ACL_DEVICE
+  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
+                *seissol::recording::DrFaceRelations::Count);
+
+  using namespace seissol::recording;
 
   // the flux the fault supplies on its faces: in each round for one face of a cell at the most (see
   // the NeighIntegrationRecorder), so its batches can run at the same time

@@ -74,7 +74,12 @@ void AbstractTimeCluster::unsafePerformAction(ActorAction action) {
     stepWork_ = prepare(ActorAction::Correct);
     if (deviceWork_) {
       const auto access = actionAccess(ActorAction::Correct);
-      waitForNeighbors(access);
+      if (correctsAheadOfFaces()) {
+        // correct() waits for the others itself
+        waitForNeighbors(access, DataReadiness::AfterPrediction);
+      } else {
+        waitForNeighbors(access);
+      }
       correct();
       publishEvent(access);
     }
@@ -195,11 +200,32 @@ ActorEvent AbstractTimeCluster::readsOf(const NeighborCluster& neighbor) const {
 }
 
 void AbstractTimeCluster::waitForNeighbors(DataAccess access) {
+  waitForNeighbors(access, DataReadiness::AfterPrediction);
+  waitForNeighbors(access, DataReadiness::AfterCorrection);
+}
+
+void AbstractTimeCluster::waitForFaces() {
+  waitForNeighbors(actionAccess(ActorAction::Correct), DataReadiness::AfterCorrection);
+}
+
+bool AbstractTimeCluster::facesSampleOutputs() const {
+  // (the progress of the step has been read already, see refreshNeighbors(), and what it includes
+  // stays until this cluster has corrected the step)
+  return std::ranges::any_of(neighbors_, [](const auto& neighbor) {
+    return neighbor.dataReadiness == DataReadiness::AfterCorrection &&
+           neighbor.progress->outputs.load(std::memory_order_relaxed);
+  });
+}
+
+void AbstractTimeCluster::waitForNeighbors(DataAccess access, DataReadiness readiness) {
   if (!concurrent_) {
     return;
   }
   // everything a neighbor did before this action has been enqueued before it
   for (const auto& neighbor : neighbors_) {
+    if (neighbor.dataReadiness != readiness) {
+      continue;
+    }
     // before reading what the neighbor writes, and before overwriting what it reads
     const auto written = reads(access) ? writesOf(neighbor) : ActorEvent();
     const auto read = writes(access) ? readsOf(neighbor) : ActorEvent();
@@ -220,6 +246,7 @@ void AbstractTimeCluster::publishEvent(DataAccess access) {
 }
 
 void AbstractTimeCluster::publishProgress() {
+  progress_.outputs.store(samplesOutputs(), std::memory_order_relaxed);
   progress_.predictionTime.store(ct_.predictionTime, std::memory_order_relaxed);
   progress_.correctionTime.store(ct_.correctionTime, std::memory_order_relaxed);
   progress_.stepsUntilSync.store(ct_.stepsUntilSync, std::memory_order_relaxed);

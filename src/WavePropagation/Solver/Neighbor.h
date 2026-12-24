@@ -53,9 +53,21 @@ class NeighborKernel : public Kernel<Cfg> {
                                const std::array<const real*, Cell::NumFaces>& neighborTraces,
                                const std::array<const real*, Cell::NumFaces>* coupledTraces) = 0;
 
-  virtual void
-      computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
-                                      seissol::parallel::runtime::StreamRuntime& runtime) = 0;
+  /// The same for the cells of a batch table: both of the parts below.
+  void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
+                                       seissol::parallel::runtime::StreamRuntime& runtime) {
+    computeBatchedFaceCorrectors(table, runtime);
+    computeBatchedFaultFluxes(table, runtime);
+  }
+
+  /// The first part: the correctors of the faces, which do not need the flux the fault supplies.
+  virtual void computeBatchedFaceCorrectors(recording::ConditionalTable& table,
+                                            seissol::parallel::runtime::StreamRuntime& runtime) = 0;
+
+  /// The second part: the flux the fault supplies on its faces, and what is left to do for a cell
+  /// once it has all of its fluxes.
+  virtual void computeBatchedFaultFluxes(recording::ConditionalTable& table,
+                                         seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   /// What the neighbor integral of a cell with the information `cellInformation` costs: its regular
   /// part, but for the weight of a weight-adjusted cell (weightAdjustMetrics), and what the fault

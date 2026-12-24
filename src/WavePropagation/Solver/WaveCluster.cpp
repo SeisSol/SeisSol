@@ -45,6 +45,7 @@
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/TimeCommon.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -124,6 +125,14 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
 
   computeFlops();
 
+  const auto* cellInformation = clusterData_->var<LTS::CellInformation>();
+  faultFaces_ = std::any_of(
+      cellInformation, cellInformation + clusterData_->size(), [](const auto& information) {
+        return std::ranges::any_of(information.faceTypes, [](auto faceType) {
+          return faceType == FaceType::DynamicRupture;
+        });
+      });
+
   regionComputeLocalIntegration_ = loopStatistics_->getRegion("computeLocalIntegration");
   regionComputeNeighboringIntegration_ =
       loopStatistics_->getRegion("computeNeighboringIntegration");
@@ -190,6 +199,13 @@ void WaveCluster<Cfg>::hostCorrection(const StepParams& params) {
 template <typename Cfg>
 void WaveCluster<Cfg>::deviceCorrection(const StepParams& params) {
   computeNeighboringIntegrationDevice(params);
+}
+
+template <typename Cfg>
+bool WaveCluster<Cfg>::correctsAheadOfFaces() const {
+  // (an output on a face of dynamic rupture reads the unknowns of the cells, which their correction
+  // changes)
+  return isDeviceOn() && faultFaces_ && !facesSampleOutputs();
 }
 
 template <typename Cfg>
@@ -488,16 +504,32 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
   }
 
-  const ComputeGraphType graphType = ComputeGraphType::NeighborIntegral;
-  const auto computeGraphKey = initializer::GraphKey(graphType);
-
+  // With faces of dynamic rupture, the correctors of the other faces run ahead, while the friction
+  // law is still being solved: in a small time cluster, both take the time a kernel needs at least,
+  // no matter how few cells and faces they work on.
   streamRuntime_.runGraph(
-      computeGraphKey,
+      initializer::GraphKey(ComputeGraphType::NeighborIntegral),
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+        if (faultFaces_) {
+          neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+        } else {
+          neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+        }
       },
       true);
+  if (faultFaces_) {
+    if (correctsAheadOfFaces()) {
+      waitForFaces();
+    }
+    streamRuntime_.runGraph(
+        initializer::GraphKey(ComputeGraphType::FaultFluxes),
+        *clusterData_,
+        [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+          neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
+        },
+        true);
+  }
 
   const bool recurring = isRecurringTimestep(timeStepWidth);
   for (auto& stage : cellStages_) {

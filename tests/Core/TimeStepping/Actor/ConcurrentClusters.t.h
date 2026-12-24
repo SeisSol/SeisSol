@@ -41,17 +41,30 @@ class SimulatedDevice {
     std::vector<std::size_t> neighbors;
     long predictions{0};
     long corrections{0};
+    //! the corrections whose first part, which only needs the cells, has run
+    long begun{0};
   };
+
+  //! the parts of the work of an action: a correction of cells may start before the faces are done
+  enum class Part { All, WithoutFaces, Faces };
 
   std::vector<Cluster> clusters;
   std::size_t violations{0};
+  //! the corrections of cells that began before their faces were done
+  std::size_t ahead{0};
 
   void enqueue(std::size_t cluster,
                ActorAction action,
                std::vector<std::uintptr_t> waits,
-               std::uintptr_t event) {
+               std::uintptr_t event,
+               Part part = Part::All,
+               bool outputs = false) {
     queues_.resize(clusters.size());
-    queues_[cluster].push_back({.action = action, .waits = std::move(waits), .event = event});
+    queues_[cluster].push_back({.action = action,
+                                .waits = std::move(waits),
+                                .event = event,
+                                .part = part,
+                                .outputs = outputs});
   }
 
   /**
@@ -74,7 +87,7 @@ class SimulatedDevice {
         runnable[std::uniform_int_distribution<std::size_t>(0, runnable.size() - 1)(random)];
     const auto item = queues_[cluster].front();
     queues_[cluster].pop_front();
-    run(cluster, item.action);
+    run(cluster, item);
     completed_.insert(item.event);
     return true;
   }
@@ -88,6 +101,7 @@ class SimulatedDevice {
     for (auto& cluster : clusters) {
       cluster.predictions = 0;
       cluster.corrections = 0;
+      cluster.begun = 0;
     }
   }
 
@@ -96,9 +110,13 @@ class SimulatedDevice {
     ActorAction action;
     std::vector<std::uintptr_t> waits;
     std::uintptr_t event;
+    Part part;
+    //! the work samples outputs on the faces, which read the unknowns of the cells next to them
+    bool outputs;
   };
 
-  void run(std::size_t index, ActorAction action) {
+  void run(std::size_t index, const Item& item) {
+    const auto action = item.action;
     auto& cluster = clusters[index];
     // the prediction of a face cluster does nothing; its correction (the face work) writes the data
     // of the faces, which the corrections of the cells read
@@ -122,17 +140,30 @@ class SimulatedDevice {
         if (other.corrections < cluster.corrections && other.stepsUntilSync > other.corrections) {
           ++violations;
         }
+        // the unknowns at the start of the step, before the cells begin to correct it
+        if (item.outputs && other.begun > cluster.corrections) {
+          ++violations;
+        }
       }
       // the neighbors must have provided what this correction reads
       for (const auto neighbor : cluster.neighbors) {
         const auto& other = clusters[neighbor];
-        const auto provided = other.readiness == DataReadiness::AfterPrediction ? other.predictions
-                                                                                : other.corrections;
+        const bool cells = other.readiness == DataReadiness::AfterPrediction;
+        const auto provided = cells ? other.predictions : other.corrections;
         if (other.stepsUntilSync > provided && cluster.predictions > provided) {
-          ++violations;
+          if (item.part == Part::All || cells == (item.part == Part::WithoutFaces)) {
+            ++violations;
+          } else if (item.part == Part::WithoutFaces) {
+            ++ahead;
+          }
         }
       }
-      cluster.corrections += cluster.rate;
+      if (item.part != Part::Faces) {
+        cluster.begun += cluster.rate;
+      }
+      if (item.part != Part::WithoutFaces) {
+        cluster.corrections += cluster.rate;
+      }
     }
   }
 
@@ -142,15 +173,18 @@ class SimulatedDevice {
 
 class EnqueueingCluster : public AbstractTimeCluster {
   public:
-  /// with `nodes`, the events are the nodes of a graph that is being built (as while recording)
+  /// with `nodes`, the events are the nodes of a graph that is being built (as while recording);
+  /// with `ahead`, the corrections of cells start before the faces are done
   EnqueueingCluster(std::size_t index,
                     long timeStepRate,
                     DataReadiness readiness,
                     SimulatedDevice& device,
                     std::uintptr_t& nextEvent,
-                    bool nodes)
+                    bool nodes,
+                    bool ahead)
       : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate), index_(index),
-        readiness_(readiness), device_(device), nextEvent_(nextEvent), nodes_(nodes) {
+        readiness_(readiness), device_(device), nextEvent_(nextEvent), nodes_(nodes),
+        ahead_(ahead) {
     setConcurrent(true);
   }
 
@@ -165,7 +199,28 @@ class EnqueueingCluster : public AbstractTimeCluster {
       device_.enqueue(index_, action_, {}, nextEvent_++);
     }
   }
-  void correct() override { action_ = ActorAction::Correct; }
+  void correct() override {
+    action_ = ActorAction::Correct;
+    if (correctsAheadOfFaces()) {
+      device_.enqueue(index_, action_, waits_, nextEvent_++, SimulatedDevice::Part::WithoutFaces);
+      waits_.clear();
+      waitForFaces();
+      part_ = SimulatedDevice::Part::Faces;
+    } else {
+      part_ = SimulatedDevice::Part::All;
+    }
+  }
+
+  [[nodiscard]] bool correctsAheadOfFaces() const override {
+    return ahead_ && readiness_ == DataReadiness::AfterPrediction && !facesSampleOutputs();
+  }
+
+  // every third step samples outputs
+  StepWork prepare(ActorAction action) override {
+    StepWork work;
+    work.outputs = action == ActorAction::Correct && numberOfTimeSteps_ % 3 == 1;
+    return work;
+  }
 
   // as the face clusters of the solver (see FaceCluster)
   [[nodiscard]] DataAccess dataAccess(ActorAction action) const override {
@@ -181,7 +236,13 @@ class EnqueueingCluster : public AbstractTimeCluster {
 
   ActorEvent recordActionEvent() override {
     const auto event = nextEvent_++;
-    device_.enqueue(index_, action_, waits_, event);
+    const bool correction = action_ == ActorAction::Correct;
+    device_.enqueue(index_,
+                    action_,
+                    waits_,
+                    event,
+                    correction ? part_ : SimulatedDevice::Part::All,
+                    stepWork_.outputs);
     waits_.clear();
     if (nodes_) {
       // a node, which has no device event (see parallel::runtime::Event)
@@ -204,7 +265,9 @@ class EnqueueingCluster : public AbstractTimeCluster {
   std::uintptr_t& nextEvent_;
   ActorAction action_{ActorAction::Nothing};
   std::vector<std::uintptr_t> waits_;
+  SimulatedDevice::Part part_{SimulatedDevice::Part::All};
   bool nodes_{false};
+  bool ahead_{false};
 };
 
 /**
@@ -215,13 +278,15 @@ struct ConcurrentLayout {
   std::uintptr_t nextEvent{1};
   std::vector<std::unique_ptr<EnqueueingCluster>> clusters;
   bool nodes{false};
+  bool ahead{false};
 
   ConcurrentLayout(std::size_t clusterCount,
                    long ratio,
                    std::mt19937& random,
                    bool accessEvents = false,
-                   bool nodes = false)
-      : nodes(nodes) {
+                   bool nodes = false,
+                   bool ahead = false)
+      : nodes(nodes), ahead(ahead) {
     std::bernoulli_distribution withFaces(0.6);
     std::vector<std::size_t> cells;
     std::vector<long> cellCluster;
@@ -256,8 +321,8 @@ struct ConcurrentLayout {
 
   std::size_t add(long rate, DataReadiness readiness, ActorPriority priority) {
     const auto index = clusters.size();
-    clusters.push_back(
-        std::make_unique<EnqueueingCluster>(index, rate, readiness, device, nextEvent, nodes));
+    clusters.push_back(std::make_unique<EnqueueingCluster>(
+        index, rate, readiness, device, nextEvent, nodes, ahead));
     clusters.back()->setPriority(priority);
     device.clusters.push_back(
         {.rate = rate, .stepsUntilSync = 0, .readiness = readiness, .neighbors = {}});
@@ -413,19 +478,32 @@ TEST_CASE("Concurrent clusters wait for their neighbors on the device" *
   std::mt19937 random(2468);
   // waiting for the latest action of each neighbor, or only for its latest writes before reading
   // and for its latest reads before writing; with events of the device, or with the nodes of a
-  // graph that is being built (as while recording super-timesteps)
-  for (const auto& variant :
-       {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+  // graph that is being built (as while recording super-timesteps); and with corrections of cells
+  // that start before their faces are done, unless these sample outputs
+  struct Variant {
+    bool accessEvents;
+    bool nodes;
+    bool ahead;
+  };
+  for (const auto& variant : {Variant{false, false, false},
+                              Variant{true, false, false},
+                              Variant{true, true, false},
+                              Variant{false, false, true},
+                              Variant{true, false, true},
+                              Variant{true, true, true}}) {
     // no structured binding: Clang 18 cannot capture one where OpenMP is on, as CAPTURE does
-    const bool accessEvents = variant.first;
-    const bool nodes = variant.second;
+    const bool accessEvents = variant.accessEvents;
+    const bool nodes = variant.nodes;
+    const bool ahead = variant.ahead;
     for (const auto alongPlan : {true, false}) {
       std::size_t violations = 0;
+      std::size_t begunAhead = 0;
       for (int trial = 0; trial < 200; ++trial) {
         std::uniform_int_distribution<std::size_t> clusterCount(1, 4);
         std::uniform_int_distribution<long> ratio(2, 3);
         std::uniform_int_distribution<long> interval(1, 30);
-        ConcurrentLayout layout(clusterCount(random), ratio(random), random, accessEvents, nodes);
+        ConcurrentLayout layout(
+            clusterCount(random), ratio(random), random, accessEvents, nodes, ahead);
         std::vector<long> syncTimes;
         long time = 0;
         for (int i = 0; i < 3; ++i) {
@@ -434,13 +512,16 @@ TEST_CASE("Concurrent clusters wait for their neighbors on the device" *
         }
         CAPTURE(accessEvents);
         CAPTURE(nodes);
+        CAPTURE(ahead);
         CAPTURE(alongPlan);
         CAPTURE(trial);
         const auto trialViolations = runConcurrently(layout, syncTimes, alongPlan, random);
         CHECK(trialViolations == 0);
         violations += trialViolations;
+        begunAhead += layout.device.ahead;
       }
       CHECK(violations == 0);
+      CHECK((begunAhead > 0) == ahead);
     }
   }
 }

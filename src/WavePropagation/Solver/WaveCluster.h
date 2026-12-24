@@ -112,6 +112,8 @@ class WaveCluster : public CellCluster {
   void devicePrediction(const StepParams& params) override;
   void hostCorrection(const StepParams& params) override;
   void deviceCorrection(const StepParams& params) override;
+  /// the correctors of the faces between the cells need not wait for the faces of dynamic rupture
+  [[nodiscard]] bool correctsAheadOfFaces() const override;
   bool planPrediction(const StepParams& params) override;
   void planCorrection(const StepParams& params) override;
 
@@ -160,6 +162,8 @@ class WaveCluster : public CellCluster {
 
   CompoundGlobalData<Cfg> globalData_;
   double gravitationalAcceleration_;
+  //! whether the cells have faces of dynamic rupture
+  bool faultFaces_{false};
   // the faces of the boundary conditions and of the surface of the layer of the cluster, on the
   // host
   BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
