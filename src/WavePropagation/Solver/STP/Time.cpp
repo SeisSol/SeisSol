@@ -251,6 +251,14 @@ void Spacetime<Cfg>::computeBatchedAder(
     const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
     kernels::bindStarOperandsBatched<Cfg>(krnl, localIntegration);
     kernels::bindSourceDeviationOperandsBatched<Cfg>(krnl, localIntegration);
+    if constexpr (requires { krnl.ET; }) {
+      // in single precision, the volume term is the one of the time integral
+      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.sourceMatrix);
+      SEISSOL_BIND_BATCH(krnl,
+                         ET,
+                         localIntegration,
+                         SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.sourceMatrix));
+    }
 
     SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.G);
     for (std::size_t i = 0; i < model::MaterialOf<Cfg>::StiffSourceRows.size(); ++i) {
