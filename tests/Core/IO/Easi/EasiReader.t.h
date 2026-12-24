@@ -67,4 +67,49 @@ TEST_CASE("EasiReader: a model may supply more than the table asks for" *
   std::filesystem::remove(path);
 }
 
+TEST_CASE("EasiReader: more points than easi gets at once" * doctest::test_suite("reader")) {
+  // the affine map leaves one coordinate of three in the query
+  const auto path = std::filesystem::temp_directory_path() / "seissol-easireader-batches.yaml";
+  {
+    std::ofstream file(path);
+    file << "!AffineMap\n"
+            "matrix:\n"
+            "  xi: [0.0, 1.0, 0.0]\n"
+            "translation:\n"
+            "  xi: 0.0\n"
+            "components: !PolynomialMap\n"
+            "  map:\n"
+            "    rho: [1.0, 2700.0]\n";
+  }
+
+  // two full batches and a rest; the period of the values divides no batch
+  constexpr std::size_t Points = 2 * data::EasiReader::CallBatchSize + 3;
+  const auto coordinate = [](std::size_t p) { return static_cast<float>(p % 1021); };
+  std::vector<float> points(Points * 3);
+  for (std::size_t p = 0; p < Points; ++p) {
+    points[3 * p + 1] = coordinate(p);
+  }
+  std::vector<float> rho(Points, -1.0F);
+  data::DataTable table(Points);
+  using data::Direction;
+  table.bindViewConst("x", Direction::In, points.data(), 3, 0);
+  table.bindViewConst("y", Direction::In, points.data(), 3, 1);
+  table.bindViewConst("z", Direction::In, points.data(), 3, 2);
+  table.bindView("rho", Direction::Out, rho.data());
+
+  data::EasiReader reader(path.string(), {"x", "y", "z"}, data::EasiContext{});
+  reader.prepare(table);
+  reader.call(table);
+
+  std::size_t wrong = 0;
+  for (std::size_t p = 0; p < Points; ++p) {
+    // whole numbers that a float holds
+    if (rho[p] != 2700.0F + coordinate(p)) {
+      ++wrong;
+    }
+  }
+  CHECK(wrong == 0);
+  std::filesystem::remove(path);
+}
+
 } // namespace seissol::unit_test
