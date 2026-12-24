@@ -38,7 +38,7 @@ class FastLawOnOneFace
   alignas(Alignment) real a[dr::misc::NumPaddedPoints]{};
   alignas(Alignment) real mu[dr::misc::NumPaddedPoints]{};
   alignas(Alignment) real slipRate[dr::misc::NumPaddedPoints]{};
-  ImpedancesAndEta impAndEta{};
+  dr::ImpedancesAndEta impAndEta{};
 };
 
 TEST_CASE("Rate and state solves for a slip rate and its friction coefficient") {
