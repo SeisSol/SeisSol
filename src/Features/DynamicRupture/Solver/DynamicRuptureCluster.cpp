@@ -223,27 +223,33 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto computeGraphKey = initializer::GraphKey(graphType, timestep);
     auto& table = layerData.getConditionalTable();
 
-    const auto [timePoints, timeWeights] =
-        seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
-
-    const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
-    const auto frictionTime =
-        seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
-
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
     const bool onDevice = frictionOnDevice();
-    // (a lambda cannot capture the structured binding before C++20)
-    const double* frictionWeights = timeWeights.data();
+    // (the points in time and their weights are part of the graph: a replay does not need them)
+    const auto quadrature = [&] {
+      return seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
+    };
+    const auto evaluateFriction = [&] {
+      const auto [timePoints, timeWeights] = quadrature();
+      frictionSolver_->evaluate(
+          params.time,
+          seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints),
+          timeWeights.data(),
+          streamRuntime_);
+    };
 
     streamRuntime_.runGraph(
         computeGraphKey,
         layerData,
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
+          const auto [timePoints, timeWeights] = quadrature();
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
-              table, pointsCollocate, streamRuntime_);
+              table,
+              seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep),
+              streamRuntime_);
           if (onDevice) {
-            frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
+            evaluateFriction();
           }
         },
         isRecurringTimestep(timestep));
@@ -256,7 +262,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedMinus>(
           initializer::AllocationPlace::Host, streamRuntime_.stream());
       streamRuntime_.wait();
-      frictionSolver_->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
+      evaluateFriction();
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverMinus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverPlus>(
