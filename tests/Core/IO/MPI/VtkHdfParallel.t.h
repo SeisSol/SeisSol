@@ -14,6 +14,7 @@
 #include "Core/IO/Instance/Point/Grouping.h"
 #include "Core/IO/Instance/Point/Hdf5Table.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/WriterHarness.t.h"
 #include "Core/Parallel/MPI.h"
 #include "TestHelper.h"
@@ -390,6 +391,7 @@ TEST_CASE("IO/Hdf5Table: a rank without points of a table still writes with it" 
   const auto plan = table.makeWriter();
   const std::vector<std::size_t> samplesPerWrite{2, 3};
   std::size_t written = 0;
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < samplesPerWrite.size(); ++step) {
     const auto samples = samplesPerWrite[step];
     for (std::size_t group = 0; group < grouping.groupCount(); ++group) {
@@ -407,7 +409,7 @@ TEST_CASE("IO/Hdf5Table: a rank without points of a table still writes with it" 
       }
     }
     auto write = plan(dir.prefix(), step, static_cast<double>(step));
-    unit_test::io::runPlan(write, Mpi::mpi.comm());
+    unit_test::io::runPlan(write, Mpi::mpi.comm(), run);
     written += samples;
   }
 

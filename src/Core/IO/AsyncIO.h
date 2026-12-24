@@ -9,6 +9,8 @@
 #ifndef SEISSOL_SRC_CORE_IO_ASYNCIO_H_
 #define SEISSOL_SRC_CORE_IO_ASYNCIO_H_
 
+#include "Core/IO/Writer/Module/SharedWrites.h"
+
 #include <async/Dispatcher.h>
 #include <string>
 #include <utils/env.h>
@@ -42,11 +44,16 @@ class AsyncIO : public async::Dispatcher {
   //! Whether the mode was AUTO, which initDispatcher has settled
   [[nodiscard]] bool automatic() const { return automatic_; }
 
+  //! What the writes of all outputs share, on the threads and executors that carry them out
+  writer::module::SharedWrites& writes() { return writes_; }
+
   private:
   //! The prefix of the settings, for the messages
   std::string prefix_;
 
   bool automatic_{false};
+
+  writer::module::SharedWrites writes_;
 };
 
 } // namespace seissol::io

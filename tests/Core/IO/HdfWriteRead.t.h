@@ -15,6 +15,7 @@
 #include "Core/IO/Reader/File/Hdf5Reader.h"
 #include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/IO/Writer/Instructions/Hdf5.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "Core/IO/Writer/Writer.h"
 #include "WriterHarness.t.h"
 
@@ -161,10 +162,11 @@ TEST_CASE("IO/VtkHdf: a time series is one file with a Steps group" * doctest::t
 
   const auto plan = vtk.makeWriter();
   const std::vector<double> times{0.0, 0.25, 0.5};
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < times.size(); ++step) {
     value = times[step];
     auto write = plan(dir.prefix(), step, times[step]);
-    unit_test::io::runPlan(write, MPI_COMM_SELF);
+    unit_test::io::runPlan(write, MPI_COMM_SELF, run);
   }
 
   // one file, without a step counter in its name
@@ -272,9 +274,10 @@ TEST_CASE("IO/VtkHdf: field data may hold several tuples per step" * doctest::te
 
   const auto plan = vtk.makeWriter();
   const std::vector<double> times{0.0, 0.25, 0.5};
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < times.size(); ++step) {
     auto write = plan(dir.prefix(), step, times[step]);
-    unit_test::io::runPlan(write, MPI_COMM_SELF);
+    unit_test::io::runPlan(write, MPI_COMM_SELF, run);
   }
 
   reader::file::Hdf5Reader hdf5(MPI_COMM_SELF);
@@ -406,10 +409,11 @@ TEST_CASE("IO/VtkHdf: an incremental snapshot links to the constant data" *
   const std::vector<double> times{0.0, 0.25};
   // start at a counter other than zero, as a run resuming from a checkpoint does
   constexpr std::size_t FirstCounter = 7;
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < times.size(); ++step) {
     value = times[step];
     auto write = plan(dir.prefix(), FirstCounter + step, times[step]);
-    unit_test::io::runPlan(write, MPI_COMM_SELF);
+    unit_test::io::runPlan(write, MPI_COMM_SELF, run);
   }
 
   // the geometry and the constant cell data go into one file of their own, named after the first

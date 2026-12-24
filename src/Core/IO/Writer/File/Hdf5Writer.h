@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
 #include <stack>
 #include <string>
@@ -28,10 +29,12 @@ class Hdf5File {
   /**
    * @brief Opens @p name, or creates it if it does not exist yet.
    *
-   * With @p fresh , the file is created in any case, replacing what is there; with @p backUp as
-   * well, what is there is kept under a backup name first.
+   * With @p fresh , the file is created in any case, replacing what is there; with a
+   * @p backupStamp as well, what is there is kept first, under a backup name with that time.
    */
-  void openFile(const std::string& name, bool fresh = false, bool backUp = false);
+  void openFile(const std::string& name,
+                bool fresh = false,
+                const std::optional<std::string>& backupStamp = std::nullopt);
   void openGroup(const std::string& name);
   void openDataset(const std::string& name);
   void writeAttribute(const async::ExecInfo& info,

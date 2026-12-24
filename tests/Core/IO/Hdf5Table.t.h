@@ -10,6 +10,7 @@
 #include "Core/IO/Datatype/Inference.h"
 #include "Core/IO/Instance/Point/Hdf5Table.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
+#include "Core/IO/Writer/Module/SharedWrites.h"
 #include "WriterHarness.t.h"
 
 #include <cstddef>
@@ -77,6 +78,7 @@ TEST_CASE("IO/Hdf5Table: the samples of a point lie together" * doctest::test_su
   const auto plan = table.makeWriter();
 
   std::size_t written = 0;
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < samplesPerWrite.size(); ++step) {
     const auto samples = samplesPerWrite[step];
     auto* storage = table.prepare(group, samples);
@@ -97,7 +99,7 @@ TEST_CASE("IO/Hdf5Table: the samples of a point lie together" * doctest::test_su
     }
 
     auto write = plan(dir.prefix(), step, static_cast<double>(step));
-    unit_test::io::runPlan(write, MPI_COMM_SELF);
+    unit_test::io::runPlan(write, MPI_COMM_SELF, run);
     written += samples;
   }
 
@@ -143,6 +145,7 @@ TEST_CASE("IO/Hdf5Table: a write without samples leaves the table alone" *
 
   const std::vector<std::size_t> samplesPerWrite{0, 3, 0};
   std::size_t written = 0;
+  seissol::io::writer::module::SharedWrites run;
   for (std::size_t step = 0; step < samplesPerWrite.size(); ++step) {
     const auto samples = samplesPerWrite[step];
     auto* storage = table.prepare(group, samples);
@@ -156,7 +159,7 @@ TEST_CASE("IO/Hdf5Table: a write without samples leaves the table alone" *
       }
     }
     auto write = plan(dir.prefix(), step, static_cast<double>(step));
-    unit_test::io::runPlan(write, MPI_COMM_SELF);
+    unit_test::io::runPlan(write, MPI_COMM_SELF, run);
     written += samples;
   }
 

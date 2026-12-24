@@ -7,6 +7,7 @@
 
 #include "AsyncIO.h"
 
+#include "Core/IO/Writer/File/FileProperties.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Pin.h"
 
@@ -83,6 +84,10 @@ bool AsyncIO::initDispatcher(const parallel::Pinning& pinning) {
     }
     break;
   }
+  }
+
+  for (const auto& [name, value] : writer::file::outputMpioHints()) {
+    logInfo() << "Output: MPI-IO hint" << name << "=" << value;
   }
 
   seissol::Mpi::mpi.setComm(commWorld());

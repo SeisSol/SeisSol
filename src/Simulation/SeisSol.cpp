@@ -142,6 +142,7 @@ void SeisSol::finalize(bool finalizeMpi) {
 void SeisSol::setBackupTimeStamp(const std::string& stamp) {
   backupTimeStamp_ = stamp;
   seissol::Mpi::mpi.broadcastContainer(backupTimeStamp_, 0);
+  asyncIO_.writes().setBackupStamp(backupTimeStamp_);
 }
 
 void SeisSol::loadCheckpoint(const std::string& file) {

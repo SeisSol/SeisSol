@@ -350,7 +350,7 @@ void EnergyOutput::simulationStart(std::optional<double> checkpointTime) {
   if (isFileOutputEnabled_) {
     // a run resuming from a checkpoint keeps the energies up to it, as the other outputs do
     if (checkpointTime.has_value()) {
-      io::writer::file::backUpFile(outputFileName_);
+      io::writer::file::backUpFile(outputFileName_, seissolInstance_.backupTimeStamp());
     }
     std::size_t nameWidth = 0;
     for (const auto& descriptor : energiesStorage_.descriptors()) {
