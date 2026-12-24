@@ -29,16 +29,12 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
 
   template <typename Cfg>
   double computeLocalStrength(LocalInfo<Cfg>& local) {
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
-    return -1.0 * local.frictionCoefficient * std::min(effectiveNormalStress, 0.0);
+    return -1.0 * local.frictionCoefficient * std::min(local.effectiveNormalStress(), 0.0);
   }
 
   template <typename Cfg>
   double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
-    return effectiveNormalStress < 0 ? local.frictionCoefficient : 0.0;
+    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
   }
 
   template <typename Cfg>

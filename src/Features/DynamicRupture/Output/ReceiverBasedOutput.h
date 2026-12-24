@@ -181,7 +181,19 @@ class ReceiverOutputImpl : public ReceiverOutput {
 
     double transientNormalTraction{};
     double iniNormalTraction{};
+    /// the pore pressure of a porous medium on the fault, of the waves and of the stress sources
+    double transientPorePressure{};
+    double iniPorePressure{};
+    /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
     double fluidPressure{};
+
+    /// The normal stress that the friction acts on, negative in compression: the total one, of
+    /// which the pore pressure of the medium and that of the shear zone take a part (as in the
+    /// friction laws).
+    [[nodiscard]] double effectiveNormalStress() const {
+      return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
+             fluidPressure;
+    }
 
     double frictionCoefficient{};
     double stateVariable{};
