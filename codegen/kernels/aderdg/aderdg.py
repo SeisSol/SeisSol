@@ -1595,6 +1595,14 @@ class ADERDGBase(ABC):
             return statements
         return addressing.overLayer(statements, tables)
 
+    def overCells(self, target, statements, tables=()):
+        """The statements of a kernel that a target runs over some of the cells
+        of a layer. As overLayer, but the kernel on the device takes the numbers
+        of its cells from a list (its elementIndices)."""
+        if target != "gpu" or not self.kwargs.get("own_addressing", False):
+            return statements
+        return addressing.overCells(statements, tables)
+
     def faceTracesStatements(self):
         """The traces of the time integral of a cell on its four faces, each in
         the cell's own parametrisation of the face (_configureFusedFaces): one

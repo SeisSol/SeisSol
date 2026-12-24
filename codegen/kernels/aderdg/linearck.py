@@ -81,6 +81,17 @@ class LinearCK(ADERDGBase):
         of the step less the field at its start."""
         return self.narrowsDerivatives() or self.chainDropsDegree()
 
+    def predictorKeepsDerivatives(self, target):
+        """Whether the predictor of a target has a second member that keeps the
+        time derivatives as temporaries, for the cells whose derivatives nobody
+        reads: where the temporaries of a kernel cost no traffic to the memory.
+        On the host, they lie on its stack. On a device, TensorForge keeps them
+        on the chip; the old interface (gemmforge and chainforge) puts them into
+        the memory of the device, where a member of their own gains nothing. The
+        members run over some cells of a layer each, given by their numbers
+        (overCells), which is up to the code generator as well."""
+        return target == "cpu" or self.kwargs.get("own_addressing", False)
+
     def volumeStatements(self):
         """The volume term, applied to the time integral and added to the
         field: a step of the chain (volumeDerivatives) and the source term,
@@ -291,194 +302,180 @@ class LinearCK(ADERDGBase):
                         target="gpu",
                     )
 
+    def predictor(self, target, powers, writesDerivatives):
+        """The predictor of a target: the statements that form the time
+        derivatives dQ of a cell and, interleaved with them or by Horner's scheme
+        at the end (derivativesByDegree), their Taylor expansion, the time
+        integral I; and what of the volume term comes with them (fusesVolume,
+        predictorAppliesVolume). Returned along with the tensors of the
+        derivatives.
+
+        Without `writesDerivatives`, the derivatives other than the field itself
+        are temporaries of the kernel, for the cells whose derivatives nobody
+        reads (needsDerivatives in the C++ code)."""
+        qShape = (
+            self.num3DBasisFunctions(),
+            self.numQuantities(),
+        )
+
+        def derivativeTensor(k, spp):
+            return OptionalDimTensor(
+                f"dQ({k})",
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                qShape,
+                spp=spp,
+                alignStride=True,
+                temporary=k > 0 and not writesDerivatives,
+            )
+
+        dQ0 = derivativeTensor(0, None)
+
+        # the device reads the field as it is, and copies it into dQ(0) only
+        # where it writes the derivatives
+        dQ0True = self.Q if target == "gpu" else dQ0
+
+        derivatives = [dQ0True]
+        dQs = [dQ0]
+
+        # derivatives in the bases of their degrees, summed by Horner's
+        # scheme once the chain is done (derivativesByDegree); else
+        # the Taylor expansion is interleaved with the chain
+        byDegree = self.derivativesByDegree()
+
+        statements = self.starAssembly()
+        if not byDegree:
+            statements += [self.I["kp"] <= powers[0] * dQ0True["kp"]]
+
+        if target == "gpu" and writesDerivatives:
+            statements += [dQ0["kp"] <= self.Q["kp"]]
+
+        fused = self.chainFormsVolume()
+        volumeFused, volumeAtPoints = self.volumeFused() if fused else (None, None)
+
+        for i in range(1, self.order):
+            power = powers[i]
+            if self.nodalMaterial:
+                # The operator varies inside the cell, so the degree of
+                # a derivative is what the build lets it keep, not what
+                # the generator can deduce (narrowsDerivatives).
+                dQ = derivativeTensor(i, self.derivativePattern(i))
+                # the product at the points enters the volume term
+                # with the weight of the derivative it is formed from
+                statements += self.nodalApply(
+                    derivatives[-1],
+                    dQ,
+                    self.db.kDivMT,
+                    project=self.derivativeProjection(i),
+                    pointSum=(
+                        (volumeAtPoints, powers[i - 1], i == 1) if fused else None
+                    ),
+                )
+                statements += self.sourceTerm(derivatives[-1], dQ)
+                statements += [self.I["kp"] <= self.I["kp"] + power * dQ["kp"]]
+            elif byDegree:
+                # derivative i in the basis of its degree, from the one
+                # before, of one degree more (derivativesByDegree)
+                degree = self.order - i
+                dQ = derivativeTensor(i, self.leadingRows(count(degree - 1)))
+                derivativeSum = None
+                for j in range(3):
+                    term = (
+                        self.derivativeOfDegree(degree, j)[self.t("kl")]
+                        * derivatives[-1]["lq"]
+                        * self.starMatrix(j)["qp"]
+                    )
+                    derivativeSum = (
+                        term if derivativeSum is None else derivativeSum + term
+                    )
+                statements += [dQ["kp"] <= derivativeSum]
+            else:
+                lowerStatements, terms = self.modalDerivative(derivatives[-1])
+                derivativeSum = Accumulate(ops.Add())
+                if self.sourceMatrix():
+                    derivativeSum += derivatives[-1]["kq"] * self.sourceMatrix()["qp"]
+                for term in terms:
+                    derivativeSum += term
+
+                derivativeSum = DeduceIndices(self.Q["kp"].indices).visit(derivativeSum)
+                derivativeSum = EquivalentSparsityPattern().visit(derivativeSum)
+                dQ = derivativeTensor(i, derivativeSum.eqspp())
+
+                # for now, we interleave derivative
+                # and derivativeTaylorExpansion kernels.
+                statements += lowerStatements + [
+                    dQ["kp"] <= derivativeSum,
+                    self.I["kp"] <= self.I["kp"] + power * dQ["kp"],
+                ]
+            derivatives.append(dQ)
+            dQs.append(dQ)
+
+        if fused and not self.predictorAppliesVolume(target):
+            # into the buffer the host hands its corrector
+            statements += self.chainVolume(
+                volumeFused, None, derivatives, powers, volumeAtPoints
+            )
+
+        if byDegree:
+            statements += self.hornerTaylor(
+                self.I,
+                powers[0] * dQ0True["kp"],
+                derivatives,
+                powers,
+                "taylorSum",
+            )
+
+        if self.predictorAppliesVolume(target):
+            # into the field, last: the chain reads the field as its
+            # first derivative
+            statements += (
+                self.chainVolume(
+                    self.Q, self.Q["kp"], derivatives, powers, volumeAtPoints
+                )
+                if fused
+                else self.volumeStatements()
+            )
+
+        return statements, dQs
+
+    def taylorExpansion(self, powers):
+        """The Taylor expansion of the derivatives a cell has written."""
+        if self.derivativesByDegree():
+            return self.hornerTaylor(
+                self.I,
+                powers[0] * self.dQs[0]["kp"],
+                self.dQs,
+                powers,
+                "taylorExpansion",
+            )
+        expansion = powers[0] * self.dQs[0]["kp"]
+        for power, dQ in zip(powers[1:], self.dQs[1:]):
+            expansion += power * dQ["kp"]
+        return self.I["kp"] <= expansion
+
     def addTime(self, generator, targets):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
         for target in targets:
+            name_prefix = generate_kernel_name_prefix(target)
             with self.singleDefinitions(target == "gpu"):
-                name_prefix = generate_kernel_name_prefix(target)
-
-                qShape = (
-                    self.num3DBasisFunctions(),
-                    self.numQuantities(),
-                )
-                dQ0 = OptionalDimTensor(
-                    "dQ(0)",
-                    self.Q.optName(),
-                    self.Q.optSize(),
-                    self.Q.optPos(),
-                    qShape,
-                    alignStride=True,
-                )
-                power = powers[0]
-
-                dQ0True = self.Q if target == "gpu" else dQ0
-
-                derivatives = [dQ0True]
-
-                # derivatives in the bases of their degrees, summed by Horner's
-                # scheme once the chain is done (derivativesByDegree); else
-                # the Taylor expansion is interleaved with the chain
-                byDegree = self.derivativesByDegree()
-
-                derivativeExpr = self.starAssembly()
-                if not byDegree:
-                    derivativeExpr += [self.I["kp"] <= power * dQ0True["kp"]]
-                derivativeTaylorExpansion = power * dQ0["kp"]
-
-                if target == "gpu":
-                    derivativeExpr += [dQ0["kp"] <= self.Q["kp"]]
-
-                self.dQs = [dQ0]
-
-                fused = self.chainFormsVolume()
-                if fused:
-                    volumeFused, volumeAtPoints = self.volumeFused()
-
-                for i in range(1, self.order):
-                    power = powers[i]
-                    if self.nodalMaterial:
-                        # The operator varies inside the cell, so the degree of
-                        # a derivative is what the build lets it keep, not what
-                        # the generator can deduce (narrowsDerivatives).
-                        dQ = OptionalDimTensor(
-                            "dQ({})".format(i),
-                            self.Q.optName(),
-                            self.Q.optSize(),
-                            self.Q.optPos(),
-                            qShape,
-                            spp=self.derivativePattern(i),
-                            alignStride=True,
-                        )
-                        self.dQs.append(dQ)
-                        # the product at the points enters the volume term
-                        # with the weight of the derivative it is formed from
-                        derivativeExpr += self.nodalApply(
-                            derivatives[-1],
-                            dQ,
-                            self.db.kDivMT,
-                            project=self.derivativeProjection(i),
-                            pointSum=(
-                                (volumeAtPoints, powers[i - 1], i == 1)
-                                if fused
-                                else None
-                            ),
-                        )
-                        derivativeExpr += self.sourceTerm(derivatives[-1], dQ)
-                        derivativeExpr += [
-                            self.I["kp"] <= self.I["kp"] + power * dQ["kp"]
-                        ]
-                        derivativeTaylorExpansion += power * dQ["kp"]
-                        derivatives.append(dQ)
-                        continue
-
-                    if byDegree:
-                        # derivative i in the basis of its degree, from the one
-                        # before, of one degree more (derivativesByDegree)
-                        degree = self.order - i
-                        dQ = OptionalDimTensor(
-                            "dQ({})".format(i),
-                            self.Q.optName(),
-                            self.Q.optSize(),
-                            self.Q.optPos(),
-                            qShape,
-                            spp=self.leadingRows(count(degree - 1)),
-                            alignStride=True,
-                        )
-                        self.dQs.append(dQ)
-                        derivativeSum = None
-                        for j in range(3):
-                            term = (
-                                self.derivativeOfDegree(degree, j)[self.t("kl")]
-                                * derivatives[-1]["lq"]
-                                * self.starMatrix(j)["qp"]
-                            )
-                            derivativeSum = (
-                                term if derivativeSum is None else derivativeSum + term
-                            )
-                        derivativeExpr += [dQ["kp"] <= derivativeSum]
-                        derivatives.append(dQ)
-                        continue
-
-                    lowerStatements, terms = self.modalDerivative(derivatives[-1])
-                    derivativeSum = Accumulate(ops.Add())
-                    if self.sourceMatrix():
-                        derivativeSum += (
-                            derivatives[-1]["kq"] * self.sourceMatrix()["qp"]
-                        )
-                    for term in terms:
-                        derivativeSum += term
-
-                    derivativeSum = DeduceIndices(self.Q["kp"].indices).visit(
-                        derivativeSum
-                    )
-                    derivativeSum = EquivalentSparsityPattern().visit(derivativeSum)
-                    dQ = OptionalDimTensor(
-                        "dQ({})".format(i),
-                        self.Q.optName(),
-                        self.Q.optSize(),
-                        self.Q.optPos(),
-                        qShape,
-                        spp=derivativeSum.eqspp(),
-                        alignStride=True,
-                    )
-                    self.dQs.append(dQ)
-
-                    # for now, we interleave derivative
-                    # and derivativeTaylorExpansion kernels.
-                    derivativeExpr += lowerStatements + [
-                        dQ["kp"] <= derivativeSum,
-                        self.I["kp"] <= self.I["kp"] + power * dQ["kp"],
-                    ]
-                    derivativeTaylorExpansion += power * dQ["kp"]
-
-                    derivatives.append(dQ)
-
-                if fused and not self.predictorAppliesVolume(target):
-                    # into the buffer the host hands its corrector
-                    derivativeExpr += self.chainVolume(
-                        volumeFused, None, derivatives, powers, volumeAtPoints
-                    )
-
-                if byDegree:
-                    derivativeExpr += self.hornerTaylor(
-                        self.I,
-                        powers[0] * dQ0True["kp"],
-                        derivatives,
-                        powers,
-                        "taylorSum",
-                    )
-                    derivativeTaylorExpansionExpr = self.hornerTaylor(
-                        self.I,
-                        powers[0] * dQ0["kp"],
-                        self.dQs,
-                        powers,
-                        "taylorExpansion",
-                    )
-                else:
-                    derivativeTaylorExpansionExpr = (
-                        self.I["kp"] <= derivativeTaylorExpansion
-                    )
-
-                if self.predictorAppliesVolume(target):
-                    # into the field, last: the chain reads the field as its
-                    # first derivative
-                    derivativeExpr += (
-                        self.chainVolume(
-                            self.Q, self.Q["kp"], derivatives, powers, volumeAtPoints
-                        )
-                        if fused
-                        else self.volumeStatements()
-                    )
-
-                # derivativeExpr += [derivativeTaylorExpansionExpr]
-                generator.add(
+                # member 0 writes the derivatives, for whoever reads them;
+                # member 1 leaves the time integral only
+                members = [self.predictor(target, powers, True)]
+                self.dQs = members[0][1]
+                if self.predictorKeepsDerivatives(target):
+                    members.append(self.predictor(target, powers, False))
+                generator.addFamily(
                     f"{name_prefix}derivative",
-                    self.overLayer(target, derivativeExpr),
+                    simpleParameterSpace(len(members)),
+                    # (a cell that writes its derivatives has a place for them,
+                    # but not every cell of a layer has one)
+                    lambda i: self.overCells(target, *members[i]),
                     target=target,
                 )
                 generator.add(
                     f"{name_prefix}derivativeTaylorExpansion",
-                    derivativeTaylorExpansionExpr,
+                    self.taylorExpansion(powers),
                     target=target,
                 )
 

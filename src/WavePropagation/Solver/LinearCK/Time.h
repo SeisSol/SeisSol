@@ -24,6 +24,7 @@
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
+#include <iterator>
 #endif // ACL_DEVICE
 
 namespace seissol::kernels::solver::linearck {
@@ -32,6 +33,13 @@ template <typename Cfg>
 class Spacetime : public SpacetimeKernel<Cfg> {
   public:
   using real = Real<Cfg>;
+
+#ifdef ACL_DEVICE
+  /// With the second member of the kernel, which the code generator writes where it can keep the
+  /// derivatives on the chip (predictorKeepsDerivatives in codegen/kernels/aderdg/linearck.py).
+  static constexpr bool KeepsDerivativesOnDevice =
+      std::size(kernel::gpu_derivative<Cfg>::ExecutePtrs) > 1;
+#endif
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
   void computeAder(const StepCoefficients<Cfg>& coeffs,

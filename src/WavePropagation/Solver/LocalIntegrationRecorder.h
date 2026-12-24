@@ -18,6 +18,21 @@
 
 namespace seissol::recording {
 
+/// The cells of a layer, by their numbers, and what the predictor does with their time derivatives
+/// on the device.
+struct PredictorCells {
+  /// writes them out, into the scratch memory of the layer
+  std::vector<unsigned> writing;
+  /// keeps them in the kernel (see SpacetimeKernel::KeepsDerivativesOnDevice)
+  std::vector<unsigned> keeping;
+};
+
+/// Divides the cells of a layer of the configuration `Cfg`: the predictor writes the derivatives
+/// out that somebody reads (see needsDerivatives). It does so for all cells where the kernel cannot
+/// keep them, or where only a few could: a launch for these alone takes longer than it saves.
+template <typename Cfg>
+PredictorCells predictorCells(LTS::Layer& layer);
+
 /// Records the batches of the local integration of a layer of the configuration `Cfg`.
 template <typename Cfg>
 class LocalIntegrationRecorder : public AbstractRecorder {
@@ -47,8 +62,8 @@ class LocalIntegrationRecorder : public AbstractRecorder {
   void recordFaceTraces();
   void recordDisplacements();
 
-  // per cell: its time integral and its time derivatives, in the scratch memory of the layer, and
-  // what its faces lift into (fluxTargetOf)
+  // per cell: its time integral and its time derivatives (null where the predictor does not write
+  // them out), in the scratch memory of the layer, and what its faces lift into (fluxTargetOf)
   std::vector<real*> idofsPtrs_;
   std::vector<real*> dQPtrs_;
   std::vector<real*> fluxTargets_;

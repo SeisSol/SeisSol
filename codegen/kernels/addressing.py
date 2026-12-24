@@ -48,11 +48,13 @@ def overLayer(statements, tables=()):
     return addressedBy(strided(stride=RUNTIME), statements, tables)
 
 
-def overCells(statements):
+def overCells(statements, tables=()):
     """The statements of a kernel that runs over some cells of a layer, given
-    by the list of their numbers (the elementIndices of the kernel), where the
-    cells hold all operands themselves."""
-    return addressedBy(indexed(stride=RUNTIME), statements)
+    by the list of their numbers (the elementIndices of the kernel): with every
+    operand that a cell holds itself addressed by the number of the cell, and
+    the ones in `tables` through a table with a pointer for every cell of the
+    list."""
+    return addressedBy(indexed(stride=RUNTIME), statements, tables)
 
 
 def addressedBy(addressing, statements, tables=()):

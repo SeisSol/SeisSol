@@ -37,6 +37,10 @@ class SpacetimeKernel : public Kernel<Cfg> {
 
   ~SpacetimeKernel() override = default;
 
+  /// Whether the device kernel can keep the time derivatives of a cell, for the cells that need
+  /// none (see needsDerivatives). Otherwise, it writes them out for all cells of a layer.
+  static constexpr bool KeepsDerivativesOnDevice = false;
+
   /// The data of the faces of the boundary conditions of the layer the kernel computes (see
   /// Boundary), on the host: the free surface with gravity integrates its displacement there.
   void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }

@@ -12,6 +12,7 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Backmap.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,15 @@ struct CellLocalInformation {
   // rank; a ghost cell computes nothing here.
   bool weightAdjusted{false};
 };
+
+/// Whether somebody reads the time derivatives of the cell: a neighbor or dynamic rupture their
+/// traces, which the cell writes on a face; or the condition of the free surface with gravity the
+/// derivatives themselves, in the same step.
+[[nodiscard]] inline bool needsDerivatives(const CellLocalInformation& cellInformation) {
+  return cellInformation.ltsSetup.hasBuffer(BufferType::Derivatives) ||
+         std::ranges::find(cellInformation.faceTypes, FaceType::FreeSurfaceGravity) !=
+             cellInformation.faceTypes.end();
+}
 
 // cell local information which is not needed during the main iterations, but only during setup and
 // (maybe) output

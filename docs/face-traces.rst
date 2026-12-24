@@ -99,6 +99,15 @@ time steps relate (``LtsSetup::faceBuffer``):
   (``faceDerivatives``): over all derivatives as many modes as the cell has;
 - a boundary face: nothing.
 
+Few cells need their time derivatives after the predictor: those with a neighbour
+of a smaller step, those at a fault, and those at a free surface with gravity
+(``needsDerivatives``). For the others, the derivatives are temporaries of the
+kernel, and only the time integral goes to the memory: the kernel has two members,
+and on a device, each runs over its cells of a layer. That takes TensorForge, and
+the elastic, the acoustic or the anisotropic medium; otherwise, all cells write
+their derivatives. They also do in a layer with cells of both kinds where fewer
+than 1024 could keep them, which are not worth a launch of their own.
+
 Across ranks, the cells exchange these per face: what a rank sends of a cell is
 what the cells of the other rank read of it. The buffers that cross to a rank
 lie together, region by region, so a cell copies the trace of a step into the
