@@ -189,19 +189,18 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
             0);
       });
 
-  // the flux the fault supplies on its faces; the face relations of one face are different cells
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the side is the minor index here, cf. the NeighIntegrationRecorder
-    const auto keyOf = [&](std::size_t i) {
+  // the flux the fault supplies on its faces: in each round for one face of a cell at the most (see
+  // the NeighIntegrationRecorder), so its batches can run at the same time
+  for (std::size_t round = 0; round < Cell::NumFaces; ++round) {
+    const auto keyOf = [&](std::size_t faceRelation) {
       return ConditionalKey(
-          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
+          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, round, faceRelation);
     };
     // only the face relations with cells get a branch, and so a node in a graph
     runtime.envMany(
-        *DrFaceRelations::PerFace,
-        [&](void* stream, size_t i) {
-          const auto faceRelation = face + Cell::NumFaces * i;
-          const ConditionalKey key = keyOf(i);
+        *DrFaceRelations::Count,
+        [&](void* stream, std::size_t faceRelation) {
+          const ConditionalKey key = keyOf(faceRelation);
 
           if (table.contains(key)) {
             auto& entry = table[key];
@@ -236,7 +235,7 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
             }
           }
         },
-        [&](size_t i) { return table.contains(keyOf(i)); });
+        [&](std::size_t faceRelation) { return table.contains(keyOf(faceRelation)); });
   }
 
   // the weight-adjusted cells have all of their fluxes in their buffers now, and add the weight
