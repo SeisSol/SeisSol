@@ -348,17 +348,18 @@ Where it has to be per point
       per point, see above, and so are the frames of the initial stress, of an
       imposed slip and of the output, and the weights of the fault energies.
   * - Boundary conditions with a ghost state
-    - would be per node
-    - Analytical, Dirichlet and gravity state a ghost cell and apply one matrix
-      per face. Not done; refused on a curved mesh. Free surface and outflow are
-      part of the flux and work.
+    - yes, per point
+    - Free surface and outflow are part of the flux. The surface with gravity and
+      a Dirichlet condition are maps in the coordinates of the face, which turn
+      along it, and so stand at every point; the analytical solution is evaluated
+      there (see :doc:`interface-flux`). The displacement of the surface with
+      gravity follows the normal at every node.
 
 What is not done
 ----------------
 
 - Curved cells from the readers other than the one of PUML, and from a mesh of
   several kinds of cells (which PUMGen writes in the layout of VTKHDF).
-- The boundary conditions with a ghost state on curved faces, see above.
 - The fault output on a curved face: its points are on the face and take the
   frame of the quadrature point they read the fault at, but the triangles the
   elementwise output writes at order zero are plane between their corners.
@@ -392,7 +393,11 @@ of a plane face is the one of the fault at every point, and the one of a curved
 face is the normal there with the tangent of the fault turned into it; the fault
 subtracts the trace of a side integrated in time, of a curved side the velocity
 alone; and the output finds the point of a curved face nearest to a point it is
-given. In the code generator, the two parts of the split make the operator
+given. On a boundary: a face keeps a condition as it is stated at every point, in the
+coordinates of the face there or in the global ones; the state outside adds the flux it
+has as the trace of a neighbor; the state at a surface with gravity has the pressure of its
+displacement, which follows the series of its equation of motion along the normal of
+every node. In the code generator, the two parts of the split make the operator
 without material, and so do the two parts of a face, what it reads of a state and
 what it lifts, for the direction of its normal.
 
@@ -400,8 +405,9 @@ In the verification suite (see :doc:`verification-suite`), on meshes whose cells
 ``minimesh.py`` bends: a uniform pressure in a medium that moves as a whole, and a
 rigid rotation without stress inside free surfaces, stay as they are, in every
 medium and across the curved face between any two of them; a planar wave converges;
-a run on four ranks is the one on one rank; and a rupture on a plane fault between
-curved cells is held against its exact solution.
+a run on four ranks is the one on one rank; a rupture on a plane fault between
+curved cells is held against its exact solution; and so is the ocean on a sphere that
+oscillates between rigid walls under its surface with gravity.
 
 The runs of the cubes and of the curved fault below were made with the curved
 cells tested with the basis divided by :math:`\det J` and in the strong form

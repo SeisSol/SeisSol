@@ -14,6 +14,7 @@
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/StarOperands.h"
 
 #include <algorithm>
@@ -84,8 +85,9 @@ TEST_CASE_TEMPLATE_DEFINE("A nodal flux folded on its own adds what it adds in t
   fillRandom(w, generator);
   fillRandom(bigW, generator);
   fillRandom(e, generator);
-  // the same where the material varies inside a cell: the scalars of the source at the samples;
-  // only the branch below writes them, which the check does not see in the other configurations
+  // the same where the material varies inside a cell: the scalars of the source at the samples; and
+  // where it may be curved, the normal and the matrix of a face at its points; only the branches
+  // below write them, which the check does not see in the other configurations
   // NOLINTNEXTLINE(misc-const-correctness)
   LocalIntegrationData<Cfg> local{};
   if constexpr (NodalSource<Cfg>) {
@@ -94,6 +96,14 @@ TEST_CASE_TEMPLATE_DEFINE("A nodal flux folded on its own adds what it adds in t
       for (auto& value : coefficient) {
         value = distribution(generator);
       }
+    }
+  }
+  if constexpr (Curvilinear<Cfg>) {
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      for (auto& component : local.faceNormal[face]) {
+        fillRandom(component, generator);
+      }
+      fillRandom(local.interfaceFlux[face], generator);
     }
   }
 
@@ -122,7 +132,11 @@ TEST_CASE_TEMPLATE_DEFINE("A nodal flux folded on its own adds what it adds in t
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
       krnl.Qext = dofsExt;
       krnl.INodal = iNodal;
-      krnl.AminusT = aminusT;
+      if constexpr (Curvilinear<Cfg>) {
+        kernels::bindInterfaceOperands(krnl, local, face);
+      } else {
+        krnl.AminusT = aminusT;
+      }
       krnl.execute(face);
     };
 

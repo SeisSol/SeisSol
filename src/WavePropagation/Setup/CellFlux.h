@@ -77,6 +77,19 @@ constexpr bool buildsExteriorState(FaceType faceType) {
 }
 
 /**
+ * Whether the flux of a face of this type takes the one material of the cell along the whole face,
+ * also where the material varies there (see buildsExteriorState). Where the cell may be curved, the
+ * matrix of the face at its points takes both sides into the flux, with the material there; but
+ * what moves the displaced surface under gravity has the one of the cell
+ * (GravitationalFreeSurfaceBc), and with another one in the flux, the surface could gain energy.
+ */
+template <typename Cfg>
+constexpr bool takesOneMaterial(FaceType faceType) {
+  return Curvilinear<Cfg> ? faceType == FaceType::FreeSurfaceGravity
+                          : buildsExteriorState(faceType);
+}
+
+/**
  * The transposed coefficient matrix of the face normal a side of a cell of the configuration `Cfg`
  * lifts its flux with: the one of its material, or the one without material where the cell applies
  * the inverse weight of its medium after the lift (see WeightAdjustable).

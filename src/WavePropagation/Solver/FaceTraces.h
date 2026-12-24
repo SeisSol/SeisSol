@@ -72,6 +72,19 @@ void bindFaceDerivativesBatched(KernelT& krnl, PtrT** faceDerivatives) {
   }
 }
 
+/// Hands a kernel the scaled normal of a face at its points, and the matrix there that takes the
+/// interface variables of a state outside of the cell into the flux (InterfaceFlux, see
+/// initializer::InterfaceFace).
+template <typename KernelT, typename Cfg, template <typename> class LocalIntegrationT>
+void bindInterfaceOperands(KernelT& krnl,
+                           const LocalIntegrationT<Cfg>& localIntegration,
+                           std::size_t face) {
+  for (std::size_t d = 0; d < Cell::Dim; ++d) {
+    krnl.faceNormal(d) = localIntegration.faceNormal[face][d];
+  }
+  krnl.interfaceFlux = localIntegration.interfaceFlux[face];
+}
+
 /// Hands the corrector of a face what it applies to the jump of the two traces of the face, in
 /// whichever of the three shapes the cell carries it: the rotation of the face together with the
 /// one set of scalars at its points (NodalFlux); the normal and the matrix at its points
@@ -87,10 +100,7 @@ void bindCorrectorOperands(KernelT& krnl,
       krnl.fluxCoefficients(coefficient) = localIntegration.fluxCoefficients[face][coefficient];
     }
   } else if constexpr (InterfaceFlux<Cfg>) {
-    for (std::size_t d = 0; d < Cell::Dim; ++d) {
-      krnl.faceNormal(d) = localIntegration.faceNormal[face][d];
-    }
-    krnl.interfaceFlux = localIntegration.interfaceFlux[face];
+    bindInterfaceOperands(krnl, localIntegration, face);
     if constexpr (InterfaceSkin<Cfg>) {
       krnl.interfaceSkin = localIntegration.interfaceSkin[face];
     }

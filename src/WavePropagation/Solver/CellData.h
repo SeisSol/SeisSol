@@ -57,6 +57,42 @@ template <typename Cfg>
 constexpr std::size_t interfaceSkinSize() {
   return InterfaceSkin<Cfg> ? FluxFaceNodes<Cfg> * InterfaceVariableCount<Cfg> : 0;
 }
+/// The entries of what the condition of a boundary face that may be curved keeps at the points of
+/// the face (ExteriorState), and of the normal at the nodes of a displaced surface and the weights
+/// of the stress in its normal component there (GravitationalFreeSurfaceFace); none in a
+/// configuration without curved cells.
+template <typename Cfg>
+constexpr std::size_t exteriorMapSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::exteriorMap<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t exteriorOffsetSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::exteriorOffset<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t surfaceNormalSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::surfaceNormal<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
+template <typename Cfg>
+constexpr std::size_t surfaceStressSize() {
+  if constexpr (Curvilinear<Cfg>) {
+    return seissol::tensor::surfaceStress<Cfg>::size();
+  } else {
+    return 0;
+  }
+}
 /// The alignment of what a face carries in its interface variables, where it does.
 template <typename Cfg>
 constexpr std::size_t interfaceAlignment() {
@@ -160,32 +196,56 @@ struct CellDRMapping {
 // tensors start aligned, as the generated kernels may read them: dirichletOffset, for one, with the
 // fused simulations first, which a kernel of libxsmm loads aligned.
 
+/// The state outside of a face that may be curved (Curvilinear), where its condition states it as
+/// an affine map of the state of the cell. The coordinates of the face turn along it, so the face
+/// keeps at every point its flux is integrated at what that state has in the interface variables
+/// there, in the global coordinates: per quantity of the cell, and its constant part
+/// (addExteriorFlux in the generator, see LocalBoundary::applyToCurvedFace).
+template <typename Cfg>
+struct ExteriorState {
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> map[zeroGuard(cell_data::exteriorMapSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> offset[zeroGuard(cell_data::exteriorOffsetSize<Cfg>())]{};
+};
+
 /// A face of the free surface with gravity: the rotation into the coordinates of the face and back,
 /// which the displacement of the face is kept in, and the constants of its condition (the inverse
 /// of the impedance, the density times the gravitational acceleration, and the density; see
-/// LocalBoundary::recordFreeSurfaceGravity).
+/// LocalBoundary::recordFreeSurfaceGravity). Where it may be curved, it keeps in place of the
+/// rotation its unit normal at the nodes the displacement is kept at, the weights that make the
+/// normal stress there of the components of the stress, and the state outside.
 template <typename Cfg>
 struct GravitationalFreeSurfaceFace {
   alignas(Alignment) Real<Cfg> dataT[seissol::tensor::T<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dataTinv[seissol::tensor::Tinv<Cfg>::size()]{};
   Real<Cfg> fsgData[3]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> surfaceNormal[zeroGuard(cell_data::surfaceNormalSize<Cfg>())]{};
+  alignas(cell_data::interfaceAlignment<Cfg>())
+      Real<Cfg> surfaceStress[zeroGuard(cell_data::surfaceStressSize<Cfg>())]{};
+  ExteriorState<Cfg> exterior;
 };
 
 /// A face of a Dirichlet condition: the condition as an affine map of the state in the coordinates
 /// of the face, whose map the setup folds into the flux solvers of the cell (see
-/// initializer::initializeCellLocalMatrices) and whose offset the local integral applies.
+/// initializer::initializeCellLocalMatrices) and whose offset the local integral applies; or, where
+/// the face may be curved, as the state outside at its points.
 template <typename Cfg>
 struct DirichletFace {
   alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
+  ExteriorState<Cfg> exterior;
 };
 
 /// A face of the analytical boundary: the nodes of the face in global coordinates, at which the
-/// local integral evaluates the state of the boundary at every step.
+/// local integral evaluates the state of the boundary at every step. Where the face may be curved,
+/// they are the points its flux is integrated at.
 template <typename Cfg>
 struct AnalyticalFace {
-  alignas(Alignment)
-      Real<Cfg> nodes[seissol::nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] * 3]{};
+  static constexpr std::size_t NodeCount =
+      seissol::tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>];
+  alignas(Alignment) Real<Cfg> nodes[NodeCount * 3]{};
 };
 
 /// The faces of the boundary conditions of a layer of the cells, by the face types that keep data

@@ -5,6 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INTERFACEFLUX_T_H_
+#define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INTERFACEFLUX_T_H_
+
 #include <doctest.h>
 
 #include "Core/Common/BasicTypedefs.h"
@@ -249,3 +252,5 @@ TEST_CASE("The state at a face without a neighbor in the interface variables" *
 }
 
 } // namespace seissol::unit_test
+
+#endif // SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_INTERFACEFLUX_T_H_

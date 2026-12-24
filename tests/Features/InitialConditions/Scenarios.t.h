@@ -253,6 +253,137 @@ TEST_CASE_TEMPLATE_DEFINE("Ocean writes a fluid stress and the velocity of the c
   checkGuard<Cfg>(buffer, points.size());
 }
 
+TEST_CASE_TEMPLATE_DEFINE("An ocean on a sphere oscillates under its surface with gravity" *
+                              doctest::test_suite("physics"),
+                          Cfg,
+                          SphericalOceanMode) {
+  using namespace scenarios;
+  using MaterialT = model::MaterialOf<Cfg>;
+
+  // a sound of 4000 m/s crosses the depth of the ocean in the time in which gravity moves its
+  // surface, so that the two act together
+  constexpr double Rho = 2500.0;
+  constexpr double Lambda = 4e10;
+  constexpr double G = 1e6;
+  constexpr double Radius = 95.0;
+  constexpr double Depth = 40.0;
+  constexpr double Pressure = 1e6;
+  const Eigen::Vector3d center(3.0, -2.0, -90.0);
+
+  auto material = fluid<Cfg>(Rho, Lambda);
+  const CellMaterialData materialData{&material, {}};
+  const physics::SphericalOcean ocean(
+      materialData,
+      SphericalOceanParameters{
+          .center = center, .radius = Radius, .depth = Depth, .pressure = Pressure},
+      G,
+      configIdOf<Cfg>());
+
+  // the stress of the fluid and its velocity at a point, in double precision for any configuration
+  struct State {
+    double stress;
+    Eigen::Vector3d velocity;
+  };
+  const auto stateAt = [&](const Eigen::Vector3d& point, double time) {
+    const std::array<double, 3> position{point.x(), point.y(), point.z()};
+    std::array<double, MaterialT::NumQuantities> values{};
+    auto view = yateto::DenseTensorView<2, double, unsigned>(
+        values.data(), {1, static_cast<unsigned>(MaterialT::NumQuantities)});
+    ocean.evaluate(time, &position, 1, materialData, view);
+    return State{values[0],
+                 Eigen::Vector3d(values[MaterialT::VelocityOffset],
+                                 values[MaterialT::VelocityOffset + 1],
+                                 values[MaterialT::VelocityOffset + 2])};
+  };
+  // the directions up, along the longitude and along the latitude, the axis being y
+  const auto directions = [](double longitude, double latitude) {
+    Eigen::Matrix3d columns;
+    columns << std::cos(latitude) * std::sin(longitude), std::cos(longitude),
+        -std::sin(latitude) * std::sin(longitude), std::sin(latitude), 0, std::cos(latitude),
+        std::cos(latitude) * std::cos(longitude), -std::sin(longitude),
+        -std::sin(latitude) * std::cos(longitude);
+    return columns;
+  };
+
+  const double period = 2 * M_PI / ocean.frequency();
+  const double time = 0.17 * period;
+  // the size of the velocity, for components that are zero
+  const double velocityScale = Pressure / (Rho * Radius * ocean.frequency());
+  const std::array<std::array<double, 2>, 4> angles{
+      {{0.2, 0.1}, {-0.4, 0.3}, {0.5, -0.45}, {-0.1, -0.2}}};
+  constexpr double Epsilon = 1e-5;
+  for (const auto& [longitude, latitude] : angles) {
+    CAPTURE(longitude);
+    CAPTURE(latitude);
+    const Eigen::Matrix3d frame = directions(longitude, latitude);
+
+    // the wave equation inside, by central differences
+    for (const double r : {57.0, 70.0, 88.0}) {
+      CAPTURE(r);
+      const Eigen::Vector3d point = center + r * frame.col(0);
+      constexpr double Space = 1e-2;
+      const double instant = 1e-5 * period;
+      Eigen::Vector3d gradient;
+      double divergence = 0;
+      for (int d = 0; d < 3; ++d) {
+        const Eigen::Vector3d step = Space * Eigen::Vector3d::Unit(d);
+        const auto ahead = stateAt(point + step, time);
+        const auto behind = stateAt(point - step, time);
+        gradient(d) = (ahead.stress - behind.stress) / (2 * Space);
+        divergence += (ahead.velocity(d) - behind.velocity(d)) / (2 * Space);
+      }
+      const auto later = stateAt(point, time + instant);
+      const auto earlier = stateAt(point, time - instant);
+      CHECK((later.stress - earlier.stress) / (2 * instant) ==
+            doctest::Approx(Lambda * divergence).epsilon(Epsilon));
+      const Eigen::Vector3d force = Rho * (later.velocity - earlier.velocity) / (2 * instant);
+      CHECK((force - gradient).norm() <= Epsilon * gradient.norm());
+    }
+
+    // nothing flows through the bottom
+    CHECK(stateAt(center + (Radius - Depth) * frame.col(0), time).velocity.dot(frame.col(0)) ==
+          AbsApprox(0.0).epsilon(1e-10 * velocityScale));
+
+    // the pressure at the surface is rho g of its displacement, which is zero at the start as the
+    // pressure is, and moves with the fluid: v ~ cos(omega t), whose integral is sin(omega t) /
+    // omega
+    const auto surface = stateAt(center + Radius * frame.col(0), time);
+    const double displacement =
+        surface.velocity.dot(frame.col(0)) * std::tan(ocean.frequency() * time) / ocean.frequency();
+    CHECK(-surface.stress == doctest::Approx(Rho * G * displacement).epsilon(1e-10));
+  }
+
+  // nothing flows through the walls either
+  constexpr double Wall = M_PI / 6;
+  for (const double side : {-1.0, 1.0}) {
+    CAPTURE(side);
+    for (const double r : {60.0, 90.0}) {
+      CAPTURE(r);
+      const Eigen::Matrix3d meridian = directions(side * Wall, 0.3);
+      CHECK(stateAt(center + r * meridian.col(0), time).velocity.dot(meridian.col(1)) ==
+            AbsApprox(0.0).epsilon(1e-10 * velocityScale));
+      const Eigen::Matrix3d parallel = directions(0.3, side * Wall);
+      CHECK(stateAt(center + r * parallel.col(0), time).velocity.dot(parallel.col(2)) ==
+            AbsApprox(0.0).epsilon(1e-10 * velocityScale));
+    }
+  }
+
+  // the largest pressure, a quarter of a period after the start, and the layout of the quantities
+  const Eigen::Vector3d highest = center + Radius * directions(Wall, Wall).col(0);
+  CHECK(-stateAt(highest, 0.25 * period).stress == doctest::Approx(Pressure));
+  const std::array<std::array<double, 3>, 1> points{{{highest.x(), highest.y(), highest.z()}}};
+  auto buffer = guardedBuffer<Cfg>(points.size());
+  auto dofs = dofsView<Cfg>(buffer, points.size());
+  ocean.evaluate(time, points.data(), points.size(), materialData, dofs);
+  const auto state = stateAt(highest, time);
+  checkFluidState<Cfg>(dofs,
+                       0,
+                       state.stress,
+                       {state.velocity.x(), state.velocity.y(), state.velocity.z()},
+                       std::numeric_limits<Real<Cfg>>::epsilon() * Pressure);
+  checkGuard<Cfg>(buffer, points.size());
+}
+
 TEST_CASE_TEMPLATE_DEFINE("SuperimposedPlanarwave is the sum of its three planar waves" *
                               doctest::test_suite("physics"),
                           Cfg,
@@ -341,6 +472,7 @@ TEST_CASE_TEMPLATE("Scenarios are offered only for materials that can represent 
   CHECK(available(InitializationType::Ocean0) == Fluid);
   CHECK(available(InitializationType::Ocean1) == Fluid);
   CHECK(available(InitializationType::Ocean2) == Fluid);
+  CHECK(available(InitializationType::OceanSphere) == Fluid);
 
   CHECK(available(InitializationType::PressureInjection) ==
         (Type == model::MaterialType::Poroelastic));
@@ -396,6 +528,7 @@ TEST_CASE("The acoustic travelling wave passes the time mirror only if it is ena
 TEST_CASE_TEMPLATE_APPLY(TravellingWaveItmPlaneWave, ConfigsWhere<scenarios::HoldsFluid>);
 TEST_CASE_TEMPLATE_APPLY(TravellingWaveItmMirror, ConfigsWhere<scenarios::HoldsFluid>);
 TEST_CASE_TEMPLATE_APPLY(OceanLayout, ConfigsWhere<scenarios::HoldsFluid>);
+TEST_CASE_TEMPLATE_APPLY(SphericalOceanMode, ConfigsWhere<scenarios::HoldsFluid>);
 TEST_CASE_TEMPLATE_APPLY(SuperimposedPlanarwaveSum, ConfigsWhere<scenarios::SetUpByLame>);
 
 } // namespace seissol::unit_test

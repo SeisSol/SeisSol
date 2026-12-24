@@ -13,7 +13,8 @@
 #include "AttenuationFit.t.h"
 #include "CoefficientStructure.t.h" // IWYU pragma: keep
 #include "CoupledCorrector.t.h"
-#include "CurvedCell.t.h" // IWYU pragma: keep
+#include "CurvedBoundary.t.h" // IWYU pragma: keep
+#include "CurvedCell.t.h"     // IWYU pragma: keep
 #include "ElasticMaterial.t.h"
 #include "FaceCorrector.t.h" // IWYU pragma: keep
 #include "FaceCoupling.t.h"

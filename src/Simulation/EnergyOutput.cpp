@@ -34,6 +34,7 @@
 #include "Simulation/SeisSol.h"
 #include "WavePropagation/Output/Energies.h"
 #include "WavePropagation/Output/EnergyQuadrature.h"
+#include "WavePropagation/Output/SurfaceQuadrature.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h" // IWYU pragma: keep
@@ -119,6 +120,9 @@ void addVolumeEnergies(const LTS::Layer& layer,
       NodalMaterial<Cfg> ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
   const auto energyQuadrature =
       NodalMaterial<Cfg> ? std::optional<EnergyQuadrature<Cfg>>(std::in_place) : std::nullopt;
+  // only where a face of a cell may be curved
+  const auto surfaceQuadrature =
+      Curvilinear<Cfg> ? std::optional<SurfaceQuadrature<Cfg>>(std::in_place) : std::nullopt;
   // the points of that quadrature, where a curved cell takes its Jacobian determinant
   const auto quadratureTet = seissol::quadrature::simplexRule<3>(Cfg::ConvergenceOrder + 1);
 
@@ -233,6 +237,20 @@ void addVolumeEnergies(const LTS::Layer& layer,
         continue;
       }
 
+      // the density the boundary condition reads, which is the cell's also where the material
+      // varies inside it
+      const auto rho = material.getDensity();
+
+      if constexpr (Curvilinear<Cfg>) {
+        const auto squared = surfaceQuadrature->squaredNormalDisplacement(
+            *seissol::geometry::faceTransformOf(elementId, face, mesh),
+            boundaryFaces.displacements[surfaceSlots[cell][face]]);
+        for (std::size_t sim = 0; sim < SimCount; ++sim) {
+          localGravitationalPotentialEnergy[offset + sim] += 0.5 * rho * g * squared[sim];
+        }
+        continue;
+      }
+
       // Displacements are stored in face-aligned coordinate system.
       // We need to rotate it to the global coordinate system.
       const auto& boundaryFace = boundaryFaces.gravity[boundarySlots[cell][face]];
@@ -274,9 +292,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
           init::faceDisplacementSquared<Cfg>::view::create(faceDisplacementSquared.data());
 
       const auto surface = MeshTools::surface(elements[elementId], face, vertices);
-      // the density the boundary condition reads, which is the cell's also where the material
-      // varies inside it
-      const auto rho = material.getDensity();
 
       for (size_t sim = 0; sim < SimCount; sim++) {
         const auto squaredView = multisim::simtensor<Cfg>(squaredViewFused, sim);

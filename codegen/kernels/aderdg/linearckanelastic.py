@@ -358,21 +358,15 @@ class LinearCKAnelastic(ADERDGBase):
 
         # The analytical boundary adds its flux where the local flux lands, in
         # the extended DOFs.
-        localFluxNodal = (
-            lambda i: self.Qext["kp"]
-            <= self.Qext["kp"]
-            + self.db.project2nFaceTo3m[i]["kn"]
-            * self.INodal["no"]
-            * self.AminusT["op"]
-        )
         for target in targets:
             name_prefix = generate_kernel_name_prefix(target)
-            generator.addFamily(
-                f"{name_prefix}localFluxNodal",
-                simpleParameterSpace(4),
-                localFluxNodal,
-                target=target,
-            )
+            with self.singleDefinitions(target == "gpu"):
+                generator.addFamily(
+                    f"{name_prefix}localFluxNodal",
+                    simpleParameterSpace(4),
+                    self.prescribedStateFlux,
+                    target=target,
+                )
 
     def addNeighbor(self, generator, targets):
         for target in targets:

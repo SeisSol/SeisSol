@@ -1146,6 +1146,71 @@ elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
   set(media poro-open)
 endif()
 seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET REQUIRE variant=curved "order>=3")
+
+# ---------------------------------------------------------------------------
+# The outer faces that take a state from outside, in the companions as in the configurations: one
+# that is an affine function of the state inside (Dirichlet), and the surface of a fluid with
+# gravity, whose other faces are rigid walls. The one of an ocean on a sphere is curved, and gravity
+# acts along its normal, to the center: the ocean oscillates freely between its walls, and SeisSol
+# has the exact solution to hold the cells against at the end of the run (Ocean_sphere), as
+# run_case.py ocean does for the receivers and the energies all along. The conditions concern the
+# cells of a rank alone, so that the run on four ranks has the bits of the one on one.
+# ---------------------------------------------------------------------------
+
+seissol_add_with_companions(
+    NAME dirichlet-box48
+    MESH box48-dirichlet
+    PARAMETERS wave.par
+    STEPS 20
+    SET "equations.BoundaryFileName='boundary-mirror.yaml'"
+    FILES boundary-mirror.yaml
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS smoke)
+
+set(SEISSOL_GRAVITY
+    PARAMETERS wave.par
+    MATERIAL material-ocean.yaml
+    # so strong that the surface moves as fast as sound crosses the depth of the fluid
+    SET "equations.GravitationalAcceleration=1.0e6"
+        "equations.BoundaryFileName='boundary-rigid.yaml'"
+        "Output.RFileName='receiver-ocean.dat'"
+    FILES boundary-rigid.yaml receiver-ocean.dat
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12")
+seissol_add_with_companions(
+    NAME gravity-layer192
+    MESH layer192
+    ${SEISSOL_GRAVITY}
+    STEPS 64
+    REQUIRE "equations=elastic|acoustic"
+    LABELS "smoke;fsg")
+
+set(SEISSOL_OCEAN
+    MESH layer192-sphere
+    ${SEISSOL_GRAVITY}
+    # two fifths of a period; the smallest cells need half the usual step
+    STEPS 512
+    TIMESTEP 3.0517578125e-05
+    REQUIRE variant=curved "equations=elastic|acoustic"
+    SET "IniCondition.cICType='Ocean_sphere'"
+        "IniCondition.origin=0.0 0.0 -95.49296585513721"
+        "IniCondition.radius=95.49296585513721"
+        "IniCondition.width=40.0"
+        "IniCondition.magnitude=1.0e6"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=1.953125e-03")
+seissol_add_minitest(NAME ocean-sphere ${SEISSOL_OCEAN} LABELS "exact;curved;fsg")
+seissol_add_ocean_check(ocean-sphere)
+seissol_add_minitest(NAME ocean-sphere-mpi4 ${SEISSOL_OCEAN} RANKS 4 LABELS "curved;fsg;mpi")
+seissol_add_comparison(
+    NAME bitwise-ocean-sphere-mpi4
+    REFERENCE ocean-sphere
+    CANDIDATE ocean-sphere-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;curved;mpi")
 
 set(SEISSOL_GRADIENT_BENT ${SEISSOL_GRADIENT}
     MESH mat48-bent
@@ -2367,11 +2432,37 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS convergence)
 
+# The same planar wave in the same cells, but without another one behind the outer faces: they take
+# the solution itself there, at the points of the face and over the step (the analytical boundary
+# condition).
+seissol_add_with_companions(
+    NAME convergence-box162-analytical
+    APPROXIMATE curved
+    MESH box162-analytical
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds.json
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS convergence)
+
 # The same planar wave on curved cells (see Spec.bend in minimesh.py), which hold it less well than
 # straight ones of their size do: thresholds of its own.
 seissol_add_minitest(
     NAME convergence-periodic162-bent
     MESH periodic162-bent
+    PARAMETERS wave.par
+    STEPS 256
+    THRESHOLDS thresholds-bent.json
+    REQUIRE variant=curved ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "convergence;curved")
+
+seissol_add_minitest(
+    NAME convergence-box162-analytical-bent
+    MESH box162-analytical-bent
     PARAMETERS wave.par
     STEPS 256
     THRESHOLDS thresholds-bent.json

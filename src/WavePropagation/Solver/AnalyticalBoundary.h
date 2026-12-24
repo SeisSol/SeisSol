@@ -74,8 +74,8 @@ struct ApplyAnalyticalSolution {
 };
 
 /**
- * Evaluates the analytical solution at the face nodes and integrates it over the
- * timestep. The condition is a function of position and time alone; one that also
+ * Evaluates the analytical solution at the nodes of a face (see AnalyticalFace) and integrates it
+ * over the timestep. The condition is a function of position and time alone; one that also
  * depended on the interior state would need the time-integrated DOFs passed in.
  */
 template <typename Cfg>
@@ -96,10 +96,6 @@ class AnalyticalBoundary {
                 double startTime,
                 double timeStepWidth) const {
     auto boundaryDofs = init::INodal<Cfg>::view::create(dofsFaceBoundaryNodal);
-
-    static_assert(nodal::tensor::nodes2D<Cfg>::Shape[multisim::BasisDim<Cfg>] ==
-                      tensor::INodal<Cfg>::Shape[multisim::BasisDim<Cfg>],
-                  "Need evaluation at all nodes!");
 
     assert(nodes != nullptr);
 

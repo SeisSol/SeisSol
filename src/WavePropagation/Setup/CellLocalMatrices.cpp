@@ -511,7 +511,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
           if (faceType != FaceType::Regular) {
             // no neighbor, or a fault, which supplies the flux
-            if (buildsExteriorState(faceType)) {
+            if (takesOneMaterial<Cfg>(faceType)) {
               ownAtFace.fill(materialLocal);
             }
             if constexpr (InterfaceFlux<Cfg>) {
@@ -635,7 +635,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
         }
 
-        if (cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
+        // Where the cell may be curved, no condition folds into a matrix per face
+        // (LocalBoundary::applyToCurvedFace).
+        if (!Curvilinear<Cfg> && cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
           // the Dirichlet map is constant over the face, so it becomes part of
           // the local flux solver; what is left of the boundary condition is
           // the constant offset
@@ -654,7 +656,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           foldKrnl.execute(Variant);
         }
 
-        if (cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity) {
+        if (!Curvilinear<Cfg> &&
+            cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity) {
           // the free-surface-gravity map is constant over the face, so it becomes
           // part of the local flux solver; what is left of the boundary condition
           // is the displacement-driven offset
@@ -697,25 +700,6 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   for (auto& layer : ltsStorage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      if constexpr (Curvilinear<Cfg>) {
-        if (meshReader.geometryOrder() > 1) {
-          // What a face of a cell that computes curved cells supports is what its flux carries at
-          // its nodes, or a fault at its points. The boundary conditions that state a ghost cell
-          // apply it with the one matrix per face, which is a straight face's.
-          const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
-          for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-            const auto& element = meshReader.getElements()[secondaryInformation[cell].meshId];
-            for (const auto faceType : element.boundaries) {
-              if (faceType != FaceType::Regular && faceType != FaceType::FreeSurface &&
-                  faceType != FaceType::Outflow && faceType != FaceType::DynamicRupture) {
-                logError() << "A curved cell supports regular, free-surface, outflow and fault "
-                              "faces so far, but has a face of the type"
-                           << std::string(faceTypeName(faceType)) << ".";
-              }
-            }
-          }
-        }
-      }
       initializeCellLocalMatricesOfLayer<Cfg>(
           layer, meshReader, ltsStorage, boundaryStorages, clusterLayout, parameters, faceSamples);
     });

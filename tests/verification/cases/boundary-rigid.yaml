@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A rigid wall: the state outside has the velocity along the normal of the face
+# the other way round, so that there is none at the face itself. v1 is along the
+# normal, as the condition is stated in the frame of the face.
+!ConstantMap
+map:
+  frame:      1.0
+  map_v1_v1: -1.0

@@ -53,7 +53,7 @@ CONFIGURATIONS = {
     "viscoelastic-fused": ("viscoelastic", "linearck", 2, 2),
     "viscoacoustic": ("viscoacoustic", "linearckanelastic", 2, 2),
 }
-# with a material that varies in the cell, and with curved cells, for the materials that have them
+# with a material that varies in the cell, and with curved cells
 NODAL = {"factored_star": True, "material_nodal": True}
 ASSEMBLED = NODAL | {"material_operator": "assembled"}
 CONFIGURATIONS |= {
@@ -64,7 +64,6 @@ CONFIGURATIONS |= {
         ("curved", ASSEMBLED | {"curvilinear": True}),
     )
     for name, configuration in CONFIGURATIONS.items()
-    if variant != "curved" or name in ("elastic", "acoustic")
 }
 
 

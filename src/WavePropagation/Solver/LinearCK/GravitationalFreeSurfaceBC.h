@@ -18,6 +18,7 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
 
 #include <utility>
@@ -63,10 +64,16 @@ class GravitationalFreeSurfaceBc {
     // share the cell they run in.
     kernel::fsgKernel<Cfg> kernel = std::forward<MappingKrnl>(fsgKernelBase);
 
-    // the kernel reads the rotation in the layout it was generated for, so it
-    // takes the stored values rather than anything a view hands out
-    kernel.T = boundaryFace.dataT;
-    kernel.Tinv = boundaryFace.dataTinv;
+    if constexpr (Curvilinear<Cfg>) {
+      // the normal turns along a face that may be curved
+      kernel.surfaceNormal = boundaryFace.surfaceNormal;
+      kernel.surfaceStress = boundaryFace.surfaceStress;
+    } else {
+      // the kernel reads the rotation in the layout it was generated for, so it
+      // takes the stored values rather than anything a view hands out
+      kernel.T = boundaryFace.dataT;
+      kernel.Tinv = boundaryFace.dataTinv;
+    }
     kernel.faceDisplacement = displacementNodalData;
     kernel.Iint = integratedDisplacementNodalData;
 

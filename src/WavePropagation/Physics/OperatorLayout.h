@@ -245,10 +245,11 @@ constexpr bool appliesFaceCorrector(FaceType faceType) {
 /// apart from the corrector of the face: where that corrector reads the flux of the face at its
 /// points for the cell's own side (NodalMaterial), which the map is none of. The setup then keeps
 /// what the fold adds alone in that solver, and the local integral lifts it from the time integral
-/// of the cell (foldedBoundaryFlux).
+/// of the cell (foldedBoundaryFlux). On a face that may be curved, no one map per face states the
+/// condition, and none is folded (LocalBoundary::applyToCurvedFace).
 template <typename Cfg>
 constexpr bool appliesFoldApart(FaceType faceType) {
-  return NodalMaterial<Cfg> &&
+  return NodalMaterial<Cfg> && !Curvilinear<Cfg> &&
          (faceType == FaceType::FreeSurfaceGravity || faceType == FaceType::Dirichlet);
 }
 

@@ -226,13 +226,51 @@ The receivers may change by :math:`10^{-10}` of the largest stress or velocity
 (``run_case.py steady``); :math:`10^{-14}` is what they do. An error in the normal, in
 the Jacobian determinant of a point or in what one medium makes of the other gives a
 wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved fault
-without a friction law between two solids.
+without a friction law between two solids. In ``moving-dirichlet-*``, the body ends at
+curved surfaces, which a Dirichlet condition moves along with it.
 
 ``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
 it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds
 the bits of a run on four ranks, with curved faces between them, against one on one rank;
 ``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
 solution (:doc:`verification-exact-solutions`).
+
+Boundary conditions
+-------------------
+
+The conditions that give a state outside of the cells (:doc:`boundary-conditions`) have
+cases of their own:
+
+``dirichlet-box48``
+   A wave in a box with a Dirichlet condition in the global coordinates: the velocity
+   along the first axis turns around at the outer faces, plus a constant one.
+
+``gravity-layer192``
+   A layer of a fluid under its surface with gravity, between rigid walls, which are a
+   Dirichlet condition in the coordinates of the faces. Gravity is so strong that the
+   surface moves as fast as sound crosses the depth of the layer.
+
+``ocean-sphere``
+   That layer bent into a sector of a spherical shell, with a surface that is a part of a
+   sphere, and the free oscillation of an ocean there as the initial condition
+   (``Ocean_sphere``, see :doc:`initial-condition`). ``run_case.py ocean`` holds the
+   receivers and the energies, that of the displaced surface among them, against the
+   exact solution over two fifths of a period; ``ocean.py`` computes it, as the
+   eigenfunction of the equations along the radius, apart from SeisSol. The error of the
+   whole field at the end is held to a threshold as well
+   (``tests/verification/cases/thresholds-ocean.json``). On four ranks, the run has the bits
+   of the one on one.
+
+``convergence-box162-analytical`` and ``convergence-box162-analytical-bent``
+   The planar wave of ``convergence-periodic162`` and of ``convergence-periodic162-bent``
+   in the same cells, whose outer faces take the solution itself, not that of the opposite
+   side.
+
+Where the build has the companions, ``dirichlet-box48``, ``gravity-layer192`` and
+``convergence-box162-analytical`` run in them too (``*-nodal``, ``*-curved``), and are the
+runs of the configurations up to rounding (``identity-*``). Only the solution at the outer
+faces enters cells that may be curved at other points than straight ones, so that the last
+of these cases has the threshold of the error alone there.
 
 Materials and plasticity
 ------------------------

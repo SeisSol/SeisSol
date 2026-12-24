@@ -201,6 +201,57 @@ class Ocean : public InitialFieldOf<Ocean> {
                   yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const;
 };
 
+/**
+ * A free oscillation of an ocean on a rigid sphere, under a surface with gravity: what `Ocean` is
+ * in a box, below a curved surface, at which gravity points to the center. With r the distance from
+ * the center, in a fluid of the density rho and the speed of sound c, the stress and the velocity
+ *
+ *   sigma = -P(r) S sin(omega t),   v = grad(P S) cos(omega t) / (rho omega)
+ *
+ * solve the wave equation for a spherical harmonic S of degree four and a P that solves
+ *
+ *   P'' + 2 P' / r + (omega^2 / c^2 - 20 / r^2) P = 0,
+ *
+ * i.e. is made of the two spherical Bessel functions of order four. No fluid flows through the
+ * bottom of the ocean, P' = 0 there; and the surface, which moves with the fluid, has the pressure
+ * rho g of its displacement, omega^2 P = g P' there. The lowest omega that allows for both is the
+ * one of the gravity mode.
+ *
+ * S = y (3 z^2 x - x^3) / r^4, scaled to one at its largest, is of order three about the axis y.
+ * Nothing flows through the meridians at 30 degrees on either side of the plane x = 0 nor along
+ * those at the latitudes of 30 degrees on either side of the plane y = 0. So the part of the ocean
+ * in between, whose surface has its middle on the axis z, oscillates like this between rigid walls.
+ */
+class SphericalOcean : public InitialFieldOf<SphericalOcean> {
+  private:
+  Eigen::Vector3d center_;
+  double density_;
+  double frequency_{};
+  double waveNumber_{};
+  // P = first j(k r) + second y(k r), with the spherical Bessel functions of order four
+  double first_{};
+  double second_{};
+  // see Ocean
+  bool stressTensor_;
+  std::size_t velocityOffset_;
+
+  public:
+  SphericalOcean(const CellMaterialData& materialData,
+                 const SphericalOceanParameters& parameters,
+                 double gravitationalAcceleration,
+                 ConfigId config);
+
+  /// omega
+  [[nodiscard]] double frequency() const { return frequency_; }
+
+  template <typename RealT>
+  void evaluateIn(double time,
+                  const std::array<double, 3>* points,
+                  std::size_t count,
+                  const CellMaterialData& materialData,
+                  yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const;
+};
+
 } // namespace seissol::physics
 
 #endif // SEISSOL_SRC_FEATURES_INITIALCONDITIONS_PHYSICS_SCENARIO_SCENARIOS_H_

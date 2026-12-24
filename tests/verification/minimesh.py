@@ -124,6 +124,9 @@ class Spec:
     bend: float = 0.0
     # whether the fault planes bend along; they stay planes otherwise
     bend_faults: bool = False
+    # the radius of a sphere that the mesh, a flat layer, is wrapped onto, which
+    # curves its cells as well (see _wrap); 0 leaves it flat
+    sphere: float = 0.0
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -347,6 +350,24 @@ del _name, _seed
 # cluster of their own, with the rupture, and the cells beyond, with the volume
 # receivers, in the next. The fault radiates as on fault1d, and its waves cross
 # from one cluster to the other.
+# a layer below z = 0 in cells of 25 m by 25 m by 20 m, under a surface with
+# gravity, between rigid walls and on a rigid bottom, if the case makes the
+# Dirichlet faces such; and wrapped onto a sphere, of which it covers 60 degrees
+# in longitude and in latitude (see ocean.py)
+PRESETS["layer192"] = Spec(
+    name="layer192",
+    cells=(4, 4, 2),
+    size=(100.0, 100.0, 40.0),
+    origin=(-50.0, -50.0, -40.0),
+    boundary=(
+        ("all", FACE_TYPES["dirichlet"]),
+        ("zmax", FACE_TYPES["free-surface-gravity"]),
+    ),
+)
+PRESETS["layer192-sphere"] = replace(
+    PRESETS["layer192"], name="layer192-sphere", sphere=300.0 / np.pi
+)
+
 PRESETS["fault1d-lts"] = replace(
     PRESETS["fault1d"],
     name="fault1d-lts",
@@ -564,14 +585,15 @@ BEND_PHASES = ((0.0, 0.4, 1.7), (2.3, 0.0, 0.9), (1.2, 2.9, 0.0))
 def _bend(spec, points):
     """The points of a mesh moved by its smooth displacement (Spec.bend): along
     each axis by a wave over the other two, of a period of the size of the mesh,
-    so that both ends of a periodic mesh move alike. Free surfaces, and what
-    lies inside the mesh, bend along; an outer plane with another condition stays
-    a plane, and so does a fault plane, unless Spec.bend_faults is set."""
+    so that both ends of a periodic mesh move alike. What lies inside the mesh
+    bends along, and so do the outer planes, but for outflow planes, which take
+    waves along their normal only; a fault plane stays a plane, unless
+    Spec.bend_faults is set."""
     size = np.asarray(spec.size, dtype=np.float64)
     position = (points - np.asarray(spec.resolved_origin())) / size
     tags = spec.boundary_tags()
     faults = _normalise_planes(spec, spec.faults)
-    bending = (FACE_TYPES["regular"], FACE_TYPES["free-surface"])
+    bending = [tag for name, tag in FACE_TYPES.items() if name != "outflow"]
     moved = np.array(points, dtype=np.float64)
     for axis, name in enumerate(AXES):
         displacement = np.full(points.shape[0], spec.bend * size[axis])
@@ -593,6 +615,32 @@ def _bend(spec, points):
             displacement[np.abs(position[:, axis] - plane) < 1e-12] = 0.0
         moved[:, axis] += displacement
     return moved
+
+
+def _wrap(spec, points):
+    """The points of a flat layer wrapped onto a sphere of the radius
+    Spec.sphere: x and y become the lengths of the arcs along the equator and
+    along a meridian on the sphere itself, which the plane z = 0 becomes, and z
+    the height above it. The axis of the sphere is y, and its center lies below
+    the origin, which stays where it is."""
+    longitude, latitude = points[:, 0] / spec.sphere, points[:, 1] / spec.sphere
+    distance = spec.sphere + points[:, 2]
+    return np.column_stack(
+        (
+            distance * np.cos(latitude) * np.sin(longitude),
+            distance * np.sin(latitude),
+            distance * np.cos(latitude) * np.cos(longitude) - spec.sphere,
+        )
+    )
+
+
+def _curve(spec, points):
+    """The points of a mesh where its curved cells have them."""
+    if spec.bend:
+        points = _bend(spec, points)
+    if spec.sphere:
+        points = _wrap(spec, points)
+    return points
 
 
 def _vertex_ids(spec):
@@ -782,15 +830,15 @@ def build(spec):
     if classes is not None:
         identify = classes[identify]
     midpoints = None
-    if spec.bend:
+    if spec.bend or spec.sphere:
         ends = np.array(GMSH_EDGES)
         # both cells of an edge take the same midpoint, in whichever direction
         # each of them has it
         straight = 0.5 * (
             coords[connect[:, ends[:, 0]]] + coords[connect[:, ends[:, 1]]]
         )
-        midpoints = _bend(spec, straight.reshape(-1, 3)).reshape(straight.shape)
-        coords = _bend(spec, coords)
+        midpoints = _curve(spec, straight.reshape(-1, 3)).reshape(straight.shape)
+        coords = _curve(spec, coords)
     if spec.rotation:
         # a rotation keeps the orientation of the cells, and the lattice, from
         # which the tags and the periodicity follow
@@ -1519,6 +1567,8 @@ def _command_list(args):
             details.append(f"skew {spec.skew}")
         if spec.bend:
             details.append(f"curved cells (bend {spec.bend})")
+        if spec.sphere:
+            details.append(f"curved cells (on a sphere of radius {spec.sphere:g})")
         if spec.faults:
             details.append("fault")
         if any(spec.periodic):

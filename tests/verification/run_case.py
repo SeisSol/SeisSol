@@ -721,6 +721,7 @@ COMPONENTS = (
     ("T_s", "T_d"),
     ("Ts0", "Td0"),
     ("v1", "v2", "v3"),
+    ("v1_f", "v2_f", "v3_f"),
     ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
 )
 
@@ -4157,6 +4158,97 @@ def _command_steady(args):
     return 1 if problems else 0
 
 
+def _command_ocean(args):
+    """Hold a case with the initial condition Ocean_sphere against the exact
+    oscillation of the ocean (see ocean.py): the stress and the velocity at the
+    receivers, relative to the largest of either there, the energies, relative
+    to their sum, which stays the same, and the relative norms of the error in
+    all cells at the end of the run, which SeisSol finds itself."""
+    import fault1d
+    import numpy as np
+    import ocean
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    condition = parameters.values("IniCondition")
+    material = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )[None]
+    exact = ocean.Ocean(
+        center=[float(value) for value in condition["origin"].split()],
+        radius=float(condition["radius"]),
+        depth=float(condition["width"]),
+        density=material["rho"],
+        modulus=material["lambda"],
+        gravity=float(parameters.get("equations", "GravitationalAcceleration")),
+        pressure=float(condition["magnitude"]),
+    )
+
+    prefix = parameters.get("Output", "OutputFile")
+    paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    largest = {"stress": 0.0, "velocity": 0.0}
+    deviations = dict(largest)
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        point = [float(header[f"x{d}"][0]) for d in (1, 2, 3)]
+        times = rows[:, names.index("Time")]
+        stress = -exact.pressure(point, times)
+        fields = dict.fromkeys(("s_xx", "s_yy", "s_zz", "pprime"), stress)
+        fields |= dict.fromkeys(("s_xy", "s_yz", "s_xz"), 0.0 * stress)
+        fields |= zip(("v1", "v2", "v3"), exact.velocity(point, times))
+        for column, name in enumerate(map(quantity_of, names)):
+            if name not in fields:
+                continue
+            kind = "velocity" if name.startswith("v") else "stress"
+            difference = float(np.max(np.abs(rows[:, column] - fields[name])))
+            deviations[kind] = _larger(deviations[kind], difference)
+            largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
+    deviations = {kind: value / largest[kind] for kind, value in deviations.items()}
+
+    outputs = {
+        "kinetic": "acoustic_kinetic_energy",
+        "potential": "acoustic_potential_energy",
+        "gravitational": "gravitational_potential_energy",
+    }
+    energies = read_energies(energy_file(work, prefix))
+    for name, output in outputs.items():
+        times, values = energies[output, 0]
+        expected = exact.energies(np.array(times))
+        total = sum(expected.values())
+        deviations[f"energy-{name}"] = float(
+            np.max(np.abs(np.array(values) - expected[name]) / total)
+        )
+
+    norms = read_analysis(
+        work / f"{prefix}-analysis.csv", ANALYSIS_VELOCITIES[capabilities["equations"]]
+    )
+    for norm in ("L2_rel", "LInf_rel"):
+        deviations[norm] = max(norms[norm].values())
+
+    key = (
+        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
+        f"{capabilities['precision']}"
+    )
+    problems = judge_deviations(args.thresholds, key, deviations, args.record)
+    result["status"] = "run"
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 # --------------------------------------------------------------------------
 # outputs against receivers
 # --------------------------------------------------------------------------
@@ -4755,6 +4847,24 @@ def main(argv=None):
     steady.add_argument("--tolerance", type=float, required=True)
     steady.add_argument("--result")
     steady.set_defaults(func=_command_steady)
+
+    ocean = commands.add_parser(
+        "ocean",
+        help="hold an ocean on a sphere against its exact oscillation",
+    )
+    ocean.add_argument("--name", required=True)
+    ocean.add_argument("--case-result", required=True)
+    ocean.add_argument("--work", required=True)
+    ocean.add_argument("--capabilities", required=True)
+    ocean.add_argument("--thresholds", required=True)
+    ocean.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    ocean.add_argument("--result")
+    ocean.set_defaults(func=_command_ocean)
 
     outputs = commands.add_parser(
         "outputs",

@@ -34,6 +34,15 @@ struct AcousticTravellingWaveParametersITM {
   double itmVelocityScalingFactor{};
 };
 
+/// an ocean on a rigid sphere: the center of the sphere, the radius of the surface of the ocean at
+/// rest, the depth of the ocean, and the largest pressure at the surface
+struct SphericalOceanParameters {
+  Eigen::Vector3d center;
+  double radius{};
+  double depth{};
+  double pressure{};
+};
+
 namespace physics {
 
 /// The plane wave operator of the material `material` of the configuration `config` for the wave

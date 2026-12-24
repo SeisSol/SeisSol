@@ -518,11 +518,17 @@ def main():
         "Zinv",
         "dQane",
         "dQext",
+        "exteriorMap",
+        "exteriorOffset",
+        "exteriorScale",
         "faceNormal",
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
         "spaceTimePredictor",
+        "surfaceNormal",
+        "surfaceStress",
+        "traceToFace",
         "volumeFused",
         "w",
     ]
@@ -842,6 +848,8 @@ def main():
                 "weightAdjust",
                 "gpu_weightAdjust",
                 "splitVolume",
+                "exteriorFlux",
+                "surfacePressure",
                 # only where the material varies inside a cell, or a cell is
                 # curved, next to a medium of another kind
                 "coupledCorrector",

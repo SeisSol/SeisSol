@@ -73,6 +73,72 @@ void setFluidStress(yateto::DenseTensorView<2, RealT, unsigned>& dofs,
   }
 }
 
+/// The degree of the spherical harmonic of physics::SphericalOcean.
+constexpr int OceanDegree = 4;
+
+/// The spherical Bessel function of the first kind of the order `order`, at least one, at `z` > 0:
+/// by the recurrence over the orders where that is stable, and by its power series below.
+double sphericalBesselFirst(int order, double z) {
+  if (z > order + 1) {
+    double lower = std::sin(z) / z;
+    double value = lower / z - std::cos(z) / z;
+    for (int n = 1; n < order; ++n) {
+      const double next = (2 * n + 1) / z * value - lower;
+      lower = value;
+      value = next;
+    }
+    return value;
+  }
+  double term = 1;
+  for (int n = 1; n <= order; ++n) {
+    term *= z / (2 * n + 1);
+  }
+  double value = term;
+  constexpr int MaxTerms = 100;
+  for (int k = 1; k < MaxTerms; ++k) {
+    term *= -z * z / (2 * k * (2 * (order + k) + 1));
+    value += term;
+  }
+  return value;
+}
+
+/// The one of the second kind, whose recurrence is stable everywhere.
+double sphericalBesselSecond(int order, double z) {
+  double lower = -std::cos(z) / z;
+  double value = lower / z - std::sin(z) / z;
+  for (int n = 1; n < order; ++n) {
+    const double next = (2 * n + 1) / z * value - lower;
+    lower = value;
+    value = next;
+  }
+  return value;
+}
+
+/// The derivative of one of the two at `z`.
+template <typename FunctionT>
+double sphericalBesselDerivative(const FunctionT& function, int order, double z) {
+  return function(order - 1, z) - (order + 1) / z * function(order, z);
+}
+
+/// The radial function of an ocean on a sphere and its derivative at the distance `r` from the
+/// center, for the factors `first` and `second` of the two Bessel functions of `waveNumber` r.
+std::pair<double, double>
+    oceanRadialFunction(double first, double second, double waveNumber, double r) {
+  const double z = waveNumber * r;
+  return {first * sphericalBesselFirst(OceanDegree, z) +
+              second * sphericalBesselSecond(OceanDegree, z),
+          waveNumber * (first * sphericalBesselDerivative(sphericalBesselFirst, OceanDegree, z) +
+                        second * sphericalBesselDerivative(sphericalBesselSecond, OceanDegree, z))};
+}
+
+/// The factors of the two Bessel functions, up to a common one, for a radial function whose
+/// derivative is zero at the distance `bottom`.
+std::pair<double, double> oceanRadialFactors(double waveNumber, double bottom) {
+  const double z = waveNumber * bottom;
+  return {sphericalBesselDerivative(sphericalBesselSecond, OceanDegree, z),
+          -sphericalBesselDerivative(sphericalBesselFirst, OceanDegree, z)};
+}
+
 /// Makes the eigenvectors of a plane-wave operator independent of the eigensolver that found them.
 ///
 /// An eigenvector is only fixed up to a complex factor, and within the eigenspace of a repeated
@@ -757,6 +823,97 @@ void seissol::physics::Ocean::evaluateIn(
   }
 }
 
+seissol::physics::SphericalOcean::SphericalOcean(const CellMaterialData& materialData,
+                                                 const SphericalOceanParameters& parameters,
+                                                 double gravitationalAcceleration,
+                                                 ConfigId config)
+    : center_(parameters.center), density_(materialData.local->getDensity()),
+      stressTensor_(hasStressTensor(config)), velocityOffset_(velocityOffsetOf(config)) {
+  const double surface = parameters.radius;
+  const double bottom = surface - parameters.depth;
+  if (!(bottom > 0 && bottom < surface)) {
+    logError()
+        << "An ocean on a sphere needs the radius of its surface (radius) and a depth (width) "
+           "that is smaller. They are"
+        << parameters.radius << "and" << parameters.depth << ".";
+  }
+  if (!(gravitationalAcceleration > 0)) {
+    logError() << "An ocean on a sphere needs gravity (GravitationalAcceleration), but it is"
+               << gravitationalAcceleration << ".";
+  }
+  if (materialData.local->getMuBar() > 10e-15) {
+    logError() << "The ocean on a sphere only works for acoustic material (mu = 0.0)!";
+  }
+
+  // Zero at the frequencies of the ocean, and negative below the lowest of them, where the fluid
+  // follows the surface and P grows from the bottom to it.
+  const double speed = std::sqrt(materialData.local->getLambdaBar() / density_);
+  const auto surfaceCondition = [&](double frequency) {
+    const double waveNumber = frequency / speed;
+    const auto factors = oceanRadialFactors(waveNumber, bottom);
+    const auto radial = oceanRadialFunction(factors.first, factors.second, waveNumber, surface);
+    return frequency * frequency * radial.first - gravitationalAcceleration * radial.second;
+  };
+  // the frequencies lie farther apart than this step: the ones above the lowest are of sound that
+  // runs up and down, in less time than it takes along the radius
+  const double step = 0.01 * speed / surface;
+  std::size_t steps = 1;
+  while (surfaceCondition(static_cast<double>(steps) * step) < 0) {
+    ++steps;
+  }
+  double lower = static_cast<double>(steps - 1) * step;
+  double upper = static_cast<double>(steps) * step;
+  double middle = 0.5 * (lower + upper);
+  while (lower < middle && middle < upper) {
+    (surfaceCondition(middle) < 0 ? lower : upper) = middle;
+    middle = 0.5 * (lower + upper);
+  }
+  frequency_ = upper;
+  waveNumber_ = frequency_ / speed;
+
+  const auto factors = oceanRadialFactors(waveNumber_, bottom);
+  const auto radial = oceanRadialFunction(factors.first, factors.second, waveNumber_, surface);
+  first_ = parameters.pressure / radial.first * factors.first;
+  second_ = parameters.pressure / radial.first * factors.second;
+
+  logInfo() << "The ocean on the sphere oscillates with a period of" << 2 * M_PI / frequency_
+            << "s.";
+}
+
+template <typename RealT>
+void seissol::physics::SphericalOcean::evaluateIn(
+    double time,
+    const std::array<double, 3>* points,
+    std::size_t count,
+    const CellMaterialData& /*materialData*/,
+    yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const {
+  // the inverse of the largest value that y (3 z^2 x - x^3) has on the unit sphere
+  const double scale = 16 / (3 * std::sqrt(3.0));
+  const double sine = std::sin(frequency_ * time);
+  const double velocity = std::cos(frequency_ * time) / (density_ * frequency_);
+  for (std::size_t i = 0; i < count; ++i) {
+    const Eigen::Vector3d position = Eigen::Vector3d(points[i].data()) - center_;
+    const double r = position.norm();
+    const Eigen::Vector3d up = position / r;
+    const double x = up.x();
+    const double y = up.y();
+    const double z = up.z();
+
+    // S and r times its gradient, by the one of its polynomial on the unit sphere
+    const double harmonic = scale * y * (3 * z * z - x * x) * x;
+    const Eigen::Vector3d slope =
+        scale * Eigen::Vector3d(3 * y * (z * z - x * x), x * (3 * z * z - x * x), 6 * x * y * z) -
+        OceanDegree * harmonic * up;
+    const auto [radial, radialDerivative] = oceanRadialFunction(first_, second_, waveNumber_, r);
+    const Eigen::Vector3d gradient = radialDerivative * harmonic * up + radial / r * slope;
+
+    setFluidStress(dofsQP, i, -radial * harmonic * sine, stressTensor_);
+    for (std::size_t d = 0; d < 3; ++d) {
+      dofsQP(i, velocityOffset_ + d) = velocity * gradient(d);
+    }
+  }
+}
+
 // the types of reals the configurations compute in
 #define SEISSOL_FIELD_INSTANTIATE(Field, RealT)                                                    \
   template void seissol::physics::Field::evaluateIn(double,                                        \
@@ -781,4 +938,6 @@ SEISSOL_FIELD_INSTANTIATE(SnellsLaw, float)
 SEISSOL_FIELD_INSTANTIATE(SnellsLaw, double)
 SEISSOL_FIELD_INSTANTIATE(Ocean, float)
 SEISSOL_FIELD_INSTANTIATE(Ocean, double)
+SEISSOL_FIELD_INSTANTIATE(SphericalOcean, float)
+SEISSOL_FIELD_INSTANTIATE(SphericalOcean, double)
 #undef SEISSOL_FIELD_INSTANTIATE

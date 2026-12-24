@@ -40,6 +40,7 @@ InitializationParameters readInitializationParameters(ParameterReader* baseReade
           {"ocean_0", InitializationType::Ocean0},
           {"ocean_1", InitializationType::Ocean1},
           {"ocean_2", InitializationType::Ocean2},
+          {"ocean_sphere", InitializationType::OceanSphere},
           {"pressureinjection", InitializationType::PressureInjection},
           {"easi", InitializationType::Easi},
       });
@@ -63,6 +64,7 @@ InitializationParameters readInitializationParameters(ParameterReader* baseReade
 
   const auto magnitude = reader->readWithDefault("magnitude", defaults.magnitude);
   const auto width = reader->readWithDefault("width", defaults.width);
+  const auto radius = reader->readWithDefault("radius", defaults.radius);
   const auto k = reader->readWithDefault("k", defaults.k);
 
   std::vector<std::string> filenames(runConfigs.simulationCount);
@@ -80,6 +82,7 @@ InitializationParameters readInitializationParameters(ParameterReader* baseReade
                                   .ampField = ampField,
                                   .magnitude = magnitude,
                                   .width = width,
+                                  .radius = radius,
                                   .k = k,
                                   .filenames = filenames,
                                   .hasTime = hasTime,
