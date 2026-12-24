@@ -31,8 +31,9 @@ struct MeshParameters {
   std::string meshFileName;
   std::string partitioningLib;
   std::optional<std::string> faceMapFile;
-  Eigen::Vector3d displacement;
-  Eigen::Matrix3d scaling;
+  // the mesh is displaced first, and scaled then
+  Eigen::Vector3d displacement{Eigen::Vector3d::Zero()};
+  Eigen::Matrix3d scaling{Eigen::Matrix3d::Identity()};
 };
 
 MeshParameters readMeshParameters(ParameterReader* baseReader);

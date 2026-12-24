@@ -157,6 +157,28 @@ inline bool checkMeshCorrectnessLocally(
   return true;
 }
 
+/**
+ * Moves the vertices of a mesh, and the other nodes of its cells where the file gives them, from
+ * where the file has them to where the run has them (see transformedPoint).
+ */
+void transformMesh(PumlMesh& mesh,
+                   const HighOrderArrays& highOrderArrays,
+                   const Eigen::Vector3d& displacement,
+                   const Eigen::Matrix3d& scaling) {
+  const auto transformAll = [&](double* coordinates, std::size_t values) {
+    for (std::size_t i = 0; i < values; i += Cell::Dim) {
+      const auto point = transformedPoint(coordinates + i, displacement, scaling);
+      std::copy_n(point.data(), Cell::Dim, coordinates + i);
+    }
+  };
+  const auto vertices = mesh.data(mesh.geometry());
+  transformAll(vertices.begin(), vertices.size());
+  if (highOrderArrays.nodes.valid()) {
+    const auto nodes = mesh.raggedData(highOrderArrays.nodes);
+    transformAll(nodes.data(), nodes.size());
+  }
+}
+
 // helper arrays
 
 // indexes the vertices on each face i (or FaceVertexToOrientation[i][j] == -1 to indicate that the
@@ -218,6 +240,12 @@ VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVerti
     std::swap(order[2], order[3]);
   }
   return order;
+}
+
+Eigen::Vector3d transformedPoint(const double* point,
+                                 const Eigen::Vector3d& displacement,
+                                 const Eigen::Matrix3d& scaling) {
+  return scaling * (Eigen::Map<const Eigen::Vector3d>(point) + displacement);
 }
 
 /**
@@ -565,7 +593,9 @@ PUMLReader::PUMLReader(const std::string& meshFile,
                        seissol::initializer::parameters::TopologyFormat topologyFormat,
                        initializer::Clustering* clustering,
                        initializer::VertexWeightModel* weightModel,
-                       double tpwgt) {
+                       double tpwgt,
+                       const Eigen::Vector3d& displacement,
+                       const Eigen::Matrix3d& scaling) {
   // we need up to two meshes, potentially:
   // one mesh for the geometry
   // one mesh for the topology
@@ -579,6 +609,11 @@ PUMLReader::PUMLReader(const std::string& meshFile,
   logInfo() << "Read (geometric) connectivity data.";
   const auto cellArrays = read(meshGeometry, meshFile, boundaryFormat);
   const auto highOrderArrays = readHighOrderGeometry(meshGeometry, meshFile);
+
+  // Before anything looks at the geometry: the vertex order of a cell depends on its orientation,
+  // which a scaling may turn around, and its time step on its size and on the material at its
+  // place.
+  transformMesh(meshGeometry, highOrderArrays, displacement, scaling);
 
   // Note: we need to call generatePUML in order to create the dual graph of the mesh
   // Note 2: we also need it for vertex identification

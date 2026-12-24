@@ -22,6 +22,16 @@ face, on any number of ranks. Where only the cell on another rank touched the fa
 take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
 rupture on several ranks whose two fluxes differ change at those faces.
 
+Displaced and scaled meshes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since SeisSol moves a mesh as soon as it has read it)
+
+The time steps, the clusters of local time stepping and the weights of the partitioning follow from the
+mesh as ``displacement`` and ``scalingmatrixx``, ``y`` and ``z`` place it. They came from the mesh as the
+file has it, so that a mesh in kilometers, scaled by 1000, took 1000 times as many time steps as it
+needed, and one that was scaled down took steps beyond the limit of stability. The versions 1.3.1 and
+1.3.2 do not have this fault. A mesh that the scaling mirrors runs now, too.
+
 The pore pressure on a fault in a porous medium
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the fault output and the initial state take the pore pressure of the medium)

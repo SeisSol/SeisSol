@@ -94,13 +94,7 @@ class MeshReader {
   virtual bool inlineTimestepCompute() const { return false; }
   virtual bool inlineClusterCompute() const { return false; }
 
-  void displaceMesh(const Eigen::Vector3d& displacement);
-
   void computeTimestepIfNecessary(const seissol::SeisSol& seissolInstance);
-
-  // scalingMatrix is stored column-major, i.e.
-  // scalingMatrix_ij = scalingMatrix[j][i]
-  void scaleMesh(const Eigen::Matrix3d& scalingMatrix);
 
   /**
    * Reconstruct the fault information from the boundary conditions
