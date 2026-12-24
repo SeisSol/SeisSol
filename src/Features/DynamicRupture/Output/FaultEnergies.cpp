@@ -206,7 +206,6 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
                       writer::EnergiesStorage& energies,
                       std::vector<double>& minTimeSinceSlipRateBelowThreshold) {
   using real = Real<Cfg>;
-  using MaterialT = model::MaterialOf<Cfg>;
   constexpr auto SimCount = Cfg::NumSimulations;
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
@@ -276,35 +275,42 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
-        if constexpr (MaterialT::Type == model::MaterialType::Anisotropic) {
+        if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
           // The modulus turning potency into moment is d^T Gamma d with the fault-local
           // Christoffel matrix Gamma and the unit slip direction d, i.e. the contraction of the
           // moment tensor C_ijkl (n_k d_l + n_l d_k) / 2 with the source geometry. Both the
           // orientation of the fault and the rake enter, so the modulus varies from point to
           // point and cannot be pulled out of the quadrature sum.
-
-          static_assert(MaterialT::Type != model::MaterialType::Anisotropic ||
-                        (tensor::Zplus<Cfg>::size() == 9 && tensor::Zminus<Cfg>::size() == 9));
-
-          const auto admittance = [](const real* data) {
-            return Eigen::Map<const Eigen::Matrix<real, 3, 3>>(data).template cast<double>();
-          };
+          constexpr int Count = seissol::dr::TractionCount<Cfg>;
+          static_assert(tensor::Zplus<Cfg>::size() == Count * Count &&
+                        tensor::Zminus<Cfg>::size() == Count * Count);
           using AnisotropicImpedance = model::ImpedanceCompute<model::AnisotropicMaterial>;
+
+          // The modulus of the medium with the admittance `data` along the slip (d1, d2). A porous
+          // solid has an isotropic frame, whose shear modulus rho * cs^2 is; the fluid carries no
+          // shear. That a side has no pores shows in its admittance: no fluid passes there.
+          const auto modulusAlong = [](const real* data,
+                                       const seissol::dr::WaveSpeeds<Cfg>& speeds,
+                                       std::size_t index,
+                                       double d1,
+                                       double d2) -> double {
+            const Eigen::Matrix<double, Count, Count> admittance =
+                Eigen::Map<const Eigen::Matrix<real, Count, Count>>(data).template cast<double>();
+            if (seissol::dr::PorousFault<Cfg> && admittance(Count - 1, Count - 1) != 0) {
+              return speeds.density(index) * speeds.sWaveVelocity(index) *
+                     speeds.sWaveVelocity(index);
+            }
+            const auto gamma = AnisotropicImpedance::christoffelFromAdmittance(
+                admittance.template topLeftCorner<3, 3>(), speeds.density(index));
+            return gamma(1, 1) * d1 * d1 + (gamma(1, 2) + gamma(2, 1)) * d1 * d2 +
+                   gamma(2, 2) * d2 * d2;
+          };
 
           const seissol::dr::misc::PointColumns<init::slipInterpolated<Cfg>, const real> slip(
               drEnergyOutput[i].slip);
 
           for (std::size_t k = 0; k < seissol::dr::misc::NumBoundaryGaussPoints<Cfg>; ++k) {
             const auto index = k * SimCount + sim;
-
-            // the admittance and the density are read at this point of the face, since a material
-            // varying along the fault gives a different Christoffel matrix there
-            const auto gammaPlus = AnisotropicImpedance::christoffelFromAdmittance(
-                admittance(impedanceMatrices[i].impedance.at(index)),
-                waveSpeedsPlus[i].density(index));
-            const auto gammaMinus = AnisotropicImpedance::christoffelFromAdmittance(
-                admittance(impedanceMatrices[i].impedanceNeig.at(index)),
-                waveSpeedsMinus[i].density(index));
 
             // the rake is taken from the net slip; it is the instantaneous one only as long as
             // the slip direction does not turn during rupture
@@ -314,12 +320,12 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
             const double d1 = magnitude > 0 ? slipStrike / magnitude : 1.0;
             const double d2 = magnitude > 0 ? slipDip / magnitude : 0.0;
 
-            const auto project = [d1, d2](const Eigen::Matrix3d& gamma) {
-              return gamma(1, 1) * d1 * d1 + (gamma(1, 2) + gamma(2, 1)) * d1 * d2 +
-                     gamma(2, 2) * d2 * d2;
-            };
-            const double muPlus = project(gammaPlus);
-            const double muMinus = project(gammaMinus);
+            // the admittance and the density are read at this point of the face, since a material
+            // varying along the fault gives a different Christoffel matrix there
+            const double muPlus = modulusAlong(
+                impedanceMatrices[i].impedance.at(index), waveSpeedsPlus[i], index, d1, d2);
+            const double muMinus = modulusAlong(
+                impedanceMatrices[i].impedanceNeig.at(index), waveSpeedsMinus[i], index, d1, d2);
 
             const double slipIncrease = drEnergyOutput[i].accumulatedSlip[index] * pointWeight(k);
             potencyIncrease += slipIncrease;
@@ -328,8 +334,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           potencyIncrease *= areaWeight;
           momentIncrease *= areaWeight;
         } else {
-          // rho * cs^2 is the shear modulus of the frame for every material with an isotropic
-          // one, poroelasticity included -- there the fluid carries no shear
+          // rho * cs^2 is the shear modulus of an isotropic solid
           const auto shearModulus = [&](std::size_t index) {
             const double muPlus = waveSpeedsPlus[i].density(index) *
                                   waveSpeedsPlus[i].sWaveVelocity(index) *

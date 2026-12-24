@@ -85,12 +85,6 @@ std::string obstacleToFault(ConfigId first, ConfigId second) {
   if (dr::faultConvertible(first, second)) {
     return "";
   }
-  const auto eitherIs = [&](model::MaterialType type) {
-    return configValue(first).materialType == type || configValue(second).materialType == type;
-  };
-  if (eitherIs(model::MaterialType::Anisotropic) && eitherIs(model::MaterialType::Poroelastic)) {
-    return "no friction law for a fault between an anisotropic and a poroelastic solid yet";
-  }
   if (configValue(first).numSimulations != configValue(second).numSimulations) {
     return "they fuse a different number of simulations";
   }

@@ -86,6 +86,26 @@ constexpr model::IsotropicWaveSpeeds FaultMaterial{
 /// the normal stress on the fault faces, a compression
 constexpr double NormalStress = -120.0e6;
 
+/// The matrices of the Riemann problem of a fault face whose friction reads them
+/// (dr::CoupledImpedance), from the scalar impedances of isotropic solids, `impAndEta`; the pore
+/// pressure of a porous medium takes those of the normal stress.
+template <typename Cfg>
+void setDiagonalImpedance(dr::ImpedanceMatrices<Cfg>& matrices,
+                          const dr::ImpedancesAndEta<Cfg>& impAndEta) {
+  constexpr std::size_t Count = dr::TractionCount<Cfg>;
+  for (std::size_t point = 0; point < dr::ImpedancePoints<Cfg>; ++point) {
+    for (std::size_t component = 0; component < Count; ++component) {
+      const auto diagonal = component * Count + component;
+      const bool shear = component == 1 || component == 2;
+      matrices.impedance.at(point)[diagonal] =
+          shear ? impAndEta.invZs(point) : impAndEta.invZp(point);
+      matrices.impedanceNeig.at(point)[diagonal] =
+          shear ? impAndEta.invZsNeig(point) : impAndEta.invZpNeig(point);
+      matrices.eta.at(point)[diagonal] = shear ? impAndEta.etaS(point) : impAndEta.etaP(point);
+    }
+  }
+}
+
 /// The parameters of the parameter file for the friction law `frictionLaw`, from a benchmark of it:
 /// TPV101 for the aging law and its siblings, TPV104 for the fast velocity weakening, TPV105 for
 /// thermal pressurization.
@@ -524,12 +544,16 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
 
   // the material on both sides
   auto* impAndEta = faults.var<DynamicRupture::ImpAndEta>(Cfg());
+  auto* impedanceMatrices = faults.var<DynamicRupture::ImpedanceMatrices>(Cfg());
   auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   for (std::size_t face = 0; face < faults.size(); ++face) {
     dr::setWaveSpeeds<Cfg>(waveSpeedsPlus[face], FaultMaterial);
     dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
     dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
+    if constexpr (dr::CoupledImpedance<Cfg>) {
+      setDiagonalImpedance<Cfg>(impedanceMatrices[face], impAndEta[face]);
+    }
   }
 
   // the initial state, the last stress source of a face, which is in effect from the start (its

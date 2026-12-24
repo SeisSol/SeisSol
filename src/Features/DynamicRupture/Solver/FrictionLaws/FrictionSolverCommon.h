@@ -170,8 +170,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
     for (auto index = Range::Start; index < Range::End; index += Range::Step) {
       auto i{startLoopIndex + index};
 
-      constexpr uint32_t Count =
-          model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
+      constexpr uint32_t Count = TractionCount<Cfg>;
 
       // Compute Theta from eq (4.53) in Carsten's thesis
 
@@ -196,7 +195,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       rowCompute(1, T1);
       rowCompute(2, T2);
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+      if constexpr (PorousFault<Cfg>) {
         velDiff[3] = qIMinus[o][FU][i] - qIPlus[o][FU][i];
         rowCompute(3, FP);
       }
@@ -213,7 +212,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       faultStresses.normalStress[i] = res[0] * etaPDamp;
       faultStresses.traction1[i] = res[1];
       faultStresses.traction2[i] = res[2];
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+      if constexpr (PorousFault<Cfg>) {
         faultStresses.fluidPressure[i] = res[3];
       }
     }
@@ -223,11 +222,12 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 /**
  * Seeds the post-solve tractions with the trial ("stick") state.
  *
- * At the moment this only concerns the fault-normal stress: for every impedance that is block
+ * This concerns the fault-normal stress and the pore pressure: for every impedance that is block
  * diagonal in the fault-normal direction versus the two tangential ones -- i.e. everything except
- * anisotropy -- a frictional interface with no opening leaves the normal stress at its trial value,
- * so the friction laws never touch it. Seeding it here keeps those friction laws free of
- * boilerplate and makes postcomputeImposedStateFromNewStress read a single, well-defined source.
+ * anisotropy -- a frictional interface with no opening leaves both at their trial values, so a
+ * friction law without such a coupling never touches them. Seeding them here keeps those friction
+ * laws free of boilerplate and makes postcomputeImposedStateFromNewStress read a single,
+ * well-defined source.
  *
  * @param[in] faultStresses trial stresses from precomputeStressFromQInterpolated
  * @param[out] tractionResults
@@ -245,6 +245,9 @@ SEISSOL_HOSTDEVICE inline void initializeTractionResults(
   for (auto index = Range::Start; index < Range::End; index += Range::Step) {
     const auto i{startIndex + index};
     tractionResults.normalStress[i] = faultStresses.normalStress[i];
+    if constexpr (PorousFault<Cfg>) {
+      tractionResults.fluidPressure[i] = faultStresses.fluidPressure[i];
+    }
   }
 }
 
@@ -339,12 +342,11 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
       const auto normalStress = tractionResults.normalStress[i];
       const auto traction1 = tractionResults.traction1[i];
       const auto traction2 = tractionResults.traction2[i];
-      const auto fluidPressure = faultStresses.fluidPressure[i];
+      const auto fluidPressure = tractionResults.fluidPressure[i];
 
       const auto handleSide =
           [&](auto& imposedState, const auto& qI, const auto& mZ, Real<Cfg> sign) {
-            constexpr std::uint32_t Count =
-                model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
+            constexpr std::uint32_t Count = TractionCount<Cfg>;
 
             imposedState[N][i] += weight * normalStress;
             imposedState[T1][i] += weight * traction1;
@@ -355,7 +357,7 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
             diff[1] = (traction1 - qI[o][T1][i]) * sign;
             diff[2] = (traction2 - qI[o][T2][i]) * sign;
 
-            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+            if constexpr (PorousFault<Cfg>) {
               imposedState[FP][i] += weight * fluidPressure;
               diff[3] = (fluidPressure - qI[o][FP][i]) * sign;
             }
@@ -372,7 +374,7 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
             handleEntry(0, U);
             handleEntry(1, V);
             handleEntry(2, W);
-            if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+            if constexpr (PorousFault<Cfg>) {
               handleEntry(3, FU);
             }
           };
@@ -910,10 +912,10 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       Real<Cfg> bMinus10{};
       Real<Cfg> bMinus20{};
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         // the weights of this point: they follow its impedances, which vary along the face
         // wherever the material does
-        constexpr auto Rows = 3;
+        constexpr auto Rows = TractionCount<Cfg>;
         const auto* __restrict tractionPlus = impedanceMatrices.tractionPlus.at(i);
         const auto* __restrict tractionMinus = impedanceMatrices.tractionMinus.at(i);
         bPlus10 = tractionPlus[Rows * 1 + 0];
@@ -976,12 +978,26 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       // of the energy output, which contracts tractionPlusMatrix with QInterpolatedPlus, per
       // point where the weights vary along the face and with the computeTractionInterpolated
       // kernel where they do not. Only relevant for a bimaterial interface, where b+ != b-.
-      const Real<Cfg> interpolatedTraction12 = bPlus10 * qIPlusN + bPlus11 * qIPlusT1 +
-                                               bPlus12 * qIPlusT2 + bMinus10 * qIMinusN +
-                                               bMinus11 * qIMinusT1 + bMinus12 * qIMinusT2;
-      const Real<Cfg> interpolatedTraction13 = bPlus20 * qIPlusN + bPlus21 * qIPlusT1 +
-                                               bPlus22 * qIPlusT2 + bMinus20 * qIMinusN +
-                                               bMinus21 * qIMinusT1 + bMinus22 * qIMinusT2;
+      // The pore pressure is the fourth traction a side brings along in a porous medium.
+      const auto withPressure = [&](Real<Cfg> traction,
+                                    [[maybe_unused]] std::uint32_t component) -> Real<Cfg> {
+        if constexpr (PorousFault<Cfg>) {
+          constexpr auto Rows = TractionCount<Cfg>;
+          return traction +
+                 impedanceMatrices.tractionPlus.at(i)[Rows * component + 3] * qIPlus[o][FP][i] +
+                 impedanceMatrices.tractionMinus.at(i)[Rows * component + 3] * qIMinus[o][FP][i];
+        } else {
+          return traction;
+        }
+      };
+      const Real<Cfg> interpolatedTraction12 =
+          withPressure(bPlus10 * qIPlusN + bPlus11 * qIPlusT1 + bPlus12 * qIPlusT2 +
+                           bMinus10 * qIMinusN + bMinus11 * qIMinusT1 + bMinus12 * qIMinusT2,
+                       1);
+      const Real<Cfg> interpolatedTraction13 =
+          withPressure(bPlus20 * qIPlusN + bPlus21 * qIPlusT1 + bPlus22 * qIPlusT2 +
+                           bMinus20 * qIMinusN + bMinus21 * qIMinusT1 + bMinus22 * qIMinusT2,
+                       2);
 
       const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
       // a face that may be curved weighs every point with its own surface Jacobian
@@ -1010,8 +1026,8 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 }
 
 /**
-  Anisotropy projection handling.
-  Has no effect for isotropy.
+  Projection of eta onto the slip direction n = (t1, t2) / tmag, the shear block taken as a
+  quadratic form. The scalar eta_s wherever the impedance does not couple the modes of a face.
 
   Returns the impedance n^T * eta * n along the unit shear direction n = (t1, t2) / tmag.
  */
@@ -1023,9 +1039,8 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
                [[maybe_unused]] Real<Cfg> t1,
                [[maybe_unused]] Real<Cfg> t2,
                [[maybe_unused]] Real<Cfg> tmag) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the anisotropic block is always 3x3 (no fluid pressure component)
-    constexpr std::uint32_t Count = 3;
+  if constexpr (CoupledImpedance<Cfg>) {
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
 
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
@@ -1039,7 +1054,7 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
   }
 }
 
-/// The reciprocal of projectEta, which the storage has for isotropy.
+/// The reciprocal of projectEta, which the storage has for the scalar eta_s.
 template <typename Cfg>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectInvEta(const ImpedancesAndEta<Cfg>& impAndEta,
@@ -1048,7 +1063,7 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
                   [[maybe_unused]] Real<Cfg> t1,
                   [[maybe_unused]] Real<Cfg> t2,
                   [[maybe_unused]] Real<Cfg> tmag) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+  if constexpr (CoupledImpedance<Cfg>) {
     return static_cast<Real<Cfg>>(1.0) /
            projectEta<Cfg>(impAndEta, impedanceMatrices, point, t1, t2, tmag);
   } else {
@@ -1057,21 +1072,21 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
 }
 
 /**
-  Anisotropy normal/shear coupling handling.
-  Has no effect for isotropy.
+  Normal/shear coupling of the impedance.
 
   Returns the coefficient
 
     c = (eta * n)_n = eta_ns * n1 + eta_nd * n2
 
-  for the unit shear direction n = (t1, t2) / tmag. With it, the fault-normal stress after the
-  friction solve is
+  for the unit shear direction n = (t1, t2) / tmag. With it, the normal stress that the friction
+  acts on is after the friction solve
 
     sigma(V) = sigma_stick - V * c,
 
   i.e. shear slip changes the normal stress whenever eta is not block diagonal in the fault-normal
-  direction. c is identically zero for every isotropic material, so the whole correction disappears
-  there.
+  direction. In a porous medium, the friction acts on the effective normal stress, the total one
+  plus the pore pressure p, and slip changes both: c = (eta * n)_n + (eta * n)_p there. c is zero
+  where the solids on both sides are isotropic, so the whole correction disappears.
  */
 template <typename Cfg>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
@@ -1081,24 +1096,28 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
                      [[maybe_unused]] Real<Cfg> t1,
                      [[maybe_unused]] Real<Cfg> t2,
                      [[maybe_unused]] Real<Cfg> tmag) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the anisotropic block is always 3x3 (no fluid pressure component)
-    constexpr std::uint32_t Count = 3;
+  if constexpr (CoupledImpedance<Cfg>) {
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
 
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    return impedanceMatrices.eta.at(point)[Count * 1 + 0] * n1 +
-           impedanceMatrices.eta.at(point)[Count * 2 + 0] * n2;
+    const auto* eta = impedanceMatrices.eta.at(point);
+    if constexpr (PorousFault<Cfg>) {
+      return (eta[Count * 1 + 0] + eta[Count * 1 + 3]) * n1 +
+             (eta[Count * 2 + 0] + eta[Count * 2 + 3]) * n2;
+    } else {
+      return eta[Count * 1 + 0] * n1 + eta[Count * 2 + 0] * n2;
+    }
   } else {
     return static_cast<Real<Cfg>>(0.0);
   }
 }
 
 /**
-  Anisotropy direction handling.
-  Has no effect for isotropy.
+  The shear block of eta times the slip rate (v1, v2): what the slip takes off the two shear
+  tractions.
 
   Returns a 2-element vector
  */
@@ -1109,9 +1128,8 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
               std::size_t point,
               Real<Cfg> v1,
               Real<Cfg> v2) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the anisotropic block is always 3x3 (no fluid pressure component)
-    constexpr std::uint32_t Count = 3;
+  if constexpr (CoupledImpedance<Cfg>) {
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
     const Real<Cfg> w1 = impedanceMatrices.eta.at(point)[Count * 1 + 1] * v1 +
@@ -1127,15 +1145,15 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
 }
 
 /**
-  Anisotropy normal/shear coupling, for a known slip rate vector.
-  Has no effect for isotropy.
+  Normal/shear coupling of the impedance, for a known slip rate vector.
 
   Returns the fault-normal component of eta * (0, v1, v2), i.e.
 
     (eta * v)_n = eta_ns * v1 + eta_nd * v2,
 
-  so that the fault-normal traction after the solve is sigma = sigma_stick - (eta * v)_n. This is
-  the counterpart of projectEtaNormal for the case where the slip rate vector -- and not just its
+  so that the fault-normal traction after the solve is sigma = sigma_stick - (eta * v)_n. It is the
+  total one: the change of the pore pressure of a porous medium is matmulEtaPressure. This is the
+  counterpart of projectEtaNormal for the case where the slip rate vector -- and not just its
   direction -- is known.
  */
 template <typename Cfg>
@@ -1145,9 +1163,8 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
                     std::size_t point,
                     [[maybe_unused]] Real<Cfg> v1,
                     [[maybe_unused]] Real<Cfg> v2) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the anisotropic block is always 3x3 (no fluid pressure component)
-    constexpr std::uint32_t Count = 3;
+  if constexpr (CoupledImpedance<Cfg>) {
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
     return impedanceMatrices.eta.at(point)[Count * 1 + 0] * v1 +
@@ -1158,8 +1175,23 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
 }
 
 /**
-  Anisotropy: updates the slip direction.
-  Has no effect for isotropy.
+  The same for the pore pressure of a porous medium: the pressure component of eta * (0, v1, v2, 0),
+  which the slip takes off the pore pressure. Zero where the solids on both sides are isotropic.
+ */
+template <typename Cfg>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
+    matmulEtaPressure(const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                      std::size_t point,
+                      Real<Cfg> v1,
+                      Real<Cfg> v2) {
+  static_assert(PorousFault<Cfg>);
+  constexpr std::uint32_t Count = TractionCount<Cfg>;
+  return impedanceMatrices.eta.at(point)[Count * 1 + 3] * v1 +
+         impedanceMatrices.eta.at(point)[Count * 2 + 3] * v2;
+}
+
+/**
+  Updates the slip direction, where the impedance couples the modes of a face.
 
   With a non-isotropic shear impedance block, the slip rate and the trial traction are no longer
   collinear. The exact condition is
@@ -1190,9 +1222,8 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
                         Real<Cfg> t1,
                         Real<Cfg> t2,
                         Real<Cfg> tmag) {
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the anisotropic block is always 3x3 (no fluid pressure component)
-    constexpr std::uint32_t Count = 3;
+  if constexpr (CoupledImpedance<Cfg>) {
+    constexpr std::uint32_t Count = TractionCount<Cfg>;
 
     // the very same 2x2 block, in the same convention, that matmulEta and projectEta use
     const Real<Cfg> e11 = impedanceMatrices.eta.at(point)[Count * 1 + 1];
@@ -1217,7 +1248,8 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
 }
 
 /**
- * Slip rate magnitude and slip direction of a strength that is affine in the fault-normal traction.
+ * Slip rate magnitude and slip direction of a strength that is affine in the normal stress that the
+ * friction acts on.
  */
 template <typename Cfg>
 struct SlipRateSolution {
@@ -1226,20 +1258,21 @@ struct SlipRateSolution {
   Real<Cfg> direction2{};
   /// the trial traction along the converged slip direction; equals strength + etaEff * slipRate
   Real<Cfg> projectedTraction{};
-  /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
+  /// the divisor the slip rate was obtained with, eta + slope * c, c of projectEtaNormal
   Real<Cfg> etaEff{};
 };
 
 /**
  * Solves
  *
- *   tau0 = (S I + V eta_ss) n ,   S = strength + strengthSlope * V * (eta n)_n ,   |n| = 1
+ *   tau0 = (S I + V eta_ss) n ,   S = strength + strengthSlope * V * c(n) ,   |n| = 1
  *
- * for the slip rate V and the slip direction n. With an anisotropic impedance the slip is not
- * parallel to the trial traction, and the strength follows the fault-normal traction, which in turn
- * follows the slip rate. Sweeping n -> V -> n twice resolves both: the strength being affine in the
- * normal traction keeps the closed form for V exact, so only the direction has to be iterated, and
- * the first sweep alone reproduces the isotropic formula.
+ * for the slip rate V and the slip direction n, with c(n) of projectEtaNormal. Where the impedance
+ * couples the modes of a face (CoupledImpedance), the slip is not parallel to the trial traction,
+ * and the strength follows the normal stress, which in turn follows the slip rate. Sweeping
+ * n -> V -> n twice resolves both: the strength being affine in the normal stress keeps the closed
+ * form for V exact, so only the direction has to be iterated, and the first sweep alone reproduces
+ * the isotropic formula.
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
  * result reduces to V = (|tau0| - strength) / eta.
@@ -1263,7 +1296,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   const Real<Cfg> invAbsolute = (tractionMagnitude > 0)
                                     ? static_cast<Real<Cfg>>(1.0) / tractionMagnitude
                                     : static_cast<Real<Cfg>>(0.0);
-  // Only an anisotropic material changes them below, which the check does not see in the others.
+  // Only a coupled impedance changes them below, which the check does not see in the others.
   // NOLINTBEGIN(misc-const-correctness)
   Real<Cfg> n1 = traction1 * invAbsolute;
   Real<Cfg> n2 = traction2 * invAbsolute;
@@ -1276,8 +1309,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   Real<Cfg> slipRate{};
   Real<Cfg> etaEff{};
 
-  // the slip rate along (n1, n2): S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form
-  // survives
+  // the slip rate along (n1, n2): S(V) = S0 + slope * c * V is exact, so the closed form survives
   const auto solveAlongDirection = [&] {
     etaEff = eta + strengthSlope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
@@ -1289,7 +1321,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   // The second sweep. It can only move the direction where the shear block of eta is not a multiple
   // of the identity, so the first one is the exact closed form for every other material. (Written
   // as a loop, the sweeps would keep GCC from vectorizing the loop over the points around them.)
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+  if constexpr (CoupledImpedance<Cfg>) {
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,

@@ -160,10 +160,9 @@ Faults between two configurations
 
 The two sides of a fault can compute in different configurations of the executable (see
 :ref:`several_configurations`): in another order or precision, and in another medium, as long as
-both are solids. A fault next to a fluid has no friction law, and neither has one between an
-anisotropic and a poroelastic solid yet. On GPUs, both sides have to compute in the same
-configuration. A run with a face that cannot be computed ends at its start, with a message that
-names the two configurations.
+both are solids. A fault next to a fluid has no friction law. On GPUs, both sides have to compute in
+the same configuration. A run with a face that cannot be computed ends at its start, with a message
+that names the two configurations.
 
 Such a face solves its friction law in the configuration of one of its two sides: of the
 poroelastic one, else of the anisotropic one, else of the one of the higher order, else of the one
@@ -468,6 +467,7 @@ Faults in porous media
 In a :ref:`poroelastic medium<poroelastic>`, the pore fluid on the fault carries a part of the normal stress.
 The friction acts on the effective normal stress :math:`\sigma_n + p`, where :math:`\sigma_n` is the total normal stress, negative in compression, and :math:`p` the pore pressure of the medium on the fault, positive where the fluid is compressed.
 The waves change both of them.
+So does the slip itself where the solid on the other side is anisotropic and has no pores (see :ref:`fault_between_configurations`): the friction laws then solve for the slip, the normal stress and the pore pressure at once.
 
 The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
 The stress or traction is the total one:

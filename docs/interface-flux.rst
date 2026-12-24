@@ -205,4 +205,3 @@ What is not done
   face is the same function of either side, and the impedances are symmetric);
   the kernels read all 36.
 - The conditions with a state outside on a curved face, see above.
-- A fault between an anisotropic and a poroelastic solid.

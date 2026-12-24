@@ -106,7 +106,7 @@ class LinearSlipWeakening {
                                                prakashLength,
                                                pointIndex);
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         // d(strength) / d(-sigma_eff). Zero while the normal stress is clamped -- note that the
         // clamp is evaluated at the uncorrected normal stress, which is second order in the
         // coupling and only matters right at the opening threshold.
@@ -142,8 +142,8 @@ class LinearSlipWeakening {
       const real absoluteTraction = misc::magnitude(totalTraction1, totalTraction2);
 
       // the direction along which the slip rate is decomposed further down; scaled such that
-      // dividing by `divisor` yields the unit slip direction. Only the anisotropic branch below
-      // changes them, which the check does not see in the other materials.
+      // dividing by `divisor` yields the unit slip direction. Only the branch of a coupled
+      // impedance below changes them, which the check does not see in the other materials.
       // NOLINTBEGIN(misc-const-correctness)
       real dirTraction1 = totalTraction1;
       real dirTraction2 = totalTraction2;
@@ -156,7 +156,7 @@ class LinearSlipWeakening {
       // NOLINTEND(misc-const-correctness)
       real slipRateMagnitude{};
 
-      if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+      if constexpr (CoupledImpedance<Cfg>) {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
@@ -209,6 +209,14 @@ class LinearSlipWeakening {
       // it carries neither the initial stress nor the min(., 0) clamp.
       ctx.tractionResults.normalStress[pointIndex] =
           ctx.faultStresses.normalStress[pointIndex] - tUN;
+      if constexpr (PorousFault<Cfg>) {
+        ctx.tractionResults.fluidPressure[pointIndex] =
+            ctx.faultStresses.fluidPressure[pointIndex] -
+            common::matmulEtaPressure<Cfg>(impedanceMatrices,
+                                           pointIndex,
+                                           ctx.data->slipRate1[ltsFace][pointIndex],
+                                           ctx.data->slipRate2[ltsFace][pointIndex]);
+      }
       ctx.tractionResults.traction1[pointIndex] = ctx.faultStresses.traction1[pointIndex] - tU1;
       ctx.tractionResults.traction2[pointIndex] = ctx.faultStresses.traction2[pointIndex] - tU2;
       ctx.data->traction1[ltsFace][pointIndex] = ctx.tractionResults.traction1[pointIndex];

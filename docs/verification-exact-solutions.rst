@@ -157,6 +157,14 @@ The exact solutions
    which the same quadrature and inversion take. The integration takes steps
    that resolve the frequency of Biot.
 
+   Next to an anisotropic solid, the slip changes the normal stress and sends
+   P waves into the porous medium. They do not disperse where the pore fluid
+   has no viscosity, which the solution takes for granted there: Biot's
+   equations are then those of a chain with two masses, with a fast and a slow
+   wave. The solid has no pores, so no fluid leaves the porous medium at the
+   fault, and the pore pressure there rises by a fixed share of what the slip
+   takes off the normal stress. The friction acts on what is left.
+
    Under plasticity whose Drucker-Prager parameters have no cohesion, friction
    or initial stress, the yield is zero, and every deviatoric stress relaxes
    towards zero with the time :math:`T_v` (Wollherr et al., 2018), as in a
@@ -213,6 +221,9 @@ Case                                                   What it adds
                                                        frequency of Biot within the band of the rupture and a
                                                        pore pressure on the fault, and slip weakening with
                                                        that frequency at 17 kHz (``-stiff``)
+``fault1d-lsw-tilted-porous``, ``-bent``               an anisotropic solid with tilted axes next to a porous
+                                                       one, each in a configuration of its own: the slip
+                                                       changes the normal stress and the pore pressure
 ``fault1d-plastic-*``                                  plasticity without a yield (``fault1d-long``), with
                                                        :math:`T_v` = 1/16 s: slip weakening and rate and state
 ====================================================== =========================================================

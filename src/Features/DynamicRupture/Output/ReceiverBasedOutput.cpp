@@ -635,8 +635,7 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
   // named positively: the matrices below are only filled for the materials that go through the
   // general branch of initializeDynamicRuptureMatrices, and reading them for anything else would
   // reconstruct the Godunov state from zeros
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic ||
-                model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic) {
+  if constexpr (CoupledImpedance<Cfg>) {
     // Anisotropy couples the fault-normal and the two tangential directions, poroelasticity adds
     // the fluid pressure as a fourth interface variable. In both cases the Godunov state has to be
     // reconstructed with the full matrix -- exactly as
@@ -647,8 +646,7 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     const auto& impedanceMatrices =
         local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
 
-    constexpr std::size_t Count =
-        model::MaterialOf<Cfg>::Type == model::MaterialType::Poroelastic ? 4 : 3;
+    constexpr std::size_t Count = TractionCount<Cfg>;
     constexpr auto StressIndices = [] {
       if constexpr (Count == 4) {
         return std::array<int, 4>{
@@ -689,7 +687,7 @@ void ReceiverOutputImpl<Derived>::computeLocalStresses(LocalInfo<Cfg>& local) {
     local.transientNormalTraction = traction[0];
     local.faceAlignedStress12 = traction[1];
     local.faceAlignedStress13 = traction[2];
-    if constexpr (Count == 4) {
+    if constexpr (PorousFault<Cfg>) {
       local.transientPorePressure = traction[3];
     }
 
@@ -769,10 +767,10 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
   const auto component2 = local.iniTraction2 + local.faceAlignedStress13;
   const auto tracEla = misc::magnitude(component1, component2);
 
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+  if constexpr (CoupledImpedance<Cfg>) {
     // the very solve the friction laws run, in their precision, so the reconstruction cannot drift
-    // away from it: with an anisotropic impedance the slip is not parallel to the trial traction,
-    // and the strength follows the fault-normal traction, which follows the slip rate
+    // away from it: with a coupled impedance the slip is not parallel to the trial traction, and
+    // the strength follows the normal stress, which follows the slip rate
     const auto& impAndEta =
         local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
     const auto& impedanceMatrices =
@@ -802,8 +800,7 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
       local.updatedTraction1 -= local.iniTraction1;
       local.updatedTraction2 -= local.iniTraction2;
 
-      // the shear block of eta is a multiple of the identity for every material with an isotropic
-      // frame -- poroelasticity included, where the fluid column does not reach the shear rows
+      // the shear block of eta is a multiple of the identity
       const auto& impAndEta =
           local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
       local.slipRateTangent1 =
@@ -845,15 +842,22 @@ void ReceiverOutputImpl<Derived>::applySlipRate(LocalInfo<Cfg>& local,
   local.updatedTraction2 = local.faceAlignedStress13 - tractionUpdate2;
   local.transientNormalTraction -= normalUpdate;
 
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+  if constexpr (CoupledImpedance<Cfg>) {
     // computeLocalStresses maps the traction of the Riemann problem to the velocity of the Godunov
     // state through the first row of Y+. The slip moves that traction, and with an anisotropic
     // admittance the two shear components move the fault-normal velocity as well.
-    constexpr std::size_t Count = tensor::Zplus<Cfg>::Shape[0];
+    constexpr std::size_t Count = TractionCount<Cfg>;
     local.faultNormalVelocity -=
         impedanceMatrices.impedance.at(local.gpIndex)[0 * Count + 0] * normalUpdate +
         impedanceMatrices.impedance.at(local.gpIndex)[1 * Count + 0] * tractionUpdate1 +
         impedanceMatrices.impedance.at(local.gpIndex)[2 * Count + 0] * tractionUpdate2;
+    if constexpr (PorousFault<Cfg>) {
+      const auto pressureUpdate = friction_law::common::matmulEtaPressure<Cfg>(
+          impedanceMatrices, local.gpIndex, rate1, rate2);
+      local.transientPorePressure -= pressureUpdate;
+      local.faultNormalVelocity -=
+          impedanceMatrices.impedance.at(local.gpIndex)[3 * Count + 0] * pressureUpdate;
+    }
   }
 }
 

@@ -84,6 +84,7 @@ The delta pulse (FL=35), whose output is a single impulse, is not covered.
 import math
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import easimodel
 import numpy as np
@@ -151,6 +152,23 @@ VOIGT = ("xx", "yy", "zz", "yz", "xz", "xy")
 _ALONG_X = (0, 5, 4)
 
 
+class Wave(NamedTuple):
+    """A plane wave that leaves a plane x = const into a medium, by its speed
+    and by `taken`: a velocity v at the plane sends it off with the amplitude
+    `taken` @ v. The others are what it carries per amplitude: the velocity,
+    the stress (ordered as VOIGT), and in a porous medium the velocity of the
+    pore fluid relative to the skeleton and the pore pressure. The stress and
+    the pressure are those of a wave towards x > 0, and the negative ones of a
+    wave towards x < 0."""
+
+    speed: float
+    taken: np.ndarray
+    velocity: np.ndarray
+    stress: np.ndarray
+    fluid: np.ndarray
+    pressure: float
+
+
 class Medium:
     """A homogeneous elastic medium, by its density and its stiffness in Voigt
     notation, ordered as VOIGT.
@@ -165,12 +183,19 @@ class Medium:
 
     A medium whose shear wave disperses has the density and the stiffness its
     waves start out with, and `dispersion` states how they relax: an
-    Anelasticity or a Porosity.
+    Anelasticity or a Porosity. The `porosity` of a porous medium is set
+    whether it does or not; `pressure_share` is what the pore pressure at a
+    plane that no fluid crosses rises by per normal stress that the waves
+    leaving the plane take off it, if that is known (see porous()), and
+    `biot` and `skeleton` its coefficients alpha and M of Biot and the
+    stiffness of its skeleton then. `energy_names` are the names of its kinetic
+    energy and of the energy that its strain stores in the energy output.
     """
 
     def __init__(self, rho, stiffness, dispersion=None):
         self.rho = float(rho)
         self.dispersion = dispersion
+        self.energy_names = ("elastic_kinetic_energy", "elastic_strain_energy")
         self.stiffness = np.array(stiffness, dtype=float)
         christoffel = self.stiffness[np.ix_(_ALONG_X, _ALONG_X)]
         # the Christoffel matrix of the waves along x, in the components x, y, z
@@ -178,10 +203,26 @@ class Medium:
         values, vectors = np.linalg.eigh(christoffel)
         if values[0] <= 0.0:
             raise Unsupported("the medium carries no wave along x")
-        self.speeds = np.sqrt(values / self.rho)
-        self.polarizations = vectors
-        self.impedance = vectors @ np.diag(self.rho * self.speeds) @ vectors.T
-        self.admittance = vectors @ np.diag(1.0 / (self.rho * self.speeds)) @ vectors.T
+        speeds = np.sqrt(values / self.rho)
+        # the speed of the slowest shear wave along x
+        self.shear_speed = float(speeds[0])
+        self.impedance = vectors @ np.diag(self.rho * speeds) @ vectors.T
+        self.admittance = vectors @ np.diag(1.0 / (self.rho * speeds)) @ vectors.T
+        self.waves = [
+            Wave(
+                speed=float(speed),
+                taken=polarization,
+                velocity=polarization,
+                # that of the strain du/dx = -q / c
+                stress=self.stiffness[:, _ALONG_X] @ (-polarization / speed),
+                fluid=np.zeros(3),
+                pressure=0.0,
+            )
+            for speed, polarization in zip(speeds, vectors.T)
+        ]
+        self.porosity = None
+        self.pressure_share = None
+        self.biot, self.skeleton = None, None
 
     @classmethod
     def isotropic(cls, rho, mu, lam, anelasticity=None):
@@ -201,11 +242,121 @@ class Medium:
     @classmethod
     def porous(cls, mu, lam, porosity):
         """A porous medium, by the moduli of its skeleton and its Porosity: its
-        shear wave starts out with the density the pore fluid leaves it. Its
-        P waves, which a fault that slips uniformly in it does not send out,
-        are not those of the porous medium."""
-        stiffness = cls.isotropic(porosity.unrelaxed, mu, lam).stiffness
-        return cls(porosity.unrelaxed, stiffness, porosity)
+        shear wave starts out with the density the pore fluid leaves it, and
+        keeps it where the fluid has no viscosity.
+
+        The P waves of the medium with a viscosity, which a fault that slips
+        uniformly between isotropic media does not send out, are not those of
+        the porous medium. Without one, they are: the equations of Porosity,
+        with the coefficients alpha and M of Biot and the pressure
+
+            dp/dt = -alpha M dv_x/dx - M dw_x/dx,
+            dsigma_xx/dt = (lambda + 2 mu + alpha^2 M) dv_x/dx + alpha M dw_x/dx,
+
+        are along x those of a chain with two masses,
+
+            R du/dt = ds/dx, ds/dt = K du/dx, u = (v_x, w_x), s = (sigma_xx, -p),
+            R = ((rho_bar, rho_f), (rho_f, m)),
+            K = ((lambda + 2 mu + alpha^2 M, alpha M), (alpha M, M)),
+
+        and carry a fast and a slow wave, with K a = c^2 R a and a^T R a = 1.
+        A plane that no fluid crosses, as a fault towards a medium without
+        pores is, sends each of them off with the amplitude a^T R (v_x, 0),
+        and feels s = -Z (v_x, 0), Z = sum c R a a^T R."""
+        names = ("poroelastic_kinetic_energy", "poroelastic_strain_energy")
+        if porosity.drag > 0.0:
+            stiffness = cls.isotropic(porosity.unrelaxed, mu, lam).stiffness
+            medium = cls(porosity.unrelaxed, stiffness, porosity)
+            medium.porosity = porosity
+            medium.energy_names = names
+            return medium
+        alpha, storage = porosity.biot(lam + 2.0 / 3.0 * mu)
+        coupling = alpha * storage
+        # the stiffness while no fluid moves, whose shear waves are the elastic
+        # ones of the density that is left
+        medium = cls.isotropic(porosity.unrelaxed, mu, lam + alpha * coupling)
+        medium.porosity = porosity
+        medium.energy_names = names
+        speed = math.sqrt(mu / medium.rho)
+        medium.shear_speed = speed
+        medium.waves = []
+        for axis in (1, 2):
+            along = np.eye(3)[axis]
+            medium.waves.append(
+                Wave(
+                    speed=speed,
+                    taken=along,
+                    velocity=along,
+                    stress=medium.stiffness[:, _ALONG_X] @ (-along / speed),
+                    # the fluid stays behind: rho_f v + m w = 0
+                    fluid=-porosity.rho_fluid / porosity.inertia * along,
+                    pressure=0.0,
+                )
+            )
+        inertia = np.array(
+            (
+                (porosity.mixture, porosity.rho_fluid),
+                (porosity.rho_fluid, porosity.inertia),
+            )
+        )
+        moduli = np.array(((medium.stiffness[0, 0], coupling), (coupling, storage)))
+        root = np.linalg.inv(np.linalg.cholesky(inertia))
+        values, vectors = np.linalg.eigh(root @ moduli @ root.T)
+        polarizations = root.T @ vectors
+        normal = np.eye(3)[0]
+        by_fluid = np.array((coupling, coupling, coupling, 0.0, 0.0, 0.0))
+        impedance = np.zeros(2)
+        for value, (solid, fluid) in zip(values, polarizations.T):
+            speed = math.sqrt(value)
+            momentum = inertia @ np.array((solid, fluid))
+            impedance += speed * momentum * momentum[0]
+            medium.waves.append(
+                Wave(
+                    speed=speed,
+                    taken=momentum[0] * normal,
+                    velocity=solid * normal,
+                    stress=-(medium.stiffness[:, 0] * solid + by_fluid * fluid) / speed,
+                    fluid=fluid * normal,
+                    pressure=float(coupling * solid + storage * fluid) / speed,
+                )
+            )
+        shear = medium.rho * medium.shear_speed
+        medium.impedance = np.diag((impedance[0], shear, shear))
+        medium.admittance = np.diag((1.0 / impedance[0], 1.0 / shear, 1.0 / shear))
+        medium.pressure_share = float(impedance[1] / impedance[0])
+        medium.skeleton = cls.isotropic(porosity.unrelaxed, mu, lam).stiffness
+        medium.biot = (alpha, storage)
+        return medium
+
+    def energies(self, velocity, stress, fluid=None, pressure=None):
+        """The kinetic and the strain energy per volume of waves, their
+        momentum, and the magnitude of what it adds up, per row of the
+        velocity, the stress (ordered as VOIGT), and in a porous medium, whose
+        fluid has no viscosity, of the velocity of the fluid relative to the
+        skeleton and of the pore pressure.
+
+        The porous medium moves (rho_bar v^2 + 2 rho_f v . w + m w^2) / 2 with
+        the momentum rho_bar v + rho_f w, and stores the energy of the stress
+        sigma + alpha p in the skeleton and p^2 / (2 M)."""
+        if self.porosity is None:
+            momentum = self.rho * velocity
+            kinetic = 0.5 * np.sum(momentum * velocity, axis=1)
+            compliance = np.linalg.inv(self.stiffness)
+            strain = 0.5 * np.einsum("ti,ij,tj->t", stress, compliance, stress)
+            return kinetic, strain, momentum, np.linalg.norm(momentum, axis=1)
+        porosity = self.porosity
+        alpha, storage = self.biot
+        pressure = np.reshape(pressure, -1)
+        solid, moved = porosity.mixture * velocity, porosity.rho_fluid * fluid
+        relative = porosity.rho_fluid * velocity + porosity.inertia * fluid
+        kinetic = 0.5 * np.sum((solid + moved) * velocity + relative * fluid, axis=1)
+        carried = stress + alpha * np.outer(pressure, (1.0, 1.0, 1.0, 0.0, 0.0, 0.0))
+        strain = 0.5 * (
+            np.einsum("ti,ij,tj->t", carried, np.linalg.inv(self.skeleton), carried)
+            + pressure**2 / storage
+        )
+        magnitude = np.linalg.norm(solid, axis=1) + np.linalg.norm(moved, axis=1)
+        return kinetic, strain, solid + moved, magnitude
 
     def is_isotropic(self):
         mu, lam = self.stiffness[3, 3], self.stiffness[0, 1]
@@ -214,11 +365,6 @@ class Medium:
             np.max(np.abs(self.stiffness - reference))
             <= 1e-12 * np.max(np.abs(reference))
         )
-
-    @property
-    def shear_speed(self):
-        """The speed of the slowest of the waves along x."""
-        return float(self.speeds[0])
 
 
 def medium_of(maps, group, attenuation=None, equations=None):
@@ -246,6 +392,8 @@ def medium_of(maps, group, attenuation=None, equations=None):
                 values["tortuosity"],
                 values["permeability"],
                 values["viscosity"],
+                values.get("bulk_solid"),
+                values.get("bulk_fluid"),
             )
             return Medium.porous(values["mu"], values["lambda"], porosity)
         if anisotropic:
@@ -282,7 +430,11 @@ def yieldless(medium, maps, group, relaxation):
                 f"plasticity with a yield or an initial stress ({name}) has no "
                 "exact solution here"
             )
-    if medium.dispersion is not None or not medium.is_isotropic():
+    if (
+        medium.dispersion is not None
+        or medium.porosity is not None
+        or not medium.is_isotropic()
+    ):
         raise Unsupported("plasticity takes an isotropic elastic medium here")
     return Medium(medium.rho, medium.stiffness, Yieldless(relaxation))
 
@@ -480,11 +632,20 @@ class Porosity:
 
     rho_U = rho_bar - rho_f^2 / m at once, with the fluid left behind, and
     rho_bar = rho_U (1 + D) once it follows, D = rho_f^2 / (m rho_U), at the
-    frequency omega_c = nu / (kappa m) of Biot.
+    frequency omega_c = nu / (kappa m) of Biot. The bulk moduli of the grains
+    and of the fluid enter the P waves alone (see biot()).
     """
 
     def __init__(
-        self, rho_solid, rho_fluid, porosity, tortuosity, permeability, viscosity
+        self,
+        rho_solid,
+        rho_fluid,
+        porosity,
+        tortuosity,
+        permeability,
+        viscosity,
+        bulk_solid=None,
+        bulk_fluid=None,
     ):
         rho_solid, rho_fluid = float(rho_solid), float(rho_fluid)
         porosity, tortuosity = float(porosity), float(tortuosity)
@@ -498,9 +659,26 @@ class Porosity:
         # rho_bar, rho_f, m and nu / kappa, of the momentum and the energy
         self.mixture, self.rho_fluid, self.inertia = mixture, rho_fluid, m
         self.drag = float(viscosity) / float(permeability)
+        self.fraction = porosity
+        self.bulk_solid, self.bulk_fluid = bulk_solid, bulk_fluid
         # rho(s) maps the upper half-plane into the lower one
         self.upper = -1.0
         self.front_rate = 0.5 * self.excess * self.frequency
+
+    def biot(self, bulk):
+        """The coefficients alpha = 1 - K / K_s of Biot and Willis and
+        M = K_s / (1 - phi - K / K_s + phi K_s / K_f) of a skeleton with the
+        bulk modulus K = `bulk`."""
+        if self.bulk_solid is None or self.bulk_fluid is None:
+            raise Unsupported("the porous medium lacks bulk_solid or bulk_fluid")
+        softness = bulk / self.bulk_solid
+        storage = self.bulk_solid / (
+            1.0
+            - self.fraction
+            - softness
+            + self.fraction * self.bulk_solid / self.bulk_fluid
+        )
+        return 1.0 - softness, storage
 
     # A = B = rho(s) / rho_U, see Anelasticity
 
@@ -1461,6 +1639,11 @@ class Problem:
     against the slip, so that the traction the slip leaves is the strength S
     along the direction n of the slip: tau_load - V H_tt n = S n. For an
     isotropic medium, H_tt = eta I, and n is the direction of tau_load.
+
+    Next to a medium without pores, no fluid crosses the fault, and the normal
+    stress that the slip takes off a porous medium raises the pore pressure at
+    the fault by its share of it, `pressure_share` (see Medium.porous()). The
+    friction acts on the sum of the two.
     """
 
     def __init__(self, dynamic_rupture, fault, left, right, front=None, rotation=None):
@@ -1472,7 +1655,8 @@ class Problem:
         if left.dispersion is not None or right.dispersion is not None:
             if not (left.is_isotropic() and right.is_isotropic()):
                 raise Unsupported(
-                    "anelastic and porous media are supported if isotropic"
+                    "anelastic media, and porous ones with a viscosity, are "
+                    "supported between isotropic media only"
                 )
             self.relaxation = Relaxation(left, right)
         self.impedance = np.linalg.inv(left.admittance + right.admittance)
@@ -1488,10 +1672,14 @@ class Problem:
         )
         self.eta = float(self.eta_shear[0, 0])
         self._direction = None
+        # between two porous media, which are isotropic, no slip changes the
+        # normal stress
+        porous = [medium for medium in (left, right) if medium.porosity is not None]
+        self.pressure_share = 0.0
+        if len(porous) == 1 and porous[0].pressure_share is not None:
+            self.pressure_share = porous[0].pressure_share
         self.loading = Loading(self.inputs, lambda: self.frame)
-        if not self.loading.is_dry() and not all(
-            isinstance(medium.dispersion, Porosity) for medium in (left, right)
-        ):
+        if not self.loading.is_dry() and not porous:
             raise Unsupported("a pore pressure on the fault takes a porous medium")
         self.front = None
         if front is not None:
@@ -1623,9 +1811,17 @@ class Problem:
             eta = float(direction @ self.eta_shear @ direction)
             coupling = float(self.eta_normal @ direction)
             result, extra = self.friction.evaluate(
-                t, state, normal, float(direction @ load), eta, pressure, coupling
+                t,
+                state,
+                normal,
+                float(direction @ load),
+                eta,
+                pressure,
+                # on what the friction acts on, less than on the normal stress
+                (1.0 - self.pressure_share) * coupling,
             )
             rate = result["slip-rate"]
+            result["normal-stress"] = normal - coupling * rate
             if self.isotropic or rate == 0.0:
                 if rate == 0.0 and shear > 0.0:
                     direction = load / shear
@@ -1739,7 +1935,8 @@ class Problem:
         x > 0 and -Y H V on the side x < 0, Y being the admittance of the side.
         Each of the three waves of a side carries its part q (q . v) away at
         its own speed c, with the strain du/dx = -/+ q (q . v) / c on the side
-        x > 0 / x < 0, and the stress follows from the strain.
+        x > 0 / x < 0, and the stress follows from the strain; for the four
+        waves of a porous medium, see Medium.porous().
         """
         medium = self.left if x < 0.0 else self.right
         side = -1.0 if x < 0.0 else 1.0
@@ -1748,20 +1945,46 @@ class Problem:
             return self._radiated_inclined(series, x, medium, side)
         if self.relaxation is not None:
             return self._radiated_relaxing(series, x, medium, side)
+        velocity = np.zeros((time.size, 3))
+        stress = np.zeros((time.size, 6))
+        for wave, amplitude in self._waves(series, x, medium, side):
+            velocity += np.outer(amplitude, wave.velocity)
+            stress += np.outer(side * amplitude, wave.stress)
+        return velocity, stress
+
+    def _waves(self, series, x, medium, side):
+        """The waves of the side `side` with the medium `medium`, each with its
+        amplitude at the distance x over the time."""
+        time = series["time"]
         slip_rate = np.zeros((time.size, 3))
         slip_rate[:, 1] = series["slip-rate-y"]
         slip_rate[:, 2] = series["slip-rate-z"]
         start = side * slip_rate @ (medium.admittance @ self.impedance).T
-        velocity = np.zeros((time.size, 3))
-        gradient = np.zeros((time.size, 3))
-        for speed, polarization in zip(medium.speeds, medium.polarizations.T):
-            delayed = np.interp(
-                time - abs(x) / speed, time, start @ polarization, left=0.0
+        return [
+            (
+                wave,
+                np.interp(
+                    time - abs(x) / wave.speed, time, start @ wave.taken, left=0.0
+                ),
             )
-            velocity += np.outer(delayed, polarization)
-            gradient += np.outer(-side * delayed / speed, polarization)
-        stress = gradient @ medium.stiffness[:, _ALONG_X].T
-        return velocity, stress
+            for wave in medium.waves
+        ]
+
+    def radiated_fluid(self, series, x):
+        """The velocity (x, y, z) of the pore fluid relative to the skeleton
+        and the pore pressure of the waves at the distance x, as radiated()
+        gives the velocity and the stress there; None where the medium has no
+        pores, or a fluid with a viscosity (see relaxing_fields())."""
+        medium = self.left if x < 0.0 else self.right
+        if medium.porosity is None or medium.dispersion is not None:
+            return None
+        side = -1.0 if x < 0.0 else 1.0
+        fluid = np.zeros((series["time"].size, 3))
+        pressure = np.zeros(series["time"].size)
+        for wave, amplitude in self._waves(series, x, medium, side):
+            fluid += np.outer(amplitude, wave.fluid)
+            pressure += side * wave.pressure * amplitude
+        return fluid, pressure
 
     def _radiated_relaxing(self, series, x, medium, side, factors=()):
         """The shear wave a side sends out into an isotropic medium that
@@ -2591,6 +2814,151 @@ def self_test():
     except Unsupported:
         refused = True
     check("a medium without pores takes no pore pressure", float(not refused), 0.0)
+
+    # next to a tilted medium, the slip changes the normal stress, and with it
+    # the pore pressure: the waves that an imposed slip sends into a porous
+    # medium whose fluid has no viscosity solve the equations of Biot, no fluid
+    # crosses the fault, and the work of the fault is the energy of the waves
+    tilted = medium_of(maps, 1)
+    pores = Porosity(2600.0, 1000.0, 0.3, 1.5, 1.0e-9, 0.0, 80.0e9, 2.5e9)
+    porous = Medium.porous(1.62e10, 1.62e10, pores)
+    alpha, storage = porous.biot
+    fault = {"strike_slip": 1.0, "dip_slip": 0.5, "rupture_onset": 0.002}
+    fault["rupture_rise_time"] = 0.04
+    for label, left, right in (
+        ("x > 0", tilted, porous),
+        ("x < 0", porous, tilted),
+    ):
+        problem = Problem({"FL": 34, "XRef": -1.0e5}, fault, left, right)
+        side = 1.0 if right is porous else -1.0
+        series = problem.solve(0.03, step)
+        slip_rate = np.zeros((series["time"].size, 3))
+        slip_rate[:, 1] = series["slip-rate-y"]
+        slip_rate[:, 2] = series["slip-rate-z"]
+        below, below_stress = problem.radiated(series, -1e-9)
+        above, above_stress = problem.radiated(series, 1e-9)
+        flux, pressure = problem.radiated_fluid(series, side * 1e-9)
+        traction = above_stress[:, _ALONG_X]
+        unloaded = slip_rate @ problem.impedance[0]
+        check(
+            f"a porous medium at {label} meets a tilted one at the fault",
+            float(
+                largest(
+                    np.max(np.abs(above - below - slip_rate))
+                    / np.max(np.abs(slip_rate)),
+                    np.max(np.abs(traction - below_stress[:, _ALONG_X]))
+                    / np.max(np.abs(traction)),
+                    np.max(np.abs(traction + slip_rate @ problem.impedance))
+                    / np.max(np.abs(traction)),
+                    np.max(np.abs(flux[:, 0])) / np.max(np.abs(above[:, 0])),
+                    np.max(np.abs(pressure - problem.pressure_share * unloaded))
+                    / np.max(np.abs(pressure)),
+                )
+            ),
+            1e-8,
+        )
+
+        x = side * 13.1
+        velocity, stress = problem.radiated(series, x)
+        flux, pressure = problem.radiated_fluid(series, x)
+        velocity_ahead, ahead = problem.radiated(series, x + offset)
+        velocity_behind, behind = problem.radiated(series, x - offset)
+        flux_ahead, pressure_ahead = problem.radiated_fluid(series, x + offset)
+        flux_behind, pressure_behind = problem.radiated_fluid(series, x - offset)
+
+        def across(ahead, behind):
+            return (ahead - behind)[inner] / (2.0 * offset)
+
+        def over_time(field):
+            return np.gradient(field, step, axis=0)[inner]
+
+        strain_rate = across(velocity_ahead, velocity_behind)
+        flux_gradient = across(flux_ahead, flux_behind)[:, 0]
+        # the pressure gradient, along x alone
+        gradient = np.outer(across(pressure_ahead, pressure_behind), (1.0, 0.0, 0.0))
+        acceleration, flux_rate = over_time(velocity), over_time(flux)
+        residuals = (
+            (
+                pores.mixture * acceleration + pores.rho_fluid * flux_rate,
+                across(ahead, behind)[:, _ALONG_X],
+            ),
+            (pores.rho_fluid * acceleration + pores.inertia * flux_rate, -gradient),
+            (
+                over_time(pressure),
+                -storage * (alpha * strain_rate[:, 0] + flux_gradient),
+            ),
+            (
+                over_time(stress),
+                strain_rate @ porous.stiffness[:, _ALONG_X].T
+                + alpha
+                * storage
+                * np.outer(flux_gradient, (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)),
+            ),
+        )
+        check(
+            f"the waves of the porous medium at {label} solve the equations of Biot",
+            float(
+                largest(
+                    *(
+                        np.max(np.abs(one - other)) / np.max(np.abs(other))
+                        for one, other in residuals
+                    )
+                )
+            ),
+            1e-5,
+        )
+
+        # up to a time before the slip rate peaks, by Gauss-Legendre
+        until = np.searchsorted(series["time"], 0.02)
+        kept = {
+            name: values[: until + 1]
+            for name, values in series.items()
+            if np.ndim(values) == 1
+        }
+        work = np.einsum("ti,ij,tj->t", slip_rate, problem.impedance, slip_rate)
+        work = step * (np.sum(work[1:until]) + 0.5 * (work[0] + work[until]))
+        energy = 0.0
+        nodes, weights = np.polynomial.legendre.leggauss(64)
+        for x0, medium in ((-1.0, left), (1.0, right)):
+            # between the fronts of the waves, where the fields are smooth
+            fronts = sorted({0.0, *(0.018 * wave.speed for wave in medium.waves)})
+            for start, end in zip(fronts, fronts[1:]):
+                for node, weight in zip(nodes, weights):
+                    x = x0 * (0.5 * (start + end) + 0.5 * (end - start) * node)
+                    fields = problem.radiated(kept, x)
+                    fields += problem.radiated_fluid(kept, x) or ()
+                    parts = medium.energies(*(field[-1:] for field in fields))
+                    energy += 0.5 * (end - start) * weight * (parts[0] + parts[1])[0]
+        check(
+            f"the waves beside a porous medium at {label} carry the work of the fault",
+            float(abs(energy - work) / work),
+            1e-6,
+        )
+
+    # slip weakening there: the traction the slip leaves is the strength under
+    # the normal stress and the pore pressure it leaves
+    problem = Problem({"FL": 16}, dry | wet | friction, tilted, porous)
+    series = problem.solve(0.09, 1e-5)
+    slipping = series["slip-rate"] > 1e-3 * np.max(series["slip-rate"])
+    slip_rate = np.array([series["slip-rate-y"], series["slip-rate-z"]]).T[slipping]
+    times = series["time"][slipping]
+    load = np.array([problem.loading(t) for t in times])
+    unloaded = slip_rate @ problem.eta_normal
+    normal = load[:, 0] - unloaded
+    pressure = np.array([problem.loading.pore_pressure(t) for t in times])
+    pressure += problem.pressure_share * unloaded
+    left_traction = load[:, 1:] - slip_rate @ problem.eta_shear
+    strength = -(normal + pressure) * series["friction"][slipping]
+    check(
+        "the traction next to a porous medium is the strength under its pressure",
+        float(
+            largest(
+                np.max(np.abs(np.linalg.norm(left_traction, axis=1) / strength - 1.0)),
+                np.max(np.abs(normal - series["normal-stress"][slipping])) / 1e8,
+            )
+        ),
+        1e-10,
+    )
     return failures
 
 

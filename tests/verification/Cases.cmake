@@ -884,6 +884,7 @@ set(SEISSOL_INTERACTION_PAIRS
     acoustic-o4-f64:elastic-o6-f64:fluid-solid
     acoustic-o4-f64:anisotropic-o6-f64:fluid-solid
     elastic-o6-f64:poroelastic-o5-f64:solid-poro
+    anisotropic-o6-f64:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
     acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
@@ -1047,30 +1048,19 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   endforeach()
 endforeach()
 
-# A fault between a solid and a fluid has no friction law, nor has one between an anisotropic and a
-# poroelastic solid yet: the run ends at its start with a message that names the two.
-foreach (pair elastic-o6-f64:acoustic-o4-f64:solid-fluid
-              anisotropic-o6-f64:poroelastic-o5-f64:solid-poro)
-  string(REPLACE ":" ";" pair ${pair})
-  list(GET pair 0 near)
-  list(GET pair 1 far)
-  list(GET pair 2 media)
-  set(reason "a fault needs a solid on both sides")
-  if (far MATCHES "poroelastic")
-    set(reason "no friction law for a fault between an anisotropic and a poroelastic solid")
-  endif()
-  seissol_add_minitest(
-      NAME reject-fault-${near}-${far}
-      MESH matfault48
-      PARAMETERS wave.par
-      MATERIAL material-matched-${media}.yaml
-      STEPS 2
-      REQUIRE configuration=${near} configurations=${far}
-      SET "equations.ConfigMap='2:${far}'" ${SEISSOL_WELDED}
-      FILES fault-welded.yaml
-      EXPECT_FAILURE "${reason}"
-      LABELS "smoke;interaction;dr")
-endforeach()
+# A fault between a solid and a fluid has no friction law: the run ends at its start with a message
+# that names the two.
+seissol_add_minitest(
+    NAME reject-fault-elastic-o6-f64-acoustic-o4-f64
+    MESH matfault48
+    PARAMETERS wave.par
+    MATERIAL material-matched-solid-fluid.yaml
+    STEPS 2
+    REQUIRE configuration=elastic-o6-f64 configurations=acoustic-o4-f64
+    SET "equations.ConfigMap='2:acoustic-o4-f64'" ${SEISSOL_WELDED}
+    FILES fault-welded.yaml
+    EXPECT_FAILURE "a fault needs a solid on both sides"
+    LABELS "smoke;interaction;dr")
 
 # A solid that stiffens along the plane between its two orders. A build with MATERIAL_NODAL samples
 # it inside the cells and at the points of the faces, where each side takes the material of the
@@ -2071,6 +2061,22 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       NEGATE ${SEISSOL_TURNED_COLUMNS}
       LABELS "identity;dr;interaction;mirror")
 endforeach()
+
+# An anisotropic solid with tilted axes on one side of the fault and a porous one on the other. The
+# slip changes the normal stress there, and the pore pressure along with it, which takes up more than
+# a sixth of the change; the friction acts on the sum of the two. Two P waves and two shear waves
+# leave the fault into the porous solid, all without dispersion, as the pore fluid has no viscosity
+# here.
+set(tilted FL 16 FAULT fault1d-lsw-oblique-porous.yaml MATERIAL material-fault1d-tilted-porous.yaml
+    REQUIRE configuration=anisotropic-o6-f64 configurations=poroelastic-o5-f64
+    SET "equations.ConfigMap='2:poroelastic-o5-f64'"
+        ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
+seissol_add_fault1d(NAME fault1d-lsw-tilted-porous ${tilted} MESH fault1d-bimaterial
+                    LABELS "convergence;interaction")
+seissol_add_fault1d(NAME fault1d-lsw-tilted-porous-bent ${tilted} MESH fault1d-bimaterial-bent
+                    REQUIRE configurations=anisotropic-o6-f64-curved
+                            configurations=poroelastic-o5-f64-curved
+                    LABELS "convergence;interaction;curved")
 
 # A rupture along the plane between the halves of a solid that stiffens along it (see
 # material-gradient.yaml), in cells that sample their material (MATERIAL_NODAL) and in curved ones

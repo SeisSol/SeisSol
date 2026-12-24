@@ -222,6 +222,29 @@ struct ThreadPointValue {
   }
 };
 
+/**
+ * Whether the traction on a fault of the configuration `Cfg` has the pore pressure as a fourth
+ * component, after the normal and the two tangential ones.
+ */
+template <typename Cfg>
+constexpr bool PorousFault = Cfg::MaterialType == model::MaterialType::Poroelastic;
+
+/// How many components the traction on a fault of the configuration `Cfg` has: the dimension of its
+/// admittances and of eta.
+template <typename Cfg>
+constexpr std::uint32_t TractionCount = PorousFault<Cfg> ? 4 : 3;
+
+/**
+ * Whether the impedance of a fault of the configuration `Cfg` couples the fault-normal and the two
+ * tangential directions. An anisotropic solid couples them, and a fault that computes as one of a
+ * porous medium may have such a solid on its other side (see dr::faultConfig). Slip then need not
+ * run along the traction that drives it, and it moves the normal traction as it goes, and with it
+ * the pore pressure.
+ */
+template <typename Cfg>
+constexpr bool CoupledImpedance =
+    Cfg::MaterialType == model::MaterialType::Anisotropic || PorousFault<Cfg>;
+
 template <typename Cfg, Executor Executor>
 struct FaultStresses;
 
@@ -253,9 +276,10 @@ struct FaultStresses<Cfg, Executor::Host> {
  *
  * normalStress is the fault-normal traction *after* the friction solve. It differs from
  * FaultStresses::normalStress only if the impedance couples the fault-normal and the tangential
- * directions, which is the case for anisotropic materials. It is therefore seeded with the trial
- * value by common::initializeTractionResults, and a friction law only has to overwrite it if it
- * actually changes the normal stress.
+ * directions, which is the case wherever CoupledImpedance holds. It is therefore seeded with the
+ * trial value by common::initializeTractionResults, and a friction law only has to overwrite it if
+ * it actually changes the normal stress. The same holds for fluidPressure, the pore pressure of a
+ * porous medium, which has no meaning in any other one.
  */
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Host> {
@@ -264,6 +288,7 @@ struct TractionResults<Cfg, Executor::Host> {
   alignas(Alignment) real normalStress[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real traction1[misc::NumPaddedPoints<Cfg>]{};
   alignas(Alignment) real traction2[misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) real fluidPressure[misc::NumPaddedPoints<Cfg>]{};
 };
 
 /**
@@ -296,7 +321,7 @@ struct FaultStresses<Cfg, Executor::Device> {
  * Struct that contains all traction results
  * normalStress in direction of the face normal, traction1, traction2 in the direction of the
  * respective tangential vectors. See TractionResults<Cfg, Executor::Host> for the semantics of
- * normalStress.
+ * normalStress and fluidPressure.
  */
 template <typename Cfg>
 struct TractionResults<Cfg, Executor::Device> {
@@ -305,6 +330,7 @@ struct TractionResults<Cfg, Executor::Device> {
   ThreadPointValue<real> normalStress{};
   ThreadPointValue<real> traction1{};
   ThreadPointValue<real> traction2{};
+  ThreadPointValue<real> fluidPressure{};
 };
 
 /**

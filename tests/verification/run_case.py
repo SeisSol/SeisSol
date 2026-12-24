@@ -2322,8 +2322,14 @@ def compare_fault1d(
     turn = np.eye(3) if rotation is None else np.asarray(rotation)
     for position, (names, rows) in volume_receivers:
         distance = (turn.T @ np.asarray(position, dtype=float))[0]
+        fluid = problem.radiated_fluid(series, distance)
         found = _volume_deviations(
-            names, rows, step, _turned_fields(problem.radiated(series, distance), turn)
+            names,
+            rows,
+            step,
+            _turned_fields(problem.radiated(series, distance), turn),
+            # the slip between isotropic media leaves the pore pressure alone
+            pressure=fluid[1] if fluid is not None and np.any(fluid[1]) else None,
         )
         for name, value in found.items():
             worst(name, value)
@@ -2353,8 +2359,8 @@ def compare_fault1d_energies(
     column, whose ends at x = `extent` they leave through; the momentum
     turns with a mesh that the matrix `rotation` turned, and its deviation
     is relative to the integral of rho |v| instead, as the momenta of the two
-    sides cancel where their media are alike. In media that relax, see
-    _relaxing_energies.
+    sides cancel where their media are alike. The energies of a porous medium
+    have names of their own. In media that relax, see _relaxing_energies.
     """
     import fault1d
     import numpy as np
@@ -2389,7 +2395,12 @@ def compare_fault1d_energies(
         "total_frictional_work": area * integral(np.einsum("ti,ti->t", rate, resisted)),
         "static_frictional_work": 0.5 * area * np.einsum("ti,ti->t", resisted, slip),
     }
-    wanted = ("elastic_kinetic_energy", "elastic_strain_energy")
+    # of the waves on each side
+    sides = (
+        (problem.left, (extent[0], 0.0)),
+        (problem.right, (0.0, extent[1])),
+    )
+    wanted = {name for medium, _ in sides for name in medium.energy_names}
     if problem.relaxation is not None:
         exact.update(
             _relaxing_energies(
@@ -2398,30 +2409,30 @@ def compare_fault1d_energies(
         )
     elif all((name, simulation) in energies for name in wanted):
         # at the times of the output only, by Gauss-Legendre on either side
-        times = np.asarray(energies[(wanted[0], simulation)][0])
-        kinetic, strain = np.zeros(times.size), np.zeros(times.size)
+        kinetic_name, _ = problem.left.energy_names
+        times = np.asarray(energies[(kinetic_name, simulation)][0])
+
+        def at(field):
+            return np.column_stack(
+                [np.interp(times, time, column) for column in np.atleast_2d(field.T)]
+            )
+
+        sums = {name: np.zeros(times.size) for name in wanted}
         momentum, magnitude = np.zeros((times.size, 3)), np.zeros(times.size)
         nodes, weights = np.polynomial.legendre.leggauss(96)
-        for start, end in ((extent[0], 0.0), (0.0, extent[1])):
-            medium = problem.left if end <= 0.0 else problem.right
-            compliance = np.linalg.inv(medium.stiffness)
+        for medium, (start, end) in sides:
+            kinetic_name, strain_name = medium.energy_names
             for node, weight in zip(nodes, weights):
                 x = 0.5 * (start + end) + 0.5 * (end - start) * node
-                velocity, stress = (
-                    np.column_stack(
-                        [np.interp(times, time, column) for column in field.T]
-                    )
-                    for field in problem.radiated(series, x)
-                )
+                fields = problem.radiated(series, x)
+                fields += problem.radiated_fluid(series, x) or ()
+                kinetic, strain, carried, moved = medium.energies(*map(at, fields))
                 scale = 0.5 * (end - start) * weight * area
-                kinetic += scale * 0.5 * medium.rho * np.sum(velocity**2, axis=1)
-                strain += (
-                    scale * 0.5 * np.einsum("ti,ij,tj->t", stress, compliance, stress)
-                )
-                momentum += scale * medium.rho * velocity
-                magnitude += scale * medium.rho * np.linalg.norm(velocity, axis=1)
-        exact["elastic_kinetic_energy"] = (times, kinetic)
-        exact["elastic_strain_energy"] = (times, strain)
+                sums[kinetic_name] += scale * kinetic
+                sums[strain_name] += scale * strain
+                momentum += scale * carried
+                magnitude += scale * moved
+        exact.update({name: (times, values) for name, values in sums.items()})
         momentum = (
             momentum @ (np.eye(3) if rotation is None else np.asarray(rotation)).T
         )
@@ -2477,11 +2488,10 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     import fault1d
     import numpy as np
 
-    kinetic_names = ("elastic_kinetic_energy", "poroelastic_kinetic_energy")
-    present = [name for name in kinetic_names if (name, simulation) in energies]
-    if not present:
+    kinetic_names = [medium.energy_names[0] for medium in (problem.left, problem.right)]
+    if any((name, simulation) not in energies for name in kinetic_names):
         return {}
-    output = np.asarray(energies[(present[0], simulation)][0])
+    output = np.asarray(energies[(kinetic_names[0], simulation)][0])
     leave = min(
         abs(extent[0]) / problem.left.shear_speed,
         abs(extent[1]) / problem.right.shear_speed,
@@ -2505,6 +2515,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     for start, end in ((extent[0], 0.0), (0.0, extent[1])):
         medium = problem.left if end <= 0.0 else problem.right
         dispersion = medium.dispersion
+        kinetic_name, strain_name = medium.energy_names
         mu = medium.stiffness[3, 3]
         for node, weight in zip(nodes, weights):
             x = 0.5 * (start + end) + 0.5 * (end - start) * node
@@ -2520,7 +2531,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
             if isinstance(dispersion, fault1d.Porosity):
                 fluid = at(fields["fluid"])
                 add(
-                    "poroelastic_kinetic_energy",
+                    kinetic_name,
                     scale
                     * 0.5
                     * np.sum(
@@ -2531,7 +2542,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                     ),
                 )
                 add(
-                    "poroelastic_strain_energy",
+                    strain_name,
                     scale * np.sum(stress**2, axis=1) / (2.0 * mu),
                 )
                 add(
@@ -2544,7 +2555,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                 ) + dispersion.rho_fluid * np.linalg.norm(fluid, axis=1)
             else:
                 add(
-                    "elastic_kinetic_energy",
+                    kinetic_name,
                     scale * 0.5 * medium.rho * np.sum(velocity**2, axis=1),
                 )
                 carried = medium.rho * velocity
@@ -2553,7 +2564,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                 relaxed = mu * (1.0 - float(np.sum(dispersion.s_coefficients)))
                 strain = at(fields["strain"])
                 add(
-                    "elastic_strain_energy",
+                    strain_name,
                     scale * 2.0 * relaxed * np.sum(strain**2, axis=1),
                 )
                 stored, dissipated = 0.0, 0.0
@@ -2567,7 +2578,7 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
                 add("viscous_dissipation_rate", scale * dissipated)
             if dispersion is None or isinstance(dispersion, fault1d.Yieldless):
                 add(
-                    "elastic_strain_energy",
+                    strain_name,
                     scale * np.sum(stress**2, axis=1) / (2.0 * mu),
                 )
             if isinstance(dispersion, fault1d.Yieldless):
@@ -2587,11 +2598,11 @@ def _relaxing_energies(problem, series, energies, simulation, area, extent, rota
     return exact
 
 
-def _volume_deviations(names, rows, step, radiated, end=None):
+def _volume_deviations(names, rows, step, radiated, end=None, pressure=None):
     """The deviations of what a volume receiver records from the velocity
     and the stress of the exact solution, which `radiated` gives per step of
-    its integration, as vectors in global coordinates; up to the time `end`,
-    if given."""
+    its integration, as vectors in global coordinates, and from the pore
+    pressure `pressure`, if given; up to the time `end`, if given."""
     import fault1d
     import numpy as np
 
@@ -2601,18 +2612,25 @@ def _volume_deviations(names, rows, step, radiated, end=None):
     # the volume receivers sample on their own, up to a step before the end
     position = recorded[:, names.index("Time")] / step
     samples = np.rint(position).astype(int)
-    velocity, stress = radiated
+    fields = list(radiated)
+    if pressure is not None:
+        fields.append(pressure[:, None])
     if np.all(np.abs(position - samples) <= 1e-6):
-        velocity, stress = velocity[samples], stress[samples]
+        fields = [field[samples] for field in fields]
     else:
         # stepping locally, the rupture steps at its CFL limit, and the volume
         # receivers sample between the points of the integration
-        grid = np.arange(velocity.shape[0]) * step
         times = recorded[:, names.index("Time")]
-        velocity, stress = (
-            np.column_stack([np.interp(times, grid, column) for column in field.T])
-            for field in (velocity, stress)
-        )
+        fields = [
+            np.column_stack(
+                [
+                    np.interp(times, np.arange(field.shape[0]) * step, column)
+                    for column in field.T
+                ]
+            )
+            for field in fields
+        ]
+    velocity, stress = fields[:2]
     deviations = {}
     index = [names.index(name) for name in ("v1", "v2", "v3")]
     error = np.linalg.norm(recorded[:, index] - velocity, axis=1)
@@ -2620,6 +2638,9 @@ def _volume_deviations(names, rows, step, radiated, end=None):
     index = [names.index(f"s_{name}") for name in fault1d.VOIGT]
     error = np.linalg.norm(recorded[:, index] - stress, axis=1)
     deviations["stress"] = float(error.max() / np.linalg.norm(stress, axis=1).max())
+    if pressure is not None:
+        error = np.abs(recorded[:, names.index("p")] - fields[2][:, 0])
+        deviations["pore-pressure"] = float(error.max() / np.abs(fields[2]).max())
     return deviations
 
 

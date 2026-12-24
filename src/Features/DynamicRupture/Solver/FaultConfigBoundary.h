@@ -108,23 +108,13 @@ namespace seissol::dr {
 
 /**
  * Whether a fault can lie between cells of the configurations `First` and `Second`: both are media
- * that a fault can lie in, a face in either configuration can read the traces of a cell of the
- * other one and hand it the state it imposes, and there is a friction law for the Riemann problem
- * between them. There is none between an anisotropic and a poroelastic solid: that of a poroelastic
- * one takes the same shear impedance in every direction.
+ * that a fault can lie in, and a face in either configuration can read the traces of a cell of the
+ * other one and hand it the state it imposes.
  */
 template <typename First, typename Second>
-constexpr bool FaultConvertible = [] {
-  using FirstMaterial = model::MaterialOf<First>;
-  using SecondMaterial = model::MaterialOf<Second>;
-  constexpr auto Either = [](model::MaterialType type) {
-    return FirstMaterial::Type == type || SecondMaterial::Type == type;
-  };
-  return FirstMaterial::SupportsDR && SecondMaterial::SupportsDR &&
-         !(Either(model::MaterialType::Anisotropic) && Either(model::MaterialType::Poroelastic)) &&
-         kernels::FaultTraceConvertible<First, Second> &&
-         kernels::FaultTraceConvertible<Second, First>;
-}();
+constexpr bool FaultConvertible =
+    model::MaterialOf<First>::SupportsDR && model::MaterialOf<Second>::SupportsDR &&
+    kernels::FaultTraceConvertible<First, Second> && kernels::FaultTraceConvertible<Second, First>;
 
 /// The same for two configurations of this build given by their ids.
 bool faultConvertible(ConfigId first, ConfigId second);

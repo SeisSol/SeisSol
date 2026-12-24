@@ -312,15 +312,6 @@ void setGodunovData(DRGodunovData<Cfg>& godunovData, const FaultFace<Cfg>& face)
   }
 }
 
-/// Whether the Riemann problem of a fault face of the configuration `Cfg` couples the components of
-/// the traction, i.e. takes the impedances as matrices (see model::FaultImpedance). The code
-/// generator gives the traction averaging matrices of these materials the full pattern. Everything
-/// else, isotropic elastic and viscoelastic included, uses the scalar impedances.
-template <typename Cfg>
-constexpr bool FullFaultImpedance =
-    seissol::model::MaterialOf<Cfg>::Type == seissol::model::MaterialType::Anisotropic ||
-    seissol::model::MaterialOf<Cfg>::Type == seissol::model::MaterialType::Poroelastic;
-
 /**
  * The medium on one side of a fault face of the configuration `Cfg` at a point, as the Riemann
  * problem of the face takes it: the density and the wave speeds; and where the face takes the
@@ -328,7 +319,7 @@ constexpr bool FullFaultImpedance =
  * traction does there to the stress components outside of the Riemann problem (see
  * model::ImpedanceCompute).
  */
-template <typename Cfg, bool Full = FullFaultImpedance<Cfg>>
+template <typename Cfg, bool Full = seissol::dr::CoupledImpedance<Cfg>>
 struct FaultMedium {
   seissol::model::IsotropicWaveSpeeds speeds{};
 };
@@ -355,7 +346,7 @@ FaultMedium<Cfg> faultMedium(const MaterialT& material, const std::array<double,
   medium.speeds = seissol::model::IsotropicWaveSpeeds{.density = material.getDensity(),
                                                       .pWaveVelocity = material.getPWaveSpeed(),
                                                       .sWaveVelocity = material.getSWaveSpeed()};
-  if constexpr (FullFaultImpedance<Cfg>) {
+  if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
     using Impedance = seissol::model::ImpedanceCompute<MaterialT>;
     static_assert(Impedance::Dim <= FaultMedium<Cfg>::Impedance::Dim);
     typename Impedance::LateralMatrix lateralStress = Impedance::LateralMatrix::Zero();
@@ -371,15 +362,16 @@ FaultMedium<Cfg> faultMedium(const MaterialT& material, const std::array<double,
 
 /**
  * The "general" material case: impedance, eta and traction averaging matrices of a face whose
- * admittance is a full matrix, from the media of both sides at the point `point` of the face.
+ * admittance is a full matrix (dr::CoupledImpedance, see model::FaultImpedance), from the media of
+ * both sides at the point `point` of the face. The code generator gives the traction averaging
+ * matrices of these configurations the full pattern.
  */
 template <typename Cfg>
 void setFullImpedance(std::size_t meshFace,
                       std::size_t point,
                       const FaultMedium<Cfg>& plus,
                       const FaultMedium<Cfg>& minus,
-                      seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
-                      seissol::dr::ImpedancesAndEta<Cfg>& impAndEta) {
+                      seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices) {
   using MaterialT = seissol::model::MaterialOf<Cfg>;
   using ImpedanceCompute = seissol::model::ImpedanceCompute<MaterialT>;
   constexpr std::size_t N = ImpedanceCompute::Dim;
@@ -447,25 +439,6 @@ void setFullImpedance(std::size_t meshFace,
       impedanceMatrices.lateralStress.at(point)[col * 3 + row] =
           static_cast<Real<Cfg>>(faultImpedance.lateralStressPlus(row, col));
     }
-  }
-
-  if constexpr (MaterialT::Type == seissol::model::MaterialType::Poroelastic) {
-    // The solid frame is isotropic, so the shear rows of the Biot admittance decouple from
-    // the fault-normal/fluid block and carry the same entry twice. A scalar impedance is
-    // therefore exact here, and taking it from the admittance is what keeps the paths that
-    // read ImpedancesAndEta -- the friction update, the slip accumulation and the receiver
-    // output -- on the same Z_s = sqrt(mu * rho1) as the Riemann solver. Note that rho1 is
-    // the statically condensed density, not the density of the solid grains.
-    const double invZs = faultImpedance.admittancePlus(1, 1);
-    const double invZsNeig = faultImpedance.admittanceMinus(1, 1);
-    const double etaS = faultImpedance.eta(1, 1);
-
-    impAndEta.zs.set(point, 1.0 / invZs);
-    impAndEta.zsNeig.set(point, 1.0 / invZsNeig);
-    impAndEta.invZs.set(point, invZs);
-    impAndEta.invZsNeig.set(point, invZsNeig);
-    impAndEta.etaS.set(point, etaS);
-    impAndEta.invEtaS.set(point, 1.0 / etaS);
   }
 }
 
@@ -782,6 +755,18 @@ std::array<seissol::model::MaterialOf<SideCfg>, seissol::dr::ImpedancePoints<Cfg
   return atPoints;
 }
 
+/// Whether the Riemann problem of a fault face of the configuration `Cfg` takes in the medium of a
+/// side in the configuration `SideCfg`: a side with pores makes the face one of its configuration
+/// (see dr::faultConfig()), and never lies at a face without the pore pressure.
+template <typename Cfg, typename SideCfg>
+constexpr bool takesMediumOf() {
+  if constexpr (std::is_same_v<Cfg, SideCfg> || dr::FaultConvertible<Cfg, SideCfg>) {
+    return dr::TractionCount<SideCfg> <= dr::TractionCount<Cfg>;
+  } else {
+    return false;
+  }
+}
+
 /// The medium on the side `side` of the fault face `meshFace` of the configuration `Cfg` at every
 /// point of it that carries an impedance of its own: that of the cell with the material `ofCell`,
 /// which computes in the configuration `config`.
@@ -797,7 +782,7 @@ std::vector<FaultMedium<Cfg>> mediumOfSide(ConfigId config,
   medium.reserve(seissol::dr::ImpedancePoints<Cfg>);
   dispatchConfig(config, [&](auto sideCfg) {
     using SideCfg = decltype(sideCfg);
-    if constexpr (std::is_same_v<Cfg, SideCfg> || dr::FaultConvertible<Cfg, SideCfg>) {
+    if constexpr (takesMediumOf<Cfg, SideCfg>()) {
       const auto atPoints = materialAtPoints<Cfg, SideCfg>(
           materialAs<SideCfg>(ofCell), samples, copy, meshFace, side);
       for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
@@ -1012,13 +997,9 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
       dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[ltsFace], point, minusMedium[point].speeds);
       dr::setIsotropicImpedance<Cfg>(
           impAndEta[ltsFace], point, waveSpeedsPlus[ltsFace], waveSpeedsMinus[ltsFace]);
-      if constexpr (FullFaultImpedance<Cfg>) {
-        setFullImpedance<Cfg>(meshFace,
-                              point,
-                              plusMedium[point],
-                              minusMedium[point],
-                              impedanceMatrices[ltsFace],
-                              impAndEta[ltsFace]);
+      if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
+        setFullImpedance<Cfg>(
+            meshFace, point, plusMedium[point], minusMedium[point], impedanceMatrices[ltsFace]);
       } else {
         // the "fast" case, for isotropic elastic/viscoelastic: the scalar impedances above are the
         // whole Riemann problem, so of the impedance matrices it needs only the traction averaging
