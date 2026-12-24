@@ -2000,3 +2000,141 @@ foreach (scenario Scholte:scholte108 Snell:snell48)
       NO_SNAPSHOT
       LABELS "waves;interaction")
 endforeach()
+
+# ---------------------------------------------------------------------------
+# Local time stepping, by the parameters that set up the clusters: a planar wave
+# at an angle through a box of thin and thick layers, whose cells could step 1,
+# 3.5 and 6.4 times as far as the thinnest, with the exact solution at the
+# sides, is as close to it as with one cluster. What a parameter does to the
+# clusters shows in the cell updates they save (SPEEDUP); with the rate 2, that
+# is half of them. The thresholds are in cases/thresholds-waves.json, one for all
+# clusterings of a mesh. The time steps are 0.8 times as long as elsewhere: with
+# CFL = 0.5, the waves in a viscoelastic medium grow in order 6, with one cluster
+# as well.
+# ---------------------------------------------------------------------------
+
+set(SEISSOL_LTS_WAVE
+    PARAMETERS wave.par
+    STEPS 128
+    THRESHOLDS thresholds-waves.json
+    THRESHOLDS_BY mesh
+    LTS
+    FILES receiver-lts.dat
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS "lts;waves"
+    SET "Discretization.CFL=0.4"
+        "IniCondition.kVec=0.05 0.03 -0.02"
+        "Output.RFileName='receiver-lts.dat'")
+
+# one cluster, for the error of the others to be compared with
+seissol_add_minitest(
+    NAME lts-none
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 1
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=1")
+seissol_add_minitest(
+    NAME lts-rate2
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+# two clusters, of 24 and 96 cells
+seissol_add_minitest(
+    NAME lts-rate3
+    MESH lts120
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2.14286
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS=3")
+# a rate for each pair of clusters
+seissol_add_minitest(
+    NAME lts-rates-3-2
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS='3 2'")
+# the search over the rates finds the same
+seissol_add_minitest(
+    NAME lts-lattice
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsClusteringSearch='lattice'")
+# two clusters instead of three: by the parameter, and as they may cost half as
+# much again
+seissol_add_minitest(
+    NAME lts-max-clusters
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 1.66667
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsMaxNumberOfClusters=2")
+seissol_add_minitest(
+    NAME lts-merged
+    MESH lts120
+    REQUIRE equations=elastic
+    SPEEDUP 1.66667
+    ${SEISSOL_LTS_WAVE}
+        "Discretization.LtsAutoMergeClusters=1"
+        "Discretization.LtsAllowedRelativePerformanceLossAutoMerge=0.5")
+# the cells next to the thinnest could step 1.86 times as far, which is too
+# little for a cluster of their own, unless all time steps are 0.92 times as
+# long
+seissol_add_minitest(
+    NAME lts-near
+    MESH lts120-near
+    REQUIRE equations=elastic
+    SPEEDUP 1.36364
+    ${SEISSOL_LTS_WAVE})
+seissol_add_minitest(
+    NAME lts-wiggle
+    MESH lts120-near
+    REQUIRE equations=elastic
+    SPEEDUP 1.84
+    ${SEISSOL_LTS_WAVE} "Discretization.LtsWiggleFactorMin=0.51")
+
+# the clusters are those of the whole mesh, and the results the same bits
+seissol_add_minitest(
+    NAME lts-rate2-mpi4
+    MESH lts120
+    RANKS 4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SPEEDUP 2
+    ${SEISSOL_LTS_WAVE})
+seissol_add_comparison(
+    NAME bitwise-lts-rate2-mpi4
+    REFERENCE lts-rate2
+    CANDIDATE lts-rate2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts")
+seissol_add_minitest(
+    NAME lts-rates-3-2-mpi4
+    MESH lts120
+    RANKS 4
+    REQUIRE equations=elastic
+    SPEEDUP 2.5
+    ${SEISSOL_LTS_WAVE} "Discretization.ClusteredLTS='3 2'")
+seissol_add_comparison(
+    NAME bitwise-lts-rates-3-2-mpi4
+    REFERENCE lts-rates-3-2
+    CANDIDATE lts-rates-3-2-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;lts")
+
+# The gravity wave of the ocean, where the cells at the surface step in two
+# clusters. It grows in order 6 with CFL = 0.5, too.
+seissol_add_wave(
+    NAME wave-ocean0-lts
+    MESH ocean120-lts
+    INITIAL Ocean_0
+    STEPS 512
+    TIMESTEP 7.8125e-03
+    LTS
+    SPEEDUP 1.66667
+    MATERIAL material-ocean.yaml
+    RECEIVERS receiver-ocean.dat
+    ANALYSIS
+    ENERGIES 0.125
+    REQUIRE equations=elastic|acoustic
+    SET "equations.GravitationalAcceleration=9.81e-3" "Discretization.CFL=0.4"
+    LABELS "fsg;lts")

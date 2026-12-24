@@ -376,6 +376,33 @@ PRESETS["box48-lts"] = replace(
     PRESETS["box48-relabel"], name="box48-lts", planes=(("x", (-50.0, -42.0, 50.0)),)
 )
 
+# The exact solution at all sides of a box, whose cells about the middle are
+# thin along x. The time steps of the three widths are to each other as 1, 3.5
+# and 6.4, which makes three clusters at the rate 2 and two at the rate 3. On
+# lts120-near, the cells next to the thin ones are thinner, too, and step 1.86
+# times as far: just below the rate 2, so that they share their cluster unless
+# the wiggle factor takes them out of it.
+PRESETS["lts120"] = Spec(
+    name="lts120",
+    cells=(5, 2, 2),
+    size=(80.0, 200.0 / 3.0, 200.0 / 3.0),
+    boundary=(("all", 7),),
+    planes=(("x", (-40.0, -11.0, -1.1, 1.1, 11.0, 40.0)),),
+)
+PRESETS["lts120-near"] = replace(
+    PRESETS["lts120"],
+    name="lts120-near",
+    planes=(("x", (-40.0, -5.5, -1.1, 1.1, 5.5, 40.0)),),
+)
+# ocean96 with a layer of thin cells at one of its sides, which step in a
+# cluster of their own
+PRESETS["ocean120-lts"] = replace(
+    PRESETS["ocean96"],
+    name="ocean120-lts",
+    cells=(5, 4, 1),
+    planes=(("x", (0.0, 0.25, 1.5, 4.5, 7.25, 10.0)),),
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of

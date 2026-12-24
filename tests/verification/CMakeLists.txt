@@ -150,7 +150,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 # those of the waves with an exact solution (seissol_add_wave), with receivers of their own
-set(SEISSOL_WAVE_MESHES ocean96 scholte108 snell48)
+set(SEISSOL_WAVE_MESHES ocean96 ocean120-lts scholte108 snell48 lts120 lts120-near)
 foreach (preset ${SEISSOL_WAVE_MESHES})
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
@@ -286,7 +286,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
                      LABELS "verification;smoke;dr")
 
 # the receivers of the waves on meshes of their own, which lie in the box of each of them
-foreach (pair "ocean:ocean96" "interface:scholte108;snell48")
+foreach (pair "ocean:ocean96;ocean120-lts" "interface:scholte108;snell48" "lts:lts120;lts120-near")
   string(REGEX MATCH "^[a-z]+" receivers "${pair}")
   string(REGEX REPLACE "^[a-z]+:" "" meshes "${pair}")
   set(mesh_files "")

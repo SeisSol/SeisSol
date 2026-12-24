@@ -147,6 +147,14 @@ the strain rate, and the energy output (``verification.exact.wave-*``):
    The wave along the interface of a solid and a fluid, and the one that meets
    such an interface at an angle, with all that it sends out.
 
+``lts-*``, ``wave-ocean0-lts``
+   A planar wave through a box with thin and thick layers of cells, with the
+   exact solution at its sides: with each of the parameters that shape the
+   clusters of local time stepping (:doc:`local-timestepping`), it is as close to
+   the solution as with one cluster (``lts-none``), and the clusters save the
+   updates of cells that they should. The gravity wave of the ocean steps in
+   clusters as well.
+
 The thresholds, in ``tests/verification/cases/thresholds-waves.json``, are 1.5
 times the largest error measured, rounded up to two digits, and wider in single
 precision, where rounding sets the error.
