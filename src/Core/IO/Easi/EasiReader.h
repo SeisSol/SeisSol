@@ -11,6 +11,7 @@
 #include "Core/Data/DataReader.h"
 #include "Core/IO/Easi/EasiContext.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,10 @@ namespace seissol::data {
  */
 class EasiReader : public DataReader {
   public:
+  /// The most points that easi gets at once. easi counts the coordinates of its points with 32
+  /// bits, and they are copied as double.
+  static constexpr std::size_t CallBatchSize = std::size_t{1} << 20;
+
   ~EasiReader() override;
 
   /// Reads through the model of the easi file `script` with the dimensions `inVars`; it opens the
