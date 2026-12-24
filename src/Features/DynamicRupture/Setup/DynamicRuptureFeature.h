@@ -138,7 +138,6 @@ class DynamicRuptureFeature : public solver::Feature, public writer::EnergyContr
   std::unique_ptr<DynamicRupture> descriptor_;
   std::unique_ptr<dr::initializer::BaseDRInitializer> initializer_;
   friction_law::FrictionSolverFactory frictionLaw_;
-  friction_law::FrictionSolverFactory frictionLawDevice_;
   std::unique_ptr<output::OutputManager> output_;
   std::size_t copyCount_;
   //! SEISSOL_ICCOMBINE_DR: below how many faces the two layers of a time cluster get combined;

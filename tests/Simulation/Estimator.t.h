@@ -81,22 +81,6 @@ TEST_CASE("Run mini SeisSol" * doctest::test_suite("solver")) {
   CHECK(time < 10000);
 }
 
-// ---------------------------------------------------------------------------
-// Host-device switch (dummy)
-// ---------------------------------------------------------------------------
-
-TEST_CASE("Host-device switch" * doctest::test_suite("solver")) {
-  const auto switchpoint = seissol::solver::hostDeviceSwitch();
-  if constexpr (isDeviceOn()) {
-    // alas, we can only "run" it here and check that the result is reasonable
-    // check that it is smaller than 2**21 (the range that is check right now)
-    CHECK(switchpoint < 2097152);
-  } else {
-    // disabled; should always return zero
-    CHECK(switchpoint == 0);
-  }
-}
-
 */
 
 TEST_CASE("The cost of a layer between and beyond the measured sizes" *

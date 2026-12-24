@@ -48,7 +48,6 @@
 #include <system_error>
 #include <utils/env.h>
 #include <utils/logger.h>
-#include <utils/stringutils.h>
 #include <vector>
 
 namespace seissol::initializer::initprocedure {
@@ -370,8 +369,7 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
       memoryManager.globalDataStore(),
       seissolParams.runConfigs.configs(),
       memoryManager.initialConditions(),
-      seissolParams.wavePropagation.gravitationalAcceleration,
-      [&seissolInstance](std::size_t cells) { return seissolInstance.executionPlace(cells); });
+      seissolParams.wavePropagation.gravitationalAcceleration);
   seissolInstance.timeManager().addClusters(
       clusterLayout, haloCommunication, ltsStorage, cellClusters, faceClusters);
   seissolInstance.timeManager().registerCounters(seissolInstance.counters());
@@ -384,46 +382,10 @@ void setupMemory(seissol::SeisSol& seissolInstance) {
   seissolInstance.dofSync().setup(meshLayoutCopy, &ltsStorage);
 }
 
-/**
- * Decides which clusters run on the host; before the clusters get set up, which fix their executor.
- */
-void hostDeviceCoexecution(seissol::SeisSol& seissolInstance) {
-  if constexpr (isDeviceOn()) {
-    logInfo() << "Determine Host-Device switchpoint";
-
-    const auto hdswitch = seissolInstance.env().get<std::string>("DEVICE_HOST_SWITCH", "none");
-    bool hdenabled = false;
-    if (hdswitch == "none") {
-      hdenabled = false;
-      logInfo() << "No host-device switching. Everything runs on the GPU.";
-    } else if (hdswitch == "auto") {
-      hdenabled = true;
-      logInfo() << "Automatic host-device switchpoint detection.";
-      const auto hdswitchInt = solver::hostDeviceSwitch();
-      seissolInstance.setExecutionPlaceCutoff(hdswitchInt);
-    } else {
-      hdenabled = true;
-      const auto hdswitchInt = utils::StringUtils::parse<int>(hdswitch);
-      logInfo() << "Manual host-device cutoff set to" << hdswitchInt << ".";
-      seissolInstance.setExecutionPlaceCutoff(hdswitchInt);
-    }
-
-    const bool usmDefault = useUSM();
-
-    if (!usmDefault && hdenabled) {
-      logWarning() << "Using the host-device execution without unified memory is not fully "
-                      "supported yet; expect incorrect results. SEISSOL_USM=1 enables unified "
-                      "memory.";
-    }
-  }
-}
-
 } // namespace
 
 void initLayout(seissol::SeisSol& seissolInstance) {
   logInfo() << "Begin init layout.";
-
-  hostDeviceCoexecution(seissolInstance);
 
   setupMemory(seissolInstance);
 

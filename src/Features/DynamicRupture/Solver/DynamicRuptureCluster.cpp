@@ -10,7 +10,6 @@
 #include "Alignment.h"
 #include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -75,20 +74,17 @@ template <typename Cfg>
 DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
     double maxTimeStepSize,
     long timeStepRate,
-    Executor executor,
     unsigned int profilingId,
     const std::vector<PickpointPlan>& pickpoints,
     CompoundGlobalData<Cfg> globalData,
     DynamicRupture::Layer* layerData,
     const dr::friction_law::FrictionSolverFactory& frictionSolverFactory,
-    const dr::friction_law::FrictionSolverFactory& frictionSolverFactoryDevice,
     monitoring::FlopCounter& flopCounter,
     LoopStatistics* loopStatistics,
     DeviceTimeline* deviceTimeline,
     ActorStateStatistics* actorStateStatistics)
     : FaceCluster(maxTimeStepSize,
                   timeStepRate,
-                  executor,
                   layerData,
                   "dr",
                   /*faces=*/true,
@@ -97,9 +93,7 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
                   deviceTimeline,
                   actorStateStatistics),
       flopCounter_(flopCounter), globalData_(globalData), layerData_(layerData),
-      frictionSolver_(dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactory)),
-      frictionSolverDevice_(
-          dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactoryDevice)) {
+      frictionSolver_(dr::friction_law::makeFrictionSolver<Cfg>(frictionSolverFactory)) {
   assert(layerData_ != nullptr);
   pickpoints_.reserve(pickpoints.size());
   for (const auto& plan : pickpoints) {
@@ -120,16 +114,10 @@ DynamicRuptureCluster<Cfg>::DynamicRuptureCluster(
 
   dynamicRuptureKernel_.setGlobalData(globalData);
 
-  frictionSolver_->allocateAuxiliaryMemory(globalData_.onHost);
-  if constexpr (seissol::isDeviceOn()) {
-    frictionSolverDevice_->allocateAuxiliaryMemory(globalData_.onDevice);
-    frictionSolverDevice_->setClock(clock_.device());
-  }
-
+  frictionSolver_->allocateAuxiliaryMemory(frictionOnDevice() ? globalData_.onDevice
+                                                              : globalData_.onHost);
+  frictionSolver_->setClock(clock_.device());
   frictionSolver_->setupLayer(*layerData_, streamRuntime_);
-  if constexpr (seissol::isDeviceOn()) {
-    frictionSolverDevice_->setupLayer(*layerData_, streamRuntime_);
-  }
   streamRuntime_.wait();
 
   estimate_ = computeFlops();
@@ -247,10 +235,9 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto frictionTime =
         seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
 
-    auto& solver = frictionSolverDevice_;
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
-    const bool frictionOnDevice = solver->allocationPlace() != initializer::AllocationPlace::Host;
+    const bool onDevice = frictionOnDevice();
     // (a lambda cannot capture the structured binding before C++20)
     const double* frictionWeights = timeWeights.data();
 
@@ -260,21 +247,21 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
               table, pointsCollocate.data(), streamRuntime_);
-          if (frictionOnDevice) {
-            solver->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
+          if (onDevice) {
+            frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
           }
         },
         isRecurringTimestep(timestep));
     device_.api().popLastProfilingMark();
 
-    if (!frictionOnDevice) {
+    if (!onDevice) {
       device_.api().putProfilingMark("evaluateFriction", device::ProfilingColors::Lime);
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedPlus>(
           initializer::AllocationPlace::Host, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedMinus>(
           initializer::AllocationPlace::Host, streamRuntime_.stream());
       streamRuntime_.wait();
-      solver->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
+      frictionSolver_->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverMinus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverPlus>(
@@ -412,9 +399,13 @@ std::vector<parallel::runtime::StreamRuntime*> DynamicRuptureCluster<Cfg>::runti
 }
 
 template <typename Cfg>
+bool DynamicRuptureCluster<Cfg>::frictionOnDevice() const {
+  return frictionSolver_->allocationPlace() == initializer::AllocationPlace::Device;
+}
+
+template <typename Cfg>
 bool DynamicRuptureCluster<Cfg>::hostWork() const {
-  return ComputeCluster::hostWork() ||
-         frictionSolverDevice_->allocationPlace() == initializer::AllocationPlace::Host;
+  return !frictionOnDevice();
 }
 
 template <typename Cfg>
@@ -474,7 +465,7 @@ void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
   // before it is never replayed
   const bool lastStep = ct_.isLastStep(ct_.stepsSinceLastSync);
 
-  if (executor_ == Executor::Device) {
+  if constexpr (isDeviceOn()) {
     computeDynamicRuptureDevice(params);
     writePickpointOutput(params, plannedPickpointTimes(), lastStep);
   } else {
@@ -486,17 +477,6 @@ void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
                           computeDynamicRupture(params);
                           writePickpointOutput(params, times, lastStep);
                         });
-  }
-
-  // TODO(David): restrict to copy/interior of same cluster type
-  if (hasDifferentExecutorNeighbor()) {
-    const auto other = executor_ == Executor::Device
-                           ? seissol::initializer::AllocationPlace::Host
-                           : seissol::initializer::AllocationPlace::Device;
-    layerData_->varSynchronizeTo<DynamicRupture::FluxSolverMinus>(other, streamRuntime_.stream());
-    layerData_->varSynchronizeTo<DynamicRupture::FluxSolverPlus>(other, streamRuntime_.stream());
-    layerData_->varSynchronizeTo<DynamicRupture::ImposedStateMinus>(other, streamRuntime_.stream());
-    layerData_->varSynchronizeTo<DynamicRupture::ImposedStatePlus>(other, streamRuntime_.stream());
   }
 
   // the time of the cluster advances by the same step after the interaction

@@ -14,6 +14,9 @@
 #include "GeneratedCode/tensor.h"
 #include "PointSourceCluster.h"
 
+#include <cstddef>
+#include <memory>
+
 namespace seissol::kernels {
 /// The point sources of a time cluster whose cells compute in the configuration `Cfg`, on the host.
 template <typename Cfg>

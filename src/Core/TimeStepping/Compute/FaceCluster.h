@@ -8,7 +8,6 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_FACECLUSTER_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_COMPUTE_FACECLUSTER_H_
 
-#include "Core/Common/Executor.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Actor/StepParams.h"

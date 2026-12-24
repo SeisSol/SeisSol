@@ -12,7 +12,6 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/RunConfigs.h"
@@ -311,13 +310,11 @@ BoxSimulation::BoxSimulation(RunContext& run, ConfigId config, const BoxSimulati
   // the clusters of the cells, on the device of a GPU build (the halo goes through the buffers
   // there), and on the host otherwise
   initialConditions_.resize(std::variant_size_v<ConfigVariant>);
-  cellClusters_ = std::make_unique<WaveClusterFactory>(
-      run_,
-      globalData_,
-      runConfigs.configs(),
-      initialConditions_,
-      wavePropagation.gravitationalAcceleration,
-      [](std::size_t /*cells*/) { return isDeviceOn() ? Executor::Device : Executor::Host; });
+  cellClusters_ = std::make_unique<WaveClusterFactory>(run_,
+                                                       globalData_,
+                                                       runConfigs.configs(),
+                                                       initialConditions_,
+                                                       wavePropagation.gravitationalAcceleration);
   timeManager_ =
       std::make_unique<TimeManager>(run_, [this](AllocationPlace place) { synchronizeTo(place); });
   timeManager_->addClusters(clusterLayout, halo_, storage_, *cellClusters_, {});

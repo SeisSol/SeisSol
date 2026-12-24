@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Core/Common/Executor.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Plan/TimeSteppingPlan.h"
@@ -30,7 +29,7 @@ namespace syncpoints {
 class SyncTestCluster : public AbstractTimeCluster {
   public:
   SyncTestCluster(double maxTimeStepSize, long timeStepRate, DataReadiness readiness)
-      : AbstractTimeCluster(maxTimeStepSize, timeStepRate, Executor::Host), readiness_(readiness) {}
+      : AbstractTimeCluster(maxTimeStepSize, timeStepRate), readiness_(readiness) {}
 
   [[nodiscard]] DataReadiness dataReadiness() const override { return readiness_; }
 

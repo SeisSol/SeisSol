@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Core/Common/Executor.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Plan/TimeSteppingPlan.h"
@@ -150,9 +149,8 @@ class EnqueueingCluster : public AbstractTimeCluster {
                     SimulatedDevice& device,
                     std::uintptr_t& nextEvent,
                     bool nodes)
-      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate, Executor::Device),
-        index_(index), readiness_(readiness), device_(device), nextEvent_(nextEvent),
-        nodes_(nodes) {
+      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate), index_(index),
+        readiness_(readiness), device_(device), nextEvent_(nextEvent), nodes_(nodes) {
     setConcurrent(true);
   }
 
@@ -345,7 +343,7 @@ inline std::size_t runConcurrently(ConcurrentLayout& layout,
 class CountingCluster : public AbstractTimeCluster {
   public:
   explicit CountingCluster(long timeStepRate)
-      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate, Executor::Host) {}
+      : AbstractTimeCluster(static_cast<double>(timeStepRate), timeStepRate) {}
 
   std::size_t prepared{0};
   std::size_t enqueued{0};

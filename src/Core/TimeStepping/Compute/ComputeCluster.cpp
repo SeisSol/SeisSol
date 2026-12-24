@@ -10,7 +10,6 @@
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigRegistry.h"
-#include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
@@ -30,7 +29,6 @@ namespace seissol::solver {
 
 ComputeCluster::ComputeCluster(double maxTimeStepSize,
                                long timeStepRate,
-                               Executor executor,
                                initializer::Layer* layer,
                                std::string kind,
                                bool faces,
@@ -38,7 +36,7 @@ ComputeCluster::ComputeCluster(double maxTimeStepSize,
                                LoopStatistics* loopStatistics,
                                DeviceTimeline* deviceTimeline,
                                ActorStateStatistics* actorStateStatistics)
-    : AbstractTimeCluster(maxTimeStepSize, timeStepRate, executor), layer_(layer),
+    : AbstractTimeCluster(maxTimeStepSize, timeStepRate), layer_(layer),
       streamRuntime_(4,
                      parallel::runtime::streamPriorityOf(
                          layer->getIdentifier().halo, layer->getIdentifier().lts, faces),
@@ -71,22 +69,11 @@ void ComputeCluster::finishPhase() {
   deviceLoops_.collectAll();
 }
 
-void ComputeCluster::synchronizeTo(seissol::initializer::AllocationPlace place, void* stream) {
-  if constexpr (isDeviceOn()) {
-    if ((place == initializer::AllocationPlace::Host && executor_ == Executor::Device) ||
-        (place == initializer::AllocationPlace::Device && executor_ == Executor::Host)) {
-      layer_->synchronizeTo(place, stream);
-    }
-  }
-}
-
 void ComputeCluster::setRunTimeOutputs(bool runTimeOutputs) { runTimeOutputs_ = runTimeOutputs; }
 
 const double* ComputeCluster::deviceTime() const { return isDeviceOn() ? clock_.host() : nullptr; }
 
-bool ComputeCluster::hostWork() const {
-  return executor_ == Executor::Host || hasDifferentExecutorNeighbor();
-}
+bool ComputeCluster::hostWork() const { return !isDeviceOn(); }
 
 std::vector<parallel::runtime::StreamRuntime*> ComputeCluster::runtimes() {
   return {&streamRuntime_};
@@ -108,12 +95,7 @@ ActorEvent ComputeCluster::recordActionEvent() { return streamRuntime_.eventReco
 
 void ComputeCluster::waitForEvent(SEISSOL_GPU_PARAM const ActorEvent& event) {
 #ifdef ACL_DEVICE
-  if (executor_ == Executor::Host) {
-    // the host kernels run right away, so the host has to wait (they never get recorded)
-    device_.api().syncEventWithHost(event.get());
-  } else {
-    streamRuntime_.eventSync(event);
-  }
+  streamRuntime_.eventSync(event);
 #endif
 }
 
