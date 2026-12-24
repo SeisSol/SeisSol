@@ -249,14 +249,13 @@ void seissol::physics::Planarwave::evaluateIn(
       {static_cast<unsigned>(numQuantities_), static_cast<unsigned>(numQuantities_)});
   for (unsigned v = 0; v < varField_.size(); ++v) {
     const auto omega = lambdaA_[varField_[v]];
-    for (unsigned j = 0; j < dofsQP.shape(1); ++j) {
-      for (size_t i = 0; i < count; ++i) {
-        dofsQP(i, j) +=
-            (r(j, varField_[v]) * ampField_[v] *
-             std::exp(std::complex<double>(0.0, 1.0) *
-                      (omega * time - kVec_[0] * points[i][0] - kVec_[1] * points[i][1] -
-                       kVec_[2] * points[i][2] + std::complex<double>(phase_, 0))))
-                .real();
+    for (size_t i = 0; i < count; ++i) {
+      // the same for all quantities
+      const auto wave = std::exp(std::complex<double>(0.0, 1.0) *
+                                 (omega * time - kVec_[0] * points[i][0] - kVec_[1] * points[i][1] -
+                                  kVec_[2] * points[i][2] + std::complex<double>(phase_, 0)));
+      for (unsigned j = 0; j < dofsQP.shape(1); ++j) {
+        dofsQP(i, j) += (r(j, varField_[v]) * ampField_[v] * wave).real();
       }
     }
   }
@@ -417,14 +416,16 @@ void seissol::physics::TravellingWave::evaluateIn(
       {static_cast<unsigned>(numQuantities_), static_cast<unsigned>(numQuantities_)});
   for (unsigned v = 0; v < varField_.size(); ++v) {
     const auto omega = lambdaA_[varField_[v]];
-    for (unsigned j = 0; j < dofsQp.shape(1); ++j) {
-      for (size_t i = 0; i < count; ++i) {
-        const auto arg = std::complex<double>(0.0, 1.0) *
-                         (omega * time - kVec_[0] * (points[i][0] - origin_[0]) -
-                          kVec_[1] * (points[i][1] - origin_[1]) -
-                          kVec_[2] * (points[i][2] - origin_[2]) + phase_);
-        if (arg.imag() > -0.5 * M_PI && arg.imag() < 1.5 * M_PI) {
-          dofsQp(i, j) += (r(j, varField_[v]) * ampField_[v] * std::exp(arg)).real();
+    for (size_t i = 0; i < count; ++i) {
+      const auto arg =
+          std::complex<double>(0.0, 1.0) * (omega * time - kVec_[0] * (points[i][0] - origin_[0]) -
+                                            kVec_[1] * (points[i][1] - origin_[1]) -
+                                            kVec_[2] * (points[i][2] - origin_[2]) + phase_);
+      if (arg.imag() > -0.5 * M_PI && arg.imag() < 1.5 * M_PI) {
+        // the same for all quantities
+        const auto wave = std::exp(arg);
+        for (unsigned j = 0; j < dofsQp.shape(1); ++j) {
+          dofsQp(i, j) += (r(j, varField_[v]) * ampField_[v] * wave).real();
         }
       }
     }
