@@ -391,6 +391,13 @@ Fault-specific yaml file (`fault.yaml`):
 | ``RS_muw``                    |  ``rs_muw`` (only until `#1540 <https://github.com/SeisSol/SeisSol/pull/1540>`_)                  |
 +-------------------------------+---------------------------------------------------------------------------------------------------+
 
+The version of easi
+~~~~~~~~~~~~~~~~~~~
+(since CMake evaluates a function with easi)
+
+SeisSol does not build with easi 1.5.0 to 1.7.0 any more, since these versions compute some functions
+in ``!FunctionMap`` incorrectly. Use easi 1.7.1 or later, see :ref:`refused_easi`.
+
 FORTRAN Removal
 ~~~~~~~~~~~~~~~
 
