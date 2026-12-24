@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The water of the scenarios Ocean_0 to Ocean_2, in kilometres, seconds and g/cm^3, which give the
+# moduli in GPa: a speed of sound of 1.5 km/s.
+!ConstantMap
+map:
+  rho:    1.0
+  mu:     0.0
+  lambda: 2.25

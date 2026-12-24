@@ -149,8 +149,14 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault1d-long fault1d-long-bimaterial fault1d-across)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
+# those of the waves with an exact solution (seissol_add_wave), with receivers of their own
+set(SEISSOL_WAVE_MESHES ocean96 scholte108 snell48)
+foreach (preset ${SEISSOL_WAVE_MESHES})
+  seissol_add_minimesh(NAME ${preset} PRESET ${preset})
+endforeach()
 
-# Analytical is left out for now. Free surface with gravity is meant for
+# Analytical has a mesh of its own (skew48-analytical, below), for a scenario
+# with an exact solution. Free surface with gravity is meant for
 # acoustic media only. fsg2 is there for cells with two such faces,
 # a case still to be looked at in the implementation. A Kuhn tetrahedron
 # touches exactly one lower and one upper cube plane, on different axes, so
@@ -163,6 +169,8 @@ seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
+# the exact solution of the scenario behind every outer face
+seissol_add_minimesh(NAME skew48-analytical PRESET skew48 ARGS --bc all=analytical)
 
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}
@@ -187,10 +195,11 @@ set_tests_properties(verification.antiplane.self-test PROPERTIES
                      LABELS "verification;smoke;dr")
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
-# receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and of box48-lts,
-# whose case puts them at points of its outputs; see minimesh.py locate
+# receivers of their own (below), as it is the half y > 0 of fault2d-periodic, of box48-lts,
+# whose case puts them at points of its outputs, and of the meshes of the waves (below);
+# see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts)
+list(REMOVE_ITEM meshes fault2d-surface box48-lts ${SEISSOL_WAVE_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -275,6 +284,25 @@ add_test(NAME verification.faultreceivers2d-surface
 set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
                      FIXTURES_REQUIRED minimesh.fault2d-surface
                      LABELS "verification;smoke;dr")
+
+# the receivers of the waves on meshes of their own, which lie in the box of each of them
+foreach (pair "ocean:ocean96" "interface:scholte108;snell48")
+  string(REGEX MATCH "^[a-z]+" receivers "${pair}")
+  string(REGEX REPLACE "^[a-z]+:" "" meshes "${pair}")
+  set(mesh_files "")
+  set(mesh_fixtures "")
+  foreach (mesh ${meshes})
+    list(APPEND mesh_files ${SEISSOL_MINIMESH_DIR}/${mesh}.puml.h5)
+    list(APPEND mesh_fixtures minimesh.${mesh})
+  endforeach()
+  add_test(NAME verification.receivers-${receivers}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                   ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-${receivers}.dat ${mesh_files})
+  set_tests_properties(verification.receivers-${receivers} PROPERTIES
+                       FIXTURES_REQUIRED "${mesh_fixtures}"
+                       LABELS "verification;smoke;waves")
+endforeach()
 
 # ---------------------------------------------------------------------------
 # seissol_add_minitest(NAME <name> MESH <mesh> PARAMETERS <file>
@@ -864,6 +892,83 @@ function(seissol_add_plastic_wave)
       LABELS "verification;plasticity;exact;${PW_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${PW_NAME}\", \"mesh\": \"periodic162\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_wave(NAME <name> MESH <mesh> STEPS <n> [INITIAL <scenario>]
+#                  [MATERIAL file] [RECEIVERS file] [RANKS n] [THREADS n]
+#                  [TIMESTEP dt] [ANALYSIS] [ENERGIES interval]
+#                  [LTS [SPEEDUP s]]
+#                  [REQUIRE key=value ...] [SET Section.Key=Value ...]
+#                  [ENV ...] [FILES ...] [LABELS label ...])
+#
+# A wave of the scenarios of SeisSol in a homogeneous medium, held against the
+# solution that run_case.py wave computes on its own: the volume receivers, with
+# the rotation and the strain rate of the velocity, and with ENERGIES, the
+# energy output at this interval. ANALYSIS judges the analytical error that
+# SeisSol reports at the end of the run as well, over the whole volume. The
+# thresholds of both are in cases/thresholds-waves.json, by test and
+# configuration: those of the solution under exact-<name>. The case is one of its
+# own without a snapshot, as the exact solution is the better reference.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_wave)
+  cmake_parse_arguments(WV "ANALYSIS;LTS"
+                        "NAME;MESH;STEPS;INITIAL;MATERIAL;RECEIVERS;RANKS;THREADS;TIMESTEP;ENERGIES;SPEEDUP"
+                        "REQUIRE;SET;ENV;FILES;LABELS" ${ARGN})
+  set(options "")
+  foreach (option MATERIAL RANKS THREADS TIMESTEP SPEEDUP)
+    if (WV_${option})
+      list(APPEND options ${option} ${WV_${option}})
+    endif()
+  endforeach()
+  if (WV_ANALYSIS)
+    list(APPEND options THRESHOLDS thresholds-waves.json THRESHOLDS_BY case)
+  endif()
+  if (WV_LTS)
+    list(APPEND options LTS)
+  endif()
+  if (WV_ENV)
+    list(APPEND options ENV ${WV_ENV})
+  endif()
+  if (WV_INITIAL)
+    list(APPEND WV_SET "IniCondition.cICType='${WV_INITIAL}'")
+  endif()
+  if (WV_RECEIVERS)
+    list(APPEND WV_SET "Output.RFileName='${WV_RECEIVERS}'")
+    list(APPEND WV_FILES ${WV_RECEIVERS})
+  endif()
+  if (WV_ENERGIES)
+    list(APPEND WV_SET "Output.EnergyOutput=1" "Output.EnergyOutputInterval=${WV_ENERGIES}")
+  endif()
+  seissol_add_minitest(
+      NAME ${WV_NAME}
+      MESH ${WV_MESH}
+      PARAMETERS wave.par
+      STEPS ${WV_STEPS}
+      REQUIRE ${WV_REQUIRE}
+      SET "Output.ReceiverComputeRotation=1" "Output.ReceiverComputeStrainRate=1" ${WV_SET}
+      FILES ${WV_FILES}
+      ACTIVITY "v1|v2|v3:1e-12"
+      NO_SNAPSHOT
+      LABELS "waves;exact;${WV_LABELS}"
+      ${options})
+  add_test(NAME verification.exact.${WV_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py wave
+                   --name ${WV_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${WV_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${WV_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${WV_MESH}.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-waves.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${WV_NAME}.json)
+  set_tests_properties(verification.exact.${WV_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${WV_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;waves;exact;${WV_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${WV_NAME}\", \"mesh\": \"${WV_MESH}\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

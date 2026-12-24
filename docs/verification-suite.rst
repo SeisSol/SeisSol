@@ -15,8 +15,8 @@ that ``SEISSOL_VERIFICATION_CONFIGS`` names (see :doc:`build-parameters`), and
 holds the runs against exact solutions, against each other and against stored
 references. This page describes how to run the suite, with the build and
 without it, which runs it holds against each other, how it checks the outputs
-of the wave field and of the free surface, and its cases of materials and
-plasticity; :doc:`verification-exact-solutions` describes those of dynamic
+of the wave field and of the free surface, and its cases of waves and of materials
+and plasticity; :doc:`verification-exact-solutions` describes those of dynamic
 rupture.
 
 Running the suite
@@ -25,8 +25,9 @@ Running the suite
 The cases are tests of a build with ``TESTING=ON``, named after their
 configuration, as ``verification.smoke-box48<elastic-o6-f64>``, with labels by
 what they hold: ``ctest -L verification`` runs all of them, ``ctest -L dr``,
-``-L exact``, ``-L identity``, ``-L output`` or ``-L plasticity`` a part of
-them, and ``ctest -LE spectral`` leaves out the cases that take minutes each.
+``-L exact``, ``-L identity``, ``-L output``, ``-L plasticity`` or ``-L waves`` a
+part of them, and ``ctest -LE spectral`` leaves out the cases that take minutes
+each.
 
 The suite of an installation
 ----------------------------
@@ -119,6 +120,36 @@ the start of a time step only weakly, and the receivers sample the predictor.
 With local time stepping, a cell adds up its own, wider time steps, so the time
 integrals agree to the first order in the time step only. A quantity that the
 receivers record and no output holds is an error as well.
+
+Waves
+-----
+
+A run that starts from a wave with an exact solution (:doc:`initial-condition`)
+reports its errors at the end, over the whole volume. The convergence cases, on
+periodic meshes, and the following ones hold them to thresholds. For the planar
+wave, the pulses and the ocean, ``run_case.py wave`` computes the solution on its
+own as well, and holds the receivers against it all along, with the rotation and
+the strain rate, and the energy output (``verification.exact.wave-*``):
+
+``wave-planar``
+   A planar wave oblique to a periodic mesh.
+
+``wave-travelling``, ``wave-travelling-acoustic``
+   Pulses of a P and of an S wave, which enter and leave the mesh through sides
+   with the analytical boundary condition (:doc:`boundary-conditions`).
+
+``wave-ocean0``, ``wave-ocean1``, ``wave-ocean2``
+   The modes of an ocean over a rigid bottom, with gravity at its surface: the
+   gravity wave, whose energy lies in the surface it lifts, and two modes of
+   sound.
+
+``wave-scholte``, ``wave-snell``
+   The wave along the interface of a solid and a fluid, and the one that meets
+   such an interface at an angle, with all that it sends out.
+
+The thresholds, in ``tests/verification/cases/thresholds-waves.json``, are 1.5
+times the largest error measured, rounded up to two digits, and wider in single
+precision, where rounding sets the error.
 
 Materials and plasticity
 ------------------------

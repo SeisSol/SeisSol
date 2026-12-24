@@ -3887,6 +3887,405 @@ def _command_plastic(args):
 
 
 # --------------------------------------------------------------------------
+# waves with an exact solution
+# --------------------------------------------------------------------------
+
+
+def _acoustic_jacobians(rho, lam):
+    """The Jacobians A_d of q_t + sum_d A_d dq/dx_d = 0 for a fluid, in the
+    quantities of SeisSol (pprime, v1, v2, v3), whose first is a stress, the
+    negative pressure (see getTransposedCoefficientMatrix of the acoustic
+    material)."""
+    import numpy as np
+
+    jacobians = np.zeros((3, 4, 4))
+    for d in range(3):
+        jacobians[d, 0, 1 + d] = -lam
+        jacobians[d, 1 + d, 0] = -1.0 / rho
+    return jacobians
+
+
+class PlanarWave:
+    """A planar wave as Planarwave of Scenarios.cpp sets it up, or the pulse of
+    TravellingWave there: the real part of the sum over the modes m of
+    a_m r_m exp(i theta_m), theta_m = omega_m t - k.(x - x_0) + phase, with the
+    eigenvalues omega_m and the eigenvectors r_m of the operator k.A. The pulse
+    is a single period of it, between the zeros at theta = -pi/2 and 3 pi/2.
+
+    `modes` maps the indices of the modes, in the order of their eigenvalues,
+    to their amplitudes a_m. The gradient of a pulse jumps where the pulse
+    begins and ends, which no polynomial follows, so that it is not compared."""
+
+    def __init__(self, jacobians, kvec, modes, origin=None, phase=0.0, pulse=False):
+        import numpy as np
+
+        self.kvec = np.asarray(kvec, dtype=float)
+        self.origin = np.zeros(3) if origin is None else np.asarray(origin, dtype=float)
+        self.phase = phase
+        self.pulse = self.kinks = pulse
+        operator = np.einsum("d,dij->ij", self.kvec, jacobians)
+        values, vectors = _canonical_eigenvectors(operator)
+        modes = {index % len(values): amplitude for index, amplitude in modes.items()}
+        self.modes = [
+            (values[index].real, amplitude * vectors[:, index])
+            for index, amplitude in sorted(modes.items())
+        ]
+        self.first_velocity = len(values) - 3
+
+    def _modes_at(self, times, point):
+        """The complex contribution of every mode at `point`, a row per time."""
+        import numpy as np
+
+        distance = float(np.dot(self.kvec, np.asarray(point) - self.origin))
+        for omega, vector in self.modes:
+            theta = omega * np.asarray(times) - distance + self.phase
+            wave = np.exp(1j * theta)
+            if self.pulse:
+                wave = np.where(
+                    (theta > -0.5 * np.pi) & (theta < 1.5 * np.pi), wave, 0.0
+                )
+            yield wave[:, None] * vector[None, :]
+
+    def state(self, times, point):
+        """The quantities at `point`, a row per time."""
+        return sum(self._modes_at(times, point)).real
+
+    def velocity_gradient(self, times, point):
+        """dv_i/dx_j at `point`, a matrix per time."""
+        velocity = sum(self._modes_at(times, point))[:, self.first_velocity :]
+        return (-1j * velocity[:, :, None] * self.kvec[None, None, :]).real
+
+    def amplitudes(self, times):
+        """The amplitudes of the Fourier mode that the wave is at each time."""
+        import numpy as np
+
+        if self.pulse:
+            raise SystemExit("a pulse is no Fourier mode")
+        return sum(
+            np.exp(1j * (omega * np.asarray(times) + self.phase))[:, None]
+            * vector[None, :]
+            for omega, vector in self.modes
+        )
+
+
+class OceanMode:
+    """The mode `mode` of the ocean of the scenarios Ocean_0 to Ocean_2 (Ocean
+    in Scenarios.cpp): a layer of the depth `size[2]` below z = 0 over a rigid
+    bottom, with gravity at its surface and no pressure at its four sides,
+    which lie at x = 0, y = 0, x = size[0] and y = size[1].
+
+    The pressure sin(k_x x) sin(k_y y) sin(omega t) S(z) obeys the wave equation
+    where omega^2 = c^2 (k_x^2 + k_y^2 -+ k^2), and has no flow through the
+    bottom where omega^2 = +-g k tan(h)(k h), with the hyperbolic functions and
+    the upper signs for the gravity mode 0. Both together give k and omega,
+    which are solved for here, rather than taken from the scenario."""
+
+    kinks = False
+
+    def __init__(self, mode, rho, lam, gravity, size, solid):
+        import numpy as np
+
+        self.rho, self.lam, self.gravity = rho, lam, gravity
+        self.size = np.asarray(size, dtype=float)
+        self.kx, self.ky = np.pi / self.size[0], np.pi / self.size[1]
+        self.hyperbolic = mode == 0
+        # the elastic configuration holds the stress of the fluid as a tensor
+        self.solid = solid
+        depth = self.size[2]
+        speed2 = lam / rho
+        lateral = self.kx**2 + self.ky**2
+
+        def mismatch(k):
+            if self.hyperbolic:
+                return speed2 * (lateral - k * k) - gravity * k * math.tanh(k * depth)
+            return speed2 * (lateral + k * k) * math.cos(
+                k * depth
+            ) + gravity * k * math.sin(k * depth)
+
+        if self.hyperbolic:
+            low, high = 0.0, math.sqrt(lateral)
+        else:
+            # a root in every half period of the cosine, from its zero on
+            low, high = (mode - 0.5) * math.pi / depth, mode * math.pi / depth
+        rising = mismatch(low) < 0.0
+        for _ in range(200):
+            middle = 0.5 * (low + high)
+            if (mismatch(middle) < 0.0) == rising:
+                low = middle
+            else:
+                high = middle
+        self.k = 0.5 * (low + high)
+        sign = -1.0 if self.hyperbolic else 1.0
+        self.omega = math.sqrt(speed2 * (lateral + sign * self.k**2))
+        self.b = gravity * self.k / self.omega**2
+
+    def _profiles(self, z):
+        """S(z), C(z) = S'(z) / k and C'(z)."""
+        import numpy as np
+
+        k, b = self.k, self.b
+        if self.hyperbolic:
+            sine, cosine = np.sinh(k * z), np.cosh(k * z)
+            return sine + b * cosine, cosine + b * sine, k * (sine + b * cosine)
+        sine, cosine = np.sin(k * z), np.cos(k * z)
+        return sine + b * cosine, cosine - b * sine, -k * (sine + b * cosine)
+
+    def state(self, times, point):
+        """The quantities at `point`, a row per time."""
+        import numpy as np
+
+        times = np.asarray(times)
+        x, y, z = point
+        s, c, _ = self._profiles(z)
+        factor = 1.0 / (self.omega * self.rho)
+        swing = np.cos(self.omega * times)
+        stress = -np.sin(self.kx * x) * np.sin(self.ky * y) * s
+        stress = stress * np.sin(self.omega * times)
+        velocity = [
+            factor * self.kx * np.cos(self.kx * x) * np.sin(self.ky * y) * s * swing,
+            factor * self.ky * np.sin(self.kx * x) * np.cos(self.ky * y) * s * swing,
+            factor * self.k * np.sin(self.kx * x) * np.sin(self.ky * y) * c * swing,
+        ]
+        none = np.zeros_like(times)
+        stresses = [stress] * 3 + [none] * 3 if self.solid else [stress]
+        return np.stack(stresses + velocity, axis=1)
+
+    def velocity_gradient(self, times, point):
+        """dv_i/dx_j at `point`, a matrix per time."""
+        import numpy as np
+
+        x, y, z = point
+        s, c, dc = self._profiles(z)
+        kx, ky, k = self.kx, self.ky, self.k
+        sx, cx = np.sin(kx * x), np.cos(kx * x)
+        sy, cy = np.sin(ky * y), np.cos(ky * y)
+        # the velocity is a potential flow, whose gradient is symmetric
+        gradient = np.array(
+            [
+                [-kx * kx * sx * sy * s, kx * ky * cx * cy * s, kx * k * cx * sy * c],
+                [kx * ky * cx * cy * s, -ky * ky * sx * sy * s, ky * k * sx * cy * c],
+                [kx * k * cx * sy * c, ky * k * sx * cy * c, k * dc * sx * sy],
+            ]
+        ) / (self.omega * self.rho)
+        return np.cos(self.omega * np.asarray(times))[:, None, None] * gradient
+
+    def energies(self, times):
+        """The energies of the energy output, by their names: that of the
+        surface that the mode lifts, the two of the water and its momentum."""
+        import numpy as np
+
+        depth = self.size[2]
+        nodes, weights = np.polynomial.legendre.leggauss(40)
+        z = 0.5 * depth * (nodes - 1.0)
+        weights = 0.5 * depth * weights
+        s, c, _ = self._profiles(z)
+        s2, c2 = float(weights @ s**2), float(weights @ c**2)
+        c1 = float(weights @ c)
+        area = 0.25 * self.size[0] * self.size[1]
+        lateral = self.kx**2 + self.ky**2
+        sine = np.sin(self.omega * np.asarray(times))
+        cosine = np.cos(self.omega * np.asarray(times))
+        lift = self.k / (self.omega**2 * self.rho)
+        return {
+            "gravitational_potential_energy": (
+                0.5 * self.rho * self.gravity * lift**2 * area * sine**2
+            ),
+            "acoustic_potential_energy": 0.5 / self.lam * area * s2 * sine**2,
+            "acoustic_kinetic_energy": (
+                0.5 * area * (lateral * s2 + self.k**2 * c2) * cosine**2
+            )
+            / (self.omega**2 * self.rho),
+            "momentumZ": (
+                self.k / self.omega * 4.0 / (self.kx * self.ky) * c1 * cosine
+            ),
+        }
+
+
+def exact_waves(parameters, medium, manifest, equations, simulations):
+    """The exact solution of the wave that a case starts from, one per
+    simulation of the run, and the energies of each by the names of the energy
+    output, as functions of the time. The mesh of the case is that of
+    `manifest`, and its medium the homogeneous one of `medium`."""
+    import numpy as np
+
+    rho, lam = float(medium["rho"]), float(medium["lambda"])
+    mu = float(medium.get("mu", 0.0))
+    solid = equations != "acoustic"
+    size = np.array(manifest["spec"]["size"], dtype=float)
+    jacobians = (
+        _elastic_jacobians(rho, mu, lam) if solid else _acoustic_jacobians(rho, lam)
+    )
+    initial = parameters.get("IniCondition", "cICType").strip("'\"").lower()
+
+    def vector(name):
+        value = parameters.get("IniCondition", name)
+        return None if value is None else [float(v) for v in value.strip("'\"").split()]
+
+    if initial.startswith("ocean_"):
+        gravity = float(parameters.get("equations", "GravitationalAcceleration"))
+        mode = OceanMode(int(initial[-1]), rho, lam, gravity, size, solid)
+        return [(mode, mode.energies)] * simulations
+    if initial == "travelling":
+        amplitudes = {
+            index: value for index, value in enumerate(vector("ampField")) if value
+        }
+        wave = PlanarWave(
+            jacobians,
+            vector("kVec"),
+            amplitudes,
+            origin=vector("origin"),
+            phase=0.5 * np.pi,
+            pulse=True,
+        )
+        return [(wave, None)] * simulations
+    if initial == "planarwave":
+        # the modes that Planarwave sets up: P against k in a fluid of the
+        # acoustic configurations, P along k in one of the elastic ones, with
+        # S2 against k in a solid
+        modes = {0: 1.0} if not solid else {1: 1.0, -1: 1.0} if mu > 0.0 else {-1: 1.0}
+        volume = float(np.prod(size))
+        waves = []
+        for simulation in range(simulations):
+            phase = 2.0 * np.pi * simulation / simulations
+            wave = PlanarWave(jacobians, vector("kVec"), modes, phase=phase)
+
+            def energies(times, wave=wave):
+                states = wave.amplitudes(times)
+                if mu > 0.0:
+                    kinetic, strain = _wave_energies(states, rho, mu, lam, volume)
+                    return {
+                        "elastic_kinetic_energy": kinetic,
+                        "elastic_strain_energy": strain,
+                    }
+                speed = np.sum(np.abs(states[:, wave.first_velocity :]) ** 2, axis=1)
+                return {
+                    "acoustic_kinetic_energy": 0.25 * rho * volume * speed,
+                    "acoustic_potential_energy": (
+                        0.25 / lam * volume * np.abs(states[:, 0]) ** 2
+                    ),
+                }
+
+            waves.append((wave, energies))
+        return waves
+    raise SystemExit(f"no exact wave for the initial condition {initial}")
+
+
+def _command_wave(args):
+    """Hold the receivers of a wave, with the rotation and the strain rate where
+    the case writes them, and its energies against its exact solution (see
+    exact_waves)."""
+    import fault1d
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = case["capabilities"]
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    medium = dict(materials.get(None, {}))
+    medium.update(materials.get(1, {}))
+    equations = capabilities["equations"]
+    simulations = simulation_count(parameters, capabilities)
+    waves = exact_waves(parameters, medium, manifest, equations, simulations)
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+
+    stresses = (
+        ["pprime"]
+        if equations == "acoustic"
+        else [f"s_{c}" for c in ("xx", "yy", "zz", "xy", "yz", "xz")]
+    )
+    # the columns of the receivers by what they are judged as, and the exact
+    # values in their order
+    velocities = ["v1", "v2", "v3"]
+    rotations = ["rot1", "rot2", "rot3"]
+    strain_rates = ["epsxx", "epsxy", "epsxz", "epsyy", "epsyz", "epszz"]
+    pairs = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))
+    errors, scales = {}, {}
+
+    def compare(kind, recorded, exact, scale=None):
+        scale = float(np.max(np.abs(exact if scale is None else scale)))
+        errors[kind] = _larger(
+            errors.get(kind, 0.0), float(np.max(np.abs(recorded - exact)))
+        )
+        scales[kind] = max(scales.get(kind, 0.0), scale)
+
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        point = np.array([float(header[f"x{axis}"][0]) for axis in (1, 2, 3)])
+        times = rows[:, names.index("Time")]
+
+        def recorded(columns, simulation):
+            return rows[:, [columns_of(names, name)[simulation] for name in columns]]
+
+        derived = {quantity_of(name) for name in names}
+        for simulation, (wave, _) in enumerate(waves):
+            state = wave.state(times, point)
+            stress, velocity = state[:, : len(stresses)], state[:, len(stresses) :]
+            compare("stress", recorded(stresses, simulation), stress)
+            compare("velocity", recorded(velocities, simulation), velocity)
+            if wave.kinks:
+                continue
+            gradient = wave.velocity_gradient(times, point)
+            if "rot1" in derived:
+                rotation = np.stack(
+                    [
+                        gradient[:, 2, 1] - gradient[:, 1, 2],
+                        gradient[:, 0, 2] - gradient[:, 2, 0],
+                        gradient[:, 1, 0] - gradient[:, 0, 1],
+                    ],
+                    axis=1,
+                )
+                # a P wave does not rotate: relative to the gradient all the same
+                compare("rotation", recorded(rotations, simulation), rotation, gradient)
+            if "epsxx" in derived:
+                symmetric = 0.5 * (gradient + gradient.transpose(0, 2, 1))
+                strain_rate = np.stack([symmetric[:, i, j] for i, j in pairs], axis=1)
+                compare("strain-rate", recorded(strain_rates, simulation), strain_rate)
+
+    if energy_file(work, prefix).exists():
+        written = read_energies(energy_file(work, prefix))
+        for simulation, (_, energies) in enumerate(waves):
+            if energies is None:
+                raise SystemExit(
+                    "the energies of this wave have no exact solution here"
+                )
+            for name in energies(np.zeros(1)):
+                if (name, simulation) not in written:
+                    raise SystemExit(f"the energy output holds no {name}")
+                times, values = map(np.asarray, written[(name, simulation)])
+                compare(f"energy-{name}", values, energies(times)[name])
+
+    deviations = {kind: error / scales[kind] for kind, error in errors.items()}
+    # the case itself has a key in the same table, for the errors that SeisSol reports
+    key = "{}/{}/o{}/{}".format(
+        result["name"], equations, capabilities["order"], capabilities["precision"]
+    )
+    if capabilities["fused"] > 1:
+        key += "/s{}".format(capabilities["fused"])
+    problems = judge_deviations(args.thresholds, key, deviations, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
 # outputs against receivers
 # --------------------------------------------------------------------------
 
@@ -4457,6 +4856,21 @@ def main(argv=None):
         help="print the deviations in a form that can be pasted into the table",
     )
     plastic.set_defaults(func=_command_plastic)
+
+    wave = commands.add_parser("wave", help="hold a wave against its exact solution")
+    wave.add_argument("--name", required=True)
+    wave.add_argument("--case-result", required=True)
+    wave.add_argument("--work", required=True)
+    wave.add_argument("--mesh-manifest", required=True)
+    wave.add_argument("--thresholds", required=True)
+    wave.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    wave.add_argument("--result")
+    wave.set_defaults(func=_command_wave)
 
     outputs = commands.add_parser(
         "outputs",

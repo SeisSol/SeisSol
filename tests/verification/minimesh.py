@@ -303,6 +303,40 @@ PRESETS = {
         size=(200.0, 100.0, 100.0),
         boundary=(("all", 5),),
     ),
+    # the ocean of the scenarios Ocean_0 to Ocean_2, in their units (km and s):
+    # one kilometre deep, with the surface at z = 0. The modes have no pressure
+    # at the four sides, which free surfaces give them, and gravity acts at the
+    # surface. No boundary condition of SeisSol holds back the flow through the
+    # rigid bottom; it takes the exact solution, or an easi map that mirrors
+    # the vertical velocity.
+    "ocean96": Spec(
+        name="ocean96",
+        cells=(4, 4, 1),
+        size=(10.0, 10.0, 1.0),
+        origin=(0.0, 0.0, -1.0),
+        boundary=(("all", 1), ("zmin", 7), ("zmax", 2)),
+    ),
+    # one wavelength of the Scholte wave of its scenario, along x, about the
+    # plane z = 0 between a solid below, group 1, and a fluid above, group 2.
+    # The wave decays away from the plane, to a fifth at the top and the bottom,
+    # which take the exact solution.
+    "scholte108": Spec(
+        name="scholte108",
+        cells=(3, 3, 2),
+        size=(1.0 / 1.406466352506808, 1.0 / 1.406466352506808, 0.5),
+        boundary=(("zmin", 7), ("zmax", 7)),
+        group_splits=(("z", None),),
+        periodic=(True, True, False),
+    ),
+    # a fluid below the plane z = 0, group 1, and a solid above it, group 2, for
+    # the scenario of Snell's law: the wave comes from below, and the exact
+    # solution holds at all sides.
+    "snell48": Spec(
+        name="snell48",
+        size=(1.0, 1.0, 1.0),
+        boundary=(("all", 7),),
+        group_splits=(("z", None),),
+    ),
 }
 
 # The meshes above number their vertices along the lattice, which puts every

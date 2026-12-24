@@ -1,0 +1,846 @@
+{
+  "comment": [
+    "Thresholds for the waves with an exact solution, keyed by case and build",
+    "configuration. The keys of the cases themselves have the errors that",
+    "SeisSol reports against its analytical solution at the end of the run,",
+    "over the whole volume. The keys exact-... have those of the receivers and",
+    "of the energies during the run, against the solution that run_case.py wave",
+    "computes (see there and seissol_add_wave), relative to the largest value",
+    "of each.",
+    "They are 1.5 times the largest error measured with GCC 13 and GCC 16 for",
+    "hsw and on an NVIDIA GPU, rounded up to two digits. In single precision,",
+    "they are 4 times that error where it is more than 1.2 times the one in",
+    "double precision, so that rounding sets it; and never below those in",
+    "double precision, nor below 2e-5. Rounding has the largest effect on the",
+    "gravity wave of the ocean with the elastic equations: nothing holds the",
+    "shear stress of the water there, so that it drifts."
+  ],
+  "entries": {
+    "exact-wave-ocean0/elastic/o3/double/s32": {
+      "energy-acoustic_kinetic_energy": 3.8e-05,
+      "energy-acoustic_potential_energy": 0.0082,
+      "energy-gravitational_potential_energy": 1.4e-05,
+      "energy-momentumZ": 0.00036,
+      "rotation": 0.038,
+      "strain-rate": 0.047,
+      "stress": 0.038,
+      "velocity": 0.0026
+    },
+    "exact-wave-ocean0/elastic/o3/double/s8": {
+      "energy-acoustic_kinetic_energy": 3.8e-05,
+      "energy-acoustic_potential_energy": 0.0082,
+      "energy-gravitational_potential_energy": 1.4e-05,
+      "energy-momentumZ": 0.00036,
+      "rotation": 0.038,
+      "strain-rate": 0.047,
+      "stress": 0.038,
+      "velocity": 0.0026
+    },
+    "exact-wave-ocean0/elastic/o3/single/s8": {
+      "energy-acoustic_kinetic_energy": 3.8e-05,
+      "energy-acoustic_potential_energy": 0.0082,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 0.00036,
+      "rotation": 0.038,
+      "strain-rate": 0.047,
+      "stress": 0.038,
+      "velocity": 0.0026
+    },
+    "exact-wave-ocean0/elastic/o4/double": {
+      "energy-acoustic_kinetic_energy": 3.2e-07,
+      "energy-acoustic_potential_energy": 8.2e-05,
+      "energy-gravitational_potential_energy": 3.5e-06,
+      "energy-momentumZ": 1.6e-05,
+      "rotation": 0.004,
+      "strain-rate": 0.0021,
+      "stress": 0.0088,
+      "velocity": 0.00035
+    },
+    "exact-wave-ocean0/elastic/o4/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 8.2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.004,
+      "strain-rate": 0.0021,
+      "stress": 0.0088,
+      "velocity": 0.00035
+    },
+    "exact-wave-ocean0/elastic/o5/double": {
+      "energy-acoustic_kinetic_energy": 2.4e-09,
+      "energy-acoustic_potential_energy": 2.9e-06,
+      "energy-gravitational_potential_energy": 1.1e-07,
+      "energy-momentumZ": 5e-07,
+      "rotation": 0.0002,
+      "strain-rate": 0.00048,
+      "stress": 0.0011,
+      "velocity": 9.1e-06
+    },
+    "exact-wave-ocean0/elastic/o5/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.0002,
+      "strain-rate": 0.00048,
+      "stress": 0.0011,
+      "velocity": 2e-05
+    },
+    "exact-wave-ocean0/elastic/o6/double": {
+      "energy-acoustic_kinetic_energy": 4.8e-11,
+      "energy-acoustic_potential_energy": 7.9e-08,
+      "energy-gravitational_potential_energy": 6.3e-09,
+      "energy-momentumZ": 3.1e-08,
+      "rotation": 3.7e-05,
+      "strain-rate": 1.5e-05,
+      "stress": 4.3e-05,
+      "velocity": 1.2e-06
+    },
+    "exact-wave-ocean0/elastic/o6/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 4.1e-05,
+      "strain-rate": 5.7e-05,
+      "stress": 0.00017,
+      "velocity": 2e-05
+    },
+    "exact-wave-ocean0/acoustic/o4/double": {
+      "energy-acoustic_kinetic_energy": 3.2e-07,
+      "energy-acoustic_potential_energy": 8.2e-05,
+      "energy-gravitational_potential_energy": 3.5e-06,
+      "energy-momentumZ": 1.6e-05,
+      "rotation": 0.004,
+      "strain-rate": 0.0021,
+      "stress": 0.0088,
+      "velocity": 0.00035
+    },
+    "exact-wave-ocean0/acoustic/o4/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 8.2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.004,
+      "strain-rate": 0.0021,
+      "stress": 0.0088,
+      "velocity": 0.00035
+    },
+    "exact-wave-ocean0/acoustic/o6/double": {
+      "energy-acoustic_kinetic_energy": 4.8e-11,
+      "energy-acoustic_potential_energy": 7.9e-08,
+      "energy-gravitational_potential_energy": 6.3e-09,
+      "energy-momentumZ": 3.1e-08,
+      "rotation": 3.7e-05,
+      "strain-rate": 1.5e-05,
+      "stress": 4.3e-05,
+      "velocity": 1.2e-06
+    },
+    "exact-wave-ocean0/acoustic/o6/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 4.1e-05,
+      "strain-rate": 2e-05,
+      "stress": 4.9e-05,
+      "velocity": 2e-05
+    },
+    "wave-ocean0/elastic/o3/double/s32": {
+      "L2_rel": 0.019,
+      "LInf_rel": 0.051
+    },
+    "wave-ocean0/elastic/o3/double/s8": {
+      "L2_rel": 0.019,
+      "LInf_rel": 0.051
+    },
+    "wave-ocean0/elastic/o3/single/s8": {
+      "L2_rel": 0.019,
+      "LInf_rel": 0.051
+    },
+    "wave-ocean0/elastic/o4/double": {
+      "L2_rel": 0.0019,
+      "LInf_rel": 0.0066
+    },
+    "wave-ocean0/elastic/o4/single": {
+      "L2_rel": 0.0019,
+      "LInf_rel": 0.0066
+    },
+    "wave-ocean0/elastic/o5/double": {
+      "L2_rel": 0.00015,
+      "LInf_rel": 0.00062
+    },
+    "wave-ocean0/elastic/o5/single": {
+      "L2_rel": 0.00015,
+      "LInf_rel": 0.00062
+    },
+    "wave-ocean0/elastic/o6/double": {
+      "L2_rel": 9.6e-06,
+      "LInf_rel": 4.3e-05
+    },
+    "wave-ocean0/elastic/o6/single": {
+      "L2_rel": 0.00011,
+      "LInf_rel": 0.00087
+    },
+    "wave-ocean0/acoustic/o4/double": {
+      "L2_rel": 0.0019,
+      "LInf_rel": 0.0066
+    },
+    "wave-ocean0/acoustic/o4/single": {
+      "L2_rel": 0.0019,
+      "LInf_rel": 0.0066
+    },
+    "wave-ocean0/acoustic/o6/double": {
+      "L2_rel": 9.6e-06,
+      "LInf_rel": 4.3e-05
+    },
+    "wave-ocean0/acoustic/o6/single": {
+      "L2_rel": 4.9e-05,
+      "LInf_rel": 0.00015
+    },
+    "exact-wave-ocean1/elastic/o3/double/s32": {
+      "energy-acoustic_kinetic_energy": 0.015,
+      "energy-acoustic_potential_energy": 0.017,
+      "energy-gravitational_potential_energy": 0.018,
+      "energy-momentumZ": 0.0051,
+      "rotation": 0.047,
+      "strain-rate": 0.072,
+      "stress": 0.016,
+      "velocity": 0.034
+    },
+    "exact-wave-ocean1/elastic/o3/double/s8": {
+      "energy-acoustic_kinetic_energy": 0.015,
+      "energy-acoustic_potential_energy": 0.017,
+      "energy-gravitational_potential_energy": 0.018,
+      "energy-momentumZ": 0.0051,
+      "rotation": 0.047,
+      "strain-rate": 0.072,
+      "stress": 0.016,
+      "velocity": 0.034
+    },
+    "exact-wave-ocean1/elastic/o3/single/s8": {
+      "energy-acoustic_kinetic_energy": 0.015,
+      "energy-acoustic_potential_energy": 0.017,
+      "energy-gravitational_potential_energy": 0.018,
+      "energy-momentumZ": 0.0051,
+      "rotation": 0.047,
+      "strain-rate": 0.072,
+      "stress": 0.016,
+      "velocity": 0.034
+    },
+    "exact-wave-ocean1/elastic/o4/double": {
+      "energy-acoustic_kinetic_energy": 0.0002,
+      "energy-acoustic_potential_energy": 0.00029,
+      "energy-gravitational_potential_energy": 0.00058,
+      "energy-momentumZ": 0.00033,
+      "rotation": 0.0068,
+      "strain-rate": 0.019,
+      "stress": 0.0026,
+      "velocity": 0.0054
+    },
+    "exact-wave-ocean1/elastic/o4/single": {
+      "energy-acoustic_kinetic_energy": 0.0002,
+      "energy-acoustic_potential_energy": 0.00029,
+      "energy-gravitational_potential_energy": 0.00058,
+      "energy-momentumZ": 0.00033,
+      "rotation": 0.0068,
+      "strain-rate": 0.019,
+      "stress": 0.0026,
+      "velocity": 0.0054
+    },
+    "exact-wave-ocean1/elastic/o5/double": {
+      "energy-acoustic_kinetic_energy": 2.5e-05,
+      "energy-acoustic_potential_energy": 3.6e-05,
+      "energy-gravitational_potential_energy": 2.8e-05,
+      "energy-momentumZ": 9.8e-06,
+      "rotation": 0.0015,
+      "strain-rate": 0.0027,
+      "stress": 0.00023,
+      "velocity": 0.00066
+    },
+    "exact-wave-ocean1/elastic/o5/single": {
+      "energy-acoustic_kinetic_energy": 2.5e-05,
+      "energy-acoustic_potential_energy": 3.6e-05,
+      "energy-gravitational_potential_energy": 2.8e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.0015,
+      "strain-rate": 0.0027,
+      "stress": 0.00023,
+      "velocity": 0.00066
+    },
+    "exact-wave-ocean1/elastic/o6/double": {
+      "energy-acoustic_kinetic_energy": 1.2e-06,
+      "energy-acoustic_potential_energy": 1.2e-06,
+      "energy-gravitational_potential_energy": 1.4e-06,
+      "energy-momentumZ": 7.5e-07,
+      "rotation": 0.00013,
+      "strain-rate": 0.00021,
+      "stress": 3.1e-05,
+      "velocity": 4.7e-05
+    },
+    "exact-wave-ocean1/elastic/o6/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.00013,
+      "strain-rate": 0.00021,
+      "stress": 3.1e-05,
+      "velocity": 4.7e-05
+    },
+    "exact-wave-ocean1/acoustic/o4/double": {
+      "energy-acoustic_kinetic_energy": 0.0002,
+      "energy-acoustic_potential_energy": 0.00029,
+      "energy-gravitational_potential_energy": 0.00058,
+      "energy-momentumZ": 0.00033,
+      "rotation": 0.0068,
+      "strain-rate": 0.019,
+      "stress": 0.0026,
+      "velocity": 0.0054
+    },
+    "exact-wave-ocean1/acoustic/o4/single": {
+      "energy-acoustic_kinetic_energy": 0.0002,
+      "energy-acoustic_potential_energy": 0.00029,
+      "energy-gravitational_potential_energy": 0.00058,
+      "energy-momentumZ": 0.00033,
+      "rotation": 0.0068,
+      "strain-rate": 0.019,
+      "stress": 0.0026,
+      "velocity": 0.0054
+    },
+    "exact-wave-ocean1/acoustic/o6/double": {
+      "energy-acoustic_kinetic_energy": 1.2e-06,
+      "energy-acoustic_potential_energy": 1.2e-06,
+      "energy-gravitational_potential_energy": 1.4e-06,
+      "energy-momentumZ": 7.5e-07,
+      "rotation": 0.00013,
+      "strain-rate": 0.00021,
+      "stress": 3.1e-05,
+      "velocity": 4.7e-05
+    },
+    "exact-wave-ocean1/acoustic/o6/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "energy-gravitational_potential_energy": 2e-05,
+      "energy-momentumZ": 2e-05,
+      "rotation": 0.00013,
+      "strain-rate": 0.00021,
+      "stress": 3.1e-05,
+      "velocity": 4.7e-05
+    },
+    "wave-ocean1/elastic/o3/double/s32": {
+      "L2_rel": 0.061,
+      "LInf_rel": 0.22
+    },
+    "wave-ocean1/elastic/o3/double/s8": {
+      "L2_rel": 0.061,
+      "LInf_rel": 0.22
+    },
+    "wave-ocean1/elastic/o3/single/s8": {
+      "L2_rel": 0.061,
+      "LInf_rel": 0.22
+    },
+    "wave-ocean1/elastic/o4/double": {
+      "L2_rel": 0.0086,
+      "LInf_rel": 0.047
+    },
+    "wave-ocean1/elastic/o4/single": {
+      "L2_rel": 0.0086,
+      "LInf_rel": 0.047
+    },
+    "wave-ocean1/elastic/o5/double": {
+      "L2_rel": 0.0011,
+      "LInf_rel": 0.011
+    },
+    "wave-ocean1/elastic/o5/single": {
+      "L2_rel": 0.0011,
+      "LInf_rel": 0.011
+    },
+    "wave-ocean1/elastic/o6/double": {
+      "L2_rel": 0.00012,
+      "LInf_rel": 0.0016
+    },
+    "wave-ocean1/elastic/o6/single": {
+      "L2_rel": 0.00012,
+      "LInf_rel": 0.0016
+    },
+    "wave-ocean1/acoustic/o4/double": {
+      "L2_rel": 0.0086,
+      "LInf_rel": 0.047
+    },
+    "wave-ocean1/acoustic/o4/single": {
+      "L2_rel": 0.0086,
+      "LInf_rel": 0.047
+    },
+    "wave-ocean1/acoustic/o6/double": {
+      "L2_rel": 0.00012,
+      "LInf_rel": 0.0016
+    },
+    "wave-ocean1/acoustic/o6/single": {
+      "L2_rel": 0.00012,
+      "LInf_rel": 0.0016
+    },
+    "exact-wave-ocean2/elastic/o3/double/s32": {
+      "energy-acoustic_kinetic_energy": 0.59,
+      "energy-acoustic_potential_energy": 0.62,
+      "energy-gravitational_potential_energy": 0.56,
+      "energy-momentumZ": 0.3,
+      "rotation": 0.29,
+      "strain-rate": 0.98,
+      "stress": 0.82,
+      "velocity": 0.36
+    },
+    "exact-wave-ocean2/elastic/o3/double/s8": {
+      "energy-acoustic_kinetic_energy": 0.59,
+      "energy-acoustic_potential_energy": 0.62,
+      "energy-gravitational_potential_energy": 0.56,
+      "energy-momentumZ": 0.3,
+      "rotation": 0.29,
+      "strain-rate": 0.98,
+      "stress": 0.82,
+      "velocity": 0.36
+    },
+    "exact-wave-ocean2/elastic/o3/single/s8": {
+      "energy-acoustic_kinetic_energy": 0.59,
+      "energy-acoustic_potential_energy": 0.62,
+      "energy-gravitational_potential_energy": 0.56,
+      "energy-momentumZ": 0.3,
+      "rotation": 0.29,
+      "strain-rate": 0.98,
+      "stress": 0.82,
+      "velocity": 0.36
+    },
+    "exact-wave-ocean2/elastic/o4/double": {
+      "energy-acoustic_kinetic_energy": 0.13,
+      "energy-acoustic_potential_energy": 0.14,
+      "energy-gravitational_potential_energy": 0.093,
+      "energy-momentumZ": 0.055,
+      "rotation": 0.073,
+      "strain-rate": 0.42,
+      "stress": 0.22,
+      "velocity": 0.089
+    },
+    "exact-wave-ocean2/elastic/o4/single": {
+      "energy-acoustic_kinetic_energy": 0.13,
+      "energy-acoustic_potential_energy": 0.14,
+      "energy-gravitational_potential_energy": 0.093,
+      "energy-momentumZ": 0.055,
+      "rotation": 0.073,
+      "strain-rate": 0.42,
+      "stress": 0.22,
+      "velocity": 0.089
+    },
+    "exact-wave-ocean2/elastic/o5/double": {
+      "energy-acoustic_kinetic_energy": 0.017,
+      "energy-acoustic_potential_energy": 0.018,
+      "energy-gravitational_potential_energy": 0.013,
+      "energy-momentumZ": 0.0043,
+      "rotation": 0.045,
+      "strain-rate": 0.11,
+      "stress": 0.052,
+      "velocity": 0.025
+    },
+    "exact-wave-ocean2/elastic/o5/single": {
+      "energy-acoustic_kinetic_energy": 0.017,
+      "energy-acoustic_potential_energy": 0.018,
+      "energy-gravitational_potential_energy": 0.013,
+      "energy-momentumZ": 0.0043,
+      "rotation": 0.045,
+      "strain-rate": 0.11,
+      "stress": 0.052,
+      "velocity": 0.025
+    },
+    "exact-wave-ocean2/elastic/o6/double": {
+      "energy-acoustic_kinetic_energy": 0.00057,
+      "energy-acoustic_potential_energy": 0.00059,
+      "energy-gravitational_potential_energy": 0.00073,
+      "energy-momentumZ": 0.00038,
+      "rotation": 0.005,
+      "strain-rate": 0.026,
+      "stress": 0.0073,
+      "velocity": 0.0062
+    },
+    "exact-wave-ocean2/elastic/o6/single": {
+      "energy-acoustic_kinetic_energy": 0.00057,
+      "energy-acoustic_potential_energy": 0.00059,
+      "energy-gravitational_potential_energy": 0.00073,
+      "energy-momentumZ": 0.00038,
+      "rotation": 0.005,
+      "strain-rate": 0.026,
+      "stress": 0.0073,
+      "velocity": 0.0062
+    },
+    "exact-wave-ocean2/acoustic/o4/double": {
+      "energy-acoustic_kinetic_energy": 0.13,
+      "energy-acoustic_potential_energy": 0.14,
+      "energy-gravitational_potential_energy": 0.093,
+      "energy-momentumZ": 0.055,
+      "rotation": 0.073,
+      "strain-rate": 0.42,
+      "stress": 0.22,
+      "velocity": 0.089
+    },
+    "exact-wave-ocean2/acoustic/o4/single": {
+      "energy-acoustic_kinetic_energy": 0.13,
+      "energy-acoustic_potential_energy": 0.14,
+      "energy-gravitational_potential_energy": 0.093,
+      "energy-momentumZ": 0.055,
+      "rotation": 0.073,
+      "strain-rate": 0.42,
+      "stress": 0.22,
+      "velocity": 0.089
+    },
+    "exact-wave-ocean2/acoustic/o6/double": {
+      "energy-acoustic_kinetic_energy": 0.00057,
+      "energy-acoustic_potential_energy": 0.00059,
+      "energy-gravitational_potential_energy": 0.00073,
+      "energy-momentumZ": 0.00038,
+      "rotation": 0.005,
+      "strain-rate": 0.026,
+      "stress": 0.0073,
+      "velocity": 0.0062
+    },
+    "exact-wave-ocean2/acoustic/o6/single": {
+      "energy-acoustic_kinetic_energy": 0.00057,
+      "energy-acoustic_potential_energy": 0.00059,
+      "energy-gravitational_potential_energy": 0.00073,
+      "energy-momentumZ": 0.00038,
+      "rotation": 0.005,
+      "strain-rate": 0.026,
+      "stress": 0.0073,
+      "velocity": 0.0062
+    },
+    "wave-ocean2/elastic/o3/double/s32": {
+      "L2_rel": 1.5,
+      "LInf_rel": 3.1
+    },
+    "wave-ocean2/elastic/o3/double/s8": {
+      "L2_rel": 1.5,
+      "LInf_rel": 3.1
+    },
+    "wave-ocean2/elastic/o3/single/s8": {
+      "L2_rel": 1.5,
+      "LInf_rel": 3.1
+    },
+    "wave-ocean2/elastic/o4/double": {
+      "L2_rel": 0.62,
+      "LInf_rel": 2.1
+    },
+    "wave-ocean2/elastic/o4/single": {
+      "L2_rel": 0.62,
+      "LInf_rel": 2.1
+    },
+    "wave-ocean2/elastic/o5/double": {
+      "L2_rel": 0.17,
+      "LInf_rel": 1.3
+    },
+    "wave-ocean2/elastic/o5/single": {
+      "L2_rel": 0.17,
+      "LInf_rel": 1.3
+    },
+    "wave-ocean2/elastic/o6/double": {
+      "L2_rel": 0.039,
+      "LInf_rel": 0.47
+    },
+    "wave-ocean2/elastic/o6/single": {
+      "L2_rel": 0.039,
+      "LInf_rel": 0.47
+    },
+    "wave-ocean2/acoustic/o4/double": {
+      "L2_rel": 0.62,
+      "LInf_rel": 2.1
+    },
+    "wave-ocean2/acoustic/o4/single": {
+      "L2_rel": 0.62,
+      "LInf_rel": 2.1
+    },
+    "wave-ocean2/acoustic/o6/double": {
+      "L2_rel": 0.039,
+      "LInf_rel": 0.47
+    },
+    "wave-ocean2/acoustic/o6/single": {
+      "L2_rel": 0.039,
+      "LInf_rel": 0.47
+    },
+    "exact-wave-planar/elastic/o3/double/s32": {
+      "energy-elastic_kinetic_energy": 0.15,
+      "energy-elastic_strain_energy": 0.17,
+      "rotation": 0.71,
+      "strain-rate": 0.51,
+      "stress": 0.18,
+      "velocity": 0.12
+    },
+    "exact-wave-planar/elastic/o3/double/s8": {
+      "energy-elastic_kinetic_energy": 0.15,
+      "energy-elastic_strain_energy": 0.17,
+      "rotation": 0.69,
+      "strain-rate": 0.51,
+      "stress": 0.18,
+      "velocity": 0.12
+    },
+    "exact-wave-planar/elastic/o3/single/s8": {
+      "energy-elastic_kinetic_energy": 0.15,
+      "energy-elastic_strain_energy": 0.17,
+      "rotation": 0.69,
+      "strain-rate": 0.51,
+      "stress": 0.18,
+      "velocity": 0.12
+    },
+    "exact-wave-planar/elastic/o4/double": {
+      "energy-elastic_kinetic_energy": 0.013,
+      "energy-elastic_strain_energy": 0.015,
+      "rotation": 0.18,
+      "strain-rate": 0.16,
+      "stress": 0.023,
+      "velocity": 0.029
+    },
+    "exact-wave-planar/elastic/o4/single": {
+      "energy-elastic_kinetic_energy": 0.013,
+      "energy-elastic_strain_energy": 0.015,
+      "rotation": 0.18,
+      "strain-rate": 0.16,
+      "stress": 0.023,
+      "velocity": 0.029
+    },
+    "exact-wave-planar/elastic/o5/double": {
+      "energy-elastic_kinetic_energy": 0.00059,
+      "energy-elastic_strain_energy": 0.00079,
+      "rotation": 0.03,
+      "strain-rate": 0.018,
+      "stress": 0.0053,
+      "velocity": 0.0043
+    },
+    "exact-wave-planar/elastic/o5/single": {
+      "energy-elastic_kinetic_energy": 0.00059,
+      "energy-elastic_strain_energy": 0.00079,
+      "rotation": 0.03,
+      "strain-rate": 0.018,
+      "stress": 0.0053,
+      "velocity": 0.0043
+    },
+    "exact-wave-planar/elastic/o6/double": {
+      "energy-elastic_kinetic_energy": 3.8e-05,
+      "energy-elastic_strain_energy": 3.3e-05,
+      "rotation": 0.0032,
+      "strain-rate": 0.0051,
+      "stress": 0.00075,
+      "velocity": 0.00054
+    },
+    "exact-wave-planar/elastic/o6/single": {
+      "energy-elastic_kinetic_energy": 3.8e-05,
+      "energy-elastic_strain_energy": 3.4e-05,
+      "rotation": 0.0032,
+      "strain-rate": 0.0051,
+      "stress": 0.00075,
+      "velocity": 0.00054
+    },
+    "exact-wave-planar/acoustic/o4/double": {
+      "energy-acoustic_kinetic_energy": 0.002,
+      "energy-acoustic_potential_energy": 0.0054,
+      "rotation": 0.17,
+      "strain-rate": 0.37,
+      "stress": 0.0095,
+      "velocity": 0.029
+    },
+    "exact-wave-planar/acoustic/o4/single": {
+      "energy-acoustic_kinetic_energy": 0.002,
+      "energy-acoustic_potential_energy": 0.0054,
+      "rotation": 0.17,
+      "strain-rate": 0.37,
+      "stress": 0.0095,
+      "velocity": 0.029
+    },
+    "exact-wave-planar/acoustic/o6/double": {
+      "energy-acoustic_kinetic_energy": 1.9e-06,
+      "energy-acoustic_potential_energy": 9.2e-07,
+      "rotation": 0.0021,
+      "strain-rate": 0.011,
+      "stress": 0.00048,
+      "velocity": 0.00058
+    },
+    "exact-wave-planar/acoustic/o6/single": {
+      "energy-acoustic_kinetic_energy": 2e-05,
+      "energy-acoustic_potential_energy": 2e-05,
+      "rotation": 0.0021,
+      "strain-rate": 0.011,
+      "stress": 0.00048,
+      "velocity": 0.00058
+    },
+    "wave-planar/elastic/o3/double/s32": {
+      "L2_rel": 0.67,
+      "LInf_rel": 2.8
+    },
+    "wave-planar/elastic/o3/double/s8": {
+      "L2_rel": 0.67,
+      "LInf_rel": 2.8
+    },
+    "wave-planar/elastic/o3/single/s8": {
+      "L2_rel": 0.67,
+      "LInf_rel": 2.8
+    },
+    "wave-planar/elastic/o4/double": {
+      "L2_rel": 0.19,
+      "LInf_rel": 1.2
+    },
+    "wave-planar/elastic/o4/single": {
+      "L2_rel": 0.19,
+      "LInf_rel": 1.2
+    },
+    "wave-planar/elastic/o5/double": {
+      "L2_rel": 0.041,
+      "LInf_rel": 0.36
+    },
+    "wave-planar/elastic/o5/single": {
+      "L2_rel": 0.041,
+      "LInf_rel": 0.36
+    },
+    "wave-planar/elastic/o6/double": {
+      "L2_rel": 0.007,
+      "LInf_rel": 0.093
+    },
+    "wave-planar/elastic/o6/single": {
+      "L2_rel": 0.007,
+      "LInf_rel": 0.093
+    },
+    "wave-planar/acoustic/o4/double": {
+      "L2_rel": 0.052,
+      "LInf_rel": 0.54
+    },
+    "wave-planar/acoustic/o4/single": {
+      "L2_rel": 0.052,
+      "LInf_rel": 0.54
+    },
+    "wave-planar/acoustic/o6/double": {
+      "L2_rel": 0.0017,
+      "LInf_rel": 0.046
+    },
+    "wave-planar/acoustic/o6/single": {
+      "L2_rel": 0.0017,
+      "LInf_rel": 0.046
+    },
+    "wave-scholte/elastic/o3/double/s32": {
+      "L2_rel": 0.2,
+      "LInf_rel": 0.67
+    },
+    "wave-scholte/elastic/o3/double/s8": {
+      "L2_rel": 0.2,
+      "LInf_rel": 0.67
+    },
+    "wave-scholte/elastic/o3/single/s8": {
+      "L2_rel": 0.2,
+      "LInf_rel": 0.67
+    },
+    "wave-scholte/elastic/o4/double": {
+      "L2_rel": 0.042,
+      "LInf_rel": 0.19
+    },
+    "wave-scholte/elastic/o4/single": {
+      "L2_rel": 0.042,
+      "LInf_rel": 0.19
+    },
+    "wave-scholte/elastic/o5/double": {
+      "L2_rel": 0.0068,
+      "LInf_rel": 0.035
+    },
+    "wave-scholte/elastic/o5/single": {
+      "L2_rel": 0.0068,
+      "LInf_rel": 0.035
+    },
+    "wave-scholte/elastic/o6/double": {
+      "L2_rel": 0.00092,
+      "LInf_rel": 0.0084
+    },
+    "wave-scholte/elastic/o6/single": {
+      "L2_rel": 0.00092,
+      "LInf_rel": 0.0084
+    },
+    "wave-snell/elastic/o3/double/s32": {
+      "L2_rel": 0.39,
+      "LInf_rel": 2.7
+    },
+    "wave-snell/elastic/o3/double/s8": {
+      "L2_rel": 0.39,
+      "LInf_rel": 2.7
+    },
+    "wave-snell/elastic/o3/single/s8": {
+      "L2_rel": 0.39,
+      "LInf_rel": 2.7
+    },
+    "wave-snell/elastic/o4/double": {
+      "L2_rel": 0.082,
+      "LInf_rel": 0.67
+    },
+    "wave-snell/elastic/o4/single": {
+      "L2_rel": 0.082,
+      "LInf_rel": 0.67
+    },
+    "wave-snell/elastic/o5/double": {
+      "L2_rel": 0.014,
+      "LInf_rel": 0.21
+    },
+    "wave-snell/elastic/o5/single": {
+      "L2_rel": 0.014,
+      "LInf_rel": 0.21
+    },
+    "wave-snell/elastic/o6/double": {
+      "L2_rel": 0.0024,
+      "LInf_rel": 0.049
+    },
+    "wave-snell/elastic/o6/single": {
+      "L2_rel": 0.0024,
+      "LInf_rel": 0.049
+    },
+    "exact-wave-travelling/elastic/o3/double/s32": {
+      "stress": 0.19,
+      "velocity": 0.16
+    },
+    "exact-wave-travelling/elastic/o3/double/s8": {
+      "stress": 0.19,
+      "velocity": 0.16
+    },
+    "exact-wave-travelling/elastic/o3/single/s8": {
+      "stress": 0.19,
+      "velocity": 0.16
+    },
+    "exact-wave-travelling/elastic/o4/double": {
+      "stress": 0.086,
+      "velocity": 0.073
+    },
+    "exact-wave-travelling/elastic/o4/single": {
+      "stress": 0.086,
+      "velocity": 0.073
+    },
+    "exact-wave-travelling/elastic/o5/double": {
+      "stress": 0.064,
+      "velocity": 0.061
+    },
+    "exact-wave-travelling/elastic/o5/single": {
+      "stress": 0.064,
+      "velocity": 0.061
+    },
+    "exact-wave-travelling/elastic/o6/double": {
+      "stress": 0.052,
+      "velocity": 0.048
+    },
+    "exact-wave-travelling/elastic/o6/single": {
+      "stress": 0.052,
+      "velocity": 0.048
+    },
+    "exact-wave-travelling-acoustic/acoustic/o4/double": {
+      "stress": 0.0028,
+      "velocity": 0.0064
+    },
+    "exact-wave-travelling-acoustic/acoustic/o4/single": {
+      "stress": 0.0028,
+      "velocity": 0.0064
+    },
+    "exact-wave-travelling-acoustic/acoustic/o6/double": {
+      "stress": 0.00089,
+      "velocity": 0.0012
+    },
+    "exact-wave-travelling-acoustic/acoustic/o6/single": {
+      "stress": 0.00089,
+      "velocity": 0.0012
+    }
+  }
+}

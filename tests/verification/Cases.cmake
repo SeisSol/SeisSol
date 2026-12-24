@@ -1916,3 +1916,87 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# ---------------------------------------------------------------------------
+# Waves with an exact solution, apart from the planar wave of the convergence
+# cases (seissol_add_wave). They hold what no periodic mesh reaches: the
+# analytical boundary condition, the free surface with gravity, the interface
+# of a solid and a fluid, and the derived quantities of the receivers and the
+# energies of the water in the energy output. The thresholds of all of them are
+# in cases/thresholds-waves.json.
+# ---------------------------------------------------------------------------
+
+# The planar wave oblique to the mesh, with the rotation and the strain rate at
+# the receivers and with the energies, which the period of the mesh makes those
+# of a whole number of waves.
+seissol_add_wave(
+    NAME wave-planar
+    MESH periodic162
+    INITIAL Planarwave
+    STEPS 128
+    ANALYSIS
+    ENERGIES 9.765625e-04
+    REQUIRE equations=elastic|acoustic
+    SET "IniCondition.kVec=0.06283185307179587 0.06283185307179587 0.0")
+
+# A pulse of a P wave and one of an S wave, which are inside the mesh in part at
+# the start, enter through the boundary and leave through it.
+set(SEISSOL_PULSE
+    MESH skew48-analytical
+    INITIAL Travelling
+    STEPS 512
+    SET "IniCondition.kVec=0.028 0.014 -0.028" "IniCondition.origin=-40.0 -20.0 40.0")
+seissol_add_wave(
+    NAME wave-travelling
+    ${SEISSOL_PULSE} "IniCondition.ampField=0 0 0 0 0 0 0.5 0 1.0"
+    REQUIRE equations=elastic)
+seissol_add_wave(
+    NAME wave-travelling-acoustic
+    ${SEISSOL_PULSE} "IniCondition.ampField=0 0 0 1.0"
+    REQUIRE equations=acoustic)
+
+# The modes of an ocean over a rigid bottom: the gravity wave of its surface,
+# whose energy lies in the surface that it lifts, and two modes of sound, which
+# hardly move it.
+foreach (mode 0 1 2)
+  seissol_add_wave(
+      NAME wave-ocean${mode}
+      MESH ocean96
+      INITIAL Ocean_${mode}
+      STEPS 512
+      TIMESTEP 7.8125e-03
+      MATERIAL material-ocean.yaml
+      RECEIVERS receiver-ocean.dat
+      ANALYSIS
+      ENERGIES 0.125
+      REQUIRE equations=elastic|acoustic
+      SET "equations.GravitationalAcceleration=9.81e-3"
+      LABELS fsg)
+endforeach()
+
+# The Scholte wave along the interface of a solid and a fluid, and the wave that
+# meets such an interface at an angle, with the reflected one and the two that
+# it sends into the solid. Their exact solutions hold for the media of their
+# material files; the elastic configurations take the fluid as a solid without
+# shear modulus.
+foreach (scenario Scholte:scholte108 Snell:snell48)
+  string(REPLACE ":" ";" scenario ${scenario})
+  list(GET scenario 0 initial)
+  list(GET scenario 1 mesh)
+  string(TOLOWER ${initial} name)
+  seissol_add_minitest(
+      NAME wave-${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-${name}.yaml
+      STEPS 512
+      TIMESTEP 9.765625e-04
+      THRESHOLDS thresholds-waves.json
+      THRESHOLDS_BY case
+      REQUIRE equations=elastic
+      SET "IniCondition.cICType='${initial}'" "Output.RFileName='receiver-interface.dat'"
+      FILES receiver-interface.dat
+      ACTIVITY "v1:1e-3"
+      NO_SNAPSHOT
+      LABELS "waves;interaction")
+endforeach()
