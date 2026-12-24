@@ -2173,6 +2173,36 @@ foreach (flux godunov rusanov)
   seissol_add_damage_riemann(NAME damage-riemann-${flux} FLUX ${flux})
 endforeach()
 
+# A wave through two damaged solids, one with a quarter of the moduli of the other. At a face between
+# them, both sides damp with the weights of the Godunov flux between the two (see docs/damage.rst).
+# The companion whose cells may be curved, which takes the flux at the points of the face, does on
+# straight cells what its configuration does, to the rounding of the background stress.
+set(SEISSOL_DAMAGE_WAVE "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+                        "IniCondition.filename='inicondition-damage-wave.yaml'")
+foreach (order o4 o6)
+  foreach (variant "" -curved)
+    seissol_add_minitest(
+        NAME smoke-damage-contrast-${order}${variant}
+        MESH periodic324-halves
+        PARAMETERS wave.par
+        MATERIAL material-damage-contrast.yaml
+        STEPS 20
+        REQUIRE configuration=damage-${order}-f64 configurations=damage-${order}-f64-curved
+        SET ${SEISSOL_DAMAGE_WAVE} "equations.Configuration='damage-${order}-f64${variant}'"
+        FILES inicondition-damage-wave.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;damage")
+  endforeach()
+  seissol_add_comparison(
+      NAME identity-damage-contrast-${order}-curved
+      REFERENCE smoke-damage-contrast-${order}
+      CANDIDATE smoke-damage-contrast-${order}-curved
+      TOLERANCE 2e-8
+      SCALE vector
+      LABELS "identity;damage")
+endforeach()
+
 # A pre-stressed damaged solid whose boundaries hold the background stress of its initial strain
 # (heldbackground): the stress its cells transport is the perturbation of that background, a free
 # surface frees the perturbation alone, and a fault takes the background as its initial stress (see

@@ -153,12 +153,51 @@ inline Eigen::Matrix3d faceFrame(const Face& face) {
   return frame;
 }
 
+/// Checks that a face of a damaged cell of the configuration `Cfg` and the density `rho` adds the
+/// rate `rate` to its state that the traction `faceTraction` and the velocity `faceVelocity` at the
+/// face give: the rate of the velocity is minus the traction over the density, the one of the
+/// strain minus the symmetric gradient of the velocity, both times the scale of the face.
+template <typename Cfg>
+void checkFaceRate(const std::vector<double>& rate,
+                   const Face& face,
+                   double rho,
+                   const Eigen::Vector3d& faceTraction,
+                   const Eigen::Vector3d& faceVelocity) {
+  using Material = model::MaterialOf<Cfg>;
+  constexpr auto StrainRow = model::roleOffset(Material::PrimaryGroups, model::FaceRole::Traction);
+  constexpr auto VelocityRow =
+      model::roleOffset(Material::PrimaryGroups, model::FaceRole::Velocity);
+  const double faceScale = -2.0 * Surface / (6.0 * Volume);
+  const Eigen::Vector3d normal = faceFrame(face).row(0).transpose();
+  // the symmetric gradient of the velocity at the face, in Voigt order
+  const Eigen::Matrix3d gradient = faceVelocity * normal.transpose();
+  const Eigen::Matrix3d symmetric = 0.5 * (gradient + gradient.transpose());
+  const std::array<double, 6> strainRate{symmetric(0, 0),
+                                         symmetric(1, 1),
+                                         symmetric(2, 2),
+                                         symmetric(0, 1),
+                                         symmetric(1, 2),
+                                         symmetric(0, 2)};
+  const double strainScale = std::abs(faceScale) * faceVelocity.norm();
+  for (std::size_t i = 0; i < 6; ++i) {
+    CAPTURE(i);
+    CHECK(rate[StrainRow + i] ==
+          doctest::Approx(-faceScale * strainRate[i]).epsilon(1e-10).scale(strainScale));
+  }
+  const double velocityScale = std::abs(faceScale) * faceTraction.norm() / rho;
+  for (std::size_t i = 0; i < 3; ++i) {
+    CAPTURE(i);
+    CHECK(rate[VelocityRow + i] ==
+          doctest::Approx(-faceScale * faceTraction(static_cast<Eigen::Index>(i)) / rho)
+              .epsilon(1e-10)
+              .scale(velocityScale));
+  }
+}
+
 /// Checks that a coupled face of a damaged cell of the configuration `Cfg` towards a neighbor of
 /// the impedance `neighborImpedance` (in the coordinates of the face) and the conductance
-/// `conductance` applies the Godunov state between the two: the rate of the velocity is minus the
-/// traction at the face over the density, the one of the strain minus the symmetric gradient of the
-/// velocity at the face, both times the scale of the face. Returns the rate of the velocity in the
-/// coordinates of the face.
+/// `conductance` applies the Godunov state between the two (checkFaceRate). Returns the rate of the
+/// velocity in the coordinates of the face.
 template <typename Cfg>
 Eigen::Vector3d checkGodunovRate(const Eigen::Matrix4d& neighborImpedance,
                                  double conductance,
@@ -209,33 +248,10 @@ Eigen::Vector3d checkGodunovRate(const Eigen::Matrix4d& neighborImpedance,
   const Eigen::Vector3d faceTraction = frame.transpose() * state.head<3>();
   const Eigen::Vector3d faceVelocity = frame.transpose() * state.segment<3>(4);
 
-  const double faceScale = -2.0 * Surface / (6.0 * Volume);
-  constexpr auto StrainRow = model::roleOffset(Material::PrimaryGroups, model::FaceRole::Traction);
+  checkFaceRate<Cfg>(rate, face, material.rho, faceTraction, faceVelocity);
+
   constexpr auto VelocityRow =
       model::roleOffset(Material::PrimaryGroups, model::FaceRole::Velocity);
-  // the symmetric gradient of the velocity at the face, in Voigt order
-  const Eigen::Matrix3d gradient = faceVelocity * normal.transpose();
-  const Eigen::Matrix3d symmetric = 0.5 * (gradient + gradient.transpose());
-  const std::array<double, 6> strainRate{symmetric(0, 0),
-                                         symmetric(1, 1),
-                                         symmetric(2, 2),
-                                         symmetric(0, 1),
-                                         symmetric(1, 2),
-                                         symmetric(0, 2)};
-  const double strainScale = std::abs(faceScale) * faceVelocity.norm();
-  for (std::size_t i = 0; i < 6; ++i) {
-    CAPTURE(i);
-    CHECK(rate[StrainRow + i] ==
-          doctest::Approx(-faceScale * strainRate[i]).epsilon(1e-10).scale(strainScale));
-  }
-  const double velocityScale = std::abs(faceScale) * faceTraction.norm() / material.rho;
-  for (std::size_t i = 0; i < 3; ++i) {
-    CAPTURE(i);
-    CHECK(rate[VelocityRow + i] ==
-          doctest::Approx(-faceScale * faceTraction(static_cast<Eigen::Index>(i)) / material.rho)
-              .epsilon(1e-10)
-              .scale(velocityScale));
-  }
   Eigen::Vector3d velocityRate;
   for (std::size_t i = 0; i < 3; ++i) {
     velocityRate(static_cast<Eigen::Index>(i)) = rate[VelocityRow + i];
@@ -263,6 +279,7 @@ TEST_CASE(
                                        face.normal,
                                        face.tangent1,
                                        face.tangent2,
+                                       material,
                                        material,
                                        upwind.constant.data(),
                                        upwind.pressure.data(),
@@ -298,6 +315,103 @@ TEST_CASE(
       compare(upwind.constant, coupled.constant);
       compare(upwind.pressure, coupled.pressure);
       compare(upwind.shear, coupled.shear);
+    }
+  });
+}
+
+TEST_CASE("Both sides of a face between damaged cells of two materials find the same state") {
+  forEachConfig([&](auto cfg) {
+    using Cfg = decltype(cfg);
+    if constexpr (kernels::FluxSolverFromTable<Cfg> && std::is_same_v<Real<Cfg>, double>) {
+      CAPTURE(configName(configValue(configIdOf<Cfg>())));
+      using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
+      const auto material = damagecoupling::damagedMaterial();
+      auto soft = material;
+      soft.rho = 2100.0;
+      soft.lambda0 = 0.9e10;
+      soft.mu0 = 0.4e10;
+
+      // the face as the neighbor sees it: turned around the second tangent
+      const auto face = damagecoupling::generalFace();
+      auto turned = face;
+      for (std::size_t i = 0; i < 3; ++i) {
+        turned.normal[i] = -face.normal[i];
+        turned.tangent1[i] = -face.tangent1[i];
+      }
+
+      Eigen::Matrix<double, 6, 1> ownStress;
+      ownStress << 1.3e6, -2.1e6, 0.4e6, 0.9e6, -0.6e6, 1.7e6;
+      const Eigen::Vector3d ownVelocity(0.31, -0.12, 0.57);
+      Eigen::Matrix<double, 6, 1> neighborStress;
+      neighborStress << -0.7e6, 1.1e6, 2.3e6, -0.4e6, 0.8e6, -1.2e6;
+      const Eigen::Vector3d neighborVelocity(-0.22, 0.45, 0.09);
+      const auto own = damagecoupling::transported<Cfg>(ownStress, ownVelocity);
+      const auto neighbor = damagecoupling::transported<Cfg>(neighborStress, neighborVelocity);
+
+      // the speeds of a step, the larger ones of the two sides, lowered by the damage of either
+      const double softening = 0.8;
+      const double pressureSpeed =
+          softening * std::max(material.getPWaveSpeed(), soft.getPWaveSpeed());
+      const double shearSpeed =
+          softening * std::max(material.getSWaveSpeed(), soft.getSWaveSpeed());
+      const auto rateOf = [&](const damagecoupling::Face& side,
+                              const auto& ownMaterial,
+                              const auto& neighborMaterial,
+                              const std::vector<double>& ownTrace,
+                              const std::vector<double>& neighborTrace) {
+        damagecoupling::FacePair<Cfg> pair;
+        Setup::assembleTabulatedFaceFlux(FaceType::Regular,
+                                         0,
+                                         damagecoupling::Surface,
+                                         damagecoupling::Volume,
+                                         side.normal,
+                                         side.tangent1,
+                                         side.tangent2,
+                                         ownMaterial,
+                                         neighborMaterial,
+                                         pair.constant.data(),
+                                         pair.pressure.data(),
+                                         pair.shear.data(),
+                                         true);
+        return damagecoupling::faceRate<Cfg>(
+            pair, ownTrace, neighborTrace, pressureSpeed, shearSpeed);
+      };
+
+      // the state at the face, in its coordinates: the mean of the two sides, and the damping of
+      // the Godunov flux between the two undamaged materials, which the softening lowers
+      const auto frame = damagecoupling::faceFrame(face);
+      const Eigen::Vector3d normal = frame.row(0).transpose();
+      const Eigen::Vector3d tractions = frame * damagecoupling::traction(ownStress, normal);
+      const Eigen::Vector3d neighborTractions =
+          frame * damagecoupling::traction(neighborStress, normal);
+      const Eigen::Vector3d velocities = frame * ownVelocity;
+      const Eigen::Vector3d neighborVelocities = frame * neighborVelocity;
+      Eigen::Vector3d stateTraction = 0.5 * (tractions + neighborTractions);
+      Eigen::Vector3d stateVelocity = 0.5 * (velocities + neighborVelocities);
+      for (Eigen::Index i = 0; i < 3; ++i) {
+        const double impedance =
+            material.rho * (i == 0 ? material.getPWaveSpeed() : material.getSWaveSpeed());
+        const double softImpedance =
+            soft.rho * (i == 0 ? soft.getPWaveSpeed() : soft.getSWaveSpeed());
+        stateTraction(i) += softening * impedance * softImpedance / (impedance + softImpedance) *
+                            (neighborVelocities(i) - velocities(i));
+        stateVelocity(i) +=
+            softening / (impedance + softImpedance) * (neighborTractions(i) - tractions(i));
+      }
+      const Eigen::Vector3d faceTraction = frame.transpose() * stateTraction;
+      const Eigen::Vector3d faceVelocity = frame.transpose() * stateVelocity;
+
+      damagecoupling::checkFaceRate<Cfg>(rateOf(face, material, soft, own, neighbor),
+                                         face,
+                                         material.rho,
+                                         faceTraction,
+                                         faceVelocity);
+      // on the other side, the traction acts on the opposite normal
+      damagecoupling::checkFaceRate<Cfg>(rateOf(turned, soft, material, neighbor, own),
+                                         turned,
+                                         soft.rho,
+                                         -faceTraction,
+                                         faceVelocity);
     }
   });
 }

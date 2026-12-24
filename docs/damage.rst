@@ -360,6 +360,25 @@ a face here either, and the form is positive semi-definite for the energy of
 the system whatever pair of speeds it is given -- which is what keeps it sound
 once the damage has made the tangent anisotropic.
 
+At a face between two materials, the damping has the weights that the Godunov
+flux between the two undamaged materials gives it: with the impedances
+:math:`Z = \rho c` of a wave family on the two sides, a jump of the traction adds
+:math:`[\sigma] / (Z^+ + Z^-)` to the velocity at the face, and a jump of the
+velocity :math:`Z^+ Z^- / (Z^+ + Z^-) [v]` to the traction. Both cells so find the
+same traction and the same velocity there, without which the scheme gains energy
+at a contrast.
+
+The Rusanov flux damps the jump of the strain instead, but where the moduli jump,
+the exact strain does so as well. A uniform stress at rest there sends off a wave
+of some percent of it (0.5 % with twice the modulus on one side, 4 % with four
+times), which gets shorter with smaller cells, but not weaker. The scheme also
+gains energy at such a face: in a periodic box of cells of 17 m, half of them with
+twice the modulus of the others, a small wave has twice its energy after 4 s at
+order 4, and doubles it every second from then on. With 1.3 times the modulus, the
+energy falls for 20 s and then doubles every 12 s; with 1.1 times, it falls for all
+of the 80 s computed. A damaged solid with larger contrasts than that needs the
+Godunov flux.
+
 **An outflow face absorbs.** It takes the state at rest as the other side of its
 flux, as any face without a neighbour reads it, so what reaches it leaves through
 the dissipation of the flux, as at the absorbing boundary of a linear medium; with

@@ -754,6 +754,7 @@ COMPONENTS = (
     ("Ts0", "Td0"),
     ("v1", "v2", "v3"),
     ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
+    ("eps_xx", "eps_yy", "eps_zz", "eps_xy", "eps_yz", "eps_xz"),
 )
 
 

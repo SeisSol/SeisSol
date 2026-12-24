@@ -433,7 +433,7 @@ class DamageADERDG(NonLinearCK):
         surface Jacobian of the point in the place of the area of the face, and
         without 1 / J, which comes in through the weight); see traceCorrector. Which of the faces a face is
         -- with a neighbour, a free surface, an outflow -- and which flux it
-        dissipates with, the face says in eight scalars (curvedFaceKind).
+        dissipates with, the face says in nine scalars (curvedFaceKind).
 
         A cell of the companion that is straight-sided takes the same path,
         with a metric and a J that are the same at every point; it computes
@@ -462,17 +462,18 @@ class DamageADERDG(NonLinearCK):
         self.curvedWeight = Tensor("curvedWeight", (nodes,))
         self.curvedFaceNormal = Tensor("curvedFaceNormal", (faceNodes, 3))
         self.curvedFaceScale = Tensor("curvedFaceScale", (faceNodes,))
-        # neighbour, own, mirror, Rusanov, Godunov, the two weights of the
-        # strain rows of the Godunov families, and the inverse density of the
-        # cell (see traceCorrector)
+        # neighbour, own, mirror, Rusanov, the weights of the strain rows and
+        # of the velocity rows of either family of the upwind flux, and the
+        # inverse density of the cell (see traceCorrector)
         self.CurvedFaceKindNames = (
             "kindNeighbor",
             "kindOwn",
             "kindMirror",
             "kindRusanov",
-            "kindGodunov",
             "kindPressureStrain",
+            "kindPressureVelocity",
             "kindShearStrain",
+            "kindShearVelocity",
             "kindDensity",
         )
         kinds = len(self.CurvedFaceKindNames)
@@ -1995,7 +1996,7 @@ class DamageADERDG(NonLinearCK):
             * t["normalNormal"]["ic"]
             * strainRows["cp"]
             + pressure
-            * kind["kindGodunov"]
+            * kind["kindPressureVelocity"]
             * scale["i"]
             * t["velocityNormal"]["i"]
             * normal["ia"]
@@ -2009,12 +2010,12 @@ class DamageADERDG(NonLinearCK):
             * t["shearTraction"]["ib"]
             * strainRows["cp"]
             + shear
-            * kind["kindGodunov"]
+            * kind["kindShearVelocity"]
             * scale["i"]
             * diffVelocity["ia"]
             * velocityRows["ap"]
             - shear
-            * kind["kindGodunov"]
+            * kind["kindShearVelocity"]
             * scale["i"]
             * t["velocityNormal"]["i"]
             * normal["ia"]

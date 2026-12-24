@@ -155,6 +155,39 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     double weight;
   };
 
+  /// The damping of the jumps of the traction and of the velocity of each wave family, relative to
+  /// the one of a face within the material of the cell.
+  struct FamilyWeights {
+    double pressureTraction;
+    double pressureVelocity;
+    double shearTraction;
+    double shearVelocity;
+  };
+
+  /// The weights of a face between the material of the cell and the one of the neighbor: those of
+  /// the Godunov flux between the two undamaged materials, whose damping adds [sigma] / (Z + Z_n)
+  /// to the velocity at the face and Z Z_n / (Z + Z_n) [v] to its traction, with the impedances Z =
+  /// rho c of the family. Both sides so find the same state at the face, as a step scales the
+  /// damping of both with the same speed, the larger one of the two sides. With the weights of its
+  /// own material on each side, the two states would differ, and the scheme would feed modes at the
+  /// face, which grow, the faster the larger the contrast and the order are.
+  static auto familyWeights(const MaterialT& material, const Material& neighbor) -> FamilyWeights {
+    // of the traction and of the velocity; exactly one within one material
+    const auto family = [&](double speed, double neighborSpeed) -> std::pair<double, double> {
+      const double impedance = material.getDensity() * speed;
+      const double neighborImpedance = neighbor.getDensity() * neighborSpeed;
+      const double sum = impedance + neighborImpedance;
+      const double speedRatio = speed / std::max(speed, neighborSpeed);
+      return {2 * impedance / sum * speedRatio, 2 * neighborImpedance / sum * speedRatio};
+    };
+    const auto pressure = family(material.getPWaveSpeed(), neighbor.getPWaveSpeed());
+    const auto shear = family(material.getSWaveSpeed(), neighbor.getSWaveSpeed());
+    return {.pressureTraction = pressure.first,
+            .pressureVelocity = pressure.second,
+            .shearTraction = shear.first,
+            .shearVelocity = shear.second};
+  }
+
   /// The two matrices a face frame splits its coupled quantities into, rotated
   /// into the frame the flux is applied in.
   ///
@@ -188,16 +221,18 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   /// positive pair of speeds, which is what keeps it safe once the damage has
   /// made the tangent anisotropic and the two families only a surrogate.
   ///
-  /// The weights carry the undamaged moduli, so that a scalar per family is
+  /// The entries carry the undamaged moduli, so that a scalar per family is
   /// still all a step has to supply: the speeds the kernel multiplies with are
   /// the damaged ones, and rho c^2 of the undamaged material is what turns
   /// them back into the reciprocal the strain rows want. That is exact in the
-  /// elastic limit and errs towards more dissipation away from it.
+  /// elastic limit and errs towards more dissipation away from it. `weights`
+  /// makes them those of a face between two materials (familyWeights).
   static void writeUpwindDissipation(const CoordinateT& normal,
                                      const CoordinateT& tangent1,
                                      const CoordinateT& tangent2,
                                      double scale,
                                      const MaterialT& material,
+                                     const FamilyWeights& weights,
                                      ProjectorView& pressure,
                                      ProjectorView& shear) {
     real rotationData[tensor::ghostMap<Cfg>::size()]{};
@@ -228,12 +263,14 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     // Voigt order, so the normal component of a face frame is 0 and the two
     // shear components naming it are 3 and 5.
     const std::array<FamilyEntry, 2> pressureFamily{
-        {{StrainRow + 0, StressColumn + 0, 1.0 / (lambda + 2.0 * mu)},
-         {VelocityRow + 0, VelocityColumn + 0, 1.0}}};
-    const std::array<FamilyEntry, 4> shearFamily{{{StrainRow + 3, StressColumn + 3, 0.5 / mu},
-                                                  {StrainRow + 5, StressColumn + 5, 0.5 / mu},
-                                                  {VelocityRow + 1, VelocityColumn + 1, 1.0},
-                                                  {VelocityRow + 2, VelocityColumn + 2, 1.0}}};
+        {{StrainRow + 0, StressColumn + 0, weights.pressureTraction / (lambda + 2.0 * mu)},
+         {VelocityRow + 0, VelocityColumn + 0, weights.pressureVelocity}}};
+    const double shearStrain = weights.shearTraction * 0.5 / mu;
+    const std::array<FamilyEntry, 4> shearFamily{
+        {{StrainRow + 3, StressColumn + 3, shearStrain},
+         {StrainRow + 5, StressColumn + 5, shearStrain},
+         {VelocityRow + 1, VelocityColumn + 1, weights.shearVelocity},
+         {VelocityRow + 2, VelocityColumn + 2, weights.shearVelocity}}};
 
     // Per pair of groups rather than over the block: a rotation mixes the rows
     // of a group among themselves and no further, so the conjugation is zero
@@ -268,6 +305,8 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     conjugate(shearFamily, VelocityRow, VelocityExtent, VelocityColumn, VelocityExtent, shear);
   }
 
+  /// `materialNeighbor` is the material on the other side of the face, or that of the cell where
+  /// there is none.
   static void assembleTabulatedFaceFlux(FaceType faceType,
                                         std::size_t /*side*/,
                                         double surface,
@@ -276,6 +315,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
                                         const CoordinateT& tangent1,
                                         const CoordinateT& tangent2,
                                         const MaterialT& materialLocal,
+                                        const Material& materialNeighbor,
                                         real* aPlusT,
                                         real* aMinusT,
                                         real* aMinusTShear,
@@ -335,8 +375,14 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     shear.setZero();
     if (!rupture) {
       if (upwind) {
-        writeUpwindDissipation(
-            normal, tangent1, tangent2, 0.5 * faceScale, materialLocal, dissipation, shear);
+        writeUpwindDissipation(normal,
+                               tangent1,
+                               tangent2,
+                               0.5 * faceScale,
+                               materialLocal,
+                               familyWeights(materialLocal, materialNeighbor),
+                               dissipation,
+                               shear);
       } else {
         for (std::size_t row = 0; row < generated::Quantities<Cfg>::CoupledQuantities; ++row) {
           dissipation(row, row) = 0.5 * faceScale;
@@ -534,9 +580,10 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     Own,
     Mirror,
     Rusanov,
-    Godunov,
     PressureStrain,
+    PressureVelocity,
     ShearStrain,
+    ShearVelocity,
     Density,
     Count
   };
@@ -616,16 +663,17 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   /// of the average of the two sides, negated since the flux is subtracted, and without 1 / J,
   /// which the weight of the cell carries: what the pair of a straight face is scaled with
   /// (assembleTabulatedFaceFlux, whose surface is the area, half the surface Jacobian) times J. And
-  /// what
-  /// the face is (CurvedFaceKind): which side the flux reads as the other one -- the neighbour, or
-  /// the cell's own trace, mirrored at a free surface -- which flux dissipates, with the moduli of
-  /// the undamaged material as the upwind flux of a straight face takes them, and the density.
+  /// what the face is (CurvedFaceKind): which side the flux reads as the other one -- the
+  /// neighbour, or the cell's own trace, mirrored at a free surface -- which flux dissipates, with
+  /// the moduli of the undamaged materials on both sides as the upwind flux of a straight face
+  /// takes them, and the density.
   template <typename FaceTransformT>
   static void
       initializeCurvedFace(FaceType faceType,
                            std::size_t side,
                            const FaceTransformT& face,
                            const MaterialT& material,
+                           const Material& materialNeighbor,
                            bool upwind,
                            kernels::solver::nonlinearck::NonLinearLocalData<Cfg>* localData) {
     if constexpr (CurvedParameters<Cfg>) {
@@ -648,7 +696,6 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       // assembleTabulatedFaceFlux), a free surface the mirror of its own
       const bool freeSurface = faceType == FaceType::FreeSurface;
       const bool neighbor = !freeSurface;
-      const bool dissipates = true;
       const auto set = [&](CurvedFaceKind which, double value) {
         kind(static_cast<std::size_t>(which)) = static_cast<real>(value);
       };
@@ -657,10 +704,13 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       set(CurvedFaceKind::Neighbor, neighbor ? 1.0 : 0.0);
       set(CurvedFaceKind::Own, neighbor ? 0.0 : 1.0);
       set(CurvedFaceKind::Mirror, freeSurface ? 1.0 : 0.0);
-      set(CurvedFaceKind::Rusanov, dissipates && !upwind ? 1.0 : 0.0);
-      set(CurvedFaceKind::Godunov, dissipates && upwind ? 1.0 : 0.0);
-      set(CurvedFaceKind::PressureStrain, dissipates && upwind ? 1.0 / (lambda + 2.0 * mu) : 0.0);
-      set(CurvedFaceKind::ShearStrain, dissipates && upwind ? 0.5 / mu : 0.0);
+      const auto weights =
+          upwind ? familyWeights(material, materialNeighbor) : FamilyWeights{0.0, 0.0, 0.0, 0.0};
+      set(CurvedFaceKind::Rusanov, upwind ? 0.0 : 1.0);
+      set(CurvedFaceKind::PressureStrain, weights.pressureTraction / (lambda + 2.0 * mu));
+      set(CurvedFaceKind::PressureVelocity, weights.pressureVelocity);
+      set(CurvedFaceKind::ShearStrain, weights.shearTraction * 0.5 / mu);
+      set(CurvedFaceKind::ShearVelocity, weights.shearVelocity);
       set(CurvedFaceKind::Density, 1.0 / material.rho);
     }
   }
