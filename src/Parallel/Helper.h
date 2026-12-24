@@ -86,6 +86,14 @@ inline bool useConcurrentClusters(utils::Env& env) {
 }
 
 /**
+ * The priorities of the streams of the clusters on the device, as
+ * parallel::runtime::streamPrioritiesFromString() reads them; none by default.
+ */
+inline std::string streamPrioritiesOption(utils::Env& env) {
+  return env.get<std::string>("STREAM_PRIORITIES", "none");
+}
+
+/**
  * Whether concurrent clusters wait for each other by what their work does with the shared data:
  * before reading, for the latest writes of the neighbors, before writing, for their latest reads;
  * instead of for their latest actions of any kind.

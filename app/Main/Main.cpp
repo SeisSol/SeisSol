@@ -325,6 +325,8 @@ int main(int argc, char* argv[]) {
       return checkMain(argc, argv, checkOptions.value());
     }
 
+    utils::Env env("SEISSOL_");
+
 #ifdef ACL_DEVICE
     // HSA queues for the stream runtimes
     const auto hsaQueues = seissol::hsaQueueCount();
@@ -346,6 +348,18 @@ int main(int argc, char* argv[]) {
       if (std::getenv("DEVICE_OWN_QUEUE_LIGHT") == nullptr) {
         // NOLINTNEXTLINE(concurrency-mt-unsafe,misc-include-cleaner)
         setenv("DEVICE_HSA_QUEUE_LIGHT", light.c_str(), 0);
+      }
+    }
+    if (seissol::Backend == seissol::DeviceBackend::Cuda) {
+      using seissol::parallel::runtime::StreamPriorityMode;
+      const auto priorities = seissol::parallel::runtime::streamPrioritiesFromString(
+          seissol::streamPrioritiesOption(env), 1);
+      if (priorities.has_value() && priorities->mode != StreamPriorityMode::None) {
+        // CUDA puts all streams onto 8 hardware queues, unless told otherwise. The kernels of a
+        // queue start in turn, whatever the priorities of their streams: take as many queues as
+        // CUDA offers, so that the streams of different clusters rarely share one
+        // NOLINTNEXTLINE(concurrency-mt-unsafe,misc-include-cleaner)
+        setenv("CUDA_DEVICE_MAX_CONNECTIONS", "32", 0);
       }
     }
     const device::DeviceInstance& device = device::DeviceInstance::instance();
@@ -371,8 +385,6 @@ int main(int argc, char* argv[]) {
                           .faces = priorities.find("faces") != std::string::npos}});
     }
 #endif // ACL_DEVICE
-
-    utils::Env env("SEISSOL_");
 
 #ifdef USE_ASAGI
     // Construct an instance of AsagiModule, to initialize it.
