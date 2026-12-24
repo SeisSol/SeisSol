@@ -2106,7 +2106,7 @@ seissol_add_comparison(
     REFERENCE lts-rate2
     CANDIDATE lts-rate2-mpi4
     TOLERANCE 0
-    LABELS "bitwise;mpi;lts")
+    LABELS "bitwise;mpi;lts;waves")
 seissol_add_minitest(
     NAME lts-rates-3-2-mpi4
     MESH lts120
@@ -2119,7 +2119,7 @@ seissol_add_comparison(
     REFERENCE lts-rates-3-2
     CANDIDATE lts-rates-3-2-mpi4
     TOLERANCE 0
-    LABELS "bitwise;mpi;lts")
+    LABELS "bitwise;mpi;lts;waves")
 
 # The gravity wave of the ocean, where the cells at the surface step in two
 # clusters. It grows in order 6 with CFL = 0.5, too.
@@ -2174,7 +2174,7 @@ if (NOT GRAPH_PARTITIONING_LIBS STREQUAL "none")
         REFERENCE lts-rate2
         CANDIDATE lts-partition-${name}-mpi4
         TOLERANCE 0
-        LABELS "bitwise;mpi;lts;partition")
+        LABELS "bitwise;mpi;lts;waves;partition")
   endforeach()
 endif()
 
@@ -2217,7 +2217,7 @@ seissol_add_comparison(
     REFERENCE lts-rate2
     CANDIDATE lts-rate2-commthread-mpi2
     TOLERANCE 0
-    LABELS "bitwise;mpi;lts;commthread")
+    LABELS "bitwise;mpi;lts;waves;commthread")
 
 # ---------------------------------------------------------------------------
 # The receivers in HDF5 files instead of a text file each. A table there holds
@@ -2437,7 +2437,7 @@ seissol_add_comparison(
     REFERENCE lts-rate2
     CANDIDATE lts-placed
     TOLERANCE 0
-    LABELS "bitwise;lts;mesh-file")
+    LABELS "bitwise;lts;waves;mesh-file")
 
 # ---------------------------------------------------------------------------
 # The formats of a mesh file. A face has a tag of 8, 16 or 32 bits, which the
