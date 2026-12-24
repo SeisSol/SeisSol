@@ -37,6 +37,8 @@ constexpr std::size_t RestFunctions(std::size_t SourceOrder, std::size_t ThisOrd
   return total;
 }
 
+// shmem is written by all threads of the block, so it may not be __restrict__: the compiler could
+// then move the reads of the values of the other threads over the barriers.
 template <std::size_t Quantities,
           std::size_t ThisOrder,
           typename SourceRealT,
@@ -48,7 +50,7 @@ template <std::size_t Quantities,
           typename... Coeffs>
 static __device__ __forceinline__ void taylorSumInner(TargetRealT* const __restrict__ target,
                                                       const SourceRealT* const __restrict__ source,
-                                                      SourceRealT* const __restrict__ shmem,
+                                                      SourceRealT* const shmem,
                                                       TargetRealT reg[Quantities],
                                                       TargetRealT coeff,
                                                       Coeffs... coeffs) {
