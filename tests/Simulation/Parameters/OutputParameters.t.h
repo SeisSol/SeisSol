@@ -325,7 +325,7 @@ TEST_CASE("readOutputParameters: the outputs of a run, each named as the files i
     const auto params = readOutputParameters(&reader, {defaultConfig()}, true);
 
     CHECK(outputNames(params) ==
-          std::vector<std::string>{"wavefield", "surface", "receivers", "fault", "faultreceivers"});
+          std::vector<std::string>{"volume", "surface", "receivers", "fault", "faultreceivers"});
     CHECK(params.energy.has_value());
   }
 
@@ -354,20 +354,20 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
       outputsurface3:
         interval: 1.0
         extratimes: '0.1 0.2'
-      outputwavefield2:
+      outputvolume2:
         mask: '1 1 1'
         interval: 0.5
         extratimes: 0.75
         vtkorder: 2
-      outputwavefield:
+      outputvolume:
         mask: '1'
-      outputwavefieldx:
+      outputvolumex:
         mask: '1'
     )");
     ParameterReader reader(node, "", false);
     const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
 
-    CHECK(outputNames(params) == std::vector<std::string>{"wavefield", "wavefield2", "surface3"});
+    CHECK(outputNames(params) == std::vector<std::string>{"volume", "volume2", "surface3"});
     const auto waveFields = params.outputsOf<WaveFieldOutputParameters>();
     REQUIRE(waveFields.size() == 2);
     CHECK(waveFields[1]->interval == 0.5);
@@ -387,14 +387,14 @@ TEST_CASE("readOutputParameters: outputs in blocks of their own" *
         outputfile: 'out'
         wavefieldoutput: 1
         ioutputmask: '1'
-      outputwavefield:
+      outputvolume:
         name: 'near-fault'
         mask: '1 1 1'
     )");
     ParameterReader reader(node, "", false);
     const auto params = readOutputParameters(&reader, {defaultConfig()}, false);
 
-    CHECK(outputNames(params) == std::vector<std::string>{"wavefield", "near-fault"});
+    CHECK(outputNames(params) == std::vector<std::string>{"volume", "near-fault"});
   }
 
   SUBCASE("receivers with their file and their own sampling") {

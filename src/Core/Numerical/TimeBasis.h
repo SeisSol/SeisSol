@@ -32,8 +32,8 @@ class TimeBasis {
   [[nodiscard]] std::vector<RealT> collocate(const std::vector<double>& points,
                                              double timestep) const {
     std::vector<RealT> data;
-    for (const auto& point : points) {
-      const auto local = this->point(point, timestep);
+    for (const auto& position : points) {
+      const auto local = this->point(position, timestep);
       data.insert(data.end(), local.begin(), local.end());
     }
     return data;

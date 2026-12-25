@@ -322,13 +322,14 @@ Output file names
 ~~~~~~~~~~~~~~~~~
 (since the unification of the output modules)
 
-Every mesh output is now named after what it holds, so three file names changed.
-Post-processing that opens them by name has to follow.
+Every mesh output is now named after the part of the mesh it covers, so four file
+names changed. Post-processing that opens them by name has to follow.
 
 * The wavefield written through Xdmf was ``<prefix>.xdmf``; it is now
-  ``<prefix>-wavefield.xdmf``, next to the ``<prefix>-wavefield.vtkhdf`` that the
-  high-order output already used. The bare prefix carried no indication of what
-  was in the file.
+  ``<prefix>-volume.xdmf``. The bare prefix carried no indication of what was in the
+  file. (development versions in between called it ``<prefix>-wavefield.xdmf``)
+* The high-order wavefield output was ``<prefix>-wavefield.vtkhdf``; it is now
+  ``<prefix>-volume.vtkhdf``, matching the Xdmf output.
 * The high-order free-surface output was ``<prefix>-free-surface.vtkhdf``; it is
   now ``<prefix>-surface.vtkhdf``, which is what the Xdmf free-surface output has
   always been called.

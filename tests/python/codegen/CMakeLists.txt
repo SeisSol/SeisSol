@@ -49,6 +49,8 @@ set(_pytest_codegen_files
     test_equations_structure.py
     test_fused_simulations.py
     test_integration.py
+    test_configboundary.py
+    test_depfile.py
     test_generate_cli.py
     test_generate_goldenfile.py
 )
