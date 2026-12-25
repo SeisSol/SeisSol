@@ -153,7 +153,7 @@ TEST_CASE("In a task graph, the halo exchange orders itself with the work on the
   auto slow = std::make_unique<SlowTransport>(copyData);
   auto* transport = slow.get();
   TaskHaloTransport tasks(std::move(slow), engine);
-  tasks.setHostTokens(ghost.neighborToken(0), ghost.sharedToken());
+  tasks.setHostTokens(ghost.neighborTokens(), ghost.sharedToken());
   CHECK(tasks.streamOrdered());
 
   std::atomic<int> receivedWhenCorrected{-1};
@@ -219,7 +219,7 @@ TEST_CASE("In a task graph of a single thread, the halo exchange goes on from ep
   auto slow = std::make_unique<SlowTransport>(copyData);
   auto* transport = slow.get();
   TaskHaloTransport tasks(std::move(slow), engine);
-  tasks.setHostTokens(ghost.neighborToken(0), ghost.sharedToken());
+  tasks.setHostTokens(ghost.neighborTokens(), ghost.sharedToken());
 
   // the second epoch starts a parallel region after one whose exchanges had detached tasks
   for (int epoch = 1; epoch <= 2; ++epoch) {

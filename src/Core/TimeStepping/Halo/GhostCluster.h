@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_CORE_TIMESTEPPING_HALO_GHOSTCLUSTER_H_
 
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
+#include "Core/TimeStepping/Actor/ActorState.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Halo/HaloTransport.h"
 
@@ -17,20 +18,24 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace seissol::solver {
 
 /**
- * Stands in for one remote time cluster next to the copy layer of a local one: it follows the
- * progress of the copy layer, decides when the halo data is exchanged, and lets the transport move
- * it.
+ * Stands in for one remote time cluster next to a local one: it follows the progress of the copy
+ * layers of the local time cluster (one per configuration, connected to this cluster), decides when
+ * the halo data is exchanged, and lets the transport move it.
  *
  * Receiving and sending progress independently of each other. The progress of the receives is
  * published as the predictions of this cluster: the ghost data is in place up to there, and the
- * copy layer may correct up to there. The progress of the sends is published as its corrections:
- * the copy data is out up to there, and the copy layer may predict beyond. Both advance in steps
+ * copy layers may correct up to there. The progress of the sends is published as its corrections:
+ * the copy data is out up to there, and the copy layers may predict beyond. Both advance in steps
  * of the exchange period, the larger one of the two time step rates, and end with the last step
  * of this cluster before the synchronization point.
+ *
+ * As a message takes the data of all copy layers, an exchange starts once all of them have come to
+ * it: a send once all have predicted, a receive once all have read what came before.
  */
 class GhostCluster : public AbstractTimeCluster {
   public:
@@ -71,10 +76,10 @@ class GhostCluster : public AbstractTimeCluster {
   [[nodiscard]] bool timeoutFail() const override;
 
   private:
-  void sendCopyLayer(long target, const ActorEvent& after = {});
-  void receiveGhostLayer(long target, const ActorEvent& after = {});
+  void sendCopyLayers(long target, const std::vector<ActorEvent>& after = {});
+  void receiveGhostLayers(long target, const std::vector<ActorEvent>& after = {});
 
-  /// ordered on the device: publishes the event of the latest exchange for the copy layer
+  /// ordered on the device: publishes the event of the latest exchange for the copy layers
   void publishTransportEvent();
   bool testForCopyLayerSends();
   bool testForGhostLayerReceives();
@@ -84,6 +89,16 @@ class GhostCluster : public AbstractTimeCluster {
    * the device.
    */
   void startDeferred();
+
+  /// The progress that all copy layers have made: up to where all have predicted, or corrected.
+  [[nodiscard]] long commonProgress(long ClusterTimes::* progress) const;
+
+  /// Whether that is up to the synchronization point.
+  [[nodiscard]] bool reachesSync(long progress) const;
+
+  /// The latest work on the device that writes the copy layers, or that reads the ghost layers.
+  [[nodiscard]] std::vector<ActorEvent> writesOfCopyLayers() const;
+  [[nodiscard]] std::vector<ActorEvent> readsOfCopyLayers() const;
 
   /// Records the send or the receive that has just completed in a trace (see monitoring::Trace).
   void traceTransfer(bool send);
@@ -119,14 +134,14 @@ class GhostCluster : public AbstractTimeCluster {
   double sendTraceBegin_{-1};
   double receiveTraceBegin_{-1};
 
-  // with concurrent clusters, a send or receive waits for the device work of the copy layer action
+  // with concurrent clusters, a send or receive waits for the device work of the copy layer actions
   // that started it: the send for the data to be written, the receive for the ghost data to be read
   bool sendDeferred_{false};
   bool receiveDeferred_{false};
   long deferredSendTarget_{0};
   long deferredReceiveTarget_{0};
-  ActorEvent deferredSendEvent_;
-  ActorEvent deferredReceiveEvent_;
+  std::vector<ActorEvent> deferredSendEvents_;
+  std::vector<ActorEvent> deferredReceiveEvents_;
 };
 
 } // namespace seissol::solver

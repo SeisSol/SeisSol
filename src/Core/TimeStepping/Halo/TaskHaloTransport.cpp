@@ -87,7 +87,7 @@ void TaskHaloTransport::traceExchange(bool send, double begin) const {
   static const auto ReceiveName = monitoring::Trace::name("receive");
   // the tasks of the exchanges of a direction follow each other
   const auto track =
-      send ? monitoring::Trace::track(static_cast<const void*>(&copy_), traceName_ + " send")
+      send ? monitoring::Trace::track(static_cast<const void*>(&copies_), traceName_ + " send")
            : monitoring::Trace::track(static_cast<const void*>(&ghost_), traceName_ + " receive");
   monitoring::Trace::span(send ? SendName : ReceiveName, track, begin, monitoring::Trace::now());
 }
@@ -100,7 +100,13 @@ void TaskHaloTransport::startSend() {
   // NOLINTNEXTLINE(misc-const-correctness,bugprone-invalid-enum-default-initialization)
   omp_event_handle_t event{};
   engine_.created();
-#pragma omp task firstprivate(owner, transport, engine) detach(event) depend(in : this -> copy_[0])
+  // (only the depend clause uses them)
+  // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
+  const char* const* copies = copies_.data();
+  // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
+  const std::size_t count = copies_.size();
+#pragma omp task firstprivate(owner, transport, engine) detach(event)                              \
+    depend(iterator(std::size_t i = 0 : count), in : copies[i][0])
   engine->enqueue(owner, transport, true, event);
 }
 

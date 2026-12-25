@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -35,6 +37,9 @@ class FakeTransport : public HaloTransport {
 
   void startSend() override {
     REQUIRE_FALSE(sending);
+    if (beforeSend) {
+      beforeSend();
+    }
     sending = true;
     sendTests_ = 0;
   }
@@ -47,6 +52,9 @@ class FakeTransport : public HaloTransport {
   }
   void startReceive() override {
     REQUIRE_FALSE(receiving);
+    if (beforeReceive) {
+      beforeReceive();
+    }
     receiving = true;
     receiveTests_ = 0;
   }
@@ -62,6 +70,8 @@ class FakeTransport : public HaloTransport {
   bool receiving{false};
   long completedSends{0};
   long completedReceives{0};
+  std::function<void()> beforeSend;
+  std::function<void()> beforeReceive;
 
   private:
   int sendLatency_;
@@ -85,6 +95,10 @@ class CopyCluster : public AbstractTimeCluster {
     receivesBefore_ = receivesBefore;
     sendsBefore_ = sendsBefore;
   }
+
+  /// The progress since the last synchronization point, in steps of the smallest cluster.
+  [[nodiscard]] long predicted() const { return ct_.predictionsSinceLastSync; }
+  [[nodiscard]] long corrected() const { return ct_.stepsSinceLastSync; }
 
   long correctionsDuringSends{0};
 
@@ -129,55 +143,85 @@ inline long roundUp(long value, long multiple) {
 inline long divideUp(long value, long divisor) { return (value + divisor - 1) / divisor; }
 
 /**
- * Runs a copy layer next to a ghost cluster through the given synchronization points, and checks
- * after each interval that exactly as many sends and receives have happened as the remote side
- * expects. Returns the number of copy corrections that happened while a send was in flight.
+ * Runs copy layers of one time cluster (one per configuration) next to a ghost cluster through the
+ * given synchronization points, and checks after each interval that exactly as many sends and
+ * receives have happened as the remote side expects. Each copy layer acts less often than the one
+ * before it, so that they do not get to the exchanges together. Returns the number of corrections
+ * that happened while a send was in flight.
  */
 inline long exchange(long copyRate,
                      long ghostRate,
                      int sendLatency,
                      int receiveLatency,
                      bool ghostFirst,
-                     const std::vector<long>& syncTimes) {
+                     const std::vector<long>& syncTimes,
+                     std::size_t copyCount = 1) {
   const auto exchangePeriod = std::max(copyRate, ghostRate);
   auto transportOwner = std::make_unique<FakeTransport>(sendLatency, receiveLatency);
   auto& transport = *transportOwner;
-  CopyCluster copy(copyRate, exchangePeriod, transport);
   GhostCluster ghost(static_cast<double>(ghostRate),
                      ghostRate,
                      "copy",
                      "ghost",
                      oneRegionEach(),
                      std::move(transportOwner));
-  copy.connect(ghost);
+  std::vector<std::unique_ptr<CopyCluster>> copies;
+  for (std::size_t i = 0; i < copyCount; ++i) {
+    copies.push_back(std::make_unique<CopyCluster>(copyRate, exchangePeriod, transport));
+    copies.back()->connect(ghost);
+  }
 
   long start = 0;
   for (const auto syncTime : syncTimes) {
-    copy.setInterval(transport.completedReceives, transport.completedSends);
+    const auto steps = syncTime - start;
     const auto sendsBefore = transport.completedSends;
     const auto receivesBefore = transport.completedReceives;
 
-    copy.setSyncTime(static_cast<double>(syncTime));
+    // a send takes the data of all copy layers, and a receive overwrites what all of them read
+    transport.beforeSend = [&] {
+      const auto end = std::min(steps, (transport.completedSends - sendsBefore + 1) * ghostRate);
+      for (const auto& copy : copies) {
+        CHECK(copy->predicted() >= end);
+      }
+    };
+    transport.beforeReceive = [&] {
+      const auto end = std::min(steps, (transport.completedReceives - receivesBefore) * ghostRate);
+      for (const auto& copy : copies) {
+        CHECK(copy->corrected() >= end);
+      }
+    };
+
     ghost.setSyncTime(static_cast<double>(syncTime));
-    copy.reset();
+    for (const auto& pointer : copies) {
+      auto& copy = *pointer;
+      copy.setInterval(receivesBefore, sendsBefore);
+      copy.setSyncTime(static_cast<double>(syncTime));
+      copy.reset();
+    }
     ghost.reset();
 
+    const auto copiesSynced = [&] {
+      return std::ranges::all_of(copies, [](const auto& copy) { return copy->synced(); });
+    };
     std::size_t iterations = 0;
-    while (!copy.synced() || !ghost.synced() || iterations == 0) {
+    while (!copiesSynced() || !ghost.synced() || iterations == 0) {
       REQUIRE(iterations < 100000);
-      ++iterations;
       if (ghostFirst) {
         ghost.act();
-        copy.act();
-      } else {
-        copy.act();
+      }
+      for (std::size_t i = 0; i < copyCount; ++i) {
+        if (iterations % (i + 1) == 0) {
+          copies[i]->act();
+        }
+      }
+      if (!ghostFirst) {
         ghost.act();
       }
+      ++iterations;
     }
 
     // the remote side sends once per exchange up to the end of the last step of the ghost cluster,
-    // and receives once per exchange up to the end of the last step of the copy layer
-    const auto steps = syncTime - start;
+    // and receives once per exchange up to the end of the last step of the copy layers
     CHECK(transport.completedReceives - receivesBefore ==
           divideUp(roundUp(steps, ghostRate), exchangePeriod));
     CHECK(transport.completedSends - sendsBefore ==
@@ -188,7 +232,11 @@ inline long exchange(long copyRate,
   }
   CHECK(ghost.sentMessages() == static_cast<std::size_t>(transport.completedSends));
   CHECK(ghost.receivedMessages() == static_cast<std::size_t>(transport.completedReceives));
-  return copy.correctionsDuringSends;
+  long correctionsDuringSends = 0;
+  for (const auto& copy : copies) {
+    correctionsDuringSends += copy->correctionsDuringSends;
+  }
+  return correctionsDuringSends;
 }
 
 } // namespace ghostcluster
@@ -214,7 +262,11 @@ TEST_CASE("Ghost clusters exchange the halo data" * doctest::test_suite("solver"
         CAPTURE(ghostRate);
         CAPTURE(sendLatency);
         CAPTURE(receiveLatency);
-        exchange(copyRate, ghostRate, sendLatency, receiveLatency, ghostFirst, syncTimes);
+        for (std::size_t copyCount = 1; copyCount <= 3; ++copyCount) {
+          CAPTURE(copyCount);
+          exchange(
+              copyRate, ghostRate, sendLatency, receiveLatency, ghostFirst, syncTimes, copyCount);
+        }
       }
     }
   }

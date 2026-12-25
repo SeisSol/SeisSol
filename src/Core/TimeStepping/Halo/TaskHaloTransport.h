@@ -81,9 +81,9 @@ class TaskHaloEngine {
 
 /**
  * Runs the exchanges of a transport in the task graph of the host. A send becomes a detached task
- * that waits for the work that writes the copy layer before it, and that holds back the work that
- * overwrites the copy layer until the send has completed; likewise a receive, which waits for the
- * work that reads the ghost layer before it, and holds back the work that reads the ghost layer
+ * that waits for the work that writes the copy layers before it, and that holds back the work that
+ * overwrites the copy layers until the send has completed; likewise a receive, which waits for the
+ * work that reads the ghost layers before it, and holds back the work that reads the ghost layers
  * after it until the data is there. So the exchanges count as launched as soon as they are started,
  * as on a device stream; the engine starts and tests them once their tasks are due.
  */
@@ -107,8 +107,8 @@ class TaskHaloTransport : public HaloTransport {
     transport_->startInterval(interval);
   }
   void finalize() override { transport_->finalize(); }
-  void setHostTokens(const char* copy, char* ghost) override {
-    copy_ = copy;
+  void setHostTokens(const std::vector<const char*>& copies, char* ghost) override {
+    copies_ = copies;
     ghost_ = ghost;
   }
   HaloTransport& dataTransport() override { return transport_->dataTransport(); }
@@ -120,7 +120,7 @@ class TaskHaloTransport : public HaloTransport {
   private:
   std::unique_ptr<HaloTransport> transport_;
   TaskHaloEngine& engine_;
-  const char* copy_{nullptr};
+  std::vector<const char*> copies_;
   char* ghost_{nullptr};
   std::string traceName_{"halo exchange"};
 };

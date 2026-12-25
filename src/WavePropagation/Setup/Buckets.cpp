@@ -18,6 +18,7 @@
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
+#include "Core/TimeStepping/Halo/HaloMessages.h"
 #include "Core/TimeStepping/Layout/Halo.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -55,8 +56,6 @@ class BucketManager {
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
     return reinterpret_cast<T*>(offset + 1);
   }
-
-  [[nodiscard]] std::size_t position() const { return dataSize_; }
 
   [[nodiscard]] std::size_t size() const { return dataSize_; }
 };
@@ -119,16 +118,37 @@ void checkCrossing(const LTS::Storage& storage,
   }
 }
 
+/// How many reals the cell `index` of `layer` writes on its faces for the cells `region` pairs the
+/// layer with on another rank; for a ghost cell, how many of those that it writes there arrive
+/// here.
+template <typename Cfg>
+std::size_t crossingSize(const LTS::Storage& storage,
+                         const LTS::Layer& layer,
+                         std::size_t index,
+                         const RemoteCellRegion& region) {
+  const auto& ltsSetup = layer.var<LTS::CellInformation>()[index].ltsSetup;
+  std::size_t size = 0;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    const auto type = ltsSetup.faceBuffer(face);
+    if (type.has_value() && crossesTo(storage, layer, index, face, region)) {
+      size += bufferSize<Cfg>(type.value());
+    }
+  }
+  return size;
+}
+
 /// Lays out the traces and the face buffers of the cells of `layer`, of the configuration `Cfg`,
-/// in the bucket of its buffers (as offsets, see BucketManager), the face buffers that cross to
-/// another rank contiguously per region of `regions`; returns those regions. The four traces of a
-/// cell lie one after the other, a block (modes, quantities, face) that a kernel can write at once.
-/// A neighbor at the same time step on this rank reads the trace of the face there; one on another
-/// rank reads a buffer of the face, which the cell copies its trace into
+/// in the bucket of its buffers (as offsets, see BucketManager), apart from the face buffers that
+/// cross to another rank: those lie contiguously per region of `regions`, where the message that
+/// takes them does (see haloParts()). Returns the bytes the layer takes without them. The four
+/// traces of a cell lie one after the other, a block (modes, quantities, face) that a kernel can
+/// write at once. A neighbor at the same time step on this rank reads the trace of the face there;
+/// one on another rank reads a buffer of the face, which the cell copies its trace into
 /// (ComputationKind::WithGtsBuffers).
 template <typename Cfg>
-std::vector<solver::RemoteCluster> allocateTransferInfo(
-    const LTS::Storage& storage, LTS::Layer& layer, const std::vector<RemoteCellRegion>& regions) {
+std::size_t layOutBuffers(const LTS::Storage& storage,
+                          LTS::Layer& layer,
+                          const std::vector<RemoteCellRegion>& regions) {
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   auto* faceTraces = layer.var<LTS::FaceTraces>(Cfg());
   auto* faceBuffers = layer.var<LTS::FaceBuffers>(Cfg());
@@ -142,8 +162,7 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
 
   BucketManager manager;
 
-  const auto datatype = configValue(layer.getIdentifier().config).precision;
-  const auto typeSize = sizeOfRealType(datatype);
+  const auto typeSize = sizeOfRealType(configValue(layer.getIdentifier().config).precision);
 
   for (std::size_t index = 0; index < layer.size(); ++index) {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
@@ -174,34 +193,20 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
   // writes on a face whose neighbor is not one of the cells `crossing` says cross to another rank.
   // A neighbor at the same time step reads the trace itself.
   const auto localPass = [&](std::size_t begin, std::size_t end, const auto& crossing) {
-    if (ghost) {
-      return;
-    }
     for (std::size_t index = begin; index < end; ++index) {
-      allocateTraces(index);
+      if (!ghost) {
+        allocateTraces(index);
+      }
       const auto& ltsSetup = cellInformation[index].ltsSetup;
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         const auto type = ltsSetup.faceBuffer(face);
-        if (!type.has_value() || crossing(index, face)) {
-          continue;
-        }
-        if (type == BufferType::StepIntegrals) {
-          faceBuffers[index][face] = faceTraces[index][face];
-          faceBuffersDevice[index][face] = faceTracesDevice[index][face];
-        } else {
-          allocateBuffer(index, face);
-        }
-      }
-    }
-  };
-  // what crosses: what a copy cell writes for a neighbor on the other rank, or what a neighbor
-  // there writes for a cell here, which this rank keeps as the ghost cell's
-  const auto transferPass = [&](std::size_t begin, std::size_t end, const auto& crossing) {
-    for (std::size_t index = begin; index < end; ++index) {
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         if (crossing(index, face)) {
           checkCrossing(storage, layer, index, face);
-          if (cellInformation[index].ltsSetup.faceBuffer(face).has_value()) {
+        } else if (type.has_value() && !ghost) {
+          if (type == BufferType::StepIntegrals) {
+            faceBuffers[index][face] = faceTraces[index][face];
+            faceBuffersDevice[index][face] = faceTracesDevice[index][face];
+          } else {
             allocateBuffer(index, face);
           }
         }
@@ -209,32 +214,11 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
     }
   };
 
-  std::vector<solver::RemoteCluster> remoteClusters;
-  remoteClusters.reserve(regions.size());
-
   std::size_t counter = 0;
-
-  // allocate all to-transfer buffers contiguously per region (note: region.rank)
   for (const auto& region : regions) {
-    const auto crossing = [&](std::size_t index, std::size_t face) {
+    localPass(counter, counter + region.count, [&](std::size_t index, std::size_t face) {
       return crossesTo(storage, layer, index, face, region);
-    };
-    localPass(counter, counter + region.count, crossing);
-
-    // transfer allocation
-    manager.align();
-    const auto startPosition = manager.position();
-    transferPass(counter, counter + region.count, crossing);
-    manager.align();
-    const auto endPosition = manager.position();
-
-    const auto size = endPosition - startPosition;
-    assert(size % typeSize == 0);
-    // the offset into the buckets, which becomes a pointer once they are allocated
-    // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    auto* startPtr = reinterpret_cast<void*>(startPosition);
-    remoteClusters.emplace_back(startPtr, size / typeSize, datatype, region.rank, region.tag);
-
+    });
     counter += region.count;
   }
 
@@ -242,13 +226,52 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
   // into the copy layer
   localPass(counter, layer.size(), [](std::size_t, std::size_t) { return false; });
 
-  LTS::withBuffersOf(layer,
-                     [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(manager.size()); });
   if (!ghost) {
     layer.setEntrySize<LTS::ZeroFaceTrace>(TraceSize * sizeof(Real<Cfg>));
   }
 
-  return remoteClusters;
+  manager.align();
+  return manager.size();
+}
+
+/// What crosses to other ranks, and comes from them: the regions of all copy and ghost layers, as
+/// the parts of the messages of the halo exchange.
+std::vector<solver::HaloPart> haloParts(LTS::Storage& storage, const MeshLayout& layout) {
+  std::vector<solver::HaloPart> parts;
+  for (const auto& layer : storage.leaves(Interior)) {
+    const auto& id = layer.getIdentifier();
+    const auto& regions = layout[layer.id()].regions;
+    std::size_t begin = 0;
+    for (std::size_t i = 0; i < regions.size(); ++i) {
+      const auto& region = regions[i];
+      std::size_t reals = 0;
+      dispatchConfig(id.config, [&](auto cfg) {
+        for (std::size_t index = begin; index < begin + region.count; ++index) {
+          reals += crossingSize<decltype(cfg)>(storage, layer, index, region);
+        }
+      });
+      begin += region.count;
+
+      // (either way, the cells of this layer write it, and those of the other one read it)
+      const auto other = storage.getColorMap().argument(region.remoteId);
+      const bool sent = id.halo == HaloType::Copy;
+      const auto datatype = configValue(id.config).precision;
+      // each part begins aligned
+      const auto bytes = reals * sizeOfRealType(datatype);
+      parts.push_back({.sent = sent,
+                       .rank = region.rank,
+                       .writerCluster = id.lts,
+                       .readerCluster = other.lts,
+                       .writerConfig = id.config,
+                       .readerConfig = other.config,
+                       .datatype = datatype,
+                       .tag = region.tag,
+                       .layer = layer.id(),
+                       .region = i,
+                       .bytes = (bytes + Alignment - 1) / Alignment * Alignment});
+    }
+  }
+  return parts;
 }
 
 // The traces and the face buffers of one cell. A function of its own rather than the body of the
@@ -284,7 +307,7 @@ void setupBucketsOfCell(LTS::Layer& layer,
 }
 
 template <typename Cfg>
-void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
+void setupBuckets(LTS::Layer& layer) {
   constexpr auto TraceSize = kernels::SolverOf<Cfg>::FaceTraceSize;
   if (layer.getIdentifier().halo != HaloType::Ghost) {
     std::fill_n(layer.var<LTS::ZeroFaceTrace>(Cfg()), TraceSize, Real<Cfg>{0});
@@ -323,16 +346,58 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
     }
   }
 #endif
+}
 
-  for (auto& info : comm) {
-    const auto offset = reinterpret_cast<intptr_t>(info.data);
-    uint8_t* base = nullptr;
-    if constexpr (isDeviceOn()) {
-      base = reinterpret_cast<uint8_t*>(buffersDevice);
-    } else {
-      base = reinterpret_cast<uint8_t*>(buffers);
+/// Points the faces of a cell that cross to the cells of `region` on another rank to what the cell
+/// writes there, from `buffers` and `buffersDevice` on. A function of its own as
+/// setupBucketsOfCell().
+template <typename Cfg>
+void setupCrossingOfCell(const LTS::Storage& storage,
+                         LTS::Layer& layer,
+                         std::size_t cell,
+                         const RemoteCellRegion& region,
+                         Real<Cfg>* buffers,
+                         Real<Cfg>* buffersDevice) {
+  const auto& ltsSetup = layer.var<LTS::CellInformation>()[cell].ltsSetup;
+  std::size_t offset = 0;
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    const auto type = ltsSetup.faceBuffer(face);
+    if (type.has_value() && crossesTo(storage, layer, cell, face, region)) {
+      const auto size = bufferSize<Cfg>(*type);
+      layer.var<LTS::FaceBuffers>(Cfg())[cell][face] = buffers + offset;
+      std::memset(buffers + offset, 0, size * sizeof(Real<Cfg>));
+      if constexpr (isDeviceOn()) {
+        layer.var<LTS::FaceBuffersDevice>(Cfg())[cell][face] = buffersDevice + offset;
+      }
+      offset += size;
     }
-    info.data = reinterpret_cast<void*>(base + offset);
+  }
+}
+
+/// Points the faces of the cells of `region`, of which `begin` is the first in `layer`, to their
+/// places in the part of a message that begins at `buffers`, on the device at `buffersDevice`.
+template <typename Cfg>
+void setupCrossing(const LTS::Storage& storage,
+                   LTS::Layer& layer,
+                   std::size_t begin,
+                   const RemoteCellRegion& region,
+                   Real<Cfg>* buffers,
+                   Real<Cfg>* buffersDevice) {
+  // where each cell begins; one cell after the other, as on the other rank
+  std::vector<std::size_t> offsets(region.count);
+  std::size_t size = 0;
+  for (std::size_t i = 0; i < region.count; ++i) {
+    offsets[i] = size;
+    size += crossingSize<Cfg>(storage, layer, begin + i, region);
+  }
+#pragma omp parallel for schedule(static)
+  for (std::size_t i = 0; i < region.count; ++i) {
+    setupCrossingOfCell<Cfg>(storage,
+                             layer,
+                             begin + i,
+                             region,
+                             buffers + offsets[i],
+                             buffersDevice == nullptr ? nullptr : buffersDevice + offsets[i]);
   }
 }
 
@@ -446,15 +511,25 @@ void setupCoupling(LTS::Layer& layer) {
 } // namespace
 
 solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const MeshLayout& layout) {
-  std::vector<std::vector<solver::RemoteCluster>> commInfo(storage.getColorMap().size());
+  const auto layerCount = storage.getColorMap().size();
 
   // the buffers of a layer are in the reals of its configuration
+  std::vector<std::size_t> bytes(layerCount);
   for (auto& layer : storage.leaves()) {
-    commInfo[layer.id()] = dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      return allocateTransferInfo<decltype(cfg)>(storage, layer, layout[layer.id()].regions);
+    bytes[layer.id()] = dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      return layOutBuffers<decltype(cfg)>(storage, layer, layout[layer.id()].regions);
     });
   }
 
+  // What crosses to a rank lies next to each other for all configurations, so that one message
+  // takes it. It is in the bucket of one of their layers; the others point there.
+  auto parts = haloParts(storage, layout);
+  solver::placeHaloParts(parts, bytes);
+
+  for (auto& layer : storage.leaves()) {
+    LTS::withBuffersOf(
+        layer, [&](auto bucket) { layer.setEntrySize<decltype(bucket)>(bytes[layer.id()]); });
+  }
   for (auto& layer : storage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config,
                    [&](auto cfg) { sizeCouplingBucket<decltype(cfg)>(layer); });
@@ -462,10 +537,48 @@ solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const M
 
   storage.allocateBuckets();
 
+  // where the buffers of each layer begin, on the host and where the halo exchange takes them from
+  std::vector<void*> buckets(layerCount);
+  std::vector<void*> exchangedBuckets(layerCount);
   for (auto& layer : storage.leaves()) {
-    dispatchConfig(layer.getIdentifier().config,
-                   [&](auto cfg) { setupBuckets<decltype(cfg)>(layer, commInfo[layer.id()]); });
+    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      setupBuckets<Cfg>(layer);
+      LTS::withBuffersOf(layer, [&](auto bucket) {
+        using Bucket = decltype(bucket);
+        buckets[layer.id()] = layer.var<Bucket>(Cfg());
+        exchangedBuckets[layer.id()] = isDeviceOn()
+                                           ? layer.var<Bucket>(Cfg(), AllocationPlace::Device)
+                                           : layer.var<Bucket>(Cfg());
+      });
+    });
   }
+
+  // the first cells of the regions of a layer
+  std::vector<std::vector<std::size_t>> firstCells(layerCount);
+  for (std::size_t layer = 0; layer < layout.size(); ++layer) {
+    std::size_t cell = 0;
+    for (const auto& region : layout[layer].regions) {
+      firstCells[layer].push_back(cell);
+      cell += region.count;
+    }
+  }
+  for (const auto& part : parts) {
+    auto& layer = storage.layer(part.layer);
+    dispatchConfig(part.writerConfig, [&](auto cfg) {
+      using Cfg = decltype(cfg);
+      const auto at = [&](void* bucket) {
+        return reinterpret_cast<Real<Cfg>*>(static_cast<std::uint8_t*>(bucket) + part.offset);
+      };
+      setupCrossing<Cfg>(storage,
+                         layer,
+                         firstCells[part.layer][part.region],
+                         layout[part.layer].regions[part.region],
+                         at(buckets[part.home]),
+                         isDeviceOn() ? at(exchangedBuckets[part.home]) : nullptr);
+    });
+  }
+
   for (auto& layer : storage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config,
                    [&](auto cfg) { setupCoupling<decltype(cfg)>(layer); });
@@ -474,37 +587,6 @@ solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const M
     setupFaceNeighbors(storage, layer);
   }
 
-  solver::HaloCommunication communication;
-
-  communication.resize(commInfo.size());
-  for (auto& comm : communication) {
-    comm.resize(commInfo.size());
-  }
-
-  const auto colorAdjust = [&](std::size_t color, HaloType halo) {
-    auto id = storage.getColorMap().argument(color);
-    id.halo = halo;
-    return storage.getColorMap().colorId(id);
-  };
-
-  for (const auto& layer : storage.leaves()) {
-    const auto& idInfo = layout[layer.id()].regions;
-    if (layer.getIdentifier().halo == HaloType::Copy) {
-      for (std::size_t i = 0; i < idInfo.size(); ++i) {
-        const auto localId = colorAdjust(idInfo[i].localId, HaloType::Copy);
-        const auto remoteId = colorAdjust(idInfo[i].remoteId, HaloType::Ghost);
-        communication[localId][remoteId].copy.emplace_back(commInfo[layer.id()][i]);
-      }
-    }
-    if (layer.getIdentifier().halo == HaloType::Ghost) {
-      for (std::size_t i = 0; i < idInfo.size(); ++i) {
-        const auto localId = colorAdjust(idInfo[i].remoteId, HaloType::Copy);
-        const auto remoteId = colorAdjust(idInfo[i].localId, HaloType::Ghost);
-        communication[localId][remoteId].ghost.emplace_back(commInfo[layer.id()][i]);
-      }
-    }
-  }
-
-  return communication;
+  return solver::haloExchanges(parts, exchangedBuckets, storage.getColorMap());
 }
 } // namespace seissol::initializer
