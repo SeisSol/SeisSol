@@ -8,6 +8,7 @@
 #ifndef SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_FACETRACES_H_
 #define SEISSOL_TESTS_WAVEPROPAGATION_PHYSICS_FACETRACES_H_
 
+#include "Alignment.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "GeneratedCode/init.h"
@@ -24,9 +25,11 @@
 
 namespace seissol::unit_test {
 
-/// What a cell of the configuration `Cfg` writes on one of its faces (LTS::FaceTraces).
+/// What a cell of the configuration `Cfg` writes on one of its faces (LTS::FaceTraces), at an
+/// address that the kernels can take.
 template <typename Cfg>
-using FaceTraceT = std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()>;
+struct alignas(Alignment) FaceTraceT
+    : public std::array<Real<Cfg>, tensor::faceTrace<Cfg>::size()> {};
 
 namespace facecorrector {
 /// Whether a kernel lifts into the extended field of a solver that keeps the memory variables
