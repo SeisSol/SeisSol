@@ -59,6 +59,21 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
   return {};
 }
 
+/// The variant that a cell of the group `group` with the variant `variant` needs next to its
+/// neighbour `neighbor` across a fault: the higher one of both, and next to a cell of its own
+/// configuration also that of the companion which the run chose for the group of the neighbour.
+std::uint8_t variantAtFault(int group,
+                            std::uint8_t variant,
+                            const Neighbor& neighbor,
+                            const parameters::RunConfigs& runConfigs) {
+  auto needed = std::max(variant, neighbor.variant);
+  const auto neighborConfig = runConfigs.configOfCell(neighbor.group, neighbor.variant);
+  if (baseConfig(neighborConfig) == baseConfig(runConfigs.configOfGroup(group))) {
+    needed = std::max(needed, static_cast<std::uint8_t>(configValue(neighborConfig).variant));
+  }
+  return needed;
+}
+
 /// Tells where the curved cells have an order that their scheme does not integrate exactly (see
 /// exactGeometryOrder).
 void reportGeometryOrder(const geometry::MeshReader& meshReader,
@@ -161,7 +176,7 @@ void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfig
         }
         const auto neighbor = neighborOf(meshReader, cell, face);
         if (neighbor.exists) {
-          variant = std::max(variant, neighbor.variant);
+          variant = variantAtFault(elements[cell].group, variant, neighbor, runConfigs);
         }
       }
       if (variant != elements[cell].variant) {
