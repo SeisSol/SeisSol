@@ -155,6 +155,24 @@ TEST_CASE("CPUs for the threads that work now and then" * doctest::test_suite("p
   CHECK(Pinning::backgroundCpus({0, 1, 2}, {}, false, {0, 1, 2}).empty());
 }
 
+TEST_CASE("CPUs for the thread that collects the output of a node" *
+          doctest::test_suite("parallel")) {
+  using seissol::parallel::Pinning;
+  using Cpus = std::vector<int>;
+  // those of the other processes, but not where their communication threads run
+  const std::vector<Cpus> shares{{34, 35}, {70, 71}, {106, 107}, {142, 143}};
+  CHECK(Pinning::collectorCpus(shares, 3, true) == Cpus{35, 71, 107});
+  CHECK(Pinning::collectorCpus(shares, 0, true) == Cpus{71, 107, 143});
+  CHECK(Pinning::collectorCpus(shares, 3, false) == Cpus{34, 35, 70, 71, 106, 107});
+  // none left: one CPU per process, or one process per node
+  CHECK(Pinning::collectorCpus({{6}, {7}}, 1, true).empty());
+  CHECK(Pinning::collectorCpus({{6, 7}}, 0, true).empty());
+  CHECK(Pinning::collectorCpus({{}, {}}, 1, true).empty());
+  // CPUs that several processes share
+  CHECK(Pinning::collectorCpus({{7}, {7}}, 1, false).empty());
+  CHECK(Pinning::collectorCpus({{6, 7}, {8, 7}}, 1, true).empty());
+}
+
 #ifdef __linux__
 TEST_CASE("First CPU of a mask" * doctest::test_suite("parallel")) {
   using namespace seissol::parallel;

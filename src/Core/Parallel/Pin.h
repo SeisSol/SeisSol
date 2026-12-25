@@ -12,6 +12,7 @@
 #include "Core/Common/IntegerMaskParser.h"
 
 #include <async/as/Pin.h>
+#include <cstddef>
 #include <deque>
 #include <optional>
 #include <string>
@@ -45,10 +46,20 @@ class Pinning {
   bool communicationThread_{false};
 
   /**
-   * @return This process's share of the CPUs without an OpenMP worker; the one for the
-   * communication thread comes first. (collective on the processes of the node)
+   * @return Per process of the node: its share of the CPUs without an OpenMP worker; the one for
+   * the communication thread comes first. (collective on the processes of the node)
+   */
+  [[nodiscard]] std::vector<std::vector<int>> freeCpusOfNode() const;
+  /**
+   * @return That of this process. (collective on the processes of the node)
    */
   [[nodiscard]] std::vector<int> ownFreeCpus() const;
+  /**
+   * @param freeCpus This process's share of the CPUs without an OpenMP worker
+   *
+   * @return What getFreeCPUsMask() gives. To be called by the main thread.
+   */
+  [[nodiscard]] std::vector<int> outputCpus(std::vector<int> freeCpus) const;
 
   public:
   Pinning();
@@ -82,6 +93,32 @@ class Pinning {
    * the processes of the node)
    */
   [[nodiscard]] async::as::CpuMask getFreeCPUsMask() const;
+  /**
+   * The CPUs for the thread that collects the output of a node, on the process that writes it:
+   * those of the other processes, which write nothing themselves.
+   *
+   * That thread looks for messages now and then. On the CPU of the thread that writes, it would
+   * take the turn of that one, often within MPI, and then wait for the lock that the other one
+   * holds until its own turn is over; so would the communication thread and the main thread of the
+   * process, and all processes that wait for their messages.
+   *
+   * @param shares Per process of the node: its share of the CPUs without an OpenMP worker (see
+   * shareFreeCpus())
+   * @param process The process that writes
+   * @param communicationThread Whether the first one of each share is for a communication thread
+   *
+   * @return the CPUs of the other processes but those of their communication threads
+   */
+  [[nodiscard]] static std::vector<int> collectorCpus(const std::vector<std::vector<int>>& shares,
+                                                      std::size_t process,
+                                                      bool communicationThread);
+  /**
+   * @return The CPUs for the thread of this process that collects the output of the node, should
+   * it be the one that writes it: those of collectorCpus(); if there are none, those of the
+   * OpenMP workers but the main thread if the kernels run on a device, and else those of
+   * getFreeCPUsMask(). To be called by the main thread. (collective on the processes of the node)
+   */
+  [[nodiscard]] async::as::CpuMask getCollectorCPUMask() const;
   /**
    * The CPUs for a thread that has something to do now and then, for some milliseconds: neither the
    * main thread nor the communication thread can wait that long, least of all if the kernels run on
