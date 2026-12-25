@@ -1398,6 +1398,13 @@ def _command_run(args):
     apply_overrides(parameters, overrides)
     if args.mesh_manifest and "rotation" in manifest:
         turn_case(work, parameters, manifest["rotation"])
+    if args.ring:
+        import ring
+
+        exact = ring.read_ring(work / parameters.get("equations", "MaterialFileName"))
+        (work / "inicondition-ring.yaml").write_text(
+            exact.initial_state(), encoding="utf-8"
+        )
 
     prefix = parameters.get("Output", "OutputFile") or "output/out"
     (work / Path(prefix).parent).mkdir(parents=True, exist_ok=True)
@@ -4178,6 +4185,81 @@ def _command_steady(args):
     return 1 if problems else 0
 
 
+def receiver_deviations(work, prefix, fields_at):
+    """The largest differences of the stresses and of the velocities at the volume
+    receivers of a case from its exact solution, each relative to the largest one
+    of the exact solution there. `fields_at` maps a point and times to the exact
+    quantities by their names; others are not compared."""
+    import numpy as np
+
+    paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    largest = {"stress": 0.0, "velocity": 0.0}
+    deviations = dict(largest)
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        point = [float(header[f"x{d}"][0]) for d in (1, 2, 3)]
+        fields = fields_at(point, rows[:, names.index("Time")])
+        for column, name in enumerate(map(quantity_of, names)):
+            if name not in fields:
+                continue
+            kind = "velocity" if name.startswith("v") else "stress"
+            difference = float(np.max(np.abs(rows[:, column] - fields[name])))
+            deviations[kind] = _larger(deviations[kind], difference)
+            largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
+    return {kind: value / largest[kind] for kind, value in deviations.items()}
+
+
+def judge_oscillation(args, result, capabilities, deviations):
+    """Judge the deviations of a case from its exact oscillation by the table of
+    thresholds, record them in `result`, and return the return code."""
+    key = (
+        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
+        f"{capabilities['precision']}"
+    )
+    problems = judge_deviations(args.thresholds, key, deviations, args.record)
+    result["status"] = "run"
+    result["deviations"] = deviations
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def _command_ring(args):
+    """Hold a case on a ring of two media, which starts in the state that --ring
+    writes for the run, against its exact oscillation (see ring.py): the stress and
+    the velocity at the receivers, relative to the largest of either there."""
+    import ring
+
+    result = {"name": f"exact-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    capabilities = json.loads(Path(args.capabilities).read_text(encoding="utf-8"))
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    exact = ring.read_ring(work / parameters.get("equations", "MaterialFileName"))
+
+    def fields_at(point, times):
+        velocity, stress = exact.fields(point, times)
+        fields = dict(zip(("v1", "v2", "v3"), velocity))
+        for first, one in enumerate("xyz"):
+            for second, other in enumerate("xyz"):
+                fields[f"s_{one}{other}"] = stress[first, second]
+        # of a fluid, which has no other stress
+        return fields | {"pprime": stress[0, 0]}
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(work, prefix, fields_at)
+    return judge_oscillation(args, result, capabilities, deviations)
+
+
 def _command_ocean(args):
     """Hold a case with the initial condition Ocean_sphere against the exact
     oscillation of the ocean (see ocean.py): the stress and the velocity at the
@@ -4210,30 +4292,14 @@ def _command_ocean(args):
         pressure=float(condition["magnitude"]),
     )
 
-    prefix = parameters.get("Output", "OutputFile")
-    paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
-    if not paths:
-        raise SystemExit("the case wrote no receivers")
-    largest = {"stress": 0.0, "velocity": 0.0}
-    deviations = dict(largest)
-    for path in paths:
-        names, rows = read_receiver(path)
-        rows = np.array(rows)
-        header = read_receiver_header(path)
-        point = [float(header[f"x{d}"][0]) for d in (1, 2, 3)]
-        times = rows[:, names.index("Time")]
+    def fields_at(point, times):
         stress = -exact.pressure(point, times)
         fields = dict.fromkeys(("s_xx", "s_yy", "s_zz", "pprime"), stress)
         fields |= dict.fromkeys(("s_xy", "s_yz", "s_xz"), 0.0 * stress)
-        fields |= zip(("v1", "v2", "v3"), exact.velocity(point, times))
-        for column, name in enumerate(map(quantity_of, names)):
-            if name not in fields:
-                continue
-            kind = "velocity" if name.startswith("v") else "stress"
-            difference = float(np.max(np.abs(rows[:, column] - fields[name])))
-            deviations[kind] = _larger(deviations[kind], difference)
-            largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
-    deviations = {kind: value / largest[kind] for kind, value in deviations.items()}
+        return fields | dict(zip(("v1", "v2", "v3"), exact.velocity(point, times)))
+
+    prefix = parameters.get("Output", "OutputFile")
+    deviations = receiver_deviations(work, prefix, fields_at)
 
     outputs = {
         "kinetic": "acoustic_kinetic_energy",
@@ -4255,18 +4321,7 @@ def _command_ocean(args):
     for norm in ("L2_rel", "LInf_rel"):
         deviations[norm] = max(norms[norm].values())
 
-    key = (
-        f"{args.name}/{capabilities['equations']}/o{capabilities['order']}/"
-        f"{capabilities['precision']}"
-    )
-    problems = judge_deviations(args.thresholds, key, deviations, args.record)
-    result["status"] = "run"
-    result["deviations"] = deviations
-    result["problems"] = problems
-    record(args.result, result)
-    for problem in problems:
-        print(f"error: {problem}", file=sys.stderr)
-    return 1 if problems else 0
+    return judge_oscillation(args, result, capabilities, deviations)
 
 
 # --------------------------------------------------------------------------
@@ -4584,6 +4639,12 @@ def main(argv=None):
         help="put the volume receivers at points of the outputs of the wave field and of the "
         "free surface, of nodal values of this degree and of values per cell",
     )
+    run.add_argument(
+        "--ring",
+        action="store_true",
+        help="write the initial state of the oscillation of a ring in the media of the case "
+        "(see ring.py) into inicondition-ring.yaml",
+    )
     run.add_argument("--result")
     run.add_argument("--ranks", type=int, default=1)
     run.add_argument("--threads", type=int, default=1)
@@ -4875,23 +4936,26 @@ def main(argv=None):
     steady.add_argument("--result")
     steady.set_defaults(func=_command_steady)
 
-    ocean = commands.add_parser(
-        "ocean",
-        help="hold an ocean on a sphere against its exact oscillation",
-    )
-    ocean.add_argument("--name", required=True)
-    ocean.add_argument("--case-result", required=True)
-    ocean.add_argument("--work", required=True)
-    ocean.add_argument("--capabilities", required=True)
-    ocean.add_argument("--thresholds", required=True)
-    ocean.add_argument(
-        "--record",
-        action="store_true",
-        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
-        help="print the deviations in a form that can be pasted into the table",
-    )
-    ocean.add_argument("--result")
-    ocean.set_defaults(func=_command_ocean)
+    for name, body, command in (
+        ("ocean", "an ocean on a sphere", _command_ocean),
+        ("ring", "a ring of two media", _command_ring),
+    ):
+        oscillation = commands.add_parser(
+            name, help=f"hold {body} against its exact oscillation"
+        )
+        oscillation.add_argument("--name", required=True)
+        oscillation.add_argument("--case-result", required=True)
+        oscillation.add_argument("--work", required=True)
+        oscillation.add_argument("--capabilities", required=True)
+        oscillation.add_argument("--thresholds", required=True)
+        oscillation.add_argument(
+            "--record",
+            action="store_true",
+            default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+            help="print the deviations in a form that can be pasted into the table",
+        )
+        oscillation.add_argument("--result")
+        oscillation.set_defaults(func=command)
 
     outputs = commands.add_parser(
         "outputs",

@@ -1,0 +1,205 @@
+{
+  "comment": [
+    "Error thresholds of the rings of two media (see ring.py), by the case, the",
+    "equations, the order and the precision, as those of thresholds.json: 1.5",
+    "times the errors measured with GCC 13 for rome, rounded up."
+  ],
+  "entries": {
+    "ring-acoustic-o4-f64-anisotropic-o3-f64/acoustic/o4/double": {
+      "stress": 0.0078,
+      "velocity": 0.0044
+    },
+    "ring-acoustic-o4-f64-anisotropic-o6-f64/acoustic/o4/double": {
+      "stress": 0.0011,
+      "velocity": 0.0035
+    },
+    "ring-acoustic-o4-f64-elastic-o4-f64/acoustic/o4/double": {
+      "stress": 0.0023,
+      "velocity": 0.0035
+    },
+    "ring-acoustic-o4-f64-elastic-o6-f64/acoustic/o4/double": {
+      "stress": 0.0011,
+      "velocity": 0.0035
+    },
+    "ring-acoustic-o4-f64-viscoacoustic-m3-o4-f32/acoustic/o4/double": {
+      "stress": 0.041,
+      "velocity": 0.049
+    },
+    "ring-acoustic-o4-f64-viscoelastic-m3-o3-f32/acoustic/o4/double": {
+      "stress": 0.0078,
+      "velocity": 0.0044
+    },
+    "ring-anisotropic-o3-f64-viscoacoustic-m3-o4-f32/anisotropic/o3/double": {
+      "stress": 0.025,
+      "velocity": 0.0056
+    },
+    "ring-anisotropic-o3-f64-viscoelastic-m3-o3-f32/anisotropic/o3/double": {
+      "stress": 0.021,
+      "velocity": 0.019
+    },
+    "ring-anisotropic-o3-f64-viscoelastic-m3-o4-f32/anisotropic/o3/double": {
+      "stress": 0.019,
+      "velocity": 0.006
+    },
+    "ring-anisotropic-o6-f64-viscoacoustic-m3-o4-f32/anisotropic/o6/double": {
+      "stress": 0.00088,
+      "velocity": 0.0056
+    },
+    "ring-anisotropic-o6-f64-viscoelastic-m3-o5-f32/anisotropic/o6/double": {
+      "stress": 0.0013,
+      "velocity": 0.00048
+    },
+    "ring-elastic-o4-f64-acoustic-o4-f64/elastic/o4/double": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
+    "ring-elastic-o4-f64-anisotropic-o3-f64/elastic/o4/double": {
+      "stress": 0.017,
+      "velocity": 0.019
+    },
+    "ring-elastic-o4-f64-viscoacoustic-m3-o4-f32/elastic/o4/double": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
+    "ring-elastic-o4-f64-viscoelastic-m3-o3-f32/elastic/o4/double": {
+      "stress": 0.017,
+      "velocity": 0.019
+    },
+    "ring-elastic-o4-f64-viscoelastic-m3-o4-f32/elastic/o4/double": {
+      "stress": 0.0031,
+      "velocity": 0.002
+    },
+    "ring-elastic-o6-f64-acoustic-o4-f64/elastic/o6/double": {
+      "stress": 0.00088,
+      "velocity": 0.0056
+    },
+    "ring-elastic-o6-f64-anisotropic-o6-f64/elastic/o6/double": {
+      "stress": 0.0012,
+      "velocity": 0.00038
+    },
+    "ring-elastic-o6-f64-elastic-o4-f64/elastic/o6/double": {
+      "stress": 0.0025,
+      "velocity": 0.002
+    },
+    "ring-elastic-o6-f64-viscoacoustic-m3-o4-f32/elastic/o6/double": {
+      "stress": 0.00088,
+      "velocity": 0.0056
+    },
+    "ring-elastic-o6-f64-viscoelastic-m3-o5-f32/elastic/o6/double": {
+      "stress": 0.0013,
+      "velocity": 0.00048
+    },
+    "ring-fault-anisotropic-o3-f64-viscoelastic-m3-o3-f32/anisotropic/o3/double": {
+      "stress": 0.023,
+      "velocity": 0.019
+    },
+    "ring-fault-anisotropic-o3-f64-viscoelastic-m3-o4-f32/anisotropic/o3/double": {
+      "stress": 0.02,
+      "velocity": 0.0061
+    },
+    "ring-fault-anisotropic-o6-f64-viscoelastic-m3-o5-f32/anisotropic/o6/double": {
+      "stress": 0.0013,
+      "velocity": 0.00048
+    },
+    "ring-fault-elastic-o4-f64-anisotropic-o3-f64/elastic/o4/double": {
+      "stress": 0.017,
+      "velocity": 0.019
+    },
+    "ring-fault-elastic-o4-f64-viscoelastic-m3-o3-f32/elastic/o4/double": {
+      "stress": 0.017,
+      "velocity": 0.019
+    },
+    "ring-fault-elastic-o4-f64-viscoelastic-m3-o4-f32/elastic/o4/double": {
+      "stress": 0.0031,
+      "velocity": 0.002
+    },
+    "ring-fault-elastic-o6-f64-anisotropic-o6-f64/elastic/o6/double": {
+      "stress": 0.0012,
+      "velocity": 0.00038
+    },
+    "ring-fault-elastic-o6-f64-elastic-o4-f64/elastic/o6/double": {
+      "stress": 0.0024,
+      "velocity": 0.002
+    },
+    "ring-fault-elastic-o6-f64-viscoelastic-m3-o5-f32/elastic/o6/double": {
+      "stress": 0.0013,
+      "velocity": 0.00048
+    },
+    "ring-fluid-fluid/acoustic/o4/double": {
+      "stress": 0.041,
+      "velocity": 0.049
+    },
+    "ring-fluid-fluid/viscoacoustic/o4/single": {
+      "stress": 0.041,
+      "velocity": 0.049
+    },
+    "ring-solid-fluid/elastic/o4/double": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
+    "ring-solid-fluid/elastic/o6/double": {
+      "stress": 0.00087,
+      "velocity": 0.00089
+    },
+    "ring-solid-solid/anisotropic/o3/double": {
+      "stress": 0.021,
+      "velocity": 0.019
+    },
+    "ring-solid-solid/anisotropic/o6/double": {
+      "stress": 0.0012,
+      "velocity": 0.00038
+    },
+    "ring-solid-solid/elastic/o4/double": {
+      "stress": 0.0031,
+      "velocity": 0.002
+    },
+    "ring-solid-solid/elastic/o6/double": {
+      "stress": 0.0012,
+      "velocity": 0.00038
+    },
+    "ring-solid-solid/viscoelastic/o3/single": {
+      "stress": 0.021,
+      "velocity": 0.019
+    },
+    "ring-solid-solid/viscoelastic/o4/single": {
+      "stress": 0.0031,
+      "velocity": 0.002
+    },
+    "ring-solid-solid/viscoelastic/o5/single": {
+      "stress": 0.00094,
+      "velocity": 0.00048
+    },
+    "ring-viscoacoustic-m3-o4-f32-anisotropic-o3-f64/viscoacoustic/o4/single": {
+      "stress": 0.0078,
+      "velocity": 0.0044
+    },
+    "ring-viscoacoustic-m3-o4-f32-elastic-o4-f64/viscoacoustic/o4/single": {
+      "stress": 0.0023,
+      "velocity": 0.0035
+    },
+    "ring-viscoelastic-m3-o3-f32-acoustic-o4-f64/viscoelastic/o3/single": {
+      "stress": 0.025,
+      "velocity": 0.0056
+    },
+    "ring-viscoelastic-m3-o3-f32-viscoacoustic-m3-o4-f32/viscoelastic/o3/single": {
+      "stress": 0.025,
+      "velocity": 0.0056
+    },
+    "ring-viscoelastic-m3-o4-f32-acoustic-o4-f64/viscoelastic/o4/single": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
+    "ring-viscoelastic-m3-o4-f32-viscoacoustic-m3-o4-f32/viscoelastic/o4/single": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
+    "ring-viscoelastic-m3-o5-f32-acoustic-o4-f64/viscoelastic/o5/single": {
+      "stress": 0.0018,
+      "velocity": 0.0056
+    },
+    "ring-viscoelastic-m3-o5-f32-viscoacoustic-m3-o4-f32/viscoelastic/o5/single": {
+      "stress": 0.0018,
+      "velocity": 0.0056
+    }
+  }
+}

@@ -235,6 +235,21 @@ wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved
 without a friction law between two solids. In ``moving-dirichlet-*``, the body ends at
 curved surfaces, which a Dirichlet condition moves along with it.
 
+Waves that cross such a face have an exact solution in a ring:
+
+``ring-*``
+   The free oscillation of a closed ring of two layers, each a solid or a fluid without
+   pores, which meet along a cylinder (``ring432``). It moves in the plane of the ring and,
+   where it is solid, along its axis, and starts unstrained, with a velocity alone. ``ring.py``
+   computes it from the eigenfunctions of the equations along the radius, apart from
+   SeisSol, and ``run_case.py ring`` holds the receivers against it over an eighth to a
+   third of a period, to the thresholds of ``thresholds-ring.json``. In ``ring-fault-*``,
+   the face between two solids is a fault without a friction law.
+
+With cells of half the width, the errors of these cases fall to between a seventh and a
+thirtieth. That is the order of the scheme, 8 times for order 3 and 16 times for order 4; at
+order 6, what is left is the error of the faces, whose shape is a polynomial of degree two.
+
 ``convergence-periodic162-bent`` starts the planar wave on a bent periodic mesh and holds
 it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mpi4`` holds
 the bits of a run on four ranks, with curved faces between them, against one on one rank;
