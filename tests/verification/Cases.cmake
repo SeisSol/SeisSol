@@ -12,7 +12,8 @@
 # Stage 0: does it run at all, and did it compute anything.
 # ---------------------------------------------------------------------------
 
-set(SEISSOL_WAVE_MATERIALS "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic")
+set(SEISSOL_WAVE_MATERIALS
+    "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic|viscoacoustic")
 
 foreach (mesh box48 skew48)
   seissol_add_minitest(

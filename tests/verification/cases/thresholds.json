@@ -6,8 +6,10 @@
     "others are 1.5 times the largest error measured with GCC 16 and Clang 22",
     "for hsw and GCC 16 for skx, rounded up; the spread between these is below",
     "1e-3 of the error, which the discretization, not the rounding, dominates.",
-    "Those of the poroelastic and the viscoelastic solid are 1.5 times the",
-    "error measured with GCC 13 for hsw, rounded up, as is LInf_rel of",
+    "Those of the poroelastic solid and of the viscoelastic and viscoacoustic",
+    "media are 1.5 times the error measured with GCC 13 for hsw or rome,",
+    "rounded up (viscoacoustic in order 4: with SOLVER=linearck, which",
+    "measures the memory variables as well), as is LInf_rel of",
     "elastic in orders 4 and 5, which no CI job ran until ci-cpu took them,",
     "and of anisotropic in order 4, which none runs: their errors had grown",
     "by about half. To measure again, run ctest -L convergence with",
@@ -82,8 +84,12 @@
       "LInf_rel": null
     },
     "viscoelastic/o4/double": {
-      "L2_rel": null,
-      "LInf_rel": null
+      "L2_rel": 0.019,
+      "LInf_rel": 0.16
+    },
+    "viscoelastic/o4/single": {
+      "L2_rel": 0.019,
+      "LInf_rel": 0.16
     },
     "viscoelastic/o6/double": {
       "L2_rel": 0.00021,
@@ -94,12 +100,24 @@
       "LInf_rel": 0.086
     },
     "viscoelastic/o6/single": {
-      "L2_rel": null,
-      "LInf_rel": null
+      "L2_rel": 0.00021,
+      "LInf_rel": 0.0028
+    },
+    "viscoacoustic/o4/double": {
+      "L2_rel": 0.0064,
+      "LInf_rel": 0.047
+    },
+    "viscoacoustic/o6/double": {
+      "L2_rel": 4.8e-05,
+      "LInf_rel": 0.00076
+    },
+    "viscoacoustic/o6/single": {
+      "L2_rel": 4.8e-05,
+      "LInf_rel": 0.00076
     },
     "poroelastic/o6/single": {
-      "L2_rel": null,
-      "LInf_rel": null
+      "L2_rel": 0.0042,
+      "LInf_rel": 0.086
     }
   }
 }
