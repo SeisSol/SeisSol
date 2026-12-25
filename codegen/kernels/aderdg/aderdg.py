@@ -2075,6 +2075,17 @@ class ADERDGBase(ABC):
             self, "_factoredOperator", False
         )
 
+    def foldsMetric(self):
+        """Whether the kernel being built folds the rows of the inverse Jacobian
+        of a straight-sided cell into the constant part of the operator
+        (nodalAssembly).
+
+        A device multiplies by the zeros of every matrix that it computes, and
+        knows those of a constant one. There, the derivative in a reference
+        direction goes into the groups of a physical direction by ones and
+        zeros, times one entry of the inverse Jacobian (_leftProduct)."""
+        return self.leftFactor and not getattr(self, "_singleDefinitions", False)
+
     def nodalAssembly(self):
         """Folds the Jacobian rows into the operator, once per kernel.
 
@@ -2097,7 +2108,7 @@ class ADERDGBase(ABC):
                     <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
                     for dim in range(3)
                 ]
-                if self.leftFactor
+                if self.foldsMetric()
                 else []
             )
             if self.assemblesOperator():
@@ -2201,18 +2212,32 @@ class ADERDGBase(ABC):
         three directions combined into the groups in modal space, the groups
         read at the points, and the material there."""
         extents = self._fieldShape(product)[2:]
+        statements = []
         modalSum = None
         for dim in range(3):
-            term = (
-                operators[dim][self.t("kl")]
-                * source["lq" + spectator]
-                * self.leftUnitFolded[dim]["qu"]
-            )
-            modalSum = term if modalSum is None else modalSum + term
-        modal, modalSum = self._leftModal(modalSum, spectator, extents)
+            derivative = operators[dim][self.t("kl")] * source["lq" + spectator]
+            if self.foldsMetric():
+                terms = [derivative * self.leftUnitFolded[dim]["qu"]]
+            else:
+                modal, derivative = self._leftModal(
+                    "leftDerivative", "q", derivative, spectator, extents
+                )
+                modal = self.definedOnce(modal)
+                statements.append(modal["kq" + spectator] <= derivative)
+                terms = [
+                    self.referenceGradients[dim]["j"]
+                    * self.physicalDirection[physical]["j"]
+                    * (modal["kq" + spectator] * self.leftUnitOf[physical]["qu"])
+                    for physical in range(3)
+                ]
+            for term in terms:
+                modalSum = term if modalSum is None else modalSum + term
+        modal, modalSum = self._leftModal(
+            "leftModal", "u", modalSum, spectator, extents
+        )
         modal = self.definedOnce(modal)
         values = self.definedOnce(self._leftValues(spectator, extents))
-        statements = [
+        statements += [
             modal["ku" + spectator] <= modalSum,
             values["nu" + spectator]
             <= self.operatorEval["nk"] * modal["ku" + spectator],
@@ -2271,27 +2296,29 @@ class ADERDGBase(ABC):
             )
         return statements
 
-    def _leftModal(self, modalSum, spectator, extents):
+    def _leftModal(self, name, column, modalSum, spectator, extents):
         """The temporary the constant part of the operator writes, together with
-        the sum it is written from. It has the modes the derivative matrices
+        the sum it is written from; its columns are the groups (`column` u) or
+        the quantities of the field (q). It has the modes the derivative matrices
         reach from the modes the field has, which is fewer for a derivative of
         the chain that keeps fewer (narrowsDerivatives) and never the highest
         degree; the field is read at the points from those alone."""
-        shape = (self.num3DBasisFunctions(), self.leftGroups) + tuple(extents)
+        columns = self.leftUnitOf[0].shape()["qu".index(column)]
+        shape = (self.num3DBasisFunctions(), columns) + tuple(extents)
         indices = Indices(
-            self.Q.insertOptDim("ku" + spectator, self.Q.optName()),
+            self.Q.insertOptDim("k" + column + spectator, self.Q.optName()),
             self.Q.insertOptDim(shape, (self.Q.optSize(),)),
         )
         modalSum = DeduceIndices(indices).visit(modalSum)
         modalSum = EquivalentSparsityPattern().visit(modalSum)
         pattern = modalSum.eqspp().as_ndarray()
         temporaries = self._leftModalTemporaries
-        key = (spectator, tuple(extents), pattern.tobytes())
+        key = (name, spectator, tuple(extents), pattern.tobytes())
         if key not in temporaries:
             suffix = f"_{spectator}" if spectator else ""
-            index = sum(1 for other in temporaries if other[0] == spectator)
+            index = sum(1 for other in temporaries if other[:2] == key[:2])
             temporaries[key] = OptionalDimTensor(
-                f"leftModal{suffix}({index})",
+                f"{name}{suffix}({index})",
                 self.Q.optName(),
                 self.Q.optSize(),
                 self.Q.optPos(),

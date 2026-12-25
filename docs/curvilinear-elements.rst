@@ -159,6 +159,15 @@ material. That takes about as many operations, and nothing has to be kept
 between them. The folded operators of an elastic cell of order 6 take 154 KB in
 double precision, and a block of threads of an RTX 3080 shares 101 KB.
 
+The metric of a cell with straight sides is one matrix, and the host folds it
+into the constant part of the operator of a ``-nodal`` cell. A GPU multiplies by
+the zeros of every matrix that it computes, but not by those of a constant one.
+There, constant matrices bring the derivative in each reference direction to the
+groups the operator reads, each of them times one entry of the metric. On an RTX
+3080 the derivative kernel of an elastic cell of order 4 takes 34 percent less
+time than with the folded matrices, that of a porous cell of order 3 as well, and
+that of an acoustic cell of order 4 takes 9 percent less, all in double precision.
+
 **The predictor keeps the degrees a constant operator gives.** A constant
 operator drops a degree with every time derivative, so for a scheme of order
 :math:`N` the k-th derivative of the predictor has the degree :math:`N-1-k`.
