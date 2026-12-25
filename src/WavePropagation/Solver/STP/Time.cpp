@@ -42,6 +42,8 @@
 #include "Core/Parallel/Runtime/HostRuntime.h"
 #include "Core/Parallel/Trace.h"
 #include "WavePropagation/Solver/CellData.h"
+
+#include <type_traits>
 #endif
 
 #ifndef ACL_DEVICE

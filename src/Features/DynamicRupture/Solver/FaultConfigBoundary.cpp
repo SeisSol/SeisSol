@@ -46,6 +46,11 @@
 #include <utils/logger.h>
 #include <vector>
 
+#ifdef ACL_DEVICE
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/Batch/Table.h"
+#endif
+
 namespace seissol::dr {
 
 namespace {
@@ -757,7 +762,7 @@ template <typename Cfg>
 template <typename KernelNameT, typename F>
 void FaultConfigBoundary<Cfg>::forEachBatch(KernelNameT kernel,
                                             recording::ConditionalTable& table,
-                                            F&& function) const {
+                                            const F& function) const {
   assert(globalData_ != nullptr);
   for (const auto& entry : coefficients_) {
     const auto config = entry.first;

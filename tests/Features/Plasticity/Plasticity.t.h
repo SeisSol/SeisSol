@@ -39,7 +39,6 @@
 
 #ifdef ACL_DEVICE
 #include "Core/Common/BasicTypedefs.h"
-#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Memory/Descriptor/LTS.h"
