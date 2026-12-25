@@ -39,9 +39,6 @@ struct MaterialSetup<ViscoAcousticMaterial<N>>
     return MaterialSetup<AcousticMaterial>::supportsFaceType(faceType);
   }
 
-  /// The flux of the base material alone. How the anelastic blocks are added
-  /// on top -- once per mechanism weighted by its relaxation frequency, or
-  /// once with the frequency held elsewhere -- is the solver's decision.
   /// The flux is the base material's, and so is its decomposition.
   static constexpr std::size_t NumCoefficients = MaterialSetup<AcousticMaterial>::NumCoefficients;
   static constexpr auto CoefficientEntries = MaterialSetup<AcousticMaterial>::CoefficientEntries;
@@ -76,6 +73,9 @@ struct MaterialSetup<ViscoAcousticMaterial<N>>
 
   static constexpr auto SourceEntries = generated::ViscoAcousticSourceEntries;
 
+  /// The flux of the base material alone. How the anelastic blocks are added
+  /// on top -- once per mechanism weighted by its relaxation frequency, or
+  /// once with the frequency held elsewhere -- is the solver's decision.
   template <typename T>
   static void getTransposedCoefficientMatrix(const MaterialT& material, std::size_t dim, T& matM) {
     MaterialSetup<AcousticMaterial>::getTransposedCoefficientMatrix(

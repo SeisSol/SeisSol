@@ -1394,7 +1394,7 @@ seissol_add_with_companions(
     MESH layer192
     ${SEISSOL_GRAVITY}
     STEPS 64
-    REQUIRE "equations=elastic|acoustic"
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
     LABELS "smoke;fsg")
 
 set(SEISSOL_OCEAN
