@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 
 import numpy as np
-from kernels import addressing, coefficients, interfaceflux, material
+from kernels import addressing, coefficients, facerule, interfaceflux, material
 from kernels.basis import Basis, count, dense, shared, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
@@ -199,19 +199,10 @@ class ADERDGBase(ABC):
         self.T = Tensor("T", trans_spp.shape, spp=trans_spp)
         trans_inv_spp = self.transformation_inv_spp()
         self.Tinv = Tensor("Tinv", trans_inv_spp.shape, spp=trans_inv_spp)
-        # The points of a face a flux that varies along it is integrated at:
-        # those of the symmetric rule exact for the product of two face basis
-        # functions, with what reads a field there and integrates against it.
-        # The points themselves are read by the host, which queries the material
-        # there, so they keep the orientation of the file in every build.
+        # The points of a face a flux that varies along it is integrated at,
+        # with what reads a field there and integrates against it.
         self.db.update(
-            parseJSONMatrixFile(
-                f"{matricesDir}/face-sq-matrices-{order}.json",
-                {},
-                alignStride=self.alignStride,
-                transpose=lambda name: self.transpose(name)
-                and name not in ("faceQuadPoints", "faceQuadWeights"),
-            )
+            facerule.matrices(matricesDir, order, self.transpose, self.alignStride)
         )
         godunov_spp = self.godunov_spp()
         self.QgodLocal = Tensor("QgodLocal", godunov_spp.shape, spp=godunov_spp)

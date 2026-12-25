@@ -205,7 +205,7 @@ def addKernels(generator, aderdg, matricesDir, pointSet):
 FACE_REFLECTIONS = ((0, 2, 1), (1, 0, 2), (2, 1, 0))
 
 
-def faceOrientationPermutations(matricesDir, aderdg):
+def faceOrientationPermutations(aderdg):
     """How the points of a face are renumbered between the two cells sharing it.
 
     A value given at the points of a face reaches the other cell's numbering by
@@ -214,15 +214,7 @@ def faceOrientationPermutations(matricesDir, aderdg):
     itself. The generated fP carries the same map in the modal basis with a
     mass factor, which is what the weak form needs and what a value does not.
     """
-    db = parseJSONMatrixFile(
-        f"{matricesDir}/face-sq-matrices-{aderdg.order}.json",
-        clones=dict(),
-    )
-    shape = db.faceQuadPoints.shape()
-    points = np.zeros(shape)
-    for idx, value in db.faceQuadPoints.values().items():
-        points[idx] = float(value)
-
+    points = dense(aderdg.db.faceQuadPoints)
     bary = np.stack(
         [1.0 - points[:, 0] - points[:, 1], points[:, 0], points[:, 1]], axis=1
     )

@@ -8,6 +8,8 @@
 #include "WavePropagation/Setup/Variants.h"
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Common/Typedefs.h"
@@ -19,6 +21,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mpi.h>
 #include <utils/logger.h>
 #include <vector>
@@ -54,6 +57,29 @@ Neighbor neighborOf(const geometry::MeshReader& meshReader, std::size_t cell, st
             .materialVaries = ghost.materialVaries != 0};
   }
   return {};
+}
+
+/// Tells where the curved cells have an order that their scheme does not integrate exactly (see
+/// exactGeometryOrder).
+void reportGeometryOrder(const geometry::MeshReader& meshReader,
+                         const parameters::RunConfigs& runConfigs) {
+  constexpr auto None = std::numeric_limits<std::uint64_t>::max();
+  auto lowestOrder = None;
+  for (const auto& element : meshReader.getElements()) {
+    if (element.variant == static_cast<std::uint8_t>(OperatorVariant::Curved)) {
+      const auto config = runConfigs.configOfCell(element.group, element.variant);
+      lowestOrder = std::min<std::uint64_t>(lowestOrder, configValue(config).convergenceOrder);
+    }
+  }
+  const auto order = Mpi::mpi.allreduce(lowestOrder, MPI_MIN);
+  const auto geometryOrder = meshReader.geometryOrder();
+  if (order != None && geometryOrder > exactGeometryOrder(order)) {
+    logInfo() << "The curved cells have the order" << geometryOrder << "and compute in order"
+              << order
+              << ": a constant stress, such as an initial one, moves them by an error of the order "
+                 "of the scheme. In cells of up to order"
+              << exactGeometryOrder(order) << "it stays constant.";
+  }
 }
 
 /// Which cells are weight-adjusted, with their final variants (see closeVariants).
@@ -164,6 +190,7 @@ void closeVariants(geometry::MeshReader& meshReader, const parameters::RunConfig
               << "the curved one;" << standard << "need none." << globalPromoted
               << "of them for their neighbours.";
   }
+  reportGeometryOrder(meshReader, runConfigs);
 
   closeWeightAdjusted(meshReader, runConfigs);
 }

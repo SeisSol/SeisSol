@@ -165,9 +165,9 @@ The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
 ``<near>:<far>:<media>``, each in the suite of its near configuration; ``media`` names
 the two materials (``material-interaction-<media>.yaml``). The list holds the pairs of
 the sets ``ci-interaction`` and ``ci-companions``, in either of which each medium meets
-every other one; another list, for other configurations, is an option of cmake. A pair with
-a damaged half starts
-``interaction-*`` from a state of its own, in which every quantity varies
+every other one, and in the latter a solid a fluid with fused simulations as well;
+another list, for other configurations, is an option of cmake. A pair with a damaged half
+starts ``interaction-*`` from a state of its own, in which every quantity varies
 (``inicondition-interaction.yaml``): a damaged solid has no planar wave.
 
 ``damage-rest-beside-*`` is a pre-stressed damaged solid at rest beside each of the other

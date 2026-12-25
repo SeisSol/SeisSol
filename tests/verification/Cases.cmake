@@ -928,8 +928,9 @@ seissol_add_comparison(
 # (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
 # fluid, a poroelastic and a damaged solid): each of the media meets every other
-# one, in either set. Some more, between them, are of the set ci-cpu, for the
-# damaged solid in order 6. A
+# one, in either set, and a solid meets a fluid with fused simulations in the
+# latter. Some more, between them, are of the set ci-cpu, for the damaged solid
+# in order 6. A
 # case runs in the configuration of the near half, in a build that holds both,
 # and only the suite of that configuration has it; the material file has a
 # medium for each half. Only a pair in double precision keeps a snapshot
@@ -993,6 +994,7 @@ set(SEISSOL_INTERACTION_PAIRS
     damage-o4-f64:viscoelastic-m3-o4-f32:solid-solid
     damage-o4-f64:poroelastic-o3-f64:solid-poro
     elastic-o4-f64:damage-o4-f64:solid-uniform
+    elastic-o4-f64-s4:acoustic-o4-f64-s4:solid-fluid
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
 
@@ -1402,10 +1404,10 @@ elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
   # for both of them (inicondition-moving.yaml)
   set(media solid-uniform)
 endif()
-seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved)
 # (the solver of a damaged solid has no Dirichlet condition)
 seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET
-                   REQUIRE variant=curved "order>=3" "equations!=damage")
+                   REQUIRE variant=curved "equations!=damage")
 if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
   seissol_add_ring(NAME solid-solid MEDIA solid-solid REQUIRE variant=curved "order>=3")
 elseif (NOT SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
@@ -2387,9 +2389,18 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
           ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
   seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far} ${between} MESH ${mesh}
                       LABELS "convergence;interaction")
-  seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
-                      REQUIRE configurations=${near}-curved configurations=${far}-curved
-                      LABELS "convergence;interaction;curved")
+  # In orders 7 and 8, the cells of the bent meshes demand half the time step. On the long one, such a
+  # run takes the better part of an hour.
+  set(steps "")
+  if ("${near}-:${far}-" MATCHES "-o[78]-")
+    set(steps TIMESTEP 3.0517578125e-05 STEPS 3072)
+  endif()
+  if (NOT steps OR NOT mesh MATCHES "long")
+    seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
+                        ${steps}
+                        REQUIRE configurations=${near}-curved configurations=${far}-curved
+                        LABELS "convergence;interaction;curved")
+  endif()
 
   set(between
       MESH matfault48
@@ -2420,7 +2431,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       TOLERANCE 0
       RECEIVERS volume
       LABELS "bitwise;restart;dr;interaction")
+  # (the points of Stroud's rule move with the numbering of a face, see fault48-relabel)
   seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
+                       REQUIRE dr-quad-rule=dunavant
                        LABELS "dr;interaction;mirror")
   set(tolerance ${SEISSOL_RUPTURE_ROUNDING_lsw})
   if (near MATCHES "-f32" OR far MATCHES "-f32")

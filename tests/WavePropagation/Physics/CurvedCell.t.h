@@ -22,7 +22,8 @@
 // - The corrector of a curved cell (kernels::CurvedSplit, initializer::InterfaceFace): on a
 //   straight-sided cell, the split form with the weight applied, and the source term that comes
 //   with it, are the strong form; on a curved cell, the split volume term does no work in the
-//   energy, and a constant state stays constant where the material varies.
+//   energy, and a constant state stays constant where the material varies, in a cell of the highest
+//   order the rules integrate exactly as well.
 //
 // They run for every configuration whose cells may be curved (Curvilinear). What the volume term
 // and the faces of a cell lift into is the field, or the extended one of the anelastic solver
@@ -51,6 +52,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CurvedCell.h"
 #include "WavePropagation/Setup/InterfaceFace.h"
+#include "WavePropagation/Setup/Variants.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/CurvedSplit.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -90,6 +92,20 @@ inline auto curvedCell() -> seissol::geometry::IsoparametricTransform {
                       0.06 * VectorT(1.0 - 0.3 * edge, 0.2 * edge - 0.5, 0.1 * edge * edge - 0.4);
   }
   return seissol::geometry::IsoparametricTransform::fromEdgeMidpoints(vertices, midpoints);
+}
+
+/// the cell of the order `order` through the nodes of the straight one, each moved by a few percent
+/// of the length of its edges, in a direction of its own
+inline auto curvedCell(std::size_t order) -> seissol::geometry::IsoparametricTransform {
+  const auto straight = seissol::geometry::AffineTransform(straightVertices());
+  std::vector<VectorT> nodes;
+  for (const auto& node : seissol::geometry::IsoparametricTransform::latticeNodes(order)) {
+    const VectorT x = straight.refToSpace(node);
+    nodes.emplace_back(x + 0.06 * VectorT(std::sin(1.9 * x(1) + x(2)),
+                                          std::sin(2.3 * x(2) - x(0)),
+                                          std::cos(1.7 * x(0) + 1.3 * x(1))));
+  }
+  return {order, nodes};
 }
 
 template <typename Cfg>
@@ -561,14 +577,13 @@ void splitVolumeDoesNoWork() {
 /// momentum rows against the traction the faces lift. (A source term, which changes such a state,
 /// does not go into the buffer.)
 template <typename Cfg>
-void constantState() {
+void constantState(const seissol::geometry::IsoparametricTransform& cell) {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
   using Lifted = weightadjusted::Lifted<Cfg>;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261009);
   std::normal_distribution<double> gauss(0.0, 1.0);
-  const auto cell = curvedCell();
   const auto materialAt = smoothMaterial(coefficients::configuredMaterial<Material>(rng));
   LocalIntegrationData<Cfg> local{};
   setupSplitCell<Cfg, seissol::geometry::IsoparametricFaceTransform>(cell, materialAt, local);
@@ -628,7 +643,8 @@ TEST_CASE_TEMPLATE("The volume term differentiates a linear field exactly on a c
                        doctest::test_suite("model"),
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
-  if constexpr (Curvilinear<Cfg> && Cfg::NumSimulations == 1) {
+  // (a basis of order 2 does not hold what a linear field is on the reference cell)
+  if constexpr (Curvilinear<Cfg> && Cfg::NumSimulations == 1 && Cfg::ConvergenceOrder >= 3) {
     curvedcell::linearField<Cfg>();
   }
 }
@@ -655,7 +671,10 @@ TEST_CASE_TEMPLATE("A curved cell keeps a constant state constant" * doctest::te
                    Cfg,
                    SEISSOL_CONFIG_TYPES) {
   if constexpr (Curvilinear<Cfg>) {
-    curvedcell::constantState<Cfg>();
+    curvedcell::constantState<Cfg>(curvedcell::curvedCell());
+    // and so does one of the highest order that the rules integrate exactly
+    curvedcell::constantState<Cfg>(
+        curvedcell::curvedCell(initializer::exactGeometryOrder(Cfg::ConvergenceOrder)));
   }
 }
 

@@ -792,9 +792,7 @@ def main():
             curvilinear=adg.curvilinear or getattr(adg, "curvedCells", False),
             narrowed_derivatives=adg.narrowsDerivatives(),
             derivatives_by_degree=adg.derivativesByDegree(),
-            face_permutations=kernels.material.faceOrientationPermutations(
-                cmdLineArgs.matricesDir, adg
-            ),
+            face_permutations=kernels.material.faceOrientationPermutations(adg),
             flux_blocks=adg.extendedBlocks(),
             flux_diagonal=adg.rusanovDiagonal(),
             flux_decomposes=adg.fluxDecomposes() and not adg.curvilinear,

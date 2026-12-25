@@ -347,10 +347,11 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         // A material that does not vary leaves nothing: the iteration is then the
         // block sweep it replaces and it is exact. One that varies leaves what it
         // has not caught up with, and every step of the iteration carries one
-        // more factor of how far the samples are from the cell.
+        // more factor of how far the samples are from the cell. There are as many
+        // steps as the order has, so order 2 leaves a good third of the term.
         const double bar = [&] {
           if (variation > 0.0) {
-            return 2e-4;
+            return Order > 2 ? 2e-4 : 1e-2;
           }
           return std::is_same_v<real, double> ? 1e-12 : 1e-5;
         }();
@@ -360,7 +361,7 @@ TEST_CASE_TEMPLATE_DEFINE("Space time predictor at the material samples" *
         // and the term is worth carrying: without it the residual would be its
         // own size, which is far above what the iteration leaves behind
         if (variation > 0.0) {
-          REQUIRE(deviationRelative > 10.0 * bar);
+          REQUIRE(deviationRelative > (Order > 2 ? 10.0 : 1.5) * bar);
         }
       }
     }
