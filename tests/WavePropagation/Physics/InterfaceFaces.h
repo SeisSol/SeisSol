@@ -96,7 +96,9 @@ void takeOwnTraceOff(ViewT& godunovLocal) {
   initializer::toCorrectorForm<Cfg>(godunovLocal);
   if constexpr (Curvilinear<Cfg>) {
     for (std::size_t quantity = 0; quantity < godunovLocal.shape(0); ++quantity) {
-      if (!isVelocity<model::MaterialOf<Cfg>>(quantity)) {
+      // the state has no entries for the memory variables a solver may have among the quantities
+      if (godunovLocal.isInRange(quantity, quantity) &&
+          !isVelocity<model::MaterialOf<Cfg>>(quantity)) {
         godunovLocal(quantity, quantity) += 1;
       }
     }

@@ -130,8 +130,10 @@ void unweightedFluxDecomposes() {
 
 /// The kernel against the matrices it is made of: the buffer read at the sample points, times the
 /// inverse weight of the material of every point, projected back and added. The rows beyond the
-/// quantities of the medium -- what a face lifts for the memory variables -- carry no material and
-/// are added as they are, but for the 1 / J of a cell that may be curved.
+/// quantities of the medium -- what a face lifts for the memory variables -- carry no material:
+/// they are weighted with the relaxation frequency of their mechanism where the operator has it,
+/// and are added as they are where it does not. A cell that may be curved weights all of them with
+/// 1 / J on top.
 template <typename Cfg>
 void kernelAgainstMatrices() {
   using real = Real<Cfg>;
@@ -142,7 +144,7 @@ void kernelAgainstMatrices() {
   constexpr std::size_t Weighted = seissol::model::totalExtent(Material::PrimaryGroups);
   constexpr std::size_t Size = Lifted<Cfg>::Tensor::size();
   static_assert(Points == MaterialSampleCount<Cfg>);
-  static_assert(Weighted <= Quantities);
+  static_assert(Weighted <= Quantities && Quantities <= Material::NumQuantities);
   static_assert(kernels::size<tensor::fluxBuffer<Cfg>>() == Size);
 
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
@@ -173,7 +175,11 @@ void kernelAgainstMatrices() {
       for (std::size_t a = 0; a < values.size(); ++a) {
         local.materialCoefficients[a][point] = values[a];
       }
-      weights.emplace_back(inverseweight::inverseWeight<Material, Weighted>(material));
+      const auto diagonal = inverseweight::relaxationWeights<kernels::SolverOf<Cfg>>(material);
+      weights.emplace_back(
+          Eigen::Map<const Eigen::VectorXd>(diagonal.data(), Quantities).asDiagonal());
+      weights.back().topLeftCorner(Weighted, Weighted) =
+          inverseweight::inverseWeight<Material, Weighted>(material);
       if constexpr (Curvilinear<Cfg>) {
         local.weightScale[point] = static_cast<real>(inverseDeterminant(rng));
         weights.back() *= static_cast<double>(local.weightScale[point]);
@@ -190,25 +196,15 @@ void kernelAgainstMatrices() {
     alignas(Alignment) std::array<real, Size> expectedData{};
     auto expectedView = Lifted<Cfg>::Init::view::create(expectedData.data());
     for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
-      const Eigen::MatrixXd lifted =
-          fieldOf<Cfg>(Lifted<Cfg>::Init::view::create(buffer.data()), simulation);
-      const Eigen::MatrixXd values = evaluate * lifted.leftCols(Weighted);
-      Eigen::MatrixXd product = Eigen::MatrixXd::Zero(Points, Weighted);
+      const Eigen::MatrixXd values =
+          evaluate * fieldOf<Cfg>(Lifted<Cfg>::Init::view::create(buffer.data()), simulation);
+      Eigen::MatrixXd product = Eigen::MatrixXd::Zero(Points, Quantities);
       for (std::size_t point = 0; point < Points; ++point) {
         product.row(point) = values.row(point) * weights[point];
       }
       Eigen::MatrixXd expected =
           fieldOf<Cfg>(Lifted<Cfg>::Init::view::create(start.data()), simulation);
-      expected.leftCols(Weighted) += project * product;
-      Eigen::MatrixXd memory = lifted.rightCols(Quantities - Weighted);
-      if constexpr (Curvilinear<Cfg>) {
-        Eigen::MatrixXd atPoints = evaluate * memory;
-        for (std::size_t point = 0; point < Points; ++point) {
-          atPoints.row(point) *= static_cast<double>(local.weightScale[point]);
-        }
-        memory = project * atPoints;
-      }
-      expected.rightCols(Quantities - Weighted) += memory;
+      expected += project * product;
       auto sliced = multisim::simtensor<Cfg>(expectedView, simulation);
       for (std::size_t row = 0; row < Basis; ++row) {
         for (std::size_t column = 0; column < Quantities; ++column) {

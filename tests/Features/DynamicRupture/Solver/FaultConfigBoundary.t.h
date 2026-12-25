@@ -145,28 +145,34 @@ Matrix valuesOf(ViewT& view, std::size_t sim) {
   return values;
 }
 
-/// A trace on a face of the configuration `Cfg`: a row per function, a column per quantity.
+/// The number of quantities with a name that a trace and a state at a fault have in the
+/// configuration `Cfg`. The memory variables of a viscoelastic material have none; where its solver
+/// has them in a trace, they come last, and nothing at a fault reads them.
+template <typename Cfg>
+constexpr std::size_t NamedQuantities =
+    std::min<std::size_t>(dr::misc::NumQuantities<Cfg>, model::MaterialOf<Cfg>::Quantities.size());
+
+/// A trace on a face of the configuration `Cfg`: a row per function, a column per quantity with a
+/// name.
 template <typename Cfg>
 Matrix traceOf(Real<Cfg>* trace, std::size_t sim) {
   auto view = init::faceTrace<Cfg>::view::create(trace);
-  return valuesOf<Cfg>(view, sim);
+  return valuesOf<Cfg>(view, sim).leftCols(NamedQuantities<Cfg>);
 }
 
 /// A state at the points of a fault face of the configuration `Cfg`: a row per point, a column per
-/// quantity.
+/// quantity with a name.
 template <typename Cfg>
 Matrix stateOf(Real<Cfg>* state, std::size_t sim) {
   auto view = init::QInterpolated<Cfg>::view::create(state);
-  return valuesOf<Cfg>(view, sim);
+  return valuesOf<Cfg>(view, sim).leftCols(NamedQuantities<Cfg>);
 }
 
-/// The names of the quantities a trace and a state at a fault have in the configuration `Cfg`.
+/// The names of those quantities.
 template <typename Cfg>
 std::vector<std::string> quantitiesOf() {
   const auto& names = model::MaterialOf<Cfg>::Quantities;
-  // the memory variables of a viscoelastic material have none
-  return {names.begin(),
-          names.begin() + std::min<std::size_t>(dr::misc::NumQuantities<Cfg>, names.size())};
+  return {names.begin(), names.begin() + NamedQuantities<Cfg>};
 }
 
 /// `values`, with a column per quantity of `from`, with one per quantity of `into`: zero for those
@@ -279,6 +285,7 @@ struct ConfigProperties {
   std::size_t degree{};
   std::size_t simulations{};
   std::vector<std::string> quantities;
+  /// the rotation of those quantities
   Matrix intoFault;
   Rule rule;
   bool isDouble{};
@@ -293,7 +300,8 @@ inline ConfigProperties propertiesOf(ConfigId config) {
     return ConfigProperties{.degree = Cfg::ConvergenceOrder - 1,
                             .simulations = Cfg::NumSimulations,
                             .quantities = quantitiesOf<Cfg>(),
-                            .intoFault = rotationIntoFault<Cfg>(),
+                            .intoFault = rotationIntoFault<Cfg>().topLeftCorner(
+                                NamedQuantities<Cfg>, NamedQuantities<Cfg>),
                             .rule = ruleOfFault<Cfg>(),
                             .isDouble = std::is_same_v<Real<Cfg>, double>,
                             .mayBeCurved = Curvilinear<Cfg>,
@@ -795,7 +803,8 @@ TEST_CASE_TEMPLATE_DEFINE(
 
       Matrix expected(rotations.size(), state.cols());
       for (std::size_t point = 0; point < rotations.size(); ++point) {
-        expected.row(point) = state * rotations[point].transpose();
+        expected.row(point) =
+            state * rotations[point].topLeftCorner(state.cols(), state.cols()).transpose();
       }
       if (ofSide.velocityAsChange) {
         // the velocity does not change

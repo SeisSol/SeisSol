@@ -77,7 +77,8 @@ Eigen::MatrixXd normalFlux(const MaterialT& material, const Eigen::Vector3d& nor
 /// What a state of the cell of the configuration `Cfg` (the first matrix) and one of its neighbor
 /// (the second) make the face lift, each applied from the right to the state, a row: the normal
 /// flux of the state at the face, less the one of the cell as far as its volume term has that
-/// already: all of it, or where a cell may be curved that of the velocity alone.
+/// already: all of it, or where a cell may be curved that of the velocity alone. The memory
+/// variables of a state, where the operator of the cell has them, lift nothing.
 template <typename Cfg, typename MaterialT, typename NeighborT>
 std::array<Eigen::MatrixXd, 2> liftedFlux(const MaterialT& own,
                                           const NeighborT& neighbor,
@@ -86,7 +87,7 @@ std::array<Eigen::MatrixXd, 2> liftedFlux(const MaterialT& own,
   using NeighborMedium = model::RiemannMaterialOf<NeighborT>;
   constexpr auto OwnQuantities = model::RiemannQuantitiesOf<Medium>::NumQuantities;
   constexpr auto NeighborQuantities = model::RiemannQuantitiesOf<NeighborMedium>::NumQuantities;
-  static_assert(OwnQuantities == Read<Cfg>);
+  static_assert(OwnQuantities <= Read<Cfg>);
   const auto stateAtFace = [&](const Eigen::VectorXd& ownState,
                                const Eigen::VectorXd& neighborState) -> Eigen::RowVectorXd {
     return facecouplingtest::stateAtFace(static_cast<const Medium&>(own),
@@ -96,9 +97,9 @@ std::array<Eigen::MatrixXd, 2> liftedFlux(const MaterialT& own,
                                          neighborState)
         .transpose();
   };
-  const Eigen::MatrixXd flux = normalFlux<Cfg>(own, FluxScale * face.n());
+  const Eigen::MatrixXd flux = normalFlux<Cfg>(own, FluxScale * face.n()).topRows(OwnQuantities);
 
-  std::array<Eigen::MatrixXd, 2> lifted{Eigen::MatrixXd::Zero(OwnQuantities, Written<Cfg>),
+  std::array<Eigen::MatrixXd, 2> lifted{Eigen::MatrixXd::Zero(Read<Cfg>, Written<Cfg>),
                                         Eigen::MatrixXd::Zero(NeighborQuantities, Written<Cfg>)};
   const Eigen::VectorXd noState = Eigen::VectorXd::Zero(OwnQuantities);
   const Eigen::VectorXd noNeighborState = Eigen::VectorXd::Zero(NeighborQuantities);

@@ -11,8 +11,8 @@
 // The coefficient matrix of every direction is the inverse weight of the medium times one without
 // material, A_d = W^-1 B_d (see WeightEntry): checked against the matrices the materials write
 // themselves, for solids, a fluid in an elastic build, acoustic, anisotropic and poroelastic media,
-// and for the media with memory variables against the operator of the solver that relaxes them, in
-// the configurations of that solver.
+// and for the media with memory variables against the operator of the solver that relaxes them,
+// whether it has the memory variables among the quantities of its operator or apart from them.
 
 #include <doctest.h>
 
@@ -25,8 +25,10 @@
 
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <random>
+#include <type_traits>
 
 namespace seissol::unit_test {
 
@@ -102,15 +104,45 @@ void checkWeight(const MaterialT& material, bool isotropic = true) {
   }
 }
 
+/// Whether the medium of a configuration has memory variables.
+template <typename Cfg>
+struct Relaxes : std::bool_constant<(model::MaterialOf<Cfg>::Mechanisms > 0)> {};
+
+/// What the inverse weight of the operator of the solver `SolverT` has on its diagonal for the
+/// memory variables, a value per column of the operator: what their coupling block enters the
+/// operator with, the relaxation frequency of the mechanism, or one where the solver holds that
+/// elsewhere. One for the quantities of the medium itself.
+template <typename SolverT, typename MaterialT>
+std::array<double, MaterialT::NumQuantities> relaxationWeights(const MaterialT& material) {
+  using Setup = seissol::model::SolverSetup<SolverT, MaterialT>;
+  constexpr std::size_t Weighted = seissol::model::totalExtent(MaterialT::PrimaryGroups);
+  const auto coefficients = Setup::getCoefficients(material);
+  std::array<double, MaterialT::NumQuantities> weights{};
+  weights.fill(1.0);
+  Setup::forEachCoefficientEntry([&](std::size_t coefficient,
+                                     std::size_t /*dim*/,
+                                     std::size_t /*row*/,
+                                     std::size_t column,
+                                     double /*factor*/) {
+    if (column >= Weighted) {
+      weights.at(column) = coefficients.at(coefficient);
+    }
+  });
+  return weights;
+}
+
 /// The same for the operator of the solver `SolverT` of a medium with memory variables: the inverse
-/// weight is the base material's on the quantities of the medium and the identity on the memory
-/// variables, which a mechanism couples to the strain rate with its relaxation frequency alone.
+/// weight is the base material's on the quantities of the medium, and on the memory variables,
+/// which a mechanism couples to the strain rate, what that coupling enters with
+/// (relaxationWeights).
 template <typename SolverT, typename MaterialT>
 void checkSolverWeight(const MaterialT& material) {
   using Setup = seissol::model::SolverSetup<SolverT, MaterialT>;
   constexpr std::size_t N = MaterialT::NumQuantities;
   constexpr std::size_t Weighted = seissol::model::totalExtent(MaterialT::PrimaryGroups);
-  Eigen::Matrix<double, N, N> weight = Eigen::Matrix<double, N, N>::Identity();
+  const auto diagonal = relaxationWeights<SolverT>(material);
+  Eigen::Matrix<double, N, N> weight =
+      Eigen::Map<const Eigen::Vector<double, N>>(diagonal.data()).asDiagonal();
   weight.template topLeftCorner<Weighted, Weighted>() =
       inverseWeight<MaterialT, Weighted>(material);
   const auto unweighted = Setup::getUnweightedCoefficients(material);
@@ -224,7 +256,7 @@ TEST_CASE_TEMPLATE_DEFINE("The operator of the solver that relaxes a medium is i
     inverseweight::checkSolverWeight<kernels::SolverOf<Cfg>>(material);
   }
 }
-TEST_CASE_TEMPLATE_APPLY(RelaxationInverseWeight, ConfigsOfSolver<SolverType::LinearCKAnelastic>);
+TEST_CASE_TEMPLATE_APPLY(RelaxationInverseWeight, ConfigsWhere<inverseweight::Relaxes>);
 
 } // namespace seissol::unit_test
 
