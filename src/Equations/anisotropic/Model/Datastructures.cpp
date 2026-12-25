@@ -208,11 +208,11 @@ double AnisotropicMaterial::getSWaveSpeed() const {
 MaterialType AnisotropicMaterial::getMaterialType() const { return MaterialType::Anisotropic; }
 
 std::string_view AnisotropicMaterial::violatedCondition() const {
-  if (!isFinite(rho) || rho <= 0) {
+  if (!std::isfinite(rho) || rho <= 0) {
     return "0 < rho < inf";
   }
   if (!std::ranges::all_of(ParameterList, [this](const auto& parameter) {
-        return isFinite(this->*parameter.second);
+        return std::isfinite(this->*parameter.second);
       })) {
     return "-inf < c11, ..., c66 < inf";
   }

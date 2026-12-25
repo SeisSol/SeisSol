@@ -115,10 +115,10 @@ struct AcousticMaterial : public Material {
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   [[nodiscard]] std::string_view violatedCondition() const override {
-    if (!isFinite(rho) || rho <= 0) {
+    if (!std::isfinite(rho) || rho <= 0) {
       return "0 < rho < inf";
     }
-    if (!isFinite(lambda) || lambda <= 0) {
+    if (!std::isfinite(lambda) || lambda <= 0) {
       return "0 < lambda < inf";
     }
     return {};

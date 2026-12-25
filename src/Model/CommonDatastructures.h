@@ -14,8 +14,6 @@
 #include "Model/MaterialType.h" // IWYU pragma: export
 
 #include <array>
-#include <bit>
-#include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -23,19 +21,6 @@
 #include <vector>
 
 namespace seissol::model {
-
-/// Whether `value` is neither infinite nor NaN. By the bits in memory, since icpx compiles as if
-/// no value was either of them (-fp-model=fast, its default), std::isfinite included.
-[[nodiscard]] inline bool isFinite(const double& value) {
-  constexpr std::uint64_t Exponent = 0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) & Exponent) != Exponent;
-}
-
-/// Whether `value` is NaN, by the bits as well.
-[[nodiscard]] inline bool isNaN(const double& value) {
-  constexpr std::uint64_t Infinity = 0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) & ~(1ULL << 63U)) > Infinity;
-}
 
 // the local solvers. CK is the default for elastic, acoustic etc.
 // viscoelastic uses CauchyKovalevskiAnelastic (maybe all other materials may be extended to use

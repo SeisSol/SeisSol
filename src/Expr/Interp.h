@@ -250,8 +250,8 @@ extern template class TileIo<double>;
 extern template class TileIo<float>;
 
 /// What is wrong with the arithmetic of this build of the interpreter, or nothing: whether it is
-/// built without value-changing optimizations, which a compiler whose default is -ffast-math
-/// applies (icpx from -O2 on). It evaluates operations whose result such an optimization changes --
+/// built without value-changing optimizations, some of which a compiler may apply by default (icpx
+/// from -O2 on). It evaluates operations whose result such an optimization changes --
 /// a NaN compared with itself, fmax with a NaN, a division against the multiplication by the
 /// reciprocal, a product and a sum against their contraction, an infinity minus itself, the sign
 /// of zero -- and compares the bits.

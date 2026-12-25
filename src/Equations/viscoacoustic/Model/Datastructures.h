@@ -178,7 +178,7 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
     if (!acoustic.empty()) {
       return acoustic;
     }
-    if (isNaN(qp) || qp < 0) {
+    if (std::isnan(qp) || qp < 0) {
       return "0 <= Qp";
     }
     return {};

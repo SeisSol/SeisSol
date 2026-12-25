@@ -12,6 +12,7 @@
 #include "Model/CommonDatastructures.h"
 
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <limits>
@@ -49,28 +50,28 @@ std::string_view seissol::model::PoroElasticMaterial::violatedCondition() const 
   if (!elastic.empty()) {
     return elastic;
   }
-  if (!isFinite(bulkSolid) || bulkSolid <= 0) {
+  if (!std::isfinite(bulkSolid) || bulkSolid <= 0) {
     return "0 < bulk_solid < inf";
   }
-  if (!isFinite(porosity) || porosity <= 0 || porosity > 1) {
+  if (!std::isfinite(porosity) || porosity <= 0 || porosity > 1) {
     return "0 < porosity <= 1";
   }
-  if (isNaN(permeability) || permeability <= 0) {
+  if (std::isnan(permeability) || permeability <= 0) {
     return "0 < permeability";
   }
-  if (!isFinite(tortuosity) || tortuosity <= 0) {
+  if (!std::isfinite(tortuosity) || tortuosity <= 0) {
     return "0 < tortuosity < inf";
   }
-  if (!isFinite(bulkFluid) || bulkFluid <= 0) {
+  if (!std::isfinite(bulkFluid) || bulkFluid <= 0) {
     return "0 < bulk_fluid < inf";
   }
-  if (!isFinite(rhoFluid) || rhoFluid <= 0) {
+  if (!std::isfinite(rhoFluid) || rhoFluid <= 0) {
     return "0 < rho_fluid < inf";
   }
-  if (!isFinite(viscosity) || viscosity < 0) {
+  if (!std::isfinite(viscosity) || viscosity < 0) {
     return "0 <= viscosity < inf";
   }
-  if (isNaN(interfaceConductance) || interfaceConductance < 0) {
+  if (std::isnan(interfaceConductance) || interfaceConductance < 0) {
     return "0 <= interface_conductance";
   }
   // The speeds of the three waves are real if both the strain energy and the kinetic energy of the

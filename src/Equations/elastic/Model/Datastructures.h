@@ -125,14 +125,14 @@ struct ElasticMaterial : Material {
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
   [[nodiscard]] std::string_view violatedCondition() const override {
-    if (!isFinite(rho) || rho <= 0) {
+    if (!std::isfinite(rho) || rho <= 0) {
       return "0 < rho < inf";
     }
     // zero in a fluid
-    if (!isFinite(mu) || mu < 0) {
+    if (!std::isfinite(mu) || mu < 0) {
       return "0 <= mu < inf";
     }
-    if (!isFinite(lambda) || lambda + 2 * mu <= 0) {
+    if (!std::isfinite(lambda) || lambda + 2 * mu <= 0) {
       return "0 < lambda + 2 mu < inf";
     }
     return {};

@@ -206,10 +206,10 @@ struct ViscoElasticMaterial : public ElasticMaterial {
     if (!elastic.empty()) {
       return elastic;
     }
-    if (isNaN(qp) || qp < 0) {
+    if (std::isnan(qp) || qp < 0) {
       return "0 <= Qp";
     }
-    if (isNaN(qs) || qs < 0) {
+    if (std::isnan(qs) || qs < 0) {
       return "0 <= Qs";
     }
     return {};
