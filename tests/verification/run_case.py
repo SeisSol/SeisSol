@@ -1951,13 +1951,14 @@ def _command_snapshot(args):
             problems, worst, identical = compare_fingerprints(
                 reference["outputs"], current["outputs"]
             )
-            if not problems and not worst:
+            changed = [
+                field.split("-")[0]
+                for field in ("mesh-id", "inputs-id")
+                if reference.get(field) != current[field]
+            ]
+            if not problems and not worst and not changed:
                 print(f"reference unchanged: {reference_path}")
                 return 0
-            changed = []
-            for field in ("mesh-id", "inputs-id"):
-                if reference.get(field) != current[field]:
-                    changed.append(field.split("-")[0])
             print(f"replacing reference {reference_path}")
             print(f"  it was computed at {reference['environment'].get('commit')}")
             if changed:
