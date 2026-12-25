@@ -85,6 +85,19 @@ constexpr std::array FaultEnergyDescriptors{
 static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
+/// The strain at the point `point` of what a side transports to the points of a fault face.
+template <typename Cfg>
+std::array<Real<Cfg>, 6> strainAt(const Real<Cfg> (*transported)[dr::misc::NumPaddedPoints<Cfg>],
+                                  std::size_t point) {
+  using QI = dr::misc::TransportIndices<Cfg>;
+  return {transported[QI::EXX][point],
+          transported[QI::EYY][point],
+          transported[QI::EZZ][point],
+          transported[QI::EXY][point],
+          transported[QI::EYZ][point],
+          transported[QI::EXZ][point]};
+}
+
 /// The traction both sides interpolate at the points of a fault face of the configuration `Cfg`,
 /// where the impedance belongs to the point (dr::NodalImpedance): at every point, the matrices are
 /// formed from what both sides transport there, as the friction solve forms them and in its
@@ -104,18 +117,8 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
   traction.setZero();
 
   for (std::size_t i = 0; i < dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations; ++i) {
-    const auto strain = [i](QShape side, real* into) {
-      into[0] = side[QI::EXX][i];
-      into[1] = side[QI::EYY][i];
-      into[2] = side[QI::EZZ][i];
-      into[3] = side[QI::EXY][i];
-      into[4] = side[QI::EYZ][i];
-      into[5] = side[QI::EXZ][i];
-    };
-    real strainPlus[6];
-    real strainMinus[6];
-    strain(qPlus, strainPlus);
-    strain(qMinus, strainMinus);
+    const auto strainPlus = strainAt<Cfg>(qPlus, i);
+    const auto strainMinus = strainAt<Cfg>(qMinus, i);
 
     real admittancePlus[9];
     real admittanceMinus[9];
@@ -124,10 +127,10 @@ void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
     model::damage::nodalAdmittance(params.at(i),
                                    qPlus[QI::ALPHA][i],
                                    qPlus[QI::BREAKAGE][i],
-                                   strainPlus,
+                                   strainPlus.data(),
                                    qMinus[QI::ALPHA][i],
                                    qMinus[QI::BREAKAGE][i],
-                                   strainMinus,
+                                   strainMinus.data(),
                                    admittancePlus,
                                    admittanceMinus,
                                    eta,
