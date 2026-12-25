@@ -50,6 +50,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/FaceTraces.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
@@ -64,6 +65,7 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -174,7 +176,7 @@ inline Matrix inQuantities(const Matrix& values,
                            const std::vector<std::string>& into) {
   Matrix converted = Matrix::Zero(values.rows(), static_cast<Eigen::Index>(into.size()));
   for (std::size_t quantity = 0; quantity < into.size(); ++quantity) {
-    const auto same = std::find(from.begin(), from.end(), into[quantity]);
+    const auto same = std::ranges::find(from, into[quantity]);
     if (same != from.end()) {
       converted.col(quantity) = values.col(std::distance(from.begin(), same));
     }
@@ -306,7 +308,7 @@ inline Matrix imposedOf(const Matrix& state, const std::vector<std::string>& qua
       "s_xx", "s_xy", "s_xz", "v1", "v2", "v3", "p", "v1_f"};
   Matrix imposed = Matrix::Zero(state.rows(), static_cast<Eigen::Index>(Imposed.size()));
   for (std::size_t column = 0; column < Imposed.size(); ++column) {
-    const auto found = std::find(quantities.begin(), quantities.end(), Imposed[column]);
+    const auto found = std::ranges::find(quantities, Imposed[column]);
     if (found != quantities.end()) {
       imposed.col(column) = state.col(std::distance(quantities.begin(), found));
     }
@@ -320,7 +322,7 @@ inline Matrix withVelocityOf(const Matrix& state,
                              const std::vector<std::string>& quantities) {
   Matrix sum = state;
   for (std::size_t quantity = 0; quantity < quantities.size(); ++quantity) {
-    if (quantities[quantity].starts_with("v")) {
+    if (quantities[quantity].starts_with('v')) {
       sum.col(quantity) += own.col(quantity);
     }
   }
@@ -334,6 +336,7 @@ constexpr double Timestep = 0.7;
 template <typename Cfg>
 std::vector<double> timePoints() {
   std::vector<double> points;
+  points.reserve(dr::misc::TimeSteps<Cfg>);
   for (std::size_t point = 0; point < dr::misc::TimeSteps<Cfg>; ++point) {
     points.push_back(Timestep * (static_cast<double>(point) + 0.4) / dr::misc::TimeSteps<Cfg>);
   }
@@ -342,6 +345,7 @@ std::vector<double> timePoints() {
 template <typename Cfg>
 std::vector<double> timeWeights() {
   std::vector<double> weights;
+  weights.reserve(dr::misc::TimeSteps<Cfg>);
   for (std::size_t point = 0; point < dr::misc::TimeSteps<Cfg>; ++point) {
     weights.push_back(Timestep * (static_cast<double>(point) + 1) / dr::misc::TimeSteps<Cfg>);
   }
@@ -435,8 +439,7 @@ class FaultFaces {
           multisim::BasisDim<SideCfg> + 3;
       for (std::size_t quantity = 0; quantity < ofSide.quantities.size(); ++quantity) {
         state(0, quantity) = std::sin(1.0 + static_cast<double>(quantity + side));
-        for (std::size_t function = 0; function < static_cast<std::size_t>(one.size());
-             ++function) {
+        for (std::size_t function = 0; std::cmp_less(function, one.size()); ++function) {
           const auto value = static_cast<Real<SideCfg>>(one(function) * state(0, quantity));
           for (std::size_t sim = 0; sim < SideCfg::NumSimulations; ++sim) {
             if constexpr (OneTensor) {
@@ -496,8 +499,8 @@ class FaultFaces {
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       const Matrix state = read(face, side, sim);
       for (const auto* name : {"s_xx", "s_xy", "s_xz", "v1", "v2", "v3", "p", "v1_f"}) {
-        const auto found = std::find(names.begin(), names.end(), name);
-        if (found == names.end() || (FaultSubtractsOwnTrace<Cfg> && found->starts_with("v"))) {
+        const auto found = std::ranges::find(names, name);
+        if (found == names.end() || (FaultSubtractsOwnTrace<Cfg> && found->starts_with('v'))) {
           continue;
         }
         const auto quantity = std::distance(names.begin(), found);

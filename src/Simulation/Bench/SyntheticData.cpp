@@ -544,7 +544,6 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
 
   // the material on both sides
   auto* impAndEta = faults.var<DynamicRupture::ImpAndEta>(Cfg());
-  auto* impedanceMatrices = faults.var<DynamicRupture::ImpedanceMatrices>(Cfg());
   auto* waveSpeedsPlus = faults.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   auto* waveSpeedsMinus = faults.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   for (std::size_t face = 0; face < faults.size(); ++face) {
@@ -552,7 +551,8 @@ void SyntheticData<Cfg>::initFaultState(dr::factory::AbstractFactory& factory,
     dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[face], FaultMaterial);
     dr::setIsotropicImpedance<Cfg>(impAndEta[face], waveSpeedsPlus[face], waveSpeedsMinus[face]);
     if constexpr (dr::CoupledImpedance<Cfg>) {
-      setDiagonalImpedance<Cfg>(impedanceMatrices[face], impAndEta[face]);
+      setDiagonalImpedance<Cfg>(faults.var<DynamicRupture::ImpedanceMatrices>(Cfg())[face],
+                                impAndEta[face]);
     }
   }
 

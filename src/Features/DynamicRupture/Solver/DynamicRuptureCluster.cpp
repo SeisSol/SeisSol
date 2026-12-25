@@ -12,6 +12,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/FlopCounter.h"

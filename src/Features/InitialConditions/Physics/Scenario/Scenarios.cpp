@@ -29,6 +29,7 @@
 #include <limits>
 // M_PI is POSIX and only declared by the C header
 #include <math.h> // NOLINT(modernize-deprecated-headers)
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -831,7 +832,8 @@ seissol::physics::SphericalOcean::SphericalOcean(const CellMaterialData& materia
       stressTensor_(hasStressTensor(config)), velocityOffset_(velocityOffsetOf(config)) {
   const double surface = parameters.radius;
   const double bottom = surface - parameters.depth;
-  if (!(bottom > 0 && bottom < surface)) {
+  const bool shell = bottom > 0 && bottom < surface;
+  if (!shell) {
     logError()
         << "An ocean on a sphere needs the radius of its surface (radius) and a depth (width) "
            "that is smaller. They are"
@@ -888,7 +890,7 @@ void seissol::physics::SphericalOcean::evaluateIn(
     const CellMaterialData& /*materialData*/,
     yateto::DenseTensorView<2, RealT, unsigned>& dofsQP) const {
   // the inverse of the largest value that y (3 z^2 x - x^3) has on the unit sphere
-  const double scale = 16 / (3 * std::sqrt(3.0));
+  const double scale = 16 / (3 * std::numbers::sqrt3);
   const double sine = std::sin(frequency_ * time);
   const double velocity = std::cos(frequency_ * time) / (density_ * frequency_);
   for (std::size_t i = 0; i < count; ++i) {

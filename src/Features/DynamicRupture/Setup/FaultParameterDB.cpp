@@ -176,7 +176,8 @@ data::DataTable FaultSidesGenerator::generate() const {
         seissol::geometry::faceTransformOf(element, side, meshReader_, sideOrientation);
 
     for (const auto& point : points_) {
-      points->push_back((1 - InwardPull) * face->refToSpace(point) + InwardPull * cell.barycenter);
+      points->emplace_back((1 - InwardPull) * face->refToSpace(point) +
+                           InwardPull * cell.barycenter);
       groups->push_back(cell.group);
     }
   }

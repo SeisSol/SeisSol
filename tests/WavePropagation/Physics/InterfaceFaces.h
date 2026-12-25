@@ -38,10 +38,12 @@ inline constexpr double OpenFace =
 /// How well a flux through the Godunov state of getTransposedGodunovState is known. The one of a
 /// poroelastic solid comes from the eigenvectors of its Jacobian, which leave more of the rounding.
 template <typename Cfg>
-inline constexpr double GodunovTolerance =
-    std::is_same_v<Real<Cfg>, float>
-        ? 1e-4
-        : (model::InterfaceVariables<model::MaterialOf<Cfg>>::Porous ? 1e-8 : 1e-10);
+constexpr double godunovTolerance() {
+  if (std::is_same_v<Real<Cfg>, float>) {
+    return 1e-4;
+  }
+  return model::InterfaceVariables<model::MaterialOf<Cfg>>::Porous ? 1e-8 : 1e-10;
+}
 
 /// The material of a side of a face at its points.
 template <typename Cfg>

@@ -23,8 +23,6 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/configboundary.h"
-#include "GeneratedCode/kernel.h"
-#include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -41,8 +39,9 @@
 #include <vector>
 
 #ifdef ACL_DEVICE
-// the global data and the families of the device kernels
+// the global data, and the device kernels and their families
 #include "Core/Memory/Typedefs.h"
+#include "GeneratedCode/kernel.h"
 #include "WavePropagation/Physics/Common.h"
 #endif
 

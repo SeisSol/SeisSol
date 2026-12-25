@@ -467,7 +467,7 @@ void weakEquivalence() {
       // the quantities differ by orders of magnitude -- a stress by the moduli, a velocity by the
       // inverse density -- and entries of one quantity cancel against each other, so each is
       // measured against the size of its own column
-      constexpr double Tolerance = GodunovTolerance<Cfg>;
+      constexpr double Tolerance = godunovTolerance<Cfg>();
       for (std::size_t column = 0; column < Columns; ++column) {
         const double scale = std::max(1.0 / CellSize, expected.col(column).cwiseAbs().maxCoeff());
         for (std::size_t row = 0; row < Basis; ++row) {
