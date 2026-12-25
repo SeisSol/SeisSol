@@ -175,7 +175,10 @@ seissol_add_test_module(initializer     Initializer/TestInitializer.cpp)
 seissol_add_test_module(io              IO/TestIO.cpp)
 seissol_add_test_module(kernel          Kernel/TestKernel.cpp)
 seissol_add_test_module(memory          Memory/TestMemory.cpp)
-seissol_add_test_module(model           Model/TestModel.cpp)
+# (in several files, as they take much memory and time to compile)
+seissol_add_test_module(model           Model/TestModel.cpp
+                                        Model/TestImpedance.cpp
+                                        Model/TestRiemannProblem.cpp)
 seissol_add_test_module(modules         Modules/TestModule.cpp)
 seissol_add_test_module(monitoring      Monitoring/TestMonitoring.cpp)
 seissol_add_test_module(numerical       Numerical/TestNumerical.cpp)
