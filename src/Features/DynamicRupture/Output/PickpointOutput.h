@@ -88,9 +88,9 @@ class PickpointOutput {
   /// their table.
   void init(const std::string& backupTimeStamp);
 
-  /// Records the receivers of all layers at the start of the simulation, `time`, before the first
-  /// time step, on `runtime`; the time steps take the samples after it (see PickpointSampling).
-  void recordInitial(double time, parallel::runtime::StreamRuntime& runtime);
+  /// Keeps the friction state at the start of the simulation, before the first time step, for the
+  /// samples of that step (see PickpointSampling); on `runtime`.
+  void start(parallel::runtime::StreamRuntime& runtime);
 
   /// Whether the layer has receivers of this output.
   [[nodiscard]] bool hasReceivers(std::size_t layerId) const;

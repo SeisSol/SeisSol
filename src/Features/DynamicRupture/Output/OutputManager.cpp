@@ -309,9 +309,9 @@ void OutputManager::initFaceToLtsMap() {
   impl_->setFaceToLtsMap(&faceToLtsMap_);
 }
 
-void OutputManager::recordInitialPickpointOutput(double time) {
+void OutputManager::startPickpointOutput() {
   for (auto& output : pickpointOutputs_) {
-    output->recordInitial(time, runtime_);
+    output->start(runtime_);
   }
 }
 
