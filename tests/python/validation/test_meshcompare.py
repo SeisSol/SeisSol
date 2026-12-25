@@ -336,6 +336,41 @@ class TestMeshCompareMetafieldsExcluded:
         }
         meshcompare.compare("sim.xdmf", "ref.xdmf", epsilon=0.01)
 
+    def test_config_field_not_compared(self, patch_seissolxdmf):
+        """A run with several configurations writes the one of each cell; the reference of a run
+        with a single one has no such field."""
+        patch_seissolxdmf["sim.xdmf"] = {
+            "geom": GEOM,
+            "connect": CONNECT,
+            "fields": {
+                "v1": np.array([1.0, 2.0]),
+                "config": np.array([0.0, 2.0]),
+            },
+            "int_fields": {"global-id": np.array([0, 1])},
+        }
+        patch_seissolxdmf["ref.xdmf"] = {
+            "geom": GEOM,
+            "connect": CONNECT,
+            "fields": {"v1": np.array([1.0, 2.0])},
+            "int_fields": {"global-id": np.array([0, 1])},
+        }
+        meshcompare.compare("sim.xdmf", "ref.xdmf", epsilon=0.01)
+
+
+class TestMeshCompareUnknownQuantity:
+    def test_fails_with_its_name(self, patch_seissolxdmf, capsys):
+        for name, fields in (("sim.xdmf", ("v1", "mystery")), ("ref.xdmf", ("v1",))):
+            patch_seissolxdmf[name] = {
+                "geom": GEOM,
+                "connect": CONNECT,
+                "fields": {field: np.array([1.0, 2.0]) for field in fields},
+                "int_fields": {"global-id": np.array([0, 1])},
+            }
+        with pytest.raises(SystemExit) as exc_info:
+            meshcompare.compare("sim.xdmf", "ref.xdmf", epsilon=0.01)
+        assert exc_info.value.code == 1
+        assert "does not have: ['mystery']" in capsys.readouterr().out
+
 
 class TestMeshCompareDynamicStressTime:
     """DS is compared like any other quantity: a DS that only one of the two runs has fails.
