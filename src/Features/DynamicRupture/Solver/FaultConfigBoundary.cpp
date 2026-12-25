@@ -380,8 +380,10 @@ void FaultConfigBoundary<Cfg>::setStep(const std::vector<double>& timePoints,
                                        double timestep) {
   assert(timePoints.size() == dr::misc::TimeSteps<Cfg> && timeWeights.size() == timePoints.size());
   timeWeights_ = timeWeights;
-  for (auto& [config, coefficients] : coefficients_) {
-    dispatchConfig(config, [&](auto sideCfg) {
+  for (auto& ofConfig : coefficients_) {
+    // (no structured binding: Clang 18 lets no lambda capture one where OpenMP is on)
+    auto& coefficients = ofConfig.second;
+    dispatchConfig(ofConfig.first, [&](auto sideCfg) {
       using SideCfg = decltype(sideCfg);
       SideCoefficients<SideCfg> ofSide;
       ofSide.atPoints = timeBasis<SideCfg>().collocate(timePoints, timestep);

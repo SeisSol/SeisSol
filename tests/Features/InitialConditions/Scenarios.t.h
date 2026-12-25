@@ -312,7 +312,10 @@ TEST_CASE_TEMPLATE_DEFINE("An ocean on a sphere oscillates under its surface wit
   const std::array<std::array<double, 2>, 4> angles{
       {{0.2, 0.1}, {-0.4, 0.3}, {0.5, -0.45}, {-0.1, -0.2}}};
   constexpr double Epsilon = 1e-5;
-  for (const auto& [longitude, latitude] : angles) {
+  for (const auto& angle : angles) {
+    // (no structured binding: CAPTURE is a lambda, and Clang 18 lets none capture one with OpenMP)
+    const double longitude = angle[0];
+    const double latitude = angle[1];
     CAPTURE(longitude);
     CAPTURE(latitude);
     const Eigen::Matrix3d frame = directions(longitude, latitude);
