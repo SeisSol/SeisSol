@@ -108,7 +108,7 @@ A damaged solid (equations/damage.py) is a family of its own. Its cells hand
 their neighbors all that they transport (see NonLinearCK), and that is the
 canonical form of its family: its strain and its velocity, the stress it
 evaluates, its internal variables, and the bounds of its wave speeds, which are
-the constant mode of the face and so the same in every order of the basis. A
+constant along the face and so the same in every order of the basis. A
 cell of another family reads the stress and the velocity out of it
 (RIEMANN_READS). That stress is the total one, the background of the initial
 strain included, while the cells of the other families carry the perturbation of
