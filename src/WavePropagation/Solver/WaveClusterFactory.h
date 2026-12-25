@@ -45,7 +45,7 @@ class WaveClusterFactory : public CellClusterFactory {
   std::unique_ptr<CellCluster> makeCluster(LTS::Layer& layer,
                                            const initializer::ClusterLayout& clusterLayout,
                                            bool printProgress,
-                                           const ClusterMonitoring& monitoring) override;
+                                           const ClusterContext& context) override;
 
   private:
   RunContext& run_;

@@ -14,11 +14,10 @@
 #include "Alignment.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Monitoring/DeviceTimeline.h"
+#include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
-#include "Core/TimeStepping/Actor/ActorStateStatistics.h"
 #include "Core/TimeStepping/Actor/StepParams.h"
 #include "Core/TimeStepping/Compute/ClusterStage.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
@@ -42,18 +41,14 @@ CellCluster::CellCluster(unsigned int clusterId,
                          long timeStepRate,
                          bool printProgress,
                          LTS::Layer* clusterData,
-                         LoopStatistics* loopStatistics,
-                         DeviceTimeline* deviceTimeline,
-                         ActorStateStatistics* actorStateStatistics)
+                         const ClusterContext& context)
     : ComputeCluster(maxTimeStepSize,
                      timeStepRate,
                      clusterData,
                      "compute",
                      /*faces=*/false,
                      profilingId,
-                     loopStatistics,
-                     deviceTimeline,
-                     actorStateStatistics),
+                     context),
       clusterData_(clusterData), printProgress_(printProgress), clusterId_(clusterId),
       globalClusterId_(globalClusterId) {
   assert(clusterData_ != nullptr);

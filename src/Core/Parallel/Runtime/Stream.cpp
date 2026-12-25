@@ -31,12 +31,6 @@ seissol::parallel::runtime::HsaQueues& hsaQueueSetup() {
   static seissol::parallel::runtime::HsaQueues queues;
   return queues;
 }
-
-/// the priorities of useStreamPriorities(), the only one to change them
-seissol::parallel::runtime::StreamPriorities& streamPrioritySetup() {
-  static seissol::parallel::runtime::StreamPriorities priorities;
-  return priorities;
-}
 } // namespace
 
 namespace seissol::parallel::runtime {
@@ -187,15 +181,13 @@ std::string describeStreamPriorities(const StreamPriorities& priorities) {
   return "unknown";
 }
 
-const StreamPriorities& streamPriorities() { return streamPrioritySetup(); }
-
-void useStreamPriorities(const StreamPriorities& priorities) { streamPrioritySetup() = priorities; }
-
-std::optional<double> streamPriorityOf(HaloType halo, std::size_t cluster, bool faces) {
+std::optional<double> streamPriorityOf(const StreamPriorities& priorities,
+                                       HaloType halo,
+                                       std::size_t cluster,
+                                       bool faces) {
   if (hsaQueues().count > 0) {
     return hsaQueuePriorityOf(halo, faces);
   }
-  const auto& priorities = streamPriorities();
   const bool copy = halo == HaloType::Copy;
   const auto count = priorities.clusterCount;
   // the clusters of the shortest time steps come first

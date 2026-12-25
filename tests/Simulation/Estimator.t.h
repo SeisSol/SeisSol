@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <variant>
@@ -64,6 +65,48 @@ TEST_CASE("Cost factors of the configurations from their FLOPs" * doctest::test_
 
 #ifdef ACL_DEVICE
   // as in main(); otherwise, the device is torn down only by static destructors at exit
+  device.api().finalize();
+#endif
+}
+
+TEST_CASE("The runs of the proxy within a part of the memory of the device" *
+          doctest::test_suite("solver")) {
+#ifdef ACL_DEVICE
+  const auto& device = ::device::DeviceInstance::instance();
+  device.api().setDevice(0);
+  device.api().initialize();
+#endif
+
+  for (ConfigId config = 0; config < builtConfigCount(); ++config) {
+    CAPTURE(config);
+    // more cells than any device holds
+    constexpr std::uint64_t Cells = std::uint64_t{1} << 40;
+    const proxy::ProxyConfig proxyConfig{.cells = Cells,
+                                         .kernels = {proxy::Kernel::All},
+                                         .mode = proxy::Mode::Cluster,
+                                         .verbose = false,
+                                         .config = config,
+                                         .layer = {}};
+    // all cells where they fit, or where the loops run on the host
+    CHECK(proxy::cellsWithinDeviceMemory(proxyConfig, 1e12) == Cells);
+    const auto cells = proxy::cellsWithinDeviceMemory(proxyConfig, 0.5);
+#ifdef ACL_DEVICE
+    CHECK(cells < Cells);
+    // as many as the data of a cell allow: a few KiB at least, some MiB at most
+    const auto memory = 0.5 * static_cast<double>(device.api().getMaxAvailableMem());
+    CHECK(memory / static_cast<double>(cells) > 1024.0);
+    CHECK(memory / static_cast<double>(cells) < 16.0 * 1024.0 * 1024.0);
+    // in proportion to the part of the memory, and one cell at least
+    const auto fewer = proxy::cellsWithinDeviceMemory(proxyConfig, 0.125);
+    CHECK(static_cast<double>(cells) / static_cast<double>(fewer) ==
+          doctest::Approx(4.0).epsilon(0.01));
+    CHECK(proxy::cellsWithinDeviceMemory(proxyConfig, 0.0) == 1);
+#else
+    CHECK(cells == Cells);
+#endif
+  }
+
+#ifdef ACL_DEVICE
   device.api().finalize();
 #endif
 }

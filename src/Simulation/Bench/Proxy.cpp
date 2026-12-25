@@ -38,6 +38,10 @@
 #include <utils/stringutils.h>
 #include <vector>
 
+#ifdef ACL_DEVICE
+#include <Device/device.h>
+#endif
+
 namespace seissol::proxy {
 
 namespace {
@@ -497,6 +501,31 @@ void checkConfig(const ProxyConfig& config) {
 
 auto estimateProxy(const ProxyConfig& config) -> PerformanceEstimate {
   return stepEstimate(*makeBench(config), config);
+}
+
+auto cellsWithinDeviceMemory(const ProxyConfig& config, [[maybe_unused]] double share)
+    -> std::uint64_t {
+#ifdef ACL_DEVICE
+  // what the data of a cell take, from two small runs: some of the data do not grow with the cells
+  constexpr std::uint64_t FewCells = 64;
+  constexpr std::uint64_t MoreCells = 512;
+  if (config.executor == Executor::Device && config.cells > MoreCells) {
+    auto& api = device::DeviceInstance::instance().api();
+    const auto memoryOf = [&](std::uint64_t cells) {
+      auto smallConfig = config;
+      smallConfig.cells = cells;
+      const auto before = api.getCurrentlyOccupiedMem();
+      const auto bench = makeBench(smallConfig);
+      return static_cast<double>(api.getCurrentlyOccupiedMem() - before);
+    };
+    const auto perCell = (memoryOf(MoreCells) - memoryOf(FewCells)) / (MoreCells - FewCells);
+    const auto available = share * static_cast<double>(api.getMaxAvailableMem());
+    if (perCell * static_cast<double>(config.cells) > available) {
+      return std::max(static_cast<std::uint64_t>(available / perCell), std::uint64_t{1});
+    }
+  }
+#endif
+  return config.cells;
 }
 
 auto runProxy(const ProxyConfig& config) -> ProxyOutput {

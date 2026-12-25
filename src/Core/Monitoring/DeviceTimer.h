@@ -20,11 +20,6 @@
 #include <utility>
 #include <vector>
 
-#ifdef ACL_DEVICE
-#include "Alignment.h"
-#include "Core/Common/Typedefs.h"
-#endif
-
 namespace seissol {
 
 /**
@@ -53,30 +48,8 @@ class DeviceTimer {
   DeviceTimer& operator=(const DeviceTimer&) = delete;
   DeviceTimer& operator=(DeviceTimer&&) = delete;
 
-  /**
-   * Whether the device times the work. The time manager asks the device library once the device
-   * is set up (see canTimeEvents()); until then, this is what the backend can do in general.
-   */
-  static bool& available() {
-#ifdef ACL_DEVICE
-    static bool available = Backend == DeviceBackend::Cuda || Backend == DeviceBackend::Hip;
-#else
-    static bool available = false;
-#endif
-    return available;
-  }
-
   /// whether the device library can time events; needs the device to be set up
   static bool canTimeEvents();
-
-  /**
-   * Whether the work on the device gets timed (SEISSOL_DEVICE_LOOP_STATISTICS); otherwise, it does
-   * not count at all. Each timed piece of work costs two records of events.
-   */
-  static bool& enabled() {
-    static bool enabled = true;
-    return enabled;
-  }
 
   /**
    * A piece of work being timed: by a pair of events, by the time of the host, or not at all
@@ -145,6 +118,10 @@ class DeviceTimer {
     // where the time goes instead of the loop statistics
     double* total{nullptr};
   };
+
+  /// whether the device times the work (see DeviceTimeline::available()); without a timeline, the
+  /// loops keep the time of the host
+  [[nodiscard]] bool available() const;
 
   /// records the end of the work, which counts as `pending` then
   void push(const Interval& interval, void* stream, Pending pending);

@@ -7,6 +7,7 @@
 
 #include "DeviceTimer.h"
 
+#include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Parallel/Trace.h"
 
@@ -16,7 +17,6 @@
 #include <string>
 
 #ifdef ACL_DEVICE
-#include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Parallel/Runtime/Stream.h"
 
 #include <Device/AbstractAPI.h>
@@ -42,6 +42,8 @@ bool DeviceTimer::canTimeEvents() {
 #endif
 }
 
+bool DeviceTimer::available() const { return timeline_ != nullptr && timeline_->available(); }
+
 void DeviceTimer::release() {
 #ifdef ACL_DEVICE
   collectAll();
@@ -61,7 +63,7 @@ DeviceTimer::Interval DeviceTimer::begin([[maybe_unused]] void* stream) {
     return interval;
   }
 #ifdef ACL_DEVICE
-  if (!enabled()) {
+  if (!timeline_->enabled()) {
     interval.timed = false;
     return interval;
   }
@@ -170,11 +172,9 @@ void DeviceTimer::add([[maybe_unused]] const Pending& pending) {
   } else {
     statistics_->addTime(pending.region, pending.numIterations, pending.subRegion, time);
   }
-  if (timeline_ != nullptr) {
-    const bool traced = monitoring::Trace::recording();
-    timeline_->add(
-        kind_, start, end, traced ? traceName(pending) : 0, traced ? traceTrack(pending) : 0);
-  }
+  const bool traced = monitoring::Trace::recording();
+  timeline_->add(
+      kind_, start, end, traced ? traceName(pending) : 0, traced ? traceTrack(pending) : 0);
   free_.push_back(pending.events);
 #endif
 }

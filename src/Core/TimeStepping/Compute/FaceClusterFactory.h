@@ -58,7 +58,7 @@ class FaceClusterFactory {
   /// its time cluster in `clusterLayout`
   virtual std::unique_ptr<FaceCluster> makeCluster(std::size_t layerId,
                                                    const initializer::ClusterLayout& clusterLayout,
-                                                   const ClusterMonitoring& monitoring) = 0;
+                                                   const ClusterContext& context) = 0;
 };
 
 } // namespace seissol::solver

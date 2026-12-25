@@ -42,7 +42,7 @@ std::unique_ptr<CellCluster>
     WaveClusterFactory::makeCluster(LTS::Layer& layer,
                                     const initializer::ClusterLayout& clusterLayout,
                                     bool printProgress,
-                                    const ClusterMonitoring& monitoring) {
+                                    const ClusterContext& context) {
   const auto clusterId = layer.getIdentifier().lts;
   return dispatchConfig(
       layer.getIdentifier().config, [&](auto cfg) -> std::unique_ptr<CellCluster> {
@@ -63,9 +63,7 @@ std::unique_ptr<CellCluster>
                                                   printProgress,
                                                   &layer,
                                                   setup,
-                                                  monitoring.loopStatistics,
-                                                  monitoring.deviceTimeline,
-                                                  monitoring.actorStateStatistics);
+                                                  context);
       });
 }
 

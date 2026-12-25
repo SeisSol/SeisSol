@@ -14,7 +14,6 @@
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/DeviceTimeline.h"
 #include "Core/Monitoring/DeviceTimer.h"
-#include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
@@ -33,18 +32,18 @@ ComputeCluster::ComputeCluster(double maxTimeStepSize,
                                std::string kind,
                                bool faces,
                                unsigned int profilingId,
-                               LoopStatistics* loopStatistics,
-                               DeviceTimeline* deviceTimeline,
-                               ActorStateStatistics* actorStateStatistics)
+                               const ClusterContext& context)
     : AbstractTimeCluster(maxTimeStepSize, timeStepRate), layer_(layer),
       streamRuntime_(4,
-                     parallel::runtime::streamPriorityOf(
-                         layer->getIdentifier().halo, layer->getIdentifier().lts, faces),
+                     parallel::runtime::streamPriorityOf(context.streamPriorities,
+                                                         layer->getIdentifier().halo,
+                                                         layer->getIdentifier().lts,
+                                                         faces),
                      parallel::runtime::hsaQueueOf(
                          layer->getIdentifier().halo, layer->getIdentifier().lts, faces)),
-      loopStatistics_(loopStatistics),
-      deviceLoops_(loopStatistics, deviceTimeline, DeviceTimeline::Kind::Loops),
-      actorStateStatistics_(actorStateStatistics), profilingId_(profilingId),
+      loopStatistics_(context.loopStatistics),
+      deviceLoops_(context.loopStatistics, context.deviceTimeline, DeviceTimeline::Kind::Loops),
+      actorStateStatistics_(context.actorStateStatistics), profilingId_(profilingId),
       kind_(std::move(kind)) {
   // (named once the trace records, after the cluster is complete)
   deviceLoops_.setTrace([this] { return description(); });

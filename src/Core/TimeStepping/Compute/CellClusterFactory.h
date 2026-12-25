@@ -36,7 +36,7 @@ class CellClusterFactory {
   virtual std::unique_ptr<CellCluster> makeCluster(LTS::Layer& layer,
                                                    const initializer::ClusterLayout& clusterLayout,
                                                    bool printProgress,
-                                                   const ClusterMonitoring& monitoring) = 0;
+                                                   const ClusterContext& context) = 0;
 };
 
 } // namespace seissol::solver

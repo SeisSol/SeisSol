@@ -10,6 +10,7 @@
 
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Run/Context.h"
+#include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
 #include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
@@ -54,7 +55,7 @@ class DynamicRuptureClusterFactory : public solver::FaceClusterFactory {
   std::unique_ptr<solver::FaceCluster>
       makeCluster(std::size_t layerId,
                   const seissol::initializer::ClusterLayout& clusterLayout,
-                  const solver::ClusterMonitoring& monitoring) override;
+                  const solver::ClusterContext& context) override;
 
   private:
   RunContext& run_;

@@ -109,19 +109,21 @@ void startOutputThread(SeisSol& seissolInstance) {
 }
 
 /**
- * Prints how busy the threads and the device were in an epoch, and records it in the epoch.
- * Collective.
+ * Prints how busy the threads and the device (if it times its work, `deviceTimed`) were in an
+ * epoch, and records it in the epoch. Collective.
  */
-void printActivity(const solver::EpochActivity& activity, monitoring::EpochRecord& epoch) {
+void printActivity(const solver::EpochActivity& activity,
+                   bool deviceTimed,
+                   monitoring::EpochRecord& epoch) {
   const double capacity = activity.threads * activity.wall;
   epoch.threadLoops =
       statistics::parallelSummary(capacity > 0 ? activity.threadLoops / capacity : 0.0);
   // with a device, the threads may run no loops at all
-  if (!DeviceTimeline::active() || epoch.threadLoops.max > 0) {
+  if (!deviceTimed || epoch.threadLoops.max > 0) {
     logInfo() << "Time the threads spent in loops this epoch:" << 100 * epoch.threadLoops.mean
               << "% (mean over all ranks; minimum" << 100 * epoch.threadLoops.min << "%)";
   }
-  if (!DeviceTimeline::active()) {
+  if (!deviceTimed) {
     return;
   }
   const double span = activity.device.span;
@@ -291,7 +293,8 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   // the time stepping is where a trace starts (SEISSOL_TRACE)
   monitoring::Trace::start(monitoring::Trace::settingsFromEnv(seissolInstance.env()),
                            seissol::Mpi::mpi.comm());
-  DeviceTimeline::startKernelTrace(seissolInstance.env().get<bool>("TRACE_KERNELS", false));
+  auto& deviceTimeline = seissolInstance.timeManager().deviceTimeline();
+  deviceTimeline.startKernelTrace(seissolInstance.env().get<bool>("TRACE_KERNELS", false));
 
   while (finalTime_ > currentTime_ + timeTolerance) {
     if (upcomingTime < currentTime_ + timeTolerance) {
@@ -373,7 +376,8 @@ void Simulator::simulate(SeisSol& seissolInstance) {
                   << info.rateUnit->formatPrefix(epoch.counters.rates[counter]).c_str() << ")";
       }
     }
-    printActivity(seissolInstance.timeManager().lastEpochActivity(), epoch);
+    printActivity(
+        seissolInstance.timeManager().lastEpochActivity(), deviceTimeline.active(), epoch);
 
     summary["time"]["simulation"]["elapsed"] =
         monitoring::toJson(Stopwatch::print("Total time spent:", currentSplit));
@@ -432,7 +436,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     // the communication on the main thread, and the scheduling of the clusters
     times["outsideKernels"] = summary.overRanks("outsideKernels", lastCompute - kernelTime);
   }
-  if (DeviceTimeline::active()) {
+  if (deviceTimeline.active()) {
     // which ranks waited for others: with concurrent clusters, the times of the kernels overlap, so
     // the kernels above do not tell
     const auto& device = seissolInstance.timeManager().totalEpochActivity().device;
