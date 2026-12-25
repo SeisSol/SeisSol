@@ -43,16 +43,31 @@ auto costProxyConfig(ConfigId config, unsigned cells) -> proxy::ProxyConfig {
                             .layer = {}};
 }
 
-/// The time the cost run of `config` takes, the best of a few runs against noise on the machine.
+/**
+ * `proxyConfig` with as many of its cells as take an eighth of the memory of the device at most: a
+ * cell can take more than 100 KiB (e.g. in a porous solid of a high order), and the ranks that
+ * share a device time their loops at the same time. All ranks get the same number, so that their
+ * times compare; on a host, all of the cells. Collective.
+ */
+auto withinDeviceMemory(proxy::ProxyConfig proxyConfig) -> proxy::ProxyConfig {
+  constexpr double Share = 1.0 / 8;
+  proxyConfig.cells =
+      Mpi::mpi.allreduce(proxy::cellsWithinDeviceMemory(proxyConfig, Share), MPI_MIN);
+  return proxyConfig;
+}
+
+/// The time per cell that the cost run of `config` takes, the best of a few runs against noise on
+/// the machine. Collective.
 auto measuredCost(ConfigId config) -> double {
   // enough cells to leave the caches of a host, and to keep a device busy
   constexpr unsigned Cells = isDeviceOn() ? 50000 : 10000;
   constexpr int Repetitions = 3;
+  const auto proxyConfig = withinDeviceMemory(costProxyConfig(config, Cells));
   auto best = std::numeric_limits<double>::infinity();
   for (int i = 0; i < Repetitions; ++i) {
-    best = std::min(best, proxy::runProxy(costProxyConfig(config, Cells)).time);
+    best = std::min(best, proxy::runProxy(proxyConfig).time);
   }
-  return best;
+  return best / static_cast<double>(proxyConfig.cells);
 }
 
 /// The hardware FLOPs of the cost run of `config`, weighted with the size of its reals: a vector
@@ -116,10 +131,11 @@ double LayerCost::combinedSaving(std::size_t first, std::size_t second) const {
 auto measureLayerCost(ConfigId config) -> LayerCost {
   constexpr unsigned SmallestCells = 8;
   constexpr unsigned LargestCells = 16384;
+  const auto largest = withinDeviceMemory(costProxyConfig(config, LargestCells));
   if constexpr (isDeviceOn()) {
     // a device that has been idle raises its clocks only under load (see miniSeisSol); a host needs
     // no such run, which takes minutes where the host is slow (e.g. emulated, or with sanitizers)
-    auto warmup = costProxyConfig(config, LargestCells);
+    auto warmup = largest;
     warmup.timesteps = 1;
     warmup.warmup = 0.3;
     proxy::runProxy(warmup);
@@ -138,7 +154,7 @@ auto measureLayerCost(ConfigId config) -> LayerCost {
   std::vector<std::size_t> sizes;
   std::vector<double> times;
   auto expected = layerStepTime(config, SmallestCells, ProbeSteps, 1);
-  for (unsigned cells = SmallestCells; cells <= LargestCells; cells *= 2) {
+  for (unsigned cells = SmallestCells; cells <= largest.cells; cells *= 2) {
     const auto steps = std::clamp(RunTime / expected, MinSteps, MaxSteps);
     sizes.push_back(cells);
     times.push_back(layerStepTime(config, cells, static_cast<unsigned>(steps), Repetitions));
@@ -187,6 +203,7 @@ auto miniSeisSol(ConfigId config) -> double {
                                         .executor = OnDevice ? Executor::Device : Executor::Host,
                                         .config = config,
                                         .layer = {}};
+  proxyConfig = withinDeviceMemory(std::move(proxyConfig));
   proxyConfig.warmup = OnDevice ? 0.5 : 0.0;
 
   if (OnDevice) {

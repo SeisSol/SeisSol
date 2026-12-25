@@ -111,6 +111,7 @@ When running with multiple ranks, SeisSol will estimate the node-level performan
 For that, it runs the so-called "Mini SeisSol" benchmark. As its name already hints, it simulates a small test workload on each node;
 thus estimating the performance of all nodes relative to each other. The number of elements per node assigned during the partitioning will be resized according to these values.
 On GPUs, it runs the kernels for half a second before it times 100 steps of them: a GPU that has been idle raises its clocks only under load, within some hundred milliseconds, and a few steps measure how fast it does that rather than how fast it computes.
+There, it takes as many of its 50000 cells as fit into an eighth of the memory of the GPU, as do the other measurements below: several ranks may share a GPU.
 
 As a result, the partitioning of runs may become non-deterministic, and the initialization procedure may take a little longer, especially when running only on a single node with multiple ranks.
 To disable it, set ``SEISSOL_MINISEISSOL=0``.
@@ -155,10 +156,11 @@ measurement to the next, and the saving is the difference of three such times, w
 large layers. Both sides are measured before the time stepping:
 
 - :math:`T`: the proxy times a step of the time, local and neighbor kernels of a layer with 8 cells
-  and twice as many each time, up to 16384 or until a step takes longer than 20 ms, for each
-  configuration of the run on its own (a cell of a lower order costs less). Every rank measures on
-  its device, or with its threads in builds without one; the median over the ranks counts, linear
-  between the sizes and beyond them. That takes a few seconds per configuration.
+  and twice as many each time, up to 16384 (on GPUs, as many of them as fit into an eighth of the
+  memory) or until a step takes longer than 20 ms, for each configuration of the run on its own (a
+  cell of a lower order costs less). Every rank measures on its device, or with its threads in
+  builds without one; the median over the ranks counts, linear between the sizes and beyond them.
+  That takes a few seconds per configuration.
 - :math:`t_h`: each rank sends a small and a large message (8 bytes and 1 MiB, in host memory) to all
   the ranks it shares a halo with, at once, which gives the latency and the bandwidth from each of
   them. The halo of a cluster takes as long as its slowest neighbor rank needs for the ghost cells
