@@ -740,6 +740,8 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
     std::vector<real*> tracesOfFace(TimeSteps * count);
     std::vector<real*> states(TimeSteps * count);
     std::vector<real*> rotations(TimeSteps * count);
+    // (written for a damaged side only)
+    // NOLINTNEXTLINE(misc-const-correctness)
     std::vector<SideReal*> restTraces;
     for (std::size_t i = 0; i < count; ++i) {
       const auto face = facesOfBatch[i];
@@ -801,6 +803,8 @@ std::uint8_t* FaultConfigBoundary<Cfg>::recordSides(seissol::DynamicRupture::Lay
     std::vector<SideReal*> rotationsOfSide(count);
     std::vector<SideReal*> impedances(count);
     std::vector<SideReal*> admittances(count);
+    // (written for a damaged side only)
+    // NOLINTNEXTLINE(misc-const-correctness)
     std::vector<SideReal*> restTraces(count);
     for (std::size_t i = 0; i < count; ++i) {
       const auto face = facesOfBatch[imposing[i]];
