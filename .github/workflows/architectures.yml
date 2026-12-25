@@ -116,9 +116,10 @@ jobs:
   #
   # On QEMU, all tests of one configuration take a quarter of an hour on two cores (rvv128), nearly
   # all of it in the verification cases: the job runs these in the first configuration only, and
-  # not the convergence cases, but the kernel tests in all. QEMU also orders the memory accesses
-  # as x86 does, more strictly than these targets: a data race that only the weaker ordering lets
-  # show stays hidden here, unlike in the aarch64 job on hardware.
+  # not the convergence cases nor the runs in all configurations at once (the patchworks), but the
+  # kernel tests in all. QEMU also orders the memory accesses as x86 does, more strictly than these
+  # targets: a data race that only the weaker ordering lets show stays hidden here, unlike in the
+  # aarch64 job on hardware.
   #
   # The libraries of the target come from scripts/ci/emulated/dependencies.sh, which the cache
   # keeps from one run to the next.

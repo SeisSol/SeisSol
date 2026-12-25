@@ -69,8 +69,11 @@ build)
   cmake --build build --parallel "$(ci_cpus)"
   ;;
 test)
+  # without the patchworks, which run in all configurations at once: they would add about a third
+  # to the time of the tests on sve256, the slowest of these targets, whose job is close to its
+  # limit without them. The CPU CI and the jobs on aarch64 run them natively.
   cd build
-  ctest -j "$(ci_cpus)" -LE convergence --output-on-failure --output-junit junit.xml
+  ctest -j "$(ci_cpus)" -LE "convergence|patchwork" --output-on-failure --output-junit junit.xml
   ;;
 *)
   echo "usage: $0 dependencies|easi|build|test" >&2
