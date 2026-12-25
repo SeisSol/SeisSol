@@ -872,11 +872,13 @@ seissol_add_comparison(
 # Several configurations in one run. ConfigMap puts the cells beyond the split
 # plane of mat48 (group 2) into another configuration of the executable than the
 # cells before it, so that each face of the plane joins the two. The pairs are
-# those of the set ci-interaction (cmake/confignames.cmake): across their faces,
+# those of the set ci-interaction (cmake/confignames.cmake) and, below them,
+# those of ci-companions: across their faces,
 # the time integrals of a neighbor change order and precision, within a medium
 # (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid and a poroelastic solid): each of the media meets every other one. A
+# fluid and a poroelastic solid): each of the media meets every other one, in
+# either set. A
 # case runs in the configuration of the near half, in a build that holds both,
 # and only the suite of that configuration has it; the material file has a
 # medium for each half. Only a pair in double precision keeps a snapshot
@@ -903,8 +905,43 @@ set(SEISSOL_INTERACTION_PAIRS
     viscoelastic-m3-o5-f32:acoustic-o4-f64:solid-fluid
     viscoelastic-m3-o5-f32:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:viscoacoustic-m3-o4-f32:poro-fluid
+
+    elastic-o4-f64:acoustic-o4-f64:solid-fluid
+    elastic-o4-f64:viscoelastic-m3-o4-f32:solid-solid
+    elastic-o4-f64:anisotropic-o3-f64:solid-uniform
+    anisotropic-o3-f64:viscoelastic-m3-o4-f32:solid-solid
+    acoustic-o4-f64:elastic-o4-f64:fluid-solid
+    acoustic-o4-f64:anisotropic-o3-f64:fluid-solid
+    elastic-o4-f64:poroelastic-o3-f64:solid-poro
+    anisotropic-o3-f64:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:acoustic-o4-f64:poro-fluid
+    viscoelastic-m3-o4-f32:viscoacoustic-m3-o4-f32:solid-fluid
+    elastic-o4-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o3-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o4-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o4-f32:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:viscoacoustic-m3-o4-f32:poro-fluid
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
+
+# Whether a fault between two configurations sees all that its sides carry: whether it computes in
+# the one of the higher order (see dr::faultConfig), into the variable `result`.
+function(seissol_fault_sees_all near far result)
+  string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" near_order ${near})
+  string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" far_order ${far})
+  set(sees_all TRUE)
+  foreach (medium "^poroelastic" "^anisotropic" "^(visco)?elastic")
+    if (near MATCHES "${medium}" AND NOT far MATCHES "${medium}" AND near_order LESS far_order)
+      set(sees_all FALSE)
+    elseif (far MATCHES "${medium}" AND NOT near MATCHES "${medium}" AND far_order LESS near_order)
+      set(sees_all FALSE)
+    endif()
+    if (near MATCHES "${medium}" OR far MATCHES "${medium}")
+      break()
+    endif()
+  endforeach()
+  set(${result} ${sees_all} PARENT_SCOPE)
+endfunction()
 
 foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
@@ -966,10 +1003,11 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
 
   # The same plane as a fault without a friction law, which is no fault at all (see
   # identity-fault48-nofault), between two solids. The points and the quantities of its faces are
-  # those of one of the two sides (dr::faultConfig). Where these are of the lower order, as next to
-  # a poroelastic solid here, what the other side has beyond that order leaves through the fault as
-  # through an outflow, and not as through the face of the other run: a difference of the size of
-  # the discretization error, for which there is the exact solution of the matched waves only.
+  # those of one of the two sides (dr::faultConfig). Where these are of the lower order, as between
+  # an elastic and a poroelastic solid here, what the other side has beyond that order leaves through
+  # the fault as through an outflow, and not as through the face of the other run. In a uniform
+  # medium, that is the same; else there is a difference of the size of the discretization error,
+  # for which there is the exact solution of the matched waves only.
   if (media MATCHES "^solid-(solid|uniform|poro)$")
     seissol_add_minitest(
         NAME interaction-fault-${near}-${far}
@@ -980,7 +1018,8 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction;dr")
-    if (NOT media STREQUAL "solid-poro")
+    seissol_fault_sees_all(${near} ${far} sees_all)
+    if (sees_all OR media STREQUAL "solid-uniform")
       set(tolerance ${SEISSOL_WELDED_ROUNDING})
       if (near MATCHES "-f32" OR far MATCHES "-f32")
         set(tolerance ${SEISSOL_WELDED_ROUNDING_SINGLE})

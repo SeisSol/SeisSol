@@ -150,9 +150,9 @@ of the cases.
 
 The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
 ``<near>:<far>:<media>``, each in the suite of its near configuration; ``media`` names
-the two materials (``material-interaction-<media>.yaml``). In the list for
-``ci-interaction``, each medium meets every other one; another list, for other
-configurations, is an option of cmake.
+the two materials (``material-interaction-<media>.yaml``). The list holds the pairs of
+the sets ``ci-interaction`` and ``ci-companions``, in either of which each medium meets
+every other one; another list, for other configurations, is an option of cmake.
 
 Between two solids, the plane is a fault in further cases
 (:ref:`fault_between_configurations`):
@@ -180,7 +180,9 @@ Companions
 ----------
 
 Where the build has the companions of its configurations (``MATERIAL_NODAL``,
-``CURVILINEAR``), every pair runs in them as well, although its material is constant in
+``CURVILINEAR``), as that of the set ``ci-companions`` in the CI (the preset of this name in
+``scripts/compile/compile-variants.yaml``), every pair runs in them as well, although its
+material is constant in
 every cell and its cells are straight (:doc:`interface-flux`). A companion then computes
 what its configuration does:
 

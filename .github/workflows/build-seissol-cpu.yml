@@ -133,6 +133,66 @@ jobs:
           path: /opt/seissol
 
   # ---------------------------------------------------------------------------
+  # The companions of the configurations: material that varies in the cells
+  # (MATERIAL_NODAL) and curved cells (CURVILINEAR), in all materials and next to
+  # each other. One executable of the set ci-companions with its unit tests and
+  # verification cases, with one compiler. A job of its own and no leg of
+  # seissol-build-test, for whose legs the jobs below wait: nothing runs this
+  # executable but its tests.
+  # ---------------------------------------------------------------------------
+  seissol-companions-test:
+    name: seissol-companions-test<clang-19, hsw, Release>
+    runs-on: ubuntu-26.04
+    # the shared memory MPI needs, as for the build job
+    container:
+      image: seissol/gha-cpu:davschneller-gpu-image
+      options: --shm-size=2g
+    steps:
+      - name: setup
+        run: |
+          # h5py for the verification tests, which write their meshes with it; the image has numpy
+          pip3 install --break-system-packages pyyaml h5py
+
+      - id: checkout
+        name: checkout-seissol
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: build-variants
+        id: build
+        run: |
+          scripts/ci/jobs/build-variants.sh \
+            --preset ci-companions \
+            --toolchain clang-19 \
+            --set defines.WARNINGS_AS_ERRORS=ON \
+            --install-prefix /opt/seissol \
+            --max-parallel 1 \
+            --report build-report.json
+
+      # as for the build job
+      - name: upload-logs
+        uses: actions/upload-artifact@v7
+        if: ${{ failure() && steps.build.outcome == 'failure' }}
+        with:
+          name: logs-Release-hsw-companions
+          path: |
+            build/*/build.log
+            build/*/ctest-results.xml
+            build/*/Testing/Temporary/LastTest*.log
+            build/*/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: upload-build-report
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        with:
+          name: build-report-Release-hsw-companions
+          path: build-report.json
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
   # Per (compiler) × (parallel mode): run SeisSol and
   # verify against the precomputed reference. All five compare-* dispatches
   # plus the run itself live inside verify.py; tpv-data.json controls

@@ -87,6 +87,24 @@ presets:
     variants:
       - configs: ci-cpu
 
+  # Mirrors the job seissol-companions-test of build-seissol-cpu.yml: one
+  # executable of the set ci-companions with the companions of its
+  # configurations, for material that varies in the cells and for curved cells.
+  # The convergence cases take as long as all the others together, and run in
+  # ci-cpu for the configurations themselves.
+  ci-companions:
+    defaults:
+      host_arch: hsw
+      testing:
+        enabled: true
+        exclude_labels: [convergence]
+      defines:
+        MATERIAL_NODAL: "ON"
+        CURVILINEAR: "ON"
+        SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE: "1e-9"
+    variants:
+      - configs: ci-companions
+
   # Mirrors build-seissol-gpu.yml, and as master's CI builds two executables:
   # the set ci-gpu with TensorForge, and one configuration with the code
   # generators the backend takes when TensorForge is not there (gemmforge and
