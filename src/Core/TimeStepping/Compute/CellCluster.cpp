@@ -14,7 +14,6 @@
 #include "Alignment.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Memory/Descriptor/LTS.h"
-#include "Core/Memory/Tree/Layer.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/TimeStepping/Actor/AbstractTimeCluster.h"
 #include "Core/TimeStepping/Actor/ActorState.h"
