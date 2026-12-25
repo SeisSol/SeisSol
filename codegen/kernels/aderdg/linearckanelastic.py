@@ -468,8 +468,13 @@ class LinearCKAnelastic(ADERDGBase):
 
         for target in targets:
             # a device kernel writes each temporary once, see
-            # singleDefinitions
-            with self.singleDefinitions(target == "gpu"):
+            # singleDefinitions, and has no room for the operator of a curved
+            # cell at all of its points
+            onDevice = target == "gpu"
+            with (
+                self.singleDefinitions(onDevice),
+                self.factoredOperator(onDevice and self.curvilinear),
+            ):
                 name_prefix = generate_kernel_name_prefix(target)
 
                 derivativeTaylorExpansionEla = Accumulate(ops.Add())

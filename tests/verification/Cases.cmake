@@ -861,19 +861,20 @@ seissol_add_comparison(
 
 # ---------------------------------------------------------------------------
 # Several configurations in one run. ConfigMap puts the cells beyond the split
-# plane of mat48 (group 2) into another configuration of the executable than
-# the cells before it, so that each face of the plane joins the two. The pairs
-# are those of the set ci-interaction (cmake/confignames.cmake): across their
-# faces, the time integrals of a neighbor change order and precision, within a
-# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# plane of mat48 (group 2) into another configuration of the executable than the
+# cells before it, so that each face of the plane joins the two. The pairs are
+# those of the set ci-interaction (cmake/confignames.cmake): across their faces,
+# the time integrals of a neighbor change order and precision, within a medium
+# (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid, a poroelastic and a damaged solid); and some of the set ci-cpu, for the
-# damaged solid in order 6. A case runs in the configuration of the near
-# half, in a build that holds both, and only the suite of that configuration has
-# it; the material file has a medium for each half. Only a pair in double
-# precision keeps a snapshot reference: in another environment, a run that is
-# partly single precision deviates from its reference by more than the snapshot
-# tolerance of double precision allows.
+# fluid, a poroelastic and a damaged solid): each of the media meets every other
+# one. Some more are of the set ci-cpu, for the damaged solid in order 6. A
+# case runs in the configuration of the near half, in a build that holds both,
+# and only the suite of that configuration has it; the material file has a
+# medium for each half. Only a pair in double precision keeps a snapshot
+# reference: in another environment, a run that is partly single precision
+# deviates from its reference by more than the snapshot tolerance of double
+# precision allows.
 #
 # A pair with a damaged half starts from the state of inicondition-interaction.yaml:
 # no planar wave solves the equations of a damaged solid.
@@ -892,6 +893,11 @@ set(SEISSOL_INTERACTION_PAIRS
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
     acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
+    elastic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o5-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o5-f32:poroelastic-o5-f64:solid-poro
+    poroelastic-o5-f64:viscoacoustic-m3-o4-f32:poro-fluid
     damage-o4-f64:elastic-o6-f64:solid-solid
     damage-o4-f64:anisotropic-o6-f64:solid-solid
     damage-o4-f64:viscoelastic-m3-o5-f32:solid-solid

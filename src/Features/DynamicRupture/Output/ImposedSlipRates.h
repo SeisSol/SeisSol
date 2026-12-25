@@ -11,6 +11,10 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
+#include <array>
+#include <cstddef>
+#include <vector>
+
 namespace seissol::dr::output {
 class ImposedSlipRates : public ReceiverOutputImpl<ImposedSlipRates> {
   public:
@@ -36,6 +40,14 @@ class ImposedSlipRates : public ReceiverOutputImpl<ImposedSlipRates> {
     // to see the traction change from the imposed slip distribution
     rotatedUpdatedStress[misc::voigt::XY] = rotatedStress[misc::voigt::XY];
     rotatedUpdatedStress[misc::voigt::XZ] = rotatedStress[misc::voigt::XZ];
+  }
+
+  [[nodiscard]] std::vector<std::size_t> getOutputVariables() const override {
+    auto baseVector = ReceiverOutputImpl::getOutputVariables();
+    // for the tractions (see updateLocalTractions)
+    baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate1>().index);
+    baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate2>().index);
+    return baseVector;
   }
 };
 } // namespace seissol::dr::output

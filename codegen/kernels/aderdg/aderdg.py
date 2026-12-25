@@ -686,14 +686,12 @@ class ADERDGBase(ABC):
         # part and the material (_configureLeftFactor). In a curved cell the
         # metric varies from point to point as the material does, and the two
         # form the operator at every point together (_configurePointOperator),
-        # unless the solver applies the metric to the derivatives there
-        # (metricAtPoints).
+        # unless the kernel applies the metric to the derivatives there, which
+        # then combine into the groups of the split (metricAtPoints).
         self.leftFactor = not self.curvilinear
-        if self.leftFactor or self.metricAtPoints():
-            self._configureLeftFactor(entries, count, starSpp, npoints)
-        else:
-            self._configurePointOperator(entries, count, starSpp, npoints)
+        self._configureLeftFactor(entries, count, starSpp, npoints)
         if self.curvilinear:
+            self._configurePointOperator(entries, count, starSpp, npoints)
             self._configureCurvedSplit(entries, count, starSpp, npoints)
 
         if self.nodalFaceFlux:
@@ -713,8 +711,9 @@ class ADERDGBase(ABC):
         instead sends the entries of the derivatives to the groups of the
         operator (_configureLeftFactor), each of them once: 18 and 24 per
         direction, with the material after that. That takes less work for a
-        porous medium, and none of it has to be kept."""
-        return False
+        porous medium, and none of it has to be kept: so do the kernels that
+        apply everything one after the other (factoredOperator)."""
+        return self.curvilinear and getattr(self, "_factoredOperator", False)
 
     def _configurePointOperator(self, entries, count, starSpp, npoints):
         """Sets up the operator formed at every sample point of a curved cell:
@@ -2217,9 +2216,15 @@ class ADERDGBase(ABC):
     @contextmanager
     def factoredOperator(self, enabled=True):
         """Lets a kernel apply the coefficients of the material one after the
-        other wherever it applies the operator, also in a build that asks for
-        the operator at the points (nodalAssembly): what is folded there has to
-        be kept through the kernel, and a device has little room for that."""
+        other wherever it applies the operator, and the metric of a curved cell
+        before them (metricAtPoints), also in a build that asks for the operator
+        at the points (nodalAssembly).
+
+        What is folded there has to be kept through the kernel. A device keeps
+        it in the memory that a block of threads shares, 64 to 228 KiB of it,
+        and stores the operator of a point with the entries that are zero: 243
+        numbers for an elastic medium, 154 KB for a cell of order 6 in double
+        precision, and 405 for a viscoelastic one."""
         previous = getattr(self, "_factoredOperator", False)
         self._factoredOperator = enabled
         try:
@@ -2233,6 +2238,17 @@ class ADERDGBase(ABC):
         return self.nodalOperatorAssembled and not getattr(
             self, "_factoredOperator", False
         )
+
+    def foldsMetric(self):
+        """Whether the kernel being built folds the rows of the inverse Jacobian
+        of a straight-sided cell into the constant part of the operator
+        (nodalAssembly).
+
+        A device multiplies by the zeros of every matrix that it computes, and
+        knows those of a constant one. There, the derivative in a reference
+        direction goes into the groups of a physical direction by ones and
+        zeros, times one entry of the inverse Jacobian (_leftProduct)."""
+        return self.leftFactor and not getattr(self, "_singleDefinitions", False)
 
     def nodalAssembly(self):
         """Folds the Jacobian rows into the operator, once per kernel.
@@ -2256,7 +2272,7 @@ class ADERDGBase(ABC):
                     <= self.referenceGradients[dim]["j"] * self.leftUnit["jqu"]
                     for dim in range(3)
                 ]
-                if self.leftFactor
+                if self.foldsMetric()
                 else []
             )
             if self.assemblesOperator():
@@ -2360,18 +2376,32 @@ class ADERDGBase(ABC):
         three directions combined into the groups in modal space, the groups
         read at the points, and the material there."""
         extents = self._fieldShape(product)[2:]
+        statements = []
         modalSum = None
         for dim in range(3):
-            term = (
-                operators[dim][self.t("kl")]
-                * source["lq" + spectator]
-                * self.leftUnitFolded[dim]["qu"]
-            )
-            modalSum = term if modalSum is None else modalSum + term
-        modal, modalSum = self._leftModal(modalSum, spectator, extents)
+            derivative = operators[dim][self.t("kl")] * source["lq" + spectator]
+            if self.foldsMetric():
+                terms = [derivative * self.leftUnitFolded[dim]["qu"]]
+            else:
+                modal, derivative = self._leftModal(
+                    "leftDerivative", "q", derivative, spectator, extents
+                )
+                modal = self.definedOnce(modal)
+                statements.append(modal["kq" + spectator] <= derivative)
+                terms = [
+                    self.referenceGradients[dim]["j"]
+                    * self.physicalDirection[physical]["j"]
+                    * (modal["kq" + spectator] * self.leftUnitOf[physical]["qu"])
+                    for physical in range(3)
+                ]
+            for term in terms:
+                modalSum = term if modalSum is None else modalSum + term
+        modal, modalSum = self._leftModal(
+            "leftModal", "u", modalSum, spectator, extents
+        )
         modal = self.definedOnce(modal)
         values = self.definedOnce(self._leftValues(spectator, extents))
-        statements = [
+        statements += [
             modal["ku" + spectator] <= modalSum,
             values["nu" + spectator]
             <= self.operatorEval["nk"] * modal["ku" + spectator],
@@ -2430,27 +2460,29 @@ class ADERDGBase(ABC):
             )
         return statements
 
-    def _leftModal(self, modalSum, spectator, extents):
+    def _leftModal(self, name, column, modalSum, spectator, extents):
         """The temporary the constant part of the operator writes, together with
-        the sum it is written from. It has the modes the derivative matrices
+        the sum it is written from; its columns are the groups (`column` u) or
+        the quantities of the field (q). It has the modes the derivative matrices
         reach from the modes the field has, which is fewer for a derivative of
         the chain that keeps fewer (narrowsDerivatives) and never the highest
         degree; the field is read at the points from those alone."""
-        shape = (self.num3DBasisFunctions(), self.leftGroups) + tuple(extents)
+        columns = self.leftUnitOf[0].shape()["qu".index(column)]
+        shape = (self.num3DBasisFunctions(), columns) + tuple(extents)
         indices = Indices(
-            self.Q.insertOptDim("ku" + spectator, self.Q.optName()),
+            self.Q.insertOptDim("k" + column + spectator, self.Q.optName()),
             self.Q.insertOptDim(shape, (self.Q.optSize(),)),
         )
         modalSum = DeduceIndices(indices).visit(modalSum)
         modalSum = EquivalentSparsityPattern().visit(modalSum)
         pattern = modalSum.eqspp().as_ndarray()
         temporaries = self._leftModalTemporaries
-        key = (spectator, tuple(extents), pattern.tobytes())
+        key = (name, spectator, tuple(extents), pattern.tobytes())
         if key not in temporaries:
             suffix = f"_{spectator}" if spectator else ""
-            index = sum(1 for other in temporaries if other[0] == spectator)
+            index = sum(1 for other in temporaries if other[:2] == key[:2])
             temporaries[key] = OptionalDimTensor(
-                f"leftModal{suffix}({index})",
+                f"{name}{suffix}({index})",
                 self.Q.optName(),
                 self.Q.optSize(),
                 self.Q.optPos(),
