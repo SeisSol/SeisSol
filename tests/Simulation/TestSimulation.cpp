@@ -8,7 +8,9 @@
 #include <doctest.h>
 
 #include "Estimator.t.h"
+#include "Parameters/LtsParameters.t.h"
 #include "Parameters/ModelParameters.t.h"
 #include "Parameters/OutputParameters.t.h"
 #include "Parameters/ParameterOverrides.t.h"
 #include "Preflight.t.h"
+#include "Timesteps.t.h"

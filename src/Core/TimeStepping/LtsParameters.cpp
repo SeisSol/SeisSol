@@ -106,10 +106,11 @@ ClusterCostModel LtsParameters::getClusterCostModel() const {
 
 TimeSteppingParameters::TimeSteppingParameters(VertexWeightParameters vertexWeight,
                                                double cfl,
+                                               CflRule cflRule,
                                                double maxTimestepWidth,
                                                double endTime,
                                                LtsParameters lts)
-    : vertexWeight(std::move(vertexWeight)), cfl(cfl), maxTimestepWidth(maxTimestepWidth),
-      endTime(endTime), lts(std::move(lts)) {}
+    : vertexWeight(std::move(vertexWeight)), cfl(cfl), cflRule(cflRule),
+      maxTimestepWidth(maxTimestepWidth), endTime(endTime), lts(std::move(lts)) {}
 
 } // namespace seissol::initializer::parameters

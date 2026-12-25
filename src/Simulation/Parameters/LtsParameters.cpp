@@ -154,7 +154,26 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
   if (cycles > 0 && cycleSteps == 0) {
     logError() << "vertexweightcyclesteps has to be positive.";
   }
-  const double cfl = reader->readWithDefault("cfl", defaults.cfl);
+
+  // the rule by the insphere only if its CFL number is the only one given
+  const bool hasTraceCfl = reader->hasField("tracecfl");
+  const auto cflRule =
+      reader->hasField("cfl") && !hasTraceCfl ? CflRule::Insphere : CflRule::TraceConstant;
+  double cfl = 0;
+  if (cflRule == CflRule::Insphere) {
+    cfl = reader->readWithDefault("cfl", defaults.cfl);
+    reader->markUnused({"tracecfl"});
+    logInfo() << "The time step of a cell follows from the radius of its insphere, with CFL ="
+              << cfl;
+  } else {
+    if (reader->hasField("cfl")) {
+      logWarning() << "CFL is not used, since TraceCFL is given as well.";
+    }
+    cfl = reader->readWithDefault("tracecfl", defaults.cfl);
+    reader->markUnused({"cfl"});
+    logInfo() << "The time step of a cell follows from its trace constant, with TraceCFL =" << cfl;
+  }
+
   double maxTimestepWidth = std::numeric_limits<double>::max();
 
   const bool isAnelastic = std::ranges::any_of(
@@ -203,6 +222,7 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
                                  .cycles = cycles,
                                  .cycleSteps = cycleSteps},
                                 cfl,
+                                cflRule,
                                 maxTimestepWidth,
                                 endTime,
                                 ltsParameters);

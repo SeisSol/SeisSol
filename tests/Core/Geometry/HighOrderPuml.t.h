@@ -99,6 +99,9 @@ inline auto parameters() -> seissol::initializer::parameters::SeisSolParameters 
       seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  seissolParameters.wavePropagation.freqCentral = 0.5;
+  seissolParameters.wavePropagation.freqRatio = 100;
   seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
   seissolParameters.wavePropagation.useCellHomogenizedMaterial = true;
   seissolParameters.plasticity.enabled = false;

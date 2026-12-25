@@ -8,6 +8,8 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_GLOBALTIMESTEP_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_LAYOUT_GLOBALTIMESTEP_H_
 #include "Core/Geometry/CellToVertexArray.h"
+#include "Core/Numerical/TraceConstant.h"
+#include "Core/TimeStepping/LtsParameters.h"
 
 #include <Eigen/Core>
 #include <array>
@@ -35,14 +37,37 @@ struct GlobalTimestep {
 };
 
 /**
- * The time step of a cell with the @p vertices and the largest wave speed @p pWaveVel by the CFL
- * condition with @p cfl for the order @p convergenceOrder , at most @p maximumAllowedTimeStep .
+ * The largest time step of the cells of one order by the CFL condition. For a cell with the largest
+ * wave speed v, it is
+ *
+ *  - with CflRule::Insphere: cfl * 2 r / ((2 order - 1) v), for the radius r of the insphere;
+ *  - with CflRule::TraceConstant: cfl * 3.8 / (G v), for the trace constant G of the cell (see
+ *    numerical::TraceConstant).
+ *
+ * The number of the latter means the same for all orders and all shapes of a cell: up to 0.5
+ * (v dt G = 1.9), no polynomial loses more energy through the boundary within a step than there is
+ * in the cell. From 0.526 (v dt G = 2) on, that fails for some flat cells, and in these cells, the
+ * step is unstable.
  */
-double computeCellTimestep(const std::array<Eigen::Vector3d, 4>& vertices,
-                           double pWaveVel,
-                           double cfl,
-                           double maximumAllowedTimeStep,
-                           std::size_t convergenceOrder);
+class CellTimestep {
+  public:
+  CellTimestep(double cfl, parameters::CflRule cflRule, std::size_t convergenceOrder);
+
+  CellTimestep(const parameters::TimeSteppingParameters& timeStepping,
+               std::size_t convergenceOrder);
+
+  /// The time step of a cell with the @p vertices and the largest wave speed @p pWaveVel , at most
+  /// @p maximumAllowedTimeStep .
+  [[nodiscard]] double operator()(const std::array<Eigen::Vector3d, 4>& vertices,
+                                  double pWaveVel,
+                                  double maximumAllowedTimeStep) const;
+
+  private:
+  double cfl_;
+  std::size_t convergenceOrder_;
+  // only for the rule that uses it
+  const numerical::TraceConstant* traceConstant_{nullptr};
+};
 
 /// Computes the time steps of the cells of a mesh (see computeTimesteps of the wave propagation).
 using TimestepFunction = std::function<GlobalTimestep(const CellToVertexArray& cells)>;
