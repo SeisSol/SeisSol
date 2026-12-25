@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The free surface of a solid and of a fluid as a boundary condition: the state outside has the
+# traction the other way round, so that there is none at the face itself. x is along the normal, as
+# the condition is stated in the frame of the face. A cell takes the terms between the quantities of
+# its own medium: the solid those of the stress, the fluid that of the pressure.
+!ConstantMap
+map:
+  frame:              1.0
+  map_s_xx_s_xx:     -1.0
+  map_s_xy_s_xy:     -1.0
+  map_s_xz_s_xz:     -1.0
+  map_pprime_pprime: -1.0

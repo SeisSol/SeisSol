@@ -174,6 +174,7 @@ seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
+seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
 seissol_add_minimesh(NAME mat48-dirichlet-bent PRESET mat48-bent ARGS --bc all=dirichlet)
 # the cells of periodic162 and of periodic162-bent, whose outer faces take the solution itself
 seissol_add_minimesh(NAME box162-analytical PRESET box48 ARGS --cells 3,3,3 --bc all=analytical)

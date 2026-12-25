@@ -10,11 +10,14 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_DIRICHLETCONDITION_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SETUP_DIRICHLETCONDITION_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 
 #include <cstddef>
 #include <memory>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace seissol::initializer {
@@ -26,16 +29,24 @@ namespace seissol::initializer {
  */
 enum class BoundaryFrame { Global, FaceAligned };
 
+/// The terms among `supplied`, those that a model of a condition states, that relate no quantities
+/// of a medium of the configurations `configs`, and how they are to be named; empty if there are
+/// none.
+std::string misnamedBoundaryTerms(const std::set<std::string>& supplied,
+                                  const std::vector<ConfigId>& configs);
+
 class DirichletCondition {
   public:
-  /// The condition that `model` states.
-  explicit DirichletCondition(std::unique_ptr<data::DataReader> model);
+  /// The condition that `model` states, in a run whose cells compute in the configurations
+  /// `configs`.
+  DirichletCondition(std::unique_ptr<data::DataReader> model, const std::vector<ConfigId>& configs);
 
   DirichletCondition() = default;
 
   /// Samples the condition at the barycenter of a face of a cell of the configuration `Cfg`, for
   /// the fused simulations `simulations` of the cell, which take it: their constant terms are those
-  /// of the condition, while the map is one for all fused simulations of the cell.
+  /// of the condition, while the map is one for all fused simulations of the cell. A cell takes the
+  /// terms between the quantities of its own medium.
   template <typename Cfg>
   [[nodiscard]] BoundaryFrame query(const double* barycenter,
                                     Real<Cfg>* mapTermsData,
@@ -44,6 +55,10 @@ class DirichletCondition {
 
   private:
   std::unique_ptr<data::DataReader> model_;
+  // the terms the model states, and those that no medium of the run has (see
+  // misnamedBoundaryTerms)
+  std::set<std::string> supplied_;
+  std::string misnamed_;
 };
 
 } // namespace seissol::initializer

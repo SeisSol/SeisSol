@@ -8,4 +8,5 @@
 #include <doctest.h>
 
 #include "BoundaryMappings.t.h"
+#include "DirichletCondition.t.h"
 #include "FaceSampling.t.h" // IWYU pragma: keep
