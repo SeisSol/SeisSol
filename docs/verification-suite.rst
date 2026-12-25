@@ -84,6 +84,11 @@ same problem in another form:
    along the strike and across the fault, and the opposite along the dip and
    the normal velocity.
 
+``identity-interaction-dirichlet-*``
+   A Dirichlet condition whose state outside has the traction the other way round
+   leaves none at the face: it is a free surface, here of two media with
+   different quantities, whose terms one file states.
+
 ``identity-rupture-*-energy-*``
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.

@@ -22,6 +22,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <type_traits>
@@ -438,6 +439,7 @@ class SlotMap {
   [[noreturn]] static void missing(const std::type_info& type) {
     logError() << "The storage has no slot for" << type.name()
                << "; it has to be added (see Storage::add) before it is used.";
+    std::abort(); // (not reached: logError ends the run)
   }
 
   static constexpr std::uint32_t NoSlot = std::numeric_limits<std::uint32_t>::max();

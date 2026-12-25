@@ -47,6 +47,11 @@
 #include <utils/logger.h>
 #include <vector>
 
+#ifdef ACL_DEVICE
+#include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Memory/Batch/Table.h"
+#endif
+
 namespace seissol::dr {
 
 namespace {
@@ -488,8 +493,10 @@ void FaultConfigBoundary<Cfg>::setStep(const std::vector<double>& timePoints,
   assert(timePoints.size() == dr::misc::TimeSteps<Cfg> && timeWeights.size() == timePoints.size());
   timeWeights_ = timeWeights;
   duration_ = std::accumulate(timeWeights.begin(), timeWeights.end(), 0.0);
-  for (auto& [config, coefficients] : coefficients_) {
-    dispatchConfig(config, [&](auto sideCfg) {
+  for (auto& ofConfig : coefficients_) {
+    // (no structured binding: Clang 18 lets no lambda capture one where OpenMP is on)
+    auto& coefficients = ofConfig.second;
+    dispatchConfig(ofConfig.first, [&](auto sideCfg) {
       using SideCfg = decltype(sideCfg);
       SideCoefficients<SideCfg> ofSide;
       ofSide.atPoints = timeBasis<SideCfg>().collocate(timePoints, timestep);
@@ -902,7 +909,7 @@ template <typename Cfg>
 template <typename KernelNameT, typename F>
 void FaultConfigBoundary<Cfg>::forEachBatch(KernelNameT kernel,
                                             recording::ConditionalTable& table,
-                                            F&& function) const {
+                                            const F& function) const {
   assert(globalData_ != nullptr);
   for (const auto& entry : coefficients_) {
     const auto config = entry.first;

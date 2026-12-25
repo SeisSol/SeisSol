@@ -10,6 +10,8 @@
 #include "DirichletCondition.h"
 
 #include "Config.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
@@ -21,17 +23,75 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <sstream>
+#include <set>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
 
 namespace seissol::initializer {
 
-DirichletCondition::DirichletCondition(std::unique_ptr<data::DataReader> model)
-    : model_(std::move(model)) {}
+namespace {
+
+// The ghost cell state is an affine function of the interior state, given in global coordinates:
+// q_ghost = A q_inside + b. The entries of A are named map_{to}_{from}, those of b const_{to},
+// where the quantity names are the ones of the material at hand. Mirroring the x velocity at the
+// ghost cell is therefore map_v1_v1: -1.
+std::string constantTerm(const std::string& to) { return "const_" + to; }
+
+std::string mapTerm(const std::string& to, const std::string& from) {
+  auto name = "map_" + to;
+  name += '_';
+  name += from;
+  return name;
+}
+
+} // namespace
+
+std::string misnamedBoundaryTerms(const std::set<std::string>& supplied,
+                                  const std::vector<ConfigId>& configs) {
+  std::set<std::string> known{"frame"};
+  // the names of the quantities of each medium of the run, once
+  std::set<std::string> valid;
+  for (const auto config : configs) {
+    dispatchConfig(config, [&](auto cfg) {
+      std::string names;
+      for (const auto& to : model::MaterialOf<decltype(cfg)>::Quantities) {
+        known.insert(constantTerm(to));
+        for (const auto& from : model::MaterialOf<decltype(cfg)>::Quantities) {
+          known.insert(mapTerm(to, from));
+        }
+        names += names.empty() ? "" : ", ";
+        names += to;
+      }
+      valid.insert(names);
+    });
+  }
+
+  std::string misnamed;
+  for (const auto& term : supplied) {
+    if (!known.contains(term)) {
+      misnamed += misnamed.empty() ? "" : ", ";
+      misnamed += term;
+    }
+  }
+  if (misnamed.empty()) {
+    return {};
+  }
+  misnamed += ", but no medium of the run has such a term. Terms are named map_{to}_{from} and "
+              "const_{to}, where both names are quantities of the same medium: ";
+  for (const auto& names : valid) {
+    misnamed += names == *valid.begin() ? "" : "; or ";
+    misnamed += names;
+  }
+  return misnamed;
+}
+
+DirichletCondition::DirichletCondition(std::unique_ptr<data::DataReader> model,
+                                       const std::vector<ConfigId>& configs)
+    : model_(std::move(model)),
+      supplied_(model_ == nullptr ? std::set<std::string>{} : data::suppliedParameters(*model_)),
+      misnamed_(misnamedBoundaryTerms(supplied_, configs)) {}
 
 template <typename Cfg>
 BoundaryFrame DirichletCondition::query(const double* barycenter,
@@ -41,6 +101,9 @@ BoundaryFrame DirichletCondition::query(const double* barycenter,
   using real = Real<Cfg>;
   if (model_ == nullptr) {
     logError() << "Model for easi-provided boundary is not initialized.";
+  }
+  if (!misnamed_.empty()) {
+    logError() << "The boundary condition file supplies" << misnamed_ << ".";
   }
   assert(mapTermsData != nullptr);
   assert(constantTermsData != nullptr);
@@ -54,32 +117,21 @@ BoundaryFrame DirichletCondition::query(const double* barycenter,
   table.bindViewConst("z", data::Direction::In, barycenter, 3, 2);
   table.bindConstant("group", std::int32_t{1});
 
-  const auto supplied = data::suppliedParameters(*model_);
-
-  // The ghost cell state is an affine function of the interior state, given in
-  // global coordinates: q_ghost = A q_inside + b. The entries of A are named
-  // map_{to}_{from}, those of b const_{to}, where the quantity names are the
-  // ones of the material at hand. Mirroring the x velocity at the ghost cell is
-  // therefore map_v1_v1: -1.
   const auto& varNames = model::MaterialOf<Cfg>::Quantities;
 
   auto mapTerms = init::dirichletMapGlobal<Cfg>::view::create(mapTermsData);
   auto constantTerms = init::dirichletOffsetGlobal<Cfg>::view::create(constantTermsData);
 
-  std::unordered_set<std::string> known;
-
   // a model supplies numbers, so the frame is stated as one: 0 for global, 1 for face-aligned.
   real frame = 0.0;
-  known.insert("frame");
-  if (supplied.contains("frame")) {
+  if (supplied_.contains("frame")) {
     table.bindView("frame", data::Direction::Out, &frame);
   }
 
   for (size_t i = 0; i < varNames.size(); ++i) {
-    const auto termName = std::string{"const_"} + varNames[i];
-    known.insert(termName);
+    const auto termName = constantTerm(varNames[i]);
     auto& term = multisim::multisimWrap<Cfg>(constantTerms, simulations.front(), i);
-    if (supplied.count(termName) > 0) {
+    if (supplied_.contains(termName)) {
       table.bindView(termName, data::Direction::Out, &term);
     } else {
       term = 0.0;
@@ -87,30 +139,13 @@ BoundaryFrame DirichletCondition::query(const double* barycenter,
   }
   for (size_t i = 0; i < varNames.size(); ++i) {
     for (size_t j = 0; j < varNames.size(); ++j) {
-      auto termName = std::string{"map_"};
-      termName += varNames[i];
-      termName += '_';
-      termName += varNames[j];
-      known.insert(termName);
-      if (supplied.contains(termName)) {
+      const auto termName = mapTerm(varNames[i], varNames[j]);
+      if (supplied_.contains(termName)) {
         table.bindView(termName, data::Direction::Out, &mapTerms(i, j));
       } else {
         // Default: Extrapolate
         mapTerms(i, j) = (i == j) ? 1.0 : 0.0;
       }
-    }
-  }
-
-  for (const auto& termName : supplied) {
-    if (!known.contains(termName)) {
-      std::ostringstream valid;
-      for (size_t i = 0; i < varNames.size(); ++i) {
-        valid << (i == 0 ? "" : ", ") << varNames[i];
-      }
-      logError() << "The boundary condition file supplies" << termName
-                 << "which is not a term of the boundary condition. Terms are named"
-                 << "map_{to}_{from} and const_{to}, where both quantity names are one of:"
-                 << valid.str() << ".";
     }
   }
 

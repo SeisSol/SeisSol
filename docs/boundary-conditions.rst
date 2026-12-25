@@ -140,8 +140,12 @@ elastic material these are
   s_xx  s_yy  s_zz  s_xy  s_yz  s_xz  v1  v2  v3
 
 Entries that are not supplied default to the identity for :math:`A` and to zero for
-:math:`b`, so a file only states what it changes. A term whose name is not a quantity
-of the material is an error, and the message lists the names it could have been.
+:math:`b`, so a file only states what it changes.
+
+If the cells of a run are of several media, e.g. of a solid and of a fluid (see
+:ref:`several_configurations`), the file states the terms of all of them, and each cell takes
+those between the quantities of its own medium. A term that no medium of the run has is an
+error, and the message lists the names it could have been.
 
 The offset :math:`b` prescribes a state over the timestep and is weighted with the
 timestep width accordingly.
@@ -208,6 +212,9 @@ symmetric domain can be meshed:
       map_v1_v1: -1.0
       map_s_xy_s_xy: -1.0
       map_s_xz_s_xz: -1.0
+
+In a run with a solid and a fluid, this file serves both: the fluid has no shear traction and
+takes the first term only.
 
 A prescribed normal traction, stated globally on a boundary whose normal is the x
 axis:

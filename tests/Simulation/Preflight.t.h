@@ -307,6 +307,26 @@ TEST_CASE("The check of a run finds the receivers that lie in no cell" *
       CHECK(listed.find("lambda") != std::string::npos);
     }
   }
+  SUBCASE("With a boundary condition that names a quantity of no medium of the run") {
+    {
+      std::ofstream file(directory + "/boundary.yaml");
+      file << "!ConstantMap\nmap:\n  map_v1_v1: -1\n  map_v1_w1: 1\n";
+    }
+    const int code = initializer::preflight(
+        directory + "/parameters.par",
+        {"output.receiveroutput=0", "equations.boundaryfilename=boundary.yaml"},
+        std::nullopt,
+        {.reportPath = reportPath, .depth = initializer::CheckDepth::Files});
+    CHECK(code == 1);
+    std::stringstream content;
+    {
+      const std::ifstream stream(reportPath);
+      content << stream.rdbuf();
+    }
+    CHECK(
+        content.str().find("names supplies map_v1_w1, but no medium of the run has such a term") !=
+        std::string::npos);
+  }
   SUBCASE("Without reading the whole mesh") {
     const int code =
         initializer::preflight(directory + "/parameters.par",

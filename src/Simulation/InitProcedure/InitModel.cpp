@@ -453,8 +453,10 @@ void initializeCellMatrices(seissol::SeisSol& seissolInstance, const FaceSamples
   std::vector<std::optional<DirichletCondition>> dirichletConditions(boundaryFiles.files.size());
   for (std::size_t i = 0; i < boundaryFiles.files.size(); ++i) {
     if (!boundaryFiles.files[i].empty()) {
-      dirichletConditions[i] = DirichletCondition(seissol::data::buildReader(
-          boundaryFiles.files[i], {"x", "y", "z"}, seissolInstance.easi()));
+      dirichletConditions[i] =
+          DirichletCondition(seissol::data::buildReader(
+                                 boundaryFiles.files[i], {"x", "y", "z"}, seissolInstance.easi()),
+                             seissolParams.runConfigs.configs());
     }
   }
 

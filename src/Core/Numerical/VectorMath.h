@@ -19,9 +19,9 @@
 
 // The functions of the device's own library serve a device best: there, nothing is vectorized. With
 // -ffast-math, a compiler may cancel the additions that the functions below round with, but has
-// vectorized functions of its own.
+// vectorized functions of its own. So has NVHPC, which does not know std::bit_cast (24.9).
 #if defined(__CUDA_ARCH__) || defined(__AMDGCN__) || defined(__NVPTX__) ||                         \
-    defined(__SYCL_DEVICE_ONLY__) || defined(__FAST_MATH__)
+    defined(__SYCL_DEVICE_ONLY__) || defined(__FAST_MATH__) || defined(__NVCOMPILER)
 #define SEISSOL_VECTORMATH_NATIVE
 #endif
 
@@ -139,6 +139,8 @@ struct Format<float> {
   }
 };
 
+#ifndef SEISSOL_VECTORMATH_NATIVE
+
 /// exp(x) = 2 scale (1 + remainder), where scale is a power of two and |remainder| < 1/2
 template <typename T>
 struct Exponential {
@@ -163,6 +165,8 @@ SEISSOL_ALWAYS_INLINE Exponential<T> splitExponential(T x) {
   return {std::bit_cast<T>(static_cast<Bits>(exponent << F::MantissaBits)),
           r + r * r * F::expSeries(r)};
 }
+
+#endif // SEISSOL_VECTORMATH_NATIVE
 
 } // namespace detail
 

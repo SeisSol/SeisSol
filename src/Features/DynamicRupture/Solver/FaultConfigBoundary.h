@@ -317,7 +317,8 @@ class FaultConfigBoundary {
   /// Calls `function` for every batch that `table` holds for `kernel`: with the configuration of
   /// its sides, the batch, and which sides of the faces they are (0 plus, 1 minus).
   template <typename KernelNameT, typename F>
-  void forEachBatch(KernelNameT kernel, recording::ConditionalTable& table, F&& function) const;
+  void
+      forEachBatch(KernelNameT kernel, recording::ConditionalTable& table, const F& function) const;
 
   /// interpolateSide() and imposeSide() for a batch, `batch`.
   template <typename SideCfg>
