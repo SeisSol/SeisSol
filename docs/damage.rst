@@ -575,7 +575,9 @@ and 3.7e-5 of its amplitude for :math:`n` = 3, 6 and 12, against 5.6e-3,
 companion computes what a cell of its configuration does, to rounding, at about
 2.3 times the operations per step. On a GPU, its largest kernel takes 92 KiB of
 shared memory for a cell of order 6 in double precision, where an RTX 3080 or an
-A5000 has 99 KiB.
+A5000 has 99 KiB. At order 7, the volume term needs 151 KiB, so that a build for
+such a GPU stops at the generation of its kernels; those of straight-sided cells,
+also of a material that varies inside them, fit.
 
 A fault face of the companion is taken at the points of its rule as well. Each
 point has the frame of the face there -- the normal of the map of the face, and
