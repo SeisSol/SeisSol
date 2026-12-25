@@ -78,6 +78,8 @@ share out the free CPUs there. Of its CPUs, each process keeps the first one for
 Leave at least as many cores free as there are processes: a communication thread polls all the time, and two of them on the same core
 take turns every few milliseconds, during which all processes that wait for their messages stand still.
 Two free cores per process are even better, as the IO threads then have a core of their own, too.
+If one process writes the output of its whole node (``SEISSOL_ASYNC_MODE=NODE``, which ``AUTO`` chooses for several processes per node),
+the thread that collects it runs on the second free cores of the other processes, or else, on devices, on those of the OpenMP threads.
 The beginning of the log, and the file ``*-threadPinning.csv``, show where the threads run.
 
 In case MPI and/or Slurm to not manage get the pinning correctly and the above environment variables do not help,
