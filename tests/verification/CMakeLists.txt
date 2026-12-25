@@ -1158,6 +1158,11 @@ function(seissol_add_with_companions)
   if (SEISSOL_VERIFICATION_CONFIG MATCHES "-f32")
     set(tolerance 1e-4)
   endif()
+  # The comparisons take the labels of the case as well: ctest runs what a test requires even where
+  # a selection leaves it out, so that one without the label would bring back the cases that
+  # ctest -LE convergence is to leave out.
+  get_property(labels TEST verification.${WC_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTY LABELS)
+  list(REMOVE_ITEM labels verification)
   foreach (variant nodal curved)
     set(companion ${SEISSOL_VERIFICATION_CONFIG}-${variant})
     seissol_add_minitest(
@@ -1173,7 +1178,7 @@ function(seissol_add_with_companions)
           CANDIDATE ${WC_NAME}-${variant}
           TOLERANCE ${tolerance}
           SCALE vector
-          LABELS identity)
+          LABELS identity ${labels})
     endif()
   endforeach()
 endfunction()
