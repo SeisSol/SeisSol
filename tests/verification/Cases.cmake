@@ -1214,6 +1214,21 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# Receivers at the vertices and on the edges of the faces of the fault: each belongs to one of the
+# faces there, on whichever ranks these are, and to the same one on any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_rupture(NAME rupture-lsw-edges-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
+                      SET "Pickpoint.PPFileName='faultreceiver-edges.dat'"
+                      FILES faultreceiver-edges.dat NO_SNAPSHOT
+                      LABELS mpi)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-edges-mpi4
+    REFERENCE rupture-lsw-edges-mpi1
+    CANDIDATE rupture-lsw-edges-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
@@ -1341,8 +1356,9 @@ seissol_add_comparison(
 # Stage 1: restart from a checkpoint. A restart in the middle of a rupture has
 # to go on as the run does without one: the state of the fault and of the
 # cells comes from the checkpoint. A restart continues the files of the volume
-# receivers but starts those of the on-fault receivers anew, so the volume
-# receivers, which see the rupture radiate, are compared.
+# receivers but starts those of the on-fault receivers anew, with a sample at
+# its time: the wave field of the checkpoint, where the run without a restart
+# has the prediction of the step before (RESTARTED).
 # ---------------------------------------------------------------------------
 
 # Without a fault, a checkpoint still has the datasets of the state of a fault;
@@ -1370,7 +1386,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 # the damping has no state of its own; its parameters come from the fault file again
 seissol_add_rupture(NAME rupture-lsw-damping-restart FL 16 FAULT fault-lsw-damping.yaml
@@ -1381,7 +1397,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw-damping
     CANDIDATE rupture-lsw-damping-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 # the regularized strength together with the state of the thermal pressurization
 seissol_add_rupture(NAME rupture-lsw-bimaterial-tp-damping-restart FL 6
@@ -1392,7 +1408,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw-bimaterial-tp-damping
     CANDIDATE rupture-lsw-bimaterial-tp-damping-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 # Rate and state with thermal pressurization carries more of the state of a
 # fault through a checkpoint: the state variable, the convergence of its
@@ -1405,7 +1421,7 @@ seissol_add_comparison(
     REFERENCE rupture-rs-fvw-tp
     CANDIDATE rupture-rs-fvw-tp-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 
 # A checkpoint tells the copies of the cells and of the fault faces apart, so
@@ -1423,7 +1439,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw-copies
     CANDIDATE rupture-lsw-copies-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;copies;restart;dr")
 seissol_add_rupture(NAME rupture-lsw-copies-restart-fused FL 16 FAULT fault-lsw.yaml
                     SET "equations.SimCount=${SEISSOL_COPIES_SIMULATIONS}" RESTART 32

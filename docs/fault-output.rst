@@ -174,6 +174,10 @@ their face belongs to.
 Without **pickdt**, the receivers sample every **printtimeinterval** time steps of the finest time
 cluster that holds fault faces, counted from time zero (default: every such time step).
 
+``PPFileName`` lists the positions of the receivers, one per line. A receiver goes to the closest one
+of the fault faces that it lies on, or over or under along their normal, however far, and is moved
+onto that face. A position that lies over none of the faces is an error.
+
 The text files
 ~~~~~~~~~~~~~~
 

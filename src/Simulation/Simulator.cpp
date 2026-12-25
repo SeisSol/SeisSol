@@ -203,7 +203,7 @@ json::Value writeVertexWeights(SeisSol& seissolInstance, double simulatedTime) {
 void Simulator::simulate(SeisSol& seissolInstance) {
   SCOREP_USER_REGION("simulate", SCOREP_USER_REGION_TYPE_FUNCTION)
 
-  // the first samples of the outputs of the features, e.g. of the receivers on the faults
+  // e.g. the receivers on the faults keep the state at the start for the samples of the first step
   for (auto& feature : seissolInstance.features()) {
     feature->startOutputs(currentTime_);
   }

@@ -507,8 +507,8 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
-#                        [SCALE value|column|vector] [ENERGIES tolerance]
-#                        [LABELS label ...])
+#                        [SCALE value|column|vector] [RESTARTED tolerance]
+#                        [ENERGIES tolerance] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -523,6 +523,12 @@ endfunction()
 # differ by rounding, which a value that passes through zero would magnify, and
 # SCALE vector to the largest value of all components of the vector or tensor
 # the column belongs to, whose rounding even its smallest component takes.
+# RESTARTED is for a candidate that went on from a checkpoint: the files of its
+# on-fault receivers start there, and get compared from there on. The first
+# sample comes from the unknowns of the checkpoint rather than from the
+# prediction of a step; it is held to this tolerance, relative to the largest
+# value of the quantity at that time (one would be the error of a sample
+# without the wave field).
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
@@ -532,7 +538,7 @@ endfunction()
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;RESTARTED;ENERGIES"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -558,6 +564,9 @@ function(seissol_add_comparison)
   foreach (column ${CMP_NEGATE})
     list(APPEND simulations --negate ${column})
   endforeach()
+  if (DEFINED CMP_RESTARTED)
+    list(APPEND simulations --restarted ${CMP_RESTARTED})
+  endif()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})
   endif()

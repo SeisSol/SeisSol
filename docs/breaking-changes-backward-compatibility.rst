@@ -114,6 +114,10 @@ finest cluster with fault faces, counted from the last synchronization point, wi
 of the start of the step and the friction state of its end; a face of a coarser cluster repeated
 the state of its step. After a restart, the first sample carries the time of the checkpoint.
 
+A receiver belongs to one fault face, the closest one of all ranks. Where a receiver lay over or
+under faces on several ranks (as it can where a fault bends or branches, and on the edges of the
+faces), each of these ranks used to write its samples, into the same file.
+
 The static frictional work
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the static frictional work takes the traction at the output time)
