@@ -1097,8 +1097,9 @@ endforeach()
 # one in the filtration of a poroelastic half one of the order of its share in the traction.
 #
 # The matched waves cross the plane between two companions as they do between the configurations. And
-# where the build has curved cells, the two halves meet along a curved surface as well, in a body
-# that moves and in one that turns (seissol_add_steady).
+# where the build has curved cells, the two halves meet along a curved surface as well: in a body
+# that moves and in one that turns (seissol_add_steady), and in a ring of two layers, whose waves
+# cross it all the time (seissol_add_ring).
 foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
@@ -1114,6 +1115,16 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   seissol_add_steady(${curved_pair})
   if (media MATCHES "^solid-(solid|uniform|poro)$")
     seissol_add_steady(${curved_pair} FAULT)
+  endif()
+  # the exact solution of the ring is one of linear media without pores
+  if (NOT "${media}:${near}:${far}" MATCHES "poro|damage-")
+    set(curved_pair NAME ${near}-${far} MEDIA ${matched} FAR ${far}
+                    REQUIRE configuration=${near} configurations=${far}
+                            configurations=${near}-curved configurations=${far}-curved)
+    seissol_add_ring(${curved_pair})
+    if (matched STREQUAL "solid-solid")
+      seissol_add_ring(${curved_pair} FAULT)
+    endif()
   endif()
   seissol_interaction_state(${near} ${far} state)
   set(tolerance 1e-9)
@@ -1279,9 +1290,10 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # Curved cells (CURVILINEAR), on meshes that minimesh.py bends (see Spec.bend). The two steady
-# states of a body in one configuration, whose two media meet along a curved surface; and the solid
-# that stiffens along the plane between its two orders, the plane curved, on one rank and on four:
-# what a cell takes of a curved face of a cell on another rank has the bits of one on its own.
+# states of a body in one configuration, whose two media meet along a curved surface, and the
+# oscillation of a ring of two media in one, an elastic one of which holds a fluid as well; and the
+# solid that stiffens along the plane between its two orders, the plane curved, on one rank and on
+# four: what a cell takes of a curved face of a cell on another rank has the bits of one on its own.
 # ---------------------------------------------------------------------------
 
 set(media solid-solid)
@@ -1298,6 +1310,12 @@ seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3
 # (the solver of a damaged solid has no Dirichlet condition)
 seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET
                    REQUIRE variant=curved "order>=3" "equations!=damage")
+if (NOT SEISSOL_CAP_MATERIALS MATCHES "poroelastic|damage")
+  seissol_add_ring(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
+endif()
+if (SEISSOL_CAP_MATERIALS STREQUAL "elastic")
+  seissol_add_ring(NAME solid-fluid MEDIA solid-fluid REQUIRE variant=curved "order>=3")
+endif()
 
 # ---------------------------------------------------------------------------
 # The outer faces that take a state from outside, in the companions as in the configurations: one
@@ -1354,7 +1372,7 @@ set(SEISSOL_OCEAN
         "Output.EnergyOutput=1"
         "Output.EnergyOutputInterval=1.953125e-03")
 seissol_add_minitest(NAME ocean-sphere ${SEISSOL_OCEAN} LABELS "exact;curved;fsg")
-seissol_add_ocean_check(ocean-sphere)
+seissol_add_oscillation_check(ocean ocean-sphere layer192-sphere "exact;curved;fsg")
 seissol_add_minitest(NAME ocean-sphere-mpi4 ${SEISSOL_OCEAN} RANKS 4 LABELS "curved;fsg;mpi")
 seissol_add_comparison(
     NAME bitwise-ocean-sphere-mpi4

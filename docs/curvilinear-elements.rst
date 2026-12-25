@@ -428,8 +428,9 @@ In the verification suite (see :doc:`verification-suite`), on meshes whose cells
 rigid rotation without stress inside free surfaces, stay as they are, in every
 medium and across the curved face between any two of them; a planar wave converges;
 a run on four ranks is the one on one rank; a rupture on a plane fault between
-curved cells is held against its exact solution; and so is the ocean on a sphere that
-oscillates between rigid walls under its surface with gravity.
+curved cells is held against its exact solution; and so are the ocean on a sphere that
+oscillates between rigid walls under its surface with gravity, and a ring of two media
+whose waves cross the curved face between them all the time.
 
 The runs of the cubes and of the curved fault below were made with the curved
 cells tested with the basis divided by :math:`\det J` and in the strong form

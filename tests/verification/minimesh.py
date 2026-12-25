@@ -130,6 +130,10 @@ class Spec:
     # the radius of a sphere that the mesh, a flat layer, is wrapped onto, which
     # curves its cells as well (see _wrap); 0 leaves it flat
     sphere: float = 0.0
+    # the radius of a cylinder that the mesh, a flat layer, is wound around in the
+    # same way (see _wind), once if it is as long along x and periodic there: then
+    # its ends meet, and it is a closed ring; 0 leaves it flat
+    cylinder: float = 0.0
 
     def resolved_origin(self):
         if self.origin is not None:
@@ -390,6 +394,21 @@ PRESETS["layer192"] = Spec(
 )
 PRESETS["layer192-sphere"] = replace(
     PRESETS["layer192"], name="layer192-sphere", sphere=300.0 / np.pi
+)
+# a ring around the axis y, closed in itself and periodic along it, of two layers
+# of 20 m, the outer one of which is group 2: they meet along a cylinder with the
+# radius of 60 m (see ring.py). And the same with a fault along this cylinder.
+PRESETS["ring432"] = Spec(
+    name="ring432",
+    cells=(12, 3, 2),
+    size=(120.0 * np.pi, 90.0, 40.0),
+    origin=(0.0, -45.0, -20.0),
+    group_splits=(("z", None),),
+    periodic=(True, True, False),
+    cylinder=60.0,
+)
+PRESETS["ring432-fault"] = replace(
+    PRESETS["ring432"], name="ring432-fault", faults=(("z", None),)
 )
 
 PRESETS["fault1d-lts"] = replace(
@@ -674,12 +693,25 @@ def _wrap(spec, points):
     )
 
 
+def _wind(spec, points):
+    """The points of a flat layer wound around a cylinder of the radius
+    Spec.cylinder: x becomes the length of the arc on the cylinder itself, which
+    the plane z = 0 becomes, and z the height above it. The axis of the cylinder is
+    y, and the angle grows from the direction z towards x."""
+    angle, distance = points[:, 0] / spec.cylinder, spec.cylinder + points[:, 2]
+    return np.column_stack(
+        (distance * np.sin(angle), points[:, 1], distance * np.cos(angle))
+    )
+
+
 def _curve(spec, points):
     """The points of a mesh where its curved cells have them."""
     if spec.bend:
         points = _bend(spec, points)
     if spec.sphere:
         points = _wrap(spec, points)
+    if spec.cylinder:
+        points = _wind(spec, points)
     return points
 
 
@@ -870,7 +902,7 @@ def build(spec):
     if classes is not None:
         identify = classes[identify]
     midpoints = None
-    if spec.bend or spec.sphere:
+    if spec.bend or spec.sphere or spec.cylinder:
         ends = np.array(GMSH_EDGES)
         # both cells of an edge take the same midpoint, in whichever direction
         # each of them has it
@@ -1609,6 +1641,10 @@ def _command_list(args):
             details.append(f"curved cells (bend {spec.bend})")
         if spec.sphere:
             details.append(f"curved cells (on a sphere of radius {spec.sphere:g})")
+        if spec.cylinder:
+            details.append(
+                f"curved cells (around a cylinder of radius {spec.cylinder:g})"
+            )
         if spec.faults:
             details.append("fault")
         if any(spec.periodic):

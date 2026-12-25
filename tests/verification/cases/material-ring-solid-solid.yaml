@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of a ring (see ring.py): two solids, the outer one the softer. No wave loses energy to speak of
+# in either, as the exact solution has it; the stiffness tensors are those of isotropic solids.
+
+!Any
+components:
+  # a solid with the wave speeds 6000 and 3464 m/s
+  - !GroupFilter
+    groups: 1
+    components: !ConstantMap
+      map:
+        rho:    2700.0
+        mu:     3.24e10
+        lambda: 3.24e10
+        Qp:     1.0e9
+        Qs:     1.0e9
+        c11:    9.72e10
+        c12:    3.24e10
+        c13:    3.24e10
+        c14:    0
+        c15:    0
+        c16:    0
+        c22:    9.72e10
+        c23:    3.24e10
+        c24:    0
+        c25:    0
+        c26:    0
+        c33:    9.72e10
+        c34:    0
+        c35:    0
+        c36:    0
+        c44:    3.24e10
+        c45:    0
+        c46:    0
+        c55:    3.24e10
+        c56:    0
+        c66:    3.24e10
+  # a solid with the wave speeds 3612 and 1978 m/s
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2300.0
+        mu:     9.0e9
+        lambda: 1.2e10
+        Qp:     1.0e9
+        Qs:     1.0e9
+        c11:    3.0e10
+        c12:    1.2e10
+        c13:    1.2e10
+        c14:    0
+        c15:    0
+        c16:    0
+        c22:    3.0e10
+        c23:    1.2e10
+        c24:    0
+        c25:    0
+        c26:    0
+        c33:    3.0e10
+        c34:    0
+        c35:    0
+        c36:    0
+        c44:    9.0e9
+        c45:    0
+        c46:    0
+        c55:    9.0e9
+        c56:    0
+        c66:    9.0e9

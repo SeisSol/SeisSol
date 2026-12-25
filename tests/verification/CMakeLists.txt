@@ -160,7 +160,7 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
                 periodic216-fault-bent fault1d-curved fault1d-periodic-curved layer192
-                layer192-sphere)
+                layer192-sphere ring432 ring432-fault)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -212,11 +212,20 @@ add_test(NAME verification.ocean.self-test
 set_tests_properties(verification.ocean.self-test PROPERTIES
                      LABELS "verification;smoke")
 
+# the exact oscillation of a ring of two media on ring432, against the equations it solves, and the
+# polynomials that its initial state is written as
+add_test(NAME verification.ring.self-test
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ring.py self-test)
+set_tests_properties(verification.ring.self-test PROPERTIES
+                     LABELS "verification;smoke")
+
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
-# layers do, and of box48-lts, whose case puts them at points of its outputs; see minimesh.py locate
+# layers and the rings do, and of box48-lts, whose case puts them at points of its outputs; see
+# minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
-list(REMOVE_ITEM meshes fault2d-surface box48-lts layer192 layer192-sphere)
+list(REMOVE_ITEM meshes fault2d-surface box48-lts layer192 layer192-sphere ring432 ring432-fault)
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -260,6 +269,16 @@ add_test(NAME verification.receivers-ocean
                  ${SEISSOL_MINIMESH_DIR}/layer192-sphere.puml.h5)
 set_tests_properties(verification.receivers-ocean PROPERTIES
                      FIXTURES_REQUIRED "minimesh.layer192;minimesh.layer192-sphere"
+                     LABELS "verification;smoke")
+
+# the receivers of the rings, in both of their layers
+add_test(NAME verification.receivers-ring
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-ring.dat
+                 ${SEISSOL_MINIMESH_DIR}/ring432.puml.h5)
+set_tests_properties(verification.receivers-ring PROPERTIES
+                     FIXTURES_REQUIRED "minimesh.ring432"
                      LABELS "verification;smoke")
 
 # the receivers of the rupture front along y, spread out along it
@@ -370,7 +389,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
-      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
+      "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;RING"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
       "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
@@ -438,6 +457,9 @@ function(seissol_add_minitest)
   if (MT_GENERATE_MESH)
     list(APPEND arguments --generate-mesh)
   endif()
+  if (MT_RING)
+    list(APPEND arguments --ring)
+  endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
   endif()
@@ -499,7 +521,7 @@ function(seissol_add_minitest)
 
   # on a mesh of curved cells, those of any configuration form their operator at their points
   set(timeout ${SEISSOL_CASE_TIMEOUT})
-  if (MT_MESH MATCHES "-(bent|sphere)$" AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
+  if (MT_MESH MATCHES "^ring|-(bent|sphere)$" AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
     math(EXPR timeout "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
 
@@ -958,28 +980,81 @@ function(seissol_add_steady)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# seissol_add_ocean_check(<name>)
+# seissol_add_oscillation_check(<body> <name> <mesh> <labels>)
 #
-# Holds the case <name>, one of the initial condition Ocean_sphere on layer192-sphere, against the
-# exact solution (see ocean.py and run_case.py ocean).
+# Holds the case <name> on the mesh <mesh>, the oscillation of an ocean on a sphere (the body ocean,
+# see ocean.py) or of a ring of two media (ring, see ring.py), against its exact solution, to the
+# table cases/thresholds-<body>.json (run_case.py ocean and ring).
 # ---------------------------------------------------------------------------
-function(seissol_add_ocean_check name)
+function(seissol_add_oscillation_check body name mesh labels)
   add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
            COMMAND ${Python3_EXECUTABLE}
-                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ocean
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${body}
                    --name ${name}
                    --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
                    --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
                    --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
-                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-ocean.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-${body}.json
                    --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
   set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
       SKIP_RETURN_CODE 77
       FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-      LABELS "verification;exact;curved;fsg")
+      LABELS "verification;${labels}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"exact-${name}\", \"mesh\": \"layer192-sphere\", \"requires\": []},\n")
+      "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_ring(NAME <name> MEDIA <media> [FAR <configuration>] [FAULT] [REQUIRE key=value ...])
+#
+# The free oscillation of a ring of the two media of cases/material-ring-<media>.yaml, which meet
+# along a cylinder (ring432): ring-<name>, held against its exact solution (see ring.py). Its waves
+# cross the curved face between the media all the time. The outer half computes in FAR where that is
+# given. The configurations are the bases, whose cells find that they are curved and take the
+# companion that holds such cells, or this one itself. With FAULT (ring-fault-<name>), the face is a
+# fault without a friction law, curved as well, which is no fault at all.
+# ---------------------------------------------------------------------------
+function(seissol_add_ring)
+  cmake_parse_arguments(RG "FAULT" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
+  set(far "")
+  if (RG_FAR)
+    set(far "equations.ConfigMap='2:${RG_FAR}'")
+  endif()
+  set(name ring-${RG_NAME})
+  set(mesh ring432)
+  set(labels "exact;curved;interaction")
+  set(fault "")
+  if (RG_FAULT)
+    set(name ring-fault-${RG_NAME})
+    set(mesh ring432-fault)
+    list(APPEND labels dr)
+    # the reference point on the axis lies on the inner side of every face of the fault
+    set(fault SET "DynamicRupture.FL=0" "DynamicRupture.ModelFileName='fault-welded.yaml'"
+                  "DynamicRupture.XRef=0.0" "DynamicRupture.YRef=0.0" "DynamicRupture.ZRef=0.0"
+              FILES fault-welded.yaml)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      MATERIAL material-ring-${RG_MEDIA}.yaml
+      RING
+      # about a sixth of a period; the smallest cells need half the usual step
+      STEPS 256
+      TIMESTEP 3.0517578125e-05
+      ${fault}
+      REQUIRE ${RG_REQUIRE}
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET ${far} "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-ring.yaml'"
+          "Output.RFileName='receiver-ring.dat'"
+      FILES receiver-ring.dat
+      NO_SNAPSHOT
+      ACTIVITY "v1:1e-2"
+      LABELS "${labels}")
+  seissol_add_oscillation_check(ring ${name} ${mesh} "${labels}")
 endfunction()
 
 # ---------------------------------------------------------------------------
