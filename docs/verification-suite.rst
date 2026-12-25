@@ -301,10 +301,12 @@ double precision alone, which leave less room for an error than all of them (``-
    (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
    bits of the one on one.
 
-``patchwork-companions``
-   The same state in a configuration and its companions, which compute what it does where
-   the cells are straight and each has one material: the run is the one in which all cells
-   are in the configuration (``patchwork-alone``), up to rounding.
+``patchwork-alone`` and ``patchwork-companions``
+   The same state in every configuration by itself, held to the same balances, which so hold
+   at the faces between its two media, those of the porous solids with a skin among them; and
+   in a configuration and its companions, which compute what it does where the cells are
+   straight and each has one material: that run is the one of the configuration by itself, up
+   to rounding.
 
 Boundary conditions
 -------------------
