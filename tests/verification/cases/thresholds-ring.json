@@ -13,6 +13,11 @@
       "stress": 0.0011,
       "velocity": 0.0035
     },
+    "ring-acoustic-o4-f64-damage-o4-f64/acoustic/o4/double": {
+      "strain": 0.0023,
+      "stress": 0.0037,
+      "velocity": 0.0035
+    },
     "ring-acoustic-o4-f64-elastic-o4-f64/acoustic/o4/double": {
       "stress": 0.0023,
       "velocity": 0.0035
@@ -49,6 +54,40 @@
       "stress": 0.0013,
       "velocity": 0.00048
     },
+    "ring-damage-o4-f64-acoustic-o4-f64/damage/o4/double": {
+      "strain": 0.0042,
+      "stress": 0.0037,
+      "velocity": 0.0056
+    },
+    "ring-damage-o4-f64-anisotropic-o3-f64/damage/o4/double": {
+      "strain": 0.013,
+      "stress": 0.029,
+      "velocity": 0.019
+    },
+    "ring-damage-o4-f64-damage-o3-f32/damage/o4/double": {
+      "strain": 0.042,
+      "velocity": 0.02
+    },
+    "ring-damage-o4-f64-elastic-o4-f64/damage/o4/double": {
+      "strain": 0.004,
+      "stress": 0.0036,
+      "velocity": 0.002
+    },
+    "ring-damage-o4-f64-viscoacoustic-m3-o4-f32/damage/o4/double": {
+      "strain": 0.0042,
+      "stress": 0.0037,
+      "velocity": 0.0056
+    },
+    "ring-damage-o4-f64-viscoelastic-m3-o3-f32/damage/o4/double": {
+      "strain": 0.013,
+      "stress": 0.029,
+      "velocity": 0.019
+    },
+    "ring-damage-o4-f64-viscoelastic-m3-o4-f32/damage/o4/double": {
+      "strain": 0.004,
+      "stress": 0.0036,
+      "velocity": 0.002
+    },
     "ring-elastic-o4-f64-acoustic-o4-f64/elastic/o4/double": {
       "stress": 0.0042,
       "velocity": 0.0056
@@ -56,6 +95,11 @@
     "ring-elastic-o4-f64-anisotropic-o3-f64/elastic/o4/double": {
       "stress": 0.017,
       "velocity": 0.019
+    },
+    "ring-elastic-o4-f64-damage-o4-f64/elastic/o4/double": {
+      "strain": 0.0049,
+      "stress": 0.003,
+      "velocity": 0.002
     },
     "ring-elastic-o4-f64-viscoacoustic-m3-o4-f32/elastic/o4/double": {
       "stress": 0.0042,
@@ -101,9 +145,38 @@
       "stress": 0.0013,
       "velocity": 0.00048
     },
+    "ring-fault-damage-o4-f64-anisotropic-o3-f64/damage/o4/double": {
+      "strain": 0.011,
+      "stress": 0.029,
+      "velocity": 0.019
+    },
+    "ring-fault-damage-o4-f64-damage-o3-f32/damage/o4/double": {
+      "strain": 0.042,
+      "velocity": 0.02
+    },
+    "ring-fault-damage-o4-f64-elastic-o4-f64/damage/o4/double": {
+      "strain": 0.004,
+      "stress": 0.0036,
+      "velocity": 0.002
+    },
+    "ring-fault-damage-o4-f64-viscoelastic-m3-o3-f32/damage/o4/double": {
+      "strain": 0.012,
+      "stress": 0.029,
+      "velocity": 0.019
+    },
+    "ring-fault-damage-o4-f64-viscoelastic-m3-o4-f32/damage/o4/double": {
+      "strain": 0.004,
+      "stress": 0.0036,
+      "velocity": 0.002
+    },
     "ring-fault-elastic-o4-f64-anisotropic-o3-f64/elastic/o4/double": {
       "stress": 0.017,
       "velocity": 0.019
+    },
+    "ring-fault-elastic-o4-f64-damage-o4-f64/elastic/o4/double": {
+      "strain": 0.0049,
+      "stress": 0.003,
+      "velocity": 0.002
     },
     "ring-fault-elastic-o4-f64-viscoelastic-m3-o3-f32/elastic/o4/double": {
       "stress": 0.017,
@@ -148,6 +221,14 @@
     "ring-solid-solid/anisotropic/o6/double": {
       "stress": 0.0012,
       "velocity": 0.00038
+    },
+    "ring-solid-solid/damage/o3/single": {
+      "strain": 0.043,
+      "velocity": 0.02
+    },
+    "ring-solid-solid/damage/o4/double": {
+      "strain": 0.0049,
+      "velocity": 0.002
     },
     "ring-solid-solid/elastic/o4/double": {
       "stress": 0.0031,

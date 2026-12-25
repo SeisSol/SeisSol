@@ -1116,8 +1116,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   if (media MATCHES "^solid-(solid|uniform|poro)$")
     seissol_add_steady(${curved_pair} FAULT)
   endif()
-  # the exact solution of the ring is one of linear media without pores
-  if (NOT "${media}:${near}:${far}" MATCHES "poro|damage-")
+  # the exact solution of the ring is one of media without pores, a damaged solid in its elastic limit
+  # among them
+  if (NOT media MATCHES "poro")
     set(curved_pair NAME ${near}-${far} MEDIA ${matched} FAR ${far}
                     REQUIRE configuration=${near} configurations=${far}
                             configurations=${near}-curved configurations=${far}-curved)
@@ -1310,7 +1311,9 @@ seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3
 # (the solver of a damaged solid has no Dirichlet condition)
 seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET
                    REQUIRE variant=curved "order>=3" "equations!=damage")
-if (NOT SEISSOL_CAP_MATERIALS MATCHES "poroelastic|damage")
+if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  seissol_add_ring(NAME solid-solid MEDIA solid-solid REQUIRE variant=curved "order>=3")
+elseif (NOT SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
   seissol_add_ring(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
 endif()
 if (SEISSOL_CAP_MATERIALS STREQUAL "elastic")

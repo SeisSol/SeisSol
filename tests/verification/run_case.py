@@ -4610,16 +4610,17 @@ def _command_steady(args):
 
 
 def receiver_deviations(work, prefix, fields_at):
-    """The largest differences of the stresses and of the velocities at the volume
-    receivers of a case from its exact solution, each relative to the largest one
-    of the exact solution there. `fields_at` maps a point and times to the exact
-    quantities by their names; others are not compared."""
+    """The largest differences of the stresses, of the velocities and of the strains
+    (which damaged cells have in place of stresses) at the volume receivers of a
+    case from its exact solution, each relative to the largest one of the exact
+    solution there. `fields_at` maps a point and times to the exact quantities by
+    their names; others are not compared."""
     import numpy as np
 
     paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
-    largest = {"stress": 0.0, "velocity": 0.0}
+    largest = {"stress": 0.0, "velocity": 0.0, "strain": 0.0}
     deviations = dict(largest)
     for path in paths:
         names, rows = read_receiver(path)
@@ -4630,11 +4631,15 @@ def receiver_deviations(work, prefix, fields_at):
         for column, name in enumerate(map(quantity_of, names)):
             if name not in fields:
                 continue
-            kind = "velocity" if name.startswith("v") else "stress"
+            kind = {"v": "velocity", "e": "strain"}.get(name[0], "stress")
             difference = float(np.max(np.abs(rows[:, column] - fields[name])))
             deviations[kind] = _larger(deviations[kind], difference)
             largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
-    return {kind: value / largest[kind] for kind, value in deviations.items()}
+    return {
+        kind: value / largest[kind]
+        for kind, value in deviations.items()
+        if largest[kind] > 0.0
+    }
 
 
 def judge_oscillation(args, result, capabilities, deviations):
@@ -4657,7 +4662,8 @@ def judge_oscillation(args, result, capabilities, deviations):
 def _command_ring(args):
     """Hold a case on a ring of two media, which starts in the state that --ring
     writes for the run, against its exact oscillation (see ring.py): the stress and
-    the velocity at the receivers, relative to the largest of either there."""
+    the velocity at the receivers, and the strain of damaged cells, relative to the
+    largest of each there."""
     import ring
 
     result = {"name": f"exact-{args.name}"}
@@ -4673,9 +4679,13 @@ def _command_ring(args):
     def fields_at(point, times):
         velocity, stress = exact.fields(point, times)
         fields = dict(zip(("v1", "v2", "v3"), velocity))
-        for first, one in enumerate("xyz"):
-            for second, other in enumerate("xyz"):
-                fields[f"s_{one}{other}"] = stress[first, second]
+        tensors = {"s": stress}
+        if not exact.layers[exact.side_of(point)].fluid:
+            tensors["eps"] = exact.strain(point, stress)
+        for tensor, values in tensors.items():
+            for first, one in enumerate("xyz"):
+                for second, other in enumerate("xyz"):
+                    fields[f"{tensor}_{one}{other}"] = values[first, second]
         # of a fluid, which has no other stress
         return fields | {"pprime": stress[0, 0]}
 

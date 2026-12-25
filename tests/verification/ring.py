@@ -34,6 +34,8 @@ collocation at Chebyshev points along the radius. Of the motion in the plane,
 the lowest one mostly bends the ring, and the second one is taken, which
 stretches the layers; of the one along the axis, the lowest one.
 
+A damaged solid whose damage is zero and does not grow is one of these solids.
+
 A case starts where the ring is unstrained, with nothing but a velocity. Easi
 gets this velocity as polynomials: in each layer, U and V are written as
 polynomials of r^2, times the powers of r that make polynomials of x and z of
@@ -314,6 +316,13 @@ class Ring:
             )
         return velocity, stress
 
+    def strain(self, point, stress):
+        """The strain (3, 3, times) of the solid at a point under the stress there."""
+        layer = self.layers[self.side_of(point)]
+        share = layer.lame / (3.0 * layer.lame + 2.0 * layer.shear)
+        mean = np.multiply.outer(np.eye(3), share * np.trace(stress))
+        return (stress - mean) / (2.0 * layer.shear)
+
     def polynomials(self, side):
         """The initial velocity in a layer as a sum over directions in the plane
         of the ring: the directions as vectors (directions, x and z) over the
@@ -404,7 +413,9 @@ class Ring:
             ]
             lines.append("        translation:")
             lines += [f"          v{component}: 0.0" for component in (1, 2, 3)]
-        rest = ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz", "pprime")
+        components = ("xx", "yy", "zz", "xy", "yz", "xz")
+        rest = [f"{tensor}_{name}" for tensor in ("s", "eps") for name in components]
+        rest += ["pprime", "alpha", "breakage"]
         lines += [f"[{', '.join(rest)}]: !ConstantMap", "  map:"]
         lines += [f"    {name}: 0.0" for name in rest]
         return "\n".join(lines) + "\n"
@@ -452,7 +463,8 @@ def self_test():
     ):
         ring = Ring(materials)
         time, instant, space = 0.004, 1e-7, 1e-3
-        sizes = {"force": 0.0, "rate": 0.0, "velocity": 0.0, "traction": 0.0}
+        kinds = ("force", "rate", "strain", "velocity", "traction")
+        sizes = dict.fromkeys(kinds, 0.0)
         errors = dict(sizes) | {"surface": 0.0}
 
         def note(kind, error, size=None):
@@ -473,6 +485,9 @@ def self_test():
                 force += (after[1] - before[1])[:, axis, 0] / (2.0 * space)
             rate = layer.lame * np.trace(gradient) * np.eye(3)
             rate += layer.shear * (gradient + gradient.T)
+            if not layer.fluid:
+                strain = ring.strain(point, stresses) @ (-0.5, 0.5) / instant
+                note("strain", strain - 0.5 * (gradient + gradient.T), strain)
             inertia = layer.density * (velocities @ (-0.5, 0.5)) / instant
             note("force", inertia - force, force)
             note("rate", stresses @ (-0.5, 0.5) / instant - rate, rate)
@@ -502,6 +517,8 @@ def self_test():
 
         check(f"{name}: the equation of motion", errors["force"] / sizes["force"], 1e-6)
         check(f"{name}: Hooke's law", errors["rate"] / sizes["rate"], 1e-6)
+        if sizes["strain"] > 0.0:
+            check(f"{name}: the strains", errors["strain"] / sizes["strain"], 1e-6)
         check(f"{name}: the velocities at the face", jump, 1e-7)
         for kind, what in (("traction", "the face"), ("surface", "the surfaces")):
             error = errors[kind] / sizes["traction"]
