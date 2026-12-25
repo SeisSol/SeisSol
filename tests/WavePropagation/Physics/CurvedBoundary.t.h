@@ -44,6 +44,7 @@
 #include "InterfaceFaces.h"
 #include "InterfaceFlux.t.h"
 #include "MaterialBuilders.h"
+#include "TestHelper.h"
 #include "WavePropagation/Output/SurfaceQuadrature.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/InterfaceFlux.h"
@@ -88,7 +89,7 @@ template <typename Cfg>
 constexpr std::size_t StateQuantities = initializer::ExteriorFace<Cfg>::Quantities;
 
 template <typename Cfg>
-using ConditionT = typename initializer::ExteriorFace<Cfg>::Condition;
+using ConditionT = initializer::ExteriorFace<Cfg>::Condition;
 
 /// The size of every quantity in the tests.
 template <typename Cfg>
@@ -273,7 +274,7 @@ void stateUnderPressure() {
                                 exteriorVariables<Cfg>(exterior, node, sim, state);
         // the normal stress and the normal velocity, there and in the cell
         const Eigen::Vector3d unit = normal.normalized();
-        const auto normalParts = [&](const typename Variables::Vector& variables) {
+        const auto normalParts = [&](const Variables::Vector& variables) {
           if constexpr (Variables::Fluid) {
             return std::pair<double, double>(variables(0), variables(1) / normal.norm());
           } else {

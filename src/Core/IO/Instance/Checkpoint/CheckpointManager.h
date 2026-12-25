@@ -101,7 +101,7 @@ class CheckpointManager {
       if (ckpStorage.storage != &storage) {
         continue;
       }
-      CheckpointVariable variable{name, {}, nullptr};
+      CheckpointVariable variable{.name = name, .data = {}, .datatype = nullptr};
       for (const auto& part : ckpStorage.parts) {
         const auto config = part.firstLayer->getIdentifier().config;
         dispatchConfig(config, [&](auto cfg) {

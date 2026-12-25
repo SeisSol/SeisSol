@@ -2628,14 +2628,15 @@ seissol_add_minitest(
 
 # The same planar wave in the same cells, but without another one behind the outer faces: they take
 # the solution itself there, at the points of the face and over the step (the analytical boundary
-# condition).
+# condition). A straight face takes its interpolant at the nodes of the face, which is coarser than
+# the trace of a periodic neighbor: thresholds of its own.
 seissol_add_with_companions(
     NAME convergence-box162-analytical
     APPROXIMATE curved
     MESH box162-analytical
     PARAMETERS wave.par
     STEPS 256
-    THRESHOLDS thresholds.json
+    THRESHOLDS thresholds-analytical.json
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"

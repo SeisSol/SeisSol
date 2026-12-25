@@ -40,6 +40,7 @@ METAFIELDS = [
     "fault-tag",
     "global-id",
     "clustering",
+    "config",
     "locationFlag",
 ]
 
@@ -504,13 +505,18 @@ def compare(file, file_ref, epsilon, report_json=None, category="mesh"):
     quantity_names = sorted(name for name in fields if name not in METAFIELDS)
     errors = np.zeros(len(quantity_names))
 
+    names_ref = {q: q if q in fields_ref else RENAMED.get(q) for q in quantity_names}
+    unknown = [q for q in quantity_names if names_ref[q] not in fields_ref]
+    if unknown:
+        print(f"Quantities that the reference does not have: {unknown}")
+        sys.exit(1)
+
     last_index = mesh.ndt
     assert last_index == mesh_ref.ndt
 
     def read(q):
         quantity = mesh.ReadData(q, last_index - 1)[ids]
-        q_ref = q if q in fields_ref else RENAMED[q]
-        quantity_ref = mesh_ref.ReadData(q_ref, last_index - 1)[ids_ref]
+        quantity_ref = mesh_ref.ReadData(names_ref[q], last_index - 1)[ids_ref]
         return quantity, quantity_ref
 
     differences = {}

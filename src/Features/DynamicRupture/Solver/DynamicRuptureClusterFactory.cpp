@@ -7,6 +7,7 @@
 
 #include "DynamicRuptureClusterFactory.h"
 
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -14,6 +15,7 @@
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Compute/ComputeCluster.h"
 #include "Core/TimeStepping/Compute/FaceCluster.h"
+#include "Core/TimeStepping/Compute/FaceClusterFactory.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "Features/DynamicRupture/Output/OutputManager.h"
 #include "Features/DynamicRupture/Solver/DynamicRuptureCluster.h"

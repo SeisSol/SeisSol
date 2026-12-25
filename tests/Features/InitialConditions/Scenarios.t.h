@@ -281,7 +281,7 @@ TEST_CASE_TEMPLATE_DEFINE("An ocean on a sphere oscillates under its surface wit
 
   // the stress of the fluid and its velocity at a point, in double precision for any configuration
   struct State {
-    double stress;
+    double stress{};
     Eigen::Vector3d velocity;
   };
   const auto stateAt = [&](const Eigen::Vector3d& point, double time) {

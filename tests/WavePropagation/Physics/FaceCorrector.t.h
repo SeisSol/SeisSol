@@ -238,7 +238,7 @@ void requireUpdate(const Eigen::MatrixXd& got, const Eigen::MatrixXd& expected) 
   // follows the size of that quantity in the update, not its own. The quantities themselves
   // differ by orders of magnitude -- a stress by the moduli, a velocity by the inverse density --
   // so each is measured against its own column.
-  constexpr double Tolerance = GodunovTolerance<Cfg>;
+  constexpr double Tolerance = godunovTolerance<Cfg>();
   for (Eigen::Index column = 0; column < expected.cols(); ++column) {
     const double scale = std::max(1.0, expected.col(column).cwiseAbs().maxCoeff());
     for (Eigen::Index row = 0; row < expected.rows(); ++row) {

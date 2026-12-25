@@ -190,7 +190,7 @@ void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
         information.meshFace = meshFace;
         information.copy = copy;
         auto& positions = otherSides[color].emplace_back();
-        for (std::uint8_t side = 0; side < cells.size(); ++side) {
+        for (std::size_t side = 0; side < cells.size(); ++side) {
           const auto cellColor = cells[side].color;
           const auto cellLayer = layout.colorMap.argument(cellColor);
           information.cellLayers[side] = cellColor;
@@ -205,8 +205,11 @@ void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
             positions[side].cell = sideFaces[sideColor].size();
             sideFaces[sideColor].push_back(
                 seissol::initializer::FaceOfCell{.cell = cells[side], .side = sidesOfCells[side]});
-            sideInformation[sideColor].push_back(FaultSideInformation{
-                .meshFace = meshFace, .copy = copy, .side = side, .onThisRank = onThisRank});
+            sideInformation[sideColor].push_back(
+                FaultSideInformation{.meshFace = meshFace,
+                                     .copy = copy,
+                                     .side = static_cast<std::uint8_t>(side),
+                                     .onThisRank = onThisRank});
           }
         }
       }

@@ -35,8 +35,8 @@ constexpr double NormalScale = 0.37;
 /// The interface variables of a cell of the material `MaterialT` in the state `state` of the
 /// quantities of its Riemann problem at a point with the scaled normal `normal`.
 template <typename MaterialT>
-typename model::InterfaceVariables<MaterialT>::Vector variablesOf(const Eigen::VectorXd& state,
-                                                                  const Eigen::Vector3d& normal) {
+model::InterfaceVariables<MaterialT>::Vector variablesOf(const Eigen::VectorXd& state,
+                                                         const Eigen::Vector3d& normal) {
   using Variables = model::InterfaceVariables<MaterialT>;
   typename Variables::Vector variables;
   if constexpr (Variables::Fluid) {

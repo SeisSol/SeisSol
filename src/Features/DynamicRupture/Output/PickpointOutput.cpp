@@ -19,7 +19,6 @@
 #include "Core/IO/Instance/Point/TableWriter.h"
 #include "Core/IO/Writer/Instructions/FileAppend.h"
 #include "Core/IO/Writer/Writer.h"
-#include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Parallel/Helper.h"

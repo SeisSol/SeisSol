@@ -47,8 +47,10 @@ struct InterfaceVariables {
   static constexpr bool Porous =
       std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>;
 
-  /// The variables like a traction, and as many like a velocity.
-  static constexpr std::size_t Pairs = Fluid ? 1 : (Porous ? 4 : 3);
+  /// The variables like a traction, and as many like a velocity: three of a solid, and one more
+  /// where it is porous.
+  static constexpr std::size_t SolidPairs = Porous ? 4 : 3;
+  static constexpr std::size_t Pairs = Fluid ? 1 : SolidPairs;
   static constexpr std::size_t Count = 2 * Pairs;
 
   using Matrix = Eigen::Matrix<double, Count, Count>;
@@ -146,7 +148,7 @@ Eigen::Matrix<double, InterfaceVariables<MaterialT>::Count, 8>
 /// The state at a face, y* = own y_own + neighbor y_neighbor, each side in its own variables.
 template <typename MaterialT, typename NeighborT>
 struct InterfaceState {
-  typename InterfaceVariables<MaterialT>::Matrix own;
+  InterfaceVariables<MaterialT>::Matrix own;
   Eigen::Matrix<double, InterfaceVariables<MaterialT>::Count, InterfaceVariables<NeighborT>::Count>
       neighbor;
 };
@@ -185,7 +187,7 @@ InterfaceState<MaterialT, NeighborT> interfaceState(const MaterialT& own,
 /// no pore pressure. At any other face it is the part of the cell next to a half space of its own
 /// material, whose state the boundary condition gives (none at an outflow).
 template <typename MaterialT>
-typename InterfaceVariables<MaterialT>::Matrix
+InterfaceVariables<MaterialT>::Matrix
     boundaryInterfaceState(const MaterialT& own, const Eigen::Vector3d& normal, FaceType faceType) {
   using Variables = InterfaceVariables<MaterialT>;
   if (faceType == FaceType::FreeSurface) {

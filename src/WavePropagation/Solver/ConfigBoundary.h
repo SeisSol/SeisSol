@@ -219,14 +219,16 @@ constexpr std::size_t couplingSize(std::size_t family) {
 /// of another family (coupledTrace).
 template <typename Cfg>
 constexpr std::size_t neighborTraceSize() {
-  std::size_t size = SolverOf<Cfg>::FaceTraceSize;
   if constexpr (HasCoupledCorrector<Cfg>) {
+    std::size_t size = SolverOf<Cfg>::FaceTraceSize;
     for (std::size_t family = 0; family < yateto::numFamilyMembers<tensor::coupledTrace<Cfg>>();
          ++family) {
       size = std::max<std::size_t>(size, tensor::coupledTrace<Cfg>::size(family));
     }
+    return size;
+  } else {
+    return SolverOf<Cfg>::FaceTraceSize;
   }
-  return size;
 }
 
 /// Whether the face `face` of a cell of the configuration `Cfg` with the information

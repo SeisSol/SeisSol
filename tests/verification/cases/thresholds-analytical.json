@@ -1,0 +1,90 @@
+{
+  "comment": [
+    "Error thresholds for the planar wave between faces with the analytical",
+    "boundary condition (convergence-box162-analytical), as those of",
+    "thresholds.json: 1.5 times the errors measured with GCC 13 for hsw and",
+    "rome, rounded up, the largest one among a configuration and its",
+    "companions. A straight face takes the solution from its interpolant at the",
+    "nodes of the face: the L2 error of the elastic solid is 1.3 (orders 4 to",
+    "6) to 1.7 times (order 3) that of convergence-periodic162. The wave of the",
+    "poroelastic solid is not resolved below order 6."
+  ],
+  "entries": {
+    "elastic/o3/double/s8": {
+      "L2_rel": 0.17,
+      "LInf_rel": 0.82
+    },
+    "elastic/o3/single/s8": {
+      "L2_rel": 0.17,
+      "LInf_rel": 0.82
+    },
+    "elastic/o4/double": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.17
+    },
+    "elastic/o4/single": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.17
+    },
+    "elastic/o5/double": {
+      "L2_rel": 0.0029,
+      "LInf_rel": 0.022
+    },
+    "elastic/o5/single": {
+      "L2_rel": 0.0029,
+      "LInf_rel": 0.022
+    },
+    "elastic/o6/double": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "elastic/o6/single": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "acoustic/o4/double": {
+      "L2_rel": 0.0066,
+      "LInf_rel": 0.048
+    },
+    "acoustic/o6/double": {
+      "L2_rel": 5.8e-05,
+      "LInf_rel": 0.0007
+    },
+    "acoustic/o6/single": {
+      "L2_rel": 5.8e-05,
+      "LInf_rel": 0.0007
+    },
+    "anisotropic/o3/double": {
+      "L2_rel": 0.17,
+      "LInf_rel": 0.82
+    },
+    "anisotropic/o6/double": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "anisotropic/o6/single": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "viscoelastic/o3/single": {
+      "L2_rel": 0.17,
+      "LInf_rel": 0.82
+    },
+    "viscoelastic/o6/double": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "viscoelastic/o6/single": {
+      "L2_rel": 0.00028,
+      "LInf_rel": 0.0028
+    },
+    "poroelastic/o6/double": {
+      "L2_rel": 0.0041,
+      "LInf_rel": 0.086
+    },
+    "poroelastic/o6/single": {
+      "L2_rel": 0.0041,
+      "LInf_rel": 0.086
+    }
+  }
+}
