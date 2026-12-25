@@ -507,7 +507,7 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
-#                        [SCALE value|column] [ENERGIES tolerance]
+#                        [SCALE value|column|vector] [ENERGIES tolerance]
 #                        [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
@@ -520,7 +520,9 @@ endfunction()
 # the opposite sign of the candidate, for a candidate that states them in a
 # frame of the other orientation. SCALE column relates a difference to the
 # largest value of its column rather than to the two values, for runs that
-# differ by rounding, which a value that passes through zero would magnify.
+# differ by rounding, which a value that passes through zero would magnify, and
+# SCALE vector to the largest value of all components of the vector or tensor
+# the column belongs to, whose rounding even its smallest component takes.
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
