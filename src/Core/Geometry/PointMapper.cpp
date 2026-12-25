@@ -112,7 +112,8 @@ bool CellShape::mayHold(const CellPlanes::Fit& fit, double tolerance) const {
 }
 
 std::optional<double> CellShape::keyInCurved(const CellPlanes::Point& point, double tolerance) {
-  auto& cell = curved_.value();
+  // (key() asks only a curved cell)
+  auto& cell = *curved_;
   if (!cell.map.has_value()) {
     cell.map.emplace(cell.order, cell.nodes);
   }
