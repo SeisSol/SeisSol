@@ -48,7 +48,8 @@ struct FaceSamplesOf {
   /// The cells next to one of another configuration whose faces carry their flux at other points,
   /// as the ones of another order do, at the points of that cell: each side of the common face
   /// forms its flux at its own points, from the material of both sides there. By the number of
-  /// points of a face, which tells the sets of points apart.
+  /// points of a face, which tells the sets of points apart: those of an order are the same in
+  /// every configuration, whatever its precision (see the codegen facerule.py).
   std::map<std::size_t, AtOtherPoints> atOtherPoints;
 };
 

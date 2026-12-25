@@ -180,6 +180,25 @@ TEST_CASE_TEMPLATE("Material at the points of a face" * doctest::test_suite("ini
   }
 }
 
+TEST_CASE("The points of a face in several configurations" * doctest::test_suite("initializer")) {
+  // A cell has its material at the points of all cells of another order next to it once, by their
+  // number, so these have to be the same ones for two configurations with as many, also where one
+  // is in single and one in double precision: to the last bit, or the material would depend on
+  // which of them a rank has.
+  forEachConfig([](auto cfg) {
+    using Cfg = decltype(cfg);
+    forEachConfig([](auto otherCfg) {
+      using OtherCfg = decltype(otherCfg);
+      if constexpr (FluxFaceNodes<Cfg> == FluxFaceNodes<OtherCfg>) {
+        CAPTURE(configName(configValue(configIdOf<Cfg>())));
+        CAPTURE(configName(configValue(configIdOf<OtherCfg>())));
+        const bool same = initializer::fluxPoints<Cfg>() == initializer::fluxPoints<OtherCfg>();
+        CHECK(same);
+      }
+    });
+  });
+}
+
 TEST_CASE("Material of a neighbor at the points of a face" * doctest::test_suite("initializer")) {
   using namespace seissol::initializer;
   using Vertices = std::array<std::array<double, Cell::Dim>, Cell::NumVertices>;

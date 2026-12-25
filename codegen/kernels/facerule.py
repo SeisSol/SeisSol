@@ -13,10 +13,12 @@ import numpy as np
 from kernels.basis import dense, withoutRounding
 from yateto import Tensor
 from yateto.input import parseJSONMatrixFile
+from yateto.type import Datatype
 from yateto.util import create_collection
 
 #: The points and the weights are read by the host, which queries the material
-#: there, so they keep the orientation of the file in every build.
+#: there, so they keep the orientation of the file in every build, and are in
+#: double precision in every configuration, see matrices().
 READ_BY_HOST = ("faceQuadPoints", "faceQuadWeights")
 
 #: The lowest order whose own rule carries a constant stress through a quadratic
@@ -35,7 +37,26 @@ def matrices(matricesDir, order, transpose, alignStride):
     would set a curved cell in motion. So order 2 takes the points of order 3.
     Its functions are linear along a face: the values at the three points of its
     own file give those at any other.
+
+    An order has the same points in all configurations of a build, also in those
+    in single precision, to the last bit. Next to cells of another order, the
+    material of a cell is sampled at the points of these, once for all of them:
+    if the points of two precisions differed, even by rounding, the samples
+    would depend on which cells a rank has.
     """
+    tensors = _tensors(matricesDir, order, transpose, alignStride)
+    for name in READ_BY_HOST:
+        tensors[name] = Tensor(
+            name,
+            tensors[name].shape(),
+            spp=tensors[name].values(),
+            datatype=Datatype.F64,
+        )
+    return tensors
+
+
+def _tensors(matricesDir, order, transpose, alignStride):
+    """The tensors of matrices() in the precision of the configuration."""
 
     def read(fileOrder, **layout):
         return parseJSONMatrixFile(

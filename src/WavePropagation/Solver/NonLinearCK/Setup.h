@@ -603,8 +603,9 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
   /// The reference coordinates, on the reference face, of the point `node` the flux of a face is
   /// integrated at.
   static auto curvedFacePoint(std::size_t node) -> geometry::FaceTransform::FaceVectorT {
+    // (in double precision in every configuration)
     const auto points = init::faceQuadPoints<Cfg>::view::create(
-        const_cast<real*>(init::faceQuadPoints<Cfg>::Values));
+        const_cast<double*>(init::faceQuadPoints<Cfg>::Values));
     geometry::FaceTransform::FaceVectorT result = geometry::FaceTransform::FaceVectorT::Zero();
     for (std::size_t d = 0; d < Face::Dim; ++d) {
       if (points.isInRange(node, d)) {

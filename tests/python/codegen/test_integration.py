@@ -995,6 +995,23 @@ class TestFaceRule:
         for name in ("V2mToFaceQuad", "VFaceQuadTo2m"):
             assert np.array_equal(dense(rule[name]).T, dense(transposed[name]))
 
+    @pytest.mark.parametrize("order", [2, 3])
+    def test_the_host_reads_the_points_in_double_precision(self, order):
+        """In every configuration, so that those of two precisions sample the
+        material of a common neighbor at the same points; the kernels read the
+        rest in the precision of the configuration."""
+        from yateto.type import Datatype
+
+        rule = self._rule("dubiner", order)
+        for name in ("faceQuadPoints", "faceQuadWeights"):
+            assert rule[name].datatype == Datatype.F64
+        for name in ("V2mToFaceQuad", "VFaceQuadTo2m"):
+            assert rule[name].datatype is None
+        assert np.array_equal(
+            dense(self._rule("dubiner", 2).faceQuadPoints),
+            dense(self._rule("dubiner", 3).faceQuadPoints),
+        )
+
 
 class TestTraceReflection:
     """Every cell writes its traces in its own parametrisation of a face, and
