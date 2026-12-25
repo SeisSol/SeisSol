@@ -27,17 +27,27 @@ using Reference = std::conditional_t<std::is_same_v<T, float>, double, long doub
 /// half a unit for the reference itself where long double is double
 template <typename T>
 constexpr double tolerance() {
+#if defined(__FAST_MATH__) || defined(__NVCOMPILER)
+  // there, these are the functions of the compiler (NVHPC: 3.2 for log)
+  constexpr double Function = 4.0;
+#else
+  constexpr double Function = 2.0;
+#endif
   constexpr bool Exact =
       std::numeric_limits<Reference<T>>::digits > std::numeric_limits<T>::digits + 8;
-  return Exact ? 2.0 : 3.0;
+  return Exact ? Function : Function + 1.0;
 }
 
 /// The error of `value` in units in the last place.
 template <typename T>
 double error(T value, Reference<T> target) {
+  using Wide = Reference<T>;
   const T magnitude = std::abs(static_cast<T>(target));
-  const T unit = std::nextafter(magnitude, std::numeric_limits<T>::infinity()) - magnitude;
-  return static_cast<double>(std::abs(static_cast<Reference<T>>(value) - target) / unit);
+  const T next = std::nextafter(magnitude, std::numeric_limits<T>::infinity());
+  // Next to the smallest numbers, T has this difference only as a subnormal number, and NVHPC turns
+  // these into zero.
+  const Wide unit = static_cast<Wide>(next) - static_cast<Wide>(magnitude);
+  return static_cast<double>(std::abs(static_cast<Wide>(value) - target) / unit);
 }
 
 /// The largest error of `function` at `points`.
