@@ -200,9 +200,6 @@ EasiReader::EasiReader(std::unique_ptr<easi::Component> component,
 }
 
 void EasiReader::call(const DataTable& table) {
-  // avoid overflows for old easi versions
-  constexpr std::size_t CallBatchSize = 1ULL << 31;
-
   const std::size_t batches = (table.numPoints() + CallBatchSize - 1) / CallBatchSize;
 
   const auto& entries = table.dataEntries();
@@ -237,16 +234,14 @@ void EasiReader::call(const DataTable& table) {
     }
   }
 
-  easi::Query query(0, 0);
   for (std::size_t batch = 0; batch < batches; ++batch) {
     const auto base = CallBatchSize * batch;
     const auto size = std::min(CallBatchSize, table.numPoints() - base);
-    if (query.index.size() != size) {
-      // reallocate
-      query = easi::Query(size, inVars_.size());
-    }
 
-    auto adapter = MixedResultsAdapter(batch * CallBatchSize, entries, outVars_);
+    // A new query for each batch: the maps of easi put their own coordinates into it.
+    easi::Query query(size, inVars_.size());
+
+    auto adapter = MixedResultsAdapter(base, entries, outVars_);
 
     // Read in chunks rather than per point, so a batch-computed column is asked once per chunk.
     // An exception must not leave the parallel region: the first one is thrown after it.
