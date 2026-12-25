@@ -135,8 +135,10 @@ int BufferRegistry::idFor(DataSource* source, const std::unordered_set<int>& use
 }
 
 int BufferRegistry::idForPassThrough(WriteBuffer* source, const std::unordered_set<int>& used) {
-  const auto* pointer = source->getLocalPointer();
   const auto size = source->getLocalSize();
+  // The pointer of a source without data says nothing: it may well be the one of another source,
+  // whose data come next in the memory (as the cells of a configuration that a rank has none of).
+  const void* pointer = size == 0 ? nullptr : source->getLocalPointer();
 
   const auto entry = pointerMap_.find(pointer);
   if (entry == pointerMap_.end()) {

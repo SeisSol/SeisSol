@@ -8,19 +8,17 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_CHECKPOINT_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_OUTPUT_CHECKPOINT_H_
 
-#include "Core/Common/ConfigRegistry.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 
 namespace seissol::solver {
 
-/// Registers what the checkpoints hold of the cells of `storage`, in the configuration `config`,
-/// after their tree "lts": their unknowns, the anelastic ones if the configuration has them, and
-/// their time integrals if the outputs integrate them.
+/// Registers what the checkpoints hold of the cells of `storage`, after their tree "lts": their
+/// unknowns, the anelastic ones in the configurations that have them, and their time integrals if
+/// the outputs integrate them.
 void registerCellCheckpoint(io::instance::checkpoint::CheckpointManager& manager,
-                            LTS::Storage& storage,
-                            ConfigId config);
+                            LTS::Storage& storage);
 
 /// Registers what the checkpoints hold of the faces of the free surface of `storage`, after their
 /// tree "surface": their displacements.
