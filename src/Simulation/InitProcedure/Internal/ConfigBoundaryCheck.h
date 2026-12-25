@@ -15,11 +15,10 @@ namespace seissol::initializer::internal {
  * Checks the faces between cells of different configurations, and aborts with a combined
  * diagnostic if some of them cannot be computed.
  *
- * Across such a face, the time integral of the neighbor is converted into the configuration of
- * the cell, and the neighbor enters the Riemann problem as a material of the cell. That needs the
- * materials of both to pose the Riemann problem in the same material, and the same number of fused
- * simulations. Dynamic rupture faces between configurations are not supported, nor are such faces
- * on GPUs.
+ * Across such a face, the trace of the time integral of the neighbor is converted into the
+ * configuration of the cell (see kernels::Convertible). That needs the same number of fused
+ * simulations in both; on GPUs, the conversion needs TensorForge. Dynamic rupture faces between
+ * configurations are not supported.
  */
 void checkConfigBoundaries(LTS::Storage& storage);
 
