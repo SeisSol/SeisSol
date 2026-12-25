@@ -45,7 +45,7 @@ struct CellLocalInformation {
   std::uint8_t ownTraceFluxes{0};
 
   [[nodiscard]] bool hasOwnTraceFlux(std::size_t face) const {
-    return ((ownTraceFluxes >> face) & 1) != 0;
+    return ((static_cast<std::uint32_t>(ownTraceFluxes) >> face) & 1U) != 0;
   }
 };
 

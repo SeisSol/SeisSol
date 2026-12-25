@@ -70,7 +70,7 @@ TEST_CASE_TEMPLATE("Material at a point of the cell" * doctest::test_suite("init
     };
     // up to the vertices, where it leaves it the most
     std::array<std::array<double, Cell::Dim>, 7> points{};
-    std::copy(inside.begin(), inside.end(), points.begin());
+    std::ranges::copy(inside, points.begin());
     points[4][0] = 1.0;
     points[5][1] = 1.0;
     points[6][2] = 1.0;

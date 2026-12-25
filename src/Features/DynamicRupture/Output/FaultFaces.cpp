@@ -9,7 +9,6 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Geometry/FaceTransform.h"
-#include "Core/Geometry/MeshDefinition.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 
