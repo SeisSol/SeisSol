@@ -674,7 +674,7 @@ def _assign_tags(spec, connect, lattice):
     the wrong slot.
     """
     plane_tags = spec.boundary_tags()
-    faults = dict(_normalise_planes(spec, spec.faults))
+    faults = _normalise_planes(spec, spec.faults)
     tags = np.zeros((connect.shape[0], 4), dtype=np.int64)
 
     for slot, local in enumerate(FACE_VERTICES):
@@ -687,8 +687,8 @@ def _assign_tags(spec, connect, lattice):
             on_max = flat & (plane == spec.cells[axis])
             tags[on_min, slot] = plane_tags[f"{AXES[axis]}min"]
             tags[on_max, slot] = plane_tags[f"{AXES[axis]}max"]
-            if axis in faults:
-                on_fault = flat & (plane == faults[axis])
+            for index in (index for along, index in faults if along == axis):
+                on_fault = flat & (plane == index)
                 tags[on_fault, slot] = FACE_TYPES["dynamic-rupture"]
     return tags
 
@@ -1454,7 +1454,7 @@ def _add_override_arguments(parser):
         action="append",
         default=[],
         metavar="AXIS[=INDEX]",
-        help="rupture plane at a grid index, centred if the index is omitted",
+        help="rupture planes at grid indices, centred if the index is omitted",
     )
     parser.add_argument(
         "--group-split", action="append", default=[], metavar="AXIS[=INDEX]"

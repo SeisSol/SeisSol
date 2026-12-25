@@ -1048,6 +1048,30 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# Several ranks can have a face for the same receiver on the fault: at the vertices and on the
+# edges of the faces, and where there are several faults, as a face takes the receivers over and
+# under it, however far away. The receiver belongs to the closest one of them, on whichever rank
+# that is, and to the same one on any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_rupture(NAME rupture-lsw-edges-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
+                      SET "Pickpoint.PPFileName='faultreceiver-edges.dat'"
+                      FILES faultreceiver-edges.dat NO_SNAPSHOT
+                      LABELS mpi)
+  seissol_add_rupture(NAME rupture-lsw-parallel-mpi${ranks} FL 16 FAULT fault-lsw.yaml
+                      MESH fault96-parallel RANKS ${ranks}
+                      SET "Pickpoint.PPFileName='faultreceiver-parallel.dat'"
+                      FILES faultreceiver-parallel.dat NO_SNAPSHOT
+                      LABELS mpi)
+endforeach()
+foreach (receivers edges parallel)
+  seissol_add_comparison(
+      NAME bitwise-rupture-lsw-${receivers}-mpi4
+      REFERENCE rupture-lsw-${receivers}-mpi1
+      CANDIDATE rupture-lsw-${receivers}-mpi4
+      TOLERANCE 0
+      LABELS "bitwise;mpi;dr")
+endforeach()
+
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.

@@ -129,6 +129,11 @@ same problem in another form:
    prediction of the step before: these two agree up to the error of the method,
    and all later samples are the same.
 
+``bitwise-rupture-lsw-edges-mpi4``, ``bitwise-rupture-lsw-parallel-mpi4``
+   A receiver on the fault belongs to one face, the closest one, on four ranks as
+   on one: at the vertices and on the edges of the faces, and with two parallel
+   faults, where each receiver lies over or under a face of the other fault.
+
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
 does, would magnify a difference by rounding beyond any bound.

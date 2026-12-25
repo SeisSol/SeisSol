@@ -182,6 +182,10 @@ seissol_add_minimesh(NAME skew48-placed PRESET skew48
 seissol_add_minimesh(NAME skew48-mirrored PRESET skew48 ARGS --scaling=0,2,0,0.5,0,0,0,0,1)
 seissol_add_minimesh(NAME lts120-placed PRESET lts120 ARGS --scaling=0.25,0,0,0,1,0,0,0,2)
 
+# two parallel faults, a hundred metres apart: each lies over and under the other one
+seissol_add_minimesh(NAME fault96-parallel PRESET fault48
+                     ARGS --cells 4,2,2 --size 200,100,100 --fault x=1,x=3)
+
 # the formats of a mesh file: tags of more than 8 and of more than 16 bits, and by a face map of
 # their own; the period by the cells instead of by the vertices; and files that do not say which
 # format they have, or state a period that the boundary conditions do not know of

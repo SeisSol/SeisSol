@@ -44,6 +44,18 @@ the state of its step. After a restart, the first sample carries the time of the
 the wave field of that time; it used to lack the wave field, as it did in a run whose initial
 condition has one.
 
+A receiver belongs to one fault face, the closest one of all ranks. Where a receiver lay over or
+under faces on several ranks (with several faults, where a fault bends or branches, and on the
+edges of the faces), each of these ranks used to write its samples, into the same file.
+
+The names of the receiver files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(after 1.3.2, June 2025)
+
+The text files of the receivers have no rank in their names any more:
+``<prefix>-receiver-00001.dat`` and ``<prefix>-faultreceiver-00001.dat`` in place of
+``<prefix>-receiver-00001-00000.dat`` and ``<prefix>-faultreceiver-00001-00000.dat``.
+
 The static frictional work
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the static frictional work takes the traction at the output time)
