@@ -82,6 +82,13 @@ material. The same goes for the damping that ``fluxrpart`` adds in ``'mixed'``, 
   0.9 % in the cells at the face.
 * Between two poroelastic materials, and between two solids of which one has no shear modulus, the
   Rusanov flux is the Godunov flux.
+* An initial condition can have jumps of these quantities and be at equilibrium all the same: a
+  uniform stress in two solids of different stiffness, or a uniform velocity along the face between
+  two fluids of different density. The Godunov flux leaves such a state as it is; the Rusanov flux
+  damps the jumps. A solution that starts from rest without stresses does not have them.
+* Between two fluids of different density, the damping along the face does not conserve the total
+  momentum, which changes in proportion to the jump of the momentum there. Between all other
+  materials, it is conserved.
 
 The shares of the damping
 -------------------------

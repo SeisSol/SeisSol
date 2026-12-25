@@ -41,6 +41,8 @@ wave speeds differ by a factor of two, the energy grew to seventeen orders of ma
 initial value within 300 thousand time steps. Results change where the material varies, for
 ``'rusanov'``, for ``'mixed'`` with ``fluxrpart``, and slightly for ``'godunov-shearcentered'``, each
 as ``numflux`` or as ``numfluxnearfault``. The Godunov flux, which is the default, stays as it was.
+An initial condition with the same stress in solids of different stiffness, whose strains differ then,
+does not stay as it is with these fluxes any more; with the Godunov flux, it does.
 
 The samples of the on-fault receivers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

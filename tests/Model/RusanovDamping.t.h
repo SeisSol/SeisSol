@@ -251,6 +251,26 @@ inline Eigen::MatrixXd energyOf(const model::AcousticMaterial& fluid) {
   return energy;
 }
 
+/// The momentum density that a face with the normal of `side` conserves, from the quantities of the
+/// material `material`: in a fluid, only the component along the normal. (The damping along a face
+/// between two fluids keeps the energy from growing; with different densities, it cannot conserve
+/// the momentum then.)
+template <typename MaterialT>
+Eigen::MatrixXd momentumOf(const Side& side, const MaterialT& material) {
+  const auto directions = [&]() -> Eigen::Matrix3d {
+    if constexpr (std::is_same_v<model::RiemannQuantitiesOf<MaterialT>, model::AcousticMaterial>) {
+      const auto normal = vectorOf(side.normal);
+      return normal * normal.transpose();
+    } else {
+      return Eigen::Matrix3d::Identity();
+    }
+  }();
+  Eigen::MatrixXd momentum = Eigen::MatrixXd::Zero(3, CountOf<MaterialT>);
+  momentum.middleCols(static_cast<Eigen::Index>(MaterialT::VelocityOffset), 3) =
+      material.rho * directions;
+  return momentum;
+}
+
 /// The velocity of the exact solutions below, on the side of the cell.
 inline Eigen::Vector3d solutionVelocity() { return {0.4, -0.9, 0.2}; }
 
@@ -349,6 +369,8 @@ struct JumpSide {
   Eigen::MatrixXd normal;
   /// The matrix E of the energy density q E q / 2.
   Eigen::MatrixXd energy;
+  /// The momentum density that the face conserves (see momentumOf).
+  Eigen::MatrixXd momentum;
   /// What the Rusanov flux damps on top of the Godunov flux.
   Eigen::MatrixXd added;
   /// The fluxes out of the cell (see fluxes).
@@ -365,6 +387,7 @@ JumpSide jumpSide(const Side& side, const MaterialT& local, const NeighborT& nei
   JumpSide result{.speed = speed,
                   .normal = rotation(normal),
                   .energy = energyOf(local),
+                  .momentum = momentumOf(side, local),
                   .added = rotation(damping.planeLocal - normal * damping.state),
                   .fluxes = {}};
   for (const auto& parts : fluxes()) {
@@ -374,8 +397,9 @@ JumpSide jumpSide(const Side& side, const MaterialT& local, const NeighborT& nei
 }
 
 /// Between two materials, an exact solution has its own flux, both cells together never gain
-/// energy, and what a cell damps on top of the Godunov flux is no more than the damping of the
-/// Rusanov flux within its material. `solution` has the states on both sides (see solutionAt).
+/// energy and keep their momentum, and what a cell damps on top of the Godunov flux is no more than
+/// the damping of the Rusanov flux within its material. `solution` has the states on both sides
+/// (see solutionAt).
 inline void checkSides(const JumpSide& cell,
                        const JumpSide& neighbor,
                        const std::array<Eigen::VectorXd, 2>& solution,
@@ -385,6 +409,12 @@ inline void checkSides(const JumpSide& cell,
     const Eigen::VectorXd difference = scales.cwiseInverse().asDiagonal() * (computed - expected);
     const Eigen::VectorXd size = scales.cwiseInverse().asDiagonal() * expected;
     CHECK(difference.cwiseAbs().maxCoeff() < 1e-10 * size.cwiseAbs().maxCoeff());
+  };
+  // what the one cell loses, the other one gets
+  const auto checkOpposite = [&](const Eigen::MatrixXd& first, const Eigen::MatrixXd& second) {
+    const Eigen::MatrixXd sum = (first + second) * scales.asDiagonal();
+    const Eigen::MatrixXd size = first * scales.asDiagonal();
+    CHECK(sum.cwiseAbs().maxCoeff() < 1e-10 * size.cwiseAbs().maxCoeff());
   };
   Eigen::VectorXd bothScales(2 * count);
   bothScales << scales, scales;
@@ -409,6 +439,9 @@ inline void checkSides(const JumpSide& cell,
         neighbor.energy * (otherFlux.fromCell - neighbor.normal / 2);
     loss.bottomLeftCorner(count, count) = neighbor.energy * otherFlux.fromNeighbor;
     CHECK(neverNegative(bothScales.asDiagonal() * loss * bothScales.asDiagonal()));
+
+    checkOpposite(cell.momentum * flux.fromCell, neighbor.momentum * otherFlux.fromNeighbor);
+    checkOpposite(cell.momentum * flux.fromNeighbor, neighbor.momentum * otherFlux.fromCell);
   }
 
   const Eigen::MatrixXd within = cell.speed / 2 * Eigen::MatrixXd::Identity(count, count);
