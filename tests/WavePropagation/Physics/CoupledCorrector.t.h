@@ -184,8 +184,8 @@ LiftedFlux liftedFlux(const model::MaterialOf<Cfg>& own,
 /// normal `normal`, in the interface variables at each point (InterfaceFace::Background): its
 /// traction, and no velocity.
 template <typename Cfg>
-typename initializer::InterfaceFace<Cfg>::Background
-    uniformBackground(const model::DamageMaterial& material, const Eigen::Vector3d& normal) {
+initializer::InterfaceFace<Cfg>::Background uniformBackground(const model::DamageMaterial& material,
+                                                              const Eigen::Vector3d& normal) {
   Eigen::Matrix<double, 6, 1> variables = Eigen::Matrix<double, 6, 1>::Zero();
   variables.head<3>() =
       facecouplingtest::stressTensor(backgroundState(material).transpose()) * normal;
@@ -390,7 +390,7 @@ void checkRest() {
 
   const auto face = facecouplingtest::generalFace();
   auto normals = FaceFlux::straightNormals(face.normal, FluxScale);
-  if constexpr (!DamagedCell) {
+  if (!DamagedCell) {
     // the companion lifts nothing on a curved face either
     for (std::size_t node = 0; node < normals.size(); ++node) {
       const auto angle = static_cast<double>(node);

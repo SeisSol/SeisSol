@@ -401,7 +401,7 @@ void transportedOfDofs(const void* dofs,
     alignas(Alignment) Real<Cfg> state[tensor::Q<Cfg>::size()];
     std::memcpy(state, dofs, sizeof(state));
     Time<Cfg>::stateToTransport(
-        state, *static_cast<const typename SolverOf<Cfg>::LocalData*>(data.localData), transported);
+        state, *static_cast<const SolverOf<Cfg>::LocalData*>(data.localData), transported);
   } else {
     static_assert(tensor::Q<Cfg>::size() == tensor::I<Cfg>::size());
     std::memcpy(transported, dofs, tensor::Q<Cfg>::size() * sizeof(Real<Cfg>));

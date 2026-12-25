@@ -105,7 +105,8 @@ constexpr std::size_t WeightedMomentSize = [] {
 /// weighted with its column `WeightColumn`, by the trilinear mass form: momentQQweighted(I, J) ==
 /// \int_{T_ref} w I_I I_J, with w the column, per fused simulation.
 template <typename Cfg, std::size_t WeightColumn>
-void computeWeightedMoments(const Real<Cfg>* transported, double* weighted) {
+void computeWeightedMoments(const Real<Cfg>* transported,
+                            double (&weighted)[WeightedMomentSize<Cfg, WeightColumn>]) {
   alignas(Alignment) double weightData[tensor::energyWeight<Cfg>::size()]{};
   auto weightView = init::energyWeight<Cfg>::view::create(weightData);
   const auto transportedView = init::I<Cfg>::view::create(transported);

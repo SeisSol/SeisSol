@@ -35,7 +35,6 @@
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <Eigen/Core>

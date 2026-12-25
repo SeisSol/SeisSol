@@ -193,6 +193,8 @@ struct InterfaceFace {
     for (std::size_t d = 0; d < Cell::Dim; ++d) {
       krnl.faceNormal(d) = normalData + d * Stride;
     }
+    // (written where the configurations differ)
+    // NOLINTNEXTLINE(misc-const-correctness)
     alignas(Alignment) real converted[kernels::neighborTraceSize<Cfg>()]{};
     if constexpr (std::is_same_v<DamagedCfg, Cfg>) {
       krnl.faceTrace = trace;
@@ -237,8 +239,8 @@ struct InterfaceFace {
     auto neighborView = init::couplingNeighbor<Cfg>::template view<Family>::create(
         coupling + Layout::NeighborOffset);
     // the rows whose volume term is in the strong form: the variables like a traction come first
-    constexpr std::size_t FirstStrong =
-        Damaged ? Variables::Count : (Curvilinear<Cfg> ? Variables::Pairs : 0);
+    constexpr std::size_t FirstStrongLinear = Curvilinear<Cfg> ? Variables::Pairs : 0;
+    constexpr std::size_t FirstStrong = Damaged ? Variables::Count : FirstStrongLinear;
     for (std::size_t node = 0; node < Nodes; ++node) {
       auto state = model::interfaceState(own[node], neighbor[node], normals[node], conductance);
       if constexpr (Layout::background(Family)) {

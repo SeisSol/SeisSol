@@ -483,7 +483,7 @@ TEST_CASE("A face between damaged cells takes energy out of any jump") {
 
       // states whose terms are of one size, from a fixed sequence
       double phase = 0;
-      const auto next = [&]() {
+      const auto next = [&] {
         phase += 1.0;
         return std::sin(12.9898 * phase * phase + 4.1414 * phase);
       };
