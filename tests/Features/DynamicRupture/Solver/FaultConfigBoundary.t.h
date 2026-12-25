@@ -524,9 +524,8 @@ class FaultFaces {
       if constexpr (kernels::TakesBackgroundOff<Cfg, SideCfg>) {
         return traceOf<SideCfg>(restTraceOf<SideCfg>(face), sim);
       } else {
-        constexpr auto Dim = multisim::BasisDim<SideCfg>;
-        return Matrix::Zero(tensor::faceTrace<SideCfg>::Shape[Dim],
-                            tensor::faceTrace<SideCfg>::Shape[Dim + 1]);
+        return Matrix::Zero(tensor::faceTrace<SideCfg>::Shape[multisim::BasisDim<SideCfg>],
+                            NamedQuantities<SideCfg>);
       }
     });
   }
