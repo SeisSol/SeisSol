@@ -207,8 +207,10 @@ face). It used to damp the jumps of all quantities as within one material, also 
 the plane of the face, which differ between the materials. That disturbed the stresses in the cells
 at such faces, and waves could grow without bound: in a periodic bar whose wave speeds differ by a
 factor of two, the energy grew by 16 percent every 3750 time steps (order 4, CFL 0.5). Between two
-different poroelastic materials, the Rusanov flux is now the Godunov flux. Within one material, and
-for the Godunov flux, which is the default, the results stay.
+different poroelastic materials, the Rusanov flux is now the Godunov flux. An initial condition with
+the same stress in solids of different stiffness, whose strains differ then, does not stay as it is
+with the Rusanov flux any more; with the Godunov flux, it does. Within one material, and for the
+Godunov flux, which is the default, the results stay.
 
 The viscoelastic equations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
