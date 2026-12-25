@@ -9,8 +9,8 @@
 #define SEISSOL_SRC_NUMERICAL_EIGENVALUES_H_
 
 #include <Eigen/Dense>
-#include <Eigen/Eigenvalues>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <numeric>
@@ -128,8 +128,33 @@ Scaling<MatrixT> balance(MatrixT& m) {
   return scale;
 }
 
+// The decompositions of the eigen3 library that take long to compile are in Eigenvalues.cpp, for
+// matrices whose size is known at run time only. Every file that contains the eigensolver and the
+// singular value decomposition takes NVHPC about 2 GB of memory more and a minute longer, and the
+// runners of the CI have 16 GB for all files that compile at a time.
+
+/// The eigenvalues of a matrix and its eigenvectors (columns), in the order and with the factors in
+/// which the eigensolver returns them.
+struct Decomposition {
+  Eigen::VectorXcd values;
+  Eigen::MatrixXcd vectors;
+};
+
+/// Decomposes the square matrix `m` with the general eigensolver.
+Decomposition decompose(const Eigen::MatrixXcd& m);
+
+/// The right singular vectors (columns) of the matrix `m`, in the order of decreasing singular
+/// values.
+Eigen::MatrixXd rightSingularVectors(const Eigen::MatrixXd& m);
+Eigen::MatrixXcd rightSingularVectors(const Eigen::MatrixXcd& m);
+
+/// An orthonormal basis (columns) of the space that the columns of `spanning` span, which are
+/// linearly independent.
+Eigen::MatrixXd orthonormalBasis(const Eigen::MatrixXd& spanning);
+Eigen::MatrixXcd orthonormalBasis(const Eigen::MatrixXcd& spanning);
+
 /**
- * Computes the eigenvalue decomposition of a dim x dim matrix of type T
+ * Computes the eigenvalue decomposition of a dim x dim matrix
  * The eigenvalues are sorted by their real parts, and those whose real parts agree to 1e-8 of the
  * largest modulus by their imaginary parts: the eigenvalues of modes that decay or stay without
  * travelling have no real part, and their order would otherwise be down to its rounding. The
@@ -140,32 +165,26 @@ Scaling<MatrixT> balance(MatrixT& m) {
  * @param M: Dense matrix of size dim x dim, stored in column-major format
  * @param output: Reference to an Eigenpair to store the eigenvalue decomposition
  */
-template <typename T, size_t Dim>
-void computeEigenvalues(std::array<std::complex<T>, Dim * Dim>& m,
-                        Eigenpair<std::complex<T>, Dim>& output) {
-  using Matrix = Eigen::Matrix<std::complex<T>, Dim, Dim, Eigen::ColMajor>;
-  // The solver takes the matrix with its size known at run time only, and is so compiled once for
-  // each T, rather than once for each size a translation unit decomposes. It computes the same, up
-  // to rounding, and about as fast; compiled for each size of the materials, it took NVHPC more
-  // memory than a runner of the CI has, in the translation units that set up or test the materials.
-  using DynamicMatrix = Eigen::Matrix<std::complex<T>, Eigen::Dynamic, Eigen::Dynamic>;
+template <size_t Dim>
+void computeEigenvalues(std::array<std::complex<double>, Dim * Dim>& m,
+                        Eigenpair<std::complex<double>, Dim>& output) {
+  using Matrix = Eigen::Matrix<std::complex<double>, Dim, Dim, Eigen::ColMajor>;
   Matrix op(m.data());
   const auto scale = balance(op);
-  Eigen::ComplexEigenSolver<DynamicMatrix> ces;
-  ces.compute(DynamicMatrix(op));
+  const auto decomposition = decompose(op);
 
   // sort eigenvalues so that we know which eigenvalue corresponds to which mode
-  auto eigenvalues = ces.eigenvalues();
+  const auto& eigenvalues = decomposition.values;
   std::vector<size_t> sortedIndices(Dim);
   std::iota(sortedIndices.begin(), sortedIndices.end(), 0);
   std::sort(sortedIndices.begin(), sortedIndices.end(), [&eigenvalues](size_t a, size_t b) {
     return eigenvalues[a].real() < eigenvalues[b].real();
   });
-  T largestModulus = 0;
+  double largestModulus = 0;
   for (size_t i = 0; i < Dim; ++i) {
     largestModulus = std::max(largestModulus, std::abs(eigenvalues(i)));
   }
-  const T tolerance = static_cast<T>(1e-8) * largestModulus;
+  const double tolerance = 1e-8 * largestModulus;
   for (size_t begin = 0; begin < Dim;) {
     size_t end = begin + 1;
     while (end < Dim &&
@@ -185,7 +204,8 @@ void computeEigenvalues(std::array<std::complex<T>, Dim * Dim>& m,
     output.values[i] = eigenvalues(sortedIndices[i], 0);
   }
 
-  Matrix eigenvectors = scale.template cast<std::complex<T>>().asDiagonal() * ces.eigenvectors();
+  Matrix eigenvectors =
+      scale.template cast<std::complex<double>>().asDiagonal() * decomposition.vectors;
   for (size_t j = 0; j < Dim; ++j) {
     auto column = eigenvectors.col(j);
     column.normalize();
@@ -197,7 +217,7 @@ void computeEigenvalues(std::array<std::complex<T>, Dim * Dim>& m,
     column(largest) = column(largest).real();
   }
 
-  auto r = yateto::DenseTensorView<2, std::complex<T>>(output.vectors.data(), {Dim, Dim});
+  auto r = yateto::DenseTensorView<2, std::complex<double>>(output.vectors.data(), {Dim, Dim});
   for (size_t j = 0; j < Dim; ++j) {
     for (size_t i = 0; i < Dim; ++i) {
       r(i, j) = eigenvectors(i, sortedIndices[j]);

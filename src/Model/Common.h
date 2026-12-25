@@ -154,19 +154,16 @@ constexpr bool testIfAcoustic(T mu) {
  * across the sign classification used by the selector -- an eigenvalue close to (but above)
  * zeroThreshold must not be pulled into the null-space cluster.
  */
-template <typename T, std::size_t Dim>
-void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
-                                   seissol::eigenvalues::Eigenpair<T, Dim>& eigenpair,
-                                   double zeroThreshold) {
+template <std::size_t Dim>
+void replaceDegenerateEigenvectors(
+    const std::array<std::complex<double>, Dim * Dim>& matrix,
+    seissol::eigenvalues::Eigenpair<std::complex<double>, Dim>& eigenpair,
+    double zeroThreshold) {
   constexpr auto Size = static_cast<Eigen::Index>(Dim);
-  using RealT = T::value_type;
-  using RMatrix = Eigen::Matrix<RealT, Size, Eigen::Dynamic>;
-  using RSquare = Eigen::Matrix<RealT, Size, Size>;
-  // the decompositions take their matrices with sizes known at run time only, as the eigensolver of
-  // computeEigenvalues does, so that they are compiled once rather than once for each size
-  using RDynamic = Eigen::Matrix<RealT, Eigen::Dynamic, Eigen::Dynamic>;
+  using CSquare = Eigen::Matrix<std::complex<double>, Size, Size>;
+  using RSquare = Eigen::Matrix<double, Size, Size>;
 
-  const auto signClass = [zeroThreshold](const T& value) -> int {
+  const auto signClass = [zeroThreshold](const std::complex<double>& value) -> int {
     if (value.real() < -zeroThreshold) {
       return -1;
     }
@@ -183,8 +180,8 @@ void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
   // computeEigenvalues sorts by real part, so a cluster is always a contiguous index range
   const double clusterTolerance = 1e-8 * spectralRadius;
 
-  const RSquare realMatrix = Eigen::Map<const Eigen::Matrix<T, Size, Size>>(matrix.data()).real();
-  auto vectors = Eigen::Map<Eigen::Matrix<T, Size, Size>>(eigenpair.vectors.data());
+  const RSquare realMatrix = Eigen::Map<const CSquare>(matrix.data()).real();
+  auto vectors = Eigen::Map<CSquare>(eigenpair.vectors.data());
 
   std::size_t begin = 0;
   while (begin < Dim) {
@@ -197,19 +194,18 @@ void replaceDegenerateEigenvectors(const std::array<T, Dim * Dim>& matrix,
     const auto first = static_cast<Eigen::Index>(begin);
     const auto width = static_cast<Eigen::Index>(end - begin + 1);
     if (width > 1) {
-      RealT lambda = 0;
+      double lambda = 0;
       for (auto k = first; k < first + width; ++k) {
         lambda += eigenpair.values[k].real();
       }
-      lambda /= static_cast<RealT>(width);
+      lambda /= static_cast<double>(width);
       RSquare shifted = realMatrix - lambda * RSquare::Identity();
       const auto scale = seissol::eigenvalues::balance(shifted);
-      // the singular values come in decreasing order
-      const Eigen::JacobiSVD<RDynamic> svd(RDynamic(shifted), Eigen::ComputeFullV);
-      const RDynamic spanning = scale.asDiagonal() * svd.matrixV().rightCols(width);
-      const Eigen::HouseholderQR<RDynamic> qr(spanning);
-      const RMatrix basis = qr.householderQ() * RDynamic::Identity(Size, width);
-      vectors.middleCols(first, width) = basis.template cast<T>();
+      // (those of the smallest singular values come last)
+      const auto singular = seissol::eigenvalues::rightSingularVectors(Eigen::MatrixXd(shifted));
+      const Eigen::MatrixXd spanning = scale.asDiagonal() * singular.rightCols(width);
+      vectors.middleCols(first, width) =
+          seissol::eigenvalues::orthonormalBasis(spanning).cast<std::complex<double>>();
     }
     begin = end + 1;
   }
