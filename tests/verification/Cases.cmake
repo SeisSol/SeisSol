@@ -216,7 +216,8 @@ foreach (mesh box6-fsg box6-fsg2)
       PARAMETERS wave.par
       STEPS 20
       SET ${SEISSOL_ZERO_STATE}
-      REQUIRE equations=acoustic
+      MATERIAL material-ocean.yaml
+      REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
@@ -226,9 +227,53 @@ seissol_add_minitest(
     MESH box6-fsg
     PARAMETERS wave.par
     STEPS 1
-    REQUIRE equations=elastic
+    REQUIRE "equations=elastic|viscoelastic"
     EXPECT_FAILURE "present on a cell that does not qualify"
     LABELS "smoke;fsg")
+# and a material that can have such cells at all
+seissol_add_minitest(
+    NAME reject-box6-fsg-material
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE "equations=anisotropic|poroelastic"
+    EXPECT_FAILURE "freeSurfaceGravity: not defined for material"
+    LABELS "smoke;fsg")
+
+# The free surface with gravity on a fluid. One that attenuates, with quality factors as good as
+# infinite (material-ocean.yaml), has to move as the one without attenuation: that of the
+# configuration of the same order and precision, where the build has it.
+set(SEISSOL_GRAVITY_BOX
+    MESH box6-fsg
+    PARAMETERS wave.par
+    MATERIAL material-ocean.yaml
+    STEPS 64
+    SET "equations.GravitationalAcceleration=1.0e6"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=9.765625e-04"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;fsg")
+seissol_add_minitest(
+    NAME gravity-box6
+    ${SEISSOL_GRAVITY_BOX}
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^visco(elastic|acoustic)-m[0-9]+(-.*)$")
+  set(lossless ${CMAKE_MATCH_1}${CMAKE_MATCH_2})
+  seissol_add_minitest(
+      NAME gravity-box6-lossless
+      ${SEISSOL_GRAVITY_BOX}
+      SET "equations.Configuration='${lossless}'"
+      REQUIRE configurations=${lossless})
+  seissol_add_comparison(
+      NAME limit-gravity-box6
+      REFERENCE gravity-box6-lossless
+      CANDIDATE gravity-box6
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-5
+      SCALE vector
+      LABELS "identity;fsg")
+endif()
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched

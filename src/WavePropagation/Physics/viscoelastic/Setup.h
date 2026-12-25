@@ -31,6 +31,20 @@ struct MaterialSetup<ViscoElasticMaterial<N>>
     : public MaterialSetupDefaults<ViscoElasticMaterial<N>> {
   using MaterialT = ViscoElasticMaterial<N>;
 
+  /// The boundary conditions are those of the base material, with what they ask of a cell: the
+  /// attenuation acts inside the cells.
+  static constexpr FaceTypeSupport supportsFaceType(FaceType faceType) {
+    return MaterialSetup<ElasticMaterial>::supportsFaceType(faceType);
+  }
+
+  static constexpr FaceTypeSupport cellRequirementForFaceType(FaceType faceType) {
+    return MaterialSetup<ElasticMaterial>::cellRequirementForFaceType(faceType);
+  }
+
+  static bool cellMeetsFaceType(FaceType faceType, const MaterialT& material) {
+    return MaterialSetup<ElasticMaterial>::cellMeetsFaceType(faceType, material);
+  }
+
   /// The flux of the base material alone. How the anelastic blocks are added
   /// on top -- once per mechanism weighted by its relaxation frequency, or
   /// once with the frequency held elsewhere -- is the solver's decision.

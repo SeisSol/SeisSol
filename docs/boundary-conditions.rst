@@ -71,10 +71,11 @@ ODE that is integrated along with the timestep, and its potential energy is repo
 in the :doc:`energy-output`.
 
 The ODE is closed with a single pressure and a scalar acoustic impedance, so the cell
-behind the face must not carry shear. In an elastic run this means the cell needs a
-vanishing shear modulus — which is how an ocean column is modelled, coupled to the
-solid through the same solver. A face of this type on a cell with shear is rejected
-at startup.
+behind the face must not carry shear. The cells of the ``acoustic`` and the
+``viscoacoustic`` configurations never do. In an elastic or a viscoelastic run this means
+the cell needs a vanishing shear modulus — which is how an ocean column is modelled,
+coupled to the solid through the same solver. A face of this type on a cell with shear is
+rejected at startup, and so is one on an anisotropic or a poroelastic cell.
 
 The gravitational acceleration is set in the equations block:
 
