@@ -14,6 +14,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+from components import component_group, group_scales
 
 if hasattr(np, "trapezoid"):
     trapz_func = np.trapezoid
@@ -103,6 +104,16 @@ def compare_receiver_columns(
     Returns a dict mapping column name -> relative L2 error (or absolute if ref is ~zero).
     """
     time = ref_receiver["Time"].values
+    norms = {
+        col: np.sqrt(trapz_func(ref_receiver[col].values ** 2, x=time))
+        for col in ref_receiver.columns
+        if col != "Time"
+    }
+    # A component of a vector or a tensor is measured against the largest norm among them (see
+    # components.py): where the material has no shear modulus, as on the acoustic side of an
+    # interface, the shear stresses are round-off, and relative to themselves they would differ by
+    # their whole size between two builds.
+    scales = group_scales(norms)
     errors = {}
     for col in ref_receiver.columns:
         if col == "Time":
@@ -113,7 +124,7 @@ def compare_receiver_columns(
             continue
         ref_col = ref_receiver[col].values
         diff_col = sim_receiver[col].values - ref_col
-        ref_norm = np.sqrt(trapz_func(ref_col**2, x=time))
+        ref_norm = scales[component_group(col)]
         diff_norm = np.sqrt(trapz_func(diff_col**2, x=time))
         errors[col] = float(diff_norm / ref_norm) if ref_norm > 1e-10 else float(diff_norm)
     return errors

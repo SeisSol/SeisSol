@@ -92,6 +92,9 @@ Here's what each bit in the OutputMask array represents:
 11. **DS**: Dynamic stress time. With LSW, the time at which ASl>D_c. With RS, the time at which mu <= (f0 + mu_w). DS can be used to evaluate the process zone size.
 12. **P_f** and **Tmp**: Only with thermal pressurization, pore pressure and temperature
 
+In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of the medium, although the friction acts on the normal stress with it (see :ref:`faults in porous media<faults-in-porous-media>`).
+The strength of the fault is therefore not **Mud** times **Pn0** there.
+
 Initial fault tractions
 -----------------------
 

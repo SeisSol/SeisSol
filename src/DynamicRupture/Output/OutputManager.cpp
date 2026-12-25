@@ -435,9 +435,9 @@ void OutputManager::initPickpointOutput() {
 
               seissol::dynamicRupture::kernel::rotateInitStress alignAlongDipAndStrikeKernel;
               alignAlongDipAndStrikeKernel.stressRotationMatrix =
-                  outputData->stressGlbToDipStrikeAligned[i].data();
+                  outputData->stressGlbToDipStrikeAligned[gIdx].data();
               alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix =
-                  outputData->stressFaceAlignedToGlb[i].data();
+                  outputData->stressFaceAlignedToGlb[gIdx].data();
 
               alignAlongDipAndStrikeKernel.initialStress = unrotatedInitialStress.data();
               alignAlongDipAndStrikeKernel.rotatedStress = rotatedInitialStress.data();
@@ -525,6 +525,14 @@ void OutputManager::writePickpointOutput(std::size_t layerId,
         if (outputData->currentCacheLevel >= outputData->maxCacheLevel) {
           // our calculation was off (maybe due to many intermediate sync points), so resize
 
+          // On CUDA and SYCL, calcFaultOutput leaves the samples to a host function on a stream,
+          // which runs once the friction law is done, and stores into whatever memory the cache
+          // has at that time. Growing the cache moves it, and a sample stored into the old memory
+          // while it is being moved is lost. Hence, all samples taken so far have to be in first.
+          auto& sampleRuntime =
+              outputData->extraRuntime.has_value() ? outputData->extraRuntime.value() : runtime;
+          sampleRuntime.wait();
+
           outputData->maxCacheLevel = outputData->currentCacheLevel + 1;
           const auto newCacheLevel = outputData->maxCacheLevel;
           outputData->cachedTime.resize(newCacheLevel);
@@ -547,11 +555,21 @@ void OutputManager::writePickpointOutput(std::size_t layerId,
 
 void OutputManager::writePickpointOutput(double time, double dt) {
   for (const auto& [id, _] : ppOutputData_) {
-    writePickpointOutput(id, time, dt, 0, 1, runtime_);
+    // At the start of the expansion the cells hold before the first step. The step size only scales
+    // the time basis there, and has to be positive for that: the one of poroelastic materials
+    // divides by it.
+    writePickpointOutput(id, time, dt, 1, 0, runtime_);
   }
 }
 
 void OutputManager::flushPickpointDataToFile() {
+  // the samples of the on-fault receivers are taken on streams of their own, and have to be
+  // complete before the host reads them
+  for (auto& [layerId, outputData] : ppOutputData_) {
+    if (outputData->extraRuntime.has_value()) {
+      outputData->extraRuntime->wait();
+    }
+  }
   for (auto& [layerId, outputData] : ppOutputData_) {
     for (const auto& ppfile : ppFiles_.at(layerId)) {
       std::stringstream data;

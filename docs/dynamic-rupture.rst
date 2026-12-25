@@ -278,6 +278,9 @@ Here, :math:`b(x)` and :math:`f_0(x)` can either be varied or given in the param
 Once they are given in the fault yaml file, they are assumed to be varied and their parameter file values are ignored.
 For the parameter file and the fault yaml file, the names are the same.
 
+SeisSol chooses the initial state variable such that the fault slips at :math:`V_{ini}` under its initial traction.
+The normal stress that this takes is the one the friction law acts on: with thermal pressurization, the effective normal stress :math:`\sigma_n - P_f`, with the initial pore pressure :math:`P_f =` :code:`tp_iniPressure`.
+
 .. math::
   \begin{aligned}
     f(V, \psi) &= a \sinh^{-1}\left[\frac{V}{2V_0} \exp\left( \frac{f_0 + b \ln(V_0 \psi / L)}{a}\right) \right] \\
@@ -343,7 +346,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3,4 and 103).
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran
@@ -365,8 +368,35 @@ Two additional thermal pressurization parameters are space-dependent and therefo
     tp_hydraulicDiffusivity: 1e-4   # Hydraulic diffusivity [m^2/s]
     tp_halfWidthShearZone: 0.01     # Half width of shearing zone [m]
 
+SeisSol computes the pore pressure with the inverse of the difference between the hydraulic and the thermal diffusivity.
+The closer the two, the less accurate is the pressure, above all in single precision and in long runs.
+SeisSol stops with an error if they are closer than 12 % in single precision, or agree in about ten digits in double precision, at a point of the fault.
+
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
+.. _faults-in-porous-media:
+
+Faults in porous media
+~~~~~~~~~~~~~~~~~~~~~~
+
+In a poroelastic medium, the pore fluid on the fault carries a part of the normal stress.
+The friction acts on the effective normal stress :math:`\sigma_n + p`, where :math:`\sigma_n` is the total normal stress, negative in compression, and :math:`p` the pore pressure of the medium on the fault, positive where the fluid is compressed.
+The waves change both of them.
+
+The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+The stress or traction is the total one:
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    T_n: -140.0e6   # total normal stress; the friction acts on -120 MPa [Pa]
+    T_s: 70.0e6
+    T_d: 0.0
+    p: 20.0e6       # pore pressure of the medium [Pa]
+
+Thermal pressurization adds the pore pressure of its shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
+An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

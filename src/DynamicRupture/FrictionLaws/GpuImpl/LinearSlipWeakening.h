@@ -12,6 +12,9 @@
 #include "DynamicRupture/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace seissol::dr::friction_law::gpu {
 
 /**
@@ -66,8 +69,12 @@ class LinearSlipWeakeningBase : public BaseFrictionSolver<LinearSlipWeakeningBas
     // calculate slip rates
     ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex] =
         std::max(static_cast<real>(0.0), (absoluteShearStress - strength) * devImpAndEta.invEtaS);
-    const auto divisor =
-        strength + devImpAndEta.etaS * ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex];
+    // The magnitude of the total stress where the fault slips, and the strength where it does not.
+    // Both are zero on a fault without strength that carries no traction, which does not slip
+    // either.
+    const auto divisor = std::max(
+        strength + devImpAndEta.etaS * ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex],
+        std::numeric_limits<real>::min());
     ctx.data->slipRate1[ctx.ltsFace][ctx.pointIndex] =
         ctx.data->slipRateMagnitude[ctx.ltsFace][ctx.pointIndex] * totalStress1 / divisor;
     ctx.data->slipRate2[ctx.ltsFace][ctx.pointIndex] =

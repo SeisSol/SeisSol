@@ -7,6 +7,7 @@
 
 #include "RateAndStateInitializer.h"
 
+#include "DynamicRupture/FrictionLaws/TPCommon.h"
 #include "DynamicRupture/Initializer/BaseDRInitializer.h"
 #include "DynamicRupture/Misc.h"
 #include "Initializer/Parameters/DRParameters.h"
@@ -20,6 +21,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utils/logger.h>
 #include <vector>
@@ -55,9 +57,15 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
     auto* rsB = layer.var<LTSRateAndState::RsB>();
 
     auto* initialStressInFaultCS = layer.var<LTSRateAndState::InitialStressInFaultCS>();
+    const auto* initialPressure = layer.var<LTSRateAndState::InitialPressure>();
 
     const real initialSlipRate =
         misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
+    // the friction law acts on the effective normal stress, from which the pore pressure of a
+    // porous medium takes a part, and thermal pressurization that of the shear zone; the latter
+    // starts at tp_iniPressure
+    const double initialPorePressure =
+        drParameters_->isThermalPressureOn ? drParameters_->initialPressure : 0.0;
 
     using namespace dr::misc::quantity_indices;
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
@@ -77,16 +85,17 @@ void RateAndStateInitializer::initializeFault(DynamicRupture::Storage& drStorage
         }
 
         // compute initial friction and state
-        const auto stateAndFriction =
-            computeInitialStateAndFriction(initialStressInFaultCS[ltsFace][XY][pointIndex],
-                                           initialStressInFaultCS[ltsFace][XZ][pointIndex],
-                                           initialStressInFaultCS[ltsFace][XX][pointIndex],
-                                           rsA[ltsFace][pointIndex],
-                                           rsB[ltsFace][pointIndex],
-                                           rsSl0[ltsFace][pointIndex],
-                                           drParameters_->rsSr0,
-                                           rsF0[ltsFace][pointIndex],
-                                           initialSlipRate);
+        const auto stateAndFriction = computeInitialStateAndFriction(
+            initialStressInFaultCS[ltsFace][XY][pointIndex],
+            initialStressInFaultCS[ltsFace][XZ][pointIndex],
+            initialStressInFaultCS[ltsFace][XX][pointIndex] + initialPressure[ltsFace][pointIndex] -
+                initialPorePressure,
+            rsA[ltsFace][pointIndex],
+            rsB[ltsFace][pointIndex],
+            rsSl0[ltsFace][pointIndex],
+            drParameters_->rsSr0,
+            rsF0[ltsFace][pointIndex],
+            initialSlipRate);
         stateVariable[ltsFace][pointIndex] = stateAndFriction.stateVariable;
         mu[ltsFace][pointIndex] = stateAndFriction.frictionCoefficient;
       }
@@ -185,9 +194,23 @@ void ThermalPressurizationInitializer::initializeFault(DynamicRupture::Storage& 
     real(*pressure)[misc::NumPaddedPoints] = layer.var<LTSThermalPressurization::Pressure>();
     auto* theta = layer.var<LTSThermalPressurization::Theta>();
     auto* sigma = layer.var<LTSThermalPressurization::Sigma>();
+    const real(*hydraulicDiffusivity)[misc::NumPaddedPoints] =
+        layer.var<LTSThermalPressurization::HydraulicDiffusivity>();
+    const real thermalDiffusivity = drParameters_->thermalDiffusivity;
 
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        if (!friction_law::tp::diffusivitiesDiffer(hydraulicDiffusivity[ltsFace][pointIndex],
+                                                   thermalDiffusivity)) {
+          logError() << utils::nospace << "A point of the fault has the hydraulic diffusivity "
+                     << hydraulicDiffusivity[ltsFace][pointIndex]
+                     << " (tp_hydraulicDiffusivity), which is too close to the thermal diffusivity "
+                     << thermalDiffusivity
+                     << " (tp_thermalDiffusivity): the pore pressure is computed with the inverse "
+                        "of their difference. Let the two differ by more than "
+                     << 100 * friction_law::tp::MinDiffusivityDistance<real> << " %"
+                     << (std::is_same_v<real, float> ? ", or use double precision." : ".");
+        }
         temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
         pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
         for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < misc::NumTpGridPoints;

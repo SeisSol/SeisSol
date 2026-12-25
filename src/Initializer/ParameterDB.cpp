@@ -106,20 +106,21 @@ CellToVertexArray
 }
 
 #ifdef USE_HDF
-CellToVertexArray CellToVertexArray::fromPUML(const seissol::geometry::PumlMesh& mesh) {
+CellToVertexArray CellToVertexArray::fromPUML(const seissol::geometry::PumlMesh& mesh,
+                                              const Eigen::Vector3d& displacement,
+                                              const Eigen::Matrix3d& scaling) {
   const int* groups = reinterpret_cast<const int*>(mesh.cellData(0));
   const auto& elements = mesh.cells();
   const auto& vertices = mesh.vertices();
   return CellToVertexArray(
       elements.size(),
-      [&](size_t cell) {
+      [&mesh, &elements, &vertices, displacement, scaling](size_t cell) {
         std::array<Eigen::Vector3d, 4> x;
         unsigned vertLids[Cell::NumVertices];
         PUML::Downward::vertices(mesh, elements[cell], vertLids);
         for (std::size_t vtx = 0; vtx < Cell::NumVertices; ++vtx) {
-          for (std::size_t d = 0; d < Cell::Dim; ++d) {
-            x[vtx](d) = vertices[vertLids[vtx]].coordinate()[d];
-          }
+          const Eigen::Map<const Eigen::Vector3d> vertex(vertices[vertLids[vtx]].coordinate());
+          x[vtx] = scaling * (vertex + displacement);
         }
         return x;
       },

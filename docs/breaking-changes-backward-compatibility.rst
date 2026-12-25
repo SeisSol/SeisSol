@@ -109,3 +109,76 @@ The adjustment was propagated to the GPU implementation after 1.3.0.
 The respective `commit <https://github.com/SeisSol/SeisSol/commit/73b284b7a8a2323170766f3ab594312a31f514c1>`_
 updated the CPU implementation; the GPU implementation was updated by
 `#1288 <https://github.com/SeisSol/SeisSol/pull/1288>`_.
+
+Potency and Seismic Moment Quadrature
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since before 0.9.0, `#527 <https://github.com/SeisSol/SeisSol/pull/527>`_, April 2022)
+
+The potency and the seismic moment were computed by averaging the value over all points.
+Now, to make the integration more exact, they are instead weighed by the quadrature rule
+the underlying DR implementation uses. As a result, the computed seismic moment and magnitude
+may slightly change compared to before.
+
+Free-surface displacement in checkpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since 2.0.0)
+
+A checkpoint identified the faces of the free surface by the cell number local to
+the rank that wrote it, which names different cells on different ranks. On a
+restart, faces could therefore receive the displacement of another face; with
+the partitioning unchanged this affected a few faces at the rank boundaries,
+with a different one most of them. The faces are now identified by the global
+cell id, and a restart reproduces the displacement exactly. Checkpoints written
+before cannot restore it correctly.
+
+Plastic strain in checkpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0, `#1658 <https://github.com/SeisSol/SeisSol/pull/1658>`_)
+
+With plasticity, the checkpoint record ``pstrain`` held the plasticity parameters of the cells
+instead of their plastic strain, so a restarted run continued with the plastic strain and
+:math:`\eta` reset to zero. The record now holds the plastic strain.
+Checkpoints of simulations with plasticity written before this change cannot be restored.
+
+Thermal pressurization
+~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+SeisSol stops with an error if ``thermalPress = 1`` is set with a friction law other than the
+rate-and-state ones (FL=3, 4, 7 and 103). It used to ignore the parameter, although the log said
+``Thermal pressurization: on``; ``thermalPress = 0`` gives the results of before.
+
+It also stops if the hydraulic and the thermal diffusivity are equal, or too close to each other (12 %
+in single precision, about ten digits in double precision), at a point of the fault. The pore pressure
+there used to be inaccurate, or not a number.
+
+The pore pressure on a fault in a porous medium
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+In a poroelastic medium, the friction acts on the effective normal stress, to which the pore pressure
+on the fault belongs: that of the initial state and of the nucleations (``p`` and ``nuc_p`` in the
+fault file) and that of the waves. The slip rates and the shear tractions of the fault output
+(``SRs``, ``SRd``, ``T_s``, ``T_d``, ``Ts0`` and ``Td0``) used to leave it out, so that they did not
+agree with the slip and the peak slip rate next to them. The normal stress and the normal velocity
+(``P_n``, ``Pn0`` and ``u_n``) used the impedances of an elastic medium, and take those of the porous
+medium now.
+
+The initial state variable of the rate-and-state laws and the initial strength of the Prakash-Clifton
+regularization (FL=6) used to leave the pore pressure out as well, so that the rupture changes with
+these laws where the initial state or a nucleation in effect at the start has one. In all other
+media, the results stay (see :ref:`faults-in-porous-media`).
+
+The numerical flux next to the fault on several ranks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+(since 2.0.0)
+
+``numfluxnearfault`` holds for both sides of a face where one of the two cells has a dynamic rupture
+face, on any number of ranks. Where only the cell on another rank touched the fault, a rank used to
+take ``numflux`` for its side of the face, and the other rank ``numfluxnearfault``. Runs with dynamic
+rupture on several ranks whose two fluxes differ change at those faces.

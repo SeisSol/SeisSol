@@ -76,13 +76,17 @@ void LinearSlipWeakeningBimaterialInitializer::initializeFault(DynamicRupture::S
     const real(*cohesion)[misc::NumPaddedPoints] = layer.var<LTSLinearSlipWeakening::Cohesion>();
     const auto* initialStressInFaultCS =
         layer.var<LTSLinearSlipWeakening::InitialStressInFaultCS>();
+    const auto* initialPressure = layer.var<LTSLinearSlipWeakening::InitialPressure>();
 
     for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
       for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        // the friction law acts on the effective normal stress, of which the pore pressure of a
+        // porous medium takes a part
+        const auto effectiveNormalStress =
+            initialStressInFaultCS[ltsFace][0][pointIndex] + initialPressure[ltsFace][pointIndex];
         regularizedStrength[ltsFace][pointIndex] =
             -cohesion[ltsFace][pointIndex] -
-            mu[ltsFace][pointIndex] *
-                std::min(static_cast<real>(0.0), initialStressInFaultCS[ltsFace][0][pointIndex]);
+            mu[ltsFace][pointIndex] * std::min(static_cast<real>(0.0), effectiveNormalStress);
       }
     }
   }

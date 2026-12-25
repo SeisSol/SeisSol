@@ -17,10 +17,8 @@ class LinearSlipWeakening : public ReceiverOutput {
     const auto* const cohesions = local.layer->var<LTSLinearSlipWeakening::Cohesion>();
     const auto cohesion = cohesions[local.ltsId][local.gpIndex];
 
-    const auto effectiveNormalStress =
-        local.transientNormalTraction + local.iniNormalTraction - local.fluidPressure;
     return -1.0 * local.frictionCoefficient *
-               std::min(effectiveNormalStress, static_cast<real>(0.0)) -
+               std::min(local.effectiveNormalStress(), static_cast<real>(0.0)) -
            cohesion;
   }
 };

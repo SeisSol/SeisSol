@@ -331,7 +331,11 @@ You may install it as a Python package; by running
 
 .. code-block:: bash
 
-   pip3 install git+https://github.com/SeisSol/TensorForge.git
+   pip3 install git+https://github.com/SeisSol/TensorForge.git@10fd8348e5541bd8c4e9320ad5149738ffbf9137
+
+This is the revision of TensorForge that the CI of SeisSol 2.0 builds with; it needs Python 3.10
+or newer. Please keep to it: other revisions may not generate all kernels of this release, or
+generate some that compute wrong values (e.g. for viscoelasticity).
 
 Installing Tiny Tensor Compiler
 """""""""""""""""""""""""""""""
