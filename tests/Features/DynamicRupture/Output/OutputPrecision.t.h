@@ -18,6 +18,7 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Output/ReferenceSum.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 
 #include <cmath>
@@ -34,6 +35,7 @@ TEST_CASE_TEMPLATE_DEFINE("What a cell transports at an output point is in doubl
                           Cfg,
                           FaultPointPrecision) {
   constexpr auto Variant = configIdOf<Cfg>();
+  constexpr std::size_t Transported = model::totalExtent(model::MaterialOf<Cfg>::TransportGroups);
 
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(20261223);
@@ -70,7 +72,8 @@ TEST_CASE_TEMPLATE_DEFINE("What a cell transports at an output point is in doubl
     CAPTURE(sim);
     const auto q = multisim::simtensor<Cfg>(dofsView, sim);
     const auto qAtPoint = multisim::simtensor<Cfg>(valuesView, sim);
-    for (std::size_t i = 0; i < q.shape(1); ++i) {
+    // (not the memory variables that a solver may have among the quantities: a fault reads none)
+    for (std::size_t i = 0; i < Transported; ++i) {
       CAPTURE(i);
       ReferenceSum value;
       for (std::size_t j = 0; j < q.shape(1); ++j) {
