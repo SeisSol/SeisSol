@@ -703,7 +703,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                                                  normals,
                                                  conductance,
                                                  coupling[cell][side]);
-              } else if constexpr (!model::SameFamily<MaterialT, NeighborMaterialT>) {
+              } else if constexpr (Cfg::NumSimulations != NeighborCfg::NumSimulations ||
+                                   !model::SameFamily<MaterialT, NeighborMaterialT>) {
+                // (all configurations of a run fuse the same number of simulations)
                 logError() << "The face between the materials" << MaterialT::Text << "and"
                            << NeighborMaterialT::Text << "has no corrector in this build.";
               } else if constexpr (InterfaceFlux<Cfg>) {
