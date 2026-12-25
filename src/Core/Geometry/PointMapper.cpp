@@ -12,6 +12,8 @@
 #include "PointMapper.h"
 
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -26,6 +28,8 @@
 #include <cstring>
 #include <limits>
 #include <mpi.h>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace seissol::initializer {
@@ -54,13 +58,85 @@ CellPlanes::CellPlanes(const std::array<const CoordinateT*, Cell::NumVertices>& 
   onFace_ = 1e-8 * std::sqrt(*std::ranges::max_element(normLengths_));
 }
 
+CellShape::CellShape(const Corners& corners,
+                     std::size_t order,
+                     const std::vector<CoordinateT>& nodes)
+    : planes_(corners) {
+  if (order <= 1) {
+    return;
+  }
+  using Vector = geometry::CellTransform::VectorEigenT;
+  std::array<Vector, Cell::NumVertices> vertices;
+  for (std::size_t i = 0; i < Cell::NumVertices; ++i) {
+    vertices[i] = Vector(corners[i]->data());
+  }
+  Curved cell{.order = order,
+              .nodes = {},
+              .offset = 0,
+              .straight = geometry::AffineTransform(vertices),
+              .map = {}};
+  cell.nodes.reserve(nodes.size());
+  for (const auto& node : nodes) {
+    cell.nodes.emplace_back(node.data());
+  }
+
+  const auto lattice = geometry::IsoparametricTransform::latticeNodes(order);
+  double nodeOffset = 0;
+  for (std::size_t i = 0; i < lattice.size(); ++i) {
+    nodeOffset =
+        std::max(nodeOffset, (cell.nodes.at(i) - cell.straight.refToSpace(lattice[i])).norm());
+  }
+  // The offset of a point is a sum over the ones of the nodes, weighted by the Lagrange polynomials
+  // of the nodes. None of them exceeds one by much in the cell.
+  cell.offset = nodeOffset * static_cast<double>(lattice.size());
+  // (else, the nodes are where a straight-sided cell has them)
+  if (!planes_.onFace(cell.offset)) {
+    curved_ = std::move(cell);
+  }
+}
+
+CellShape CellShape::ofMeshCell(std::size_t id, const geometry::MeshReader& mesh) {
+  const auto& vertices = mesh.getVertices();
+  const auto& ids = mesh.getElements()[id].vertices;
+  const Corners corners{&vertices[ids[0]].coords,
+                        &vertices[ids[1]].coords,
+                        &vertices[ids[2]].coords,
+                        &vertices[ids[3]].coords};
+  return mesh.geometryOrder() > 1 ? CellShape(corners, mesh.geometryOrder(), mesh.cellNodes(id))
+                                  : CellShape(corners);
+}
+
+bool CellShape::mayHold(const CellPlanes::Fit& fit, double tolerance) const {
+  const double beyond = tolerance > 0 ? tolerance / planes_.shortestNormal() : 0.0;
+  return fit.distance <= offset() + beyond || planes_.onFace(fit.distance - offset());
+}
+
+std::optional<double> CellShape::keyInCurved(const CellPlanes::Point& point, double tolerance) {
+  auto& cell = curved_.value();
+  if (!cell.map.has_value()) {
+    cell.map.emplace(cell.order, cell.nodes);
+  }
+  const auto reference =
+      cell.map->findRef(geometry::CellTransform::VectorEigenT(point[0], point[1], point[2]));
+  if (!reference.has_value()) {
+    return {};
+  }
+  const auto fit = planes_.fit(CellPlanes::homogeneous(cell.straight.refToSpace(*reference)));
+  const auto key = planes_.key(fit);
+  // The reference coordinates have a round-off of their own, by which both cells of a face could
+  // miss a point on it.
+  if (fit.value <= tolerance || key == 0) {
+    return key;
+  }
+  return {};
+}
+
 std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
                                     const seissol::geometry::MeshReader& mesh,
                                     std::size_t numPoints,
                                     std::size_t* meshIds,
                                     double tolerance) {
 
-  const auto& vertices = mesh.getVertices();
   const auto& elements = mesh.getElements();
 
   auto points1 = std::vector<CellPlanes::Point>(numPoints);
@@ -90,17 +166,14 @@ std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
   // NOLINTNEXTLINE(modernize-loop-convert)
   for (std::size_t elem = 0; elem < elements.size(); ++elem) {
     const auto& element = elements[elem];
-    const CellPlanes planes({&vertices[element.vertices[0]].coords,
-                             &vertices[element.vertices[1]].coords,
-                             &vertices[element.vertices[2]].coords,
-                             &vertices[element.vertices[3]].coords});
+    auto shape = CellShape::ofMeshCell(elem, mesh);
 
     for (std::size_t point = 0; point < numPoints; ++point) {
-      const auto fit = planes.fit(points1[point]);
+      const auto key = shape.key(points1[point], tolerance);
 
-      if (fit.value <= tolerance) {
+      if (key.has_value()) {
         // meaning: we're below tolerance to consider the cell
-        const Candidate candidate{.key = planes.key(fit), .globalId = element.globalId};
+        const Candidate candidate{.key = *key, .globalId = element.globalId};
 
 #pragma omp critical
         {
@@ -113,30 +186,34 @@ std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
     }
   }
 
-  // now reduce over all ranks for the best fit: first the key, then the global id among the cells
-  // that share the best key
-
+  // now over all ranks: first the key, then the global id among the cells that share the best key
   std::vector<double> keys(numPoints);
-  for (std::size_t point = 0; point < numPoints; ++point) {
-    keys[point] = best[point].key;
-  }
-  seissol::Mpi::mpi.allreduceContainer(keys, MPI_MIN);
-
   std::vector<std::uint64_t> globalIds(numPoints);
   for (std::size_t point = 0; point < numPoints; ++point) {
-    globalIds[point] = best[point].key == keys[point]
-                           ? static_cast<std::uint64_t>(best[point].globalId)
-                           : std::numeric_limits<std::uint64_t>::max();
+    keys[point] = best[point].key;
+    globalIds[point] = static_cast<std::uint64_t>(best[point].globalId);
   }
-  seissol::Mpi::mpi.allreduceContainer(globalIds, MPI_MIN);
+  return assignPoints(keys, globalIds);
+}
 
-  std::vector<bool> contained(numPoints);
-  for (std::size_t i = 0; i < numPoints; ++i) {
-    contained[i] = best[i].key < std::numeric_limits<double>::infinity() &&
-                   best[i].key == keys[i] &&
-                   static_cast<std::uint64_t>(best[i].globalId) == globalIds[i];
+std::vector<bool> assignPoints(const std::vector<double>& keys,
+                               const std::vector<std::uint64_t>& ids) {
+  auto bestKeys = keys;
+  seissol::Mpi::mpi.allreduceContainer(bestKeys, MPI_MIN);
+
+  std::vector<std::uint64_t> bestIds(ids.size());
+  for (std::size_t point = 0; point < ids.size(); ++point) {
+    bestIds[point] =
+        keys[point] == bestKeys[point] ? ids[point] : std::numeric_limits<std::uint64_t>::max();
   }
-  return contained;
+  seissol::Mpi::mpi.allreduceContainer(bestIds, MPI_MIN);
+
+  std::vector<bool> assigned(keys.size());
+  for (std::size_t point = 0; point < keys.size(); ++point) {
+    assigned[point] = keys[point] < std::numeric_limits<double>::infinity() &&
+                      keys[point] == bestKeys[point] && ids[point] == bestIds[point];
+  }
+  return assigned;
 }
 
 } // namespace seissol::initializer

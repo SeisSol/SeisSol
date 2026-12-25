@@ -163,7 +163,8 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
                 periodic216-fault-bent fault1d-curved fault1d-periodic-curved layer192
                 layer192-sphere ring432 ring432-fault
-                periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts-bent)
+                periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts
+                box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -369,7 +370,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [AT_MOST column:bound[:bound] ...]
 #                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [OUTPUT_POINTS degree] [LABELS label ...])
+#                      [OUTPUT_POINTS degree] [SOURCES digits] [LABELS label ...])
 #
 # ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
 # and off the fault, to exceed a threshold and to stay within a bound. Of several
@@ -412,12 +413,16 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
 # seissol_add_output_check, which sets up such cases).
+#
+# A case with SOURCES has a point source, a force and a moment, in every cell of
+# the media whose digits these are, the last ones of the groups of its mesh; the
+# check `balance` then holds the momentum against the impulse of the forces.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;RING"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SOURCES"
       "REQUIRE;SET;ENV;FILES;CONFIG_MAP;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
@@ -497,6 +502,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
+  endif()
+  if (MT_SOURCES)
+    list(APPEND arguments --sources ${MT_SOURCES})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"
@@ -625,8 +633,8 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
-#                        [SCALE value|column|vector] [ENERGIES tolerance]
-#                        [LABELS label ...])
+#                        [SCALE value|column|vector] [RESTARTED tolerance]
+#                        [ENERGIES tolerance] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -641,6 +649,12 @@ endfunction()
 # differ by rounding, which a value that passes through zero would magnify, and
 # SCALE vector to the largest value of all components of the vector or tensor
 # the column belongs to, whose rounding even its smallest component takes.
+# RESTARTED is for a candidate that went on from a checkpoint: the files of its
+# on-fault receivers start there, and get compared from there on. The first
+# sample comes from the unknowns of the checkpoint rather than from the
+# prediction of a step; it is held to this tolerance, relative to the largest
+# value of the quantity at that time (one would be the error of a sample
+# without the wave field).
 # ENERGIES compares the energy output as well, each quantity to this
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
@@ -650,7 +664,7 @@ endfunction()
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;RESTARTED;ENERGIES"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -676,6 +690,9 @@ function(seissol_add_comparison)
   foreach (column ${CMP_NEGATE})
     list(APPEND simulations --negate ${column})
   endforeach()
+  if (DEFINED CMP_RESTARTED)
+    list(APPEND simulations --restarted ${CMP_RESTARTED})
+  endif()
   if (DEFINED CMP_ENERGIES)
     list(APPEND simulations --energies ${CMP_ENERGIES})
   endif()
@@ -714,6 +731,8 @@ endfunction()
 # seissol_add_output_check(NAME <name> MESH <mesh> [RANKS n] [THREADS n] [LTS]
 #                          [RESTART step] TOLERANCE r SINGLE_TOLERANCE r
 #                          [REQUIRE key=value ...] [SET ...] [LABELS ...])
+# seissol_add_output_check(NAME <name> CONFIGS <configuration> ... MESHES <name>
+#                          PRESET <preset> MATERIAL <file> STATE <file> ...)
 #
 # A wave whose outputs of the wave field and of the free surface are held
 # against volume receivers at points of both, with every field they know: the
@@ -728,40 +747,77 @@ endfunction()
 # up. The case then runs longer, sampled once per TIMESTEP, with time steps a
 # quarter of what they would be, and the tolerances have to leave room for the
 # rest.
+#
+# With CONFIGS, the case is a run in all of these configurations at once, on a
+# mesh of a patchwork (see seissol_add_patchwork): every cell writes what its
+# material has, in its order and its precision. On a mesh of curved cells, the
+# outputs of values per cell are left out, as they do not tell where the values
+# are (see output_points in run_case.py).
 # ---------------------------------------------------------------------------
 
 function(seissol_add_output_check)
-  cmake_parse_arguments(OC "LTS" "NAME;MESH;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
-                        "REQUIRE;SET;LABELS" ${ARGN})
+  cmake_parse_arguments(OC "LTS"
+      "NAME;MESH;MESHES;PRESET;MATERIAL;STATE;RANKS;THREADS;RESTART;TOLERANCE;SINGLE_TOLERANCE"
+      "CONFIGS;REQUIRE;SET;LABELS" ${ARGN})
   set(options "")
-  foreach (option RANKS THREADS RESTART)
+  foreach (option RANKS THREADS RESTART MATERIAL)
     if (OC_${option})
       list(APPEND options ${option} ${OC_${option}})
     endif()
   endforeach()
+  set(step ${SEISSOL_MINITEST_TIMESTEP})
   if (OC_LTS)
     list(APPEND options LTS)
     list(APPEND OC_SET "Discretization.CFL=0.125")
     set(steps 128)
     set(interval 3.90625e-03)
     set(sampling 6.103515625e-05)
+  elseif (OC_CONFIGS)
+    # the step of SEISSOL_PATCHWORK_STEP
+    set(step 1.52587890625e-05)
+    set(steps 24)
+    set(interval 1.220703125e-04)
+    set(sampling 1.9073486328125e-06)
+  elseif (OC_MESH MATCHES "-bent$")
+    # the step that the orders 7 and 8 take there (see seissol_add_minitest)
+    set(step 3.0517578125e-05)
+    set(steps 48)
+    set(interval 4.8828125e-04)
+    set(sampling 3.814697265625e-06)
   else()
     set(steps 24)
     set(interval 4.8828125e-04)
     set(sampling 7.62939453125e-06)
   endif()
+  if ("${OC_MESH}${OC_PRESET}" MATCHES "-bent$")
+    list(APPEND OC_SET "Output.WaveFieldOutput=0" "Output.SurfaceOutput=0")
+  endif()
   # as many as the material with the most quantities has
   set(all "'1 1 1 1 1 1 1 1 1 1 1 1 1'")
   set(degree 8)
-  seissol_add_minitest(
+  if (OC_CONFIGS)
+    set(mesh ${OC_PRESET})
+    set(case seissol_add_patchwork)
+    list(APPEND options CONFIGS ${OC_CONFIGS} MESHES ${OC_MESHES} PRESET ${OC_PRESET}
+                        STATE ${OC_STATE})
+    list(APPEND OC_SET "Output.RFileName='receiver.dat'")
+    if (NOT OC_CONFIGS MATCHES "-o[78]-")
+      # enough for the orders up to 6, in a third of the size
+      set(degree 5)
+    endif()
+  else()
+    set(mesh ${OC_MESH})
+    set(case seissol_add_minitest)
+    list(APPEND options MESH ${OC_MESH} PARAMETERS wave.par ACTIVITY "v1:1e-12" NO_SNAPSHOT)
+    list(APPEND OC_SET "IniCondition.kVec=0.04 0.05 -0.03")
+  endif()
+  cmake_language(CALL ${case}
       NAME ${OC_NAME}
-      MESH ${OC_MESH}
-      PARAMETERS wave.par
+      TIMESTEP ${step}
       STEPS ${steps}
       OUTPUT_POINTS ${degree}
       REQUIRE ${OC_REQUIRE}
-      SET "IniCondition.kVec=0.04 0.05 -0.03"
-          "Output.pickdt=${sampling}"
+      SET "Output.pickdt=${sampling}"
           "Output.ReceiverComputeRotation=1"
           "Output.ReceiverComputeStrainRate=1"
           "Output.WaveFieldOutput=1"
@@ -787,8 +843,6 @@ function(seissol_add_output_check)
           "OutputSurface1.Interval=${interval}"
           "OutputSurface1.VtkOrder=${degree}"
           ${OC_SET}
-      ACTIVITY "v1:1e-12"
-      NO_SNAPSHOT
       LABELS "output;${OC_LABELS}"
       ${options})
   add_test(NAME verification.outputs.${OC_NAME}${SEISSOL_VERIFICATION_SUFFIX}
@@ -797,7 +851,7 @@ function(seissol_add_output_check)
                    --name ${OC_NAME}
                    --case-result ${SEISSOL_VERIFICATION_DIR}/results/${OC_NAME}.json
                    --work ${SEISSOL_VERIFICATION_DIR}/work/${OC_NAME}
-                   --timestep ${SEISSOL_MINITEST_TIMESTEP}
+                   --timestep ${step}
                    --tolerance-double ${OC_TOLERANCE}
                    --tolerance-single ${OC_SINGLE_TOLERANCE}
                    --result ${SEISSOL_VERIFICATION_DIR}/results/outputs-${OC_NAME}.json)
@@ -807,7 +861,7 @@ function(seissol_add_output_check)
       TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
       LABELS "verification;output;${OC_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"outputs-${OC_NAME}\", \"mesh\": \"${OC_MESH}\", \"requires\": []},\n")
+      "    {\"name\": \"outputs-${OC_NAME}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

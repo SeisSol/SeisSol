@@ -419,9 +419,10 @@ Where it has to be per point
     - :math:`\det J` weighs every point.
   * - Material, initial state, receivers, output
     - through the map
-    - Points are placed through the cell's map; a receiver finds its reference
-      point by Newton's method, and derived output takes the metric at each
-      point.
+    - Points are placed through the cell's map, those of the outputs of the
+      wave field and of the free surface as well; a receiver or a point source
+      finds its cell, and its reference point there, by Newton's method, and
+      derived output takes the metric at each point.
   * - Plasticity
     - no
     - It acts on values at points and does not differentiate.
@@ -431,6 +432,8 @@ Where it has to be per point
       out of it, the scale of the lift and the subtraction of the own trace are
       per point, see above, and so are the frames of the initial stress, of an
       imposed slip and of the output, and the weights of the fault energies.
+      A receiver on the fault takes the curved face nearest to it, on which it
+      then lies at the nearest point.
   * - Boundary conditions with a ghost state
     - yes, per point
     - Free surface and outflow are part of the flux. The surface with gravity and

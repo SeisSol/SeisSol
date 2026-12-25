@@ -42,6 +42,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CurvedCell.h"
+#include "WavePropagation/Setup/MaterialAtPoint.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
@@ -122,7 +123,8 @@ void applyInverseJacobianWeight(const seissol::geometry::CellTransform& transfor
 
 /**
  * Computes mInvJInvPhisAtSources[i] = |J|^-1 * M_ii^-1 * phi_i(xi, eta, zeta),
- * where xi, eta, zeta is the point in the reference tetrahedron corresponding to x, y, z.
+ * where xi, eta, zeta is the point `xiEtaZeta` in the reference tetrahedron, which `transform` maps
+ * to the source.
  *
  * A cell that may be curved tests with the basis and weighs with J (see initializer::CurvedCell),
  * so it takes phi(xi, eta, zeta) through the inverse of its weight instead: M^-1 M_{1/J} M^-1 phi,
@@ -130,7 +132,8 @@ void applyInverseJacobianWeight(const seissol::geometry::CellTransform& transfor
  */
 template <typename Cfg>
 void computeMInvJInvPhisAtSources(
-    const Eigen::Vector3d& center,
+    const Eigen::Vector3d& xiEtaZeta,
+    const seissol::geometry::CellTransform& transform,
     seissol::memory::AlignedArray<Real<Cfg>, tensor::mInvJInvPhisAtSources<Cfg>::size()>&
         mInvJInvPhisAtSources,
     std::size_t meshId,
@@ -138,8 +141,6 @@ void computeMInvJInvPhisAtSources(
   const auto& elements = mesh.getElements();
   const auto& vertices = mesh.getVertices();
 
-  const auto transform = seissol::geometry::cellTransformOf(meshId, mesh);
-  const auto xiEtaZeta = transform->spaceToRef(center);
   const auto basisFunctionsAtSource = basis_function::SampledBasisFunctions<Real<Cfg>>(
       Cfg::ConvergenceOrder, xiEtaZeta(0), xiEtaZeta(1), xiEtaZeta(2));
 
@@ -149,7 +150,7 @@ void computeMInvJInvPhisAtSources(
   double jInv = 1.0;
   if constexpr (!MayBeCurved<Cfg>) {
     jInv = mesh.geometryOrder() > 1
-               ? 1.0 / std::abs(transform->refToSpaceJacobian(xiEtaZeta).determinant())
+               ? 1.0 / std::abs(transform.refToSpaceJacobian(xiEtaZeta).determinant())
                : 1.0 / (6.0 * MeshTools::volume(elements[meshId], vertices));
   }
 
@@ -163,7 +164,30 @@ void computeMInvJInvPhisAtSources(
   krnl.execute(Variant);
 
   if constexpr (MayBeCurved<Cfg>) {
-    applyInverseJacobianWeight<Cfg>(*transform, mInvJInvPhisAtSources.data());
+    applyInverseJacobianWeight<Cfg>(transform, mInvJInvPhisAtSources.data());
+  }
+}
+
+/**
+ * The material that a source at the point `xiEtaZeta` of the cell at `position` acts on: the one
+ * there, where the material varies inside the cell. A force accelerates the density at its place;
+ * with another one, as the mean of the cell, the body would not get the momentum of the force. A
+ * damaged cell has one density, the mean of its samples, whatever else of it varies.
+ */
+template <typename Cfg>
+model::MaterialOf<Cfg> materialAtSource(LTS::Storage& ltsStorage,
+                                        const seissol::initializer::StoragePosition& position,
+                                        const Eigen::Vector3d& xiEtaZeta) {
+  const auto& ofCell = ltsStorage.lookup<LTS::MaterialData>(Cfg(), position);
+  if constexpr (NodalMaterial<Cfg>) {
+    auto material = seissol::initializer::materialAtPoint<Cfg>(
+        ofCell, ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position), xiEtaZeta);
+    if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Damage) {
+      material.setDensity(ofCell.getDensity());
+    }
+    return material;
+  } else {
+    return ofCell;
   }
 }
 
@@ -561,14 +585,17 @@ auto loadSourceFile(const char* fileName,
         const auto fileIndex = originalIndex[sourceIndex];
 
         sources.simulationIndex[clusterSource] = simulationOf(fileIndex) % Cfg::NumSimulations;
-        computeMInvJInvPhisAtSources<Cfg>(points[fileIndex],
+        const auto transform = seissol::geometry::cellTransformOf(meshIds[sourceIndex], mesh);
+        const Eigen::Vector3d xiEtaZeta = transform->spaceToRef(points[fileIndex]);
+        computeMInvJInvPhisAtSources<Cfg>(xiEtaZeta,
+                                          *transform,
                                           sources.mInvJInvPhisAtSources[clusterSource],
                                           meshIds[sourceIndex],
                                           mesh);
 
         // the material of the simulation of the source, which the copy of the cell holding it has
         const auto position = backmap.get(meshIds[sourceIndex], copies[sourceIndex]);
-        const auto& material = *ltsStorage.lookup<LTS::Material>(position).local;
+        const auto material = materialAtSource<Cfg>(ltsStorage, position, xiEtaZeta);
         file.template transform<Cfg>(sources, sourceIndex, clusterSource, material);
       }
 

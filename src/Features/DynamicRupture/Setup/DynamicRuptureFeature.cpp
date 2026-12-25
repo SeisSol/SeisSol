@@ -284,9 +284,7 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
   }
 }
 
-void DynamicRuptureFeature::startOutputs(double time) {
-  output_->recordInitialPickpointOutput(time);
-}
+void DynamicRuptureFeature::startOutputs(double /*time*/) { output_->startPickpointOutput(); }
 
 void DynamicRuptureFeature::registerCheckpoint(
     io::instance::checkpoint::CheckpointManager& checkpoint, LTS::Storage& cells) {

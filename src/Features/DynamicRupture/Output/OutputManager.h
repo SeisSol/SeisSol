@@ -77,10 +77,10 @@ class OutputManager {
   [[nodiscard]] std::vector<PickpointOutput*> pickpointOutputs();
 
   /**
-   * Records the receivers of all outputs on the fault at the start of the simulation, `time`,
-   * before the first time step; the time steps take the samples after it (see PickpointSampling).
+   * Prepares the receivers of all outputs on the fault for the first time step of the simulation,
+   * which takes their first samples (see PickpointOutput::start).
    */
-  void recordInitialPickpointOutput(double time);
+  void startPickpointOutput();
 
   /** Copies the data of the elementwise output from the device to the host, and waits for it. */
   void gatherElementwiseOutput();

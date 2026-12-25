@@ -460,6 +460,10 @@ PRESETS["periodic324-lts"] = Spec(
     periodic=(True, True, True),
     planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
 )
+# and between free surfaces instead
+PRESETS["box324-lts"] = replace(
+    PRESETS["periodic324-lts"], name="box324-lts", periodic=(False, False, False)
+)
 
 # a fault along the plane between the two groups, for the faults whose sides
 # compute in different configurations

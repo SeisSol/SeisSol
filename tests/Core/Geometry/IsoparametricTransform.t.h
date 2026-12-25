@@ -162,6 +162,42 @@ TEST_CASE("Isoparametric cell transform" * doctest::test_suite("geometry")) {
     }
   }
 
+  SUBCASE("Finds the points of a cell that is curved a lot") {
+    // from the barycenter, the iteration finds two of these points outside of the reference cell,
+    // where the map takes the same values once more
+    const auto lot = IsoparametricTransform::fromEdgeMidpoints(
+        vertices,
+        std::array<VectorT, 6>{
+            0.5 * (vertices[0] + vertices[1]) + VectorT(-0.3, -0.4, -0.4),
+            0.5 * (vertices[0] + vertices[2]) + VectorT(0.2, 0.0, 0.0),
+            0.5 * (vertices[0] + vertices[3]) + VectorT(-0.2, -0.1, 0.0),
+            0.5 * (vertices[1] + vertices[2]) + VectorT(0.3, -0.4, -0.3),
+            0.5 * (vertices[1] + vertices[3]) + VectorT(-0.3, 0.0, 0.0),
+            0.5 * (vertices[2] + vertices[3]) + VectorT(0.2, 0.4, 0.4),
+        });
+    for (const auto& point : IsoparametricTransform::latticeNodes(8)) {
+      REQUIRE(lot.refToSpaceJacobian(point).determinant() > 0);
+      const auto back = lot.findRef(lot.refToSpace(point));
+      REQUIRE(back.has_value());
+      REQUIRE((back.value() - point).norm() == AbsApprox(0.0).epsilon(1e-10));
+    }
+  }
+
+  SUBCASE("Tells where its map does not reach a point") {
+    // the coordinate x is 1 - (1 - xi)^2 at most, which is one
+    const auto folded = IsoparametricTransform::fromEdgeMidpoints(
+        {VectorT(0, 0, 0), VectorT(1, 0, 0), VectorT(0, 1, 0), VectorT(0, 0, 1)},
+        {VectorT(0.75, 0, 0),
+         VectorT(0, 0.5, 0),
+         VectorT(0, 0, 0.5),
+         VectorT(0.5, 0.5, 0),
+         VectorT(0.5, 0, 0.5),
+         VectorT(0, 0.5, 0.5)});
+    REQUIRE((folded.findRef(VectorT(0.75, 0, 0)).value() - VectorT(0.5, 0, 0)).norm() ==
+            AbsApprox(0.0).epsilon(1e-10));
+    REQUIRE_FALSE(folded.findRef(VectorT(2, 0, 0)).has_value());
+  }
+
   SUBCASE("Stays accurate for cells far away from the origin") {
     const auto shift = VectorT(5e5, 5e5, 0.0);
     const auto far = wellShaped(shift);

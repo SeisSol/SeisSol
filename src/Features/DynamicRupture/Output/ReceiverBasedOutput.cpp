@@ -269,7 +269,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
   const auto timeCoeffs = kernels::timeBasis<Cfg>().point(indt, dt);
   const double positionInStep = dt > 0 ? std::clamp(indt / dt, 0.0, 1.0) : 1.0;
-  const bool initialSample = outputData->initialSample;
 
   return [this,
           outputData,
@@ -281,7 +280,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           dt,
           indt,
           positionInStep,
-          initialSample,
           frictionTime](std::size_t faceId) {
     constexpr auto Variant = configIdOf<Cfg>();
 
@@ -362,9 +360,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         if (config == Variant) {
           kernels::Time<Cfg> timeKernel;
           timeKernel.evaluateTrace(timeCoeffs, static_cast<const real*>(derivatives), trace);
-        } else if (!initialSample) {
-          // before the first step, no cell has written a trace, from which a background stress
-          // could be taken off
+        } else {
           kernels::faultTraceAtTime<Cfg>(config, indt, dt, derivatives, data, trace);
         }
       };

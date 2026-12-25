@@ -67,6 +67,9 @@ class DynamicRuptureCluster : public FaceCluster {
 
   ~DynamicRuptureCluster() override = default;
 
+  /// (the receivers on the fault take their first sample there)
+  void setTime(double time) override;
+
   void finalize() override;
 
   protected:

@@ -8,15 +8,25 @@
 #include <doctest.h>
 
 #include "Config.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Filesystem.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/GmshNodes.h"
+#include "Core/Geometry/IsoparametricTransform.h"
+#include "Core/Geometry/PointMapper.h"
 #include "Simulation/Preflight.h"
+#include "Simulation/PreflightMesh.h"
 #include "TestHelper.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
+#include <Eigen/Dense>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <hdf5.h>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -186,6 +196,82 @@ TEST_CASE("An error stops the check, and its report says which and where" *
   std::filesystem::remove_all(directory);
 }
 #endif
+
+TEST_CASE("The check of a run finds the points in curved cells" *
+          doctest::test_suite("initializer")) {
+  using geometry::CellTransform;
+  // (without curved cells in the build, the run refuses the mesh)
+  if constexpr (BuildCurvilinear) {
+    for (const auto* mesh : {"Testing/cube2-o2-permuted.h5", "Testing/cube2-o3.h5"}) {
+      const auto path = tpath(mesh);
+      CAPTURE(path);
+      const hid_t file = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+      REQUIRE(file >= 0);
+      const auto read = [&]<typename T>(const char* name, hid_t type, std::vector<T>& values) {
+        const hid_t dataset = H5Dopen2(file, name, H5P_DEFAULT);
+        const hid_t space = H5Dget_space(dataset);
+        values.resize(static_cast<std::size_t>(H5Sget_simple_extent_npoints(space)));
+        CHECK(H5Dread(dataset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()) >= 0);
+        H5Sclose(space);
+        H5Dclose(dataset);
+      };
+      std::vector<double> vertices;
+      std::vector<std::uint64_t> connect;
+      std::vector<std::uint8_t> orders;
+      std::vector<std::uint64_t> offsets;
+      std::vector<double> others;
+      read("/geometry", H5T_NATIVE_DOUBLE, vertices);
+      read("/connect", H5T_NATIVE_UINT64, connect);
+      read("/order", H5T_NATIVE_UINT8, orders);
+      read("/geometry_ho_offsets", H5T_NATIVE_UINT64, offsets);
+      read("/geometry_ho", H5T_NATIVE_DOUBLE, others);
+      H5Fclose(file);
+
+      initializer::meshscan::MeshScanSettings settings;
+      settings.file = path;
+      settings.displacement = {3, -4, 5};
+      settings.scaling = Eigen::Vector3d(100, 50, 200).asDiagonal();
+      // the cells in several parts, whose nodes start within those of the file
+      settings.chunk = 7;
+
+      // points of every cell, close to its faces as well
+      initializer::meshscan::CellPoints receivers;
+      std::vector<std::size_t> cells;
+      for (std::size_t cell = 0; cell < orders.size(); ++cell) {
+        std::array<CellTransform::VectorEigenT, Cell::NumVertices> corners;
+        for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+          corners[k] = CellTransform::VectorEigenT(
+              &vertices[Cell::Dim * connect[Cell::NumVertices * cell + k]]);
+        }
+        const geometry::IsoparametricTransform map(
+            orders[cell],
+            geometry::latticeNodesFromGmsh(
+                orders[cell], orders[cell], corners, &others[offsets[cell]], {0, 1, 2, 3}));
+        for (const auto& point : {CellTransform::VectorEigenT(0.25, 0.25, 0.25),
+                                  CellTransform::VectorEigenT(0.001, 0.4, 0.3),
+                                  CellTransform::VectorEigenT(0.3, 0.001, 0.4),
+                                  CellTransform::VectorEigenT(0.4, 0.3, 0.001),
+                                  CellTransform::VectorEigenT(0.299, 0.4, 0.3)}) {
+          receivers.points.emplace_back(settings.scaling *
+                                        (map.refToSpace(point) + settings.displacement));
+          cells.push_back(cell);
+        }
+      }
+      receivers.tolerance = initializer::ReceiverTolerance;
+      auto sources = receivers;
+      sources.tolerance = initializer::SourceTolerance;
+      initializer::meshscan::FaultPoints faultReceivers;
+      initializer::meshscan::scanMesh(settings, receivers, sources, faultReceivers);
+
+      std::size_t missed = 0;
+      for (std::size_t i = 0; i < cells.size(); ++i) {
+        missed += receivers.found[i].cell == cells[i] ? 0 : 1;
+        missed += sources.found[i].cell == cells[i] ? 0 : 1;
+      }
+      CHECK(missed == 0);
+    }
+  }
+}
 
 TEST_CASE("The check of a run finds the receivers that lie in no cell" *
           doctest::test_suite("initializer")) {

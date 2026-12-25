@@ -99,6 +99,10 @@ same problem in another form:
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
 
+``bitwise-rupture-lsw-edges-mpi4``
+   Receivers at the vertices and on the edges of the faces of a fault belong to the same
+   faces on four ranks as on one, although several ranks hold faces there.
+
 ``bitwise-*-restart``, ``bitwise-interaction-restart-*``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
@@ -106,6 +110,10 @@ same problem in another form:
    So is a run whose cells compute in two configurations, continued on two ranks,
    also with a fault between the two, and one with a fault that computes partly in
    a companion of its configuration.
+   The on-fault receivers start new files at the checkpoint. Their first sample
+   evaluates its wave field, for which the run without a restart has the
+   prediction of the step before: these two agree up to the error of the method,
+   and all later samples are the same.
 
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
@@ -113,8 +121,8 @@ does, would magnify a difference by rounding beyond any bound. Where a column
 holds nothing but rounding, as those of the shear stresses in a fluid, it is
 the largest value of the whole vector or tensor (``SCALE vector``).
 
-The outputs of the wave field and of the free surface
------------------------------------------------------
+The outputs of the wave field, of the free surface and of the fault
+-------------------------------------------------------------------
 
 The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
 ``output-box48-lts`` write each of the two outputs twice, as values per cell of
@@ -135,6 +143,25 @@ the start of a time step only weakly, and the receivers sample the predictor.
 With local time stepping, a cell adds up its own, wider time steps, so the time
 integrals agree to the first order in the time step only. A quantity that the
 receivers record and no output holds is an error as well.
+
+``output-mat48-bent`` does the same on curved cells between curved free surfaces, for the
+nodal values: the receivers are at the points that the map of a cell gives the nodes. So
+the case holds the search for the cell of a receiver, the place of the points of the
+outputs and the values there against each other. ``patchwork-outputs-*`` do it in runs in
+several configurations (see :ref:`patchworks`): a cell writes what its material has, and
+NaN for the quantities of the others.
+
+``output-matfault48``, ``output-matfault48-restart`` and ``output-matfault48-bent-mpi3`` hold the
+output of the whole fault (``Elementwise``), as nodal values of the degree 8, against on-fault
+receivers at all nodes inside the faces of the fault while it ruptures (``run_case.py
+fault-outputs``); the last one on a curved fault, for whose receivers three ranks look for the
+face. What the friction law keeps agrees to rounding. As to what takes the wave field, as the
+tractions do, the output evaluates the unknowns at the end of a time step, and a receiver the
+prediction of the step that ends there: these agree up to the error of the method, and to rounding
+at the start of the run and at the checkpoint that it went on from, where the receivers evaluate
+the unknowns too (but for poroelastic cells, whose predictor meets them only weakly, and for damaged
+ones, up to the error of the expansion in time that their stress has over a step).
+``patchwork-fault-outputs-*`` do it for a fault between several configurations.
 
 Several configurations in one run
 ---------------------------------
@@ -297,6 +324,8 @@ the bits of a run on four ranks, with curved faces between them, against one on 
 ``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
 solution (:doc:`verification-exact-solutions`).
 
+.. _patchworks:
+
 Patchworks
 ----------
 
@@ -333,6 +362,24 @@ double precision alone, which leave less room for an error than all of them (``-
    varies inside them, and between damaged cells with different steps (see :doc:`damage`),
    the momentum is kept up to an error of the method, which is larger than that of
    rounding.
+
+``patchwork-sources-*``
+   The same with a point source in every cell but the porous ones (``run_case.py run
+   --sources``), each a force and a moment of a size of its own, anywhere in its cell: the
+   momentum grows by the impulse of the forces, and by nothing else, whether the cell is
+   curved and however its material varies inside it.
+
+``patchwork-outputs-*``
+   The outputs of the wave field and of the free surface of that state between free
+   surfaces, against receivers at their points, as in ``output-box48``: from one run,
+   continued from a checkpoint (``-restart``), and on curved cells and three ranks
+   (``-bent-mpi3``).
+
+``patchwork-fault-outputs-*``
+   A fault between solids of all configurations that ruptures in that state: its output as a
+   whole against on-fault receivers, as in ``output-matfault48``, from one run, continued from a
+   checkpoint (``-restart``), and on three ranks with curved cells (``-bent-mpi3``) and with
+   media that vary inside the cells (``-varying-mpi3``).
 
 ``patchwork-alone`` and ``patchwork-companions``
    The same state in every configuration by itself, held to the same balances, which so hold

@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <utils/logger.h>
 #include <vector>
 
@@ -52,29 +53,58 @@ auto CellTransform::spaceToRefJacobian(const VectorEigenT& input) const -> Matri
 }
 
 auto CellTransform::spaceToRef(const VectorEigenT& input) const -> VectorEigenT {
+  const auto found = findRef(input);
+  if (!found.has_value()) {
+    logError() << "The map of a cell does not reach the point" << input
+               << "as far as Newton's method can tell.";
+  }
+  return found.value();
+}
+
+auto CellTransform::findRef(const VectorEigenT& input) const -> std::optional<VectorEigenT> {
   // in the general case... we need to invert a function. So... Newton.
   // we want: f(y) = x; or: f(y) - x = 0
-
-  // start at the barycenter of the reference cell, so that the first iterate is inside the cell
-  auto iterate = VectorEigenT(Cell::ReferenceBarycenter.data());
 
   // The residual lives in space coordinates, hence the tolerance has to scale with them. It
   // scales with the round-off of the map, not more: a cell far away from the origin is small
   // compared to its coordinates, and a looser bound would leave the reference coordinate off by
   // that ratio.
   const double eps = 64 * std::numeric_limits<double>::epsilon() * (1.0 + input.norm());
-  constexpr std::size_t Tries = 100;
-  for (std::size_t i = 0; i < Tries; ++i) {
-    const VectorEigenT residual = refToSpace(iterate) - input;
-    if (residual.norm() < eps) {
-      return iterate;
+  const auto iterateFrom = [&](VectorEigenT iterate) -> std::optional<VectorEigenT> {
+    constexpr std::size_t Tries = 100;
+    for (std::size_t i = 0; i < Tries && iterate.allFinite(); ++i) {
+      const VectorEigenT residual = refToSpace(iterate) - input;
+      if (residual.norm() < eps) {
+        return iterate;
+      }
+      iterate -= refToSpaceJacobian(iterate).fullPivLu().solve(residual).eval();
     }
-    iterate -= refToSpaceJacobian(iterate).fullPivLu().solve(residual).eval();
-  }
+    return {};
+  };
 
-  logError() << "Root finding failed for" << input << "after" << Tries
-             << "iterations. Last iterate:" << iterate << "giving" << refToSpace(iterate);
-  return iterate;
+  // start at the barycenter of the reference cell, so that the first iterate is inside the cell
+  const auto center = VectorEigenT(Cell::ReferenceBarycenter.data());
+  auto found = iterateFrom(center);
+
+  // The map of a cell that is curved a lot can lead the iteration to a point outside, or astray,
+  // also where the cell has the point. Then a start closer to it, next to one of the vertices,
+  // finds it.
+  const auto inCell = [](const std::optional<VectorEigenT>& point) {
+    constexpr double RoundOff = 1e-9;
+    return point.has_value() && point->minCoeff() >= -RoundOff && point->sum() <= 1 + RoundOff;
+  };
+  constexpr double ToVertex = 0.6;
+  for (std::size_t vertex = 0; vertex < Cell::NumVertices && !inCell(found); ++vertex) {
+    VectorEigenT start = (1 - ToVertex) * center;
+    if (vertex > 0) {
+      start(static_cast<Eigen::Index>(vertex - 1)) += ToVertex;
+    }
+    const auto next = iterateFrom(start);
+    if (inCell(next) || !found.has_value()) {
+      found = next;
+    }
+  }
+  return found;
 }
 
 void AffineTransform::setup(const std::array<VectorEigenT, Cell::NumVertices>& vertices) {
@@ -127,9 +157,9 @@ auto AffineTransform::fromMeshCell(std::size_t id, const MeshReader& mesh) -> Af
   return AffineTransform(vertices);
 }
 
-auto AffineTransform::spaceToRef(const VectorEigenT& input) const -> VectorEigenT {
+auto AffineTransform::findRef(const VectorEigenT& input) const -> std::optional<VectorEigenT> {
   // solving is both cheaper and more accurate than forming an explicit inverse
-  return factorization().solve(input - offset_);
+  return VectorEigenT(factorization().solve(input - offset_));
 }
 
 } // namespace seissol::geometry

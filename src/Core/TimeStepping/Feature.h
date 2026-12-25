@@ -122,8 +122,8 @@ class Feature {
   /// sets up the outputs of the feature, besides those of the wave propagation
   virtual void initOutputs(const OutputSetup& /*setup*/) {}
 
-  /// starts the outputs of the feature with the simulation, at the time `time` (the end of the
-  /// checkpoint the run starts from, if any), e.g. with their first samples
+  /// starts the outputs of the feature with the simulation, at the time `time` (that of the
+  /// checkpoint the run starts from, if any), before the first time step
   virtual void startOutputs(double /*time*/) {}
 
   /// registers what the checkpoints hold of the feature in `checkpoint`, after the variables of

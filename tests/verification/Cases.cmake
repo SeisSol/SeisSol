@@ -110,6 +110,14 @@ seissol_add_output_check(
     SINGLE_TOLERANCE 0.1
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     LABELS "smoke;lts")
+# on curved cells, inside and at a free surface that is curved
+seissol_add_output_check(
+    NAME output-mat48-bent
+    MESH mat48-bent
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} variant=curved
+    LABELS "smoke;curved")
 
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
@@ -917,6 +925,18 @@ seissol_add_comparison(
     SIMULATIONS ${SEISSOL_COPIES_SECOND}
     LABELS "bitwise;source;copies")
 
+# a source of every cell, in each material and in the companions of its configurations
+seissol_add_with_companions(
+    NAME source-periodic162
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 20
+    SET ${SEISSOL_ZERO_STATE}
+    SOURCES 0123456789
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:1e-12"
+    LABELS "smoke;source")
+
 
 # ---------------------------------------------------------------------------
 # Several configurations in one run. ConfigMap puts the cells beyond the split
@@ -1662,6 +1682,173 @@ foreach (members all double)
           LABELS interaction patchwork)
     endif()
   endforeach()
+
+  # The same with a point source in every cell but the porous ones, where a force acts on the
+  # velocity rather than the momentum: what the media get is the impulse of the forces, wherever in
+  # a cell they act, whether it is curved, and however its material varies inside it.
+  foreach (case lts bent varying lts-mpi3 varying-mpi3)
+    set(preset periodic324-lts)
+    set(options "")
+    set(varying "")
+    set(bound ${tolerance})
+    if (case MATCHES "^bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset periodic324-lts-bent)
+      set(bound 1e-4)
+    elseif (case MATCHES "^varying")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(preset periodic324-lts${bent})
+      set(varying -varying)
+      set(bound 1e-4)
+    elseif (members STREQUAL "double" AND configs MATCHES "damage")
+      # (see patchwork-balance; the jumps are larger around the sources)
+      set(bound 2e-6)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    seissol_add_patchwork(
+        NAME patchwork-sources-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        ${SEISSOL_PATCHWORK_ENERGIES}
+        ${SEISSOL_PATCHWORK_LTS}
+        SOURCES 1256
+        ${options}
+        LABELS source)
+    if (case MATCHES "(.*)-mpi3$")
+      seissol_add_comparison(
+          NAME bitwise-patchwork-sources-${case}-${members}
+          REFERENCE patchwork-sources-${CMAKE_MATCH_1}-${members}
+          CANDIDATE patchwork-sources-${case}-${members}
+          TOLERANCE 0
+          LABELS bitwise interaction patchwork source mpi)
+    else()
+      seissol_add_case_check(
+          NAME patchwork-sources-${case}-${members}
+          MESH ${preset}
+          KIND balance
+          CHECK balance
+          ARGS --tolerance ${bound}
+          LABELS interaction patchwork source)
+    endif()
+  endforeach()
+
+  # what the outputs hold in cells of every material, order and precision
+  foreach (case outputs outputs-restart outputs-bent-mpi3)
+    set(preset box324-lts)
+    set(options "")
+    if (case MATCHES "bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset box324-lts-bent)
+    endif()
+    if (case MATCHES "restart$")
+      list(APPEND options RESTART 8)
+    elseif (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    set(bound 1e-10)
+    if (members STREQUAL "all")
+      set(bound 1e-4)
+    endif()
+    seissol_add_output_check(
+        NAME patchwork-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}-outputs
+        PRESET ${preset}
+        MATERIAL material-patchwork.yaml
+        STATE inicondition-patchwork.yaml
+        TOLERANCE ${bound}
+        SINGLE_TOLERANCE ${bound}
+        ${options}
+        LABELS "interaction;patchwork")
+  endforeach()
+
+  # and what the output of a fault between them holds, all of which ruptures (see output-matfault48)
+  set(porous "")
+  if (fault MATCHES "poroelastic")
+    set(porous "-porous")
+  endif()
+  # enough for the orders up to 6
+  set(degree 5)
+  if (fault MATCHES "-o[78]-")
+    set(degree 8)
+  endif()
+  set(bound 1e-10)
+  if (members STREQUAL "all")
+    set(bound 1e-4)
+  elseif (fault MATCHES "damage")
+    # (the traction of a damaged cell has an expansion in time of its own over a step, which meets
+    # that of the unknowns at its start up to the error of the expansion)
+    set(bound 1e-6)
+  endif()
+  list(LENGTH fault length)
+  foreach (case "" -restart -bent-mpi3 -varying-mpi3)
+    if (length LESS 2)
+      break()
+    endif()
+    set(preset fault324-lts)
+    set(options "")
+    set(varying "")
+    if (case STREQUAL "-varying-mpi3")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(varying -varying)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+      if (CURVILINEAR)
+        set(preset periodic324-lts-fault-bent)
+      elseif (case MATCHES "bent")
+        continue()
+      endif()
+    elseif (case MATCHES "restart$")
+      list(APPEND options RESTART 16)
+    endif()
+    set(name patchwork-fault-outputs${case}-${members})
+    seissol_add_patchwork(
+        NAME ${name}
+        CONFIGS ${fault}
+        MESHES ${members}-fault
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        STEPS 32
+        ${options}
+        PARAMETERS rupture.par
+        FILES fault-lsw${porous}.yaml
+        OUTPUT_POINTS ${degree}
+        SET "Output.RFileName='receiver.dat'"
+            "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+            "DynamicRupture.t_0=2.44140625e-04"
+            "DynamicRupture.OutputPointType=5"
+            "Elementwise.vtkorder=${degree}"
+            "Elementwise.printtimeinterval_sec=1.220703125e-04"
+            "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+            "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+        ACTIVITY "SRs|SRd:1e-3"
+        LABELS dr)
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${preset}
+        KIND outputs
+        CHECK fault-outputs
+        ARGS --tolerance-double ${bound} --tolerance-single ${bound} --tolerance-method 0.1
+             --tolerance-weak-start 0.02
+        LABELS interaction patchwork dr)
+  endforeach()
 endforeach()
 
 # Every configuration by itself, in its two media: the balances hold whatever the faces between them
@@ -2006,6 +2193,71 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# Receivers at the vertices and on the edges of the faces of the fault: each belongs to one of the
+# faces there, on whichever ranks these are, and to the same one on any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_rupture(NAME rupture-lsw-edges-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
+                      SET "Pickpoint.PPFileName='faultreceiver-edges.dat'"
+                      FILES faultreceiver-edges.dat NO_SNAPSHOT
+                      LABELS mpi)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-edges-mpi4
+    REFERENCE rupture-lsw-edges-mpi1
+    CANDIDATE rupture-lsw-edges-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
+# The output of the whole fault, as nodal values, against on-fault receivers at all inner nodes of
+# it: what both record while a fault ruptures under a state without any symmetry. From one run, from
+# one that went on from a checkpoint, and on curved cells and three ranks.
+set(porous "")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic")
+  set(porous "-porous")
+endif()
+foreach (run "" -restart -bent-mpi3)
+  set(name output-matfault48${run})
+  set(mesh matfault48)
+  set(options STEPS 32)
+  if (run STREQUAL "-restart")
+    list(APPEND options RESTART 16)
+  elseif (run STREQUAL "-bent-mpi3")
+    if (NOT CURVILINEAR)
+      continue()
+    endif()
+    set(mesh matfault48-bent)
+    # (the step that the orders 7 and 8 take there)
+    set(options STEPS 64 TIMESTEP 3.0517578125e-05 RANKS 3)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      ${options}
+      PARAMETERS rupture.par
+      FILES fault-lsw${porous}.yaml inicondition-patchwork.yaml
+      OUTPUT_POINTS 8
+      REQUIRE "equations=elastic|anisotropic|viscoelastic|poroelastic|damage"
+      SET "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+          "DynamicRupture.OutputPointType=5"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-patchwork.yaml'"
+          "Elementwise.vtkorder=8"
+          "Elementwise.printtimeinterval_sec=4.8828125e-04"
+          "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+          "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "smoke;output;dr")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND outputs
+      CHECK fault-outputs
+      ARGS --tolerance-double 1e-11 --tolerance-single 1e-4 --tolerance-method 0.1
+           --tolerance-weak-start 0.03
+      LABELS "output;dr")
+endforeach()
+
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
@@ -2133,8 +2385,9 @@ seissol_add_comparison(
 # Stage 1: restart from a checkpoint. A restart in the middle of a rupture has
 # to go on as the run does without one: the state of the fault and of the
 # cells comes from the checkpoint. A restart continues the files of the volume
-# receivers but starts those of the on-fault receivers anew, so the volume
-# receivers, which see the rupture radiate, are compared.
+# receivers but starts those of the on-fault receivers anew, with a sample at
+# its time: the wave field of the checkpoint, where the run without a restart
+# has the prediction of the step before (RESTARTED).
 # ---------------------------------------------------------------------------
 
 # Without a fault, a checkpoint still has the datasets of the state of a fault;
@@ -2162,7 +2415,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 # Rate and state with thermal pressurization carries more of the state of a
 # fault through a checkpoint: the state variable, the convergence of its
@@ -2175,7 +2428,7 @@ seissol_add_comparison(
     REFERENCE rupture-rs-fvw-tp
     CANDIDATE rupture-rs-fvw-tp-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr")
 
 # A companion of a configuration (MATERIAL_NODAL, CURVILINEAR) holds its cells
@@ -2195,7 +2448,7 @@ foreach (variant nodal curved)
       REFERENCE ${name}
       CANDIDATE ${name}-restart
       TOLERANCE 0
-      RECEIVERS volume
+      RESTARTED 0.5
       LABELS "bitwise;restart;dr")
 endforeach()
 
@@ -2214,7 +2467,7 @@ seissol_add_comparison(
     REFERENCE rupture-lsw-copies
     CANDIDATE rupture-lsw-copies-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;copies;restart;dr")
 seissol_add_rupture(NAME rupture-lsw-copies-restart-fused FL 16 FAULT fault-lsw.yaml
                     SET "equations.SimCount=${SEISSOL_COPIES_SIMULATIONS}" RESTART 32
@@ -2730,7 +2983,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       REFERENCE ${name}
       CANDIDATE ${name}-restart
       TOLERANCE 0
-      RECEIVERS volume
+      RESTARTED 0.5
       LABELS "bitwise;restart;dr;interaction")
   # (the points of Stroud's rule move with the numbering of a face, see fault48-relabel)
   seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
@@ -3521,7 +3774,7 @@ seissol_add_comparison(
     REFERENCE damage-fault1d-background-held
     CANDIDATE damage-fault1d-background-held-restart
     TOLERANCE 0
-    RECEIVERS volume
+    RESTARTED 0.5
     LABELS "bitwise;restart;dr;damage")
 
 # The rupture of fault-lsw.yaml through a solid that it damages, on one rank and on four, with the

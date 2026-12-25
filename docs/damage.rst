@@ -480,7 +480,8 @@ with the larger step with the larger of the two bounds that its neighbor had
 meanwhile. So the two hand each other the same only up to the change of these
 bounds from one step to the next times the jump at the face: in
 ``patchwork-balance-lts-*`` (see :doc:`verification-suite`), some 1e-8 of the
-momentum within 128 steps. With one step for all cells it is kept to rounding,
+momentum within 128 steps, and 3e-7 with a point source in every cell, around
+which the jumps are larger. With one step for all cells it is kept to rounding,
 and so it is as long as the solid is undamaged, whose wave speeds do not depend
 on its strain.
 
