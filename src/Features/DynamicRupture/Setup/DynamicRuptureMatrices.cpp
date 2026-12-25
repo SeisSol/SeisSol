@@ -1028,7 +1028,7 @@ void setFaultLift(
   } else if constexpr (PointwiseFaultFlux<Cfg>) {
     // a damaged cell that may be curved: the two scales of each point, with its rotation
     setScaledPointwiseFaultFlux<Cfg>(
-        target, face.rotationOutOfFault.data(), face.scales[side], atPoints);
+        target, face.rotationOutOfFault.data(), face.scales[side], ofCell.getDensity());
   } else {
     static_assert(!MayBeCurved<Cfg>, "one matrix per side lifts from a plane face");
     setMatrixFaultFlux<Cfg>(target,

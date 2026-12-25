@@ -329,9 +329,10 @@ double precision alone, which leave less room for an error than all of them (``-
    solution. But whatever it does, it keeps its momentum, since the two cells of a face hand
    each other what they get, and the energy that the media store never grows
    (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
-   bits of the one on one. On curved faces between two orders and in cells whose material
-   varies inside them, the momentum is kept up to an error of the method, which is larger
-   than that of rounding.
+   bits of the one on one. On curved faces between two orders, in cells whose material
+   varies inside them, and between damaged cells with different steps (see :doc:`damage`),
+   the momentum is kept up to an error of the method, which is larger than that of
+   rounding.
 
 ``patchwork-alone`` and ``patchwork-companions``
    The same state in every configuration by itself, held to the same balances, which so hold

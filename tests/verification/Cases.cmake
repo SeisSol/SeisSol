@@ -1437,7 +1437,8 @@ endif()
 # On a curved face between two orders, each side integrates its flux at points of its own, so that
 # the momentum is kept up to the error of these rules only, of which the case takes a multiple. So
 # is that of a cell whose material varies inside it, since such a cell applies the inverse of its
-# mass matrix up to a weight.
+# mass matrix up to a weight, and that of damaged cells with different steps, each of which scales
+# the dissipation of a face with a bound of the wave speeds in its own step.
 # ---------------------------------------------------------------------------
 
 set(double "")
@@ -1627,6 +1628,9 @@ foreach (members all double)
       set(preset periodic324-lts${bent})
       set(varying -varying)
       set(bound 1e-4)
+    elseif (members STREQUAL "double" AND configs MATCHES "damage")
+      # (the bounds of the wave speeds of a damaged cell are those of its own step)
+      set(bound 1e-6)
     endif()
     if (case MATCHES "mpi3$")
       list(APPEND options RANKS 3)

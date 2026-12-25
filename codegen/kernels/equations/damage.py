@@ -2148,11 +2148,12 @@ class DamageADERDG(NonLinearCK):
         the imposed traction over the density into the momentum rows. On a
         curved face the frame and the scale turn from point to point, so the
         face carries the two scales of each point -- the surface Jacobian there
-        for the velocity, and the same over the density for the traction --
-        with its rotation per point, and the two structures are constants (see
-        the codegen dynamic_rupture.py, pointwiseLift). No inverse Jacobian
-        determinant: the cell is weight-adjusted with it after its faces have
-        lifted (damageWeightAdjust).
+        for the velocity, and the same over the density of the cell for the
+        traction, as in its volume and on its other faces -- with its rotation
+        per point, and the two structures are constants (see the codegen
+        dynamic_rupture.py, pointwiseLift). No inverse Jacobian determinant:
+        the cell is weight-adjusted with it after its faces have lifted
+        (damageWeightAdjust).
         """
         if not self.curvedCells:
             return None
@@ -2194,7 +2195,8 @@ class DamageADERDG(NonLinearCK):
 
     def pointwiseFaultFluxCount(self):
         """The scale of a point for the velocity, and the same over the density
-        for the traction, where a fault face carries its lift per point."""
+        of the cell for the traction, where a fault face carries its lift per
+        point."""
         return 2 if self.curvedCells else 0
 
     def fluxSolverStatements(self, fluxScale, normal):

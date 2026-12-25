@@ -473,7 +473,16 @@ periodic box the difference between a run with global time stepping and one at
 a cluster ratio of two agrees with the linear solver's own difference to within
 ten percent, and both fall at first order in the timestep. The second expansion
 is therefore not what limits it -- the clustered scheme is, for either
-material.
+material. One thing a linear material keeps and a damaged one does not: the
+momentum across a face between two clusters, to rounding. Each cell scales the
+dissipation of its flux with a bound of the wave speeds over a step, the one
+with the larger step with the larger of the two bounds that its neighbor had
+meanwhile. So the two hand each other the same only up to the change of these
+bounds from one step to the next times the jump at the face: in
+``patchwork-balance-lts-*`` (see :doc:`verification-suite`), some 1e-8 of the
+momentum within 128 steps. With one step for all cells it is kept to rounding,
+and so it is as long as the solid is undamaged, whose wave speeds do not depend
+on its strain.
 
 *Other materials* can surround a damaged region, so that only the cells that
 need the rheology pay for it (a damaged cell costs several times an elastic
