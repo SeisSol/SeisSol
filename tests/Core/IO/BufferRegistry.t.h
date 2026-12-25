@@ -177,6 +177,32 @@ TEST_CASE("IO/BufferRegistry: a pass-through buffer keeps the id of its pointer"
   CHECK(allocator.calls.back().size == data.size() * 2);
 }
 
+TEST_CASE("IO/BufferRegistry: a source without data may point to those of another one" *
+          doctest::test_suite("io")) {
+  RecordingAllocator allocator;
+  BufferRegistry registry(allocator);
+
+  // as the cells of two configurations, which follow each other, if there are none of the first
+  std::vector<char> data(32);
+  std::vector<int> first;
+  for (int step = 0; step < 2; ++step) {
+    auto plan = planOf({WriteBuffer::create(data.data(), 0),
+                        WriteBuffer::create(data.data(), data.size()),
+                        WriteBuffer::create(data.data() + data.size(), 0)});
+    const auto ids = registry.assign(plan);
+    REQUIRE(ids.size() == 3);
+    CHECK(ids[0] == ids[2]);
+    CHECK(ids[0] != ids[1]);
+    CHECK(allocator.bufferSize(ids[0]) == 0);
+    CHECK(allocator.bufferSize(ids[1]) == data.size());
+    if (step == 0) {
+      first = ids;
+    }
+    CHECK(ids == first);
+  }
+  CHECK(allocator.calls.size() == 2);
+}
+
 TEST_CASE("IO/BufferRegistry: one source used twice gets one id" * doctest::test_suite("io")) {
   RecordingAllocator allocator;
   BufferRegistry registry(allocator);

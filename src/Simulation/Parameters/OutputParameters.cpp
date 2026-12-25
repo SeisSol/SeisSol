@@ -838,10 +838,6 @@ OutputParameters readOutputParameters(ParameterReader* baseReader,
       reader->readWithDefault("vertexweightoutput", defaults.vertexWeightOutput);
 
   const auto checkpoint = readCheckpointParameters(baseReader);
-  if (checkpoint.has_value() && configs.size() > 1) {
-    logError() << "Checkpoints are not supported yet for runs whose cells compute in several "
-                  "configurations.";
-  }
   const auto energy = readEnergyParameters(baseReader);
 
   // the outputs as the parameter file has always given them, each named as the files it has always

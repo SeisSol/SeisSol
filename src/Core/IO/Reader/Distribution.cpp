@@ -267,7 +267,8 @@ void Distributor::setup(const std::vector<std::size_t>& sourceIds,
       }
       if (iSource == intermediateSource.size() || intermediateSource[iSource].first != id) {
         logError() << "There is no data for the ID" << id
-                   << "; the data may belong to another mesh.";
+                   << "; the data may belong to another mesh, or to a run whose cells compute in "
+                      "other configurations.";
       }
       targetToSourceRankMap[i] = {intermediateSource[iSource], intermediateTarget[i].second};
       sourceToTargetRankMap[i] = {intermediateTarget[i], intermediateSource[iSource].second};

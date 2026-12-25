@@ -846,7 +846,50 @@ foreach (pair
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+  # A checkpoint holds the cells of both configurations, here of two ranks; of one rank for a medium
+  # in two orders, whose planar wave takes the material of the first cell on a rank.
+  string(REGEX REPLACE "-.*" "" medium ${near})
+  set(ranks 2)
+  if (far MATCHES "^${medium}-")
+    set(ranks 1)
+  endif()
+  seissol_add_minitest(
+      NAME interaction-restart-${near}-${far}
+      ${interaction}
+      RANKS ${ranks}
+      RESTART 10
+      ACTIVITY "v1:1e-12"
+      LABELS "smoke;interaction;restart")
+  seissol_add_comparison(
+      NAME bitwise-interaction-restart-${near}-${far}
+      REFERENCE interaction-${near}-${far}
+      CANDIDATE interaction-restart-${near}-${far}
+      TOLERANCE 0
+      LABELS "bitwise;interaction;restart")
 endforeach()
+
+# Such a run restarts in the same configurations only, and each cell in the one that it had: neither
+# in one of the two, nor with the two exchanged.
+set(SEISSOL_INTERACTION_RESTART
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-solid.yaml
+    STEPS 20
+    RESTART 10
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+    LABELS "smoke;interaction;restart")
+seissol_add_minitest(
+    NAME reject-interaction-restart-one
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.ConfigMap=''"
+    EXPECT_FAILURE "unless both compute in one only, they need to be the same")
+seissol_add_minitest(
+    NAME reject-interaction-restart-exchanged
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.Configuration='elastic-o4-f64'"
+                "equations.ConfigMap='2:elastic-o6-f64'"
+    EXPECT_FAILURE "There is no data for the ID")
 
 # The solid of material-interaction-solid-uniform.yaml is isotropic, also as the stiffness tensor
 # that an anisotropic configuration reads: with the far half anisotropic, the run solves the same
