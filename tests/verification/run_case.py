@@ -1308,6 +1308,8 @@ def _command_run(args):
     # case may override it; elsewhere it is not even part of the inputs
     anelastic = args.set_anelastic if int(capabilities.get("mechanisms", 0)) > 0 else []
     overrides = [entry.format(**substitutions) for entry in anelastic + args.set]
+    if args.config_map:
+        overrides.append(f"equations.ConfigMap='{'; '.join(args.config_map)}'")
     restart_overrides = [entry.format(**substitutions) for entry in args.restart_set]
     missing = [name for name in files if not (case_dir / name).exists()]
     if missing:
@@ -4130,6 +4132,80 @@ def _command_waves(args):
     return 1 if problems else 0
 
 
+# what the media of a run store of the energy of their waves, as the energy output names it
+STORED_ENERGIES = (
+    "elastic_kinetic_energy",
+    "elastic_strain_energy",
+    "anelastic_strain_energy",
+    "acoustic_kinetic_energy",
+    "acoustic_potential_energy",
+    "anelastic_potential_energy",
+    "poroelastic_kinetic_energy",
+    "poroelastic_strain_energy",
+)
+
+
+def _command_balance(args):
+    """Hold the energy output of a case on a periodic mesh to the balances of its
+    whole, whatever its state: the momentum stays, since the two cells of a face
+    exchange what they get from each other, and the energy that the media store
+    never grows, since no flux adds any. The change of the momentum is relative
+    to the largest of its components, the growth of the energy, from one output
+    to the next, to the energy at the start."""
+    import numpy as np
+
+    result = {"name": f"balance-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    prefix = Path(parameters.get("Output", "OutputFile"))
+    path = energy_file(work / prefix.parent, prefix.name)
+    if not path.exists():
+        raise SystemExit("the case wrote no energies")
+    energies = read_energies(path)
+    worst = {"momentum": 0.0, "growth": 0.0}
+    for simulation in sorted({simulation for _, simulation in energies}):
+        momentum = np.array(
+            [energies[(f"momentum{axis}", simulation)][1] for axis in "XYZ"]
+        )
+        energy = sum(
+            np.array(energies[(name, simulation)][1])
+            for name in STORED_ENERGIES
+            if (name, simulation) in energies
+        )
+        if energy.size < 2:
+            raise SystemExit(f"{path.name} has the initial state only")
+        scale = np.max(np.abs(momentum[:, 0]))
+        if not (scale > 0.0 and energy[0] > 0.0):
+            raise SystemExit("the state has no momentum or no energy to begin with")
+        drift = float(np.max(np.abs(momentum - momentum[:, :1])) / scale)
+        growth = float(np.max(np.diff(energy)) / energy[0])
+        worst["momentum"] = _larger(worst["momentum"], drift)
+        worst["growth"] = _larger(worst["growth"], growth)
+        print(
+            f"simulation {simulation}: the momentum changes by {drift:.3g}, and "
+            f"{energy[-1] / energy[0]:.4g} of the energy are left"
+        )
+    problems = [
+        f"the {name} is {value:.3g}, above {args.tolerance:.3g}"
+        for name, value in (
+            ("change of the momentum", worst["momentum"]),
+            ("growth of the energy", worst["growth"]),
+        )
+        if not value <= args.tolerance
+    ]
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _command_steady(args):
     """Hold the receivers of a case to the initial state, which is a steady one:
     no quantity may change by more than the tolerance, relative to the largest
@@ -4674,6 +4750,13 @@ def main(argv=None):
     # what a run on a single rank is started under, a word each, e.g. mpirun -np 1
     run.add_argument("--launcher", action="append", default=[])
     run.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE")
+    run.add_argument(
+        "--config-map",
+        action="append",
+        default=[],
+        metavar="GROUP,...:CONFIGURATION",
+        help="an entry of equations.ConfigMap, whose separator CMake takes for its own",
+    )
     run.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--file", action="append", default=[], metavar="NAME")
     run.add_argument("--require", action="append", default=[], metavar="KEY=VALUE")
@@ -4922,6 +5005,17 @@ def main(argv=None):
     waves.add_argument("--tolerance", type=float, required=True)
     waves.add_argument("--result")
     waves.set_defaults(func=_command_waves)
+
+    balance = commands.add_parser(
+        "balance",
+        help="hold the momentum and the energy of a case on a periodic mesh to their balances",
+    )
+    balance.add_argument("--name", required=True)
+    balance.add_argument("--case-result", required=True)
+    balance.add_argument("--work", required=True)
+    balance.add_argument("--tolerance", type=float, required=True)
+    balance.add_argument("--result")
+    balance.set_defaults(func=_command_balance)
 
     steady = commands.add_parser(
         "steady", help="hold the receivers of a steady state to the initial one"

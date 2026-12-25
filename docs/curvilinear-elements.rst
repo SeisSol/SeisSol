@@ -324,6 +324,17 @@ Within the bound, it vanishes up to rounding. A field that is linear in space, s
 the velocity of a body that turns, is a function of the basis for :math:`g \le N-1`, so
 in quadratic cells from order 3 on.
 
+**The momentum of curved cells is kept from order 4 on, among cells of one order.** The two
+sides of a face then form the same flux at the same points, whatever their media are, and
+what a cell gets of it changes its momentum by just that where :math:`\det J` is a function
+of its basis, as :math:`M^{-1} M_{1/(JW)} M^{-1}` projects through it: in a quadratic cell,
+it has the degree 3. In order 3, and on a curved face between two orders, whose sides
+integrate the flux with rules of their own, the momentum changes by an error of the order of
+the scheme. On a periodic mesh of 216 cells whose nodes are displaced by up to 3 percent of
+its size, 128 steps change it by a share of 4e-9 in order 3, of 1e-6 where cells of the
+orders 3 and 4 are mixed, and of 3e-8 with the orders 4 and 5; two media in order 4 change it
+by rounding (see ``patchwork-balance-*`` in :doc:`verification-suite`).
+
 **The time step** of a curved cell is the one of its vertices times its
 relative thickness (``relativeThickness``): the smallest singular value of the
 Jacobian over the one of the straight-sided cell, where it is smallest. A cell
