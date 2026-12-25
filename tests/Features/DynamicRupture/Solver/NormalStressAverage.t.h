@@ -169,8 +169,10 @@ TEST_CASE_TEMPLATE_DEFINE("The strength with the average of the normal stress ov
   using dr::friction_law::common::RangeType;
   for (const bool isRequested : {false, true}) {
     stressaverage::checkStrength<Cfg, RangeType::CPU>(isRequested);
-#ifndef SEISSOL_KERNELS_SYCL
-    // the threads of a face meet at barriers, which take the work item of the device in SYCL
+#if !defined(SEISSOL_KERNELS_SYCL) && !defined(__INTEL_LLVM_COMPILER)
+    // The threads of a face meet at barriers, which take the work item of the device in SYCL. And
+    // icx 2024.2 reads from wrong addresses where it vectorizes the average of a thread on the
+    // host: it takes two indices of 32 bits for one of 64.
     stressaverage::checkStrength<Cfg, RangeType::GPU>(isRequested);
 #endif
   }
