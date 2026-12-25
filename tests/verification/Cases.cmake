@@ -1639,46 +1639,51 @@ foreach (members all double)
   endforeach()
 endforeach()
 
-# A configuration and its companions in one run: on straight cells, each of one material, the
-# companions compute what the configuration does. So the run is the one in which all cells are in
-# the configuration itself, up to rounding.
+# Every configuration by itself, in its two media: the balances hold whatever the faces between them
+# are, among them those of the porous solids with a skin. And a configuration and its companions in
+# one run: on straight cells, each of one material, the companions compute what the configuration
+# does. So the run is the one in which all cells are in the configuration itself, up to rounding.
 set(family ${SEISSOL_VERIFICATION_CONFIG})
 foreach (variant nodal curved)
   if (${SEISSOL_VERIFICATION_CONFIG}-${variant} IN_LIST SEISSOL_CONFIG_NAMES)
     list(APPEND family ${SEISSOL_VERIFICATION_CONFIG}-${variant})
   endif()
 endforeach()
+set(tolerance 1e-9)
+set(balance_tolerance 1e-10)
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "-f32")
+  set(tolerance 1e-4)
+  set(balance_tolerance 1e-5)
+endif()
+set(runs alone)
 list(LENGTH family length)
 if (length GREATER 1)
-  set(tolerance 1e-9)
-  set(balance_tolerance 1e-10)
-  if (SEISSOL_VERIFICATION_CONFIG MATCHES "-f32")
-    set(tolerance 1e-4)
-    set(balance_tolerance 1e-5)
+  list(APPEND runs companions)
+endif()
+foreach (cells IN LISTS runs)
+  set(options "")
+  if (cells STREQUAL "alone")
+    set(options ALL_IN ${SEISSOL_VERIFICATION_CONFIG})
   endif()
-  foreach (cells companions alone)
-    set(options "")
-    if (cells STREQUAL "alone")
-      set(options ALL_IN ${SEISSOL_VERIFICATION_CONFIG})
-    endif()
-    seissol_add_patchwork(
-        NAME patchwork-${cells}
-        CONFIGS ${family}
-        MESHES companions
-        PRESET periodic324-lts
-        MATERIAL material-patchwork.yaml
-        STATE inicondition-patchwork.yaml
-        ${SEISSOL_PATCHWORK_STEP}
-        ${SEISSOL_PATCHWORK_ENERGIES}
-        ${options})
-    seissol_add_case_check(
-        NAME patchwork-${cells}
-        MESH periodic324-lts
-        KIND balance
-        CHECK balance
-        ARGS --tolerance ${balance_tolerance}
-        LABELS interaction patchwork)
-  endforeach()
+  seissol_add_patchwork(
+      NAME patchwork-${cells}
+      CONFIGS ${family}
+      MESHES companions
+      PRESET periodic324-lts
+      MATERIAL material-patchwork.yaml
+      STATE inicondition-patchwork.yaml
+      ${SEISSOL_PATCHWORK_STEP}
+      ${SEISSOL_PATCHWORK_ENERGIES}
+      ${options})
+  seissol_add_case_check(
+      NAME patchwork-${cells}
+      MESH periodic324-lts
+      KIND balance
+      CHECK balance
+      ARGS --tolerance ${balance_tolerance}
+      LABELS interaction patchwork)
+endforeach()
+if (length GREATER 1)
   seissol_add_comparison(
       NAME identity-patchwork-companions
       REFERENCE patchwork-alone
