@@ -12,7 +12,8 @@
 # Stage 0: does it run at all, and did it compute anything.
 # ---------------------------------------------------------------------------
 
-set(SEISSOL_WAVE_MATERIALS "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic")
+set(SEISSOL_WAVE_MATERIALS
+    "equations=elastic|anisotropic|viscoelastic|poroelastic|acoustic|viscoacoustic")
 
 foreach (mesh box48 skew48)
   seissol_add_minitest(
@@ -284,7 +285,8 @@ foreach (mesh box6-fsg box6-fsg2)
       PARAMETERS wave.par
       STEPS 20
       SET ${SEISSOL_ZERO_STATE}
-      REQUIRE equations=acoustic
+      MATERIAL material-ocean-layer.yaml
+      REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
@@ -294,9 +296,57 @@ seissol_add_minitest(
     MESH box6-fsg
     PARAMETERS wave.par
     STEPS 1
-    REQUIRE equations=elastic
+    REQUIRE "equations=elastic|viscoelastic"
     EXPECT_FAILURE "present on a cell that does not qualify"
     LABELS "smoke;fsg")
+# and a material that can have such cells at all
+seissol_add_minitest(
+    NAME reject-box6-fsg-material
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE "equations=anisotropic|poroelastic"
+    EXPECT_FAILURE "freeSurfaceGravity: not defined for material"
+    LABELS "smoke;fsg")
+
+# The free surface with gravity on a fluid. One that attenuates, with quality factors as good as
+# infinite (material-ocean-layer.yaml), has to move as the one without attenuation: that of the
+# configuration of the same order, in the same precision or, if the build has none, in double
+# precision.
+set(SEISSOL_GRAVITY_BOX
+    MESH box6-fsg
+    PARAMETERS wave.par
+    MATERIAL material-ocean-layer.yaml
+    STEPS 64
+    SET "equations.GravitationalAcceleration=1.0e6"
+        "Output.EnergyOutput=1"
+        "Output.EnergyOutputInterval=9.765625e-04"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "smoke;fsg")
+seissol_add_minitest(
+    NAME gravity-box6
+    ${SEISSOL_GRAVITY_BOX}
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^visco(elastic|acoustic)-m[0-9]+-(o[0-9]+)-(f[0-9]+)(.*)$")
+  set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-${CMAKE_MATCH_3}${CMAKE_MATCH_4})
+  if (NOT lossless IN_LIST SEISSOL_CONFIG_NAMES)
+    set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-f64${CMAKE_MATCH_4})
+  endif()
+  seissol_add_minitest(
+      NAME gravity-box6-lossless
+      ${SEISSOL_GRAVITY_BOX}
+      SET "equations.Configuration='${lossless}'"
+      REQUIRE configurations=${lossless})
+  seissol_add_comparison(
+      NAME limit-gravity-box6
+      REFERENCE gravity-box6-lossless
+      CANDIDATE gravity-box6
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-5
+      SCALE vector
+      LABELS "identity;fsg")
+endif()
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
@@ -1389,7 +1439,7 @@ seissol_add_with_companions(
 
 set(SEISSOL_GRAVITY
     PARAMETERS wave.par
-    MATERIAL material-ocean.yaml
+    MATERIAL material-ocean-layer.yaml
     # so strong that the surface moves as fast as sound crosses the depth of the fluid
     SET "equations.GravitationalAcceleration=1.0e6"
         "equations.BoundaryFileName='boundary-rigid.yaml'"
@@ -1402,7 +1452,7 @@ seissol_add_with_companions(
     MESH layer192
     ${SEISSOL_GRAVITY}
     STEPS 64
-    REQUIRE "equations=elastic|acoustic"
+    REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
     LABELS "smoke;fsg")
 
 set(SEISSOL_OCEAN

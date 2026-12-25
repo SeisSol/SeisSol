@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The fluid below the free surfaces with gravity: its speed of sound, 4000 m/s,
+# goes through its depth in about the time in which the gravity of the cases
+# moves the surface. The shear modulus and the quality factors are for the
+# configurations that read them; the latter leave a viscoelastic or a
+# viscoacoustic one next to no loss.
+!ConstantMap
+map:
+  rho:    2500.0
+  mu:     0.0
+  lambda: 4.0e10
+  Qp:     1.0e12
+  Qs:     1.0e12
