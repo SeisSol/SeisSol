@@ -31,6 +31,7 @@
 #include <iterator>
 #include <list>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <utils/logger.h>
@@ -85,7 +86,12 @@ void CheckpointManager::registerStorage(const std::string& name,
   for (auto& layer : storage.leaves(Ghost)) {
     const auto config = layer.getIdentifier().config;
     if (previous != config) {
-      storages_.push_back({&storage, &layer, name, config, {}, {}});
+      storages_.push_back({.storage = &storage,
+                           .firstLayer = &layer,
+                           .name = name,
+                           .config = config,
+                           .ids = {},
+                           .variables = {}});
       previous = config;
     }
     const auto end = std::next(id, static_cast<std::ptrdiff_t>(layer.size()));
@@ -282,7 +288,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
         ++openGroups;
       }
     }
-    const auto closeGroups = [&]() {
+    const auto closeGroups = [&] {
       for (std::size_t i = 0; i < openGroups; ++i) {
         reader.closeGroup();
       }
@@ -331,7 +337,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
         std::memset(datastore, 0, storesize);
       }
       reader.readDataRaw(datastore, variable.name, count, variable.datatype);
-      const auto mpiType = datatype::convertToMPI(variable.datatype);
+      MPI_Datatype mpiType = datatype::convertToMPI(variable.datatype);
       const auto distribution =
           distributor.distributeRaw(variable.data, datastore, mpiType, mpiType, {});
       distributions.push_back(distribution);

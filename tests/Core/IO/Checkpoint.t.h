@@ -177,11 +177,10 @@ struct RunOfConfigs {
     std::size_t index = 0;
     for (auto& layer : storage.leaves(initializer::LayerMask(Ghost))) {
       dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-        auto* values = layer.template var<Values>(cfg);
         for (std::size_t cell = 0; cell < layer.size(); ++cell) {
           const auto id = ids[index][cell];
-          for (std::size_t i = 0; i < std::size(values[cell]); ++i) {
-            function(values[cell][i], 100 * id + i);
+          for (std::size_t i = 0; i < std::size(layer.template var<Values>(cfg)[cell]); ++i) {
+            function(layer.template var<Values>(cfg)[cell][i], 100 * id + i);
           }
           function(layer.template var<Number>()[cell], 100 * id + 50);
         }
@@ -341,7 +340,9 @@ TEST_CASE("IO/Checkpoint: the cells of several configurations restart in their o
     reader.openGroup("checkpoint");
     const auto first = configName(configValue(configs[0]));
     const auto second = configName(configValue(configs[1]));
-    CHECK(reader.readAttributeString("__config") == first + ";" + second);
+    std::string both = first;
+    both.append(";").append(second);
+    CHECK(reader.readAttributeString("__config") == both);
     CHECK_FALSE(reader.hasEntry("cells"));
     reader.openGroup(first);
     reader.openGroup("cells");
