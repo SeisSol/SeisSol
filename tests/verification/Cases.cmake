@@ -1369,12 +1369,16 @@ endif()
 # A body that moves and one that turns, in media that do not match, stay as they are (see
 # seissol_add_steady). Where the build has curved cells, a part of their meshes has such, next to
 # straight ones: the curved cells compute in the curved companions, the straight ones in the
-# configurations that their groups name. And a state without any symmetry moves on in a periodic
-# mesh: what the cells do with each other keeps its momentum and adds no energy (run_case.py
-# balance), and has the same bits on several ranks.
+# configurations that their groups name. Both hold in media that vary inside the cells as well
+# (material-patchwork-varying.yaml), which the nodal companions sample, next to cells of one
+# material. And a state without any symmetry moves on in a periodic mesh: what the cells do with
+# each other keeps its momentum and adds no energy (run_case.py balance), and has the same bits on
+# several ranks.
 #
 # On a curved face between two orders, each side integrates its flux at points of its own, so that
-# the momentum is kept up to the error of these rules only, of which the case takes a multiple.
+# the momentum is kept up to the error of these rules only, of which the case takes a multiple. So
+# is that of a cell whose material varies inside it, since such a cell applies the inverse of its
+# mass matrix up to a weight.
 # ---------------------------------------------------------------------------
 
 set(double "")
@@ -1513,30 +1517,40 @@ foreach (members all double)
     if (length LESS 2 OR (preset MATCHES "-bent$" AND NOT CURVILINEAR))
       continue()
     endif()
-    set(name patchwork-${case}-${members})
-    seissol_add_patchwork(
-        NAME ${name}
-        CONFIGS ${together}
-        MESHES ${meshes}
-        PRESET ${preset}
-        MATERIAL material-patchwork.yaml
-        STATE inicondition-${state}.yaml
-        ${SEISSOL_PATCHWORK_STEP}
-        STEPS 40
-        ${condition}
-        LABELS exact)
-    seissol_add_case_check(
-        NAME ${name}
-        MESH ${preset}
-        KIND exact
-        CHECK steady
-        ARGS --impedance 1e7 --tolerance ${steady_tolerance}
-        LABELS exact interaction patchwork)
+    foreach (media uniform varying)
+      set(varying "")
+      if (media STREQUAL "varying")
+        if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+          continue()
+        endif()
+        set(varying -varying)
+      endif()
+      set(name patchwork-${case}${varying}-${members})
+      seissol_add_patchwork(
+          NAME ${name}
+          CONFIGS ${together}
+          MESHES ${meshes}
+          PRESET ${preset}
+          MATERIAL material-patchwork${varying}.yaml
+          STATE inicondition-${state}.yaml
+          ${SEISSOL_PATCHWORK_STEP}
+          STEPS 40
+          ${condition}
+          LABELS exact)
+      seissol_add_case_check(
+          NAME ${name}
+          MESH ${preset}
+          KIND exact
+          CHECK steady
+          ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+          LABELS exact interaction patchwork)
+    endforeach()
   endforeach()
 
-  foreach (case gts lts bent lts-mpi3 bent-mpi3)
+  foreach (case gts lts bent varying lts-mpi3 bent-mpi3 varying-mpi3)
     set(preset periodic324-lts)
     set(options ${SEISSOL_PATCHWORK_LTS})
+    set(varying "")
     set(bound ${tolerance})
     if (case STREQUAL "gts")
       set(options "")
@@ -1545,6 +1559,13 @@ foreach (members all double)
         continue()
       endif()
       set(preset periodic324-lts-bent)
+      set(bound 1e-4)
+    elseif (case MATCHES "^varying")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(preset periodic324-lts${bent})
+      set(varying -varying)
       set(bound 1e-4)
     endif()
     if (case MATCHES "mpi3$")
@@ -1555,7 +1576,7 @@ foreach (members all double)
         CONFIGS ${configs}
         MESHES ${members}
         PRESET ${preset}
-        MATERIAL material-patchwork.yaml
+        MATERIAL material-patchwork${varying}.yaml
         STATE inicondition-patchwork.yaml
         ${SEISSOL_PATCHWORK_STEP}
         ${SEISSOL_PATCHWORK_ENERGIES}

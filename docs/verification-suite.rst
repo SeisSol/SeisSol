@@ -292,14 +292,20 @@ double precision alone, which leave less room for an error than all of them (``-
    The bodies of ``moving-*`` and ``turning-*``, of media that do not match. Where the build
    has curved cells, a part of the mesh is bent (``Spec.straight``), so that curved cells,
    which compute in the curved companions, have straight ones next to them, which compute in
-   whatever their groups name.
+   whatever their groups name. Where it has nodal companions, there is each of these cases
+   once more (``-varying-``) in media that change along an oblique direction in a part of the
+   mesh (``material-patchwork-varying.yaml``), inside the cells and from one to the next,
+   and are uniform in the other: a body that moves or turns as a whole stays as it is in
+   these as well.
 
 ``patchwork-balance-*``
    A state without any symmetry moves on in a periodic mesh, for which there is no exact
    solution. But whatever it does, it keeps its momentum, since the two cells of a face hand
    each other what they get, and the energy that the media store never grows
    (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
-   bits of the one on one.
+   bits of the one on one. On curved faces between two orders and in cells whose material
+   varies inside them, the momentum is kept up to an error of the method, which is larger
+   than that of rounding.
 
 ``patchwork-alone`` and ``patchwork-companions``
    The same state in every configuration by itself, held to the same balances, which so hold

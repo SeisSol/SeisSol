@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of material-patchwork.yaml, which change along an oblique direction in a
+# part of the mesh, inside the cells and from one to the next: there, in companions
+# that sample them. In the other part, they are uniform.
+!Any
+components:
+  # the first solid
+  - !GroupFilter
+    groups: [1, 11, 21, 31, 41, 51, 61, 71, 81, 91,
+             101, 111, 121, 131, 141, 151, 161, 171, 181, 191,
+             201, 211, 221, 231, 241, 251, 261, 271, 281, 291,
+             301, 311, 321, 331, 341, 351, 361, 371, 381, 391]
+    components: !LayeredModel
+      map: !AffineMap
+        matrix:
+          s: [0.8, 0.5, -0.33]
+        translation:
+          s: 0.0
+      interpolation: linear
+      parameters: [rho, mu, lambda, Qp, Qs, c11, c12, c13, c14, c15, c16, c22,
+                   c23, c24, c25, c26, c33, c34, c35, c36, c44, c45, c46, c55,
+                   c56, c66]
+      nodes:
+        -200.0: [2700.0, 3.24e10, 3.24e10, 120.0, 60.0, 9.72e10, 3.24e10,
+                 3.24e10, 0.0, 0.0, 0.0, 9.72e10, 3.24e10, 0.0, 0.0, 0.0,
+                 9.72e10, 0.0, 0.0, 0.0, 3.24e10, 0.0, 0.0, 3.24e10, 0.0,
+                 3.24e10]
+        0.0: [2700.0, 3.24e10, 3.24e10, 120.0, 60.0, 9.72e10, 3.24e10,
+              3.24e10, 0.0, 0.0, 0.0, 9.72e10, 3.24e10, 0.0, 0.0, 0.0,
+              9.72e10, 0.0, 0.0, 0.0, 3.24e10, 0.0, 0.0, 3.24e10, 0.0,
+              3.24e10]
+        200.0: [3500.0, 6.0e10, 4.5e10, 60.0, 30.0, 9.0e10, 3.1e10, 2.6e10,
+                0.3e10, -0.4e10, 0.5e10, 7.5e10, 2.2e10, -0.2e10, 0.35e10,
+                -0.3e10, 6.4e10, 0.25e10, 0.45e10, 0.15e10, 2.4e10, 0.2e10,
+                -0.15e10, 2.1e10, 0.3e10, 2.8e10]
+  # the second one
+  - !GroupFilter
+    groups: [2, 12, 22, 32, 42, 52, 62, 72, 82, 92,
+             102, 112, 122, 132, 142, 152, 162, 172, 182, 192,
+             202, 212, 222, 232, 242, 252, 262, 272, 282, 292,
+             302, 312, 322, 332, 342, 352, 362, 372, 382, 392]
+    components: !LayeredModel
+      map: !AffineMap
+        matrix:
+          s: [0.8, 0.5, -0.33]
+        translation:
+          s: 0.0
+      interpolation: linear
+      parameters: [rho, mu, lambda, Qp, Qs, c11, c12, c13, c14, c15, c16, c22,
+                   c23, c24, c25, c26, c33, c34, c35, c36, c44, c45, c46, c55,
+                   c56, c66]
+      nodes:
+        -200.0: [2300.0, 1.62e10, 1.2e10, 80.0, 40.0, 9.0e10, 3.1e10,
+                 2.6e10, 0.3e10, -0.4e10, 0.5e10, 7.5e10, 2.2e10, -0.2e10,
+                 0.35e10, -0.3e10, 6.4e10, 0.25e10, 0.45e10, 0.15e10,
+                 2.4e10, 0.2e10, -0.15e10, 2.1e10, 0.3e10, 2.8e10]
+        0.0: [2300.0, 1.62e10, 1.2e10, 80.0, 40.0, 9.0e10, 3.1e10,
+              2.6e10, 0.3e10, -0.4e10, 0.5e10, 7.5e10, 2.2e10, -0.2e10,
+              0.35e10, -0.3e10, 6.4e10, 0.25e10, 0.45e10, 0.15e10,
+              2.4e10, 0.2e10, -0.15e10, 2.1e10, 0.3e10, 2.8e10]
+        200.0: [1900.0, 3.0e10, 2.4e10, 150.0, 90.0, 8.4e10, 2.4e10,
+                2.4e10, 0.0, 0.0, 0.0, 8.4e10, 2.4e10, 0.0, 0.0, 0.0,
+                8.4e10, 0.0, 0.0, 0.0, 3.0e10, 0.0, 0.0, 3.0e10, 0.0,
+                3.0e10]
+  # the porous solid with a skin at the boundary of its group
+  - !GroupFilter
+    groups: [3, 13, 23, 33, 43, 53, 63, 73, 83, 93,
+             103, 113, 123, 133, 143, 153, 163, 173, 183, 193,
+             203, 213, 223, 233, 243, 253, 263, 273, 283, 293,
+             303, 313, 323, 333, 343, 353, 363, 373, 383, 393]
+    components: !Switch
+      [bulk_solid, rho, lambda, mu, porosity, permeability, tortuosity, bulk_fluid, rho_fluid, viscosity]: !LayeredModel
+        map: !AffineMap
+          matrix:
+            s: [0.8, 0.5, -0.33]
+          translation:
+            s: 0.0
+        interpolation: linear
+        parameters: [bulk_solid, rho, lambda, mu, porosity, permeability,
+                     tortuosity, bulk_fluid, rho_fluid, viscosity]
+        nodes:
+          -200.0: [40.0e9, 2500.0, 12.0e9, 10.0e9, 0.2, 6.0e-13, 3.0, 2.5e9,
+                   1040.0, 0.001]
+          0.0: [40.0e9, 2500.0, 12.0e9, 10.0e9, 0.2, 6.0e-13, 3.0, 2.5e9,
+                1040.0, 0.001]
+          200.0: [38.0e9, 2650.0, 9.0e9, 14.0e9, 0.12, 2.0e-13, 3.5, 2.2e9,
+                  1000.0, 0.0015]
+      [interface_conductance]: !ConstantMap
+        map:
+          interface_conductance: 1.0e-7
+  # the one whose pores are open there
+  - !GroupFilter
+    groups: [4, 14, 24, 34, 44, 54, 64, 74, 84, 94,
+             104, 114, 124, 134, 144, 154, 164, 174, 184, 194,
+             204, 214, 224, 234, 244, 254, 264, 274, 284, 294,
+             304, 314, 324, 334, 344, 354, 364, 374, 384, 394]
+    components: !Switch
+      [bulk_solid, rho, lambda, mu, porosity, permeability, tortuosity, bulk_fluid, rho_fluid, viscosity]: !LayeredModel
+        map: !AffineMap
+          matrix:
+            s: [0.8, 0.5, -0.33]
+          translation:
+            s: 0.0
+        interpolation: linear
+        parameters: [bulk_solid, rho, lambda, mu, porosity, permeability,
+                     tortuosity, bulk_fluid, rho_fluid, viscosity]
+        nodes:
+          -200.0: [36.0e9, 2300.0, 5.0e9, 6.0e9, 0.3, 1.0e-12, 2.0, 2.25e9,
+                   1000.0, 0.001]
+          0.0: [36.0e9, 2300.0, 5.0e9, 6.0e9, 0.3, 1.0e-12, 2.0, 2.25e9,
+                1000.0, 0.001]
+          200.0: [39.0e9, 2200.0, 8.0e9, 5.0e9, 0.35, 3.0e-12, 2.2, 2.4e9,
+                  1030.0, 0.0008]
+      [interface_conductance]: !ConstantMap
+        map:
+          interface_conductance: .inf
+  # the fluids
+  - !GroupFilter
+    groups: [5, 15, 25, 35, 45, 55, 65, 75, 85, 95,
+             105, 115, 125, 135, 145, 155, 165, 175, 185, 195,
+             205, 215, 225, 235, 245, 255, 265, 275, 285, 295,
+             305, 315, 325, 335, 345, 355, 365, 375, 385, 395]
+    components: !LayeredModel
+      map: !AffineMap
+        matrix:
+          s: [0.8, 0.5, -0.33]
+        translation:
+          s: 0.0
+      interpolation: linear
+      parameters: [rho, mu, lambda, Qp]
+      nodes:
+        -200.0: [1000.0, 0.0, 2.25e9, 100.0]
+        0.0: [1000.0, 0.0, 2.25e9, 100.0]
+        200.0: [1300.0, 0.0, 3.0e9, 50.0]
+  - !GroupFilter
+    groups: [6, 16, 26, 36, 46, 56, 66, 76, 86, 96,
+             106, 116, 126, 136, 146, 156, 166, 176, 186, 196,
+             206, 216, 226, 236, 246, 256, 266, 276, 286, 296,
+             306, 316, 326, 336, 346, 356, 366, 376, 386, 396]
+    components: !LayeredModel
+      map: !AffineMap
+        matrix:
+          s: [0.8, 0.5, -0.33]
+        translation:
+          s: 0.0
+      interpolation: linear
+      parameters: [rho, mu, lambda, Qp]
+      nodes:
+        -200.0: [1200.0, 0.0, 1.125e9, 60.0]
+        0.0: [1200.0, 0.0, 1.125e9, 60.0]
+        200.0: [1000.0, 0.0, 2.0e9, 120.0]
