@@ -202,7 +202,7 @@ void Simulator::simulate(SeisSol& seissolInstance) {
   SCOREP_USER_REGION("simulate", SCOREP_USER_REGION_TYPE_FUNCTION)
 
   auto* faultOutputManager = seissolInstance.timeManager().faultOutputManager();
-  faultOutputManager->recordInitialPickpointOutput(currentTime_);
+  faultOutputManager->startPickpointOutput();
 
   auto& summary = seissolInstance.runSummary();
   summary["simulation"]["startTime"] = currentTime_;

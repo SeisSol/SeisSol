@@ -590,7 +590,7 @@ endfunction()
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
 #                        [SCALE value|column] [ENERGIES tolerance]
-#                        [UNTIL time] [LABELS label ...])
+#                        [UNTIL time] [RESTARTED tolerance] [LABELS label ...])
 #
 # Holds two runs against each other. A tolerance of zero demands identical
 # output; SINGLE_TOLERANCE, if given, is the one of a build in single
@@ -607,13 +607,18 @@ endfunction()
 # tolerance relative to its largest value. The runner propagates a skip: if
 # either input was skipped because this build lacks the configuration, so is
 # the comparison. With UNTIL, the candidate ends at this time, and its receivers
-# are held against those of the reference up to then.
+# are held against those of the reference up to then. RESTARTED is for a candidate
+# that went on from a checkpoint: the files of its on-fault receivers start there,
+# and get compared from there on. The first sample comes from the unknowns of the
+# checkpoint rather than from the prediction of a step; it is held to this
+# tolerance, relative to the largest value of the quantity at that time (one would
+# be the error of a sample without the wave field).
 # ---------------------------------------------------------------------------
 
 function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
-      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES;UNTIL"
+      "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;ENERGIES;UNTIL;RESTARTED"
       "SIMULATIONS;NEGATE;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
@@ -644,6 +649,9 @@ function(seissol_add_comparison)
   endif()
   if (DEFINED CMP_UNTIL)
     list(APPEND simulations --until ${CMP_UNTIL})
+  endif()
+  if (DEFINED CMP_RESTARTED)
+    list(APPEND simulations --restarted ${CMP_RESTARTED})
   endif()
 
   set(directory ${SEISSOL_VERIFICATION_DIR})

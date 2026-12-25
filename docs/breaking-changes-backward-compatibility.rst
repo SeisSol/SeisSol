@@ -40,7 +40,9 @@ the wave field of its time from the time derivatives of the cells, and the frict
 interpolated linearly within the time step. Before, the receivers sampled in the time steps of the
 finest cluster with fault faces, counted from the last synchronization point, with the wave field
 of the start of the step and the friction state of its end; a face of a coarser cluster repeated
-the state of its step. After a restart, the first sample carries the time of the checkpoint.
+the state of its step. After a restart, the first sample carries the time of the checkpoint, and
+the wave field of that time; it used to lack the wave field, as it did in a run whose initial
+condition has one.
 
 The static frictional work
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

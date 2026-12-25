@@ -17,10 +17,10 @@ namespace seissol::dr::output {
 
 /**
  * When the on-fault receivers take their samples: at the multiples of the sampling interval, and
- * at the end of the simulation. The times do not depend on the time steps. A time step takes the
- * samples in (its start, its end], each evaluated within the step; so the faces of all clusters
- * sample at the same times. The sample at the start of the simulation is taken before the first
- * step.
+ * at the start and the end of the simulation. The times do not depend on the time steps. A time
+ * step takes the samples in (its start, its end], each evaluated within the step; so the faces of
+ * all clusters sample at the same times. The first step also takes the sample at its start: before
+ * it, the cells have no time derivatives that a sample could be evaluated from.
  */
 class PickpointSampling {
   public:
@@ -34,13 +34,17 @@ class PickpointSampling {
   PickpointSampling() = default;
 
   /**
-   * @param interval the time between two samples; zero or infinite for no samples but the one at
-   *                 the end
+   * @param interval the time between two samples; zero or infinite for no samples but those at
+   *                 the start and the end
    * @param endTime the end of the simulation
    */
   PickpointSampling(double interval, double endTime) : interval_(interval), endTime_(endTime) {}
 
   [[nodiscard]] double interval() const { return interval_; }
+
+  /// Sets the start of the simulation; after a restart, the time of the checkpoint. Until then,
+  /// there is no sample at the start.
+  void setStartTime(double startTime) { startTime_ = startTime; }
 
   /**
    * The sample times of the step of size `stepSize` that starts at `stepStart`, in ascending order.
@@ -48,6 +52,9 @@ class PickpointSampling {
   [[nodiscard]] std::vector<double> times(double stepStart, double stepSize) const {
     std::vector<double> result;
     const double stepEnd = stepStart + stepSize;
+    if (isFirst(stepStart, stepSize)) {
+      result.push_back(startTime_);
+    }
     if (hasGrid()) {
       for (auto index = lastIndex(stepStart) + 1; index <= lastIndex(stepEnd); ++index) {
         result.push_back(static_cast<double>(index) * interval_);
@@ -65,12 +72,18 @@ class PickpointSampling {
    */
   [[nodiscard]] bool any(double stepStart, double stepSize) const {
     const double stepEnd = stepStart + stepSize;
-    return (hasGrid() && lastIndex(stepEnd) > lastIndex(stepStart)) ||
+    return isFirst(stepStart, stepSize) ||
+           (hasGrid() && lastIndex(stepEnd) > lastIndex(stepStart)) ||
            endsWithin(stepStart, stepEnd);
   }
 
   private:
   [[nodiscard]] bool hasGrid() const { return interval_ > 0 && std::isfinite(interval_); }
+
+  /// Whether the step is the first one of the simulation.
+  [[nodiscard]] bool isFirst(double stepStart, double stepSize) const {
+    return std::abs(stepStart - startTime_) <= Tolerance * stepSize;
+  }
 
   /// The index of the last sample of the grid at or before `time`.
   [[nodiscard]] std::int64_t lastIndex(double time) const {
@@ -92,6 +105,7 @@ class PickpointSampling {
 
   double interval_{std::numeric_limits<double>::infinity()};
   double endTime_{std::numeric_limits<double>::infinity()};
+  double startTime_{-std::numeric_limits<double>::infinity()};
 };
 
 /**

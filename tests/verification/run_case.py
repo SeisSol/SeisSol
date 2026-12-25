@@ -788,14 +788,26 @@ RECEIVER_KINDS = {
 }
 
 
+# the components of the vectors that the on-fault receivers record; the normal traction can be
+# nothing but an error of the method, by symmetry
+FAULT_VECTORS = (
+    ("T_s", "T_d", "P_n"),
+    ("Ts0", "Td0", "Pn0"),
+    ("SRs", "SRd"),
+    ("Sls", "Sld"),
+)
+
+
 def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
-    """The receiver files of a run of the kinds ``kinds``, by file name."""
+    """The receiver files of a run of the kinds ``kinds``, by file name; without
+    those that a restart has moved out of the way of its own."""
     directory = root / Path(prefix).parent
     name = Path(prefix).name
     found = {}
     for kind in kinds:
         for path in directory.glob(f"{name}-{kind}-*.dat"):
-            found[path.name] = path
+            if ".bak_" not in path.name:
+                found[path.name] = path
     return found
 
 
@@ -809,6 +821,7 @@ def compare_receivers(
     negate=(),
     scale="value",
     until=None,
+    restarted=None,
 ):
     """Compare two runs' receiver output.
 
@@ -826,9 +839,19 @@ def compare_receivers(
 
     With `until`, the candidate ends at this time, and has the samples of the
     reference up to then.
+
+    With `restarted`, the candidate went on from a checkpoint of the reference.
+    Its on-fault receivers have files of their own from there on, which are
+    compared with the samples of the reference at their times. The first one
+    evaluates the unknowns of the checkpoint, whereas the reference has the
+    prediction of the step before for that time: the two agree up to the error
+    of the discretization, for which `restarted` is the tolerance. It is relative
+    to the largest value at that time in all receivers, of all components of a
+    vector: a first sample without the wave field would be off by one.
     """
     problems = []
     worst = {}
+    firsts = []
 
     left = receiver_files(reference, prefix, kinds)
     right = receiver_files(candidate, prefix, kinds)
@@ -878,6 +901,14 @@ def compare_receivers(
             rows_left = [
                 row for row in rows_left if row[0] < until or (last and row[0] == until)
             ]
+        if restarted is not None and kind == "faultreceiver":
+            times = {row[0]: index for index, row in enumerate(rows_left)}
+            start = times.get(rows_right[0][0]) if rows_right else None
+            if start is None:
+                problems.append(f"{name}: does not start at a sample of the reference")
+                continue
+            firsts.append((names, rows_left[start], rows_right[0]))
+            rows_left, rows_right = rows_left[start + 1 :], rows_right[1:]
         if len(rows_left) != len(rows_right):
             problems.append(
                 f"{name}: {len(rows_left)} samples against {len(rows_right)}"
@@ -900,6 +931,21 @@ def compare_receivers(
                 relative = abs(a - b) / denominator
                 worst[label] = max(worst.get(label, 0.0), relative)
 
+    for names, expected, observed in firsts:
+        for column, label in enumerate(names):
+            quantity = quantity_of(label)
+            simulation = label.removeprefix(quantity)
+            vector = next((v for v in FAULT_VECTORS if quantity in v), (quantity,))
+            components = [f"{component}{simulation}" for component in vector]
+            largest = max(
+                abs(row[other])
+                for _, row, _ in firsts
+                for other, name in enumerate(names)
+                if name in components
+            )
+            relative = abs(expected[column] - observed[column]) / max(largest, floor)
+            worst[f"first {label}"] = max(worst.get(f"first {label}", 0.0), relative)
+
     if identical:
         print("receiver output is byte for byte identical")
     else:
@@ -907,11 +953,15 @@ def compare_receivers(
             f"{label}={value:.3g}" for label, value in sorted(worst.items())
         )
         print(f"largest relative differences: {summary}")
-        exceeded = {label: value for label, value in worst.items() if value > tolerance}
+        exceeded = {
+            label: value
+            for label, value in worst.items()
+            if value > (restarted if label.startswith("first ") else tolerance)
+        }
         if exceeded:
+            of_first = f" (first samples: {restarted:.3g})" if firsts else ""
             problems.append(
-                "relative difference above the tolerance "
-                f"{tolerance:.3g}: "
+                f"relative difference above the tolerance {tolerance:.3g}{of_first}: "
                 + ", ".join(
                     f"{label}={value:.3g}" for label, value in sorted(exceeded.items())
                 )
@@ -1763,6 +1813,7 @@ def _command_compare(args):
             negate=frozenset(args.negate),
             scale=args.scale,
             until=args.until,
+            restarted=args.restarted,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -4930,6 +4981,13 @@ def main(argv=None):
         type=float,
         metavar="TIME",
         help="the candidate ends at this time: hold it against the reference up to then",
+    )
+    compare.add_argument(
+        "--restarted",
+        type=float,
+        metavar="TOLERANCE",
+        help="the candidate went on from a checkpoint, from which on its on-fault "
+        "receivers are compared, the first sample to this tolerance",
     )
     compare.add_argument(
         "--energies",

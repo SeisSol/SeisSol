@@ -124,6 +124,10 @@ same problem in another form:
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
    checkpoint carries the state of the diffusion across the shear zone as well.
+   The on-fault receivers start new files at the checkpoint. Their first sample
+   evaluates its wave field, for which the run without a restart has the
+   prediction of the step before: these two agree up to the error of the method,
+   and all later samples are the same.
 
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave

@@ -521,6 +521,8 @@ void DynamicRuptureCluster<Cfg>::finalize() {
 template <typename Cfg>
 void DynamicRuptureCluster<Cfg>::timeSet(double time) {
   clock_.set(time, streamRuntime_);
+  // the fault receivers take their first sample there
+  pickpointSampling_.setStartTime(time);
 }
 
 template <typename Cfg>

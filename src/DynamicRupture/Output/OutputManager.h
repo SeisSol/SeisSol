@@ -52,10 +52,11 @@ class OutputManager {
   void initFaceToLtsMap();
 
   /**
-   * Records the fault receivers of all layers at the start of the simulation, `time`, before the
-   * first time step; the time steps take the samples after it (see PickpointSampling).
+   * Keeps the friction state at the fault receivers of all layers at the start of the simulation,
+   * for the samples of the first time step, which also takes the one at its start (see
+   * PickpointSampling).
    */
-  void recordInitialPickpointOutput(double time);
+  void startPickpointOutput();
 
   /**
    * Whether the layer has fault receivers.

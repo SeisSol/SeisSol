@@ -95,6 +95,35 @@ TEST_CASE("PickpointSampling at the boundaries of steps" * doctest::test_suite("
   }
 }
 
+TEST_CASE("PickpointSampling at the start of the simulation" *
+          doctest::test_suite("dynamicrupture")) {
+  // from time zero, and from a checkpoint between two samples of the grid, and on one
+  for (const double start : {0.0, 0.234, 0.3}) {
+    CAPTURE(start);
+    PickpointSampling sampling(0.1, 1.0);
+    const auto after = sampleSteps(sampling, start, 1.0, 0.03);
+    CHECK(after.front() > start);
+
+    sampling.setStartTime(start);
+    const auto samples = sampleSteps(sampling, start, 1.0, 0.03);
+    REQUIRE(samples.size() == after.size() + 1);
+    CHECK(samples.front() == start);
+    for (std::size_t i = 0; i < after.size(); ++i) {
+      CHECK(samples[i + 1] == after[i]);
+    }
+  }
+
+  SUBCASE("in the first step alone, whatever its size") {
+    PickpointSampling sampling(0.0, 1.0);
+    sampling.setStartTime(0.25);
+    for (const double stepSize : {0.001, 0.1}) {
+      CHECK(sampling.times(0.25, stepSize) == std::vector<double>{0.25});
+      CHECK(sampling.any(0.25, stepSize));
+      CHECK_FALSE(sampling.any(0.25 + stepSize, stepSize));
+    }
+  }
+}
+
 TEST_CASE("PickpointSampling at the end of the simulation" *
           doctest::test_suite("dynamicrupture")) {
   SUBCASE("an end between two samples is a sample of its own") {
