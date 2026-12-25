@@ -44,6 +44,7 @@
 #include "InterfaceFaces.h"
 #include "InterfaceFlux.t.h"
 #include "MaterialBuilders.h"
+#include "TestConfigs.h"
 #include "TestHelper.h"
 #include "WavePropagation/Output/SurfaceQuadrature.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -564,7 +565,8 @@ inline double surfacePolynomial(const FaceVectorT& point, std::size_t order, dou
 }
 
 /// Random time derivatives of a cell, as its predictor leaves them: one after the other, each a
-/// polynomial of a degree less than the one before.
+/// polynomial of a degree less than the one before. (Where a source term keeps the degree and the
+/// basis has no functions of the lower degrees, each is one of the degree of the cell.)
 template <typename Cfg>
 class RandomDerivatives {
   public:
@@ -582,11 +584,18 @@ class RandomDerivatives {
                           std::size_t quantity,
                           const Eigen::Vector3d& point) const {
     const basis_function::SampledBasisFunctions<double> basis(
-        Order - derivative, point(0), point(1), point(2));
+        orderOf(derivative), point(0), point(1), point(2));
     return basis.evalWithCoeffs(modes_[derivative][simulation].col(quantity).data());
   }
 
   private:
+  /// The order of the basis that the derivative `derivative` is given in.
+  static constexpr std::size_t orderOf(std::size_t derivative) {
+    constexpr bool ByDegree = BuildBasis != BasisType::Bernstein ||
+                              seissol::generated::OperatorTables<Cfg>::DerivativesByDegree;
+    return ByDegree ? Order - derivative : Order;
+  }
+
   template <std::size_t... Derivatives>
   void fill(std::mt19937& rng, std::index_sequence<Derivatives...> /*derivatives*/) {
     (fillOne<Derivatives>(rng), ...);
@@ -600,7 +609,7 @@ class RandomDerivatives {
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       auto slice = multisim::simtensor<Cfg>(view, sim);
       auto& modes = modes_[Derivative][sim];
-      modes.resize(basis_function::basisFunctionsForOrder(Order - Derivative), slice.shape(1));
+      modes.resize(basis_function::basisFunctionsForOrder(orderOf(Derivative)), slice.shape(1));
       for (Eigen::Index quantity = 0; quantity < modes.cols(); ++quantity) {
         for (Eigen::Index mode = 0; mode < modes.rows(); ++mode) {
           modes(mode, quantity) = static_cast<real>(gauss(rng));

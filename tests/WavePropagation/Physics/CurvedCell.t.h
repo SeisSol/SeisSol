@@ -47,6 +47,7 @@
 #include "GeneratedCode/tensor.h"
 #include "InterfaceFaces.h"
 #include "MaterialBuilders.h"
+#include "TestConfigs.h"
 #include "WavePropagation/Output/MassMatrix.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -606,10 +607,23 @@ void constantState(const seissol::geometry::IsoparametricTransform& cell) {
     }
   }
 
-  // the size of what cancels: the weak form of the momentum rows alone
+  // The size of what cancels: the weak form of the momentum rows alone. The other rows
+  // differentiate a constant, which leaves rounding in a basis that does not have it as a function
+  // of its own.
   alignas(Alignment) std::array<real, Lifted::Tensor::size()> field{};
   alignas(Alignment) std::array<real, Lifted::Tensor::size()> volumeOnly{};
   addSplitVolume<Cfg>(dofs.data(), local, volumeOnly.data(), field.data());
+  auto viewVolume = Lifted::Init::view::create(volumeOnly.data());
+  for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
+    auto slicedVolume = multisim::simtensor<Cfg>(viewVolume, simulation);
+    for (std::size_t quantity = 0; quantity < Lifted::Quantities; ++quantity) {
+      if (!isVelocity<Material>(quantity)) {
+        for (std::size_t mode = 0; mode < Lifted::Basis; ++mode) {
+          slicedVolume(mode, quantity) = 0;
+        }
+      }
+    }
+  }
 
   alignas(Alignment) std::array<real, Lifted::Tensor::size()> buffer{};
   addSplit<Cfg>(dofs.data(), local, buffer.data(), field.data());
