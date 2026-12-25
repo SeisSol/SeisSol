@@ -840,7 +840,6 @@ auto PUMLReader::partitionMeshes(PumlMesh& meshTopology,
     logError() << "Unrecognized partition library: " << partitioningLib;
   }
   auto graph = PUML::TETPartitionGraph(meshTopology);
-  graph.setVertexWeights(partitioning.vertexWeights, partitioning.weightsPerVertex);
 
   auto nodeWeights = Mpi::mpi.allgather(tpwgt);
   double sum = 0.0;
@@ -851,11 +850,24 @@ auto PUMLReader::partitionMeshes(PumlMesh& meshTopology,
     w /= sum;
   }
 
+  if (partitioning.refinement == nullptr) {
+    graph.setVertexWeights(partitioning.vertexWeights, partitioning.weightsPerVertex);
+  } else {
+    const auto count = graph.localVertexCount() * partitioning.weightsPerVertex;
+    std::vector<std::uint64_t> weights(partitioning.vertexWeights,
+                                       partitioning.vertexWeights + count);
+    partitioning.refinement->prepare(graph, weights, partitioning.weightsPerVertex, nodeWeights);
+    graph.setVertexWeights(weights, partitioning.weightsPerVertex);
+  }
+
   auto target = PUML::PartitionTarget{};
   target.setPartitionWeights(nodeWeights);
   target.setImbalance(partitioning.imbalance);
 
   auto newPartition = partitioner->partition(graph, target);
+  if (partitioning.refinement != nullptr) {
+    partitioning.refinement->refine(graph, newPartition);
+  }
 
   // carried along with the cells, for getMesh
   PartitionArrays arrays;

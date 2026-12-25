@@ -17,6 +17,7 @@
 #include "Clustering/ClusterLadder.t.h"
 #include "Clustering/LTSWeights.t.h"
 #include "Clustering/LadderOptimizer.t.h"
+#include "Clustering/Placement.t.h"
 #include "Compute/ClusterClock.t.h"
 #include "Halo/GhostCluster.t.h"
 #include "Halo/HaloCheck.t.h"

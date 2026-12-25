@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "MPI/ClusterPlacement.t.h"
 #include "MPI/HaloCheck.t.h"
 #include "MPI/MeasuredCosts.t.h"
 #include "MPI/NeighborLinks.t.h"
