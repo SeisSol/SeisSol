@@ -99,6 +99,10 @@ same problem in another form:
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
 
+``bitwise-rupture-lsw-edges-mpi4``
+   Receivers at the vertices and on the edges of the faces of a fault belong to the same
+   faces on four ranks as on one, although several ranks hold faces there.
+
 ``bitwise-*-restart``, ``bitwise-interaction-restart-*``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
@@ -106,6 +110,10 @@ same problem in another form:
    So is a run whose cells compute in two configurations, continued on two ranks,
    also with a fault between the two, and one with a fault that computes partly in
    a companion of its configuration.
+   The on-fault receivers start new files at the checkpoint. Their first sample
+   evaluates its wave field, for which the run without a restart has the
+   prediction of the step before: these two agree up to the error of the method,
+   and all later samples are the same.
 
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave

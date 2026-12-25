@@ -186,30 +186,34 @@ std::vector<bool> findUniqueMeshIds(const Eigen::Vector3d* points,
     }
   }
 
-  // now reduce over all ranks for the best fit: first the key, then the global id among the cells
-  // that share the best key
-
+  // now over all ranks: first the key, then the global id among the cells that share the best key
   std::vector<double> keys(numPoints);
-  for (std::size_t point = 0; point < numPoints; ++point) {
-    keys[point] = best[point].key;
-  }
-  seissol::Mpi::mpi.allreduceContainer(keys, MPI_MIN);
-
   std::vector<std::uint64_t> globalIds(numPoints);
   for (std::size_t point = 0; point < numPoints; ++point) {
-    globalIds[point] = best[point].key == keys[point]
-                           ? static_cast<std::uint64_t>(best[point].globalId)
-                           : std::numeric_limits<std::uint64_t>::max();
+    keys[point] = best[point].key;
+    globalIds[point] = static_cast<std::uint64_t>(best[point].globalId);
   }
-  seissol::Mpi::mpi.allreduceContainer(globalIds, MPI_MIN);
+  return assignPoints(keys, globalIds);
+}
 
-  std::vector<bool> contained(numPoints);
-  for (std::size_t i = 0; i < numPoints; ++i) {
-    contained[i] = best[i].key < std::numeric_limits<double>::infinity() &&
-                   best[i].key == keys[i] &&
-                   static_cast<std::uint64_t>(best[i].globalId) == globalIds[i];
+std::vector<bool> assignPoints(const std::vector<double>& keys,
+                               const std::vector<std::uint64_t>& ids) {
+  auto bestKeys = keys;
+  seissol::Mpi::mpi.allreduceContainer(bestKeys, MPI_MIN);
+
+  std::vector<std::uint64_t> bestIds(ids.size());
+  for (std::size_t point = 0; point < ids.size(); ++point) {
+    bestIds[point] =
+        keys[point] == bestKeys[point] ? ids[point] : std::numeric_limits<std::uint64_t>::max();
   }
-  return contained;
+  seissol::Mpi::mpi.allreduceContainer(bestIds, MPI_MIN);
+
+  std::vector<bool> assigned(keys.size());
+  for (std::size_t point = 0; point < keys.size(); ++point) {
+    assigned[point] = keys[point] < std::numeric_limits<double>::infinity() &&
+                      keys[point] == bestKeys[point] && ids[point] == bestIds[point];
+  }
+  return assigned;
 }
 
 } // namespace seissol::initializer

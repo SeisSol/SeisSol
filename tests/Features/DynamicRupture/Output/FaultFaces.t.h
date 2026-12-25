@@ -20,10 +20,12 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <random>
+#include <tuple>
 #include <vector>
 
 namespace seissol::unit_test {
@@ -92,9 +94,15 @@ class SurfacePiece {
 
   void addTo(dr::FaultFaces& faces, double offset) const {
     for (std::size_t i = 0; i < size(); ++i) {
-      faces.add(Shift + i, triangle(i), normal(i), offset);
+      addTo(faces, i, offset);
     }
   }
+  void addTo(dr::FaultFaces& faces, std::size_t index, double offset) const {
+    faces.add(Shift + index, id(index), triangle(index), normal(index), offset);
+  }
+
+  /// what the faces are known by on all ranks: in another order than their numbers
+  [[nodiscard]] std::uint64_t id(std::size_t index) const { return (5 * index + 3) % size(); }
 
   // the numbers of the faces need not start at zero
   static constexpr std::size_t Shift = 5;
@@ -221,6 +229,88 @@ TEST_CASE("The faces of the fault: a receiver takes the closest triangle that is
   }
   CHECK(held > 1000);
   CHECK(held < 2000);
+}
+
+TEST_CASE("The faces of the fault: several ranks agree on the one that one rank finds" *
+          doctest::test_suite("dynamicrupture")) {
+  const SurfacePiece piece;
+  constexpr std::size_t Ranks = 3;
+  for (const bool curved : {false, true}) {
+    CAPTURE(curved);
+    const auto noFaces = [&]() {
+      return curved ? dr::FaultFaces([&](std::size_t number) {
+        return piece.face(number - SurfacePiece::Shift);
+      })
+                    : dr::FaultFaces();
+    };
+    const double offset = curved ? 0.05 : 0;
+    auto all = noFaces();
+    piece.addTo(all, offset);
+    std::vector<dr::FaultFaces> ranks;
+    for (std::size_t rank = 0; rank < Ranks; ++rank) {
+      ranks.push_back(noFaces());
+      // (in the other order, which must not matter)
+      for (std::size_t index = piece.size(); index > 0; --index) {
+        if ((index - 1) % Ranks == rank) {
+          piece.addTo(ranks.back(), index - 1, offset);
+        }
+      }
+    }
+    // (as the ranks of a run do, see PickPointBuilder)
+    for (auto& rank : ranks) {
+      CHECK(rank.reach() <= all.reach());
+      rank.extendReach(all.reach());
+    }
+
+    // the vertices, which several faces share; then points on the surface, close to it and far away
+    std::vector<CoordinateT> points;
+    for (std::size_t i = 0; i <= SurfacePiece::Squares; ++i) {
+      for (std::size_t j = 0; j <= SurfacePiece::Squares; ++j) {
+        constexpr double Step = 1.0 / SurfacePiece::Squares;
+        points.push_back(toCoordinate(SurfacePiece::surface(Step * i, Step * j)));
+      }
+    }
+    const auto shared = points.size();
+    std::mt19937 generator(11);
+    std::uniform_real_distribution<double> within(0, 1);
+    for (const double height : {0.0, 0.05, 0.2, 0.6}) {
+      for (std::size_t i = 0; i < 100; ++i) {
+        const double u = within(generator);
+        const double v = within(generator);
+        points.push_back(
+            toCoordinate(SurfacePiece::surface(u, v) + SurfacePiece::Vector(0, 0, height)));
+      }
+    }
+
+    std::size_t held = 0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      CAPTURE(i);
+      const auto expected = all.closest(points[i]);
+      std::optional<dr::FaultFaces::Closest> found;
+      const auto order = [](const dr::FaultFaces::Closest& closest) {
+        return std::tuple(!closest.byShape, closest.distance, closest.id);
+      };
+      for (const auto& rank : ranks) {
+        const auto closest = rank.closest(points[i]);
+        if (closest.has_value() && (!found.has_value() || order(*closest) < order(*found))) {
+          found = closest;
+        }
+      }
+      REQUIRE(found.has_value() == expected.has_value());
+      if (expected.has_value()) {
+        ++held;
+        CHECK(found->face == expected->face);
+        CHECK(found->distance == expected->distance);
+        CHECK(found->byShape == expected->byShape);
+        CHECK(expected->id == piece.id(expected->face - SurfacePiece::Shift));
+      }
+      if (curved && i < shared) {
+        REQUIRE(expected.has_value());
+        CHECK(expected->byShape);
+      }
+    }
+    CHECK(held > points.size() / 2);
+  }
 }
 
 } // namespace seissol::unit_test

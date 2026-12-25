@@ -299,6 +299,14 @@ PerformanceEstimate DynamicRuptureCluster<Cfg>::computeFlops() {
 }
 
 template <typename Cfg>
+void DynamicRuptureCluster<Cfg>::setTime(double time) {
+  FaceCluster::setTime(time);
+  for (auto& slot : pickpoints_) {
+    slot.sampling.setStartTime(time);
+  }
+}
+
+template <typename Cfg>
 void DynamicRuptureCluster<Cfg>::planPickpointOutput(const StepParams& params) {
   for (auto& slot : pickpoints_) {
     slot.times.clear();

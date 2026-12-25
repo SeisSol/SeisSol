@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -26,10 +27,11 @@
 namespace seissol::dr {
 
 void FaultFaces::add(std::size_t number,
+                     std::uint64_t id,
                      const ExtTriangle& triangle,
                      const CoordinateT& normal,
                      double offset) {
-  Face face{.number = number, .triangle = triangle, .normal = normal, .lo = {}, .hi = {}};
+  Face face{.number = number, .id = id, .triangle = triangle, .normal = normal, .lo = {}, .hi = {}};
   double largest = 0;
   for (std::size_t vertex = 0; vertex < ExtTriangle::size(); ++vertex) {
     for (const auto coordinate : triangle.point(vertex)) {
@@ -43,7 +45,7 @@ void FaultFaces::add(std::size_t number,
         std::minmax({triangle.point(0)[d], triangle.point(1)[d], triangle.point(2)[d]});
     face.lo[d] = lo - margin;
     face.hi[d] = hi + margin;
-    extent_ = std::max(extent_, face.hi[d] - face.lo[d]);
+    extendReach(face.hi[d] - face.lo[d]);
   }
   faces_.push_back(face);
 }
@@ -106,7 +108,8 @@ std::optional<FaultFaces::Closest> FaultFaces::closest(const CoordinateT& point)
       const std::optional<double> distance = distanceTo(faces_[index]);
       if (distance.has_value() &&
           (distance.value() < reach ||
-           (distance.value() == reach && (!found.has_value() || index < found.value())))) {
+           (distance.value() == reach &&
+            (!found.has_value() || faces_[index].id < faces_[found.value()].id)))) {
         reach = distance.value();
         found = index;
       }
@@ -114,13 +117,14 @@ std::optional<FaultFaces::Closest> FaultFaces::closest(const CoordinateT& point)
     if (!found.has_value()) {
       return {};
     }
-    return Closest{.face = faces_[found.value()].number, .distance = reach};
+    const auto& face = faces_[found.value()];
+    return Closest{.face = face.number, .distance = reach, .id = face.id};
   };
 
   if (curved_) {
-    const auto found =
-        search(extent_, [&](const Face& face) { return distanceToCurved(face, point); });
+    auto found = search(reach_, [&](const Face& face) { return distanceToCurved(face, point); });
     if (found.has_value()) {
+      found->byShape = true;
       return found;
     }
   }

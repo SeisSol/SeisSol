@@ -466,7 +466,7 @@ void locateFaultPoints(FaultPoints& faultPoints,
     const double length = MeshTools::norm(normal);
     MeshTools::mul(normal, 1.0 / length, normal);
 
-    candidates.add(i, dr::ExtTriangle(corners[0], corners[1], corners[2]), normal, face.offset);
+    candidates.add(i, i, dr::ExtTriangle(corners[0], corners[1], corners[2]), normal, face.offset);
     sizes[i] = std::sqrt(0.5 * length);
   }
 

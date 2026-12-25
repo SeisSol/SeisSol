@@ -12,8 +12,10 @@
 #include "Core/Geometry/MeshDefinition.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -31,6 +33,10 @@ namespace seissol::dr {
  * vertices of the face may miss it: the point then lies over the triangle of another face, or over
  * none, on the outer side of an edge at which they meet at an angle. Where no curved face holds a
  * point, the triangles decide.
+ *
+ * The faces may be those of one rank of several. If the ranks have the same reach (see
+ * extendReach), they find the closest face of all by comparing what each has found, in the order of
+ * Closest::byShape (true before false), Closest::distance and Closest::id.
  */
 class FaultFaces {
   public:
@@ -41,6 +47,11 @@ class FaultFaces {
   struct Closest {
     std::size_t face{0};
     double distance{0};
+    //! what the face was added with
+    std::uint64_t id{0};
+    //! whether it holds the point as a face of a curved fault does, not as the triangle through its
+    //! vertices
+    bool byShape{false};
   };
 
   //! @brief No faces yet; those to come are plane, or as @p curved gives them.
@@ -50,24 +61,34 @@ class FaultFaces {
    * @brief Adds a face.
    *
    * @param number what identifies the face
+   * @param id a number by which the face is known on all ranks, if there are several; of several
+   *           equally close faces, the one with the smallest takes a point
    * @param triangle the plane one through its vertices
    * @param normal the normal of that one, as isInsideFace takes it
    * @param offset how far a point of the face lies from its place in the plane one, at most
    */
   void add(std::size_t number,
+           std::uint64_t id,
            const ExtTriangle& triangle,
            const CoordinateT& normal,
            double offset = 0);
 
+  //! @brief How far from a curved face a point can be for it to hold it: as far as the faces are
+  //! large.
+  [[nodiscard]] double reach() const { return reach_; }
+
+  //! @brief Lets the curved faces reach at least as far as @p reach , that of faces elsewhere.
+  void extendReach(double reach) { reach_ = std::max(reach_, reach); }
+
   /**
-   * @brief The closest of the faces that hold @p point , of several ones the first that was added;
-   * or none if no face holds it.
+   * @brief The closest of the faces that hold @p point , or none if no face holds it.
    */
   [[nodiscard]] std::optional<Closest> closest(const CoordinateT& point) const;
 
   private:
   struct Face {
     std::size_t number{0};
+    std::uint64_t id{0};
     ExtTriangle triangle;
     CoordinateT normal{};
     //! the corners of a box around the face
@@ -82,8 +103,7 @@ class FaultFaces {
 
   std::vector<Face> faces_;
   CurvedFace curved_;
-  //! the largest extent of the boxes
-  double extent_{0};
+  double reach_{0};
 };
 
 } // namespace seissol::dr
