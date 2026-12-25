@@ -50,7 +50,10 @@
  * that has relaxed. That part is not the same on both sides if their quality factors differ, so
  * the damping keeps a small error there, of the order of the inverse quality factors. (A cell does
  * not know the memory variables of its neighbor. And to leave the plane of the face undamped would
- * do so at every face of a medium that changes from cell to cell.)
+ * do so at every face of a medium that changes from cell to cell.) What the damping does to the
+ * stresses, it does to the strain as well, which the memory variables follow, for the traction by
+ * the Riemann state and in the plane of the face by addAnelasticCorrections. Then, both cells lose
+ * the energy above; a damping of the stresses alone could add some, also within one material.
  */
 namespace seissol::model {
 

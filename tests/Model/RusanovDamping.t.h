@@ -9,11 +9,14 @@
 
 #include "Equations/Datastructures.h"
 #include "Equations/Setup.h" // IWYU pragma: keep
+#include "Equations/viscoacoustic/Model/Attenuation.h"
+#include "Equations/viscoelastic/Model/Attenuation.h"
 #include "Geometry/MeshDefinition.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Model/Common.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/FaceCoupling.h"
+#include "Model/Quantities.h"
 #include "Model/RiemannDamping.h"
 #include "Model/RusanovDamping.h"
 
@@ -52,6 +55,24 @@ inline model::AnisotropicMaterial softTriclinic() {
   return model::AnisotropicMaterial({2300, 40e9, 18e9, 17e9, -1.5e9, 2e9, 1e9,  44e9,
                                      19e9, -2e9, 1e9,  1e9,  38e9,   1e9, -1e9, 1.5e9,
                                      11e9, -1e9, 1e9,  12e9, 0.7e9,  13e9});
+}
+
+/// A rock with the unrelaxed moduli and the relaxation of the quality factor `quality` of the S
+/// waves and twice that of the P waves.
+inline model::ViscoElasticMaterial<3> relaxing(const model::ElasticMaterial& rock, double quality) {
+  model::ViscoElasticMaterial<3> material(rock);
+  material.qp = 2 * quality;
+  material.qs = quality;
+  physics::fitAttenuation(material, 1, 100);
+  return material;
+}
+
+inline model::ViscoAcousticMaterial<3> relaxing(const model::AcousticMaterial& fluid,
+                                                double quality) {
+  model::ViscoAcousticMaterial<3> material(fluid);
+  material.qp = quality;
+  physics::fitAttenuation(material, 1, 100);
+  return material;
 }
 
 inline Eigen::Vector3d vectorOf(const CoordinateT& v) { return {v[0], v[1], v[2]}; }
@@ -98,10 +119,11 @@ inline std::vector<FluxParts> fluxes() {
           {.godunovShare = 0.8, .shares = model::UpwindDamping, .rusanovFactor = 0.7}};
 }
 
+/// The quantities of a cell, the memory variables of all mechanisms among them.
 template <typename MaterialT>
-constexpr auto CountOf = static_cast<unsigned>(MaterialT::NumElasticQuantities);
+constexpr auto CountOf = static_cast<unsigned>(MaterialT::NumQuantities);
 
-/// A matrix of the quantities of a Riemann problem that is stored transposed.
+/// A matrix of the quantities of a cell that is stored transposed.
 struct Transposed {
   unsigned count;
   std::vector<double> data;
@@ -123,6 +145,12 @@ Eigen::MatrixXd jacobian(const Side& side, const MaterialT& material) {
   Transposed result(CountOf<MaterialT>);
   model::MaterialSetup<MaterialT>::getTransposedCoefficientMatrix(
       model::getRotatedMaterialCoefficients(side.bond(), material), 0, result.view);
+  if constexpr (MaterialT::Mechanisms > 0) {
+    for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+      model::MaterialSetup<MaterialT>::getTransposedAnelasticCoefficientMatrix(
+          material.omega[mech], 0, mech, result.view);
+    }
+  }
   return result.matrix();
 }
 
@@ -140,10 +168,18 @@ struct Rotation {
 /// The rotation for the material `MaterialT` and the face seen from `side`.
 template <typename MaterialT>
 Rotation rotationOf(const Side& side) {
-  constexpr auto Groups = MaterialT::PrimaryGroups;
-  return {
-      .toGlobal = model::quantityRotation<false>(Groups, side.normal, side.tangent1, side.tangent2),
-      .toFace = model::quantityRotation<true>(Groups, side.normal, side.tangent1, side.tangent2)};
+  const auto rotation = [&](const auto& groups) -> Rotation {
+    return {.toGlobal =
+                model::quantityRotation<false>(groups, side.normal, side.tangent1, side.tangent2),
+            .toFace =
+                model::quantityRotation<true>(groups, side.normal, side.tangent1, side.tangent2)};
+  };
+  if constexpr (MaterialT::Mechanisms > 0) {
+    return rotation(model::withMechanisms<MaterialT::Mechanisms>(MaterialT::PrimaryGroups,
+                                                                 MaterialT::MechanismGroups));
+  } else {
+    return rotation(MaterialT::PrimaryGroups);
+  }
 }
 
 /// The flux out of a cell in the global coordinates: from the quantities of the cell, and from
@@ -164,12 +200,34 @@ struct FaceState {
   explicit FaceState(unsigned count)
       : local(count), neighbor(count), correctionLocal(count), correctionNeighbor(count) {}
 
+  /// Lets the memory variables of the material `material` follow the corrections.
+  template <typename MaterialT>
+  void addMemory(const MaterialT& material) {
+    if constexpr (MaterialT::Mechanisms > 0) {
+      for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+        for (auto* correction : {&correctionLocal, &correctionNeighbor}) {
+          model::MaterialSetup<MaterialT>::addAnelasticCorrection(
+              material, material.omega[mech], mech, correction->view);
+        }
+      }
+    }
+  }
+
   /// The flux with the Jacobian `normal`.
   [[nodiscard]] Flux flux(const Rotation& rotation, const Eigen::MatrixXd& normal) const {
     return {.fromCell = rotation(normal * local.matrix() + correctionLocal.matrix()),
             .fromNeighbor = rotation(normal * neighbor.matrix() + correctionNeighbor.matrix())};
   }
 };
+
+/// The Godunov flux between two materials, out of the cell of the material `local`.
+template <typename MaterialT, typename NeighborT>
+Flux godunovFlux(const Side& side, const MaterialT& local, const NeighborT& neighbor) {
+  FaceState state(CountOf<MaterialT>);
+  model::getFaceGodunovState(
+      side.bond(), local, neighbor, FaceType::Regular, state.local.view, state.neighbor.view);
+  return state.flux(rotationOf<MaterialT>(side), jacobian(side, local));
+}
 
 /// The flux `parts` between two materials, out of the cell of the material `local`.
 template <typename MaterialT, typename NeighborT>
@@ -190,7 +248,19 @@ Flux fluxAtJump(const Side& side,
                                       state.neighbor.view,
                                       state.correctionLocal.view,
                                       state.correctionNeighbor.view);
+  state.addMemory(local);
   return state.flux(rotationOf<MaterialT>(side), jacobian(side, local));
+}
+
+/// The damping of the Rusanov flux within the material `material`, as corrections of the flux: of
+/// the jumps of all quantities but the memory variables, which follow it.
+template <typename MaterialT>
+void addDampingWithin(FaceState& state, const MaterialT& material, double factor) {
+  for (std::size_t i = 0; i < MaterialT::NumElasticQuantities; ++i) {
+    state.correctionLocal.view(i, i) = factor * material.getMaxWaveSpeed() / 2;
+    state.correctionNeighbor.view(i, i) = -factor * material.getMaxWaveSpeed() / 2;
+  }
+  state.addMemory(material);
 }
 
 /// The flux `parts` within the material `material`.
@@ -200,14 +270,13 @@ Flux fluxWithin(const Side& side, const MaterialT& material, const FluxParts& pa
   model::getFaceGodunovState(
       side.bond(), material, material, FaceType::Regular, state.local.view, state.neighbor.view);
   model::scaleRiemannDamping<MaterialT>(state.local.view, state.neighbor.view, parts.shares);
+  addDampingWithin(state, material, parts.rusanovFactor);
   const auto rotation = rotationOf<MaterialT>(side);
   const auto normal = jacobian(side, material);
   auto flux = state.flux(rotation, parts.godunovShare * normal);
   const Eigen::MatrixXd centered = (1 - parts.godunovShare) / 2 * rotation(normal);
-  const Eigen::MatrixXd damping = parts.rusanovFactor * material.getMaxWaveSpeed() / 2 *
-                                  Eigen::MatrixXd::Identity(normal.rows(), normal.cols());
-  flux.fromCell += centered + damping;
-  flux.fromNeighbor += centered - damping;
+  flux.fromCell += centered;
+  flux.fromNeighbor += centered;
   return flux;
 }
 
@@ -228,9 +297,9 @@ inline Eigen::VectorXd stressOf(const model::Material& solid, const Eigen::Matri
   return stress;
 }
 
-/// The matrix E of the energy density q E q / 2 of the solid `solid`.
-inline Eigen::MatrixXd energyOf(const model::Material& solid) {
-  // from the strains (the shear strains twice) to the stresses
+/// The stiffness matrix of the solid `solid`: from the strains (the shear strains twice) to the
+/// stresses.
+inline Eigen::MatrixXd stiffnessOf(const model::Material& solid) {
   Eigen::MatrixXd stiffness(6, 6);
   for (int column = 0; column < 6; ++column) {
     Eigen::VectorXd unit = Eigen::VectorXd::Unit(6, column);
@@ -239,8 +308,13 @@ inline Eigen::MatrixXd energyOf(const model::Material& solid) {
     strain << unit(0), unit(3), unit(5), unit(3), unit(1), unit(4), unit(5), unit(4), unit(2);
     stiffness.col(column) = stressOf(solid, strain);
   }
+  return stiffness;
+}
+
+/// The matrix E of the energy density q E q / 2 of the solid `solid`.
+inline Eigen::MatrixXd energyOf(const model::Material& solid) {
   Eigen::MatrixXd energy = solid.rho * Eigen::MatrixXd::Identity(9, 9);
-  energy.topLeftCorner(6, 6) = stiffness.inverse();
+  energy.topLeftCorner(6, 6) = stiffnessOf(solid).inverse();
   return energy;
 }
 
@@ -249,6 +323,58 @@ inline Eigen::MatrixXd energyOf(const model::AcousticMaterial& fluid) {
   Eigen::MatrixXd energy = fluid.rho * Eigen::MatrixXd::Identity(4, 4);
   energy(0, 0) = 1 / fluid.lambda;
   return energy;
+}
+
+/// The matrix E of the energy density q E q / 2 of a medium with relaxation: the energy of the
+/// strain with the relaxed stiffness, and the one of the springs of the mechanisms, whose stiffness
+/// is `defects` and whose strain is the memory variables times `toStrain`. The strain follows from
+/// the stresses without those of the springs. `energy` is that of the medium without relaxation.
+inline Eigen::MatrixXd relaxingEnergy(const Eigen::MatrixXd& energy,
+                                      const std::vector<Eigen::MatrixXd>& defects,
+                                      const std::vector<Eigen::MatrixXd>& toStrain) {
+  const auto elastic = energy.rows();
+  const auto stresses = defects.front().rows();
+  const auto count = elastic + stresses * static_cast<Eigen::Index>(defects.size());
+  Eigen::MatrixXd result = Eigen::MatrixXd::Zero(count, count);
+  result.topLeftCorner(elastic, elastic) = energy;
+  result.topLeftCorner(stresses, stresses).setZero();
+  Eigen::MatrixXd relaxed = energy.topLeftCorner(stresses, stresses).inverse();
+  Eigen::MatrixXd rest = Eigen::MatrixXd::Zero(stresses, count);
+  rest.leftCols(stresses).setIdentity();
+  for (std::size_t mech = 0; mech < defects.size(); ++mech) {
+    const auto offset = elastic + stresses * static_cast<Eigen::Index>(mech);
+    const Eigen::MatrixXd stress = defects[mech] * toStrain[mech];
+    relaxed -= defects[mech];
+    rest.middleCols(offset, stresses) = -stress;
+    result.block(offset, offset, stresses, stresses) = toStrain[mech].transpose() * stress;
+  }
+  result += rest.transpose() * relaxed.inverse() * rest;
+  return result;
+}
+
+inline Eigen::MatrixXd energyOf(const model::ViscoElasticMaterial<3>& solid) {
+  std::vector<Eigen::MatrixXd> defects;
+  std::vector<Eigen::MatrixXd> toStrain;
+  Eigen::VectorXd shearTwice = Eigen::VectorXd::Ones(6);
+  shearTwice.tail(3).setConstant(2);
+  for (std::size_t mech = 0; mech < 3; ++mech) {
+    defects.push_back(stiffnessOf(
+        model::ElasticMaterial({solid.rho, solid.getDeltaMu(mech), solid.getDeltaLambda(mech)})));
+    toStrain.emplace_back(shearTwice.asDiagonal() * Eigen::MatrixXd::Identity(6, 6) /
+                          solid.omega[mech]);
+  }
+  return relaxingEnergy(energyOf(static_cast<const model::Material&>(solid)), defects, toStrain);
+}
+
+inline Eigen::MatrixXd energyOf(const model::ViscoAcousticMaterial<3>& fluid) {
+  std::vector<Eigen::MatrixXd> defects;
+  std::vector<Eigen::MatrixXd> toStrain;
+  for (std::size_t mech = 0; mech < 3; ++mech) {
+    defects.emplace_back(Eigen::MatrixXd::Constant(1, 1, fluid.getDeltaLambda(mech)));
+    toStrain.emplace_back(Eigen::MatrixXd::Constant(1, 1, 1 / fluid.omega[mech]));
+  }
+  return relaxingEnergy(
+      energyOf(static_cast<const model::AcousticMaterial&>(fluid)), defects, toStrain);
 }
 
 /// The momentum density that a face with the normal of `side` conserves, from the quantities of the
@@ -317,12 +443,23 @@ inline std::array<Eigen::VectorXd, 2> solutionAt(const Eigen::Vector3d& n,
   return states;
 }
 
-/// The scales of the quantities of the material `MaterialT`: a quantity divided by its scale has
+/// The scales of the quantities of the material `material`: a quantity divided by its scale has
 /// the unit of a velocity.
 template <typename MaterialT>
-Eigen::VectorXd scalesOf() {
+Eigen::VectorXd scalesOf(const MaterialT& material) {
   Eigen::VectorXd scales = Eigen::VectorXd::Ones(CountOf<MaterialT>);
   scales.head(static_cast<Eigen::Index>(MaterialT::VelocityOffset)).setConstant(ImpedanceScale);
+  if constexpr (MaterialT::Mechanisms > 0) {
+    // the memory variables are rates of the strain
+    constexpr auto PerMechanism = static_cast<Eigen::Index>(MaterialT::NumberPerMechanism);
+    for (std::size_t mech = 0; mech < MaterialT::Mechanisms; ++mech) {
+      scales
+          .segment(static_cast<Eigen::Index>(MaterialT::NumElasticQuantities) +
+                       static_cast<Eigen::Index>(mech) * PerMechanism,
+                   PerMechanism)
+          .setConstant(material.omega[mech] / material.getMaxWaveSpeed());
+    }
+  }
   return scales;
 }
 
@@ -356,15 +493,13 @@ void checkEqual(const MaterialT& material) {
     CAPTURE(parts.rusanovFactor);
     checkSame(fluxAtJump(side, material, material, parts),
               fluxWithin(side, material, parts),
-              scalesOf<MaterialT>(),
+              scalesOf(material),
               material.getMaxWaveSpeed());
   }
 }
 
 /// The cell on one side of a face between two materials, in the global coordinates.
 struct JumpSide {
-  /// The largest wave speed of the material.
-  double speed{};
   /// The Jacobian along the normal that points out of the cell.
   Eigen::MatrixXd normal;
   /// The matrix E of the energy density q E q / 2.
@@ -373,6 +508,8 @@ struct JumpSide {
   Eigen::MatrixXd momentum;
   /// What the Rusanov flux damps on top of the Godunov flux.
   Eigen::MatrixXd added;
+  /// The damping of the Rusanov flux within the material.
+  Eigen::MatrixXd within;
   /// The fluxes out of the cell (see fluxes).
   std::vector<Flux> fluxes;
 };
@@ -380,15 +517,15 @@ struct JumpSide {
 template <typename MaterialT, typename NeighborT>
 JumpSide jumpSide(const Side& side, const MaterialT& local, const NeighborT& neighbor) {
   const auto rotation = rotationOf<MaterialT>(side);
-  const auto normal = jacobian(side, local);
-  const double speed = local.getMaxWaveSpeed();
-  const auto damping = model::rusanovDamping<model::RiemannQuantitiesOf<MaterialT>>(
-      side.bond(), local, speed, neighbor, neighbor.getMaxWaveSpeed());
-  JumpSide result{.speed = speed,
-                  .normal = rotation(normal),
+  const FluxParts rusanov{.godunovShare = 0, .shares = model::UpwindDamping, .rusanovFactor = 1};
+  FaceState within(CountOf<MaterialT>);
+  addDampingWithin(within, local, 1);
+  JumpSide result{.normal = rotation(jacobian(side, local)),
                   .energy = energyOf(local),
                   .momentum = momentumOf(side, local),
-                  .added = rotation(damping.planeLocal - normal * damping.state),
+                  .added = fluxAtJump(side, local, neighbor, rusanov).fromCell -
+                           godunovFlux(side, local, neighbor).fromCell,
+                  .within = rotation(within.correctionLocal.matrix()),
                   .fluxes = {}};
   for (const auto& parts : fluxes()) {
     result.fluxes.push_back(fluxAtJump(side, local, neighbor, parts));
@@ -403,7 +540,8 @@ JumpSide jumpSide(const Side& side, const MaterialT& local, const NeighborT& nei
 inline void checkSides(const JumpSide& cell,
                        const JumpSide& neighbor,
                        const std::array<Eigen::VectorXd, 2>& solution,
-                       const Eigen::VectorXd& scales) {
+                       const Eigen::VectorXd& scales,
+                       const Eigen::VectorXd& neighborScales) {
   const auto count = scales.size();
   const auto checkSolution = [&](const Eigen::VectorXd& computed, const Eigen::VectorXd& expected) {
     const Eigen::VectorXd difference = scales.cwiseInverse().asDiagonal() * (computed - expected);
@@ -417,7 +555,7 @@ inline void checkSides(const JumpSide& cell,
     CHECK(sum.cwiseAbs().maxCoeff() < 1e-10 * size.cwiseAbs().maxCoeff());
   };
   Eigen::VectorXd bothScales(2 * count);
-  bothScales << scales, scales;
+  bothScales << scales, neighborScales;
 
   const auto allParts = fluxes();
   for (std::size_t i = 0; i < allParts.size(); ++i) {
@@ -444,10 +582,9 @@ inline void checkSides(const JumpSide& cell,
     checkOpposite(cell.momentum * flux.fromNeighbor, neighbor.momentum * otherFlux.fromCell);
   }
 
-  const Eigen::MatrixXd within = cell.speed / 2 * Eigen::MatrixXd::Identity(count, count);
   CHECK(cell.added.cwiseAbs().maxCoeff() > 0);
   CHECK(neverNegative(scales.asDiagonal() * cell.energy * cell.added * scales.asDiagonal()));
-  CHECK(neverNegative(scales.asDiagonal() * cell.energy * (within - cell.added) *
+  CHECK(neverNegative(scales.asDiagonal() * cell.energy * (cell.within - cell.added) *
                       scales.asDiagonal()));
 }
 
@@ -455,10 +592,16 @@ template <typename MaterialT, typename NeighborT>
 void checkJump(const MaterialT& local, const NeighborT& neighbor) {
   static_assert(CountOf<MaterialT> == CountOf<NeighborT>);
   const auto side = cellSide();
+  auto solution = solutionAt(vectorOf(side.normal), local, neighbor);
+  for (auto& state : solution) {
+    // (the memory variables do not enter the flux)
+    state.conservativeResizeLike(Eigen::VectorXd::Zero(CountOf<MaterialT>));
+  }
   checkSides(jumpSide(side, local, neighbor),
              jumpSide(neighborSide(), neighbor, local),
-             solutionAt(vectorOf(side.normal), local, neighbor),
-             scalesOf<MaterialT>());
+             solution,
+             scalesOf(local),
+             scalesOf(neighbor));
 }
 
 /// Between materials whose faces keep the damping of the Godunov flux, the Rusanov flux is the
@@ -500,8 +643,8 @@ TEST_CASE("The damping of the Rusanov flux between two materials" * doctest::tes
     checkEqual(triclinic());
     checkEqual(softTriclinic());
     checkEqual(water());
-    checkEqual(model::ViscoElasticMaterial<3>(
-        std::vector<double>{2700, 3.2e10, 3.4e10, 1, 1, 1, 1, 10, 1, 1, 1, 100, 1, 1, 1}));
+    checkEqual(relaxing(rock(), 20));
+    checkEqual(relaxing(water(), 30));
   }
 
   SUBCASE("Two solids") {
@@ -512,6 +655,15 @@ TEST_CASE("The damping of the Rusanov flux between two materials" * doctest::tes
   }
 
   SUBCASE("Two fluids") { checkJump(water(), brine()); }
+
+  SUBCASE("Solids and fluids with relaxation") {
+    checkJump(relaxing(rock(), 10), relaxing(softRock(), 100));
+    checkJump(relaxing(softRock(), 15), relaxing(rock(), 15));
+    checkJump(relaxing(water(), 20), relaxing(brine(), 200));
+    // within one material, the damping must not add energy either
+    checkJump(relaxing(rock(), 10), relaxing(rock(), 10));
+    checkJump(relaxing(water(), 20), relaxing(water(), 20));
+  }
 
   SUBCASE("Solids without a shear modulus") {
     checkGodunov(model::ElasticMaterial({1000, 0, 2.25e9}), model::ElasticMaterial({1200, 0, 3e9}));

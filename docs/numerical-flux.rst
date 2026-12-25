@@ -80,6 +80,9 @@ material. The same goes for the damping that ``fluxrpart`` adds in ``'mixed'``, 
   differs between materials of different quality factors, which leaves a small error in the
   stresses in the plane of the face: in a test with quality factors :math:`Q_s` of 50 and 200, up to
   0.9 % in the cells at the face.
+* With attenuation, the memory variables follow what the damping does to the stresses, between two
+  materials as well as within one. Otherwise, they would drift away from the strain, and the strain
+  energy could rise for a while.
 * Between two poroelastic materials, and between two solids of which one has no shear modulus, the
   Rusanov flux is the Godunov flux.
 * An initial condition can have jumps of these quantities and be at equilibrium all the same: a

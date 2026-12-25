@@ -44,6 +44,13 @@ as ``numflux`` or as ``numfluxnearfault``. The Godunov flux, which is the defaul
 An initial condition with the same stress in solids of different stiffness, whose strains differ then,
 does not stay as it is with these fluxes any more; with the Godunov flux, it does.
 
+With attenuation, the results of these fluxes change slightly within one material as well: the memory
+variables now follow what the damping does to the stresses. Without that, they drifted away from the
+strain, and the strain energy could rise for a while: in a run that started from noise, with
+:math:`Q_s = 10`, the total energy first fell, then doubled, and then fell again, while the kinetic
+energy hardly differed. The error of a plane wave changed by at most four per cent of itself in our
+tests (orders 4 and 6, :math:`Q_s` from 10 to 100).
+
 The samples of the on-fault receivers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the on-fault receivers sample at fixed times within the time steps)

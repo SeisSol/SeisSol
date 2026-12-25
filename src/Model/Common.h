@@ -222,6 +222,14 @@ void getTransposedCoefficientMatrix(const Tmaterial& material, unsigned dim, Tma
       material, dim, matM);
 }
 
+/// Lets the memory variables of a cell of the material `material` follow the correction `qCorr` of
+/// its flux (QcorrLocal or QcorrNeighbor, in the coordinates of the face), as they follow the flux
+/// of the Riemann state: a flux that changes the stresses alone could add energy.
+template <typename Cfg, typename Tmaterial, typename Tmatrix>
+void addAnelasticCorrections(const Tmaterial& material, Tmatrix& qCorr) {
+  SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>::addAnelasticCorrections(material, qCorr);
+}
+
 template <typename Cfg, typename Tmaterial, typename T>
 void getTransposedSourceCoefficientTensor(const Tmaterial& material, T& mE) {
   SolverSetup<kernels::SolverOf<Cfg>, Tmaterial>::getTransposedSourceCoefficientTensor(material,
@@ -558,6 +566,10 @@ struct SolverSetupDefaults {
   static void getTransposedCoefficientMatrix(const MaterialT& material, std::size_t dim, T& matM) {
     MaterialSetup<MaterialT>::getTransposedCoefficientMatrix(material, dim, matM);
   }
+
+  /// Materials without relaxation have no memory variables that would follow a correction.
+  template <typename T>
+  static void addAnelasticCorrections(const MaterialT& /*material*/, T& /*qCorr*/) {}
 };
 
 template <typename SolverT, typename MaterialT>

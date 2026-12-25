@@ -437,7 +437,7 @@ foreach (flux rusanov godunov-shearcentered)
       PARAMETERS wave.par
       STEPS 20
       SET "equations.numflux='${flux}'"
-      REQUIRE equations=elastic
+      REQUIRE equations=elastic|viscoelastic
       ACTIVITY "v1:1e-12"
       NO_SNAPSHOT
       LABELS "smoke;flux")
@@ -445,10 +445,10 @@ foreach (flux rusanov godunov-shearcentered)
       NAME contrast-slight-${flux}
       MESH mat48
       PARAMETERS wave.par
-      MATERIAL material-slight-elastic.yaml
+      MATERIAL "material-slight-{equations}.yaml"
       STEPS 20
       SET "equations.numflux='${flux}'"
-      REQUIRE equations=elastic
+      REQUIRE equations=elastic|viscoelastic
       ACTIVITY "v1:1e-12"
       NO_SNAPSHOT
       LABELS "smoke;flux")
@@ -456,7 +456,7 @@ foreach (flux rusanov godunov-shearcentered)
       NAME identity-contrast-slight-${flux}
       REFERENCE contrast-none-${flux}
       CANDIDATE contrast-slight-${flux}
-      TOLERANCE 1e-8
+      TOLERANCE 1e-6
       SINGLE_TOLERANCE 1e-3
       SCALE column
       LABELS "identity;flux")

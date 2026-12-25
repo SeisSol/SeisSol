@@ -448,6 +448,10 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             }
           }
         }
+        if (rusanovFactor != 0.0) {
+          seissol::model::addAnelasticCorrections<Cfg>(materialLocal, rusanovPlusView);
+          seissol::model::addAnelasticCorrections<Cfg>(materialLocal, rusanovMinusView);
+        }
         const bool centered = godunovShare == 0.0 && !rusanovJump;
         real* qGodLocalUsed = centered ? centralFluxData : qGodLocalData;
         real* qGodNeighborUsed = centered ? centralFluxData : qGodNeighborData;
