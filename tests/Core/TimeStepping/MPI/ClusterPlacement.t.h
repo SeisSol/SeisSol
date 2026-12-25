@@ -17,6 +17,7 @@
 
 #include <PUML/PartitionGraph.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,22 +30,38 @@
 
 namespace seissol::unit_test {
 
+namespace clusterplacementtest {
+
+/// a box of cubes of length one, of which every rank has read a slab
+inline auto boxOfCubes(std::array<std::size_t, Cell::Dim> cubes) {
+  const geometry::BoxMeshSpec spec{.cubes = cubes,
+                                   .origin = {0, 0, 0},
+                                   .extent = {static_cast<double>(cubes[0]),
+                                              static_cast<double>(cubes[1]),
+                                              static_cast<double>(cubes[2])},
+                                   .periodic = {false, false, false},
+                                   .boundaryTags = {{{5, 5}, {5, 5}, {5, 5}}},
+                                   .group = {}};
+  return geometry::readBoxMesh(spec, defaultFaceMap());
+}
+
+/// the sum over all cells of all ranks
+inline std::uint64_t sumOf(const std::vector<std::uint64_t>& values) {
+  return seissol::Mpi::mpi.allreduce(
+      std::accumulate(values.begin(), values.end(), std::uint64_t{0}), MPI_SUM);
+}
+
+} // namespace clusterplacementtest
+
 TEST_CASE("Some ranks compute nothing but the smallest time cluster" * doctest::test_suite("mpi")) {
+  using namespace clusterplacementtest;
   const auto& mpi = seissol::Mpi::mpi;
   const auto ranks = static_cast<std::size_t>(mpi.size());
   if (ranks < 2) {
     return;
   }
 
-  // a box of cubes of length one, of which every rank has read a slab
-  const auto faceMap = defaultFaceMap();
-  const geometry::BoxMeshSpec spec{.cubes = {4 * ranks, 6, 6},
-                                   .origin = {0, 0, 0},
-                                   .extent = {4.0 * static_cast<double>(ranks), 6, 6},
-                                   .periodic = {false, false, false},
-                                   .boundaryTags = {{{5, 5}, {5, 5}, {5, 5}}},
-                                   .group = {}};
-  const auto reader = geometry::readBoxMesh(spec, faceMap);
+  const auto reader = boxOfCubes({4 * ranks, 6, 6});
   auto graph = PUML::TETPartitionGraph(reader->topologyMesh());
   const auto cells = graph.localVertexCount();
   std::vector<double> centers;
@@ -76,9 +93,6 @@ TEST_CASE("Some ranks compute nothing but the smallest time cluster" * doctest::
     clustering.clusterIds.push_back(isSmall(cell) ? 0 : 1);
     weights[cell] = isSmall(cell) ? 400 : 100;
   }
-  const auto sumOf = [&](const std::vector<std::uint64_t>& values) {
-    return mpi.allreduce(std::accumulate(values.begin(), values.end(), std::uint64_t{0}), MPI_SUM);
-  };
   const auto totalWeight = sumOf(weights);
 
   initializer::ClusterPlacement placement(
@@ -138,6 +152,80 @@ TEST_CASE("Some ranks compute nothing but the smallest time cluster" * doctest::
   const auto mean = static_cast<double>(otherWeight) / static_cast<double>(parts);
   CHECK(*std::ranges::max_element(costs) < 1.1 * mean);
   CHECK(*std::ranges::min_element(costs) > 0.9 * mean);
+}
+
+TEST_CASE("The number of ranks for the smallest time cluster" * doctest::test_suite("mpi")) {
+  using namespace clusterplacementtest;
+  const auto reader = boxOfCubes({12, 6, 6});
+  auto graph = PUML::TETPartitionGraph(reader->topologyMesh());
+  const auto cells = graph.localVertexCount();
+  std::vector<double> centers;
+  graph.geometricCoordinates(centers);
+
+  // the cells of every third cube along each axis are in the smallest cluster, whose steps are much
+  // more frequent than those of the cells around them
+  initializer::ClusteringResult clustering;
+  clustering.ratios = {64};
+  clustering.elementCost = 100;
+  clustering.configs.assign(cells, ConfigId{0});
+  clustering.ruptureFaces.assign(cells, 0);
+  for (std::size_t cell = 0; cell < cells; ++cell) {
+    const auto* center = &centers[cell * Cell::Dim];
+    clustering.clusterIds.push_back(
+        std::all_of(center,
+                    center + Cell::Dim,
+                    [](double x) { return static_cast<std::size_t>(x) % 3 == 1; })
+            ? 0
+            : 1);
+  }
+
+  // The partition is one for 40 ranks here. What the partitioner need not care about any more are
+  // the cells of the smallest cluster and those around them.
+  constexpr std::size_t Ranks = 40;
+  std::vector<std::uint64_t> weights(cells, 100);
+  const auto reserve = [&](std::optional<std::size_t> reservedRanks, double stepCost) {
+    initializer::ClusterPlacement placement(
+        {.reservedRanks = reservedRanks, .levelingRounds = 0, .stepCost = stepCost}, clustering);
+    std::vector<double> shares(Ranks, 1.0 / static_cast<double>(Ranks));
+    auto others = weights;
+    placement.prepare(graph, others, 1, shares);
+    return std::pair(Ranks - shares.size(), sumOf(others));
+  };
+  std::vector<std::uint64_t> isSmall;
+  for (const auto cluster : clustering.clusterIds) {
+    isSmall.push_back(cluster == 0 ? 1 : 0);
+  }
+  const auto smallCells = static_cast<double>(sumOf(isSmall));
+  const auto otherWeight = static_cast<double>(reserve(1, 0).second);
+  const auto ringWeight = static_cast<double>(sumOf(weights)) - (100 * smallCells) - otherWeight;
+  REQUIRE(smallCells > 0);
+  REQUIRE(ringWeight > 0);
+  // all cells of the smallest cluster, with those around them, get `share` of the whole weight
+  const auto weigh = [&](double share) {
+    const auto weight = ((share / (1 - share) * otherWeight) - ringWeight) / smallCells;
+    REQUIRE(weight > 0);
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+      weights[cell] = isSmall[cell] == 1 ? static_cast<std::uint64_t>(weight) : 100;
+    }
+  };
+
+  SUBCASE("follows from the share of the cells") {
+    weigh(0.2);
+    CHECK(reserve(std::nullopt, 0).first == 8);
+  }
+  SUBCASE("is smaller, if each of them has to pay for the same steps") {
+    weigh(0.2);
+    CHECK(reserve(std::nullopt, 1e6).first == 4);
+  }
+  SUBCASE("is zero, if there are too many cells") {
+    weigh(0.4);
+    CHECK(reserve(std::nullopt, 0).first == 0);
+    CHECK(reserve(std::nullopt, 1e6).first == 0);
+  }
+  SUBCASE("can be set") {
+    weigh(0.4);
+    CHECK(reserve(5, 0).first == 5);
+  }
 }
 
 } // namespace seissol::unit_test

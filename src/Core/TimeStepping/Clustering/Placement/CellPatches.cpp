@@ -296,17 +296,13 @@ std::vector<Patch> withRing(const std::vector<Patch>& patches,
   return result;
 }
 
-double sharedCost(const std::vector<Patch>& patches, std::size_t ranks, const StepCosts& costs) {
-  Work work;
+std::size_t layersOf(const std::vector<Patch>& patches) {
   std::set<ConfigId> configs;
-  bool rupture = false;
   for (const auto& patch : patches) {
-    work.add(patch);
     configs.insert(patch.configs.begin(), patch.configs.end());
-    rupture = rupture || patch.rupture;
   }
-  return (work.cost(costs) / static_cast<double>(ranks)) +
-         (costs.layer * static_cast<double>(configs.size() + (rupture ? 1 : 0)));
+  const bool rupture = std::ranges::any_of(patches, &Patch::rupture);
+  return configs.size() + (rupture ? 1 : 0);
 }
 
 std::vector<std::size_t>

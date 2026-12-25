@@ -28,8 +28,8 @@ struct PlacementSettings {
   /// How often, at the most, layers of cells move between the ranks to level what these compute.
   std::size_t levelingRounds{0};
   /// What a step of a time cluster costs a rank besides the cells, for each configuration and layer
-  /// (copy, interior) and for the faces of dynamic rupture: as the number of cells of the
-  /// configuration of the run that take as long.
+  /// (copy, interior) and for the faces of dynamic rupture, in the midst of the other layers: as
+  /// the number of cells of the configuration of the run that take as long.
   double stepCost{0};
   /// The copy and the interior layer are one if they have fewer cells than that together (see
   /// SEISSOL_ICCOMBINE).

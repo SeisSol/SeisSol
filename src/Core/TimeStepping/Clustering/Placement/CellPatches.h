@@ -79,8 +79,9 @@ std::vector<Patch> withRing(const std::vector<Patch>& patches,
                             const std::vector<RingCell>& ring,
                             double limit);
 
-/// What the patches cost each of `ranks` ranks that share them evenly.
-double sharedCost(const std::vector<Patch>& patches, std::size_t ranks, const StepCosts& costs);
+/// The number of layers with a fixed cost on a rank that has some of all patches: one for each
+/// configuration, and the faces of dynamic rupture.
+std::size_t layersOf(const std::vector<Patch>& patches);
 
 /// Divides the patches among `ranks` ranks, which compute nothing else, so that they all take about
 /// as long: the rank of each patch. As few of them as possible get those with faces of dynamic

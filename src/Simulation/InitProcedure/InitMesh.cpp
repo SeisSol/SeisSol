@@ -53,6 +53,7 @@
 
 #include <hdf5.h>
 #endif // defined(USE_HDF)
+#include "Alignment.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Monitoring/MiniSeisSolWriter.h"
@@ -276,9 +277,14 @@ seissol::initializer::PlacementSettings placementSettings(utils::Env& env, Confi
     return {};
   }
 
+  // The proxy computes one layer after the other. In a simulation, a device computes several of
+  // them at the same time, and each costs less: about this share, in runs of an earthquake on 32 to
+  // 256 B200 GPUs, with one and with several orders.
+  constexpr double AtTheSameTime = isDeviceOn() ? 0.28 : 1;
   const auto stepCost = env.getOptional<double>("PARTITION_STEP_COST");
-  settings.stepCost = stepCost.has_value() ? stepCost.value()
-                                           : seissol::solver::measureLayerCost(config).fixedCells();
+  settings.stepCost = stepCost.has_value()
+                          ? stepCost.value()
+                          : AtTheSameTime * seissol::solver::measureLayerCost(config).fixedCells();
   logInfo() << "For the partition, a step of a layer of a time cluster costs as much as"
             << settings.stepCost << "cells of" << configName(configValue(config))
             << (stepCost.has_value() ? "(SEISSOL_PARTITION_STEP_COST)." : "(measured).");

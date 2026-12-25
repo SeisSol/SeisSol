@@ -140,18 +140,20 @@ settings change the partition accordingly:
   compute its cells and the ones around them, and nothing else, while the partitioner divides all
   other cells among the other ranks. The smallest cluster then never waits for the cells of another
   rank. The cells of the smallest cluster that touch each other always go to the same rank, those with
-  faces of dynamic rupture to as few ranks as possible. With ``auto``, SeisSol takes as few ranks as
-  possible, but so many that each of them has at most 75 % of the work of the others; none at all, if
-  that takes more than a quarter of the ranks. By default (``0``), no rank is reserved.
+  faces of dynamic rupture to as few ranks as possible. With ``auto``, SeisSol estimates for each
+  number of ranks up to a quarter of all how long the slowest rank takes, and reserves as few as
+  possible without that becoming more than 5 % longer than at best; none at all, if even a quarter of
+  the ranks had more cells to compute than the others. By default (``0``), no rank is reserved.
 - ``SEISSOL_PARTITION_LEVELING=<n>`` moves layers of cells between neighboring ranks after the
   partitioning, in up to ``n`` rounds, until all ranks have about the same to compute, including the
   fixed costs of their steps. Cells only move to a rank that has others of their time cluster and
   configuration already. The default is ``20`` with reserved ranks, and ``0`` (off) otherwise.
 
 Both need to know what a step of a layer costs besides its cells. With several ranks, SeisSol measures
-it before the partitioning, with the proxy, for the configuration of the run.
+it before the partitioning, with the proxy, for the configuration of the run. On GPUs, it takes a bit
+more than a quarter of that, as several layers compute at the same time in a simulation.
 ``SEISSOL_PARTITION_STEP_COST=<c>`` sets it instead, as the number of cells of the configuration of
-the run that take as long as the fixed part (on a B200 GPU, about 2500 cells of order 6 in single
+the run that take as long as the fixed part (on a B200 GPU, about 1100 cells of order 6 in single
 precision). The log reports the reserved ranks, and how much more than the mean the rank with the
 most work has before and after each round.
 
