@@ -225,7 +225,8 @@ gather is done. Such a call is not cheap, and the stream it is on waits for it.
 By default, the host actor takes them instead: the GPU gathers what the work reads into a buffer of host memory of
 its own for each step, and an event after the gather stands for it. The thread that enqueues the
 work of the GPU checks the events while it goes along (as it does for the halo exchange), and runs
-the work of the steps that are done, in their order: by itself, with its OpenMP threads in the loops;
+the work of the steps that are done, in their order: by itself, and in a loop that takes it longer than
+0.1 ms with its OpenMP threads (a shorter loop is not worth waiting for all of them);
 with ``SEISSOL_HOST_TASK_GRAPH=1``, as tasks that the other threads take, in one parallel region per
 epoch (see the task graph on the host); or, with ``SEISSOL_OUTPUT_THREAD=1`` (and no task graph), on
 the thread of the outputs. The GPU never waits for the host then; there are as many buffers as steps
