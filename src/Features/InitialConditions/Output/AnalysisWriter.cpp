@@ -33,6 +33,7 @@
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
+#include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/InitialField.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/Storage.h"
 
@@ -122,6 +123,16 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
   // TODO(Lukas) Increase quadrature order later.
   constexpr auto QuadPolyDegree = Cfg::ConvergenceOrder + 1;
   constexpr auto NumQuadPoints = QuadPolyDegree * QuadPolyDegree * QuadPolyDegree;
+
+  // The quantities that the exact solution states, for which the errors are given: all quantities
+  // of the solver, or from easi, which takes them by name, those of the medium. The memory
+  // variables, which a solver may have behind them, have no names.
+  constexpr std::size_t NamedQuantities = seissol::model::MaterialOf<Cfg>::Quantities.size();
+  static_assert(NamedQuantities <= NumQuantities);
+  const std::size_t quantityCount =
+      initialConditionType == seissol::initializer::parameters::InitializationType::Easi
+          ? NamedQuantities
+          : NumQuantities;
 
   // the easi solution of every simulation, from each of their files once
   const initializer::parameters::SimulationFiles easiFields(initialization_.filenames);
@@ -254,10 +265,9 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
           const auto fieldCount = easiFields.files.size();
           const auto field = easiFields.fileOfSimulation[sim];
           for (std::size_t i = 0; i < NumQuadPoints; ++i) {
-            for (std::size_t j = 0; j < NumQuantities; ++j) {
-              analyticalSolution(i, j) = data.at(
-                  (meshId * NumQuadPoints * NumQuantities + NumQuantities * i + j) * fieldCount +
-                  field);
+            for (std::size_t j = 0; j < quantityCount; ++j) {
+              analyticalSolution(i, j) =
+                  data.at(((meshId * NumQuadPoints + i) * quantityCount + j) * fieldCount + field);
             }
           }
         }
@@ -272,7 +282,7 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
 
         for (size_t i = 0; i < NumQuadPoints; ++i) {
           const auto curWeight = jacobiDet * quadratureWeights[i];
-          for (size_t v = 0; v < NumQuantities; ++v) {
+          for (std::size_t v = 0; v < quantityCount; ++v) {
             const double curError = std::abs(numSub(i, v) - analyticalSolution(i, v));
             const double curAnalytical = std::abs(analyticalSolution(i, v));
 
@@ -293,7 +303,7 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
     }
 
     for (int i = 0; i < numThreads; ++i) {
-      for (unsigned v = 0; v < NumQuantities; ++v) {
+      for (std::size_t v = 0; v < quantityCount; ++v) {
         errL1Local[v] += errsL1Local[i][v];
         errL2Local[v] += errsL2Local[i][v];
         analyticalL1Local[v] += analyticalsL1Local[i][v];
@@ -304,12 +314,6 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
         }
         analyticalLInfLocal[v] = std::max(analyticalsLInfLocal[i][v], analyticalLInfLocal[v]);
       }
-    }
-
-    for (std::size_t i = 0; i < NumQuantities; ++i) {
-      // Find position of element with lowest LInf error.
-      CoordinateT center;
-      MeshTools::center(elements[elemLInfLocal[i]], vertices, center);
     }
 
     const auto& comm = mpi.comm();
@@ -334,7 +338,7 @@ void AnalysisWriter::printAnalysisOf(double simulationTime,
     auto analyticalLInfMPI = analyticalLInfLocal;
     mpi.reduceContainer(analyticalLInfMPI, MPI_MAX, 0, comm);
 
-    for (std::size_t i = 0; i < NumQuantities; ++i) {
+    for (std::size_t i = 0; i < quantityCount; ++i) {
       CoordinateT centerSend{};
       MeshTools::center(elements[elemLInfLocal[i]], vertices, centerSend);
 
