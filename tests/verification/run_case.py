@@ -732,6 +732,17 @@ RECEIVER_KINDS = {
 }
 
 
+# the columns that hold the components of one vector or tensor
+COMPONENTS = (
+    ("SRs", "SRd"),
+    ("Sls", "Sld"),
+    ("T_s", "T_d"),
+    ("Ts0", "Td0"),
+    ("v1", "v2", "v3"),
+    ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
+)
+
+
 def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
     """The receiver files of a run of the kinds ``kinds``, by file name."""
     directory = root / Path(prefix).parent
@@ -741,6 +752,18 @@ def receiver_files(root, prefix, kinds=RECEIVER_KINDS["all"]):
         for path in directory.glob(f"{name}-{kind}-*.dat"):
             found[path.name] = path
     return found
+
+
+def components_of(names, column):
+    """The columns of read_receiver with the components of the vector or tensor
+    that `column` belongs to, of the same simulation; else, `column` alone."""
+    quantity = quantity_of(names[column])
+    simulation = names[column].removeprefix(quantity)
+    for components in COMPONENTS:
+        if quantity in components:
+            labels = [f"{component}{simulation}" for component in components]
+            return [index for index, name in enumerate(names) if name in labels]
+    return [column]
 
 
 def compare_receivers(
@@ -765,7 +788,9 @@ def compare_receivers(
     orientation. A difference is relative to the larger of the two values,
     or with `scale` "column", to the largest value of the column in the
     reference file, so that rounding in a value that passes through zero does
-    not count as a difference of order one.
+    not count as a difference of order one. With `scale` "vector", it is
+    relative to the largest value of all components of the vector or tensor,
+    whose rounding even the smallest of them takes.
     """
     problems = []
     worst = {}
@@ -798,12 +823,17 @@ def compare_receivers(
             max((abs(row[column]) for row in rows_left), default=0.0)
             for column in range(len(names))
         ]
+        if scale == "vector":
+            largest = [
+                max(largest[other] for other in components_of(names, column))
+                for column in range(len(names))
+            ]
         for row_left, row_right in zip(rows_left, rows_right):
             for column, (a, b) in enumerate(zip(row_left, row_right)):
                 label = names[column] if column < len(names) else str(column)
                 if column < len(signs):
                     b *= signs[column]
-                if scale == "column" and column < len(largest):
+                if scale != "value" and column < len(largest):
                     denominator = max(largest[column], floor)
                 else:
                     denominator = max(abs(a), abs(b), floor)
@@ -4099,10 +4129,11 @@ def main(argv=None):
     )
     compare.add_argument(
         "--scale",
-        choices=("value", "column"),
+        choices=("value", "column", "vector"),
         default="value",
-        help="relate a difference to the larger of the two values, or to the "
-        "largest value of the column in the reference",
+        help="relate a difference to the larger of the two values, to the "
+        "largest value of the column in the reference, or to that of all "
+        "components of the vector the column belongs to",
     )
     compare.add_argument(
         "--energies",
