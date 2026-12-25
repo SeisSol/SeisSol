@@ -14,6 +14,7 @@
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/SimulationFiles.h"
@@ -659,10 +660,11 @@ std::vector<std::vector<FaultSide>> sidesReadBy(ConfigId config,
     const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
     for (std::size_t face = 0; face < layer.size(); ++face) {
       const auto& information = faceInformation[face];
-      for (std::uint8_t side = 0; side < information.sideConfigs.size(); ++side) {
+      for (std::size_t side = 0; side < information.sideConfigs.size(); ++side) {
         if (information.copy == 0) {
           sides.at(information.sideConfigs[side])
-              .push_back(FaultSide{.meshFace = information.meshFace, .side = side});
+              .push_back(FaultSide{.meshFace = information.meshFace,
+                                   .side = static_cast<std::uint8_t>(side)});
         }
       }
     }
