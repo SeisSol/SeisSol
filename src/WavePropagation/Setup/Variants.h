@@ -44,8 +44,9 @@ constexpr auto exactGeometryOrder(std::size_t order) -> std::size_t {
  *   of their common face is formed at the points of the face on both sides, from the material of
  *   both sides there, and only a nodal cell forms it so; where its own material does not vary, its
  *   samples agree, and the face it shares with a cell of the base forms the flux the base forms;
- * - the two sides of a fault face take the higher of their variants, since a face of a fault lies
- *   between cells of one configuration.
+ * - the two sides of a fault face take the higher of their variants, since a face of a fault does
+ *   not lie between two variants of one configuration (dr::FaultConvertible); so does a cell next
+ *   to one of its own configuration for which the run chose a companion (RunConfigs).
  *
  * And with those, in the configurations `runConfigs` of the run, which cells are weight-adjusted
  * (Element::weightAdjusted): the ones whose material asked for it with their time step, every cell

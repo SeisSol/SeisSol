@@ -227,8 +227,9 @@ using CoupledCorrectorT = CoupledCorrector<HasCoupledCorrector<Cfg>, Cfg>;
 /// sides of a face cost the same. A face towards a medium of another kind takes a corrector of its
 /// own in a companion and in a damaged solid (CoupledCorrector), and elsewhere the regular one
 /// twice: for the trace of the cell and for the converted one of the neighbor
-/// (applyFaceCorrectors). A fault face takes the regular one where `correctsFaultFaces` says so
-/// (kernels:: CorrectsFaultFaces of the solver).
+/// (applyFaceCorrectors). So does a face whose flux has a part in the trace of the cell alone
+/// (CellLocalInformation::ownTraceFluxes). A fault face takes the regular one where
+/// `correctsFaultFaces` says so (kernels:: CorrectsFaultFaces of the solver).
 template <typename Cfg>
 PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInformation,
                                          bool correctsFaultFaces) {
@@ -244,8 +245,9 @@ PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInforma
     if (coupled && CoupledCorrectors<Cfg>) {
       estimate += CoupledCorrectorT<Cfg>::metrics(face, family);
     } else {
-      estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face) *
-                  static_cast<std::uint64_t>(coupled ? 2 : 1);
+      estimate +=
+          PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face) *
+          static_cast<std::uint64_t>(coupled || cellInformation.hasOwnTraceFlux(face) ? 2 : 1);
     }
   }
   return estimate;

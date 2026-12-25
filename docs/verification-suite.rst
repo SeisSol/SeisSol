@@ -246,8 +246,9 @@ Curved cells
 ``minimesh.py`` bends a mesh where its specification says so (``Spec.bend``, ``--bend``):
 it moves the mesh by a smooth map and writes the cells with the midpoints of their edges as
 cells of order two, as PUMGen does. The surfaces inside the mesh and its free surfaces bend;
-the open ends stay planes, and so does a fault, but in ``matfault48-bent`` and
-``periodic216-fault-bent``. The two ends of a period bend alike. The meshes are those
+the open ends stay planes, and so does a fault, but in ``matfault48-bent``,
+``periodic216-fault-bent`` and ``periodic324-lts-fault-bent``. The two ends of a period bend
+alike. The meshes are those
 with ``-bent`` in their name; on them, a run takes the curved companions by itself. On
 ``fault1d-curved`` and ``fault1d-periodic-curved``, the plane of the fault and the open ends
 bend too (``Spec.bend_faults``, ``Spec.bend_planes``).
@@ -295,6 +296,41 @@ it to the thresholds of ``thresholds-bent.json``; ``interaction-bent-gradient-mp
 the bits of a run on four ranks, with curved faces between them, against one on one rank;
 ``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
 solution (:doc:`verification-exact-solutions`).
+
+Patchworks
+----------
+
+The cases above have two configurations in a run, and one surface between them. A
+*patchwork* has all configurations of the build at once that fuse the same number of
+simulations. Each of them has two groups of cells, of two media
+(``material-patchwork.yaml``), and every cell of the mesh is in one of these groups on its
+own (``minimesh.py --patches``): the neighbors of a cell compute in several
+configurations, and so do the cells around an edge or a vertex. The cases are in the suite
+of the first of these configurations. Those with ``-double`` in their name take the ones in
+double precision alone, which leave less room for an error than all of them (``-all``) do.
+
+``patchwork-waves-solids-*``, ``patchwork-waves-fluids-*`` and ``patchwork-waves-fault-*``
+   The waves of ``matched-*``, in media that match, through all solids and through all
+   fluids of an order that holds them, and through a fault without a friction law between
+   two layers of solids; with global and with local time stepping.
+
+``patchwork-moving-*`` and ``patchwork-turning-*``
+   The bodies of ``moving-*`` and ``turning-*``, of media that do not match. Where the build
+   has curved cells, a part of the mesh is bent (``Spec.straight``), so that curved cells,
+   which compute in the curved companions, have straight ones next to them, which compute in
+   whatever their groups name.
+
+``patchwork-balance-*``
+   A state without any symmetry moves on in a periodic mesh, for which there is no exact
+   solution. But whatever it does, it keeps its momentum, since the two cells of a face hand
+   each other what they get, and the energy that the media store never grows
+   (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
+   bits of the one on one.
+
+``patchwork-companions``
+   The same state in a configuration and its companions, which compute what it does where
+   the cells are straight and each has one material: the run is the one in which all cells
+   are in the configuration (``patchwork-alone``), up to rounding.
 
 Boundary conditions
 -------------------

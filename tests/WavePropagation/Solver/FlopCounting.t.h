@@ -17,6 +17,7 @@
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Monitoring/Metric.h"
+#include "GeneratedCode/kernel.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -168,6 +169,19 @@ TEST_CASE_TEMPLATE("Neighbor metrics all Regular" * doctest::test_suite("kernel"
   }
 
   SUBCASE("Hardware >= nonzero") { CHECK(coversNonzeros(metric)); }
+
+  if constexpr (!NodalMaterial<Cfg>) {
+    SUBCASE("A flux with a part in the trace of the cell alone takes a second corrector") {
+      auto cell = uniformCell<Cfg>(FaceType::Regular);
+      cell.ownTraceFluxes = 0b1010;
+      const auto [twice, twiceDR] = neighbor.metrics(cell, drMapping);
+      const auto correctors = PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(1) +
+                              PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(3);
+      CHECK(twice.nonzeroFlop == metric.nonzeroFlop + correctors.nonzeroFlop);
+      CHECK(twice.hardwareFlop == metric.hardwareFlop + correctors.hardwareFlop);
+      CHECK(twiceDR.nonzeroFlop == 0);
+    }
+  }
 }
 
 TEST_CASE_TEMPLATE_DEFINE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),

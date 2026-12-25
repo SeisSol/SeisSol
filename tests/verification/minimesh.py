@@ -98,6 +98,11 @@ class Spec:
     periodic: tuple = (False, False, False)
     group_splits: tuple = ()
     group_base: int = 1
+    # the groups of a patchwork, in place of those of the splits: every cell takes
+    # one of them on its own, by a hash of its place, and each of them has as many
+    # cells as any other. So the cells around an edge or a vertex are of several
+    # groups, where those of a split are of two.
+    patches: tuple = ()
     skew: float = 0.0
     seed: int = 0
     order: str = "lexicographic"
@@ -127,6 +132,10 @@ class Spec:
     # but free surfaces (see _bend)
     bend_faults: bool = False
     bend_planes: bool = False
+    # the share of the mesh along x, from its near end to a plane of the lattice,
+    # whose cells stay straight: a run then holds both kinds of cells, which share
+    # the faces in that plane, and those at the far end of a mesh periodic along x
+    straight: float = 0.0
     # the radius of a sphere that the mesh, a flat layer, is wrapped onto, which
     # curves its cells as well (see _wrap); 0 leaves it flat
     sphere: float = 0.0
@@ -441,6 +450,17 @@ PRESETS["mat324-lts"] = Spec(
     planes=(("x", (-52.0, -47.0, -42.0, -37.0, 20.0, 77.0, 134.0)),),
 )
 
+# periodic in all directions, with two layers of thin cells in its middle, which take
+# a smaller step than the others: for local time stepping, and for the patchworks
+# of many configurations (Spec.patches)
+PRESETS["periodic324-lts"] = Spec(
+    name="periodic324-lts",
+    cells=(6, 3, 3),
+    size=(176.0, 100.0, 100.0),
+    periodic=(True, True, True),
+    planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
+)
+
 # a fault along the plane between the two groups, for the faults whose sides
 # compute in different configurations
 for _name, _base in (
@@ -501,6 +521,26 @@ PRESETS["fault1d-periodic-curved"] = replace(
     name="fault1d-periodic-curved",
     boundary=(),
     periodic=(True, True, True),
+)
+# periodic324-lts with straight cells up to its thin layers, and with curved ones
+# from there on; the same with a fault along the curved surface between the thin
+# layers and the cells behind them; and between free surfaces instead of periodic
+PRESETS["periodic324-lts-bent"] = replace(
+    PRESETS["periodic324-lts"],
+    name="periodic324-lts-bent",
+    bend=0.03,
+    bend_faults=True,
+    straight=80.0 / 176.0,
+)
+PRESETS["periodic324-lts-fault-bent"] = replace(
+    PRESETS["periodic324-lts-bent"],
+    name="periodic324-lts-fault-bent",
+    faults=(("x", 4),),
+)
+PRESETS["box324-lts-bent"] = replace(
+    PRESETS["periodic324-lts-bent"],
+    name="box324-lts-bent",
+    periodic=(False, False, False),
 )
 
 
@@ -646,15 +686,23 @@ def _bend(spec, points):
     so that both ends of a periodic mesh move alike. What lies inside the mesh
     bends along, and so do the outer planes, but for outflow planes, which take
     waves along their normal only, unless Spec.bend_planes is set; a fault plane
-    stays a plane, unless Spec.bend_faults is."""
+    stays a plane, unless Spec.bend_faults is. Where a part of the mesh stays
+    straight (Spec.straight), the displacement rises from zero beyond it, and
+    falls to zero again at the far end."""
     size = np.asarray(spec.size, dtype=np.float64)
     position = (points - np.asarray(spec.resolved_origin())) / size
     tags = spec.boundary_tags()
     faults = _normalise_planes(spec, spec.faults)
     bending = [tag for name, tag in FACE_TYPES.items() if name != "outflow"]
+    share = np.ones(points.shape[0])
+    if spec.straight:
+        beyond = (position[:, 0] - spec.straight) / (1.0 - spec.straight)
+        share = np.sin(np.pi * beyond) ** 2
+        # exactly, for the cells there to be straight
+        share[(beyond < 1e-12) | (beyond > 1.0 - 1e-12)] = 0.0
     moved = np.array(points, dtype=np.float64)
     for axis, name in enumerate(AXES):
-        displacement = np.full(points.shape[0], spec.bend * size[axis])
+        displacement = spec.bend * size[axis] * share
         for other in range(3):
             if other != axis:
                 displacement *= np.sin(
@@ -818,7 +866,15 @@ def _assign_tags(spec, connect, lattice):
     return tags
 
 
-def _assign_groups(spec, cubes):
+def _assign_groups(spec, cubes, places):
+    """The groups of the cells, given by their cubes and their places in those."""
+    if spec.patches:
+        draws = [
+            _jitter(cube, 4 + place, spec.seed) for cube, place in zip(cubes, places)
+        ]
+        groups = np.empty(len(cubes), dtype=np.int64)
+        groups[np.argsort(draws)] = np.resize(spec.patches, len(cubes))
+        return groups
     splits = _normalise_planes(spec, spec.group_splits)
     groups = np.full(len(cubes), spec.group_base, dtype=np.int64)
     for offset, (axis, index) in enumerate(splits):
@@ -893,6 +949,8 @@ def build(spec):
     cells = _kuhn_cells(spec)
     permutation = _sort_cells(cells, spec.order)
     cubes = [cells[n][0] for n in permutation]
+    # _kuhn_cells lists the cells of a cube one after the other
+    places = [n % 6 for n in permutation]
     connect = np.array([cells[n][1] for n in permutation], dtype=np.int64)
     connect = _fix_orientation(coords, connect)
     classes = None
@@ -923,7 +981,7 @@ def build(spec):
         lattice=lattice,
         connect=connect,
         tags=_assign_tags(spec, connect, lattice),
-        groups=_assign_groups(spec, cubes),
+        groups=_assign_groups(spec, cubes, places),
         identify=identify,
         midpoints=midpoints,
     )
@@ -1560,6 +1618,15 @@ def _parse_plane(entries):
     return tuple(parsed)
 
 
+def _parse_groups(text):
+    try:
+        return tuple(int(group) for group in text.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"expected the numbers of groups, got {text!r}"
+        ) from error
+
+
 def _apply_overrides(spec, args):
     changes = {}
     if args.cells is not None:
@@ -1576,6 +1643,8 @@ def _apply_overrides(spec, args):
         changes["group_splits"] = _parse_plane(args.group_split)
     if args.group_base is not None:
         changes["group_base"] = args.group_base
+    if args.patches is not None:
+        changes["patches"] = args.patches
     if args.periodic:
         axes = _parse_plane(args.periodic)
         changes["periodic"] = tuple(
@@ -1587,6 +1656,8 @@ def _apply_overrides(spec, args):
         changes["seed"] = args.seed
     if args.bend is not None:
         changes["bend"] = args.bend
+    if args.straight is not None:
+        changes["straight"] = args.straight
     if args.order is not None:
         changes["order"] = args.order
     if args.boundary_format is not None:
@@ -1617,12 +1688,23 @@ def _add_override_arguments(parser):
     )
     parser.add_argument("--group-base", type=int)
     parser.add_argument(
+        "--patches",
+        type=_parse_groups,
+        metavar="GROUP,...",
+        help="the groups of a patchwork, which every cell takes one of on its own",
+    )
+    parser.add_argument(
         "--periodic", action="append", default=[], metavar="AXIS", help="identify axis"
     )
     parser.add_argument("--skew", type=float, help="displacement as a fraction of h")
     parser.add_argument("--seed", type=int)
     parser.add_argument(
         "--bend", type=float, help="curve the cells, by a fraction of the size"
+    )
+    parser.add_argument(
+        "--straight",
+        type=float,
+        help="keep the cells straight in this share of the mesh along x",
     )
     parser.add_argument(
         "--order",
@@ -1638,7 +1720,8 @@ def _command_list(args):
         if spec.skew:
             details.append(f"skew {spec.skew}")
         if spec.bend:
-            details.append(f"curved cells (bend {spec.bend})")
+            where = f" beyond {spec.straight:.3g} of x" if spec.straight else ""
+            details.append(f"curved cells (bend {spec.bend}{where})")
         if spec.sphere:
             details.append(f"curved cells (on a sphere of radius {spec.sphere:g})")
         if spec.cylinder:
@@ -1649,7 +1732,9 @@ def _command_list(args):
             details.append("fault")
         if any(spec.periodic):
             details.append("periodic")
-        if spec.group_splits:
+        if spec.patches:
+            details.append(f"a patchwork of {len(spec.patches)} groups")
+        elif spec.group_splits:
             details.append("groups")
         if spec.relabel:
             details.append(f"vertex ids at random (seed {spec.relabel})")

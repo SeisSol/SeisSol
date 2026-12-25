@@ -326,7 +326,8 @@ void NeighIntegrationRecorder<Cfg>::recordFusedFaceCorrectors() {
   std::vector<real*> localPtrs(size);
   // the cells with a face towards a neighbor of another family, but for a companion: the same once
   // more, with the converted trace of the neighbor as the own one of that face and zeros elsewhere,
-  // against the operator of the side of the neighbor (see kernels::applyFaceCorrectors)
+  // against the operator of the side of the neighbor (see kernels::applyFaceCorrectors); and those
+  // with a face whose flux has a part in their own trace alone, with that trace there
   std::vector<std::size_t> coupledCells;
 
   for (std::size_t cell = 0; cell < size; ++cell) {
@@ -345,9 +346,10 @@ void NeighIntegrationRecorder<Cfg>::recordFusedFaceCorrectors() {
         neighborTracePtrs[index] = zeroTrace;
       }
     }
-    if (!NodalMaterial<Cfg> && std::ranges::any_of(coupledTraces_[cell], [](const real* trace) {
-          return trace != nullptr;
-        })) {
+    if (!NodalMaterial<Cfg> && (cellInformation[cell].ownTraceFluxes != 0 ||
+                                std::ranges::any_of(coupledTraces_[cell], [](const real* trace) {
+                                  return trace != nullptr;
+                                }))) {
       coupledCells.push_back(cell);
     }
   }
@@ -376,8 +378,10 @@ void NeighIntegrationRecorder<Cfg>::recordFusedFaceCorrectors() {
       neighborPtrs[i] = reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>());
       for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
         const auto index = face * coupledSize + i;
+        real* const ownTrace =
+            cellInformation[cell].hasOwnTraceFlux(face) ? faceTraces[cell][face] : zeroTrace;
         coupledTracePtrs[index] =
-            coupledTraces_[cell][face] != nullptr ? coupledTraces_[cell][face] : zeroTrace;
+            coupledTraces_[cell][face] != nullptr ? coupledTraces_[cell][face] : ownTrace;
       }
     }
     const ConditionalKey coupledKey(KernelNames::FaceCorrector || KernelNames::ConfigBoundary);

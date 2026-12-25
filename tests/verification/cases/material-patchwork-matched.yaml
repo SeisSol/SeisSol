@@ -1,0 +1,167 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of a patchwork (see seissol_add_patchwork) as material-patchwork.yaml
+# numbers them, but all of them those of material-matched-*.yaml: one and the same
+# solid, the porous one with pores that are as good as empty, and one fluid. So
+# the faces between them are none for waves in any direction, neither for those of
+# compression (4000 m/s, 1e7 Pa s/m) nor, among the solids, for those of shear
+# (2000 m/s, 5e6 Pa s/m).
+!Any
+components:
+  # the solid
+  - !GroupFilter
+    groups: [1, 11, 21, 31, 41, 51, 61, 71, 81, 91,
+             101, 111, 121, 131, 141, 151, 161, 171, 181, 191,
+             201, 211, 221, 231, 241, 251, 261, 271, 281, 291,
+             301, 311, 321, 331, 341, 351, 361, 371, 381, 391]
+    components: !ConstantMap
+      map:
+        rho: 2500.0
+        mu: 1.0e10
+        lambda: 2.0e10
+        lambda0: 2.0e10
+        mu0: 1.0e10
+        gammaR: 1.2e10
+        xi0: 0.75
+        Cd: 0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+        Qp: 1.0e15
+        Qs: 1.0e15
+        c11: 4.0e10
+        c12: 2.0e10
+        c13: 2.0e10
+        c14: 0.0
+        c15: 0.0
+        c16: 0.0
+        c22: 4.0e10
+        c23: 2.0e10
+        c24: 0.0
+        c25: 0.0
+        c26: 0.0
+        c33: 4.0e10
+        c34: 0.0
+        c35: 0.0
+        c36: 0.0
+        c44: 1.0e10
+        c45: 0.0
+        c46: 0.0
+        c55: 1.0e10
+        c56: 0.0
+        c66: 1.0e10
+  # the solid again
+  - !GroupFilter
+    groups: [2, 12, 22, 32, 42, 52, 62, 72, 82, 92,
+             102, 112, 122, 132, 142, 152, 162, 172, 182, 192,
+             202, 212, 222, 232, 242, 252, 262, 272, 282, 292,
+             302, 312, 322, 332, 342, 352, 362, 372, 382, 392]
+    components: !ConstantMap
+      map:
+        rho: 2500.0
+        mu: 1.0e10
+        lambda: 2.0e10
+        lambda0: 2.0e10
+        mu0: 1.0e10
+        gammaR: 1.2e10
+        xi0: 0.75
+        Cd: 0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+        Qp: 1.0e15
+        Qs: 1.0e15
+        c11: 4.0e10
+        c12: 2.0e10
+        c13: 2.0e10
+        c14: 0.0
+        c15: 0.0
+        c16: 0.0
+        c22: 4.0e10
+        c23: 2.0e10
+        c24: 0.0
+        c25: 0.0
+        c26: 0.0
+        c33: 4.0e10
+        c34: 0.0
+        c35: 0.0
+        c36: 0.0
+        c44: 1.0e10
+        c45: 0.0
+        c46: 0.0
+        c55: 1.0e10
+        c56: 0.0
+        c66: 1.0e10
+  # the porous solid
+  - !GroupFilter
+    groups: [3, 13, 23, 33, 43, 53, 63, 73, 83, 93,
+             103, 113, 123, 133, 143, 153, 163, 173, 183, 193,
+             203, 213, 223, 233, 243, 253, 263, 273, 283, 293,
+             303, 313, 323, 333, 343, 353, 363, 373, 383, 393]
+    components: !ConstantMap
+      map:
+        bulk_solid: 40.0e9
+        rho: 3125.0
+        lambda: 2.0e10
+        mu: 1.0e10
+        porosity: 0.2
+        permeability: 1.0e-12
+        tortuosity: 3.0
+        bulk_fluid: 2.5
+        rho_fluid: 1.0e-6
+        viscosity: 1.0e-12
+        interface_conductance: 0.0
+  # the porous solid again
+  - !GroupFilter
+    groups: [4, 14, 24, 34, 44, 54, 64, 74, 84, 94,
+             104, 114, 124, 134, 144, 154, 164, 174, 184, 194,
+             204, 214, 224, 234, 244, 254, 264, 274, 284, 294,
+             304, 314, 324, 334, 344, 354, 364, 374, 384, 394]
+    components: !ConstantMap
+      map:
+        bulk_solid: 40.0e9
+        rho: 3125.0
+        lambda: 2.0e10
+        mu: 1.0e10
+        porosity: 0.2
+        permeability: 1.0e-12
+        tortuosity: 3.0
+        bulk_fluid: 2.5
+        rho_fluid: 1.0e-6
+        viscosity: 1.0e-12
+        interface_conductance: 0.0
+  # the fluid
+  - !GroupFilter
+    groups: [5, 15, 25, 35, 45, 55, 65, 75, 85, 95,
+             105, 115, 125, 135, 145, 155, 165, 175, 185, 195,
+             205, 215, 225, 235, 245, 255, 265, 275, 285, 295,
+             305, 315, 325, 335, 345, 355, 365, 375, 385, 395]
+    components: !ConstantMap
+      map:
+        rho: 2500.0
+        mu: 0.0
+        lambda: 4.0e10
+        Qp: 1.0e15
+  # the fluid again
+  - !GroupFilter
+    groups: [6, 16, 26, 36, 46, 56, 66, 76, 86, 96,
+             106, 116, 126, 136, 146, 156, 166, 176, 186, 196,
+             206, 216, 226, 236, 246, 256, 266, 276, 286, 296,
+             306, 316, 326, 336, 346, 356, 366, 376, 386, 396]
+    components: !ConstantMap
+      map:
+        rho: 2500.0
+        mu: 0.0
+        lambda: 4.0e10
+        Qp: 1.0e15

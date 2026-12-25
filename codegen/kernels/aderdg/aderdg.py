@@ -1688,7 +1688,10 @@ class ADERDGBase(ABC):
         that is the neighbour's matrix negated, since the two add up to the
         normal flux, and any other face reads a zero trace for the neighbour. So
         the one matrix, applied to the jump of the traces (the cell's own less
-        the neighbour's), is the flux of both on every face.
+        the neighbour's), is the flux of both on every face. Only what a skin
+        between two poroelastic cells keeps back of the filtration through the
+        face is not in that jump; there, the corrector runs once more, for the
+        cell's own trace (splitGodunovStates, applyFaceCorrectors).
 
         `operands` are the tensors of the face it reads the operator of the
         corrector from (faceOperands); the ones of the single face a kernel
@@ -1935,11 +1938,13 @@ class ADERDGBase(ABC):
                         target=target,
                     )
                     correctors = self.faceCorrectorsStatements()
-                    if self.nodalMaterial or not self.kwargs.get("coupled", False):
-                        # otherwise, the cells with a face towards another
-                        # family of configurations run it once more by
-                        # themselves; those of a companion have a corrector for
-                        # such a face (configboundary.py)
+                    if self.nodalMaterial:
+                        # of the other cells, some run it once more by
+                        # themselves: those with a face towards another family
+                        # of configurations, and those with a face whose flux
+                        # has a part in their own trace alone
+                        # (applyFaceCorrectorsBatched). A companion has a
+                        # corrector for such faces (configboundary.py)
                         correctors = self.overLayer(
                             target, correctors, tables=self.faceCorrectorTables()
                         )

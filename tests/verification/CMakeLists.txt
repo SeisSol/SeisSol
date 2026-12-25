@@ -69,10 +69,12 @@ set(SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE 0 CACHE STRING
 set(SEISSOL_SNAPSHOT_TOLERANCE_SINGLE 0 CACHE STRING
     "Largest relative deviation from the snapshot references, single precision")
 
-# 2^-14 s. It lies below the CFL limit of every mini mesh up to order 8 for
-# the materials in cases/, with a margin of at least 1.26, so the cap in
-# FixTimeStep is what sets the step. Being a power of two, it also keeps
-# N * dt and the accumulated time exact; the runner insists on both.
+# 2^-14 s. It lies below the CFL limit of every mini mesh of straight cells up
+# to order 8 for the materials in cases/, with a margin of at least 1.26, so the
+# cap in FixTimeStep is what sets the step; on one of curved cells, the cases of
+# the orders 7 and 8 take half of it (see seissol_add_minitest). Being a power
+# of two, it also keeps N * dt and the accumulated time exact; the runner
+# insists on both.
 set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 
 # The band of frequencies over which an anelastic build fits the quality
@@ -160,7 +162,8 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
                 periodic216-fault-bent fault1d-curved fault1d-periodic-curved layer192
-                layer192-sphere ring432 ring432-fault)
+                layer192-sphere ring432 ring432-fault
+                periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
 endforeach()
 
@@ -272,6 +275,22 @@ set_tests_properties(verification.receivers-ocean PROPERTIES
                      FIXTURES_REQUIRED "minimesh.layer192;minimesh.layer192-sphere"
                      LABELS "verification;smoke")
 
+# the receivers of the patchworks, on the presets their meshes are made of
+set(patchwork_files "")
+set(patchwork_fixtures "")
+foreach (mesh mat324-lts fault324-lts periodic324-lts periodic324-lts-bent
+              periodic324-lts-fault-bent box324-lts-bent)
+  list(APPEND patchwork_files ${SEISSOL_MINIMESH_DIR}/${mesh}.puml.h5)
+  list(APPEND patchwork_fixtures minimesh.${mesh})
+endforeach()
+add_test(NAME verification.receivers-patchwork
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-patchwork.dat ${patchwork_files})
+set_tests_properties(verification.receivers-patchwork PROPERTIES
+                     FIXTURES_REQUIRED "${patchwork_fixtures}"
+                     LABELS "verification;smoke")
+
 # the receivers of the rings, in both of their layers
 add_test(NAME verification.receivers-ring
          COMMAND ${Python3_EXECUTABLE}
@@ -345,6 +364,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [SNAPSHOT_EVERYWHERE] [LTS] [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
+#                      [CONFIG_MAP group,...:configuration ...]
 #                      [ACTIVITY column:threshold ...]
 #                      [AT_MOST column:bound[:bound] ...]
 #                      [EXPECT_SUMMARY path=value ...]
@@ -356,6 +376,9 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # columns, separated by |, one has to exceed the threshold, and all have to stay
 # within the bound. A second bound is the one of a build in single precision, for
 # what holds to rounding, such as a state of rest: v1|v2|v3:1e-12:1e-4.
+#
+# CONFIG_MAP gives the entries of equations.ConfigMap, the configurations of the
+# cells by their groups, where there are several (its separator is CMake's).
 #
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
@@ -376,6 +399,9 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # on top of SET; EXPECT_FAILURE then concerns the restart. Its identity with
 # the case run without a restart is tested directly, so it gets no snapshot.
 #
+# Without a TIMESTEP, a case takes SEISSOL_MINITEST_TIMESTEP, and one on a mesh of
+# curved cells in the order 7 or 8 half of it and twice as many STEPS.
+#
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster.
@@ -392,7 +418,7 @@ function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;RING"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
+      "REQUIRE;SET;ENV;FILES;CONFIG_MAP;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -409,6 +435,14 @@ function(seissol_add_minitest)
   endif()
   if (NOT MT_TIMESTEP)
     set(MT_TIMESTEP ${SEISSOL_MINITEST_TIMESTEP})
+    if (MT_MESH MATCHES "-bent$" AND "${SEISSOL_VERIFICATION_CONFIG};${MT_SET}" MATCHES "-o[78]-")
+      set(MT_TIMESTEP 3.0517578125e-05)
+      foreach (count MT_STEPS MT_RESTART)
+        if (${count})
+          math(EXPR ${count} "2 * ${${count}}")
+        endif()
+      endforeach()
+    endif()
   endif()
   if (NOT MT_MATERIAL)
     set(MT_MATERIAL "material-{equations}.yaml")
@@ -473,6 +507,9 @@ function(seissol_add_minitest)
   foreach (entry ${MT_SET})
     list(APPEND arguments --set ${entry})
   endforeach()
+  foreach (entry ${MT_CONFIG_MAP})
+    list(APPEND arguments --config-map ${entry})
+  endforeach()
   foreach (entry ${MT_ENV})
     list(APPEND arguments --env ${entry})
   endforeach()
@@ -520,9 +557,11 @@ function(seissol_add_minitest)
            COMMAND ${Python3_EXECUTABLE}
                    ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${arguments})
 
-  # on a mesh of curved cells, those of any configuration form their operator at their points
+  # on a mesh of curved cells, those of any configuration form their operator at their points, and
+  # some of the configurations of a patchwork do
   set(timeout ${SEISSOL_CASE_TIMEOUT})
-  if (MT_MESH MATCHES "^ring|-(bent|sphere)$" AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
+  if (MT_MESH MATCHES "^(ring|patchwork)|-(bent|sphere)$"
+      AND timeout EQUAL SEISSOL_MINITEST_TIMEOUT)
     math(EXPR timeout "4 * ${SEISSOL_MINITEST_TIMEOUT}")
   endif()
 
@@ -772,6 +811,33 @@ function(seissol_add_output_check)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# seissol_add_case_check(NAME <case> MESH <mesh> KIND <kind> CHECK <command>
+#                        [ARGS <argument>...] LABELS <label>...)
+#
+# verification.<kind>.<case>: a command of run_case.py that holds the output of a case against what
+# is known of it, such as its exact solution (kind exact), skipped where the case is.
+# ---------------------------------------------------------------------------
+function(seissol_add_case_check)
+  cmake_parse_arguments(CC "" "NAME;MESH;KIND;CHECK" "ARGS;LABELS" ${ARGN})
+  set(test verification.${CC_KIND}.${CC_NAME}${SEISSOL_VERIFICATION_SUFFIX})
+  add_test(NAME ${test}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${CC_CHECK}
+                   --name ${CC_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${CC_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${CC_NAME}
+                   ${CC_ARGS}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/${CC_KIND}-${CC_NAME}.json)
+  set_tests_properties(${test} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${CC_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;${CC_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"${CC_KIND}-${CC_NAME}\", \"mesh\": \"${CC_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
 # seissol_add_matched_waves(NEAR <configuration> FAR <configuration> MEDIA <media>
 #                           [VARIANT nodal|curved] [FAULT])
 #
@@ -860,24 +926,13 @@ function(seissol_add_matched_waves)
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "${labels};${stepping}")
-    add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py waves
-                     --name ${name}
-                     --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
-                     --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
-                     --speed 4000
-                     --impedance 1e7
-                     ${shear}
-                     --tolerance ${tolerance}
-                     --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
-    set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
-        SKIP_RETURN_CODE 77
-        FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
-        TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-        LABELS "verification;${labels};${stepping}")
-    set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-        "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${mesh}
+        KIND exact
+        CHECK waves
+        ARGS --speed 4000 --impedance 1e7 ${shear} --tolerance ${tolerance}
+        LABELS ${labels} ${stepping})
   endforeach()
 endfunction()
 
@@ -966,23 +1021,13 @@ function(seissol_add_steady)
         NO_SNAPSHOT
         ACTIVITY "v1:1e-2"
         LABELS "${labels}")
-    add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
-             COMMAND ${Python3_EXECUTABLE}
-                     ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py steady
-                     --name ${name}
-                     --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
-                     --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
-                     --speed 4000
-                     --impedance 1e7
-                     --tolerance ${tolerance}
-                     --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
-    set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
-        SKIP_RETURN_CODE 77
-        FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
-        TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-        LABELS "verification;${labels}")
-    set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-        "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${mesh}
+        KIND exact
+        CHECK steady
+        ARGS --speed 4000 --impedance 1e7 --tolerance ${tolerance}
+        LABELS ${labels})
   endforeach()
 endfunction()
 
@@ -994,22 +1039,14 @@ endfunction()
 # table cases/thresholds-<body>.json (run_case.py ocean and ring).
 # ---------------------------------------------------------------------------
 function(seissol_add_oscillation_check body name mesh labels)
-  add_test(NAME verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX}
-           COMMAND ${Python3_EXECUTABLE}
-                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py ${body}
-                   --name ${name}
-                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${name}.json
-                   --work ${SEISSOL_VERIFICATION_DIR}/work/${name}
-                   --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
-                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-${body}.json
-                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${name}.json)
-  set_tests_properties(verification.exact.${name}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
-      SKIP_RETURN_CODE 77
-      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${name};verification"
-      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
-      LABELS "verification;${labels}")
-  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
-      "    {\"name\": \"exact-${name}\", \"mesh\": \"${mesh}\", \"requires\": []},\n")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND exact
+      CHECK ${body}
+      ARGS --capabilities ${SEISSOL_VERIFICATION_DIR}/capabilities.json
+           --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-${body}.json
+      LABELS ${labels})
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -1104,6 +1141,67 @@ function(seissol_add_with_companions)
           LABELS identity)
     endif()
   endforeach()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_patchwork(NAME <name> CONFIGS <configuration>... MESHES <name> PRESET <preset>
+#                       STATE <file> [ALL_IN <configuration>]
+#                       <arguments of seissol_add_minitest>...)
+#
+# A run in all of CONFIGS at once, from the initial state STATE. Each of them has two groups of
+# cells, of two media, and every cell of PRESET is in one of these groups on its own (--patches of
+# minimesh.py). So any two of them may share a face, and the neighbors of a cell are of several, as
+# the cells around an edge are; the cases of two configurations have one plane between two halves.
+# The number of a group is ten times the place of its configuration in the list, counted from zero,
+# plus the number of its medium in cases/material-patchwork*.yaml: 1 and 2 are the solids, 3 and 4
+# the porous ones, 5 and 6 the fluids. With ALL_IN, every cell computes in that configuration, in
+# the medium that it has anyway. MESHES names the meshes, which the cases with the same CONFIGS
+# share.
+# ---------------------------------------------------------------------------
+function(seissol_add_patchwork)
+  cmake_parse_arguments(PW "" "NAME;MESHES;PRESET;STATE;ALL_IN" "CONFIGS" ${ARGN})
+  set(groups "")
+  set(map "")
+  set(place 0)
+  foreach (config IN LISTS PW_CONFIGS)
+    set(media 1 2)
+    if (config MATCHES "^poroelastic")
+      set(media 3 4)
+    elseif (config MATCHES "acoustic")
+      set(media 5 6)
+    endif()
+    list(TRANSFORM media PREPEND ${place})
+    # a group of the first configuration has no digit in front of the one of its medium
+    list(TRANSFORM media REPLACE "^0" "")
+    list(APPEND groups ${media})
+    string(JOIN "," media ${media})
+    if (PW_ALL_IN)
+      set(config ${PW_ALL_IN})
+    endif()
+    list(APPEND map "${media}:${config}")
+    math(EXPR place "${place} + 1")
+  endforeach()
+  set(mesh patchwork-${SEISSOL_VERIFICATION_CONFIG}-${PW_MESHES}-${PW_PRESET})
+  get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
+  if (NOT mesh IN_LIST meshes)
+    string(JOIN "," groups ${groups})
+    seissol_add_minimesh(NAME ${mesh} PRESET ${PW_PRESET} ARGS --patches=${groups})
+  endif()
+  seissol_add_minitest(
+      NAME ${PW_NAME}
+      MESH ${mesh}
+      PARAMETERS wave.par
+      FILES ${PW_STATE} receiver-patchwork.dat
+      CONFIG_MAP ${map}
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='${PW_STATE}'"
+          "Output.RFileName='receiver-patchwork.dat'"
+      NO_SNAPSHOT
+      ACTIVITY "v1:1e-12"
+      LABELS interaction patchwork
+      ${PW_UNPARSED_ARGUMENTS})
 endfunction()
 
 # ---------------------------------------------------------------------------

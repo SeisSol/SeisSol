@@ -189,7 +189,8 @@ struct alignas(Alignment) LocalIntegrationData {
 // data for the neighboring boundary integration
 template <typename Cfg>
 struct alignas(Alignment) NeighboringIntegrationData {
-  // flux solver for the contribution of the neighboring elements
+  // flux solver for the contribution of the neighboring elements; on a face whose flux has a part
+  // in the trace of the cell alone, the one for that part (CellLocalInformation::ownTraceFluxes)
   Real<Cfg> nAmNm1[4][seissol::tensor::AminusT<Cfg>::size()]{};
 
   // solver-specific data

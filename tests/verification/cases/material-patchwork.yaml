@@ -1,0 +1,167 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The media of a patchwork (see seissol_add_patchwork): the last digit of a group
+# tells the medium of its cells, and the digits before it the configuration that
+# they compute in, which reads the parameters of its material and leaves the
+# others aside.
+!Any
+components:
+  # the solid of material-elastic.yaml
+  - !GroupFilter
+    groups: [1, 11, 21, 31, 41, 51, 61, 71, 81, 91,
+             101, 111, 121, 131, 141, 151, 161, 171, 181, 191,
+             201, 211, 221, 231, 241, 251, 261, 271, 281, 291,
+             301, 311, 321, 331, 341, 351, 361, 371, 381, 391]
+    components: !ConstantMap
+      map:
+        rho: 2700.0
+        mu: 3.24e10
+        lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0: 3.24e10
+        gammaR: 3.7e10
+        xi0: 0.75
+        Cd: 0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+        Qp: 120.0
+        Qs: 60.0
+        c11: 9.72e10
+        c12: 3.24e10
+        c13: 3.24e10
+        c14: 0.0
+        c15: 0.0
+        c16: 0.0
+        c22: 9.72e10
+        c23: 3.24e10
+        c24: 0.0
+        c25: 0.0
+        c26: 0.0
+        c33: 9.72e10
+        c34: 0.0
+        c35: 0.0
+        c36: 0.0
+        c44: 3.24e10
+        c45: 0.0
+        c46: 0.0
+        c55: 3.24e10
+        c56: 0.0
+        c66: 3.24e10
+  # a softer solid; for a configuration of an anisotropic one, one without any symmetry,
+  # and for one of a damaged one, one of the same bulk modulus as the first, for which
+  # inicondition-moving.yaml states the strain
+  - !GroupFilter
+    groups: [2, 12, 22, 32, 42, 52, 62, 72, 82, 92,
+             102, 112, 122, 132, 142, 152, 162, 172, 182, 192,
+             202, 212, 222, 232, 242, 252, 262, 272, 282, 292,
+             302, 312, 322, 332, 342, 352, 362, 372, 382, 392]
+    components: !ConstantMap
+      map:
+        rho: 2300.0
+        mu: 1.62e10
+        lambda: 1.2e10
+        lambda0: 4.32e10
+        mu0: 1.62e10
+        gammaR: 3.7e10
+        xi0: 0.75
+        Cd: 0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
+        Qp: 80.0
+        Qs: 40.0
+        c11: 9.0e10
+        c12: 3.1e10
+        c13: 2.6e10
+        c14: 0.3e10
+        c15: -0.4e10
+        c16: 0.5e10
+        c22: 7.5e10
+        c23: 2.2e10
+        c24: -0.2e10
+        c25: 0.35e10
+        c26: -0.3e10
+        c33: 6.4e10
+        c34: 0.25e10
+        c35: 0.45e10
+        c36: 0.15e10
+        c44: 2.4e10
+        c45: 0.2e10
+        c46: -0.15e10
+        c55: 2.1e10
+        c56: 0.3e10
+        c66: 2.8e10
+  # a sandstone saturated with water, with a skin at the boundary of its group
+  - !GroupFilter
+    groups: [3, 13, 23, 33, 43, 53, 63, 73, 83, 93,
+             103, 113, 123, 133, 143, 153, 163, 173, 183, 193,
+             203, 213, 223, 233, 243, 253, 263, 273, 283, 293,
+             303, 313, 323, 333, 343, 353, 363, 373, 383, 393]
+    components: !ConstantMap
+      map:
+        bulk_solid: 40.0e9
+        rho: 2500.0
+        lambda: 12.0e9
+        mu: 10.0e9
+        porosity: 0.2
+        permeability: 6.0e-13
+        tortuosity: 3.0
+        bulk_fluid: 2.5e9
+        rho_fluid: 1040.0
+        viscosity: 0.001
+        interface_conductance: 1.0e-7
+  # a softer one, whose pores are open there, but for the skins of the first one
+  - !GroupFilter
+    groups: [4, 14, 24, 34, 44, 54, 64, 74, 84, 94,
+             104, 114, 124, 134, 144, 154, 164, 174, 184, 194,
+             204, 214, 224, 234, 244, 254, 264, 274, 284, 294,
+             304, 314, 324, 334, 344, 354, 364, 374, 384, 394]
+    components: !ConstantMap
+      map:
+        bulk_solid: 36.0e9
+        rho: 2300.0
+        lambda: 5.0e9
+        mu: 6.0e9
+        porosity: 0.3
+        permeability: 1.0e-12
+        tortuosity: 2.0
+        bulk_fluid: 2.25e9
+        rho_fluid: 1000.0
+        viscosity: 0.001
+        interface_conductance: .inf
+  # water
+  - !GroupFilter
+    groups: [5, 15, 25, 35, 45, 55, 65, 75, 85, 95,
+             105, 115, 125, 135, 145, 155, 165, 175, 185, 195,
+             205, 215, 225, 235, 245, 255, 265, 275, 285, 295,
+             305, 315, 325, 335, 345, 355, 365, 375, 385, 395]
+    components: !ConstantMap
+      map:
+        rho: 1000.0
+        mu: 0.0
+        lambda: 2.25e9
+        Qp: 100.0
+  # a denser and softer fluid
+  - !GroupFilter
+    groups: [6, 16, 26, 36, 46, 56, 66, 76, 86, 96,
+             106, 116, 126, 136, 146, 156, 166, 176, 186, 196,
+             206, 216, 226, 236, 246, 256, 266, 276, 286, 296,
+             306, 316, 326, 336, 346, 356, 366, 376, 386, 396]
+    components: !ConstantMap
+      map:
+        rho: 1200.0
+        mu: 0.0
+        lambda: 1.125e9
+        Qp: 60.0
