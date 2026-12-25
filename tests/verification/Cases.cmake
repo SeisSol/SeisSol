@@ -1090,6 +1090,17 @@ seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
                     MESH faultskew48 SET ${SEISSOL_NO_NUCLEATION} EXPECT_ZERO
                     LABELS null)
 
+# Without its nucleation, a fault with a rate-and-state law goes on creeping at
+# its initial slip rate, 1e-16 m/s, and the receivers have to say so. The
+# tractions could not tell: in single precision, the rounding of 75 MPa is worth
+# 1e-6 m/s.
+seissol_add_rupture(NAME rest-rupture-rs-aging FL 3 FAULT fault-rs.yaml
+                    SET ${SEISSOL_RS} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
+seissol_add_rupture(NAME rest-rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
+
 # rupture across rank boundaries: fault faces end up in the copy layer
 seissol_add_rupture(NAME rupture-lsw-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
                     LABELS mpi)
