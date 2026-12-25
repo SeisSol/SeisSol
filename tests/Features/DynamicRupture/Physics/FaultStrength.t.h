@@ -149,7 +149,8 @@ TEST_CASE_TEMPLATE("DR FaultStrength under thermal pressurization" *
       if (sample.dampingStress == 0) {
         const T undamped =
             strength.slipRate(nrd::NoDamping{}, static_cast<T>(Eta), etaNormal, traction);
-        CHECK(undamped == slipRate);
+        // (not bit by bit: a compiler may round the two in different ways)
+        CHECK(matches<T>(undamped, slipRate, 4));
       }
     }
   }
