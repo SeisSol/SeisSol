@@ -5,11 +5,18 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/PointMapper.h"
 #include "MockReader.h"
 
 #include <Eigen/Dense>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
 #include <random>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -84,6 +91,98 @@ TEST_CASE("Point mapper: a point on a shared face goes to the cell with the smal
       CHECK(meshId[1] == upper);
     }
   }
+}
+
+TEST_CASE("Point mapper: the cells of a curved mesh hold the points that they consist of" *
+          doctest::test_suite("initializer")) {
+  using geometry::IsoparametricTransform;
+  using Vector = geometry::CellTransform::VectorEigenT;
+
+  // two cells meeting in a face, as above; the middles of their edges are moved
+  const std::array<Vector, 5> positions{
+      Vector(0, 0, 0), Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1), Vector(0, 0, -1)};
+  const std::array<std::array<std::size_t, 4>, 2> cells{{{0, 1, 2, 3}, {0, 2, 1, 4}}};
+  const auto middle = [&](std::size_t a, std::size_t b) -> Vector {
+    const Vector x = 0.5 * (positions[a] + positions[b]);
+    return x + 0.05 * Vector(std::sin(5 * x(1) + 1), std::cos(4 * x(2)), std::sin(6 * x(0) + 1));
+  };
+
+  std::vector<Vertex> vertices(positions.size());
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    std::copy_n(positions[i].data(), Cell::Dim, vertices[i].coords.begin());
+  }
+  std::vector<Element> elements(cells.size());
+  std::vector<IsoparametricTransform> maps;
+  std::vector<CoordinateT> nodes;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    const auto& ids = cells[cell];
+    elements[cell].vertices = ids;
+    elements[cell].localId = cell;
+    elements[cell].globalId = 7 - cell;
+    maps.push_back(IsoparametricTransform::fromEdgeMidpoints(
+        {positions[ids[0]], positions[ids[1]], positions[ids[2]], positions[ids[3]]},
+        {middle(ids[0], ids[1]),
+         middle(ids[0], ids[2]),
+         middle(ids[0], ids[3]),
+         middle(ids[1], ids[2]),
+         middle(ids[1], ids[3]),
+         middle(ids[2], ids[3])}));
+    for (const auto& node : maps.back().nodes()) {
+      nodes.push_back({node(0), node(1), node(2)});
+    }
+  }
+  const seissol::MockReader straight(vertices, elements);
+  seissol::MockReader curved(vertices, elements);
+  curved.setCurvedGeometry(2, nodes);
+
+  const auto find = [](const seissol::MockReader& mesh,
+                       const std::vector<Eigen::Vector3d>& points) {
+    std::vector<std::size_t> ids(points.size());
+    const auto contained =
+        seissol::initializer::findUniqueMeshIds(points.data(), mesh, points.size(), ids.data());
+    std::vector<std::optional<std::size_t>> found(points.size());
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      if (contained[i]) {
+        found[i] = ids[i];
+      }
+    }
+    return found;
+  };
+
+  // in the reference cell: points inside, up to close to its faces
+  std::vector<Vector> inside;
+  for (const auto& point : IsoparametricTransform::latticeNodes(7)) {
+    inside.emplace_back(Vector::Constant(0.25) + (1 - 1e-6) * (point - Vector::Constant(0.25)));
+  }
+  std::size_t otherwise = 0;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    std::vector<Eigen::Vector3d> points;
+    points.reserve(inside.size());
+    for (const auto& point : inside) {
+      points.push_back(maps[cell].refToSpace(point));
+    }
+    const auto found = find(curved, points);
+    const auto foundStraight = find(straight, points);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      CAPTURE(points[i]);
+      CHECK(found[i] == cell);
+      otherwise += foundStraight[i] == cell ? 0 : 1;
+    }
+  }
+  // the straight-sided cells hold other points
+  CHECK(otherwise > 20);
+
+  // on the common face, both cells hold a point, and the smaller global id decides
+  const auto onFace = find(curved, {maps[0].refToSpace(Vector(0.2, 0.3, 0))});
+  CHECK(onFace[0] == 1U);
+  // beyond an outer face
+  const auto beyond = find(curved,
+                           {maps[0].refToSpace(Vector(-1e-6, 0.3, 0.3)),
+                            maps[1].refToSpace(Vector(0.4, 0.3, 0.3 + 1e-6)),
+                            Vector(3, -2, 5)});
+  CHECK_FALSE(beyond[0].has_value());
+  CHECK_FALSE(beyond[1].has_value());
+  CHECK_FALSE(beyond[2].has_value());
 }
 
 } // namespace seissol::unit_test

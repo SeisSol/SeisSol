@@ -1037,11 +1037,10 @@ void setupSurfaceOutput(
       [=](double* target, std::size_t index, std::size_t subcell) {
         const auto meshId = surfaceMeshIds[freeSurfaceIntegrator->backmap[index]];
         const auto side = surfaceMeshSides[freeSurfaceIntegrator->backmap[index]];
-        const auto face =
-            seissol::geometry::AffineFaceTransform::fromMeshCell(meshId, side, *meshReader);
+        const auto face = seissol::geometry::faceTransformOf(meshId, side, *meshReader);
 
         for (std::size_t i = 0; i < truePoints[subcell].size(); ++i) {
-          const auto xyz = face.refToSpace(
+          const auto xyz = face->refToSpace(
               seissol::geometry::FaceTransform::FaceVectorT(truePoints[subcell][i].data()));
           for (std::size_t d = 0; d < Cell::Dim; ++d) {
             target[i * 3 + d] = xyz(d);

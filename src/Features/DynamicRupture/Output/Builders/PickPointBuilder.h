@@ -17,6 +17,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
+#include "Features/DynamicRupture/Output/FaultFaces.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "ReceiverBasedOutputBuilder.h"
@@ -96,16 +97,17 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     // holds an optional (in pickpointParams_), they make NVHPC (24.9, 26.9) fail internally in
     // C++20 mode ("size of unknown type") where the file also constructs the class
     auto& potentialReceivers = potentialReceivers_;
+    const auto faces = localFaces();
 
 #pragma omp parallel for schedule(static)
     for (size_t receiverIdx = 0; receiverIdx < numReceivers; ++receiverIdx) {
       try {
         auto& receiver = potentialReceivers[receiverIdx];
 
-        const auto closest = findClosestFaultIndex(receiver.global);
+        const auto closest = faces.closest(receiver.global);
 
         if (closest.has_value()) {
-          const auto& faultItem = faultInfos.at(closest.value());
+          const auto& faultItem = faultInfos.at(closest->face);
 
           assert(faultItem.element.hasValue());
           const auto& element = meshElements.at(faultItem.element.value());
@@ -118,7 +120,7 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
 
           contained[receiverIdx] = 1;
           receiver.isInside = true;
-          receiver.faultFaceIndex = closest.value();
+          receiver.faultFaceIndex = closest->face;
           receiver.localFaceSideId = faultItem.side;
           receiver.globalReceiverIndex = receiverIdx;
           receiver.elementIndex = element.localId;
@@ -170,29 +172,28 @@ class PickPointBuilder : public ReceiverBasedOutputBuilder {
     }
   }
 
-  std::optional<size_t> findClosestFaultIndex(const CoordinateT& point) {
-    const auto& fault = meshReader_->getFault();
-
-    auto minDistance = std::numeric_limits<double>::max();
-    auto closest = std::optional<std::size_t>();
-
-    for (auto [faceIdx, faultItem] : seissol::common::enumerate(fault)) {
-      if (faultItem.element.hasValue()) {
-        const auto face = toExtTriangle(seissol::geometry::AffineFaceTransform::fromMeshCell(
-            faultItem.element.value(), faultItem.side, *meshReader_));
-        const auto insideQuantifier = isInsideFace(point, face, faultItem.normal);
-
-        if (insideQuantifier > -1e-12) {
-          // (the distance has the sign of the side of the face the point is on)
-          const auto distance = std::abs(getDistanceFromPointToFace(point, face, faultItem.normal));
-          if (minDistance > distance) {
-            minDistance = distance;
-            closest = faceIdx;
-          }
-        }
+  /// the faces of the fault whose plus side is on this rank, by their index in the mesh
+  [[nodiscard]] FaultFaces localFaces() const {
+    const auto& mesh = *meshReader_;
+    FaultFaces::CurvedFace curvedFace;
+    if (curvedFaces()) {
+      curvedFace = [&mesh](std::size_t index) {
+        const auto& face = mesh.getFault().at(index);
+        return seissol::geometry::faceTransformOf(face.element.value(), face.side, mesh);
+      };
+    }
+    FaultFaces faces(std::move(curvedFace));
+    for (const auto& [index, face] : seissol::common::enumerate(mesh.getFault())) {
+      if (face.element.hasValue()) {
+        const auto cell = face.element.value();
+        const auto plane =
+            seissol::geometry::AffineFaceTransform::fromMeshCell(cell, face.side, mesh);
+        const auto offset =
+            curvedFaces() ? seissol::initializer::CellShape::ofMeshCell(cell, mesh).offset() : 0.0;
+        faces.add(index, toExtTriangle(plane), face.normal, offset);
       }
     }
-    return closest;
+    return faces;
   }
 
   void initTimeCaching() override {

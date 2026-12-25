@@ -9,6 +9,7 @@
 
 #include "Misc.t.h"
 #include "Output/DataTypes.t.h"
+#include "Output/FaultFaces.t.h"
 #include "Output/Geometry.t.h"
 #include "Output/GeometryPrimitives.t.h"
 #include "Output/OutputAux.t.h"

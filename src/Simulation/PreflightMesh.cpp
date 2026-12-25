@@ -7,16 +7,21 @@
 
 #include "PreflightMesh.h"
 
+#include "Config.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
+#include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/FaultOrientation.h"
+#include "Core/Geometry/GmshNodes.h"
+#include "Core/Geometry/IsoparametricTransform.h"
 #include "Core/Geometry/MeshParameters.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Geometry/PUMLReader.h"
 #include "Core/Geometry/PointMapper.h"
 #include "Core/Parallel/OpenMP.h"
+#include "Features/DynamicRupture/Output/FaultFaces.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
-#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
 
 #include <Eigen/Core>
@@ -30,7 +35,7 @@
 #include <hdf5.h>
 #include <limits>
 #include <map>
-#include <numeric>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -232,6 +237,12 @@ struct FaultFace {
   std::array<std::uint64_t, 3> vertices{};
   std::size_t cell{0};
   bool plus{false};
+  //! the number of the face in the cell
+  std::uint8_t side{0};
+  //! the shape of the cell, where the mesh has curved ones, and how far a point of it lies from its
+  //! place in the straight-sided cell at most
+  std::shared_ptr<const geometry::IsoparametricTransform> curvedCell;
+  double offset{0};
 
   //! the vertices, sorted, which both cells of the face agree on
   [[nodiscard]] std::array<std::uint64_t, 3> key() const {
@@ -306,6 +317,90 @@ CoordinateT transformed(const double* vertex, const MeshScanSettings& settings) 
 }
 
 /**
+ * @brief The nodes of the cells of a higher order, as PUMLReader::readHighOrderGeometry reads them,
+ * where the file gives them and the build has curved cells.
+ */
+class CurvedCells {
+  public:
+  //! @brief The nodes of a run of cells, those of a cell from its offset on.
+  struct Chunk {
+    std::vector<std::uint8_t> orders;
+    std::vector<std::uint64_t> offsets;
+    std::vector<double> nodes;
+  };
+
+  CurvedCells(hid_t file, std::size_t cells, const MeshScanSettings& settings)
+      : order_(file, "/order"), offsets_(file, "/geometry_ho_offsets"),
+        nodes_(file, "/geometry_ho"), settings_(settings),
+        present_(BuildCurvilinear && nodes_.valid() && order_.valid() && order_.rows() == cells &&
+                 offsets_.valid() && offsets_.rows() == cells + 1) {}
+
+  void read(std::size_t first, std::size_t count, Chunk& chunk) const {
+    if (!present_) {
+      return;
+    }
+    chunk.orders.resize(count);
+    order_.read(first, count, H5T_NATIVE_UINT8, chunk.orders.data());
+    chunk.offsets.resize(count + 1);
+    offsets_.read(first, count + 1, H5T_NATIVE_UINT64, chunk.offsets.data());
+    const auto begin = chunk.offsets.front();
+    const auto end = chunk.offsets.back();
+    if (begin > end || end > nodes_.rows()) {
+      logError() << "The nodes of the cells from" << first << "on lie outside of /geometry_ho.";
+    }
+    chunk.nodes.resize(end - begin);
+    nodes_.read(begin, end - begin, H5T_NATIVE_DOUBLE, chunk.nodes.data());
+    for (auto& offset : chunk.offsets) {
+      offset -= begin;
+    }
+  }
+
+  //! @brief The order of the cell at @p local in @p chunk ; one for a straight-sided one.
+  [[nodiscard]] std::size_t orderOf(const Chunk& chunk, std::size_t local) const {
+    const std::size_t order = present_ ? chunk.orders[local] : 1;
+    // (the run rejects a cell with another number of nodes)
+    const auto values = Cell::Dim * (geometry::lagrangeNodeCount(order) - Cell::NumVertices);
+    const bool complete = order > 1 && chunk.offsets[local + 1] >= chunk.offsets[local] &&
+                          chunk.offsets[local + 1] - chunk.offsets[local] == values;
+    return complete ? order : 1;
+  }
+
+  /**
+   * @brief The nodes of the curved cell at @p local in @p chunk as the run has them, displaced and
+   * scaled (cf. MeshReader::cellNodes).
+   *
+   * @param fileCoords the vertices in the order of the file, neither displaced nor scaled
+   * @param vertexOrder the order the run puts them in
+   */
+  [[nodiscard]] std::vector<CoordinateT>
+      nodesOf(const Chunk& chunk,
+              std::size_t local,
+              const std::array<const double*, Cell::NumVertices>& fileCoords,
+              const std::array<std::uint8_t, Cell::NumVertices>& vertexOrder) const {
+    const auto order = orderOf(chunk, local);
+    std::array<geometry::CellTransform::VectorEigenT, Cell::NumVertices> vertices;
+    for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
+      vertices[k] = geometry::CellTransform::VectorEigenT(fileCoords[k]);
+    }
+    const auto fileNodes = geometry::latticeNodesFromGmsh(
+        order, order, vertices, &chunk.nodes[chunk.offsets[local]], vertexOrder);
+    std::vector<CoordinateT> nodes;
+    nodes.reserve(fileNodes.size());
+    for (const auto& node : fileNodes) {
+      nodes.push_back(transformed(node.data(), settings_));
+    }
+    return nodes;
+  }
+
+  private:
+  Dataset order_;
+  Dataset offsets_;
+  Dataset nodes_;
+  const MeshScanSettings& settings_;
+  bool present_;
+};
+
+/**
  * @brief The height of the triangle @p a , @p b , @p c at the horizontal position of @p point , if
  * the vertical through the point meets the triangle.
  */
@@ -340,16 +435,16 @@ void locateFaultPoints(FaultPoints& faultPoints,
   }
 
   // the faces as the run sees them: from the plus side, with its normal
-  struct Face {
-    dr::ExtTriangle triangle;
-    CoordinateT normal{};
-    std::array<double, 3> lo{};
-    std::array<double, 3> hi{};
-    std::size_t cell{0};
-    double size{0};
-  };
-  std::vector<Face> prepared(faces.size());
-#pragma omp parallel for schedule(static)
+  std::vector<double> sizes(faces.size());
+  dr::FaultFaces candidates([&faces](std::size_t index) {
+    const auto& face = faces[index];
+    std::unique_ptr<geometry::FaceTransform> curved;
+    if (face.curvedCell != nullptr) {
+      curved = std::make_unique<geometry::IsoparametricFaceTransform>(
+          *face.curvedCell, geometry::ReferenceFaceMap(face.side));
+    }
+    return curved;
+  });
   for (std::size_t i = 0; i < faces.size(); ++i) {
     const auto& face = faces[i];
     std::array<CoordinateT, 3> corners{};
@@ -371,78 +466,17 @@ void locateFaultPoints(FaultPoints& faultPoints,
     const double length = MeshTools::norm(normal);
     MeshTools::mul(normal, 1.0 / length, normal);
 
-    auto& result = prepared[i];
-    result.triangle = dr::ExtTriangle(corners[0], corners[1], corners[2]);
-    result.normal = normal;
-    result.cell = face.cell;
-    result.size = std::sqrt(0.5 * length);
-    for (std::size_t d = 0; d < 3; ++d) {
-      result.lo[d] = std::min({corners[0][d], corners[1][d], corners[2][d]});
-      result.hi[d] = std::max({corners[0][d], corners[1][d], corners[2][d]});
-    }
-  }
-
-  // The run takes the closest face whose prism holds the point. A face can only be closer than
-  // the closest one so far where its bounding box is, which rules out most faces once a close one
-  // is known; the faces near the point come first, in the order of their centers along each axis.
-  std::array<std::vector<std::size_t>, 3> byAxis;
-  for (std::size_t d = 0; d < 3; ++d) {
-    byAxis[d].resize(prepared.size());
-    std::iota(byAxis[d].begin(), byAxis[d].end(), 0);
-    std::ranges::sort(byAxis[d], [&](std::size_t a, std::size_t b) {
-      return prepared[a].lo[d] + prepared[a].hi[d] < prepared[b].lo[d] + prepared[b].hi[d];
-    });
+    candidates.add(i, dr::ExtTriangle(corners[0], corners[1], corners[2]), normal, face.offset);
+    sizes[i] = std::sqrt(0.5 * length);
   }
 
 #pragma omp parallel for schedule(dynamic)
   for (std::size_t p = 0; p < faultPoints.points.size(); ++p) {
-    const auto& point = faultPoints.points[p];
-    double best = std::numeric_limits<double>::infinity();
-    std::optional<std::size_t> bestFace;
-
-    const auto test = [&](std::size_t f) {
-      const auto& face = prepared[f];
-      double gap = 0;
-      for (std::size_t d = 0; d < 3; ++d) {
-        const double outside = std::max({face.lo[d] - point[d], point[d] - face.hi[d], 0.0});
-        gap += outside * outside;
-      }
-      if (std::sqrt(gap) >= best) {
-        return;
-      }
-      // as PickPointBuilder::findClosestFaultIndex
-      if (dr::isInsideFace(point, face.triangle, face.normal) > -1e-12) {
-        const double distance =
-            std::abs(dr::getDistanceFromPointToFace(point, face.triangle, face.normal));
-        if (distance < best || (distance == best && bestFace.has_value() && f < *bestFace)) {
-          best = distance;
-          bestFace = f;
-        }
-      }
-    };
-
-    // the faces around the point along each axis first, then all of them
-    for (std::size_t d = 0; d < 3; ++d) {
-      const auto& order = byAxis[d];
-      const auto position = std::ranges::lower_bound(order, 2 * point[d], {}, [&](std::size_t f) {
-        return prepared[f].lo[d] + prepared[f].hi[d];
-      });
-      const auto center = static_cast<std::size_t>(position - order.begin());
-      constexpr std::size_t Window = 64;
-      const auto from = center > Window ? center - Window : 0;
-      const auto to = std::min(order.size(), center + Window);
-      for (auto k = from; k < to; ++k) {
-        test(order[k]);
-      }
-    }
-    for (std::size_t f = 0; f < prepared.size(); ++f) {
-      test(f);
-    }
-
-    if (bestFace.has_value()) {
-      const auto& face = prepared[*bestFace];
-      faultPoints.found[p] =
-          FaultPoints::Found{.cell = face.cell, .distance = best, .faceSize = face.size};
+    const auto closest = candidates.closest(faultPoints.points[p]);
+    if (closest.has_value()) {
+      faultPoints.found[p] = FaultPoints::Found{.cell = faces[closest->face].cell,
+                                                .distance = closest->distance,
+                                                .faceSize = sizes[closest->face]};
     }
   }
 }
@@ -487,6 +521,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
   }
   scan.cells = connect.rows();
   const bool hasGroups = group.valid() && group.rows() == scan.cells;
+  const CurvedCells curvedCells(file, scan.cells, settings);
   const auto boundaryValuesPerCell =
       scan.boundaryFormat == BoundaryFormat::I32x4 ? std::size_t{Cell::NumFaces} : std::size_t{1};
   const bool hasBoundaries = boundary.valid() && boundary.rows() == scan.cells &&
@@ -519,6 +554,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
   std::vector<std::uint64_t> cells;
   std::vector<int> groups;
   std::vector<std::uint64_t> boundaries;
+  CurvedCells::Chunk curved;
   CellChunk visited;
   for (std::size_t first = 0; first < scan.cells; first += chunk) {
     const auto count = std::min(chunk, scan.cells - first);
@@ -537,6 +573,7 @@ MeshScan scanMesh(const MeshScanSettings& settings,
     if (hasBoundaries) {
       boundary.read(first, count, boundaryType, boundaries.data());
     }
+    curvedCells.read(first, count, curved);
 
 #pragma omp parallel for schedule(static)
     for (std::size_t local = 0; local < count; ++local) {
@@ -597,7 +634,10 @@ MeshScan scanMesh(const MeshScanSettings& settings,
       for (std::size_t k = 0; k < Cell::NumVertices; ++k) {
         corners[k] = &vertices[k];
       }
-      const CellPlanes planes(corners);
+      const auto shapeOrder = curvedCells.orderOf(curved, local);
+      const auto cellNodes = shapeOrder > 1 ? curvedCells.nodesOf(curved, local, fileCoords, order)
+                                            : std::vector<CoordinateT>();
+      auto shape = shapeOrder > 1 ? CellShape(corners, shapeOrder, cellNodes) : CellShape(corners);
 
       // the size of the cell: the radius of its insphere, three times its volume by its surface;
       // and the shortest normal of a face, which is twice as long as the face is large
@@ -641,7 +681,10 @@ MeshScan scanMesh(const MeshScanSettings& settings,
         // the radius of the insphere and reach the farthest of these distances; its vertices move
         // out by reach / r times their distance from the center at most. Beyond that, round-off.
         const double reach = tolerance / shortestNormal;
-        double margin = 1e-9 * extent + (tolerance > 0 ? reach / insphere * extent : 0.0);
+        // A point of a curved cell is as far from its place in the straight-sided one at most as
+        // the shape of the cell tells.
+        double margin =
+            1e-9 * extent + (tolerance > 0 ? reach / insphere * extent : 0.0) + shape.offset();
         if (std::isnan(margin)) {
           // a cell without volume; the run rejects it (see MeshReader::verifyMeshOrientation)
           margin = std::numeric_limits<double>::infinity();
@@ -649,9 +692,9 @@ MeshScan scanMesh(const MeshScanSettings& settings,
         const Eigen::Vector3d a(lo[0] - margin, lo[1] - margin, lo[2] - margin);
         const Eigen::Vector3d b(hi[0] + margin, hi[1] + margin, hi[2] + margin);
         grid.forEachNear(a, b, [&](std::size_t p) {
-          const auto fit = planes.fit(points1[p]);
-          if (fit.value <= tolerance) {
-            const Candidate candidate{.key = planes.key(fit), .cell = cell};
+          const auto key = shape.key(points1[p], tolerance);
+          if (key.has_value()) {
+            const Candidate candidate{.key = *key, .cell = cell};
 #pragma omp critical(seissol_preflight_points)
             {
               if (candidate.betterThan(best[p])) {
@@ -663,6 +706,9 @@ MeshScan scanMesh(const MeshScanSettings& settings,
       };
       locate(receiverGrid, receivers1, receivers.tolerance, receiverBest);
       locate(sourceGrid, sources1, sources.tolerance, sourceBest);
+
+      // for the on-fault receivers
+      std::shared_ptr<const geometry::IsoparametricTransform> curvedCell;
 
       // the faces
       const int cellGroup = groups[local];
@@ -692,10 +738,22 @@ MeshScan scanMesh(const MeshScanSettings& settings,
         const std::size_t face = faceMap[pumlFace];
         const auto& nodes = MeshTools::FACE2NODES[face];
         if (faceType == FaceType::DynamicRupture) {
+          if (!cellNodes.empty() && !faultReceivers.points.empty() && curvedCell == nullptr) {
+            std::vector<geometry::CellTransform::VectorEigenT> points;
+            points.reserve(cellNodes.size());
+            for (const auto& node : cellNodes) {
+              points.emplace_back(node.data());
+            }
+            curvedCell = std::make_shared<const geometry::IsoparametricTransform>(
+                shapeOrder, std::move(points));
+          }
           mine.faultFaces.push_back(
               FaultFace{.vertices = {vertexIds[nodes[0]], vertexIds[nodes[1]], vertexIds[nodes[2]]},
                         .cell = cell,
-                        .plus = isPlusSide(vertices, face, settings)});
+                        .plus = isPlusSide(vertices, face, settings),
+                        .side = static_cast<std::uint8_t>(face),
+                        .curvedCell = curvedCell,
+                        .offset = shape.offset()});
         }
         if (faceType == FaceType::FreeSurface || faceType == FaceType::FreeSurfaceGravity) {
           const auto& a = vertices[nodes[0]];
