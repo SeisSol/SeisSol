@@ -44,6 +44,7 @@
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/TimeCommon.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -59,6 +60,7 @@
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <Device/AbstractAPI.h>
 #endif
@@ -118,6 +120,23 @@ WaveCluster<Cfg>::WaveCluster(unsigned int clusterId,
   }
 
   computeFlops();
+
+  const auto* cellInformation = clusterData_->var<LTS::CellInformation>();
+  faultFaces_ = std::any_of(
+      cellInformation, cellInformation + clusterData_->size(), [](const auto& information) {
+        return std::ranges::any_of(information.faceTypes, [](auto faceType) {
+          return faceType == FaceType::DynamicRupture;
+        });
+      });
+  evaluatesTraces_ = std::any_of(
+      cellInformation, cellInformation + clusterData_->size(), [](const auto& information) {
+        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+          if (information.ltsSetup.neighborBuffer(face) == BufferType::Derivatives) {
+            return true;
+          }
+        }
+        return false;
+      });
 
   regionComputeLocalIntegration_ = loopStatistics_->getRegion("computeLocalIntegration");
   regionComputeNeighboringIntegration_ =
@@ -185,6 +204,13 @@ void WaveCluster<Cfg>::hostCorrection(const StepParams& params) {
 template <typename Cfg>
 void WaveCluster<Cfg>::deviceCorrection(const StepParams& params) {
   computeNeighboringIntegrationDevice(params);
+}
+
+template <typename Cfg>
+bool WaveCluster<Cfg>::correctsAheadOfFaces() const {
+  // (an output on a face of dynamic rupture reads the unknowns of the cells, which their correction
+  // changes)
+  return isDeviceOn() && faultFaces_ && !facesSampleOutputs();
 }
 
 template <typename Cfg>
@@ -357,13 +383,8 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 
   auto& dataTable = clusterData_->getConditionalTable();
 
-  kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
-
   const double timeStepWidth = params.timeStepSize;
   const bool resetBuffers = params.resetBuffers;
-  const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  // what the predictor of the step takes (StepCoefficients)
-  const auto integrationCoeffs = timeBasis.step(timeStepWidth);
 
   const ComputeGraphType graphType =
       resetBuffers ? ComputeGraphType::AccumulatedVelocities : ComputeGraphType::StreamedVelocities;
@@ -372,73 +393,79 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+        kernels::LocalTmp<Cfg> tmp(gravitationalAcceleration_);
+        // what the predictor of the step takes (StepCoefficients)
+        const auto integrationCoeffs = seissol::kernels::timeBasis<Cfg>().step(timeStepWidth);
         spacetimeKernel_.computeBatchedAder(
             integrationCoeffs, timeStepWidth, *clusterData_, tmp, dataTable, true, streamRuntime);
 
-        localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
+        // What the prediction alone goes into: the local integral, with the traces of this step;
+        // per face, the velocities the displacements add up; and per face, the traces of the time
+        // derivatives for a neighbor that evaluates them itself.
+        const auto velocitiesKey = [](std::size_t face) {
+          return ConditionalKey(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
+        };
+        constexpr std::size_t LocalIntegral = 2 * Cell::NumFaces;
+        streamRuntime.envShort(
+            LocalIntegral + 1,
+            [&](void* stream, std::size_t part) {
+              if (part == LocalIntegral) {
+                localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
+              } else if (part >= Cell::NumFaces) {
+                spacetimeKernel_.computeBatchedFaceDerivatives(
+                    dataTable, part - Cell::NumFaces, streamRuntime);
+              } else {
+                const ConditionalKey key = velocitiesKey(part);
+                auto& entry = dataTable[key];
+                // NOTE: the integrated velocities are not stored separately; the kernel reads them
+                // as a slice of the integrated dofs, whose start the recorded pointers are.
 
-        for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-          const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
-          if (dataTable.contains(key)) {
-            auto& entry = dataTable[key];
-            // NOTE: the integrated velocities are not stored separately; the kernel reads them as a
-            // slice of the integrated dofs, whose start the recorded pointers are.
+                kernel::gpu_addVelocity<Cfg> displacementKrnl;
+                displacementKrnl.faceDisplacement =
+                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
+                displacementKrnl.I = const_cast<const real**>(
+                    entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
+                displacementKrnl.bindGlobals(*globalData_.onDevice);
 
-            kernel::gpu_addVelocity<Cfg> displacementKrnl;
-            displacementKrnl.faceDisplacement =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getDeviceDataPtr();
-            displacementKrnl.I = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Ivelocities)->getDeviceDataPtr());
-            displacementKrnl.bindGlobals(*globalData_.onDevice);
+                // Note: this kernel doesn't require tmp. memory
+                displacementKrnl.numElements =
+                    entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
+                displacementKrnl.streamPtr = stream;
+                displacementKrnl.execute(part);
+              }
+            },
+            [&](std::size_t part) {
+              return part == LocalIntegral ||
+                     dataTable.contains(part >= Cell::NumFaces
+                                            ? kernels::faceDerivativesKey(part - Cell::NumFaces)
+                                            : velocitiesKey(part));
+            });
 
-            // Note: this kernel doesn't require tmp. memory
-            displacementKrnl.numElements =
-                entry.get<real*>(inner_keys::Wp::Id::FaceDisplacement)->getSize();
-            displacementKrnl.streamPtr = streamRuntime_.stream();
-            displacementKrnl.execute(face);
-          }
-        }
+        // The traces of this step, for a neighbor that does not read them where the cell wrote
+        // them: accumulated over the steps the neighbor takes at once, or, for a neighbor at the
+        // same step on another rank, in the buffer of the face that crosses there.
+        const std::array<ConditionalKey, 2> bufferKeys{
+            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers),
+            ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers)};
+        streamRuntime.envShort(
+            bufferKeys.size(),
+            [&](void* stream, std::size_t part) {
+              auto& entry = dataTable[bufferKeys[part]];
+              const auto** traces = const_cast<const real**>(
+                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
+              auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
+              const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
+              const bool accumulates = part == 0 && !resetBuffers;
 
-        // what the cells leave on a face for a neighbor that does not read the trace of this step
-        // where the cell wrote it: the traces of their time derivatives, the trace of this step
-        // accumulated over the steps the neighbor takes at once, or, for a neighbor at the same
-        // step on another rank, the trace of this step in the buffer of the face that crosses there
-        spacetimeKernel_.computeBatchedFaceDerivatives(dataTable, streamRuntime);
-
-        const ConditionalKey crossingKey(*KernelNames::FaceTrace, *ComputationKind::WithGtsBuffers);
-        if (dataTable.contains(crossingKey)) {
-          auto& entry = dataTable[crossingKey];
-          device_.algorithms().streamBatchedData(
-              const_cast<const real**>(
-                  entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr()),
-              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr(),
-              kernels::SolverOf<Cfg>::FaceTraceSize,
-              entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize(),
-              streamRuntime_.stream());
-        }
-
-        const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::WithLtsBuffers);
-        if (dataTable.contains(key)) {
-          auto& entry = dataTable[key];
-          const auto** traces = const_cast<const real**>(
-              entry.get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr());
-          auto** buffers = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr();
-          const auto count = entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getSize();
-
-          if (resetBuffers) {
-            device_.algorithms().streamBatchedData(traces,
-                                                   buffers,
-                                                   kernels::SolverOf<Cfg>::FaceTraceSize,
-                                                   count,
-                                                   streamRuntime_.stream());
-          } else {
-            device_.algorithms().accumulateBatchedData(traces,
-                                                       buffers,
-                                                       kernels::SolverOf<Cfg>::FaceTraceSize,
-                                                       count,
-                                                       streamRuntime_.stream());
-          }
-        }
+              if (accumulates) {
+                device_.algorithms().accumulateBatchedData(
+                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
+              } else {
+                device_.algorithms().streamBatchedData(
+                    traces, buffers, kernels::SolverOf<Cfg>::FaceTraceSize, count, stream);
+              }
+            },
+            [&](std::size_t part) { return dataTable.contains(bufferKeys[part]); });
       },
       isRecurringTimestep(timeStepWidth));
 
@@ -459,6 +486,49 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
 }
 
 template <typename Cfg>
+void WaveCluster<Cfg>::computeNeighborTracesDevice(
+    SEISSOL_GPU_PARAM const StepParams& params,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+#ifdef ACL_DEVICE
+  auto& table = clusterData_->getConditionalTable();
+  using TimeCommon = seissol::kernels::TimeCommon<Cfg>;
+
+  // the interval of the step within that of a neighbor with a larger one
+  const auto subtimeCoeffs = seissol::kernels::timeBasis<Cfg>().integrate(
+      params.subTimeStart, params.timeStepSize + params.subTimeStart, params.neighborTimeStepSize);
+  if (!configBoundary_.empty()) {
+    configBoundary_.setIntervals(
+        params.timeStepSize, params.subTimeStart, params.neighborTimeStepSize);
+  }
+
+  // Only work after the prediction reads the clock, so it may advance to the next step already; the
+  // smallest kernel is the best one to begin a graph with (see StreamRuntime::addAnchor()).
+  streamRuntime.env([&](void* stream) { clock_.advanceOnStream(params.timeStepSize, stream); });
+
+  // the neighbors of each other configuration, and those of the same one
+  const std::size_t otherConfigs = configBoundary_.empty() ? 0 : builtConfigCount();
+  streamRuntime.envShort(
+      otherConfigs + 1,
+      [&](void* stream, std::size_t part) {
+        if (part < otherConfigs) {
+          configBoundary_.computeBatchedCanonical(table, part, stream);
+        } else {
+          TimeCommon::computeBatchedNeighborTraces(timeKernel_, subtimeCoeffs, table, stream);
+        }
+      },
+      [&](std::size_t part) {
+        return part < otherConfigs ? configBoundary_.hasBatchedCanonical(table, part)
+                                   : TimeCommon::hasBatchedNeighborTraces(table);
+      });
+  if (otherConfigs > 0) {
+    configBoundary_.computeBatchedFromCanonical(table, streamRuntime);
+  }
+#else
+  logError() << "The GPU kernels are disabled in this version of SeisSol.";
+#endif // ACL_DEVICE
+}
+
+template <typename Cfg>
 void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     SEISSOL_GPU_PARAM const StepParams& params) {
 #ifdef ACL_DEVICE
@@ -471,32 +541,52 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
 
   const double timeStepWidth = params.timeStepSize;
   auto& table = clusterData_->getConditionalTable();
+  using StreamRuntime = seissol::parallel::runtime::StreamRuntime;
 
-  const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
-  const auto subtimeCoeffs = timeBasis.integrate(
-      params.subTimeStart, timeStepWidth + params.subTimeStart, params.neighborTimeStepSize);
-
-  seissol::kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
-      timeKernel_, subtimeCoeffs, table, streamRuntime_);
-  if (!configBoundary_.empty()) {
-    configBoundary_.setIntervals(timeStepWidth, params.subTimeStart, params.neighborTimeStepSize);
-    configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
-  }
-
-  const ComputeGraphType graphType = ComputeGraphType::NeighborIntegral;
-  const auto computeGraphKey = initializer::GraphKey(graphType);
-
-  streamRuntime_.runGraph(
-      computeGraphKey,
-      *clusterData_,
-      [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
-      },
-      true);
-
+  // A step that comes again runs as one graph, from the traces of the neighbors to the stages of
+  // the cells: each launch takes the host a while, and so do the gaps between them on the device.
   const bool recurring = isRecurringTimestep(timeStepWidth);
-  for (auto& stage : cellStages_) {
-    stage->correctDevice(params, recurring, streamRuntime_);
+  // (the traces depend on where the step lies within that of a neighbor with a larger one)
+  const auto runFromTraces = [&](ComputeGraphType type, const auto& handler) {
+    streamRuntime_.runGraph(
+        evaluatesTraces_
+            ? initializer::GraphKey(
+                  type, timeStepWidth, params.subTimeStart, params.neighborTimeStepSize)
+            : initializer::GraphKey(type, timeStepWidth),
+        *clusterData_,
+        [&](StreamRuntime& streamRuntime) {
+          computeNeighborTracesDevice(params, streamRuntime);
+          handler(streamRuntime);
+        },
+        evaluatesTraces_ ? params.recurring : recurring);
+  };
+  const auto correctStages = [&](StreamRuntime& streamRuntime) {
+    for (auto& stage : cellStages_) {
+      stage->correctDevice(params, recurring, streamRuntime);
+    }
+  };
+
+  if (correctsAheadOfFaces()) {
+    // The correctors of the other faces run while the friction law is still being solved: in a
+    // small time cluster, both take the time a kernel needs at least, no matter how few cells and
+    // faces they work on.
+    runFromTraces(ComputeGraphType::FaceCorrectors, [&](StreamRuntime& streamRuntime) {
+      neighborKernel_.computeBatchedFaceCorrectors(table, streamRuntime);
+    });
+    waitForFaces();
+    streamRuntime_.runGraph(
+        initializer::GraphKey(ComputeGraphType::FaultFluxes, timeStepWidth),
+        *clusterData_,
+        [&](StreamRuntime& streamRuntime) {
+          neighborKernel_.computeBatchedFaultFluxes(table, streamRuntime);
+          correctStages(streamRuntime);
+        },
+        recurring);
+  } else {
+    runFromTraces(ComputeGraphType::NeighborIntegral, [&](StreamRuntime& streamRuntime) {
+      neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+      correctStages(streamRuntime);
+    });
   }
 
   device_.api().popLastProfilingMark();

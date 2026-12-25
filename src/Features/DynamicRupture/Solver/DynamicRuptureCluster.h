@@ -71,7 +71,9 @@ class DynamicRuptureCluster : public FaceCluster {
 
   protected:
   void interact(const StepParams& params) override;
+  void afterCorrection() override;
   StepWork prepare(ActorAction action) override;
+  [[nodiscard]] bool samplesOutputs() const override;
 
   public:
   [[nodiscard]] bool outputsAhead(long steps) const override;

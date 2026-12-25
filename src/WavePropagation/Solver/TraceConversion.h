@@ -11,7 +11,6 @@
 #include "Alignment.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
-#include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/configboundary.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -22,6 +21,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+
+#ifdef ACL_DEVICE
+#include <Device/device.h>
+#endif
 
 namespace seissol::kernels {
 
@@ -54,19 +57,17 @@ void fromCanonicalTrace(const CanonicalReal<Cfg>* canonical, Real<Cfg>* trace) {
 
 #ifdef ACL_DEVICE
 /// Runs the device kernel `krnl`, which has all its operands, for a batch of `count` elements on
-/// the stream of `runtime`, with the temporary memory that it takes; of a family, the member
-/// `index`.
+/// `stream`, with the temporary memory that it takes; of a family, the member `index`.
 template <typename KernelT, typename... IndexT>
-void executeBatched(KernelT& krnl,
-                    std::size_t count,
-                    parallel::runtime::StreamRuntime& runtime,
-                    IndexT... index) {
+void executeBatched(KernelT& krnl, std::size_t count, void* stream, IndexT... index) {
   krnl.numElements = count;
-  krnl.streamPtr = runtime.stream();
+  krnl.streamPtr = stream;
   if constexpr (KernelT::TmpMaxMemRequiredInBytes > 0) {
-    auto temporaries = runtime.memoryHandle<std::int8_t>(KernelT::TmpMaxMemRequiredInBytes * count);
-    krnl.linearAllocator.initialize(temporaries.get());
+    auto& api = ::device::DeviceInstance::instance().api();
+    void* temporaries = api.allocMemAsync(KernelT::TmpMaxMemRequiredInBytes * count, stream);
+    krnl.linearAllocator.initialize(static_cast<std::int8_t*>(temporaries));
     krnl.execute(index...);
+    api.freeMemAsync(temporaries, stream);
   } else {
     krnl.execute(index...);
   }
@@ -79,12 +80,12 @@ void toCanonicalTraces(const GlobalData<Cfg>& pool,
                        const Real<Cfg>** traces,
                        CanonicalReal<Cfg>** canonical,
                        std::size_t count,
-                       parallel::runtime::StreamRuntime& runtime) {
+                       void* stream) {
   kernel::gpu_toCanonical<Cfg> krnl;
   krnl.bindGlobals(pool);
   krnl.faceTrace = traces;
   krnl.canonicalTrace = canonical;
-  executeBatched(krnl, count, runtime);
+  executeBatched(krnl, count, stream);
 }
 
 /// The same for fromCanonicalTrace.
@@ -93,12 +94,12 @@ void fromCanonicalTraces(const GlobalData<Cfg>& pool,
                          const CanonicalReal<Cfg>** canonical,
                          Real<Cfg>** traces,
                          std::size_t count,
-                         parallel::runtime::StreamRuntime& runtime) {
+                         void* stream) {
   kernel::gpu_fromCanonical<Cfg> krnl;
   krnl.bindGlobals(pool);
   krnl.canonicalTrace = canonical;
   krnl.faceTraceNeighbor = traces;
-  executeBatched(krnl, count, runtime);
+  executeBatched(krnl, count, stream);
 }
 #endif
 

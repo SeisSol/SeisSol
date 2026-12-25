@@ -59,6 +59,9 @@ struct ActorProgress {
   std::atomic<double> predictionTime{0.0};
   std::atomic<double> correctionTime{0.0};
 
+  /// whether the latest action samples outputs (see AbstractTimeCluster::samplesOutputs())
+  std::atomic<bool> outputs{false};
+
   /**
    * Makes `event` the one that completes with the device work of the latest action, and of the
    * latest one that read or wrote shared data, as `access` says. Before the step counters of the

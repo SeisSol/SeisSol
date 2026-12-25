@@ -51,7 +51,11 @@ void ClusterClock::set(double time, parallel::runtime::StreamRuntime& runtime) {
 }
 
 void ClusterClock::advance(double timeStepSize, parallel::runtime::StreamRuntime& runtime) {
-  kernels::device::aux::clock::advance(device_, hostOnDevice_, timeStepSize, runtime.stream());
+  advanceOnStream(timeStepSize, runtime.stream());
+}
+
+void ClusterClock::advanceOnStream(double timeStepSize, void* stream) {
+  kernels::device::aux::clock::advance(device_, hostOnDevice_, timeStepSize, stream);
 }
 
 #else
@@ -70,6 +74,10 @@ void ClusterClock::set(double time, parallel::runtime::StreamRuntime& /*runtime*
 }
 
 void ClusterClock::advance(double timeStepSize, parallel::runtime::StreamRuntime& /*runtime*/) {
+  *host_ += timeStepSize;
+}
+
+void ClusterClock::advanceOnStream(double timeStepSize, void* /*stream*/) {
   *host_ += timeStepSize;
 }
 

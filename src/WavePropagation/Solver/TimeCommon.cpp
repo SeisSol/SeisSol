@@ -17,7 +17,6 @@
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/LtsSetup.h"
-#include "Core/Parallel/Runtime/Stream.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -41,6 +40,16 @@
 #endif
 
 namespace seissol::kernels {
+
+#ifdef ACL_DEVICE
+namespace {
+/// the neighbors that take a larger time step, over the part of it the cell takes
+recording::ConditionalKey evaluatedTracesKey() {
+  using namespace seissol::recording;
+  return ConditionalKey(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
+}
+} // namespace
+#endif
 template <typename Cfg>
 void TimeCommon<Cfg>::computeNeighborTraces(
     Time<Cfg>& time,
@@ -78,11 +87,10 @@ void TimeCommon<Cfg>::computeBatchedNeighborTraces(
     SEISSOL_GPU_PARAM Time<Cfg>& time,
     SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& subtimeCoeffs,
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+    SEISSOL_GPU_PARAM void* stream) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  // the neighbors that take a larger time step, over the part of it the cell takes
-  const ConditionalKey key(*KernelNames::NeighborFlux, *ComputationKind::WithLtsDerivatives);
+  const auto key = evaluatedTracesKey();
   if (table.contains(key)) {
     auto& entry = table[key];
     time.evaluateTraceBatched(
@@ -91,10 +99,20 @@ void TimeCommon<Cfg>::computeBatchedNeighborTraces(
             entry.get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr()),
         entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor)->getDeviceDataPtr(),
         entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor)->getSize(),
-        runtime);
+        stream);
   }
 #else
   logError() << "No GPU implementation provided";
+#endif
+}
+
+template <typename Cfg>
+bool TimeCommon<Cfg>::hasBatchedNeighborTraces(
+    SEISSOL_GPU_PARAM const recording::ConditionalTable& table) {
+#ifdef ACL_DEVICE
+  return table.contains(evaluatedTracesKey());
+#else
+  return false;
 #endif
 }
 

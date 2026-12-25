@@ -188,37 +188,39 @@ T** ofFace(T** pointers, std::size_t face, std::size_t cells) {
   return pointers + face * cells;
 }
 
-/// Runs the member `face` of the kernel family of `prototype` on every batch the recorders noted
-/// under `kernelName` and `kind` for that face, once `bind(krnl, entry, face)` has handed it the
-/// batch; `counted` is a pointer array of the batch. The batches run one after the other on the
-/// stream of `runtime`.
+/// Runs the member `face` of the kernel family of `prototype` on the batch the recorders noted
+/// under `key` for that face, if they did, once `bind(krnl, entry)` has handed it the batch;
+/// `counted` is a pointer array of the batch.
 template <typename Cfg, typename KernelT, typename CountedT, typename BindT>
-void runFaceBatches(const KernelT& prototype,
-                    std::size_t kernelName,
-                    std::size_t kind,
-                    CountedT counted,
-                    recording::ConditionalTable& table,
-                    parallel::runtime::StreamRuntime& runtime,
-                    const BindT& bind) {
-  using namespace seissol::recording;
+void runFaceBatch(const KernelT& prototype,
+                  const recording::ConditionalKey& key,
+                  std::size_t face,
+                  CountedT counted,
+                  recording::ConditionalTable& table,
+                  parallel::runtime::StreamRuntime& runtime,
+                  const BindT& bind) {
   using real = Real<Cfg>;
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    const ConditionalKey key(kernelName, kind, face);
-    if (!table.contains(key)) {
-      continue;
-    }
-    auto& entry = table[key];
-    KernelT krnl = prototype;
-    krnl.numElements = entry.template get<real*>(counted)->getSize();
-    auto tmpMem = runtime.memoryHandle<real>(
-        (KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) / sizeof(real));
-    krnl.linearAllocator.initialize(tmpMem.get());
-    bind(krnl, entry, face);
-    krnl.streamPtr = runtime.stream();
-    krnl.execute(face);
+  if (!table.contains(key)) {
+    return;
   }
+  auto& entry = table[key];
+  KernelT krnl = prototype;
+  krnl.numElements = entry.template get<real*>(counted)->getSize();
+  auto tmpMem = runtime.memoryHandle<real>((KernelT::TmpMaxMemRequiredInBytes * krnl.numElements) /
+                                           sizeof(real));
+  krnl.linearAllocator.initialize(tmpMem.get());
+  bind(krnl, entry);
+  krnl.streamPtr = runtime.stream();
+  krnl.execute(face);
 }
 } // namespace internal
+
+/// the batch of the cells that leave the traces of their time derivatives on the face `face` (see
+/// recording::LocalIntegrationRecorder and SpacetimeKernel::computeBatchedFaceDerivatives)
+inline recording::ConditionalKey faceDerivativesKey(std::size_t face) {
+  using namespace seissol::recording;
+  return ConditionalKey(*KernelNames::FaceTrace, *ComputationKind::WithDerivatives, face);
+}
 
 /// writeFaceTraces on the device: one kernel writes the traces of the four faces of every cell of
 /// the batch the recorder noted (see recording::LocalIntegrationRecorder), as four outputs or,

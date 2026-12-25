@@ -20,14 +20,26 @@ struct GraphKey {
                     bool withDisplacements = false)
       : graphType(userGraphType), timeWidth(userTimeWidth), withDisplacements(withDisplacements) {}
 
+  /// for work that evaluates what neighbors with a larger time step wrote: also with the start of
+  /// the step within theirs, and the width of theirs
+  GraphKey(ComputeGraphType userGraphType,
+           double userTimeWidth,
+           double subTimeStart,
+           double neighborTimeWidth)
+      : graphType(userGraphType), timeWidth(userTimeWidth), subTimeStart(subTimeStart),
+        neighborTimeWidth(neighborTimeWidth) {}
+
   bool operator==(const GraphKey& other) const {
     return ((graphType == other.graphType) && (timeWidth == other.timeWidth) &&
-            (withDisplacements == other.withDisplacements));
+            (withDisplacements == other.withDisplacements) &&
+            (subTimeStart == other.subTimeStart) && (neighborTimeWidth == other.neighborTimeWidth));
   }
 
   ComputeGraphType graphType{};
   double timeWidth{};
   bool withDisplacements{};
+  double subTimeStart{};
+  double neighborTimeWidth{};
 };
 
 struct GraphKeyHash {
@@ -36,6 +48,8 @@ struct GraphKeyHash {
     recording::hashCombine(result, static_cast<size_t>(key.graphType));
     recording::hashCombine(result, key.timeWidth);
     recording::hashCombine(result, static_cast<size_t>(key.withDisplacements));
+    recording::hashCombine(result, key.subTimeStart);
+    recording::hashCombine(result, key.neighborTimeWidth);
     return result;
   }
 };

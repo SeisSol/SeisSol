@@ -307,12 +307,25 @@ class ConfigBoundary {
 
   /**
    * The batched counterpart of computeNeighborTraces for the cells of a layer, with the batches
-   * that `table` holds (see NeighIntegrationRecorder): evaluates the traces of the neighbors of
-   * other configurations that take a larger time step in their configuration, converts all of them
-   * into the canonical form of their family, and from there into the configuration of the cells.
+   * that `table` holds (see NeighIntegrationRecorder), in two parts. This is the first one, for the
+   * neighbors of the configuration `neighbor`: evaluates the traces of those that take a larger
+   * time step in their configuration, and converts all of them into the canonical form of their
+   * family. It is independent of that for any other configuration.
    */
-  void computeBatchedNeighborTraces(recording::ConditionalTable& table,
-                                    seissol::parallel::runtime::StreamRuntime& runtime) const;
+  void computeBatchedCanonical(recording::ConditionalTable& table,
+                               ConfigId neighbor,
+                               void* stream) const;
+
+  /// Whether there is anything to convert for computeBatchedCanonical().
+  [[nodiscard]] bool hasBatchedCanonical(const recording::ConditionalTable& table,
+                                         ConfigId neighbor) const;
+
+  /**
+   * The second part: from the canonical forms into the configuration of the cells; after
+   * computeBatchedCanonical() for all configurations.
+   */
+  void computeBatchedFromCanonical(recording::ConditionalTable& table,
+                                   seissol::parallel::runtime::StreamRuntime& runtime) const;
 
   private:
   struct Neighbor {
@@ -332,11 +345,11 @@ class ConfigBoundary {
                                    const void* faceNeighbor,
                                    real* traceBuffer);
 
-  /// The batched counterpart of computeNeighborTrace, up to the canonical form.
+  /// computeBatchedCanonical() for the configuration `NeighborCfg`
   template <typename NeighborCfg>
-  void computeBatchedCanonical(recording::ConditionalTable& table,
-                               const Neighbor& neighbor,
-                               seissol::parallel::runtime::StreamRuntime& runtime) const;
+  void computeBatchedCanonicalOf(recording::ConditionalTable& table,
+                                 const Neighbor& neighbor,
+                                 void* stream) const;
 
   // indexed by the configuration of the neighbor
   std::vector<std::optional<Neighbor>> neighbors_;

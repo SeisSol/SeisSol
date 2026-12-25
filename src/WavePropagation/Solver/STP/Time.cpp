@@ -162,17 +162,18 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
 template <typename Cfg>
 void Spacetime<Cfg>::computeBatchedFaceDerivatives(
     SEISSOL_GPU_PARAM recording::ConditionalTable& dataTable,
+    SEISSOL_GPU_PARAM std::size_t face,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  kernels::internal::runFaceBatches<Cfg>(
+  kernels::internal::runFaceBatch<Cfg>(
       deviceFaceDerivativesKrnlPrototype_,
-      *KernelNames::FaceTrace,
-      *ComputationKind::WithDerivatives,
+      kernels::faceDerivativesKey(face),
+      face,
       inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
-      [](auto& krnl, auto& entry, std::size_t /*face*/) {
+      [](auto& krnl, auto& entry) {
         krnl.spaceTimePredictor = const_cast<const real**>(
             entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
         kernels::bindFaceDerivativesBatched<Cfg>(
@@ -404,12 +405,11 @@ void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
 }
 
 template <typename Cfg>
-void Time<Cfg>::evaluateTraceBatched(
-    SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& coeffs,
-    SEISSOL_GPU_PARAM const real** faceDerivatives,
-    SEISSOL_GPU_PARAM real** faceTraces,
-    SEISSOL_GPU_PARAM std::size_t numElements,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+void Time<Cfg>::evaluateTraceBatched(SEISSOL_GPU_PARAM const TimeCoefficients<Cfg>& coeffs,
+                                     SEISSOL_GPU_PARAM const real** faceDerivatives,
+                                     SEISSOL_GPU_PARAM real** faceTraces,
+                                     SEISSOL_GPU_PARAM std::size_t numElements,
+                                     SEISSOL_GPU_PARAM void* stream) {
 #ifdef ACL_DEVICE
   static_assert(kernel::gpu_faceDerivativesAtTime<Cfg>::TmpMaxMemRequiredInBytes == 0);
 
@@ -420,7 +420,7 @@ void Time<Cfg>::evaluateTraceBatched(
   for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
     krnl.power(i) = coeffs.state[i];
   }
-  krnl.streamPtr = runtime.stream();
+  krnl.streamPtr = stream;
   krnl.execute();
 #else
   logError() << "No GPU implementation provided";

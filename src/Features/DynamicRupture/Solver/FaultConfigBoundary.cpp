@@ -284,17 +284,19 @@ void faultTracesIn(GlobalDataStore& globalData,
                    std::size_t count,
                    seissol::parallel::runtime::StreamRuntime& runtime) {
   static_assert(std::is_same_v<CanonicalReal<Cfg>, CanonicalReal<SideCfg>>);
-  toCanonicalTraces<SideCfg>(globalData.onDevice<SideCfg>(), traces, canonical, count, runtime);
+  toCanonicalTraces<SideCfg>(
+      globalData.onDevice<SideCfg>(), traces, canonical, count, runtime.stream());
   const auto** toRead = const_cast<const CanonicalReal<SideCfg>**>(canonical);
   if constexpr (FamilyConvertible<Cfg, SideCfg>) {
-    fromCanonicalTraces<Cfg>(globalData.onDevice<Cfg>(), toRead, converted, count, runtime);
+    fromCanonicalTraces<Cfg>(
+        globalData.onDevice<Cfg>(), toRead, converted, count, runtime.stream());
   } else {
     constexpr auto Family = FamilyOf<SideCfg>;
     kernel::gpu_fromFaultCanonical<Cfg> krnl;
     krnl.bindGlobals(globalData.onDevice<Cfg>());
     krnl.coupledCanonicalTrace(Family) = toRead;
     krnl.faceTraceNeighbor = converted;
-    executeBatched(krnl, count, runtime, Family);
+    executeBatched(krnl, count, runtime.stream(), Family);
   }
 }
 #endif
@@ -798,7 +800,7 @@ void FaultConfigBoundary<Cfg>::interpolateBatch(
                                     const_cast<const SideReal**>(derivatives->getDeviceDataPtr()),
                                     tracesOfSide->getDeviceDataPtr() + point * sides,
                                     sides,
-                                    runtime);
+                                    runtime.stream());
   }
 
   // all points in time at once
@@ -817,7 +819,7 @@ void FaultConfigBoundary<Cfg>::interpolateBatch(
   // the conversion keeps the parametrisation of the side
   atPoints.faceTraceNeighbor = const_cast<const real**>(tracesOfFace->getDeviceDataPtr());
   atPoints.QInterpolated = states->getDeviceDataPtr();
-  executeBatched(atPoints, count, runtime, side);
+  executeBatched(atPoints, count, runtime.stream(), side);
 }
 
 template <typename Cfg>
@@ -850,13 +852,13 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
     ofFace.bindGlobals(poolOfFace);
     ofFace.imposedState = imposed;
     ofFace.faultState = table(SideBatches::State, InCanonical);
-    executeBatched(ofFace, count, runtime);
+    executeBatched(ofFace, count, runtime.stream());
 
     dynamicRupture::kernel::gpu_fromFaultState<SideCfg> ofSide;
     ofSide.bindGlobals(poolOfSide);
     ofSide.faultState = tableOfConst(SideBatches::State, InCanonical);
     ofSide.imposedState = targets;
-    executeBatched(ofSide, count, runtime);
+    executeBatched(ofSide, count, runtime.stream());
   } else {
     // the trace of the side over the step, integrated as the friction law integrates
     const auto** own = tableOfConst(SideBatches::OwnTrace, OfSide);
@@ -865,7 +867,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
                                     tableOfConst(SideBatches::Derivatives, OfSide),
                                     table(SideBatches::OwnTrace, OfSide),
                                     count,
-                                    runtime);
+                                    runtime.stream());
     const auto** read = tableOfConst(SideBatches::StateRead, OfFace);
     const auto** rotations = tableOfConst(SideBatches::RotationOfSide, OfSide);
 
@@ -874,7 +876,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
       ofFace.bindGlobals(poolOfFace);
       bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
       ofFace.faultState = table(SideBatches::State, InCanonical);
-      executeBatched(ofFace, count, runtime);
+      executeBatched(ofFace, count, runtime.stream());
 
       dynamicRupture::kernel::gpu_fromFaultChange<SideCfg> ofSide;
       ofSide.bindGlobals(poolOfSide);
@@ -882,7 +884,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
       ofSide.faultState = tableOfConst(SideBatches::State, InCanonical);
       ofSide.faceTrace = own;
       ofSide.imposedState = targets;
-      executeBatched(ofSide, count, runtime, side);
+      executeBatched(ofSide, count, runtime.stream(), side);
     } else {
       auto** tracesOfFace = table(SideBatches::TraceOfFace, OfFace);
       dynamicRupture::kernel::gpu_toFaultChangeTrace<Cfg> ofFace;
@@ -890,7 +892,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
       bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
       bindFaultRotation<Cfg>(ofFace, tableOfConst(SideBatches::RotationOfFace, OfFace));
       ofFace.faceTrace = tracesOfFace;
-      executeBatched(ofFace, count, runtime);
+      executeBatched(ofFace, count, runtime.stream());
 
       if constexpr (Kind == Handover::ChangeTraceAbsorbing) {
         // what the face saw of the trace of the side, behind the changes
@@ -915,7 +917,7 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
         ofSide.faceTraceNeighbor = changes;
         ofSide.faceTrace = own;
         ofSide.imposedState = targets;
-        executeBatched(ofSide, count, runtime, side);
+        executeBatched(ofSide, count, runtime.stream(), side);
       };
       if constexpr (Kind == Handover::ChangeTrace) {
         imposeOnSides(dynamicRupture::kernel::gpu_fromFaultChangeTrace<SideCfg>{});

@@ -85,7 +85,8 @@ class CellCluster : public ComputeCluster {
   virtual void devicePrediction(const StepParams& params) = 0;
   /// The work of a correction of the cells on the host, on a thread of the host runtime.
   virtual void hostCorrection(const StepParams& params) = 0;
-  /// The work of a correction of the cells on the device, enqueued right away.
+  /// The work of a correction of the cells on the device, enqueued right away; it advances the
+  /// clock of the cluster by the step as well, wherever that costs the least.
   virtual void deviceCorrection(const StepParams& params) = 0;
 
   /// Plans the prediction of the step `params` on the host, also for the device (e.g. counts its
@@ -99,6 +100,7 @@ class CellCluster : public ComputeCluster {
   void handleNeighborCorrection(const NeighborCluster& /*neighborCluster*/) override {}
   void start() override {}
   void predict() override;
+  void beforeCorrection() override;
   void correct() override;
 
   LTS::Layer* clusterData_;

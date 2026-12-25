@@ -44,7 +44,9 @@ class CellStageBase {
   virtual void endCorrection(const CellCounts& /*counts*/) {}
 
   /// the work on all cells after the correction of the step `params`, on the device; `recurring`
-  /// tells whether the width of the step recurs, so that a recording of its work pays off
+  /// tells whether the width of the step recurs, so that a recording of its work pays off. The
+  /// cluster may record it as well then, and replay it for other steps of the same width, so the
+  /// work must not depend on anything else of the step.
   virtual void correctDevice(const StepParams& /*params*/,
                              bool /*recurring*/,
                              parallel::runtime::StreamRuntime& /*runtime*/) {}

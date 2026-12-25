@@ -108,6 +108,8 @@ class WaveCluster : public CellCluster {
   void devicePrediction(const StepParams& params) override;
   void hostCorrection(const StepParams& params) override;
   void deviceCorrection(const StepParams& params) override;
+  /// the correctors of the faces between the cells need not wait for the faces of dynamic rupture
+  [[nodiscard]] bool correctsAheadOfFaces() const override;
   bool planPrediction(const StepParams& params) override;
   void planCorrection(const StepParams& params) override;
 
@@ -126,6 +128,14 @@ class WaveCluster : public CellCluster {
    **/
   void computeNeighboringIntegration(const StepParams& params);
   void computeNeighboringIntegrationDevice(const StepParams& params);
+
+  /**
+   * The first part of computeNeighboringIntegrationDevice(), on the streams of `streamRuntime`: the
+   * traces of the neighbors that did not write them as the cells read them, i.e. those with a
+   * larger time step or of another configuration. The clock of the cluster advances before them.
+   **/
+  void computeNeighborTracesDevice(const StepParams& params,
+                                   parallel::runtime::StreamRuntime& streamRuntime);
 
   /**
    * Samples the receivers of the cluster, with the samplings `samplings` planned for the step (one
@@ -156,6 +166,10 @@ class WaveCluster : public CellCluster {
 
   CompoundGlobalData<Cfg> globalData_;
   double gravitationalAcceleration_;
+  //! whether the cells have faces of dynamic rupture
+  bool faultFaces_{false};
+  //! whether cells have neighbors with a larger time step, whose traces they evaluate over theirs
+  bool evaluatesTraces_{false};
   // the faces of the boundary conditions and of the surface of the layer of the cluster, on the
   // host
   BoundaryFacesOfLayer<Cfg> boundaryFaces_{};
