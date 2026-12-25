@@ -163,8 +163,11 @@ A weight-adjusted cell
   fluxes, weighted, in the neighbour integral;
 * adds at the end of the neighbour integral, before the plasticity, the buffer
   read at the sample points, times :math:`W^{-1}` there, projected back
-  (``kernel::weightAdjust``); the rows beyond the quantities of the medium come
-  in as they are;
+  (``kernel::weightAdjust``). What the faces lift for the memory variables
+  carries no material: a strain rate comes in as it is, and where the solver has
+  the memory variables in the field (``SOLVER=linearck``), theirs takes the
+  relaxation frequency of their mechanism there, which the lift leaves out like
+  the material;
 * keeps its volume term as it is. On a straight-sided cell the volume term
   without material is a polynomial of the cell's degree, so applying the weight
   to it at the points is what the cell does already. A curved cell is
@@ -566,10 +569,6 @@ What is not done
   impedances of its isotropic average, which a turn of the axes of the medium
   changes little or not at all, and its time step is shortened by the scale
   measured for isotropic media, with the spread of that average.
-- The memory variables with ``SOLVER=linearck``. Its kernels take the weight as
-  the others do and compile, but a viscoelastic build with that solver does not,
-  weight or not (the energy output has no viscoelastic part for it), so none of
-  it ran.
 - GPUs other than those of NVIDIA. The generator writes the kernels for AMD GPUs,
   but none of them ran.
 - The time step at orders 2, 7 and 8, which take the smallest :math:`c` of the
@@ -591,13 +590,14 @@ anisotropic medium is positive definite there; the flux without
 material decomposes into the scalars of a face as the one with the material
 does, between solids, fluids and both, and at a free surface; the kernel that
 applies the weight does what its matrices say where the material differs from
-sample to sample, a fluid among the samples, and leaves the rows beyond the
-quantities of the medium as they are; with one material for the cell, what a
-weight-adjusted cell adds -- the volume term, the correctors of a regular, a
-free-surface and a fault face, the lift of a fault face, a face
-that carries a matrix per side -- is what a cell adds that lifts with the
-material, for a solid and for a fluid, into the field and into the extended field
-of the solver that keeps the memory variables apart; the spread of the
+sample to sample, a fluid among the samples, and weights what is lifted for the
+memory variables with their relaxation frequency where the solver has them in
+the field, and not at all where it keeps them apart; with one material for the
+cell, what a weight-adjusted cell adds -- the volume term, the correctors of a
+regular, a free-surface and a fault face, the lift of a fault face, a face that
+carries a matrix per side -- is what a cell adds that lifts with the material,
+for a solid and for a fluid, into the field and into the extended field of the
+solver that keeps the memory variables apart; the spread of the
 impedances and the time step it gives at every order; and what the projection of
 a cell leaves of its impedances: nothing where their logarithms are a polynomial
 of degree one, from order 3 on, or two, from order 4 on, more than a factor of

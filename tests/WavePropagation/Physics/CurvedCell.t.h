@@ -456,6 +456,14 @@ void splitIsStrongOnStraightCell() {
   requireColumnsClose<Cfg>(got.data(), expected.data(), expected.data(), Tolerance);
 }
 
+/// The quantities of the medium itself among those of the operator, which may have the memory
+/// variables of a medium with relaxation behind them. Those have no part in the energy balance of
+/// the operator: it drives them, but reads none of them.
+template <typename Cfg>
+constexpr std::size_t QuantitiesOfMedium =
+    std::min<std::size_t>(tensor::star<Cfg>::Shape[0][0],
+                          seissol::model::totalExtent(model::MaterialOf<Cfg>::PrimaryGroups));
+
 /// The weights of the energy of the medium quantity by quantity, which make every operator without
 /// material symmetric: rate p of quantity q gives w_p B_d(q, p) = w_q B_d(p, q). Twice for a shear
 /// stress, whose rate is a component of the tensor of the strain rate. Quantities that the operator
@@ -464,7 +472,7 @@ void splitIsStrongOnStraightCell() {
 template <typename Cfg, typename MaterialT>
 auto energyPairing(const MaterialT& material) -> std::vector<double> {
   using real = Real<Cfg>;
-  constexpr std::size_t NQ = tensor::star<Cfg>::Shape[0][0];
+  constexpr std::size_t NQ = QuantitiesOfMedium<Cfg>;
   std::array<std::array<real, tensor::star<Cfg>::size(0)>, Cell::Dim> data{};
   for (std::size_t d = 0; d < Cell::Dim; ++d) {
     auto view = init::star<Cfg>::template view<0>::create(data[d].data());
@@ -508,7 +516,7 @@ void splitVolumeDoesNoWork() {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
   using Lifted = weightadjusted::Lifted<Cfg>;
-  constexpr std::size_t NQ = tensor::star<Cfg>::Shape[0][0];
+  constexpr std::size_t NQ = QuantitiesOfMedium<Cfg>;
   constexpr std::size_t Basis = tensor::Q<Cfg>::Shape[multisim::BasisDim<Cfg>];
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261030);

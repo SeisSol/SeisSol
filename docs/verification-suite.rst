@@ -89,6 +89,12 @@ same problem in another form:
    leaves none at the face: it is a free surface, here of two media with
    different quantities, whose terms one file states.
 
+``limit-gravity-box6``
+   The free surface with gravity of a fluid that attenuates, with quality factors as good
+   as infinite (``material-ocean-layer.yaml``), moves as the one of a fluid without
+   attenuation: a viscoelastic or a viscoacoustic configuration next to the elastic or
+   the acoustic one of its order.
+
 ``identity-rupture-*-energy-*``
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
@@ -103,7 +109,9 @@ same problem in another form:
 
 The differences of the receivers are relative to the largest value of their
 column, as a value that passes through zero, as the shear stress of a wave
-does, would magnify a difference by rounding beyond any bound.
+does, would magnify a difference by rounding beyond any bound. Where a column
+holds nothing but rounding, as those of the shear stresses in a fluid, it is
+the largest value of the whole vector or tensor (``SCALE vector``).
 
 The outputs of the wave field and of the free surface
 -----------------------------------------------------
@@ -334,7 +342,8 @@ thresholds of ``tests/verification/cases/thresholds.json``. A viscoelastic
 build takes ``material-viscoelastic.yaml``, with strong attenuation
 (:math:`Q_p = 40`, :math:`Q_s = 20`) and the band of frequencies of its
 mechanisms about those of the waves (``SEISSOL_ANELASTIC_CENTRAL`` and
-``SEISSOL_ANELASTIC_RATIO``); a poroelastic build takes
+``SEISSOL_ANELASTIC_RATIO``), and a viscoacoustic one
+``material-viscoacoustic.yaml`` (:math:`Q_p = 10`); a poroelastic build takes
 ``material-poroelastic.yaml``. The exact solution is made of the eigenmodes of
 the plane-wave operator of the material, which the planar wave takes as well;
 so the unit tests of ``tests/WavePropagation/Physics/PlaneWaveDispersion.t.h`` hold the

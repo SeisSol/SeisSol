@@ -18,6 +18,10 @@
       "L2_rel": 0.17,
       "LInf_rel": 0.82
     },
+    "elastic/o3/double/s4": {
+      "L2_rel": 0.17,
+      "LInf_rel": 0.82
+    },
     "elastic/o4/double": {
       "L2_rel": 0.025,
       "LInf_rel": 0.17
@@ -70,6 +74,18 @@
       "L2_rel": 0.17,
       "LInf_rel": 0.82
     },
+    "viscoelastic/o4/double": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.17
+    },
+    "viscoelastic/o4/single": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.17
+    },
+    "viscoelastic/o5/single": {
+      "L2_rel": 0.0029,
+      "LInf_rel": 0.022
+    },
     "viscoelastic/o6/double": {
       "L2_rel": 0.00028,
       "LInf_rel": 0.0028
@@ -78,6 +94,18 @@
       "L2_rel": 0.00028,
       "LInf_rel": 0.0028
     },
+    "poroelastic/o4/double": {
+      "L2_rel": 0.27,
+      "LInf_rel": 2.6
+    },
+    "poroelastic/o4/single": {
+      "L2_rel": 0.27,
+      "LInf_rel": 2.6
+    },
+    "poroelastic/o5/double": {
+      "L2_rel": 0.037,
+      "LInf_rel": 0.58
+    },
     "poroelastic/o6/double": {
       "L2_rel": 0.0041,
       "LInf_rel": 0.086
@@ -85,6 +113,22 @@
     "poroelastic/o6/single": {
       "L2_rel": 0.0041,
       "LInf_rel": 0.086
+    },
+    "viscoacoustic/o4/double": {
+      "L2_rel": 0.006,
+      "LInf_rel": 0.046
+    },
+    "viscoacoustic/o4/single": {
+      "L2_rel": 0.006,
+      "LInf_rel": 0.046
+    },
+    "viscoacoustic/o6/double": {
+      "L2_rel": 5.3e-05,
+      "LInf_rel": 0.0009
+    },
+    "viscoacoustic/o6/single": {
+      "L2_rel": 5.3e-05,
+      "LInf_rel": 0.0009
     }
   }
 }

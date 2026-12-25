@@ -17,9 +17,9 @@ namespace seissol::initializer::internal {
  *
  * Across such a face, the trace of the time integral of the neighbor is converted into the
  * configuration of the cell (see kernels::Convertible). That needs the same number of fused
- * simulations in both, and a conversion between the two, which a damaged material has with no other
- * configuration; on GPUs, the conversion needs TensorForge. Dynamic rupture faces between
- * configurations are not supported.
+ * simulations in both; on GPUs, the conversion needs TensorForge. A fault needs a solid on both
+ * sides as well, and the conversion of what its friction law reads and returns (see
+ * dr::faultConvertible).
  */
 void checkConfigBoundaries(LTS::Storage& storage);
 
