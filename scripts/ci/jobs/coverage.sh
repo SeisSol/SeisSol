@@ -14,6 +14,7 @@
 #   CC, CXX             the compilers (default: gcc-15, g++-15)
 #   CMAKE_PREFIX_PATH   where the dependencies are (default: /opt/dependencies)
 #   INSTALL_PREFIX      where SeisSol would be installed (default: /opt/seissol)
+#   BUILD_JOBS          the jobs of the build (default: 4, as on the runners of GitHub)
 
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
@@ -31,12 +32,15 @@ build)
   # of the verification tests come from another environment, which this one deviates from by
   # rounding, as the CPU CI (scripts/compile/compile-variants.yaml). The verification cases run in
   # the first configuration only, since in this unoptimized build, the ones of all configurations
-  # would take hours; the CPU CI runs them all.
+  # would take hours; the CPU CI runs them all. The debug information is that of the lines alone:
+  # gcov has its own, and the full one takes a third more memory and time to compile.
   cmake .. -GNinja -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX:-/opt/seissol}" -DGEMM_TOOLS_LIST=none \
     -DNETCDF=OFF -DCOVERAGE=ON -DTESTING=ON -DTESTING_GENERATED=ON -DHOST_ARCH=hsw \
-    -DCMAKE_BUILD_TYPE=Debug -DCONFIGS=ci-cpu -DGRAPH_PARTITIONING_LIBS=ptscotch \
+    -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1 \
+    -DCONFIGS=ci-cpu -DGRAPH_PARTITIONING_LIBS=ptscotch \
     -DSEISSOL_SNAPSHOT_TOLERANCE_DOUBLE=1e-9 -DSEISSOL_VERIFICATION_CONFIGS=first
-  ninja
+  # some files instantiate the code of all configurations, and take several gigabytes to compile
+  ninja -j "${BUILD_JOBS:-4}"
   ;;
 coverage)
   cd build
