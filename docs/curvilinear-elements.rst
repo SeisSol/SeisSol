@@ -267,12 +267,62 @@ variables take the rate of the strain as the stress does, in the strong form and
 through :math:`1/\det J`, times their relaxation frequency.
 
 **A curved face has its normal per point.** Its flux is integrated with the
-symmetric rule of degree :math:`2(N-1)` on the face, and its normal turns along it.
+symmetric rule of degree :math:`2(N-1)` on the face (4 in order 2, see below), and
+its normal turns along it.
 The flux reads the traction and the velocity of a state, and writes the rates of
 the strain and of the momentum, through the normal alone; so a face keeps the
 normal at each of its points, times the surface Jacobian there, and the matrix
 that the Riemann problem of the two materials at the point gives in these
 variables, whatever the media are (see :doc:`interface-flux`).
+
+**A constant stress stays constant in quadratic cells, and in cubic ones from order 5
+on.** It leaves a cell at rest where the rules integrate the weak form of the momentum
+rows and the traction on the faces exactly. The normal of a face has the degree
+:math:`2(g-1)`, so the traction against a function of the basis has the degree
+:math:`N-1+2(g-1)`, and the volume term, against the derivative of one, a degree less.
+The rules have the degree :math:`2(N-1)`, which is enough for :math:`g \le (N+1)/2`.
+For quadratic cells, order 2 needs the degree 3 on a face, and its rule has the degree
+2; so it takes the points of order 3 (``codegen/kernels/facerule.py``).
+
+A run takes cells of a higher order as well, and its log tells so. In those, a
+constant stress :math:`\sigma`, such as the initial one of a damaged solid, makes an
+error of the order of the scheme: the largest acceleration, in units of
+:math:`\sigma/(\rho h)` with :math:`h` the longest edge of the cell, on the unit cube
+of :math:`n^3` hexahedra cut into six tetrahedra each, whose nodes are displaced by up
+to 0.03 in every direction, along a wave of the length 1.4:
+
+.. list-table::
+  :header-rows: 1
+  :widths: 40 20 20 20
+
+  * - :math:`n`
+    - 2
+    - 4
+    - 8
+  * - order 3, cubic cells
+    - 1.7e-2
+    - 2.2e-3
+    - 2.8e-4
+  * - order 4, cubic cells
+    - 2.9e-3
+    - 2.5e-4
+    - 1.6e-5
+  * - order 5, quartic cells
+    - 5.7e-3
+    - 2.0e-4
+    - 6.5e-6
+  * - order 6, quartic cells
+    - 8.9e-4
+    - 1.9e-5
+    - 3.0e-7
+  * - order 2, quadratic cells, with 3 points per face
+    - 7.6e-3
+    - 2.7e-3
+    - 6.9e-4
+
+Within the bound, it vanishes up to rounding. A field that is linear in space, such as
+the velocity of a body that turns, is a function of the basis for :math:`g \le N-1`, so
+in quadratic cells from order 3 on.
 
 **The time step** of a curved cell is the one of its vertices times its
 relative thickness (``relativeThickness``): the smallest singular value of the
@@ -400,7 +450,8 @@ fraction of the derivative; for every medium, on a straight-sided cell the split
 volume term and the traction the faces lift, through the weight, and the source
 term that comes with it are the volume term of the predictor, with a material
 that varies inside the cell; on a curved cell the split volume term does no work
-in the energy, and a constant state stays constant where the material varies; the
+in the energy, and a constant state stays constant where the material varies, in a
+cell of the highest order the rules integrate exactly as well; the
 strong form with its face terms is the weak form for one
 material per cell, a fault face included; the time derivatives of the predictor
 are the ones of the matrices for one material per cell, and where the material
@@ -417,7 +468,8 @@ has as the trace of a neighbor; the state at a surface with gravity has the pres
 displacement, which follows the series of its equation of motion along the normal of
 every node. In the code generator, the two parts of the split make the operator
 without material, and so do the two parts of a face, what it reads of a state and
-what it lifts, for the direction of its normal.
+what it lifts, for the direction of its normal; and the rule of a face integrates two
+functions of its basis, and one along with the normal of a quadratic face, exactly.
 
 In the verification suite (see :doc:`verification-suite`), on meshes whose cells
 ``minimesh.py`` bends: a uniform pressure in a medium that moves as a whole, and a

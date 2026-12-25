@@ -8,6 +8,9 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SETUP_VARIANTS_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SETUP_VARIANTS_H_
 
+#include <algorithm>
+#include <cstddef>
+
 namespace seissol::geometry {
 class MeshReader;
 } // namespace seissol::geometry
@@ -17,6 +20,21 @@ struct RunConfigs;
 } // namespace seissol::initializer::parameters
 
 namespace seissol::initializer {
+
+/**
+ * The highest order g of the map of a curved cell in which a scheme of the order `order` keeps a
+ * constant stress constant to round-off.
+ *
+ * On such a cell, the normals of the faces and the cofactor matrix have the degree 2 (g - 1). The
+ * flux of a constant stress through a face, against a function of the basis, has that degree and
+ * order - 1 more; the volume term, against the derivative of one, a degree less than the flux. The
+ * rules integrate a degree of 2 (order - 1) exactly, the one of a face at least a degree of 4 (see
+ * codegen/kernels/facerule.py). In a cell of a higher order, a constant stress makes an error of
+ * the order of the scheme (see docs/curvilinear-elements.rst).
+ */
+constexpr auto exactGeometryOrder(std::size_t order) -> std::size_t {
+  return std::max<std::size_t>((order + 1) / 2, 2);
+}
 
 /**
  * The variants the cells of the partitioned mesh compute in (Element::variant, see

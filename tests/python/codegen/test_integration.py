@@ -26,6 +26,7 @@ This catches breakage from:
 """
 
 import importlib.util  # noqa: F401 ; yateto expects importlib.util pre-loaded
+from math import factorial
 from pathlib import Path
 
 # Derive paths from the already-imported kernels module (sys.path is set up
@@ -34,6 +35,9 @@ import kernels  # noqa: F401 — establish sys.path via conftest
 import kernels.memlayout as _ml
 import numpy as np
 import pytest
+from kernels import facerule
+from kernels.basis import NAMES as basisNames
+from kernels.basis import count, dense
 
 CODEGEN_DIR = Path(_ml.__file__).resolve().parent.parent
 REPO_ROOT = CODEGEN_DIR.parent
@@ -793,6 +797,59 @@ class TestFaceTraceLayout:
         adg = self._elastic("bernstein", 4, targets=["cpu", "gpu"])
         for matrix in adg.traceMatrix.values():
             assert not matrix.memoryLayout().isSparse()
+
+
+class TestFaceRule:
+    """The rule the flux of a face is integrated with (facerule.py)."""
+
+    @staticmethod
+    def _rule(basis, order, transposed=False):
+        matrices = MATRICES_DIR if basis == "dubiner" else MATRICES_DIR / basis
+        return facerule.matrices(
+            str(matrices), order, lambda name: transposed, lambda name: False
+        )
+
+    @pytest.mark.parametrize("order", range(2, 9))
+    def test_exact_for_a_constant_stress_on_a_quadratic_face(self, order):
+        """The product of two functions of the face basis, and of one with the
+        normal of a quadratic face, whose entries have the degree two."""
+        rule = self._rule("dubiner", order)
+        points, weights = dense(rule.faceQuadPoints), dense(rule.faceQuadWeights)
+        for degree in range(max(2 * (order - 1), order - 1 + 2) + 1):
+            for power in range(degree + 1):
+                other = degree - power
+                integral = weights @ (points[:, 0] ** power * points[:, 1] ** other)
+                exact = factorial(power) * factorial(other) / factorial(degree + 2)
+                assert abs(integral - exact) < 1e-13 * exact
+
+    @pytest.mark.parametrize("basis", basisNames)
+    @pytest.mark.parametrize("order", range(2, 9))
+    def test_reads_and_integrates_the_basis_at_its_points(self, basis, order):
+        rule = self._rule(basis, order)
+        db = TestTraceReflection._elastic(basis, order).db
+        values = dense(rule.V2mToFaceQuad)
+        assert values.shape == (rule.faceQuadPoints.shape()[0], count(order - 1, 2))
+
+        def close(actual, expected):
+            return np.abs(actual - expected).max() < 1e-12 * np.abs(expected).max()
+
+        assert close(dense(rule.VFaceQuadTo2m) @ values, dense(db.M2))
+        for face, trace in rule.V3mToFaceQuad.items():
+            assert close(dense(trace), values @ dense(db.rT[face]))
+        # the coordinates of the points are functions of the basis
+        points = dense(rule.faceQuadPoints)
+        modes = np.linalg.lstsq(values, points, rcond=None)[0]
+        assert close(values @ modes, points)
+
+    @pytest.mark.parametrize("order", [2, 3])
+    def test_the_points_keep_their_orientation(self, order):
+        rule, transposed = (
+            self._rule("dubiner", order, turn) for turn in (False, True)
+        )
+        for name in ("faceQuadPoints", "faceQuadWeights"):
+            assert np.array_equal(dense(rule[name]), dense(transposed[name]))
+        for name in ("V2mToFaceQuad", "VFaceQuadTo2m"):
+            assert np.array_equal(dense(rule[name]).T, dense(transposed[name]))
 
 
 class TestTraceReflection:
