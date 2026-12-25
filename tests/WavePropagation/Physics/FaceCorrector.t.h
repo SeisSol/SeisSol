@@ -60,6 +60,7 @@
 #include "WavePropagation/Setup/InterfaceFace.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WeightApplication.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -73,18 +74,18 @@ namespace seissol::unit_test {
 
 namespace facecorrectortest {
 
-/// The configurations whose corrector lifts into the field. The anelastic solver lifts into the
-/// extended quantities, and its decomposition is a separate table; the comparison here is for the
-/// field.
+/// The configurations whose setup makes the operators of a face from the Godunov state and the
+/// coefficient matrix of the normal: not those of a damaged medium, whose flux depends on its
+/// state. Their corrector lifts into the field, or with the solver that keeps the memory variables
+/// apart into the extended field, which has theirs as well (weightadjusted::Lifted).
 template <typename Cfg>
-struct LiftsIntoField : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
-                                           Cfg::Solver != SolverType::NonLinearCK> {};
+struct HasFaceOperators : std::bool_constant<Cfg::Solver != SolverType::NonLinearCK> {};
 
 /// Those of them whose setup folds the map of a boundary condition into the operator of the cell's
 /// own side. Where the cells may be curved, a condition works at the points of the face instead
 /// (see CurvedBoundary.t.h).
 template <typename Cfg>
-struct FoldsCondition : std::bool_constant<LiftsIntoField<Cfg>::value && !Curvilinear<Cfg>> {};
+struct FoldsCondition : std::bool_constant<HasFaceOperators<Cfg>::value && !Curvilinear<Cfg>> {};
 
 /// The boundary conditions whose operator the flux itself carries, besides a face with a
 /// neighbour. Gravity and Dirichlet fold the map of their ghost state into the operator of the
@@ -252,6 +253,7 @@ template <typename Cfg>
 void compareAgainstVolumeForm(FaceType faceType) {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
+  using Lifted = weightadjusted::Lifted<Cfg>;
   constexpr std::size_t NQ = tensor::QgodLocal<Cfg>::Shape[0];
   constexpr std::size_t Written = tensor::AplusT<Cfg>::Shape[1];
 
@@ -357,7 +359,7 @@ void compareAgainstVolumeForm(FaceType faceType) {
           writeFaceTrace<Cfg>(neighborDofs.data(), neighborFace, across.data());
         }
 
-        alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
+        alignas(Alignment) std::array<real, Lifted::Tensor::size()> update{};
         if constexpr (NodalFlux<Cfg>) {
           // the jump of the traces is the neighbour's less the cell's own, so the cell's own part
           // takes its scalars negated
@@ -373,13 +375,13 @@ void compareAgainstVolumeForm(FaceType faceType) {
 
         const auto viewI = init::I<Cfg>::view::create(dofs.data());
         const auto viewNeighbor = init::I<Cfg>::view::create(neighborDofs.data());
-        const auto viewQ = init::Q<Cfg>::view::create(update.data());
+        const auto viewLifted = Lifted::Init::view::create(update.data());
         // the operator is shared by the simulations a configuration bundles, the field is not,
         // so every one of them has to come back right
         for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
           const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
           const auto fieldAcross = fieldOf<Cfg>(viewNeighbor, simulation, NQ);
-          const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
+          const auto got = fieldOf<Cfg>(viewLifted, simulation, Written);
           Eigen::MatrixXd expected = volume.rDivM[face] * volume.fMrT[face] * field * aplusDense;
           if (hasNeighbor) {
             expected += volume.rDivM[face] * volume.neighborRead * volume.fMrT[neighborFace] *
@@ -399,6 +401,7 @@ template <typename Cfg>
 void compareFoldedBoundary() {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
+  using Lifted = weightadjusted::Lifted<Cfg>;
   constexpr std::size_t NQ = tensor::QgodLocal<Cfg>::Shape[0];
   constexpr std::size_t Written = tensor::AplusT<Cfg>::Shape[1];
 
@@ -513,7 +516,7 @@ void compareFoldedBoundary() {
     alignas(Alignment) const FaceTraceT<Cfg> zero{};
     writeFaceTrace<Cfg>(dofs.data(), face, own.data());
 
-    alignas(Alignment) std::array<real, tensor::Q<Cfg>::size()> update{};
+    alignas(Alignment) std::array<real, Lifted::Tensor::size()> update{};
     applyFaceCorrector<Cfg>(own.data(), zero.data(), localData, face, update.data());
     if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
       kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
@@ -525,10 +528,10 @@ void compareFoldedBoundary() {
     }
 
     const auto viewI = init::I<Cfg>::view::create(dofs.data());
-    const auto viewQ = init::Q<Cfg>::view::create(update.data());
+    const auto viewLifted = Lifted::Init::view::create(update.data());
     for (std::size_t simulation = 0; simulation < Cfg::NumSimulations; ++simulation) {
       const auto field = fieldOf<Cfg>(viewI, simulation, NQ);
-      const auto got = fieldOf<Cfg>(viewQ, simulation, Written);
+      const auto got = fieldOf<Cfg>(viewLifted, simulation, Written);
       const Eigen::MatrixXd expected =
           volume.rDivM[face] * volume.fMrT[face] * field * (aplusDense + foldedDense);
       requireUpdate<Cfg>(got, expected);
@@ -546,7 +549,7 @@ TEST_CASE_TEMPLATE_DEFINE("The face corrector is the flux of both sides of a fac
     facecorrectortest::compareAgainstVolumeForm<Cfg>(faceType);
   }
 }
-TEST_CASE_TEMPLATE_APPLY(FaceCorrectorFlux, ConfigsWhere<facecorrectortest::LiftsIntoField>);
+TEST_CASE_TEMPLATE_APPLY(FaceCorrectorFlux, ConfigsWhere<facecorrectortest::HasFaceOperators>);
 
 TEST_CASE_TEMPLATE_DEFINE("A boundary condition folded into the flux of the cell's own side" *
                               doctest::test_suite("model"),
