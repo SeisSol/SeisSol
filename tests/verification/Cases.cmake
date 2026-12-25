@@ -861,18 +861,19 @@ seissol_add_comparison(
 
 # ---------------------------------------------------------------------------
 # Several configurations in one run. ConfigMap puts the cells beyond the split
-# plane of mat48 (group 2) into another configuration of the executable than
-# the cells before it, so that each face of the plane joins the two. The pairs
-# are those of the set ci-interaction (cmake/confignames.cmake): across their
-# faces, the time integrals of a neighbor change order and precision, within a
-# medium (two orders of the elastic one) and a family (elastic, viscoelastic and
+# plane of mat48 (group 2) into another configuration of the executable than the
+# cells before it, so that each face of the plane joins the two. The pairs are
+# those of the set ci-interaction (cmake/confignames.cmake): across their faces,
+# the time integrals of a neighbor change order and precision, within a medium
+# (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid and a poroelastic solid). A case runs in the configuration of the near
-# half, in a build that holds both, and only the suite of that configuration has
-# it; the material file has a medium for each half. Only a pair in double
-# precision keeps a snapshot reference: in another environment, a run that is
-# partly single precision deviates from its reference by more than the snapshot
-# tolerance of double precision allows.
+# fluid and a poroelastic solid): each of the media meets every other one. A
+# case runs in the configuration of the near half, in a build that holds both,
+# and only the suite of that configuration has it; the material file has a
+# medium for each half. Only a pair in double precision keeps a snapshot
+# reference: in another environment, a run that is partly single precision
+# deviates from its reference by more than the snapshot tolerance of double
+# precision allows.
 # ---------------------------------------------------------------------------
 
 set(SEISSOL_INTERACTION_PAIRS
@@ -888,6 +889,11 @@ set(SEISSOL_INTERACTION_PAIRS
     poroelastic-o5-f64:acoustic-o4-f64:poro-fluid
     viscoelastic-m3-o5-f32:viscoacoustic-m3-o4-f32:solid-fluid
     acoustic-o4-f64:viscoacoustic-m3-o4-f32:fluid-fluid
+    elastic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o6-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o5-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o5-f32:poroelastic-o5-f64:solid-poro
+    poroelastic-o5-f64:viscoacoustic-m3-o4-f32:poro-fluid
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
 

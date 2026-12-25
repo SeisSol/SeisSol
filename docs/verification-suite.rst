@@ -147,7 +147,8 @@ of the cases.
 
 The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
 ``<near>:<far>:<media>``, each in the suite of its near configuration; ``media`` names
-the two materials (``material-interaction-<media>.yaml``). Another list, for other
+the two materials (``material-interaction-<media>.yaml``). In the list for
+``ci-interaction``, each medium meets every other one; another list, for other
 configurations, is an option of cmake.
 
 Between two solids, the plane is a fault in further cases
