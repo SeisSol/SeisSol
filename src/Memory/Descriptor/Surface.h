@@ -41,20 +41,10 @@ struct SurfaceLTS {
   using Ref = initializer::Layer<SurfaceVarmap>::CellRef<Cfg>;
   using Backmap = initializer::StorageBackmap<1>;
 
-  static void addTo(Storage& storage) {
-    const seissol::initializer::LayerMask ghostMask(Ghost);
-    storage.add<Side>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
-    storage.add<MeshId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
-    storage.add<CopyId>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
-    storage.add<LocationFlag>(ghostMask, Alignment, initializer::AllocationMode::HostOnly);
-
-    storage.add<DisplacementDofs>(ghostMask, PagesizeHeap, allocationModeBoundary());
-  }
+  static void addTo(Storage& storage);
 
   static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                          Storage& storage) {
-    manager.registerData<DisplacementDofs>("displacementDofs", storage);
-  }
+                                          Storage& storage);
 };
 
 } // namespace seissol

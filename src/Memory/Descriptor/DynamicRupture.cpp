@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2016 SeisSol Group
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+//
+// SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+// SPDX-FileContributor: Carsten Uphoff
+
+#include "DynamicRupture.h"
+
+#include "Alignment.h"
+#include "IO/Instance/Checkpoint/CheckpointManager.h"
+#include "Kernels/Common.h"
+#include "Memory/Tree/Layer.h"
+
+namespace seissol {
+
+void DynamicRupture::addTo(Storage& storage) {
+  using namespace seissol::initializer;
+  const auto mask = LayerMask(Ghost);
+  storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<TimeDerivativeMinusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<ImposedStatePlus>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<ImposedStateMinus>(mask, PagesizeHeap, allocationModeDR());
+  storage.add<GodunovData>(mask, Alignment, allocationModeDR());
+  storage.add<FluxSolverPlus>(mask, Alignment, allocationModeDR());
+  storage.add<FluxSolverMinus>(mask, Alignment, allocationModeDR());
+  storage.add<FaceInformation>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<WaveSpeedsPlus>(mask, Alignment, allocationModeDR(), true);
+  storage.add<WaveSpeedsMinus>(mask, Alignment, allocationModeDR(), true);
+  storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
+  storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
+  storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
+  storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
+
+  // NOTE: the number of stress sources per face is passed here.
+  storage.add<StressSourceInFaultCS>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+  storage.add<StressSourcePressure>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+  storage.add<StressSourceOnset>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+  storage.add<StressSourceRiseTime>(mask, Alignment, allocationModeDR(), true, stressSourceCount);
+
+  storage.add<RuptureTimePending>(mask, Alignment, allocationModeDR());
+  storage.add<DynStressTime>(mask, Alignment, allocationModeDR());
+  storage.add<DynStressTimePending>(mask, Alignment, allocationModeDR());
+  storage.add<Mu>(mask, Alignment, allocationModeDR());
+  storage.add<AccumulatedSlipMagnitude>(mask, Alignment, allocationModeDR());
+  storage.add<Slip1>(mask, Alignment, allocationModeDR());
+  storage.add<Slip2>(mask, Alignment, allocationModeDR());
+  storage.add<SlipRateMagnitude>(mask, Alignment, allocationModeDR());
+  storage.add<SlipRate1>(mask, Alignment, allocationModeDR());
+  storage.add<SlipRate2>(mask, Alignment, allocationModeDR());
+  storage.add<PeakSlipRate>(mask, Alignment, allocationModeDR());
+  storage.add<Traction1>(mask, Alignment, allocationModeDR());
+  storage.add<Traction2>(mask, Alignment, allocationModeDR());
+  storage.add<QInterpolatedPlus>(mask, Alignment, allocationModeDR());
+  storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
+
+  if constexpr (isDeviceOn()) {
+    storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+    storage.add<IdofsMinusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);
+  }
+}
+
+void DynamicRupture::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
+  manager.registerData<Mu>("mu", storage);
+  manager.registerData<SlipRate1>("slipRate1", storage);
+  manager.registerData<SlipRate2>("slipRate2", storage);
+  // the slip rate the rupture time of the first sub-step after a restart is interpolated from
+  manager.registerData<SlipRateMagnitude>("slipRateMagnitude", storage);
+  manager.registerData<AccumulatedSlipMagnitude>("accumulatedSlipMagnitude", storage);
+  manager.registerData<Slip1>("slip1", storage);
+  manager.registerData<Slip2>("slip2", storage);
+  manager.registerData<PeakSlipRate>("peakSlipRate", storage);
+  manager.registerData<RuptureTime>("ruptureTime", storage);
+  manager.registerData<RuptureTimePending>("ruptureTimePending", storage);
+  manager.registerData<DynStressTime>("dynStressTime", storage);
+  manager.registerData<DynStressTimePending>("dynStressTimePending", storage);
+  manager.registerData<DREnergyOutputVar>("drEnergyOutput", storage);
+}
+
+void LTSLinearSlipWeakening::addTo(Storage& storage) {
+  DynamicRupture::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<DC>(mask, Alignment, allocationModeDR(), true);
+  storage.add<MuS>(mask, Alignment, allocationModeDR(), true);
+  storage.add<MuD>(mask, Alignment, allocationModeDR(), true);
+  storage.add<Cohesion>(mask, Alignment, allocationModeDR(), true);
+  storage.add<ForcedRuptureTime>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSLinearSlipWeakeningBimaterial::addTo(Storage& storage) {
+  LTSLinearSlipWeakening::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<RegularizedStrength>(mask, Alignment, allocationModeDR());
+}
+
+void LTSLinearSlipWeakeningBimaterial::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
+  LTSLinearSlipWeakening::registerCheckpointVariables(manager, storage);
+  manager.registerData<RegularizedStrength>("regularizedStrength", storage);
+}
+
+void LTSRateAndState::addTo(Storage& storage) {
+  DynamicRupture::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<RsA>(mask, Alignment, allocationModeDR(), true);
+  storage.add<RsSl0>(mask, Alignment, allocationModeDR(), true);
+  storage.add<StateVariable>(mask, Alignment, allocationModeDR());
+  storage.add<RsF0>(mask, Alignment, allocationModeDR(), true);
+  storage.add<RsMuW>(mask, Alignment, allocationModeDR(), true);
+  storage.add<RsB>(mask, Alignment, allocationModeDR(), true);
+  storage.add<ConvergenceInner>(mask, Alignment, allocationModeDR());
+  storage.add<ConvergenceOuter>(mask, Alignment, allocationModeDR());
+}
+
+void LTSRateAndState::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
+  DynamicRupture::registerCheckpointVariables(manager, storage);
+  manager.registerData<StateVariable>("stateVariable", storage);
+  manager.registerData<ConvergenceInner>("convergenceInner", storage);
+  manager.registerData<ConvergenceOuter>("convergenceOuter", storage);
+}
+
+void LTSRateAndStateFastVelocityWeakening::addTo(Storage& storage) {
+  LTSRateAndState::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<RsSrW>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSThermalPressurization::addTo(DynamicRupture::Storage& storage) const {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<Temperature>(mask, Alignment, allocationModeDR());
+  storage.add<Pressure>(mask, Alignment, allocationModeDR());
+  storage.add<Theta>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
+  storage.add<Sigma>(mask, Alignment, allocationModeDR(), false, tpGridPointCount);
+  storage.add<HalfWidthShearZone>(mask, Alignment, allocationModeDR(), true);
+  storage.add<HydraulicDiffusivity>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSThermalPressurization::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, DynamicRupture::Storage& storage) const {
+  manager.registerData<Temperature>("temperature", storage);
+  manager.registerData<Pressure>("pressure", storage);
+  manager.registerData<Theta>("theta", storage);
+  manager.registerData<Sigma>("sigma", storage);
+}
+
+void LTSRateAndStateThermalPressurization::addTo(Storage& storage) {
+  LTSRateAndState::addTo(storage);
+  LTSThermalPressurization::addTo(storage);
+}
+
+void LTSRateAndStateThermalPressurization::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
+  LTSRateAndState::registerCheckpointVariables(manager, storage);
+  LTSThermalPressurization::registerCheckpointVariables(manager, storage);
+}
+
+void LTSRateAndStateThermalPressurizationFastVelocityWeakening::addTo(Storage& storage) {
+  LTSRateAndStateFastVelocityWeakening::addTo(storage);
+  LTSThermalPressurization::addTo(storage);
+}
+
+void LTSRateAndStateThermalPressurizationFastVelocityWeakening::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
+  LTSRateAndStateFastVelocityWeakening::registerCheckpointVariables(manager, storage);
+  LTSThermalPressurization::registerCheckpointVariables(manager, storage);
+}
+
+void LTSImposedSlipRates::addTo(Storage& storage) {
+  DynamicRupture::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<ImposedSlipDirection1>(mask, Alignment, allocationModeDR(), true);
+  storage.add<ImposedSlipDirection2>(mask, Alignment, allocationModeDR(), true);
+  storage.add<OnsetTime>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSImposedSlipRatesYoffe::addTo(Storage& storage) {
+  LTSImposedSlipRates::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<TauS>(mask, Alignment, allocationModeDR(), true);
+  storage.add<TauR>(mask, Alignment, allocationModeDR(), true);
+}
+
+void LTSImposedSlipRatesGaussian::addTo(Storage& storage) {
+  LTSImposedSlipRates::addTo(storage);
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<RiseTime>(mask, Alignment, allocationModeDR(), true);
+}
+
+} // namespace seissol
