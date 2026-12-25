@@ -997,6 +997,11 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction;dr")
     seissol_fault_sees_all(${near} ${far} sees_all)
+    # Between two damaged cells, a face damps with the bounds of the wave speeds of their damage, and
+    # a fault with the tangent of the stress at its points: the two agree without damage only.
+    if (near MATCHES "^damage-" AND far MATCHES "^damage-")
+      set(sees_all FALSE)
+    endif()
     if (sees_all)
       set(tolerance ${SEISSOL_WELDED_ROUNDING})
       if (near MATCHES "-f32" OR far MATCHES "-f32")
@@ -2183,7 +2188,8 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       REFERENCE ${name}
       CANDIDATE ${name}-mirror
       TOLERANCE ${tolerance}
-      SCALE column
+      # (the slip across the direction of the rupture is a ten thousandth of the one along it)
+      SCALE vector
       NEGATE ${SEISSOL_TURNED_COLUMNS}
       LABELS "identity;dr;interaction;mirror")
 endforeach()
