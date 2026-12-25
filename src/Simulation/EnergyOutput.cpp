@@ -62,6 +62,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -159,7 +160,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
   [[maybe_unused]] const auto* localIntegrationData = layer.var<LTS::LocalIntegration>(Cfg());
   // only allocated for materials with anelastic variables
   const auto* dofsAneData = layer.var<LTS::DofsAne>(Cfg());
-  // only where the material varies inside a cell, whose energies are integrated point by point
+  // only where the material may vary inside a cell, whose energies are integrated point by point
   const auto* nodalMaterialData =
       NodalMaterial<Cfg> ? layer.var<LTS::NodalMaterialData>(Cfg()) : nullptr;
   const auto energyQuadrature =
@@ -206,10 +207,11 @@ void addVolumeEnergies(const LTS::Layer& layer,
     // such a material below. Only a configuration that computes curved cells takes their map (its
     // cells take that path); another one computes every cell as the straight one of its vertices,
     // also in a mesh of a higher order.
+    const bool curved = MayBeCurved<Cfg> && mesh.geometryOrder() > 1;
     auto jacobiDet = 6 * volume;
     std::array<double, EnergyQuadrature<Cfg>::Points> jacobians{};
     jacobians.fill(1.0);
-    if (Curvilinear<Cfg> && mesh.geometryOrder() > 1) {
+    if (curved) {
       const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
       for (std::size_t qp = 0; qp < jacobians.size(); ++qp) {
         jacobians[qp] =
@@ -220,36 +222,41 @@ void addVolumeEnergies(const LTS::Layer& layer,
                          .determinant());
       }
       jacobiDet = 1.0;
-    } else if (CurvedParameters<Cfg> && mesh.geometryOrder() > 1) {
-      // A damaged cell takes its energies as moments of what it transports over the reference
-      // cell, which a Jacobian determinant that varies inside the cell would have to weigh point
-      // by point; a curved one weighs them with its mean, the volume of the curved cell, instead.
-      const auto transform = seissol::geometry::cellTransformOf(elementId, mesh);
-      double integral = 0.0;
-      double weights = 0.0;
-      for (std::size_t qp = 0; qp < quadratureTet.first.size(); ++qp) {
-        const double determinant =
-            std::abs(transform
-                         ->refToSpaceJacobian(Eigen::Vector3d(quadratureTet.first[qp][0],
-                                                              quadratureTet.first[qp][1],
-                                                              quadratureTet.first[qp][2]))
-                         .determinant());
-        integral += quadratureTet.second[qp] * determinant;
-        weights += quadratureTet.second[qp];
-      }
-      jacobiDet = integral / weights;
     }
 
-    // (a solver that reads its parameters per point, a damaged material, forms its energies from
-    // the material of the cell, below)
-    if (!NodalParameters<Cfg> && nodalMaterialData != nullptr && energyQuadrature.has_value()) {
-      // (only a configuration whose material varies inside a cell has these)
-      if constexpr (NodalMaterial<Cfg> && !NodalParameters<Cfg>) {
-        // for a material that does not vary, this is what the moments below give
+    // what the cell transports, of which the energies are taken: its state, where the flux of the
+    // solver is linear; what a damaged cell transports is a function of its state -- the stress
+    // above all -- and its material
+    const real* transported = dofsData[cell];
+    [[maybe_unused]] alignas(Alignment) real transportedData[tensor::I<Cfg>::size()];
+    if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+      kernels::Time<Cfg>::stateToTransport(
+          dofsData[cell], localIntegrationData[cell].specific, transportedData);
+      transported = transportedData;
+    }
+
+    // For a material that does not vary, the moments below give what the quadrature does. A damaged
+    // cell takes them then, for the one moment that the quadrature does not integrate exactly at
+    // every order.
+    const bool pointwise =
+        nodalMaterialData != nullptr && energyQuadrature.has_value() &&
+        (!NodalParameters<Cfg> || curved || energyQuadrature->varies(nodalMaterialData[cell]));
+    if (pointwise) {
+      // (only a configuration whose material may vary inside a cell has these)
+      if constexpr (NodalMaterial<Cfg>) {
+        using Samples = std::array<MaterialT, LTS::MaterialNodes<Cfg>>;
+        std::conditional_t<NodalParameters<Cfg>, Samples, const Samples&> samples =
+            nodalMaterialData[cell];
+        if constexpr (NodalParameters<Cfg>) {
+          // its solver takes the density of the cell at every point
+          for (auto& sample : samples) {
+            sample.rho = material.rho;
+          }
+        }
         std::array<double, EnergyQuadrature<Cfg>::Points> shearModulus{};
         const auto values =
-            energyQuadrature->energies(nodalMaterialData[cell],
-                                       dofsData[cell],
+            energyQuadrature->energies(samples,
+                                       transported,
                                        dofsAneData != nullptr ? dofsAneData[cell] : nullptr,
                                        shearModulus,
                                        jacobians);
@@ -258,17 +265,6 @@ void addVolumeEnergies(const LTS::Layer& layer,
         }
       }
     } else {
-      // what the cell transports, of which the energies are taken: its state, where the flux of
-      // the solver is linear; what a damaged cell transports is a function of its state -- the
-      // stress above all -- and its material
-      const real* transported = dofsData[cell];
-      [[maybe_unused]] alignas(Alignment) real transportedData[tensor::I<Cfg>::size()];
-      if constexpr (kernels::TransportsMoreThanState<Cfg>) {
-        kernels::Time<Cfg>::stateToTransport(
-            dofsData[cell], localIntegrationData[cell].specific, transportedData);
-        transported = transportedData;
-      }
-
       // The moments, and what follows from them, are in double precision in every
       // configuration: an energy can be small against the terms it is the sum of.
       alignas(Alignment) double linData[tensor::momentQ<Cfg>::size()];

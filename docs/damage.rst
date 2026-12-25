@@ -531,10 +531,9 @@ their cells. The density is the
 one of the cell, the mean of its samples: a density that varies inside a cell
 would weigh the momentum equation the way a weight-adjusted cell of a linear
 material does (see :doc:`weight-adjusted-cells`), which is not done here. The
-energy output takes the stress of the points, but the moduli, the density and
-the initial strain of the cell, so the stored energies of such a cell are those
-of its mean material. Where the material does not vary, the companion computes
-what its configuration does, to rounding.
+energy output takes the moduli and the initial strain of each point as well (see
+below). Where the material does not vary, the companion computes what its
+configuration does, to rounding.
 
 *Curved cells* compute in the companion ``<name>-curved`` of a build with
 ``CURVILINEAR`` (see :doc:`curvilinear-elements`), which samples the material as
@@ -596,9 +595,6 @@ background held (``identity-damage-fault1d-background-curved``, on
 ``fault1d-curved``). An on-fault receiver on a curved face reads the impedance of
 the quadrature point next to it, which is given in the frame of that point.
 
-Not done yet: the energies of a curved cell point by point -- they weigh its
-moments with its mean Jacobian determinant.
-
 *The stored energy* is taken of what a cell transports. Both branches of the
 free energy are homogeneous of degree two in the strain, so the free energy is
 half the stress contracted with the total strain,
@@ -611,7 +607,11 @@ strain would store undamaged is
 weight, through a trilinear moment of the basis, so it is exact and not a cell
 mean. The rest is the root part: :math:`\gamma_R \int \alpha I_1 \sqrt{I_2}`
 where there is no breakage, and where there is, also whatever the granular
-branch makes of the difference. The columns are ``damage_kinetic_energy``,
+branch makes of the difference. A cell whose material varies inside it, and a
+curved one, sum the same energies over the points of a quadrature instead, each
+point with the moduli, the initial strain and the Jacobian determinant there.
+The points integrate the product of two fields exactly, and the trilinear moment
+up to order 4. The columns are ``damage_kinetic_energy``,
 ``damage_free_energy``, ``damage_undamaged_energy``,
 ``damage_released_energy``, ``damage_released_onset_energy`` and
 ``damage_released_root_energy``, beside the momenta, ``mean_damage`` and

@@ -552,6 +552,7 @@ def main():
         "sourceI",
         "transport",
         "transportDer",
+        "transportQP",
         # and of those, only the companions whose material varies inside a cell
         # (NodalParameters): the material and the initial strain at the nodes
         "epsInitNodal",
@@ -956,6 +957,7 @@ def main():
                 "damageStep",
                 "damageTransport",
                 "damageWeightAdjust",
+                "evalTransportAtQP",
                 "momentQQweightedCompute",
                 "gpu_accumulateFaceTrace",
                 "gpu_carriedTaylorExpansion",

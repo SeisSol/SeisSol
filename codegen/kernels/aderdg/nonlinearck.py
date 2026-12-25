@@ -285,6 +285,23 @@ class NonLinearCK(ADERDGBase):
             * widening.term(self.Q["lp"]),
             attrs=cold_kernel_attrs(),
         )
+        # the same of what a cell transports, of which its energies are taken
+        transportQP = OptionalDimTensor(
+            "transportQP",
+            self.Q.optName(),
+            self.Q.optSize(),
+            self.Q.optPos(),
+            (self.num3DQuadraturePoints(), self.numTransportQuantities()),
+            alignStride=True,
+            datatype=widening.datatype,
+        )
+        generator.add(
+            "evalTransportAtQP",
+            transportQP["kp"]
+            <= widening.constant(self.db.evalAtQP)[self.t("kl")]
+            * widening.term(self.I["lp"]),
+            attrs=cold_kernel_attrs(),
+        )
 
         self.addStepTensors()
 

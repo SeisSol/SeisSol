@@ -14,12 +14,17 @@
 #include "Core/Common/Real.h"
 #include "Core/Numerical/Quadrature.h"
 #include "GeneratedCode/init.h"
+#include "GeneratedCode/kernel.h"
+#include "GeneratedCode/pool.h"
 #include "GeneratedCode/runtime.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/Energy.h"
+#include "WavePropagation/Physics/EnergyBase.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/Storage.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <type_traits>
@@ -43,7 +48,9 @@ struct HasRelaxation<MaterialT, std::void_t<decltype(std::declval<MaterialT&>().
 /// They are integrated point by point, over the volume quadrature a modal field
 /// is evaluated at, each with the material at that point. That quadrature is
 /// exact for the product of two modal fields, so for a material that does not
-/// vary it gives what the cell moments give.
+/// vary it gives what the cell moments give. (The moment that a damaged material
+/// weighs with one more field, see model::EnergyWeightColumn, it gives exactly
+/// up to order 4.)
 ///
 /// The material at a point interpolates every parameter the samples were
 /// queried for, and the theta of an attenuating material, which is derived
@@ -120,9 +127,20 @@ class EnergyQuadrature {
     return material;
   }
 
+  /// Whether the material differs between the samples of a cell.
+  [[nodiscard]] bool varies(const std::array<MaterialT, Samples>& samples) const {
+    return std::any_of(members_.begin(), members_.end(), [&](const auto member) {
+      return std::any_of(samples.begin(), samples.end(), [&](const MaterialT& sample) {
+        return sample.*member != samples[0].*member;
+      });
+    });
+  }
+
   /// The energies over the reference cell, indexed as simulation times
-  /// EnergyCount plus energy. The shear modulus of each point goes to
-  /// `shearModulus`, for what else is integrated there.
+  /// EnergyCount plus energy, of a cell with the degrees of freedom `dofs`; for a
+  /// solver that transports more than its state, `dofs` is what the cell
+  /// transports. The shear modulus of each point goes to `shearModulus`, for what
+  /// else is integrated there.
   std::array<double, Count> energies(const std::array<MaterialT, Samples>& samples,
                                      const real* dofs,
                                      const real* dofsAne,
@@ -139,15 +157,11 @@ class EnergyQuadrature {
                                      const real* dofsAne,
                                      std::array<double, Points>& shearModulus,
                                      const std::array<double, Points>& jacobians) const {
-    constexpr auto Variant = configIdOf<Cfg>();
     std::array<double, Count> result{};
 
-    alignas(Alignment) double dofsAtPointsData[tensor::dofsQP<Cfg>::size()];
-    runtime::kernel::evalAtQP evalKrnl;
-    evalKrnl.Q = runtime::init::Q::view(Variant, dofs);
-    evalKrnl.dofsQP = runtime::init::dofsQP::view(Variant, dofsAtPointsData);
-    evalKrnl.execute(Variant);
-    const auto dofsAtPoints = init::dofsQP<Cfg>::view::create(dofsAtPointsData);
+    alignas(Alignment) double dofsAtPointsData[AtPoints::size()];
+    evaluate(dofs, dofsAtPointsData);
+    const auto dofsAtPoints = AtPoints::view(dofsAtPointsData);
 
     const auto anelastic = Energy::template evaluateAnelastic<Cfg>(dofsAne);
 
@@ -168,8 +182,19 @@ class EnergyQuadrature {
           return values(point, first) * values(point, second);
         };
 
-        const auto local =
-            Energy::template computeEnergies<Cfg>(material, data, linear, quadratic, moments, sim);
+        const auto local = [&] {
+          constexpr auto WeightColumn = model::EnergyWeightColumn<Energy>::Value;
+          if constexpr (WeightColumn != model::NoEnergyWeight) {
+            const auto weighted = [&](std::size_t first, std::size_t second) -> double {
+              return values(point, WeightColumn) * quadratic(first, second);
+            };
+            return Energy::template computeEnergies<Cfg>(
+                material, data, linear, quadratic, weighted, moments, sim);
+          } else {
+            return Energy::template computeEnergies<Cfg>(
+                material, data, linear, quadratic, moments, sim);
+          }
+        }();
         for (std::size_t i = 0; i < local.size(); ++i) {
           result[local.size() * sim + i] += weights_[point] * jacobians[point] * local[i];
         }
@@ -179,6 +204,37 @@ class EnergyQuadrature {
   }
 
   private:
+  /// The values at the points: of the degrees of freedom, or of what a cell transports where that
+  /// is more than its state.
+  struct OfDofs {
+    static constexpr std::size_t size() { return tensor::dofsQP<Cfg>::size(); }
+    static auto view(double* data) { return init::dofsQP<Cfg>::view::create(data); }
+  };
+  struct OfTransport {
+    static constexpr std::size_t size() { return kernels::size<tensor::transportQP<Cfg>>(); }
+    template <typename C = Cfg>
+    static auto view(double* data) {
+      return init::transportQP<C>::view::create(data);
+    }
+  };
+  using AtPoints = std::conditional_t<kernels::TransportsMoreThanState<Cfg>, OfTransport, OfDofs>;
+
+  static void evaluate(const real* dofs, double* atPoints) {
+    if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+      kernel::evalTransportAtQP<Cfg> krnl;
+      krnl.bindGlobals(seissol::Pool<Cfg>::host());
+      krnl.I = dofs;
+      krnl.transportQP = atPoints;
+      krnl.execute();
+    } else {
+      constexpr auto Variant = configIdOf<Cfg>();
+      runtime::kernel::evalAtQP krnl;
+      krnl.Q = runtime::init::Q::view(Variant, dofs);
+      krnl.dofsQP = runtime::init::dofsQP::view(Variant, atPoints);
+      krnl.execute(Variant);
+    }
+  }
+
   std::array<double, Points> weights_{};
   std::array<std::vector<std::pair<std::size_t, double>>, Points> interpolation_;
   std::vector<double MaterialT::*> members_;

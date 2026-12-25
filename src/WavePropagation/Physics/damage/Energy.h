@@ -28,6 +28,10 @@ namespace seissol::model {
  * each moment where the strain does: as a constant, integrated over the
  * reference element, whose volume is a sixth.
  *
+ * Where the material varies inside the cell, or the cell is curved, the values
+ * at a point stand in for the moments, and the energies are those per unit of
+ * volume there (see writer::EnergyQuadrature).
+ *
  * The free energy is half the stress contracted with the total strain, exact
  * because the energy is homogeneous of degree two in the strain; the stress it
  * is contracted with is the one the transported tensor carries, which is its
@@ -81,10 +85,13 @@ struct EnergyCompute<DamageMaterial> {
   /// energy (see EnergyWeightColumn).
   static constexpr std::size_t WeightColumn = AlphaIdx;
 
-  /// No anelastic variables. The arguments are accepted uniformly so that EnergyOutput does not
-  /// have to branch on the material.
+  /// The integral of one, which the initial strain is integrated with: the volume of the reference
+  /// tetrahedron, or one at a point. There are no anelastic variables; the arguments below are
+  /// accepted uniformly so that EnergyOutput does not have to branch on the material.
   template <typename Cfg>
-  struct Moments {};
+  struct Moments {
+    double volume{1.0 / 6.0};
+  };
 
   template <typename Cfg>
   static Moments<Cfg> computeMoments(const Real<Cfg>* /*dofs*/, const Real<Cfg>* /*dofsAne*/) {
@@ -101,7 +108,7 @@ struct EnergyCompute<DamageMaterial> {
   static Moments<Cfg> pointMoments(const double* /*dofsAtPoints*/,
                                    const AnelasticAtPoints<Cfg>& /*anelastic*/,
                                    std::size_t /*point*/) {
-    return {};
+    return {.volume = 1.0};
   }
 
   template <typename Cfg>
@@ -118,12 +125,10 @@ struct EnergyCompute<DamageMaterial> {
                       const LinearViewT& linSub,
                       const QuadraticViewT& quadSub,
                       const WeightedViewT& weightedSub,
-                      const Moments<Cfg>& /*moments*/,
+                      const Moments<Cfg>& moments,
                       std::size_t /*sim*/) {
     std::array<double, EnergyCount> output{};
 
-    // The reference tetrahedron, over which the moments are taken.
-    constexpr double ReferenceVolume = 1.0 / 6.0;
     // A Voigt pair counts twice in a full contraction of two symmetric tensors.
     constexpr std::array<double, 6> Weight{1.0, 1.0, 1.0, 2.0, 2.0, 2.0};
     const std::array<double, 6> initial{material.epsInitXX,
@@ -148,10 +153,9 @@ struct EnergyCompute<DamageMaterial> {
     double stressStrain = 0.0;
     for (std::size_t c = 0; c < 6; ++c) {
       const double held = material.backgroundHeld * background[c];
-      stressStrain +=
-          Weight[c] *
-          (quadSub(StressIdx + c, StrainIdx + c) + initial[c] * linSub(0, StressIdx + c) +
-           held * (linSub(0, StrainIdx + c) + initial[c] * ReferenceVolume));
+      stressStrain += Weight[c] * (quadSub(StressIdx + c, StrainIdx + c) +
+                                   initial[c] * linSub(0, StressIdx + c) +
+                                   held * (linSub(0, StrainIdx + c) + initial[c] * moments.volume));
     }
     const double free = 0.5 * stressStrain;
 
@@ -166,13 +170,13 @@ struct EnergyCompute<DamageMaterial> {
     }
     const double firstInitial = initial[0] + initial[1] + initial[2];
     const double firstTotal = firstSquare + 2.0 * firstInitial * firstLinear +
-                              firstInitial * firstInitial * ReferenceVolume;
+                              firstInitial * firstInitial * moments.volume;
     double secondTotal = 0.0;
     double secondWeighted = 0.0;
     for (std::size_t c = 0; c < 6; ++c) {
       const auto eps = StrainIdx + c;
       secondTotal += Weight[c] * (quadSub(eps, eps) + 2.0 * initial[c] * linSub(0, eps) +
-                                  initial[c] * initial[c] * ReferenceVolume);
+                                  initial[c] * initial[c] * moments.volume);
       // the same with the damage as a weight, which is the trilinear moment
       secondWeighted +=
           Weight[c] * (weightedSub(eps, eps) + 2.0 * initial[c] * quadSub(AlphaIdx, eps) +
