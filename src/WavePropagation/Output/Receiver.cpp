@@ -328,9 +328,15 @@ void ReceiverClusterImpl<Cfg>::sampleAll(const Sampling& sampling,
                                          const void* gathered) {
   static const auto TraceName = monitoring::Trace::name("receivers");
   const parallel::runtime::HostRuntime::LoopName loopName(TraceName);
-  parallel::runtime::HostRuntime::forEach(receiverCells_.size(), [&](std::size_t cell) {
+  const auto sampleCell = [&](std::size_t cell) {
     sampleReceiver(cell, sampling.time, expansionPoint, timeStepWidth, executor, gathered);
-  });
+  };
+  if (executor == Executor::Device) {
+    // the thread that takes the samples also enqueues the work of the device
+    parallel::runtime::HostRuntime::forEachShort(receiverCells_.size(), sampleCell);
+  } else {
+    parallel::runtime::HostRuntime::forEach(receiverCells_.size(), sampleCell);
+  }
   countSamples(sampling.steps);
 }
 

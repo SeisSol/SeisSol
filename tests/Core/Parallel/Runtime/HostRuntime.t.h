@@ -89,6 +89,48 @@ TEST_CASE("A thread that runs its loops alone takes all of a loop itself" *
   CHECK(std::ranges::all_of(visits, [](const auto& v) { return v.load() == 1; }));
 }
 
+TEST_CASE("A short loop runs on the calling thread, a long one gets a team for its rest" *
+          doctest::test_suite("parallel")) {
+  const auto caller = std::this_thread::get_id();
+  std::vector<std::atomic<int>> visits(1000);
+  std::atomic<std::size_t> elsewhere{0};
+  std::atomic<bool> firstDone{false};
+  std::atomic<std::size_t> beforeFirst{0};
+  const auto visit = [&](std::size_t i) {
+    visits[i].fetch_add(1);
+    if (std::this_thread::get_id() != caller) {
+      elsewhere.fetch_add(1);
+    }
+    if (i > 0 && !firstDone.load()) {
+      beforeFirst.fetch_add(1);
+    }
+  };
+  const auto name = HostRuntime::loopTraceName();
+
+  SUBCASE("alone for as long as it takes") {
+    HostRuntime::forEachShort(visits.size(), visit, name, std::chrono::hours(1));
+    CHECK(elsewhere.load() == 0);
+  }
+  SUBCASE("never alone") {
+    HostRuntime::forEachShort(visits.size(), visit, name, std::chrono::nanoseconds(0));
+  }
+  SUBCASE("alone only for the first element") {
+    const auto slowFirst = [&](std::size_t i) {
+      if (i == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        firstDone.store(true);
+      }
+      visit(i);
+    };
+    HostRuntime::forEachShort(visits.size(), slowFirst, name, std::chrono::milliseconds(1));
+    CHECK(beforeFirst.load() == 0);
+  }
+  CHECK(std::ranges::all_of(visits, [](const auto& v) { return v.load() == 1; }));
+
+  // without elements, nothing runs
+  HostRuntime::forEachShort(0, [](std::size_t /*i*/) { FAIL_CHECK("no element to visit"); });
+}
+
 TEST_CASE("The host runtime counts the time of the threads in loops" *
           doctest::test_suite("parallel")) {
   HostRuntime::resetLoopTime();

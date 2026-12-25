@@ -357,6 +357,49 @@ class HostRuntime {
   }
 
   /**
+   * How long the calling thread stays alone in forEachShort() by default: a team would take about
+   * as long to get to work if its threads slept, and the time clusters can do without the main
+   * thread for that long.
+   */
+  static constexpr std::chrono::microseconds AloneFor{100};
+
+  /**
+   * Runs `body(i)` for every i in [0, count) like forEach(), for loops that are short most of the
+   * time, as in the work that the host does for the device meanwhile (see HostActor; e.g. the
+   * samples of the receivers): the calling thread begins alone, and only what is left after
+   * `aloneFor` goes to a team of threads.
+   *
+   * A parallel region ends only once each thread of the team has been there, also those without an
+   * element. If something else runs on the core of one of them, it comes late, by milliseconds at
+   * times; meanwhile, the main thread stands still, and with it all time clusters, soon also those
+   * of the other ranks.
+   */
+  template <typename F>
+  static void forEachShort(std::size_t count,
+                           const F& body,
+                           std::uint32_t traceName = loopTraceName(),
+                           std::chrono::nanoseconds aloneFor = AloneFor) {
+    if (count == 0) {
+      return;
+    }
+    std::size_t done = 0;
+    timed(
+        [&](std::size_t begin, std::size_t end) {
+          const auto start = std::chrono::steady_clock::now();
+          for (done = begin; done < end; ++done) {
+            if (std::chrono::steady_clock::now() - start >= aloneFor) {
+              break;
+            }
+            std::invoke(body, done);
+          }
+        },
+        std::size_t{0},
+        count,
+        traceName);
+    forEach(count - done, [&body, done](std::size_t i) { std::invoke(body, done + i); }, traceName);
+  }
+
+  /**
    * Makes the loops (see forRange()) that the calling thread starts while it lives run on that
    * thread alone, e.g. in a host function on a stream: the device runtime calls these on a thread
    * of its own, and a team of OpenMP threads of that thread would compete with the one of the main
