@@ -10,16 +10,20 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
+#include "Core/Common/ConfigValue.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
-#include "Core/IO/Writer/Instructions/Data.h"
 #include "Core/Memory/Tree/LTSTree.h"
 #include "Core/Memory/Tree/Layer.h"
 
+#include <cassert>
 #include <cstddef>
-#include <map>
+#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <utils/logger.h>
+#include <vector>
 
 namespace seissol::io::reader::file {
 class Hdf5Reader;
@@ -33,16 +37,27 @@ namespace seissol::io::instance::checkpoint {
 
 struct CheckpointVariable {
   std::string name;
-  void* data{nullptr};
+  /// where the values of each part of the cells start (see CheckpointStorage)
+  std::vector<void*> data;
   std::shared_ptr<datatype::Datatype> datatype;
-  std::shared_ptr<datatype::Datatype> memoryDatatype;
-  std::optional<std::function<void(void*, const void*)>> pack;
-  std::optional<std::function<void(void*, const void*)>> unpack;
 };
 
+/// The cells (or faces) of a storage that compute in one configuration, or in a companion of it,
+/// which holds them alike (see groupedByBase).
 struct CheckpointStorage {
+  /// Those of one of these configurations.
+  struct Part {
+    // the first layer of the configuration; its other ones follow it in the memory (see Storage)
+    initializer::Layer* firstLayer{nullptr};
+    std::size_t cells{};
+  };
+
+  const initializer::Storage* storage{nullptr};
   std::string name;
-  std::size_t cells{};
+  /// the base of the configurations
+  ConfigId config{};
+  std::vector<Part> parts;
+  /// the IDs of the cells, one part after the other
   std::vector<std::size_t> ids;
   std::vector<CheckpointVariable> variables;
 };
@@ -53,11 +68,12 @@ class CheckpointManager {
   /// of before the versions state none.
   static constexpr std::size_t FormatVersion = 1;
 
-  /// The configuration of the data to checkpoint, the one of the run: the datasets hold its reals,
-  /// and its name is stored with them.
-  void setConfig(ConfigId config) { config_ = config; }
+  /// The configurations of the run. The datasets of the cells of each hold its reals, and the names
+  /// of all are stored with them, but for the companions, whose cells are among those of their
+  /// base.
+  void setConfigs(const std::vector<ConfigId>& configs) { configs_ = configs; }
 
-  /// The simulations of the run. Together with the ones a cell of the configuration fuses, they
+  /// The simulations of the run. Together with the ones a cell of a configuration fuses, they
   /// decide which copy of a cell or face a data point is, and so a checkpoint restarts the
   /// simulations it was written with only.
   void setSimulations(std::size_t simulationCount) { simulationCount_ = simulationCount; }
@@ -66,81 +82,56 @@ class CheckpointManager {
   /// far as both have the same variables.
   void setFrictionLaw(std::size_t frictionLaw) { frictionLaw_ = frictionLaw; }
 
+  /// Registers the cells (or faces) of a storage, with the ID of each in all layers but the ghost
+  /// ones, one layer after the other. The order in which the storages and their variables are
+  /// registered has to be the same on all ranks, which write and read them together.
   void registerStorage(const std::string& name,
                        initializer::Storage& storage,
-                       const std::vector<std::size_t>& ids) {
-    dataRegistry_[&storage].name = name;
-    dataRegistry_[&storage].cells = storage.size(Ghost);
-    dataRegistry_[&storage].ids = ids;
+                       const std::vector<std::size_t>& ids);
+
+  /// Registers a variable of a registered storage, in all configurations of the run that `holds` is
+  /// true for (which gets the configuration as a type, and says the same of its companions).
+  template <typename StorageT, typename HoldsT>
+  void registerData(const std::string& name, initializer::Storage& storage, const HoldsT& holds) {
+    const auto& info = storage.template info<StorageT>();
+    // The values of all layers of a configuration go into one dataset, of the type it holds them
+    // in. A variable added with a count holds that many values for every cell, one after the other
+    // (see Storage::add), and the dataset holds them as one value per cell all the same.
+    for (auto& ckpStorage : storages_) {
+      if (ckpStorage.storage != &storage) {
+        continue;
+      }
+      CheckpointVariable variable{name, {}, nullptr};
+      for (const auto& part : ckpStorage.parts) {
+        const auto config = part.firstLayer->getIdentifier().config;
+        dispatchConfig(config, [&](auto cfg) {
+          if (!holds(cfg)) {
+            return;
+          }
+          if (info.mask != initializer::LayerMask(Ghost)) {
+            logError() << "Invalid layer mask for a checkpointing variable (i.e.: NYI).";
+          }
+          using ValueT = initializer::StorageType<StorageT, decltype(cfg)>;
+          const auto datatype = perCellDatatype(datatype::inferDatatype<ValueT>(), info.count);
+          if (variable.datatype != nullptr && variable.datatype->size() != datatype->size()) {
+            logError() << "Internal error: the configuration" << configName(configValue(config))
+                       << "does not hold" << name << "as its companions do.";
+          }
+          variable.datatype = datatype;
+          variable.data.push_back(part.firstLayer->template var<StorageT>(cfg));
+        });
+      }
+      if (variable.datatype != nullptr) {
+        assert(variable.data.size() == ckpStorage.parts.size());
+        ckpStorage.variables.push_back(std::move(variable));
+      }
+    }
   }
 
+  /// Registers a variable of a registered storage, in all configurations of the run.
   template <typename StorageT>
   void registerData(const std::string& name, initializer::Storage& storage) {
-    const auto& info = storage.template info<StorageT>();
-    if (info.mask != initializer::LayerMask(Ghost)) {
-      logError() << "Invalid layer mask for a checkpointing variable (i.e.: NYI).";
-    }
-    // The values of all layers go into one dataset, of the type the configuration holds them in.
-    // A variable added with a count holds that many values for every cell, one after the other
-    // (see Storage::add), and the dataset holds them as one value per cell all the same.
-    dispatchConfig(config_, [&](auto cfg) {
-      using ValueT = initializer::StorageType<StorageT, decltype(cfg)>;
-      const auto datatype = perCellDatatype(datatype::inferDatatype<ValueT>(), info.count);
-      dataRegistry_[&storage].variables.emplace_back(
-          CheckpointVariable{name, storage.template var<StorageT>(), datatype, datatype, {}, {}});
-    });
-  }
-
-  template <typename S, typename T>
-  void registerTransformedData(const std::string& name,
-                               initializer::Storage& storage,
-                               initializer::Variable<T> var,
-                               const std::function<void(void*, const void*)>& pack,
-                               const std::function<void(void*, const void*)>& unpack) {
-    if (var.mask != initializer::LayerMask(Ghost)) {
-      logError() << "Invalid layer mask for a checkpointing variable (i.e.: NYI).";
-    }
-    dataRegistry_[&storage].variables.emplace_back(CheckpointVariable{name,
-                                                                      storage.var(var),
-                                                                      datatype::inferDatatype<S>(),
-                                                                      datatype::inferDatatype<T>(),
-                                                                      pack,
-                                                                      unpack});
-  }
-
-  template <std::size_t Pad, std::size_t Nopad, typename T, std::size_t Npad>
-  void registerPaddedData(const std::string& name,
-                          initializer::Storage& storage,
-                          initializer::Variable<T[Npad]> var) {
-    constexpr std::size_t Lines = (Npad / Pad);
-    constexpr std::size_t Nnopad = Lines * Nopad;
-    constexpr std::size_t Nmin = Nopad < Pad ? Nopad : Pad;
-    using Tpad = T[Npad];
-    using Tnopad = T[Nnopad];
-    registerTransformedData<Tnopad, Tpad>(
-        name,
-        storage,
-        var,
-        [](void* nopadV, const void* padV) {
-          auto* nopad = reinterpret_cast<T*>(nopadV);
-          const auto* pad = reinterpret_cast<const T*>(padV);
-          for (std::size_t i = 0; i < Lines; ++i) {
-            std::memcpy(nopad + i * Nopad, pad + i * Pad, Nmin * sizeof(T));
-            if constexpr (Pad < Nopad) {
-              std::memset(nopad + i * Nopad + Pad, 0, Nopad - Pad);
-            }
-          }
-        },
-        [](void* padV, const void* nopadV) {
-          const auto* nopad = reinterpret_cast<const T*>(nopadV);
-          auto* pad = reinterpret_cast<T*>(padV);
-          for (std::size_t i = 0; i < Lines; ++i) {
-            std::memcpy(pad + i * Pad, nopad + i * Nopad, Nmin * sizeof(T));
-            if constexpr (Pad > Nopad) {
-              std::memset(pad + i * Pad + Nopad, 0, Pad - Nopad);
-            }
-          }
-        });
+    registerData<StorageT>(name, storage, [](auto /*cfg*/) { return true; });
   }
 
   std::function<writer::Writer(const std::string&, std::size_t, double)> makeWriter();
@@ -154,17 +145,17 @@ class CheckpointManager {
   /// Whether the open checkpoint holds the coefficients of the basis that this build computes in.
   static void checkBasis(reader::file::Hdf5Reader& reader);
 
-  /// Whether the open checkpoint was written in a configuration, and by a run of simulations, whose
+  /// Whether the open checkpoint was written in configurations, and by a run of simulations, whose
   /// data this run can start from.
-  void checkConfig(reader::file::Hdf5Reader& reader) const;
+  void checkConfigs(reader::file::Hdf5Reader& reader) const;
 
   /// The type of what a cell holds of a variable: `count` values of `type`, as one array whose
   /// leading extent is that count, so that a checkpoint records how many values a cell holds.
   static std::shared_ptr<datatype::Datatype>
       perCellDatatype(const std::shared_ptr<datatype::Datatype>& type, std::size_t count);
 
-  std::map<void*, CheckpointStorage> dataRegistry_;
-  ConfigId config_{};
+  std::vector<CheckpointStorage> storages_;
+  std::vector<ConfigId> configs_;
   std::size_t simulationCount_{1};
   std::size_t frictionLaw_{0};
 };

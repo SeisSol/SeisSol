@@ -929,6 +929,26 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+  # A checkpoint holds the cells of both configurations, here of two ranks; of one rank for a medium
+  # in two orders, whose planar wave takes the material of the first cell on a rank.
+  string(REGEX REPLACE "-.*" "" medium ${near})
+  set(ranks 2)
+  if (far MATCHES "^${medium}-")
+    set(ranks 1)
+  endif()
+  seissol_add_minitest(
+      NAME interaction-restart-${near}-${far}
+      ${interaction}
+      RANKS ${ranks}
+      RESTART 10
+      ACTIVITY "v1:1e-12"
+      LABELS "smoke;interaction;restart")
+  seissol_add_comparison(
+      NAME bitwise-interaction-restart-${near}-${far}
+      REFERENCE interaction-${near}-${far}
+      CANDIDATE interaction-restart-${near}-${far}
+      TOLERANCE 0
+      LABELS "bitwise;interaction;restart")
 
   # The same pair in two media that match, so that waves cross the plane as if it was none, held
   # against their exact solution, with global and with local time stepping.
@@ -1053,6 +1073,29 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
     endif()
   endforeach()
 endforeach()
+
+# A run in several configurations restarts in the same ones only, and each cell in the one that it
+# had: neither in one of the two, nor with the two exchanged.
+set(SEISSOL_INTERACTION_RESTART
+    MESH mat48
+    PARAMETERS wave.par
+    MATERIAL material-interaction-solid-solid.yaml
+    STEPS 20
+    RESTART 10
+    REQUIRE configuration=elastic-o6-f64 configurations=elastic-o4-f64
+    SET "equations.ConfigMap='2:elastic-o4-f64'"
+    LABELS "smoke;interaction;restart")
+seissol_add_minitest(
+    NAME reject-interaction-restart-one
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.ConfigMap=''"
+    EXPECT_FAILURE "unless both compute in one only, they need to be the same")
+seissol_add_minitest(
+    NAME reject-interaction-restart-exchanged
+    ${SEISSOL_INTERACTION_RESTART}
+    RESTART_SET "equations.Configuration='elastic-o4-f64'"
+                "equations.ConfigMap='2:elastic-o6-f64'"
+    EXPECT_FAILURE "There is no data for the ID")
 
 # A fault between a solid and a fluid has no friction law: the run ends at its start with a message
 # that names the two.
@@ -1603,6 +1646,27 @@ seissol_add_comparison(
     RECEIVERS volume
     LABELS "bitwise;restart;dr")
 
+# A companion of a configuration (MATERIAL_NODAL, CURVILINEAR) holds its cells
+# and faces as the configuration does, and a checkpoint has them among those of
+# that one: here of a fault that crosses from the one to the other (see
+# minimesh.py, fault1d-across), continued on two ranks.
+foreach (variant nodal curved)
+  set(name rupture-rs-fvw-tp-across-${variant})
+  set(across FL 103 FAULT fault-rs-fvw-tp.yaml MESH fault1d-across NO_SNAPSHOT
+      REQUIRE configurations=${SEISSOL_VERIFICATION_CONFIG}-${variant}
+      SET ${SEISSOL_RS_FVW} ${SEISSOL_TP}
+          "equations.ConfigMap='2:${SEISSOL_VERIFICATION_CONFIG}-${variant}'")
+  seissol_add_rupture(NAME ${name} ${across} LABELS restart)
+  seissol_add_rupture(NAME ${name}-restart ${across} RANKS 2 RESTART 32 LABELS restart)
+  seissol_add_comparison(
+      NAME bitwise-${name}-restart
+      REFERENCE ${name}
+      CANDIDATE ${name}-restart
+      TOLERANCE 0
+      RECEIVERS volume
+      LABELS "bitwise;restart;dr")
+endforeach()
+
 # A checkpoint tells the copies of the cells and of the fault faces apart, so
 # the restart of a run of copies goes on as that run does. It restarts only the
 # simulations it was written with: in a run of other ones, the data of a copy
@@ -2064,8 +2128,9 @@ seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fa
 # curved cells, the fault stays a plane, as the exact solution asks for.
 #
 # On the eight faces of matfault48, a rupture on four ranks has the bits of the one on one, although
-# a rank has the material and the traces of the side of another one from there; and one whose plus
-# sides are those of the far half is the same but for the frame its outputs are in.
+# a rank has the material and the traces of the side of another one from there, and so has one that
+# goes on from a checkpoint, on two ranks (see rupture-lsw-restart); and one whose plus sides are
+# those of the far half is the same but for the frame its outputs are in.
 foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   string(REPLACE ":" ";" pair ${pair})
   list(GET pair 0 near)
@@ -2117,6 +2182,15 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       CANDIDATE ${name}-mpi4
       TOLERANCE 0
       LABELS "bitwise;mpi;dr;interaction")
+  seissol_add_minitest(NAME ${name}-restart ${between} RANKS 2 RESTART 32
+                       LABELS "dr;interaction;restart")
+  seissol_add_comparison(
+      NAME bitwise-${name}-restart
+      REFERENCE ${name}
+      CANDIDATE ${name}-restart
+      TOLERANCE 0
+      RECEIVERS volume
+      LABELS "bitwise;restart;dr;interaction")
   seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
                        LABELS "dr;interaction;mirror")
   set(tolerance ${SEISSOL_RUPTURE_ROUNDING_lsw})

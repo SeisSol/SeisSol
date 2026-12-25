@@ -214,16 +214,7 @@ seissol::numerical::AffineMap<2, 3> faceEmbedding(std::size_t side) {
 
 void setupCheckpointing(seissol::SeisSol& seissolInstance) {
   auto& checkpoint = seissolInstance.outputManager().getCheckpointManager();
-  // the data of the run is checkpointed in its configuration; a checkpoint holds the cells of one
-  // configuration only
-  const auto& runConfigs = seissolInstance.parameters().runConfigs;
-  const auto config = runConfigs.config;
-  // (writing them is rejected with the parameters already)
-  if (runConfigs.configs().size() > 1 && seissolInstance.checkpointLoadFile().has_value()) {
-    logError() << "Checkpoints are not supported yet for runs whose cells compute in several "
-                  "configurations.";
-  }
-  checkpoint.setConfig(config);
+  checkpoint.setConfigs(seissolInstance.parameters().runConfigs.configs());
 
   // every copy of a cell or face is a data point of its own
   const auto& simulationSettings = seissolInstance.memoryManager().simulationSettings();
@@ -246,7 +237,7 @@ void setupCheckpointing(seissol::SeisSol& seissolInstance) {
       offset += layer.size();
     }
     checkpoint.registerStorage("lts", storage, globalIds);
-    solver::registerCellCheckpoint(checkpoint, storage, config);
+    solver::registerCellCheckpoint(checkpoint, storage);
     // what the features keep, e.g. the plastic strain of the cells and the faces of the fault
     for (auto& feature : seissolInstance.features()) {
       feature->registerCheckpoint(checkpoint, storage);

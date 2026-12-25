@@ -98,7 +98,7 @@ class BufferRegistry {
   int idForManaged(AdhocBuffer* source, const std::unordered_set<int>& used);
 
   BufferAllocator& allocator_;
-  //! Pass-through buffers, keyed by the pointer they hand out.
+  //! Pass-through buffers, keyed by the pointer they hand out; those without data share one.
   std::unordered_map<const void*, BufferPointer> pointerMap_;
   //! Managed buffers, keyed by their size, so that an allocation can be reused.
   std::unordered_map<std::size_t, std::vector<int>> bufferMap_;

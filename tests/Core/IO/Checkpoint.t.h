@@ -9,10 +9,12 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
 #include "Core/Common/Logging.h"
 #include "Core/Common/MaterialType.h"
+#include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/IO/Reader/File/Hdf5Reader.h"
@@ -27,8 +29,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <string>
 #include <utility>
 #include <utils/logger.h>
@@ -65,7 +69,7 @@ struct Run {
     }
     storage.allocateVariables();
     storage.touchVariables();
-    manager.setConfig(defaultConfig());
+    manager.setConfigs({defaultConfig()});
     manager.setSimulations(configValue(defaultConfig()).numSimulations);
     manager.registerStorage("cells", storage, ids);
   }
@@ -98,6 +102,96 @@ struct Run {
 
   [[nodiscard]] std::vector<int> numbers() const {
     return {storage.var<Number>(), storage.var<Number>() + ids.size()};
+  }
+};
+
+template <typename Cfg>
+using RealPerOrder = Real<Cfg>[Cfg::ConvergenceOrder];
+
+/// what a configuration holds in its reals, as many of them as its order
+struct Values : public initializer::VariantVariable<RealPerOrder> {};
+
+/// The configuration whose name a checkpoint has for the cells of the default one.
+inline ConfigId base() { return baseConfig(defaultConfig()); }
+
+/// A configuration to go with the default one in a run, i.e. one that fuses as many simulations,
+/// and no companion; none if the build has no other.
+inline std::optional<ConfigId> anotherConfig() {
+  for (std::size_t id = 0; id < builtConfigCount(); ++id) {
+    const auto config = static_cast<ConfigId>(id);
+    if (baseConfig(config) == config && config != base() &&
+        configValue(config).numSimulations == configValue(base()).numSimulations) {
+      return config;
+    }
+  }
+  return {};
+}
+
+/// The cells of a run that compute in several configurations, in the interior and the copy layers
+/// of two clusters each, and what checkpoints them.
+struct RunOfConfigs {
+  /// the interior cells of the first cluster, its copy cells, and those of the second one, for
+  /// each configuration after the other
+  std::vector<std::vector<std::size_t>> ids;
+  initializer::Storage storage;
+  CheckpointManager manager;
+
+  RunOfConfigs(const std::vector<ConfigId>& configs,
+               std::vector<std::vector<std::size_t>> idsOfLayers)
+      : ids(std::move(idsOfLayers)) {
+    const initializer::LayerMask mask(Ghost);
+    storage.add<Values>(mask, Alignment, initializer::AllocationMode::HostOnly);
+    storage.add<Number>(mask, Alignment, initializer::AllocationMode::HostOnly);
+    storage.setLayerCount(
+        initializer::LTSColorMap(initializer::EnumLayer(std::vector<HaloType>{
+                                     HaloType::Interior, HaloType::Copy, HaloType::Ghost}),
+                                 initializer::EnumLayer(std::vector<std::size_t>{0, 1}),
+                                 initializer::EnumLayer(configs)));
+    storage.fixate();
+    for (auto& layer : storage.leaves()) {
+      layer.setNumberOfCells(0);
+    }
+    std::vector<std::size_t> allIds;
+    std::size_t index = 0;
+    for (auto& layer : storage.leaves(mask)) {
+      layer.setNumberOfCells(ids.at(index).size());
+      allIds.insert(allIds.end(), ids[index].begin(), ids[index].end());
+      ++index;
+    }
+    storage.allocateVariables();
+    storage.touchVariables();
+    manager.setConfigs(configs);
+    manager.setSimulations(configValue(configs.front()).numSimulations);
+    manager.registerStorage("cells", storage, allIds);
+    manager.registerData<Values>("values", storage);
+    manager.registerData<Number>("number", storage);
+  }
+
+  // the checkpoint manager refers to the storage
+  RunOfConfigs(const RunOfConfigs&) = delete;
+  RunOfConfigs(RunOfConfigs&&) = delete;
+  auto operator=(const RunOfConfigs&) -> RunOfConfigs& = delete;
+  auto operator=(RunOfConfigs&&) -> RunOfConfigs& = delete;
+  ~RunOfConfigs() = default;
+
+  /// Calls `function` for every value of every cell, with what tells the value apart from all
+  /// others of the run.
+  template <typename F>
+  void forEachValue(const F& function) {
+    std::size_t index = 0;
+    for (auto& layer : storage.leaves(initializer::LayerMask(Ghost))) {
+      dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+        auto* values = layer.template var<Values>(cfg);
+        for (std::size_t cell = 0; cell < layer.size(); ++cell) {
+          const auto id = ids[index][cell];
+          for (std::size_t i = 0; i < std::size(values[cell]); ++i) {
+            function(values[cell][i], 100 * id + i);
+          }
+          function(layer.template var<Number>()[cell], 100 * id + 50);
+        }
+      });
+      ++index;
+    }
   }
 };
 
@@ -209,7 +303,7 @@ TEST_CASE("IO/Checkpoint: a checkpoint states what its data rely on" * doctest::
   reader.openGroup("checkpoint");
   CHECK(reader.readAttributeScalar<std::size_t>("__version") == CheckpointManager::FormatVersion);
   CHECK(reader.readAttributeScalar<double>("__time") == 0.25);
-  CHECK(reader.readAttributeString("__config") == configName(configValue(defaultConfig())));
+  CHECK(reader.readAttributeString("__config") == configName(configValue(base())));
   CHECK(reader.readAttributeScalar<std::size_t>("__simulations") == 6);
   CHECK(reader.readAttributeScalar<std::size_t>("__padding") == Vectorsize);
   CHECK(reader.readAttributeScalar<std::size_t>("__friction_law") == 16);
@@ -225,6 +319,104 @@ TEST_CASE("IO/Checkpoint: a checkpoint states what its data rely on" * doctest::
   reader.closeGroup();
   reader.closeGroup();
   reader.closeFile();
+}
+
+TEST_CASE("IO/Checkpoint: the cells of several configurations restart in their own" *
+          doctest::test_suite("io")) {
+  using namespace checkpointtest;
+  const auto other = anotherConfig();
+  if (!other.has_value()) {
+    MESSAGE("The build has one configuration only.");
+    return;
+  }
+  const std::vector<ConfigId> configs{base(), other.value()};
+  const io::TempDir dir;
+
+  RunOfConfigs before(configs, {{3}, {5, 8}, {}, {11}, {2}, {}, {9, 4}, {}});
+  before.forEachValue([](auto& value, std::size_t expected) { value = expected; });
+  writeCheckpoint(before.manager, dir);
+
+  SUBCASE("in other layers and another order") {
+    RunOfConfigs after(configs, {{8, 11}, {}, {3, 5}, {}, {}, {4}, {2}, {9}});
+    CHECK(after.manager.loadCheckpoint(checkpointFile(dir)) == 0.25);
+    std::size_t count = 0;
+    after.forEachValue([&](const auto& value, std::size_t expected) {
+      CHECK(value == expected);
+      ++count;
+    });
+    CHECK(count == 4 * (configValue(configs[0]).convergenceOrder + 1) +
+                       3 * (configValue(configs[1]).convergenceOrder + 1));
+  }
+  SUBCASE("which each have a group") {
+    seissol::io::reader::file::Hdf5Reader reader(MPI_COMM_SELF);
+    reader.openFile(checkpointFile(dir));
+    reader.openGroup("checkpoint");
+    const auto first = configName(configValue(configs[0]));
+    const auto second = configName(configValue(configs[1]));
+    CHECK(reader.readAttributeString("__config") == first + ";" + second);
+    CHECK_FALSE(reader.hasEntry("cells"));
+    reader.openGroup(first);
+    reader.openGroup("cells");
+    CHECK(reader.readData<std::size_t>("__ids") == std::vector<std::size_t>{3, 5, 8, 11});
+    reader.closeGroup();
+    reader.closeGroup();
+    reader.openGroup(second);
+    reader.openGroup("cells");
+    CHECK(reader.readData<std::size_t>("__ids") == std::vector<std::size_t>{2, 9, 4});
+    reader.closeGroup();
+    reader.closeGroup();
+    reader.closeGroup();
+    reader.closeFile();
+  }
+}
+
+TEST_CASE("IO/Checkpoint: a cell restarts in a companion of its configuration as well" *
+          doctest::test_suite("io")) {
+  using namespace checkpointtest;
+  std::vector<ConfigId> configs{base()};
+  for (const auto variant : {OperatorVariant::Curved, OperatorVariant::Nodal}) {
+    if (const auto companion = findCompanion(base(), variant); companion.has_value()) {
+      configs.push_back(companion.value());
+    }
+  }
+  if (configs.size() == 1) {
+    MESSAGE("The build has no companions.");
+    return;
+  }
+  const io::TempDir dir;
+
+  // the cells of the companions left are in the last layers
+  std::vector<std::vector<std::size_t>> layers{{3}, {5, 8}, {}, {11}, {2}, {}, {9, 4}, {}};
+  layers.resize(4 * configs.size());
+  RunOfConfigs before(configs, layers);
+  before.forEachValue([](auto& value, std::size_t expected) { value = expected; });
+  writeCheckpoint(before.manager, dir);
+
+  SUBCASE("in any of them") {
+    std::vector<std::vector<std::size_t>> others{{8, 2}, {}, {9, 5}, {}, {}, {4, 3}};
+    others.resize(4 * configs.size());
+    others.back() = {11};
+    RunOfConfigs after(configs, others);
+    CHECK(after.manager.loadCheckpoint(checkpointFile(dir)) == 0.25);
+    std::size_t count = 0;
+    after.forEachValue([&](const auto& value, std::size_t expected) {
+      CHECK(value == expected);
+      ++count;
+    });
+    CHECK(count == 7 * (configValue(base()).convergenceOrder + 1));
+  }
+  SUBCASE("with the data of all in one group") {
+    seissol::io::reader::file::Hdf5Reader reader(MPI_COMM_SELF);
+    reader.openFile(checkpointFile(dir));
+    reader.openGroup("checkpoint");
+    CHECK(reader.readAttributeString("__config") == configName(configValue(base())));
+    reader.openGroup("cells");
+    CHECK(reader.readData<std::size_t>("__ids") == std::vector<std::size_t>{3, 5, 8, 11, 2, 9, 4});
+    CHECK(reader.readData<int>("number") == std::vector<int>{350, 550, 850, 1150, 250, 950, 450});
+    reader.closeGroup();
+    reader.closeGroup();
+    reader.closeFile();
+  }
 }
 
 TEST_CASE("IO/Checkpoint: a restart in another configuration is warned about" *

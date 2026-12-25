@@ -7,8 +7,6 @@
 
 #include "Checkpoint.h"
 
-#include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/ConfigRegistry.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/Common.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -20,13 +18,10 @@
 namespace seissol::solver {
 
 void registerCellCheckpoint(io::instance::checkpoint::CheckpointManager& manager,
-                            LTS::Storage& storage,
-                            ConfigId config) {
+                            LTS::Storage& storage) {
   manager.registerData<LTS::Dofs>("dofs", storage);
-  dispatchConfig(config, [&](auto cfg) {
-    if constexpr (kernels::size<tensor::Qane<decltype(cfg)>>() > 0) {
-      manager.registerData<LTS::DofsAne>("dofsAne", storage);
-    }
+  manager.registerData<LTS::DofsAne>("dofsAne", storage, [](auto cfg) {
+    return kernels::size<tensor::Qane<decltype(cfg)>>() > 0;
   });
   // the time integrals of the unknowns, if the output integrates them
   if (storage.info<LTS::Integrals>().mask == initializer::LayerMask(Ghost)) {
