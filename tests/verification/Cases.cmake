@@ -1175,6 +1175,21 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# Receivers at the vertices and on the edges of the faces of the fault: each belongs to one of the
+# faces there, on whichever ranks these are, and to the same one on any number of ranks.
+foreach (ranks 1 4)
+  seissol_add_rupture(NAME rupture-lsw-edges-mpi${ranks} FL 16 FAULT fault-lsw.yaml RANKS ${ranks}
+                      SET "Pickpoint.PPFileName='faultreceiver-edges.dat'"
+                      FILES faultreceiver-edges.dat NO_SNAPSHOT
+                      LABELS mpi)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-rupture-lsw-edges-mpi4
+    REFERENCE rupture-lsw-edges-mpi1
+    CANDIDATE rupture-lsw-edges-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr")
+
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.

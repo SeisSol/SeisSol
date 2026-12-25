@@ -98,6 +98,10 @@ same problem in another form:
    The energy output sums over the cells and the faces of a rank and then
    over the ranks: on another number of ranks or threads, in another order.
 
+``bitwise-rupture-lsw-edges-mpi4``
+   Receivers at the vertices and on the edges of the faces of a fault belong to the same
+   faces on four ranks as on one, although several ranks hold faces there.
+
 ``bitwise-*-restart``, ``bitwise-interaction-restart-*``
    A run continued from a checkpoint is the run without it, bit for bit, with
    a fault and without one; with rate and state and thermal pressurization, the
