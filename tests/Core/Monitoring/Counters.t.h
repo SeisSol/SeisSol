@@ -107,6 +107,57 @@ TEST_CASE("Counters over a stretch of the run" * doctest::test_suite("monitoring
   }
 }
 
+TEST_CASE("Counters that take long to read" * doctest::test_suite("monitoring")) {
+  const auto ranks = seissol::Mpi::mpi.size();
+  monitoring::Counters counters;
+  double amount = 0.0;
+  int reads = 0;
+  const auto quick =
+      counters.add(monitoring::CounterInfo{.name = "quick", .rateName = "quickPerSecond"},
+                   [&] { return monitoring::CounterValue{.amount = amount, .time = {}}; });
+  const auto slow = counters.add(
+      monitoring::CounterInfo{.name = "slow", .rateName = "slowPerSecond", .readTime = 0.01}, [&] {
+        ++reads;
+        return monitoring::CounterValue{.amount = amount, .time = {}};
+      });
+  CHECK(counters.shortestStretch(quick) == 0.0);
+  CHECK(counters.shortestStretch(slow) == doctest::Approx(1.0));
+
+  // without a stretch, all are read
+  const auto first = counters.snapshot(0.0);
+  CHECK(reads == 1);
+
+  // a stretch long enough, one too short, and one long enough that begins without a value
+  amount = 2.0;
+  const auto second = counters.snapshot(2.0, 2.0);
+  CHECK(reads == 2);
+  amount = 3.0;
+  auto third = counters.snapshot(2.5, 0.5);
+  CHECK(reads == 2);
+  CHECK_FALSE(third.values[slow].has_value());
+  amount = 6.0;
+  const auto fourth = counters.snapshot(4.5, 2.0);
+  CHECK(reads == 3);
+
+  const auto totals =
+      counters.reduce({{&first, &second}, {&second, &third}, {&third, &fourth}, {&first, &fourth}});
+  CHECK(totals[0].amounts[slow] == doctest::Approx(2.0 * ranks));
+  CHECK_FALSE(totals[1].counted(slow));
+  CHECK_FALSE(totals[2].counted(slow));
+  // the short stretch is part of what they counted in all
+  CHECK(totals[3].amounts[slow] == doctest::Approx(6.0 * ranks));
+  for (const auto& total : totals) {
+    CHECK(total.contributors[quick] == ranks);
+  }
+
+  // what is missing is read afterwards, and nothing else
+  amount = 7.0;
+  counters.complete(third);
+  CHECK(reads == 4);
+  CHECK(third.values[slow].value().amount == 7.0);
+  CHECK(third.values[quick].value().amount == 3.0);
+}
+
 TEST_CASE("The FLOP counter registers its totals as counters" * doctest::test_suite("monitoring")) {
   monitoring::FlopCounter flops;
   monitoring::Counters counters;
