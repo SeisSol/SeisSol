@@ -855,6 +855,38 @@ foreach (pair
       SET ${SEISSOL_ZERO_STATE}
       EXPECT_ZERO
       LABELS "null;interaction")
+  # A boundary that mirrors the traction is a free surface, as the outer faces of mat48 are. Where
+  # the two media have different quantities, the file of the condition states the terms of both, and
+  # each cell takes those of its own.
+  set(free "")
+  if (media MATCHES "^(solid-fluid|fluid-solid)$")
+    set(free solid-fluid)
+  elseif (media MATCHES "^(solid-poro|poro-solid)$")
+    set(free solid-poro)
+  elseif (media MATCHES "^(poro-fluid|fluid-poro)$")
+    set(free poro-fluid)
+  endif()
+  if (free)
+    set(tolerance 1e-9)
+    if (snapshot)
+      set(tolerance 1e-4)
+    endif()
+    string(REPLACE "MESH;mat48" "MESH;mat48-dirichlet" mirrored "${interaction}")
+    seissol_add_minitest(
+        NAME interaction-dirichlet-${near}-${far}
+        ${mirrored} "equations.BoundaryFileName='boundary-free-${free}.yaml'"
+        FILES boundary-free-${free}.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;interaction")
+    seissol_add_comparison(
+        NAME identity-interaction-dirichlet-${near}-${far}
+        REFERENCE interaction-${near}-${far}
+        CANDIDATE interaction-dirichlet-${near}-${far}
+        TOLERANCE ${tolerance}
+        SCALE column
+        LABELS "identity;interaction")
+  endif()
   # A checkpoint holds the cells of both configurations, here of two ranks; of one rank for a medium
   # in two orders, whose planar wave takes the material of the first cell on a rank.
   string(REGEX REPLACE "-.*" "" medium ${near})
@@ -876,6 +908,18 @@ foreach (pair
       TOLERANCE 0
       LABELS "bitwise;interaction;restart")
 endforeach()
+
+# a term of a boundary condition that no medium of the run has is an error, here the one of a fluid
+seissol_add_minitest(
+    NAME reject-box48-dirichlet-term
+    MESH box48-dirichlet
+    PARAMETERS wave.par
+    STEPS 1
+    SET "equations.BoundaryFileName='boundary-free-solid-fluid.yaml'"
+    FILES boundary-free-solid-fluid.yaml
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "map_pprime_pprime, but no medium of the run has such a term"
+    LABELS "smoke")
 
 # Such a run restarts in the same configurations only, and each cell in the one that it had: neither
 # in one of the two, nor with the two exchanged.
