@@ -69,10 +69,12 @@ set(SEISSOL_SNAPSHOT_TOLERANCE_DOUBLE 0 CACHE STRING
 set(SEISSOL_SNAPSHOT_TOLERANCE_SINGLE 0 CACHE STRING
     "Largest relative deviation from the snapshot references, single precision")
 
-# 2^-14 s. It lies below the CFL limit of every mini mesh up to order 8 for
-# the materials in cases/, with a margin of at least 1.26, so the cap in
-# FixTimeStep is what sets the step. Being a power of two, it also keeps
-# N * dt and the accumulated time exact; the runner insists on both.
+# 2^-14 s. It lies below the CFL limit of every mini mesh of straight cells up
+# to order 8 for the materials in cases/, with a margin of at least 1.26, so the
+# cap in FixTimeStep is what sets the step; on one of curved cells, the cases of
+# the orders 7 and 8 take half of it (see seissol_add_minitest). Being a power
+# of two, it also keeps N * dt and the accumulated time exact; the runner
+# insists on both.
 set(SEISSOL_MINITEST_TIMESTEP 6.103515625e-05)
 
 # The band of frequencies over which an anelastic build fits the quality
@@ -370,6 +372,9 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # on top of SET; EXPECT_FAILURE then concerns the restart. Its identity with
 # the case run without a restart is tested directly, so it gets no snapshot.
 #
+# Without a TIMESTEP, a case takes SEISSOL_MINITEST_TIMESTEP, and one on a mesh of
+# curved cells in the order 7 or 8 half of it and twice as many STEPS.
+#
 # A case with LTS steps locally, at the rate 2, as its cells' CFL limits let
 # them: TIMESTEP then samples the volume receivers and, with STEPS, sets the
 # end time, and the run has to put the cells in more than one cluster.
@@ -403,6 +408,14 @@ function(seissol_add_minitest)
   endif()
   if (NOT MT_TIMESTEP)
     set(MT_TIMESTEP ${SEISSOL_MINITEST_TIMESTEP})
+    if (MT_MESH MATCHES "-bent$" AND "${SEISSOL_VERIFICATION_CONFIG};${MT_SET}" MATCHES "-o[78]-")
+      set(MT_TIMESTEP 3.0517578125e-05)
+      foreach (count MT_STEPS MT_RESTART)
+        if (${count})
+          math(EXPR ${count} "2 * ${${count}}")
+        endif()
+      endforeach()
+    endif()
   endif()
   if (NOT MT_MATERIAL)
     set(MT_MATERIAL "material-{equations}.yaml")
