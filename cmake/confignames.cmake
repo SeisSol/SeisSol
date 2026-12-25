@@ -69,10 +69,10 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # of one simulation share their order.
 #
 # ci-companions: what the CPU CI builds with the companions of its configurations (MATERIAL_NODAL and
-# CURVILINEAR): the six materials, each once, in the orders 3 and 4 and in both precisions, which
-# makes 18 configurations with the companions, as many as ci-cpu has. A material that varies in a
-# cell and curved cells run the same code in every order; the low ones keep the build as short as
-# that of ci-cpu. Two materials of order 4 are among the solids and the fluids, as the exact waves
+# CURVILINEAR): the six materials, each once, in the orders 3 and 4 and in both precisions, and four
+# fused simulations, which makes 21 configurations with the companions. A material that varies in a
+# cell and curved cells run the same code in every order; the low ones keep the build about as short
+# as that of ci-cpu. Two materials of order 4 are among the solids and the fluids, as the exact waves
 # through the face between two media ask for (matched-* in tests/verification/Cases.cmake).
 #
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
@@ -130,7 +130,8 @@ set(SEISSOL_CONFIG_SET_ci-companions
   anisotropic-o3-f64
   poroelastic-o3-f64
   viscoelastic-m3-o4-f32
-  viscoacoustic-m3-o4-f32)
+  viscoacoustic-m3-o4-f32
+  elastic-o3-f64-s4)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})
