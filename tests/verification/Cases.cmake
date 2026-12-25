@@ -243,7 +243,8 @@ seissol_add_minitest(
 
 # The free surface with gravity on a fluid. One that attenuates, with quality factors as good as
 # infinite (material-ocean.yaml), has to move as the one without attenuation: that of the
-# configuration of the same order and precision, where the build has it.
+# configuration of the same order, in the same precision or, if the build has none, in double
+# precision.
 set(SEISSOL_GRAVITY_BOX
     MESH box6-fsg
     PARAMETERS wave.par
@@ -259,8 +260,11 @@ seissol_add_minitest(
     NAME gravity-box6
     ${SEISSOL_GRAVITY_BOX}
     REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic")
-if (SEISSOL_VERIFICATION_CONFIG MATCHES "^visco(elastic|acoustic)-m[0-9]+(-.*)$")
-  set(lossless ${CMAKE_MATCH_1}${CMAKE_MATCH_2})
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^visco(elastic|acoustic)-m[0-9]+-(o[0-9]+)-(f[0-9]+)(.*)$")
+  set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-${CMAKE_MATCH_3}${CMAKE_MATCH_4})
+  if (NOT lossless IN_LIST SEISSOL_CONFIG_NAMES)
+    set(lossless ${CMAKE_MATCH_1}-${CMAKE_MATCH_2}-f64${CMAKE_MATCH_4})
+  endif()
   seissol_add_minitest(
       NAME gravity-box6-lossless
       ${SEISSOL_GRAVITY_BOX}
