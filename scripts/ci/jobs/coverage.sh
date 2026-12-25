@@ -31,11 +31,13 @@ build)
   # of the verification tests come from another environment, which this one deviates from by
   # rounding, as the CPU CI (scripts/compile/compile-variants.yaml). The verification cases run in
   # the first configuration only, since in this unoptimized build, the ones of all configurations
-  # would take hours; the CPU CI runs them all.
+  # would take hours; the CPU CI runs them all. They get more time than elsewhere: on some of the
+  # runners, unoptimized code takes four times as long as on others.
   cmake .. -GNinja -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX:-/opt/seissol}" -DGEMM_TOOLS_LIST=none \
     -DNETCDF=OFF -DCOVERAGE=ON -DTESTING=ON -DTESTING_GENERATED=ON -DHOST_ARCH=hsw \
     -DCMAKE_BUILD_TYPE=Debug -DCONFIGS=ci-cpu -DGRAPH_PARTITIONING_LIBS=ptscotch \
-    -DSEISSOL_SNAPSHOT_TOLERANCE_DOUBLE=1e-9 -DSEISSOL_VERIFICATION_CONFIGS=first
+    -DSEISSOL_SNAPSHOT_TOLERANCE_DOUBLE=1e-9 -DSEISSOL_VERIFICATION_CONFIGS=first \
+    -DSEISSOL_MINITEST_TIMEOUT=900
   ninja
   ;;
 coverage)
