@@ -69,8 +69,10 @@ TEST_CASE("Patches of the smallest time cluster" * doctest::test_suite("initiali
   CHECK(patches[1].weight == 40);
   CHECK_FALSE(patches[1].rupture);
 
-  // half of the weight each, and two configurations and faces of dynamic rupture on every rank
-  CHECK(sharedCost(patches, 2, {.layer = 1000}) == doctest::Approx(3075));
+  // two configurations and faces of dynamic rupture
+  CHECK(layersOf(patches) == 3);
+  CHECK(layersOf({patches[1]}) == 1);
+  CHECK(layersOf({}) == 0);
 }
 
 TEST_CASE("The cells around the patches of the smallest time cluster" *

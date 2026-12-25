@@ -20,6 +20,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <mpi.h>
 #include <numeric>
@@ -39,7 +40,7 @@ constexpr int NoPatch = -1;
 
 /// what a reserved rank pays for each rank next to its patches, in steps of a layer of the cells
 /// around them
-constexpr double NeighborCost = 0.6;
+constexpr double NeighborCost = 0.35;
 
 /// the elements of all ranks, one rank after the other
 template <typename T>
@@ -202,22 +203,35 @@ std::size_t ClusterPlacement::countReserved(double totalWeight) const {
   if (settings_.reservedRanks.has_value()) {
     return std::min(settings_.reservedRanks.value(), ranks / 2);
   }
-  // As few as possible, but for each of them to have clearly less to compute than the other ranks:
-  // its many small kernels leave the device idle in between, and in the end all ranks wait for it.
-  constexpr double Occupied = 0.75;
-  const auto most = std::max<std::size_t>(1, ranks / 4);
-  const placement::StepCosts costs{.layer = stepWeight(0)};
-  auto others = totalWeight;
+  double small = 0;
   for (const auto& patch : patches_) {
-    others -= patch.weight;
+    small += patch.weight;
   }
+  // none, if even a quarter of the ranks had more cells to compute than the other ones
+  const auto most = std::max<std::size_t>(1, ranks / 4);
+  if (small / static_cast<double>(most) >
+      (totalWeight - small) / static_cast<double>(ranks - most)) {
+    return 0;
+  }
+  // In the end, all ranks wait for the one that takes the longest, be it one of these or one of the
+  // others: as few as possible, but so many that more of them would hardly make a difference. How
+  // many ranks are next to each of them, only the partitioner decides. In runs of an earthquake,
+  // each of the others was next to one or two of them.
+  constexpr double Hardly = 1.05;
+  constexpr double NextTo = 1.5;
+  const auto steps = stepWeight(0) * static_cast<double>(placement::layersOf(patches_));
+  std::vector<double> longest;
+  longest.reserve(most);
   for (std::size_t count = 1; count <= most; ++count) {
-    if (placement::sharedCost(patches_, count, costs) <=
-        Occupied * others / static_cast<double>(ranks - count)) {
-      return count;
-    }
+    const auto rest = static_cast<double>(ranks - count);
+    const auto shared = small + (NextTo * rest * NeighborCost * stepWeight(1));
+    longest.push_back(
+        std::max(steps + (shared / static_cast<double>(count)), (totalWeight - small) / rest));
   }
-  return 0;
+  const auto least = *std::ranges::min_element(longest);
+  const auto enough =
+      std::ranges::find_if(longest, [&](double cost) { return cost <= Hardly * least; });
+  return static_cast<std::size_t>(std::distance(longest.begin(), enough)) + 1;
 }
 
 void ClusterPlacement::findNeighbors(PUML::TETPartitionGraph& graph,
