@@ -35,7 +35,9 @@ add_library(seissol-timestepping OBJECT
     Halo/CommunicationManager.cpp
     Halo/GhostCluster.cpp
     Halo/HaloCheck.cpp
+    Halo/HaloMessages.cpp
     Halo/Mpi/MpiHaloTransport.cpp
+    Halo/Mpi/MpiRequestPool.cpp
     Halo/Mpi/StagedMpiHaloTransport.cpp
     Halo/TaskHaloTransport.cpp
     HaloTransportFactory.cpp

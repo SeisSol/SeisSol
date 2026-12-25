@@ -11,6 +11,7 @@
 #include "Core/Parallel/Helper.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Halo/HaloTransport.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 
 #include <memory>
 
@@ -49,6 +50,7 @@ class HaloTransportFactory {
   private:
   DataTransferMode mode_;
   bool persistent_;
+  MpiRequestPool requests_;
   std::unique_ptr<TaskHaloEngine> taskEngine_;
 };
 

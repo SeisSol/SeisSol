@@ -42,7 +42,7 @@ HaloTransportFactory::~HaloTransportFactory() = default;
 std::unique_ptr<HaloTransport> HaloTransportFactory::create(const RemoteClusterPair& regions) {
 #ifdef ACL_DEVICE
   if (mode_ == DataTransferMode::CopyInCopyOutHost) {
-    return std::make_unique<StagedMpiHaloTransport>(regions, persistent_);
+    return std::make_unique<StagedMpiHaloTransport>(regions, persistent_, requests_);
   }
 #endif
   if (mode_ != DataTransferMode::Direct) {
@@ -53,10 +53,10 @@ std::unique_ptr<HaloTransport> HaloTransportFactory::create(const RemoteClusterP
   if (taskEngine_ != nullptr) {
     // the exchanges become tasks of the task graph on the host
     return std::make_unique<TaskHaloTransport>(
-        std::make_unique<MpiHaloTransport>(regions, persistent_), *taskEngine_);
+        std::make_unique<MpiHaloTransport>(regions, persistent_, requests_), *taskEngine_);
   }
 #endif
-  return std::make_unique<MpiHaloTransport>(regions, persistent_);
+  return std::make_unique<MpiHaloTransport>(regions, persistent_, requests_);
 }
 
 } // namespace seissol::solver

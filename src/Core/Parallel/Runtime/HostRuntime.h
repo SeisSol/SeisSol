@@ -189,9 +189,9 @@ class HostRuntime {
   [[nodiscard]] char* sharedToken() { return &shared_; }
 
   /**
-   * The address that stands for what the neighbor `index` (in the order of observe()) shares.
+   * The addresses that stand for what each of the neighbors shares, in the order of observe().
    */
-  [[nodiscard]] const char* neighborToken(std::size_t index) const { return neighbors_.at(index); }
+  [[nodiscard]] const std::vector<const char*>& neighborTokens() const { return neighbors_; }
 
   /**
    * Runs the work of an action: right away, or with a task graph as a task after the work before it

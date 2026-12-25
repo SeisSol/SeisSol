@@ -21,6 +21,7 @@
 #include "Compute/ClusterClock.t.h"
 #include "Halo/GhostCluster.t.h"
 #include "Halo/HaloCheck.t.h"
+#include "Halo/HaloMessages.t.h"
 #include "Halo/TaskHaloTransport.t.h"
 #include "Layout/CellTimestep.t.h"
 #include "Layout/LtsSetup.t.h"

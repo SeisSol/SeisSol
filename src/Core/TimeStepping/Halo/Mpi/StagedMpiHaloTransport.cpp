@@ -13,6 +13,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Halo/Mpi/MpiHaloTransport.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 
 #include <Device/device.h>
 #include <cstddef>
@@ -22,12 +23,13 @@
 
 namespace seissol::solver {
 
-StagedMpiHaloTransport::StagedMpiHaloTransport(const RemoteClusterPair& regions, bool persistent)
-    : regions_(regions), persistent_(persistent), sendRequests_(regions.copy.size()),
-      recvRequests_(regions.ghost.size()), hostCopyRegions_(regions.copy.size()),
-      hostGhostRegions_(regions.ghost.size()), copyStreams_(regions.copy.size()),
-      ghostStreams_(regions.ghost.size()),
-      receiveStates_(regions.ghost.size(), ReceiveState::RequiresMpiTesting) {
+StagedMpiHaloTransport::StagedMpiHaloTransport(const RemoteClusterPair& regions,
+                                               bool persistent,
+                                               MpiRequestPool& requests)
+    : regions_(regions), persistent_(persistent), requests_(requests),
+      sendRequests_(regions.copy.size()), recvRequests_(regions.ghost.size()),
+      hostCopyRegions_(regions.copy.size()), hostGhostRegions_(regions.ghost.size()),
+      copyStreams_(regions.copy.size()), ghostStreams_(regions.ghost.size()) {
   for (std::size_t region = 0; region < regions_.copy.size(); ++region) {
     copyStreams_[region] = device_.api().createStream();
     hostCopyRegions_[region] = device_.api().allocPinnedMem(
@@ -85,18 +87,7 @@ void StagedMpiHaloTransport::startSend() {
   while (!copying.empty()) {
     for (auto region = copying.begin(); region != copying.end();) {
       if (device_.api().isStreamWorkDone(copyStreams_[*region])) {
-        if (persistent_) {
-          MPI_Start(sendRequests_.data() + *region);
-        } else {
-          MPI_Isend(hostCopyRegions_[*region],
-                    static_cast<int>(regions_.copy[*region].size),
-                    Mpi::precisionToMpiType(regions_.copy[*region].datatype),
-                    regions_.copy[*region].rank,
-                    regions_.copy[*region].tag,
-                    seissol::Mpi::mpi.comm(),
-                    sendRequests_.data() + *region);
-        }
-        sendQueue_.push_back(*region);
+        send(*region);
         region = copying.erase(region);
       } else {
         ++region;
@@ -105,14 +96,36 @@ void StagedMpiHaloTransport::startSend() {
   }
 }
 
+void StagedMpiHaloTransport::send(std::size_t region) {
+  if (persistent_) {
+    MPI_Start(sendRequests_.data() + region);
+  } else {
+    MPI_Isend(hostCopyRegions_[region],
+              static_cast<int>(regions_.copy[region].size),
+              Mpi::precisionToMpiType(regions_.copy[region].datatype),
+              regions_.copy[region].rank,
+              regions_.copy[region].tag,
+              seissol::Mpi::mpi.comm(),
+              sendRequests_.data() + region);
+  }
+  sendQueue_.push_back(region);
+  requests_.add(sendRequests_[region], [this, region] {
+    traceRegion({.clusters = &regions_.copy, .send = true, .begin = sendBegin_}, region);
+    sendQueue_.remove(region);
+  });
+}
+
 bool StagedMpiHaloTransport::testSend() {
-  const RegionTrace trace{.clusters = &regions_.copy, .send = true, .begin = sendBegin_};
-  return testRequests(sendRequests_, sendQueue_, &trace);
+  if (!sendQueue_.empty()) {
+    requests_.look(sendLook_);
+  }
+  return sendQueue_.empty();
 }
 
 void StagedMpiHaloTransport::startReceive() {
   receiveBegin_ = regionTraceBegin();
-  if (persistent_) {
+  // (some MPIs take the null array of no requests for an invalid one; e.g. Open MPI 5)
+  if (persistent_ && !recvRequests_.empty()) {
     MPI_Startall(static_cast<int>(recvRequests_.size()), recvRequests_.data());
   }
   for (std::size_t region = 0; region < regions_.ghost.size(); ++region) {
@@ -125,46 +138,27 @@ void StagedMpiHaloTransport::startReceive() {
                 seissol::Mpi::mpi.comm(),
                 recvRequests_.data() + region);
     }
-    receiveStates_[region] = ReceiveState::RequiresMpiTesting;
     receiveQueue_.push_back(region);
+    requests_.add(recvRequests_[region], [this, region] {
+      traceRegion({.clusters = &regions_.ghost, .send = false, .begin = receiveBegin_}, region);
+      device_.api().copyToAsync(regions_.ghost[region].data,
+                                hostGhostRegions_[region],
+                                regions_.ghost[region].size *
+                                    sizeOfRealType(regions_.ghost[region].datatype),
+                                ghostStreams_[region]);
+      receiveQueue_.remove(region);
+      arrivedQueue_.push_back(region);
+    });
   }
 }
 
 bool StagedMpiHaloTransport::testReceive() {
-  for (auto region = receiveQueue_.begin(); region != receiveQueue_.end();) {
-    switch (receiveStates_[*region]) {
-    case ReceiveState::RequiresMpiTesting: {
-      int testSuccess = 0;
-      MPI_Test(recvRequests_.data() + *region, &testSuccess, MPI_STATUS_IGNORE);
-      if (testSuccess != 0) {
-        traceRegion(RegionTrace{.clusters = &regions_.ghost, .send = false, .begin = receiveBegin_},
-                    *region);
-        device_.api().copyToAsync(regions_.ghost[*region].data,
-                                  hostGhostRegions_[*region],
-                                  regions_.ghost[*region].size *
-                                      sizeOfRealType(regions_.ghost[*region].datatype),
-                                  ghostStreams_[*region]);
-        receiveStates_[*region] = ReceiveState::RequiresCopyTesting;
-      }
-      ++region;
-      break;
-    }
-    case ReceiveState::RequiresCopyTesting: {
-      if (device_.api().isStreamWorkDone(ghostStreams_[*region])) {
-        receiveStates_[*region] = ReceiveState::Ready;
-        region = receiveQueue_.erase(region);
-      } else {
-        ++region;
-      }
-      break;
-    }
-    case ReceiveState::Ready: {
-      region = receiveQueue_.erase(region);
-      break;
-    }
-    }
+  if (!receiveQueue_.empty()) {
+    requests_.look(receiveLook_);
   }
-  return receiveQueue_.empty();
+  arrivedQueue_.remove_if(
+      [&](std::size_t region) { return device_.api().isStreamWorkDone(ghostStreams_[region]); });
+  return receiveQueue_.empty() && arrivedQueue_.empty();
 }
 
 std::string StagedMpiHaloTransport::describe() const {

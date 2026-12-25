@@ -24,8 +24,10 @@ Each process runs a set of *clusters*, each taking steps of its own size (local 
 
 - a *cell cluster* integrates the cells of one time cluster and one layer (interior or copy);
 - a *face cluster* computes the dynamic rupture faces of one time cluster and layer;
-- a *ghost cluster* stands in for one time cluster of the neighboring processes next to a copy layer,
-  and decides when the halo data gets sent and received.
+- a *ghost cluster* stands in for one time cluster of the neighboring processes next to the copy layers
+  of one time cluster, and decides when the halo data gets sent and received. What goes from one time
+  cluster to another one on a neighboring process is a single message, also where the cells of several
+  configurations write or read it (one for each kind of floating-point numbers they compute with).
 
 A step consists of a prediction and a correction.
 A cluster may take a step once its neighbors have provided the data it needs,

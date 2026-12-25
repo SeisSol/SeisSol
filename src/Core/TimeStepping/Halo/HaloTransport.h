@@ -12,6 +12,7 @@
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 
 #include <string>
+#include <vector>
 
 namespace seissol::solver {
 
@@ -29,8 +30,8 @@ struct ExchangeInterval {
 };
 
 /**
- * Moves the halo data between the copy layer of one time cluster and the ghost layer of one remote
- * time cluster: the copy regions go out, the ghost regions come in.
+ * Moves the halo data between the copy layers of one time cluster and the ghost layers of one
+ * remote time cluster: the copy regions go out, the ghost regions come in.
  *
  * Sending and receiving are independent of each other. Each of them is in flight at most once at a
  * time; it is started, and then tested until it has completed. When and how often that happens is
@@ -87,16 +88,16 @@ class HaloTransport {
   [[nodiscard]] virtual ActorEvent latestEvent() const { return {}; }
 
   /**
-   * Starts sending once the work behind the event has completed on the device (for stream-ordered
-   * transports, which keep the event until then; the others start right away).
+   * Starts sending once the work behind the events has completed on the device (for stream-ordered
+   * transports, which keep the events until then; the others start right away).
    */
-  virtual void startSendAfter(const ActorEvent& /*event*/) { startSend(); }
+  virtual void startSendAfter(const std::vector<ActorEvent>& /*events*/) { startSend(); }
 
   /**
-   * Starts receiving once the work behind the event has completed on the device (for
-   * stream-ordered transports, which keep the event until then; the others start right away).
+   * Starts receiving once the work behind the events has completed on the device (for
+   * stream-ordered transports, which keep the events until then; the others start right away).
    */
-  virtual void startReceiveAfter(const ActorEvent& /*event*/) { startReceive(); }
+  virtual void startReceiveAfter(const std::vector<ActorEvent>& /*events*/) { startReceive(); }
 
   /**
    * Announces the exchanges up to the next synchronization point, before the first of them.
@@ -109,11 +110,11 @@ class HaloTransport {
   virtual void finalize() {}
 
   /**
-   * The addresses that stand for the copy layer and for the ghost layer in the dependencies of the
-   * tasks of the host (see parallel::runtime::HostRuntime), for transports that run in a task
-   * graph.
+   * The addresses that stand for each of the copy layers and for the ghost layers in the
+   * dependencies of the tasks of the host (see parallel::runtime::HostRuntime), for transports that
+   * run in a task graph.
    */
-  virtual void setHostTokens(const char* /*copy*/, char* /*ghost*/) {}
+  virtual void setHostTokens(const std::vector<const char*>& /*copies*/, char* /*ghost*/) {}
 
   /**
    * The transport that moves the data, without what schedules its operations (e.g. the tasks of a
