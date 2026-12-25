@@ -248,11 +248,11 @@ TEST_CASE_TEMPLATE("What a source raises the stress by, in the quantities of a c
   }
   const auto moment = rates;
 
-  MaterialT material{};
   if constexpr (MaterialT::Type == model::MaterialType::Damage) {
     // the strain whose undamaged stress is the moment; nothing else changes
     constexpr double Lambda = 3.0e10;
     constexpr double Mu = 2.5e10;
+    MaterialT material{};
     material.lambda0 = Lambda;
     material.mu0 = Mu;
     seissol::sourceterm::stressToQuantities<Cfg>(material, rates.data());
@@ -268,7 +268,7 @@ TEST_CASE_TEMPLATE("What a source raises the stress by, in the quantities of a c
       CHECK(rates[i] == moment[i]);
     }
   } else {
-    seissol::sourceterm::stressToQuantities<Cfg>(material, rates.data());
+    seissol::sourceterm::stressToQuantities<Cfg>(MaterialT{}, rates.data());
     for (std::size_t i = 0; i < rates.size(); ++i) {
       CAPTURE(i);
       CHECK(rates[i] == moment[i]);
