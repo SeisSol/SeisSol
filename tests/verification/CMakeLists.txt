@@ -367,7 +367,7 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [AT_MOST column:bound ...]
 #                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
-#                      [OUTPUT_POINTS degree] [LABELS label ...])
+#                      [OUTPUT_POINTS degree] [SOURCES digits] [LABELS label ...])
 #
 # ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
 # and off the fault, to exceed a threshold and to stay within a bound.
@@ -407,12 +407,16 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # A case with OUTPUT_POINTS takes volume receivers at points of the outputs of
 # the wave field and of the free surface instead of those of receiver.dat (see
 # seissol_add_output_check, which sets up such cases).
+#
+# A case with SOURCES has a point source, a force and a moment, in every cell of
+# the media whose digits these are, the last ones of the groups of its mesh; the
+# check `balance` then holds the momentum against the impulse of the forces.
 # ---------------------------------------------------------------------------
 
 function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH;RING"
-      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
+      "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS;SOURCES"
       "REQUIRE;SET;ENV;FILES;CONFIG_MAP;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
@@ -492,6 +496,9 @@ function(seissol_add_minitest)
   endif()
   if (MT_OUTPUT_POINTS)
     list(APPEND arguments --output-points ${MT_OUTPUT_POINTS})
+  endif()
+  if (MT_SOURCES)
+    list(APPEND arguments --sources ${MT_SOURCES})
   endif()
   # the band of frequencies an anelastic build fits its mechanisms to
   list(APPEND arguments --set-anelastic "equations.FreqCentral=${SEISSOL_ANELASTIC_CENTRAL}"

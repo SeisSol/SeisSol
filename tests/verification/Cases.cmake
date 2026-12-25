@@ -925,6 +925,18 @@ seissol_add_comparison(
     SIMULATIONS ${SEISSOL_COPIES_SECOND}
     LABELS "bitwise;source;copies")
 
+# a source of every cell, in each material and in the companions of its configurations
+seissol_add_with_companions(
+    NAME source-periodic162
+    MESH periodic162
+    PARAMETERS wave.par
+    STEPS 20
+    SET ${SEISSOL_ZERO_STATE}
+    SOURCES 0123456789
+    NO_SNAPSHOT
+    ACTIVITY "v1|v2|v3:1e-12"
+    LABELS "smoke;source")
+
 
 # ---------------------------------------------------------------------------
 # Several configurations in one run. ConfigMap puts the cells beyond the split
@@ -1604,6 +1616,62 @@ foreach (members all double)
           CHECK balance
           ARGS --tolerance ${bound}
           LABELS interaction patchwork)
+    endif()
+  endforeach()
+
+  # The same with a point source in every cell but the porous ones, where a force acts on the
+  # velocity rather than the momentum: what the media get is the impulse of the forces, wherever in
+  # a cell they act, whether it is curved, and however its material varies inside it.
+  foreach (case lts bent varying lts-mpi3 varying-mpi3)
+    set(preset periodic324-lts)
+    set(options "")
+    set(varying "")
+    set(bound ${tolerance})
+    if (case MATCHES "^bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset periodic324-lts-bent)
+      set(bound 1e-4)
+    elseif (case MATCHES "^varying")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(preset periodic324-lts${bent})
+      set(varying -varying)
+      set(bound 1e-4)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    seissol_add_patchwork(
+        NAME patchwork-sources-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        ${SEISSOL_PATCHWORK_ENERGIES}
+        ${SEISSOL_PATCHWORK_LTS}
+        SOURCES 1256
+        ${options}
+        LABELS source)
+    if (case MATCHES "(.*)-mpi3$")
+      seissol_add_comparison(
+          NAME bitwise-patchwork-sources-${case}-${members}
+          REFERENCE patchwork-sources-${CMAKE_MATCH_1}-${members}
+          CANDIDATE patchwork-sources-${case}-${members}
+          TOLERANCE 0
+          LABELS bitwise interaction patchwork source mpi)
+    else()
+      seissol_add_case_check(
+          NAME patchwork-sources-${case}-${members}
+          MESH ${preset}
+          KIND balance
+          CHECK balance
+          ARGS --tolerance ${bound}
+          LABELS interaction patchwork source)
     endif()
   endforeach()
 

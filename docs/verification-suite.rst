@@ -335,6 +335,12 @@ double precision alone, which leave less room for an error than all of them (``-
    varies inside them, the momentum is kept up to an error of the method, which is larger
    than that of rounding.
 
+``patchwork-sources-*``
+   The same with a point source in every cell but the porous ones (``run_case.py run
+   --sources``), each a force and a moment of a size of its own, anywhere in its cell: the
+   momentum grows by the impulse of the forces, and by nothing else, whether the cell is
+   curved and however its material varies inside it.
+
 ``patchwork-outputs-*``
    The outputs of the wave field and of the free surface of that state between free
    surfaces, against receivers at their points, as in ``output-box48``: from one run,

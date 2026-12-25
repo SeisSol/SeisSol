@@ -1366,6 +1366,14 @@ def _command_run(args):
                 "".join(" ".join(map(repr, map(float, p))) + "\n" for p in points),
                 encoding="utf-8",
             )
+    if args.sources:
+        if args.timestep is None or args.steps is None:
+            raise SystemExit("the sources need the time step and the number of steps")
+        media = [int(digit) for digit in args.sources]
+        write_sources(
+            work / "sources.fsrm", args.mesh, media, args.timestep, args.steps
+        )
+        overrides += ["SourceType.Type=50", "SourceType.FileName='sources.fsrm'"]
 
     # what the run was computed from, so that a snapshot comparison can tell a
     # change of the inputs from a change of the numerics. The absolute mesh
@@ -4192,7 +4200,9 @@ def _command_balance(args):
     exchange what they get from each other, and the energy that the media store
     never grows, since no flux adds any. The change of the momentum is relative
     to the largest of its components, the growth of the energy, from one output
-    to the next, to the energy at the start."""
+    to the next, to the energy at the start. With point sources in the cells (see
+    write_sources), the momentum changes by the impulse of their forces, and by
+    nothing else, and the energy is left aside, as they add some."""
     import numpy as np
 
     result = {"name": f"balance-{args.name}"}
@@ -4207,8 +4217,14 @@ def _command_balance(args):
     if not path.exists():
         raise SystemExit("the case wrote no energies")
     energies = read_energies(path)
+    simulations = sorted({simulation for _, simulation in energies})
     worst = {"momentum": 0.0, "growth": 0.0}
-    for simulation in sorted({simulation for _, simulation in energies}):
+    impulse = np.zeros((len(simulations), 1, 1))
+    sources = work / "sources.fsrm"
+    if sources.exists():
+        times = energies[("momentumX", simulations[0])][0]
+        impulse = impulse_of_sources(sources, times, len(simulations))
+    for simulation, given in zip(simulations, impulse):
         momentum = np.array(
             [energies[(f"momentum{axis}", simulation)][1] for axis in "XYZ"]
         )
@@ -4222,12 +4238,15 @@ def _command_balance(args):
         scale = np.max(np.abs(momentum[:, 0]))
         if not (scale > 0.0 and energy[0] > 0.0):
             raise SystemExit("the state has no momentum or no energy to begin with")
-        drift = float(np.max(np.abs(momentum - momentum[:, :1])) / scale)
+        scale = max(scale, np.max(np.abs(given)))
+        drift = float(np.max(np.abs(momentum - momentum[:, :1] - given)) / scale)
         growth = float(np.max(np.diff(energy)) / energy[0])
+        if sources.exists():
+            growth = 0.0
         worst["momentum"] = _larger(worst["momentum"], drift)
         worst["growth"] = _larger(worst["growth"], growth)
         print(
-            f"simulation {simulation}: the momentum changes by {drift:.3g}, and "
+            f"simulation {simulation}: the momentum is off by {drift:.3g}, and "
             f"{energy[-1] / energy[0]:.4g} of the energy are left"
         )
     problems = [
@@ -4446,6 +4465,31 @@ def _command_ocean(args):
 # --------------------------------------------------------------------------
 
 
+def cell_map(handle):
+    """The map of the cells of an open mesh file, by which SeisSol places what is in
+    them: a function of a cell, of some of its vertices, by their places in the
+    cell, and of barycentric coordinates in the simplex of these."""
+    import minimesh
+    import numpy as np
+
+    coords = handle["geometry"][:]
+    connect = handle["connect"][:].astype(np.int64)
+    midpoints = minimesh.read_midpoints(handle)
+    first, second = np.array(minimesh.GMSH_EDGES).T
+
+    def place(cell, vertices, weights):
+        at = np.zeros(4)
+        at[list(vertices)] = weights
+        corners = coords[connect[cell]]
+        if midpoints is None:
+            return at @ corners
+        return (at * (2.0 * at - 1.0)) @ corners + (
+            4.0 * at[first] * at[second]
+        ) @ midpoints[cell]
+
+    return place
+
+
 def output_points(mesh, degree):
     """Points at which receivers can be held against the outputs of the wave
     field and of the free surface: one strictly inside every cell of the file
@@ -4469,24 +4513,11 @@ def output_points(mesh, degree):
     import numpy as np
 
     with h5py.File(mesh, "r") as handle:
-        coords = handle["geometry"][:]
         connect = handle["connect"][:].astype(np.int64)
         boundary_format, _, _ = minimesh.infer_formats(handle)
         tags = minimesh.decode_boundary(handle["boundary"][:], boundary_format)
-        midpoints = minimesh.read_midpoints(handle)
-
-    def place(cell, vertices, weights):
-        # the point with these barycentric coordinates in the simplex of some of the vertices of
-        # the cell, by the map of the cell
-        at = np.zeros(4)
-        at[list(vertices)] = weights
-        corners = coords[connect[cell]]
-        if midpoints is None:
-            return at @ corners
-        first, second = np.array(minimesh.GMSH_EDGES).T
-        return (at * (2.0 * at - 1.0)) @ corners + (
-            4.0 * at[first] * at[second]
-        ) @ midpoints[cell]
+        curved = minimesh.read_midpoints(handle) is not None
+        place = cell_map(handle)
 
     def nodes(corners):
         inner = itertools.product(range(1, degree), repeat=corners)
@@ -4506,7 +4537,7 @@ def output_points(mesh, degree):
     points = []
     for simplices, corners in ((cells, 4), (faces, 3)):
         choices = [nodes(corners)]
-        if midpoints is None:
+        if not curved:
             choices.append(centers[corners])
         for index, (cell, vertices) in enumerate(simplices):
             choice = choices[index % len(choices)]
@@ -4525,6 +4556,87 @@ def output_points(mesh, degree):
         for weights in nodes(3)
     ]
     return np.array(points), np.array(on_fault)
+
+
+# the force and the moment, times a rate of up to one, of the point sources of write_sources(): in the
+# cells of the small meshes, they make about the velocities and the stresses of the initial states
+SOURCE_FORCE = (1.0e10, -0.6e10, 0.8e10)
+SOURCE_MOMENT = (
+    (1.0e13, 3.5e12, -2.0e12),
+    (3.5e12, -5.5e12, 2.5e12),
+    (-2.0e12, 2.5e12, 1.5e12),
+)
+
+
+def write_sources(path, mesh, media, step, steps):
+    """Write a point source for every cell of the file `mesh` that is of one of the
+    `media`, the last digits of the groups of cells, into the file `path` (FSRM):
+    a force and a moment, each source of a size of its own. Of the places inside the
+    cell with some barycentric coordinates, it takes the one that is the farthest in
+    the direction in which the media of material-patchwork-varying.yaml change: so
+    the material there is not that of the cell on average. The rate of all sources
+    rises and falls linearly, in time steps of the length `step`, within the first
+    half of the `steps` of a run."""
+    import itertools
+
+    import h5py
+    import numpy as np
+
+    places = list(itertools.permutations((0.52, 0.23, 0.14, 0.11)))
+    direction = np.array([0.8, 0.5, -0.33])
+    with h5py.File(mesh, "r") as handle:
+        place = cell_map(handle)
+        cells = np.nonzero(np.isin(handle["group"][:] % 10, media))[0]
+        points = [
+            max((place(cell, range(4), at) for at in places), key=direction.dot)
+            for cell in cells
+        ]
+    if not points:
+        raise SystemExit(f"{mesh} has no cell of the media {media} to put a source in")
+    # (the golden ratio spreads the sizes over an interval, whatever their number)
+    sizes = [0.5 + (0.618034 * index) % 1.0 for index in range(len(points))]
+    quarter = max(steps // 4, 1)
+    rates = [
+        min(sample, 2 * quarter - sample) / quarter for sample in range(2 * quarter + 1)
+    ]
+
+    def line(*values):
+        return " ".join(repr(float(value)) for value in values)
+
+    lines = ["moment tensor", *(line(*row) for row in SOURCE_MOMENT)]
+    lines += ["solid velocity component", line(*SOURCE_FORCE)]
+    lines += ["number of point sources", str(len(points))]
+    lines += ["x y z strike dip rake area onset"]
+    lines += [line(*point, 0, 0, 0, size, 0) for point, size in zip(points, sizes)]
+    lines += ["source function: dt, number of samples", f"{step!r} {len(rates)}"]
+    lines += ["samples", *([line(*rates)] * len(points))]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def impulse_of_sources(path, times, simulations):
+    """What the forces of the point sources in the file `path`, one of write_sources(),
+    have given to each of the fused `simulations` up to `times`, which are times of
+    samples: by simulation, component and time. The sources are dealt out to the
+    simulations in turn."""
+    import numpy as np
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    force = np.array(lines[lines.index("solid velocity component") + 1].split(), float)
+    start = lines.index("number of point sources")
+    count = int(lines[start + 1])
+    sources = np.array(
+        [row.split() for row in lines[start + 3 : start + 3 + count]], float
+    )
+    if np.any(sources[:, 3:6] != 0.0) or np.any(sources[:, 7] != 0.0):
+        raise SystemExit(f"{path} has sources that are turned or start later on")
+    step, samples = lines[start + 4 + count].split()
+    rate = np.array(lines[start + 6 + count].split(), float)
+    given = np.concatenate(([0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1])))) * float(
+        step
+    )
+    given = np.interp(times, np.arange(int(samples)) * float(step), given)
+    sizes = [sources[index::simulations, 6].sum() for index in range(simulations)]
+    return np.einsum("s,c,t->sct", sizes, force, given)
 
 
 def integration_weights(count):
@@ -4955,6 +5067,12 @@ def main(argv=None):
         metavar="DEGREE",
         help="put the volume receivers at points of the outputs of the wave field and of the "
         "free surface, of nodal values of this degree and of values per cell",
+    )
+    run.add_argument(
+        "--sources",
+        metavar="DIGITS",
+        help="put a point source into every cell of the media whose digits these are, the last "
+        "ones of the groups of the mesh",
     )
     run.add_argument(
         "--ring",
