@@ -270,31 +270,32 @@ class DamageADERDG(NonLinearCK):
         self.epsInit = Tensor("epsInit", (6,))
         if self.nodalParameters:
             self.epsInitNodal = Tensor("epsInitNodal", (nodes, 6))
-        # Modale Koeffizienten auf den Zellmittelwert. Aus den Quadraturge-
-        # wichten und der Auswertung an den Knoten gebildet, damit es nicht
-        # davon abhaengt, wie die konstante Basisfunktion normiert ist.
+        # The modes of a field onto its mean over the cell, formed from the
+        # weights of a rule and the evaluation at its points: so it does not
+        # depend on how the basis is normalized.
         self.cellMean = Tensor(
             "cellMean", (self.num3DBasisFunctions(),), self.modalMeanWeights()
         )
         self.pickStrain = Tensor("selectStrain", (nq, 6), strainSelector(nq))
-        # Wo die Geschwindigkeit eine Dehnungszeile speist, je Referenz-
-        # richtung: reine Geometrie, ohne Modul.
+        # Where the velocity feeds a row of the strain, per reference direction:
+        # geometry alone, without a modulus.
         self.strainFlux = Tensor(
             "strainFlux",
             (3, nq, nq),
             np.stack([fluxMap(velocityRows(d), nq, nq) for d in range(3)]),
         )
-        # Wo eine Spannungszeile eine Geschwindigkeit speist. Der Voigt-Index
-        # der Zeile ist der des Paares (Geschwindigkeit, Richtung), was die
-        # Tabelle der Spannungsfluesse bereits sagt.
+        # Where a row of the stress feeds a velocity. The Voigt index of the row
+        # is the one of the pair (velocity, direction), as the table of the
+        # stress fluxes already says.
         self.momentumPlace = Tensor("momentumPlace", (3, 6, 3), momentumMap())
-        # Hebt den Geschwindigkeitsindex auf die Quantity-Achse. Erst hier,
-        # damit die Zwischenergebnisse so schmal bleiben wie ihr Inhalt.
+        # Lifts the index of the velocity onto the axis of the quantities. Not
+        # before, so that what lies in between stays as narrow as its content.
         self.liftVelocity = Tensor("liftVelocity", (3, nq), velocityLift(nq))
         self.deltaVoigt = Tensor("deltaVoigt", (6,), TRACE)
         self.isotropicVoigt = Tensor("isotropicVoigt", (6, 6), ISOTROPIC_VOIGT)
-        # Traegt das Voigt-Gewicht und hebt im selben Zug den Dehnungsindex
-        # auf die Quantity-Achse. Eine Konstante, damit das Muster mitkommt.
+        # Carries the Voigt weight, and lifts the index of the strain onto the
+        # axis of the quantities at once. A constant, so that the pattern comes
+        # along.
         self.voigtDiagonal = Tensor("voigtDiagonal", (6, nq), voigtLift(nq))
         self.unitColumn = Tensor("unitColumn", (1,), np.ones(1))
         # Where a cell value goes when it has to sit in a modal column: the
