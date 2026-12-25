@@ -19,6 +19,7 @@
 #include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/Common.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
@@ -659,8 +660,10 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
 
     // Scratch for the neighbours whose trace has to be evaluated or converted here. Written before
     // it is read, so it needs no initialisation; the frame holds it for the whole loop, one copy
-    // per range.
-    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::neighborTraceSize<Cfg>()];
+    // per range. Each trace starts on a vector, also where the columns of a trace are not padded.
+    constexpr auto TraceStride =
+        kernels::getNumberOfAlignedReals<real>(kernels::neighborTraceSize<Cfg>());
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][TraceStride];
     std::array<real*, Cell::NumFaces> traceBuffers{};
     for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
       traceBuffers[i] = traceBuffer[i];

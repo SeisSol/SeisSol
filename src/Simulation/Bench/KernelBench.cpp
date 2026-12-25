@@ -12,6 +12,7 @@
 #include "Core/Common/Executor.h"
 #include "Core/Common/Instrumentation.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Common.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/MemoryAllocator.h"
@@ -344,8 +345,11 @@ void KernelBench<Cfg>::runNeighbor() {
     LIKWID_MARKER_START("neighboring");
     std::array<const real*, Cell::NumFaces> neighborTraces{};
 
-    // scratch for the neighbors whose traces are evaluated here, written before it is read
-    alignas(Alignment) real traceBuffer[Cell::NumFaces][kernels::SolverOf<Cfg>::FaceTraceSize];
+    // scratch for the neighbors whose traces are evaluated here, written before it is read; each
+    // trace starts on a vector
+    constexpr auto TraceStride =
+        kernels::getNumberOfAlignedReals<real>(kernels::SolverOf<Cfg>::FaceTraceSize);
+    alignas(Alignment) real traceBuffer[Cell::NumFaces][TraceStride];
     std::array<real*, Cell::NumFaces> traceBuffers{};
     for (std::size_t i = 0; i < Cell::NumFaces; ++i) {
       traceBuffers[i] = traceBuffer[i];
