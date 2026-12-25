@@ -304,17 +304,18 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
         // the material is constant over the cell; one that varies inside it is integrated point
         // by point above
-        const auto localValues = [&] {
-          if constexpr (WeightColumn != model::NoEnergyWeight) {
-            const auto weighted = weightedMomentView<Cfg>(weightedData);
-            const auto weightedSub = multisim::simtensor<Cfg>(weighted, sim);
-            return EnergyComputeT::template computeEnergies<Cfg>(
-                material, energyData[cell], linSub, quadSub, weightedSub, moments, sim);
-          } else {
-            return EnergyComputeT::template computeEnergies<Cfg>(
-                material, energyData[cell], linSub, quadSub, moments, sim);
-          }
-        }();
+        // (not in a lambda: NVHPC 24.9 takes the address of the captured pointer `energyData` for
+        // the pointer then)
+        std::array<double, EnergyCountSingle> localValues{};
+        if constexpr (WeightColumn != model::NoEnergyWeight) {
+          const auto weighted = weightedMomentView<Cfg>(weightedData);
+          const auto weightedSub = multisim::simtensor<Cfg>(weighted, sim);
+          localValues = EnergyComputeT::template computeEnergies<Cfg>(
+              material, energyData[cell], linSub, quadSub, weightedSub, moments, sim);
+        } else {
+          localValues = EnergyComputeT::template computeEnergies<Cfg>(
+              material, energyData[cell], linSub, quadSub, moments, sim);
+        }
 
         for (std::size_t i = 0; i < localValues.size(); ++i) {
           energyValues[localValues.size() * (offset + sim) + i] += jacobiDet * localValues[i];
