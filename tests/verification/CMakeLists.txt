@@ -827,9 +827,12 @@ function(seissol_add_matched_waves)
     set(synchronization "")
     if (stepping STREQUAL "lts")
       set(options LTS)
-      # halfway, all cells synchronize (three of the six steps below): the last step before that is
-      # cut off, and what a cell takes from a neighbor in it shows at the receivers afterwards
-      set(synchronization "Output.ReceiverOutputInterval=9.1552734375e-05")
+      # Halfway, all cells synchronize (three of the six steps below): the last step before that is
+      # cut off, and what a cell takes from a neighbor in it shows at the receivers afterwards. The
+      # CFL number is the one of wave.par in orders 7 and 8 as well, for which run_case.py lowers
+      # it: nothing grows in so few steps, while in more of them, what happens at the outer ends of
+      # the mesh reaches the receivers.
+      set(synchronization "Output.ReceiverOutputInterval=9.1552734375e-05" "Discretization.CFL=0.5")
     endif()
     seissol_add_minitest(
         NAME ${name}
@@ -1253,7 +1256,7 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # seissol_add_fault1d(NAME <name> FL <law> FAULT <file> [MESH mesh] [STEPS n]
-#                     [MATERIAL file] [REQUIRE capability ...] [LTS]
+#                     [TIMESTEP dt] [MATERIAL file] [REQUIRE capability ...] [LTS]
 #                     [FILES file ...] [SET ...] [LABELS label ...])
 #
 # A friction law on a fault1d mesh, held against the exact solution of the
@@ -1289,8 +1292,8 @@ endfunction()
 set(SEISSOL_SPECTRAL_DIR ${CMAKE_CURRENT_BINARY_DIR}/solutions)
 
 function(seissol_add_fault1d)
-  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;MATERIAL" "SET;LABELS;REQUIRE;FILES"
-                        ${ARGN})
+  cmake_parse_arguments(F1D "LTS" "NAME;FL;FAULT;MESH;STEPS;TIMESTEP;MATERIAL"
+                        "SET;LABELS;REQUIRE;FILES" ${ARGN})
   if (NOT F1D_MESH)
     set(F1D_MESH fault1d)
   endif()
@@ -1313,6 +1316,9 @@ function(seissol_add_fault1d)
   set(F1D_OPTIONS "")
   if (F1D_LTS)
     set(F1D_OPTIONS LTS)
+  endif()
+  if (F1D_TIMESTEP)
+    list(APPEND F1D_OPTIONS TIMESTEP ${F1D_TIMESTEP})
   endif()
   seissol_add_minitest(
       NAME ${F1D_NAME}

@@ -2330,9 +2330,18 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
           ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK})
   seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far} ${between} MESH ${mesh}
                       LABELS "convergence;interaction")
-  seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
-                      REQUIRE configurations=${near}-curved configurations=${far}-curved
-                      LABELS "convergence;interaction;curved")
+  # In orders 7 and 8, the cells of the bent meshes demand half the time step. On the long one, such a
+  # run takes the better part of an hour.
+  set(steps "")
+  if ("${near}-:${far}-" MATCHES "-o[78]-")
+    set(steps TIMESTEP 3.0517578125e-05 STEPS 3072)
+  endif()
+  if (NOT steps OR NOT mesh MATCHES "long")
+    seissol_add_fault1d(NAME fault1d-lsw-between-${near}-${far}-bent ${between} MESH ${mesh}-bent
+                        ${steps}
+                        REQUIRE configurations=${near}-curved configurations=${far}-curved
+                        LABELS "convergence;interaction;curved")
+  endif()
 
   set(between
       MESH matfault48
@@ -2363,7 +2372,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       TOLERANCE 0
       RECEIVERS volume
       LABELS "bitwise;restart;dr;interaction")
+  # (the points of Stroud's rule move with the numbering of a face, see fault48-relabel)
   seissol_add_minitest(NAME ${name}-mirror ${between} SET ${SEISSOL_MIRRORED}
+                       REQUIRE dr-quad-rule=dunavant
                        LABELS "dr;interaction;mirror")
   set(tolerance ${SEISSOL_RUPTURE_ROUNDING_lsw})
   if (near MATCHES "-f32" OR far MATCHES "-f32")
