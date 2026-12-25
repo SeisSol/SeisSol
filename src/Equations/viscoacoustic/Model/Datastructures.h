@@ -171,6 +171,19 @@ struct ViscoAcousticMaterial : public AcousticMaterial {
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
+  /// A quality factor that is zero or infinite is one without attenuation; with a negative one,
+  /// the waves grow.
+  [[nodiscard]] std::string_view violatedCondition() const override {
+    const auto acoustic = AcousticMaterial::violatedCondition();
+    if (!acoustic.empty()) {
+      return acoustic;
+    }
+    if (isNaN(qp) || qp < 0) {
+      return "0 <= Qp";
+    }
+    return {};
+  }
+
   void initialize(const initializer::parameters::ModelParameters& parameters) override {
     givenLambda = lambda;
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);

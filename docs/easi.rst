@@ -146,6 +146,47 @@ when using an (isotropic) elastic, anisotropic (elastic), viscoelastic, and visc
 
 .. [#] See :ref:`anisotropic` for more details.
 
+When a run starts, SeisSol checks the material at every point at which it reads the file, i.e. at
+several points of each cell if it averages the material (:doc:`physical-models`). It stops if one of
+them does not meet the conditions under which the waves have real, finite speeds and do not grow:
+
+.. list-table::
+   :widths: 20 80
+   :header-rows: 1
+
+   * - Material
+     - Conditions
+   * - elastic
+     - ``0 < rho``, ``0 <= mu`` (zero in a fluid), ``0 < lambda + 2 mu``
+   * - acoustic
+     - ``0 < rho``, ``0 < lambda``
+   * - viscoelastic, viscoacoustic
+     - those of the elastic or the acoustic material, ``0 <= Qp``, ``0 <= Qs``; both zero and
+       infinity mean no attenuation
+   * - anisotropic
+     - ``0 < rho``, ``0 < c11, c22, c33``, and real wave speeds in all directions, which every
+       positive semidefinite stiffness has
+   * - poroelastic
+     - those of the elastic material; ``bulk_solid``, ``bulk_fluid``, ``rho_fluid``,
+       ``permeability`` and ``tortuosity`` positive, ``viscosity`` and ``interface_conductance`` not
+       negative, ``0 < porosity <= 1``;
+       ``lambda + 2/3 mu < bulk_solid (1 - porosity + porosity bulk_solid / bulk_fluid)``;
+       ``0 < (1 - porosity) rho + porosity rho_fluid (1 - 1 / tortuosity)``
+
+No parameter may be NaN, and only the quality factors, ``permeability`` and
+``interface_conductance`` may be infinite. An average over a cell has to meet the conditions as well,
+which it may not if the bulk modulus ``lambda + 2/3 mu`` is negative at some of its points. The
+message names the condition, the first point that does not meet it, and the parameters there, e.g.
+
+.. code-block:: none
+
+    The material file material.yaml gives no valid elastic material at x = -3606.361308,
+    y = 8642.542657, z = -21318.06214, group = 1: 0 < rho < inf does not hold for
+    rho = -3635.418642, mu = 3.203812032e+10, lambda = 3.204375936e+10. 687960 of the 1227712
+    points of this rank have no valid material.
+
+The parameters of the plasticity and of the fault are not checked.
+
 Fault parameters (dynamic rupture)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

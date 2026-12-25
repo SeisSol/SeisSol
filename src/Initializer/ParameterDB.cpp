@@ -26,6 +26,7 @@
 #include "Geometry/FaceTransform.h"
 #include "Geometry/MeshDefinition.h"
 #include "Geometry/PUMLReader.h"
+#include "Initializer/MaterialCheck.h"
 #include "Model/CommonDatastructures.h"
 #include "Model/ScriptParameters.h"
 #include "Numerical/Quadrature.h"
@@ -45,6 +46,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -121,6 +123,21 @@ void evaluateSafe(reader::scripting::DataReader& model,
   } catch (const std::exception& error) {
     logError() << "Error while evaluating a model for" << hint.c_str() << ":"
                << std::string(error.what());
+  }
+}
+
+/// Ends the run if one of the materials cannot be computed with (describeViolation()). The
+/// parameters of the plasticity are not checked: they need not be valid where nothing yields.
+template <typename T>
+void checkMaterials(const std::vector<T>& materials,
+                    const reader::scripting::DataTable& table,
+                    const std::string& fileName,
+                    std::size_t pointsPerMaterial = 1) {
+  if constexpr (std::derived_from<T, Material>) {
+    const auto violation = describeViolation(materials, table, fileName, pointsPerMaterial);
+    if (!violation.empty()) {
+      logError() << violation.c_str();
+    }
   }
 }
 
@@ -819,6 +836,7 @@ void MaterialParameterDB<T>::evaluateModel(const std::string& fileName,
     }
 
     evaluateSafe(*model, table, "volume material:" + T::Text);
+    checkMaterials(materialsFromQuery, table, fileName);
     if (kept != nullptr) {
       *kept = std::move(table);
     }
@@ -849,6 +867,8 @@ void MaterialParameterDB<T>::evaluateModel(const std::string& fileName,
               return materialsFromQuery[index];
             });
       }
+      // valid at every point need not be valid on average, with a negative bulk modulus
+      checkMaterials(*materials_, table, fileName, quadratureWeights.size());
     } else {
       // allocate output array
       materials_->resize(numPoints);

@@ -14,12 +14,28 @@
 #include "Model/MaterialType.h" // IWYU pragma: export
 
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace seissol::model {
+
+/// Whether `value` is neither infinite nor NaN. By the bits in memory, since icpx compiles as if
+/// no value was either of them (-fp-model=fast, its default), std::isfinite included.
+[[nodiscard]] inline bool isFinite(const double& value) {
+  constexpr std::uint64_t Exponent = 0x7ff0000000000000ULL;
+  return (std::bit_cast<std::uint64_t>(value) & Exponent) != Exponent;
+}
+
+/// Whether `value` is NaN, by the bits as well.
+[[nodiscard]] inline bool isNaN(const double& value) {
+  constexpr std::uint64_t Infinity = 0x7ff0000000000000ULL;
+  return (std::bit_cast<std::uint64_t>(value) & ~(1ULL << 63U)) > Infinity;
+}
 
 // the local solvers. CK is the default for elastic, acoustic etc.
 // viscoelastic uses CauchyKovalevskiAnelastic (maybe all other materials may be extended to use
@@ -78,6 +94,12 @@ struct Material {
   }
   virtual void getFullStiffnessTensor(std::array<double, 81>& fullTensor) const = 0;
   [[nodiscard]] virtual MaterialType getMaterialType() const = 0;
+
+  /// The first condition on the parameters that the material does not meet, in the names of the
+  /// material file; empty for a material to compute with. The conditions are those of wave speeds
+  /// that are real and finite, and of waves that do not grow, and no stricter: a negative bulk
+  /// modulus, say, passes, which the time mirror of the S waves gives.
+  [[nodiscard]] virtual std::string_view violatedCondition() const = 0;
 
   virtual void setLameParameters(double mu, double lambda) {}
   virtual void setDensity(double rho) { this->rho = rho; }

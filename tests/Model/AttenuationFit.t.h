@@ -11,6 +11,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <limits>
 
 namespace seissol::unit_test {
 
@@ -124,6 +125,39 @@ TEST_CASE("Attenuation fit leaves a well posed material" * doctest::test_suite("
     CHECK(material.getBulkRelaxed() > 0.0);
     CHECK(material.getBulkRelaxed() < material.lambda);
     CHECK(material.attenuationWellPosed());
+  }
+}
+
+// An elastic material file for a material with attenuation leaves the quality factors at zero, and
+// a file may give zero or infinity itself.
+TEST_CASE("Attenuation fit without attenuation keeps the moduli" * doctest::test_suite("model")) {
+  using namespace attenuationfit;
+
+  for (const double q : {0.0, std::numeric_limits<double>::infinity()}) {
+    CAPTURE(q);
+
+    model::ViscoElasticMaterial<3> solid;
+    solid.rho = 2700.0;
+    solid.mu = 2.0e10;
+    solid.lambda = 3.0e10;
+    solid.qp = q;
+    solid.qs = q;
+    physics::fitAttenuation(solid, FreqCentral, FreqRatio);
+    CHECK(solid.mu == doctest::Approx(2.0e10));
+    CHECK(solid.lambda == doctest::Approx(3.0e10));
+
+    model::ViscoAcousticMaterial<3> water;
+    water.rho = 1000.0;
+    water.lambda = 2.2e9;
+    water.qp = q;
+    physics::fitAttenuation(water, FreqCentral, FreqRatio);
+    CHECK(water.lambda == doctest::Approx(2.2e9));
+
+    for (std::size_t mech = 0; mech < 3; ++mech) {
+      CHECK(solid.getDeltaMu(mech) == 0.0);
+      CHECK(solid.getDeltaBulk(mech) == 0.0);
+      CHECK(water.getDeltaBulk(mech) == 0.0);
+    }
   }
 }
 

@@ -119,6 +119,8 @@ struct AnisotropicMaterial : public Material {
 
   [[nodiscard]] MaterialType getMaterialType() const override;
 
+  [[nodiscard]] std::string_view violatedCondition() const override;
+
   void setLameParameters(double mu, double lambda) override;
 
   void scriptParameters(double* values) const override;

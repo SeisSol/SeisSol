@@ -114,6 +114,16 @@ struct AcousticMaterial : public Material {
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
 
+  [[nodiscard]] std::string_view violatedCondition() const override {
+    if (!isFinite(rho) || rho <= 0) {
+      return "0 < rho < inf";
+    }
+    if (!isFinite(lambda) || lambda <= 0) {
+      return "0 < lambda < inf";
+    }
+    return {};
+  }
+
   void setLameParameters(double /*mu*/, double lambda) override { this->lambda = lambda; }
 
   void scriptParameters(double* values) const override;

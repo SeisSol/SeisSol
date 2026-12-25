@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -122,6 +123,20 @@ struct ElasticMaterial : Material {
   [[nodiscard]] double getSWaveSpeed() const override { return std::sqrt(mu / rho); }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
+
+  [[nodiscard]] std::string_view violatedCondition() const override {
+    if (!isFinite(rho) || rho <= 0) {
+      return "0 < rho < inf";
+    }
+    // zero in a fluid
+    if (!isFinite(mu) || mu < 0) {
+      return "0 <= mu < inf";
+    }
+    if (!isFinite(lambda) || lambda + 2 * mu <= 0) {
+      return "0 < lambda + 2 mu < inf";
+    }
+    return {};
+  }
 
   void setLameParameters(double mu, double lambda) override {
     this->mu = mu;

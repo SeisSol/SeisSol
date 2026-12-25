@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <utils/logger.h>
 #include <variant>
@@ -197,6 +198,22 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
+
+  /// A quality factor that is zero or infinite is one without attenuation; with a negative one,
+  /// the waves grow.
+  [[nodiscard]] std::string_view violatedCondition() const override {
+    const auto elastic = ElasticMaterial::violatedCondition();
+    if (!elastic.empty()) {
+      return elastic;
+    }
+    if (isNaN(qp) || qp < 0) {
+      return "0 <= Qp";
+    }
+    if (isNaN(qs) || qs < 0) {
+      return "0 <= Qs";
+    }
+    return {};
+  }
 
   void initialize(const initializer::parameters::ModelParameters& parameters) override {
     givenMu = mu;

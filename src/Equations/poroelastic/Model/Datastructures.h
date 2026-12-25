@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -131,6 +132,8 @@ struct PoroElasticMaterial : public ElasticMaterial {
   [[nodiscard]] double getSWaveSpeed() const override { return std::sqrt(mu / rho); }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
+
+  [[nodiscard]] std::string_view violatedCondition() const override;
 
   void scriptParameters(double* values) const override;
 };
