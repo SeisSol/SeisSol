@@ -37,7 +37,7 @@ import numpy as np
 import pytest
 from kernels import facerule
 from kernels.basis import NAMES as basisNames
-from kernels.basis import count, dense
+from kernels.basis import count, dense, directory
 
 CODEGEN_DIR = Path(_ml.__file__).resolve().parent.parent
 REPO_ROOT = CODEGEN_DIR.parent
@@ -225,22 +225,24 @@ class TestDamageNodes:
     """The points the step of a damaged material forms the material response
     at: the points of a quadrature rule, which the build chooses."""
 
-    def _make(self, points, order=4):
+    def _make(self, points, order=4, basis="dubiner"):
         from kernels.equations.damage import DamageADERDG
 
         return DamageADERDG(
             order=order,
             multipleSimulations=1,
-            matricesDir=str(MATRICES_DIR),
+            matricesDir=directory(str(MATRICES_DIR), basis),
             memLayout=_default_memLayout(),
             damage_points=points,
         )
 
     @pytest.mark.parametrize("order", [2, 3, 4, 5, 6, 7, 8])
     @pytest.mark.parametrize("points", ["sq", "sq3"])
-    def test_every_order_has_the_points(self, points, order):
-        f = MATRICES_DIR / f"plasticity-{points}-matrices-{order}.json"
-        assert f.exists(), f"Missing points of the step: {f}"
+    @pytest.mark.parametrize("basis", basisNames)
+    def test_every_order_has_the_points(self, basis, points, order):
+        f = Path(directory(str(MATRICES_DIR), basis))
+        name = f"plasticity-{points}-matrices-{order}.json"
+        assert (f / name).exists() or (f / f"{name}.xz").exists(), f"no {name} in {f}"
 
     @pytest.mark.parametrize(
         "points, order, count",
@@ -259,10 +261,11 @@ class TestDamageNodes:
         assert adg.nodalTensor("probe", 6).shape() == (count, 6)
 
     @pytest.mark.parametrize("points", ["sq", "sq3"])
-    def test_projection_inverts_the_evaluation(self, points):
+    @pytest.mark.parametrize("basis", basisNames)
+    def test_projection_inverts_the_evaluation(self, basis, points):
         """Both rules integrate the product of two basis functions exactly, so
         a field read at the nodes comes back unchanged."""
-        adg = self._make(points)
+        adg = self._make(points, basis=basis)
         evaluate = adg.nodeMatrix(adg.db.evalAtNodes)
         project = adg.nodeMatrix(adg.db.projectNodes)
         assert np.allclose(project @ evaluate, np.eye(evaluate.shape[1]), atol=1e-12)
@@ -289,16 +292,68 @@ class TestDamageNodes:
         assert error["sq"] > 1e-6
 
     @pytest.mark.parametrize("points", ["sq", "sq3"])
-    def test_means(self, points):
-        """The mean of a nodal field weighs every node positively, and the mean
-        of a modal field is its constant coefficient, whichever the rule."""
-        adg = self._make(points)
+    @pytest.mark.parametrize("basis", basisNames)
+    def test_means(self, basis, points):
+        """The mean of a nodal field weighs every node positively, with the same
+        weight in every basis; and the mean of a modal field is that of the
+        conical-product rule: a multiple of its first coefficient in a
+        hierarchical basis, the mean of all of them in the Bernstein basis,
+        whichever the rule."""
+        adg = self._make(points, basis=basis)
         weights = adg.nodalMeanWeights()
         assert np.all(weights > 0)
         assert np.isclose(weights.sum(), 1.0)
+        dubiner = self._make(points).nodalMeanWeights()
+        assert np.allclose(weights, dubiner, rtol=1e-10, atol=0.0)
         modal = adg.modalMeanWeights()
-        assert np.isclose(modal[0], 1.0)
-        assert np.allclose(modal[1:], 0.0, atol=1e-12)
+        expected = {
+            "dubiner": np.eye(len(modal))[0],
+            "dubiner-normalized": np.sqrt(6.0) * np.eye(len(modal))[0],
+            "bernstein": np.ones(len(modal)) / len(modal),
+        }
+        assert np.allclose(modal, expected[basis], atol=1e-12)
+
+    @pytest.mark.parametrize("order", [2, 3, 4, 5, 6, 7, 8])
+    @pytest.mark.parametrize("points", ["sq", "sq3"])
+    def test_the_energies_integrate_products_of_three(self, points, order):
+        """The rule of the weighted moments is exact for the product of three
+        functions of the basis, whichever points the step takes, so that the
+        weight of the energies may vary inside a cell."""
+        adg = self._make(points, order)
+        evaluate, project = map(adg.nodeMatrix, adg.tripleProducts)
+        weights = adg.meanWeights(adg.tripleProducts[1]) / 6.0
+        # the coordinates at the points, which the basis holds
+        ip = adg.nodeMatrix(adg.db.projectQP)
+        x = evaluate @ ip @ dense(adg.db.vNodes)
+        degree = 3 * (order - 1)
+        for a in range(degree + 1):
+            for b in range(degree + 1 - a):
+                c = degree - a - b
+                exact = (
+                    factorial(a) * factorial(b) * factorial(c) / factorial(degree + 3)
+                )
+                value = weights @ (x[:, 0] ** a * x[:, 1] ** b * x[:, 2] ** c)
+                assert np.isclose(value, exact, rtol=1e-9)
+
+    @pytest.mark.parametrize("order", [2, 4, 6])
+    @pytest.mark.parametrize("basis", basisNames)
+    def test_a_cell_value_is_one_number_on_every_face(self, basis, order):
+        """The bounds of the wave speeds are one number per cell in a modal
+        column. Its trace on any face is that number at every point of the face,
+        and what a corrector picks from the trace is the number."""
+        adg = self._make("sq3", order, basis)
+        modes = adg.cellValueModes()
+        column = adg.transportBoundColumn()
+        pattern = adg.transportSpp()
+        assert np.array_equal(pattern[:, column], modes != 0)
+        assert np.array_equal(pattern[:, column + 1], modes != 0)
+        pick = adg.boundPick("waveIntegral")
+        assert np.array_equal(np.flatnonzero(pick.any(axis=0)), [column])
+        for face in range(4):
+            trace = adg.nodeMatrix(adg.db.rT[face]) @ modes
+            values = adg.nodeMatrix(adg.db.V2mToFaceQuad) @ trace
+            assert np.allclose(values, values[0], rtol=1e-12)
+            assert np.isclose(pick[:, column] @ trace, 1.0, rtol=1e-12)
 
     @pytest.mark.parametrize("points", ["sq", "sq3"])
     def test_initial_state_keeps_the_conical_product_points(self, points):

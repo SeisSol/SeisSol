@@ -947,8 +947,7 @@ def main():
                 "gpu_fsgFlux",
                 "gpu_localFluxNodal",
                 # only the solver whose flux is nonlinear in its state
-                # (NonLinearCK), and the weighted moment only where the basis
-                # has the trilinear mass form
+                # (NonLinearCK)
                 "accumulateFaceTrace",
                 "carriedTaylorExpansion",
                 "damageCellIntegral",

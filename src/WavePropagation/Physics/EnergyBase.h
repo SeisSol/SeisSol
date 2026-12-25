@@ -193,7 +193,7 @@ inline constexpr std::array ElasticEnergies{
  * Its difference from what the same strain would store in the undamaged solid
  * is what the damage has released. Of that difference the part linear in the
  * onset ratio is the damage times a quadratic form of the strain, which the
- * trilinear mass form integrates exactly; the part with the square root of the
+ * weighted moments integrate exactly; the part with the square root of the
  * second invariant is no polynomial and is reported as what remains. The two
  * need not share a sign: in compression the first invariant is negative, and
  * the root part with it.

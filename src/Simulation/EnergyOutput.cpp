@@ -102,8 +102,8 @@ constexpr std::size_t WeightedMomentSize = [] {
 }();
 
 /// The second moments of what a cell of the configuration `Cfg` transports (`transported`),
-/// weighted with its column `WeightColumn`, by the trilinear mass form: momentQQweighted(I, J) ==
-/// \int_{T_ref} w I_I I_J, with w the column, per fused simulation.
+/// weighted with its column `WeightColumn`: momentQQweighted(I, J) == \int_{T_ref} w I_I I_J, with
+/// w the column, per fused simulation. The kernel integrates them exactly.
 template <typename Cfg, std::size_t WeightColumn>
 void computeWeightedMoments(const Real<Cfg>* transported,
                             double (&weighted)[WeightedMomentSize<Cfg, WeightColumn>]) {
@@ -285,7 +285,7 @@ void addVolumeEnergies(const LTS::Layer& layer,
       krnl2.execute(Variant);
 
       // and, for a material that names a column of what a cell transports to weigh them with,
-      // the second moments with that column as the weight, by the trilinear mass form:
+      // the second moments with that column as the weight:
       // momentQQweighted(I, J) == \int_{T_ref} w I_I I_J
       constexpr auto WeightColumn = model::EnergyWeightColumn<EnergyComputeT>::Value;
       [[maybe_unused]] alignas(

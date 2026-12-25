@@ -3078,21 +3078,15 @@ class ADERDGBase(ABC):
     def addEnergyProducts(self, generator):
         """Mass-form moments of what a cell transports, for the volume energy.
 
-        momentQ[0,J]           == \\int_{T_ref} I_J
-        momentQQ[I,J]          == \\int_{T_ref} I_I I_J
-        momentQQweighted[I,J]  == \\int_{T_ref} w I_I I_J
+        momentQ[0,J]   == \\int_{T_ref} I_J
+        momentQQ[I,J]  == \\int_{T_ref} I_I I_J
 
-        All three of the transported tensor I, which is the state where the
-        flux is linear in it; a solver that transports more than its state
-        has the energies taken of what it transports (its stress, above all).
-        The third is weighted by a field w given in
-        the modal basis, and it is where the trilinear mass form enters: a
-        quantity that varies over the element and scales a quadratic one, a
-        density that is a polynomial or a damage variable that scales a strain
-        energy, is integrated by it exactly rather than by its cell mean.
+        Both of the transported tensor I, which is the state where the flux is
+        linear in it; a solver that transports more than its state has the
+        energies taken of what it transports (its stress, above all).
 
-        Multiply by the Jacobi determinant to obtain the physical integral. All
-        three are exact, as opposed to evaluating at quadrature points, and in
+        Multiply by the Jacobi determinant to obtain the physical integral.
+        Both are exact, as opposed to evaluating at quadrature points, and in
         double precision (see Widening): the energies are sums of them that may
         cancel, e.g. the energy of the shear in a cell under a large pressure.
 
@@ -3143,42 +3137,6 @@ class ADERDGBase(ABC):
         generator.add(
             "momentQQCompute",
             copyI + [momentQQ["IJ"] <= M3["ij"] * I["iI"] * I["jJ"]],
-            attrs=cold_kernel_attrs(),
-        )
-
-        # The trilinear mass form lies beside the mass matrix of the Dubiner
-        # basis only; a material that weighs its energy with a column of what it
-        # transports (EnergyWeightColumn) needs it, and the build stops one of
-        # another basis (cmake/configs.cmake).
-        if "M3tri" not in self.db:
-            return
-
-        # The weight differs per fused simulation as the state does, so it
-        # carries the same optional index.
-        weight = OptionalDimTensor(
-            "energyWeight",
-            self.I.optName(),
-            self.I.optSize(),
-            self.I.optPos(),
-            (self.num3DBasisFunctions(),),
-            alignStride=True,
-            datatype=widening.datatype,
-        )
-        momentQQweighted = OptionalDimTensor(
-            "momentQQweighted",
-            self.I.optName(),
-            self.I.optSize(),
-            self.I.optPos(),
-            (extent, extent),
-            datatype=widening.datatype,
-        )
-        M3tri = widening.constant(self.db.M3tri)
-        generator.add(
-            "momentQQweightedCompute",
-            copyI
-            + [
-                momentQQweighted["IJ"] <= M3tri["ijk"] * weight["i"] * I["jI"] * I["kJ"]
-            ],
             attrs=cold_kernel_attrs(),
         )
 

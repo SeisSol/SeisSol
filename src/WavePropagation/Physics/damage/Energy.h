@@ -39,8 +39,8 @@ namespace seissol::model {
  * that basis loses nothing to the projection. What the same strain would store
  * undamaged is a quadratic form of it. Their difference is what the damage has
  * released, and of that the onset part -- the damage times a quadratic form of
- * the strain -- is integrated by the trilinear mass form with the damage as the
- * weight, so it is exact and not a cell mean. The rest is the root part, and
+ * the strain -- comes from the second moments with the damage as the weight, so
+ * it is exact and not a cell mean. The rest is the root part, and
  * where there is breakage it carries the granular branch's share as well.
  */
 template <>

@@ -499,6 +499,23 @@ class TestBasisSmoke:
         else:
             assert len(set(sizes)) == 1
 
+    @pytest.mark.parametrize("basis", ["dubiner-normalized", "bernstein"])
+    def test_basis_generates_the_damaged_solid(self, tmp_path, basis):
+        """Its step reads points of its own (DAMAGE_POINTS), and carries the
+        bounds of the wave speeds, one number per cell, in the modes of a
+        constant: in the first one, or, in the Bernstein basis, in all of them."""
+        result = _invoke_generate(
+            tmp_path, equation="damage", order=3, basis=basis, solver="nonlinearck"
+        )
+        assert result.returncode == 0, (
+            f"generate.py damage with the {basis} basis failed:\n"
+            f"stdout:\n{result.stdout[-1000:]}\n"
+            f"stderr:\n{result.stderr[-1000:]}"
+        )
+        init = (tmp_path / "damage-o3-f64" / "init.h").read_text()
+        modes = re.search(r"struct constantMode .*?Stop\[\] = \{([0-9]+)\}", init, re.S)
+        assert int(modes.group(1)) == (10 if basis == "bernstein" else 1)
+
     def test_unknown_basis_is_rejected(self, tmp_path):
         result = _invoke_generate(tmp_path, basis="legendre")
         assert result.returncode == 2

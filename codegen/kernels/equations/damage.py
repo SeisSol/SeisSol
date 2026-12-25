@@ -297,14 +297,12 @@ class DamageADERDG(NonLinearCK):
         # auf die Quantity-Achse. Eine Konstante, damit das Muster mitkommt.
         self.voigtDiagonal = Tensor("voigtDiagonal", (6, nq), voigtLift(nq))
         self.unitColumn = Tensor("unitColumn", (1,), np.ones(1))
-        # Picks the constant basis function, which is where a cell value goes
-        # when it has to sit in a modal column. A statement that puts one there
-        # writes the coefficient of that function, and the assignment clears
-        # the other modes of the column, on a device as on the host.
+        # Where a cell value goes when it has to sit in a modal column: the
+        # modes of a constant function (cellValueModes). A statement that puts
+        # one there writes those, and the assignment clears the other modes of
+        # the column, on a device as on the host.
         self.constantMode = Tensor(
-            "constantMode",
-            (self.num3DBasisFunctions(),),
-            unit(0, self.num3DBasisFunctions()),
+            "constantMode", (self.num3DBasisFunctions(),), self.cellValueModes()
         )
 
         def temporary(name, columns=None, datatype=None):
@@ -1405,8 +1403,8 @@ class DamageADERDG(NonLinearCK):
                 <= projection * self.breakageIntegral["ln"],
             ]
             + [
-                # A cell value in a modal column is the coefficient of the
-                # constant basis function and nothing else.
+                # A cell value in a modal column is a constant function and
+                # nothing else.
                 self.I["kc"].subslice("c", *columns)
                 <= self.constantMode["k"] * value["c"]
                 for columns, value in bounds
@@ -1414,8 +1412,8 @@ class DamageADERDG(NonLinearCK):
             + [
                 # The bound is one number for the whole step, not a function of
                 # time within it: a maximum does not restrict to a subinterval the
-                # way an integral does. So it stands in the constant coefficient
-                # of the carried expansion. The rest have no column for one --
+                # way an integral does. So it stands in the first member of the
+                # carried expansion. The rest have no column for one --
                 # their layout says so, rather than a statement writing a zero
                 # into it -- so a neighbour reconstructing a subinterval reads
                 # the step's bound, which overestimates, which is the side

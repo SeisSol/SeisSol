@@ -20,6 +20,7 @@ from dataclasses import replace
 import numpy as np
 import yateto.functions as yf
 from kernels import interfaceflux
+from kernels.basis import dense, withoutRounding
 from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
 from kernels.multsim import OptionalDimTensor
 from kernels.quantities import (
@@ -194,6 +195,18 @@ class NonLinearCK(ADERDGBase):
         # and where the nodes are, which a cell that may be curved evaluates
         # its metric at (kept out of the database: its name is taken as well)
         self.nodeCoordinates = nodes["vNodes"]
+        # what integrates the product of three functions of the basis exactly
+        # (addEnergyProducts), whichever points the step takes
+        if nodeSet != "sq3":
+            nodes = parseJSONMatrixFile(
+                f"{matricesDir}/plasticity-sq3-matrices-{self.order}.json",
+                {"v": ["evalAtTriplePoints"], "vInv": ["projectTriplePoints"]},
+                transpose=self.transpose,
+                alignStride=self.alignStride,
+            )
+            self.tripleProducts = nodes.evalAtTriplePoints, nodes.projectTriplePoints
+        else:
+            self.tripleProducts = self.db.evalAtNodes, self.db.projectNodes
         return super().configure(matricesDir, memLayout, kwargs, extra)
 
     def nodeMatrix(self, tensor):
@@ -212,12 +225,23 @@ class NonLinearCK(ADERDGBase):
     def nodalMeanWeights(self):
         """Weights that average a nodal field over the cell.
 
-        The constant row of the modal projection is that average already:
-        it is the quadrature weights, normalised. Reading it off the matrix
-        that is there anyway keeps one definition of where the nodes are.
+        The projection onto the basis keeps the integral, so that they are the
+        integrals of the functions applied to it: the quadrature weights,
+        normalised. Reading them off the matrix that is there anyway keeps one
+        definition of where the nodes are. In a hierarchical basis, only the
+        first function has an integral.
         """
-        row = self.nodeMatrix(self.db.projectNodes)[0, :]
-        return row / row.sum()
+        return self.meanWeights(self.db.projectNodes)
+
+    def meanWeights(self, projection):
+        """The weights of the rule that `projection` projects onto the basis
+        with, normalised (see nodalMeanWeights)."""
+        rows = self.nodeMatrix(projection)
+        if self.basis.hierarchical:
+            weights = rows[0, :]
+        else:
+            weights = dense(self.db.basisIntegrals)[0, :] @ rows
+        return weights / weights.sum()
 
     def modalMeanWeights(self):
         """Weights that average a modal field over the cell.
@@ -236,16 +260,86 @@ class NonLinearCK(ADERDGBase):
                 return block.offset, block.offset + block.extent
         raise ValueError(f"no transport group named {name}")
 
+    def cellValueModes(self):
+        """The modes of a number per cell that sits in a modal column, for the
+        number one: those of a constant function, so that the trace on any face
+        is one number as well. In a hierarchical basis, that is a multiple of
+        the first function, whatever its scale; in the Bernstein basis, whose
+        functions add up to one, all of them hold the number."""
+        modes = self.num3DBasisFunctions()
+        if self.basis.hierarchical:
+            return np.eye(modes)[0]
+        # (the layout of what a cell transports asks for them before the nodes of
+        # the step are read)
+        constant = self.nodeMatrix(self.db.projectQP).sum(axis=1)
+        return withoutRounding(constant, 1e-12)
+
     def transportSpp(self):
         """The two scalars of the step are one number per cell each, so their
-        columns carry the constant mode alone."""
+        columns carry the modes of a constant alone."""
         spp = np.ones(
             (self.num3DBasisFunctions(), self.numTransportQuantities()), dtype=bool
         )
         for name in ("waveIntegral", "shearIntegral"):
             start, _ = self.transportGroupSlice(name)
-            spp[1:, start] = False
+            spp[:, start] = self.cellValueModes() != 0
         return spp
+
+    def addEnergyProducts(self, generator):
+        """The moments of the base, and the second ones weighted by a field, for
+        a material that weighs its energy with a column of what it transports
+        (EnergyWeightColumn on the host):
+
+        momentQQweighted[I,J]  == \\int_{T_ref} w I_I I_J
+
+        with w in the modal basis: a damage variable that scales a strain energy
+        is integrated exactly rather than by its cell mean. The product of three
+        functions of the basis is of degree 3 (order - 1), up to which the rule
+        of the points sq3 is exact. In double precision, as the other moments.
+        """
+        super().addEnergyProducts(generator)
+
+        widening = self.widening()
+        evaluate, project = self.tripleProducts
+        volume = 1.0 / 6.0
+        weights = volume * self.meanWeights(project)
+        points = len(weights)
+        extent = self.numTransportQuantities()
+
+        # all of them differ per fused simulation, as the state does
+        def tensor(name, *shape, temporary=False):
+            return OptionalDimTensor(
+                name,
+                self.I.optName(),
+                self.I.optSize(),
+                self.I.optPos(),
+                shape,
+                alignStride=name != "momentQQweighted",
+                temporary=temporary,
+                datatype=widening.datatype,
+            )
+
+        weight = tensor("energyWeight", self.num3DBasisFunctions())
+        moments = tensor("momentQQweighted", extent, extent)
+        weightAtPoints = tensor("energyWeightAtPoints", points, temporary=True)
+        atPoints = tensor("transportAtPoints", points, extent, temporary=True)
+        weighted = tensor("weightedAtPoints", points, extent, temporary=True)
+        rule = Tensor(
+            "energyPointWeights", (points,), weights, datatype=widening.datatype
+        )
+        evaluate = widening.constant(evaluate)
+        I, copyI = widening.copy(self.I)
+        generator.add(
+            "momentQQweightedCompute",
+            copyI
+            + [
+                atPoints["qJ"] <= evaluate[self.t("qj")] * I["jJ"],
+                weightAtPoints["q"] <= evaluate[self.t("qi")] * weight["i"],
+                weighted["qJ"] <= rule["q"] * weightAtPoints["q"] * atPoints["qJ"],
+                moments["IJ"] <= weighted["qI"] * atPoints["qJ"],
+            ],
+            attrs=cold_kernel_attrs(),
+        )
 
     def addInit(self, generator):
         super().addInit(generator)
@@ -357,7 +451,7 @@ class NonLinearCK(ADERDGBase):
                 # One number per bound and per cell, the same as in the
                 # transported tensor it is read back into: a maximum over a
                 # cell has no shape over that cell to expand.
-                spp[1:, bound:last] = False
+                spp[:, bound:last] = (self.cellValueModes() != 0)[:, None]
             return spp
 
         self.transportDer = [
@@ -668,6 +762,19 @@ class NonLinearCK(ADERDGBase):
         fills it in.
         """
 
+    def boundPick(self, name):
+        """What reads the bound of the group `name` off a face trace.
+
+        A bound is one number per cell (transportSpp), so its trace is a
+        constant on the face, whose first mode holds it, scaled by what the
+        trace makes of the modes of the cell; the reflected trace of the other
+        side keeps it.
+        """
+        values = np.zeros((self.num2DBasisFunctions(), self.numTransportQuantities()))
+        constantTrace = self.nodeMatrix(self.db.rT[0])[0, :] @ self.cellValueModes()
+        values[0, self.transportGroupSlice(name)[0]] = 1.0 / constantTrace
+        return values
+
     def addFluxSolver(self, generator, target, prefix):
         """The face flux, as two matrices per face and a scalar per step.
 
@@ -687,23 +794,13 @@ class NonLinearCK(ADERDGBase):
         fluxScale = Scalar("fluxScale")
         normal = Tensor("fluxNormal", (3,))
 
-        # The bounds of the two wave families, read off a face trace: a bound
-        # is one number per cell (transportSpp), so its trace is the constant
-        # mode of the face, scaled by what the trace makes of the constant mode
-        # of the cell; the reflected trace of the other side keeps it. A wave
-        # speed is a property of an element, and a scalar argument is uniform
-        # over a batch, so the speed of a face is read out of the traces and
-        # formed inside the kernel that needs it.
-        traceShape = (self.num2DBasisFunctions(), self.numTransportQuantities())
-        constantTrace = self.nodeMatrix(self.db.rT[0])[0, 0]
-
-        def pick(name):
-            values = np.zeros(traceShape)
-            values[0, self.transportGroupSlice(name)[0]] = 1.0 / constantTrace
-            return values
-
-        self.pickWave = Tensor("pickWaveTrace", traceShape, pick("waveIntegral"))
-        self.pickShear = Tensor("pickShearTrace", traceShape, pick("shearIntegral"))
+        # The bounds of the two wave families, read off a face trace (boundPick).
+        # A wave speed is a property of an element, and a scalar argument is
+        # uniform over a batch, so the speed of a face is read out of the traces
+        # and formed inside the kernel that needs it.
+        wave, shear = self.boundPick("waveIntegral"), self.boundPick("shearIntegral")
+        self.pickWave = Tensor("pickWaveTrace", wave.shape, wave)
+        self.pickShear = Tensor("pickShearTrace", shear.shape, shear)
 
         # Both halves of the pair are per cell and face. The dissipation is
         # the identity on the coupled quantities for a face with a neighbour,
@@ -1109,8 +1206,7 @@ class NonLinearCK(ADERDGBase):
         face applied to the cell's own trace and to the neighbour's, read
         through the reflection of the face (reflectedTrace), lifted into the
         cell. The bounds of the reflected trace are those of the neighbour:
-        they sit in the constant mode of the face, which the reflection
-        keeps."""
+        they are constants on the face, which the reflection keeps."""
         if operands:
             raise ValueError("the corrector of this solver takes one face at a time")
         own = self.faceTrace if ownTrace is None else ownTrace
@@ -1176,9 +1272,10 @@ class NonLinearCK(ADERDGBase):
                 columns(f"faceDerivatives({self.order + k})", shared, bound)
                 for k in range(self.order)
             ]
-            # the bounds are one number per cell, the constant mode of the face
+            # the bounds are one number per cell, a constant on the face
+            constant = 1 if self.basis.hierarchical else modes
             members.append(
-                columns(f"faceDerivatives({2 * self.order})", bound, last, 1)
+                columns(f"faceDerivatives({2 * self.order})", bound, last, constant)
             )
             if last < total:
                 raise ValueError(
