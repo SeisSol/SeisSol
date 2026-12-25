@@ -928,7 +928,7 @@ seissol_add_comparison(
 # (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
 # fluid and a poroelastic solid): each of the media meets every other one, in
-# either set. A
+# either set, and a solid meets a fluid with fused simulations in the latter. A
 # case runs in the configuration of the near half, in a build that holds both,
 # and only the suite of that configuration has it; the material file has a
 # medium for each half. Only a pair in double precision keeps a snapshot
@@ -971,6 +971,7 @@ set(SEISSOL_INTERACTION_PAIRS
     viscoelastic-m3-o4-f32:acoustic-o4-f64:solid-fluid
     viscoelastic-m3-o4-f32:poroelastic-o3-f64:solid-poro
     poroelastic-o3-f64:viscoacoustic-m3-o4-f32:poro-fluid
+    elastic-o4-f64-s4:acoustic-o4-f64-s4:solid-fluid
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
 

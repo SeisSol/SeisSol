@@ -30,6 +30,10 @@
       "L2_rel": 0.025,
       "LInf_rel": 0.17
     },
+    "elastic/o4/double/s4": {
+      "L2_rel": 0.025,
+      "LInf_rel": 0.17
+    },
     "elastic/o5/double": {
       "L2_rel": 0.0029,
       "LInf_rel": 0.022
@@ -48,6 +52,10 @@
     },
     "acoustic/o4/double": {
       "L2_rel": 0.0066,
+      "LInf_rel": 0.048
+    },
+    "acoustic/o4/double/s4": {
+      "L2_rel": 0.0067,
       "LInf_rel": 0.048
     },
     "acoustic/o6/double": {

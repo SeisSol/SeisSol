@@ -53,6 +53,10 @@
       "stress": 0.0042,
       "velocity": 0.0056
     },
+    "ring-elastic-o4-f64-s4-acoustic-o4-f64-s4/elastic/o4/double": {
+      "stress": 0.0042,
+      "velocity": 0.0056
+    },
     "ring-elastic-o4-f64-anisotropic-o3-f64/elastic/o4/double": {
       "stress": 0.017,
       "velocity": 0.019
