@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "Alignment.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
@@ -354,7 +355,7 @@ TEST_CASE_TEMPLATE("A face trace read at a point of a fault is the field there" 
   std::normal_distribution<double> gauss(0.0, 1.0);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
 
-  std::array<real, tensor::I<Cfg>::size()> field{};
+  alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> field{};
   for (auto& value : field) {
     value = static_cast<real>(gauss(rng));
   }
@@ -364,7 +365,7 @@ TEST_CASE_TEMPLATE("A face trace read at a point of a fault is the field there" 
     for (std::size_t side = 0; side < 2; ++side) {
       CAPTURE(face);
       CAPTURE(side);
-      std::array<real, tensor::faceTrace<Cfg>::size()> trace{};
+      FaceTraceT<Cfg> trace{};
       kernel::faceTrace<Cfg> krnl{};
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
       krnl.I = field.data();
