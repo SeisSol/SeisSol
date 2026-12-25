@@ -73,7 +73,8 @@ presets:
   # Mirrors build-seissol-cpu.yml: as master's CI, one executable of the set
   # ci-cpu of cmake/confignames.cmake, whose tests run the verification cases in
   # each of its configurations. The compiler stays out of the preset: in CI it is
-  # pinned by the container image and passed with --toolchain.
+  # pinned by the container image and passed with --toolchain. For NVHPC, the CI
+  # adds `--set configs=ci-nvhpc --jobs 3`: its runners have 16 GB of memory.
   ci-cpu:
     defaults:
       host_arch: hsw

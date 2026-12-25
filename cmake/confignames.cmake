@@ -26,6 +26,11 @@ set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic visc
 # fused simulations fill in both precisions, e.g. hsw or neon. The two orders add about a tenth to
 # the time of a build of elastic in order 6 alone.
 #
+# ci-nvhpc: what the CPU CI builds with NVHPC: the configurations of ci-cpu without the orders 4 and
+# 5, each in one precision only, and elastic in order 6 in both. NVHPC takes two to three times the
+# memory of GCC: with ci-cpu, the two largest source files alone (the matrices of the cells and the
+# factory of the friction laws) take 11 GB of the 16 GB that a runner has for all of its processes.
+#
 # ci-gpu: what the GPU CI builds with TensorForge, in both precisions: the six materials in order 6,
 # viscoelastic and viscoacoustic with 3 mechanisms, and elastic with 32 fused simulations in order 3.
 #
@@ -49,7 +54,7 @@ set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic visc
 #
 # all: the sets o2 to o8 together, o6 first: a run that names no configuration takes elastic-o6-f64,
 # the configuration of a build with the default parameters.
-set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction)
+set(SEISSOL_CONFIG_SETS ci-cpu ci-nvhpc ci-gpu ci-sanitize ci-interaction)
 
 set(SEISSOL_CONFIG_SET_ci-cpu)
 foreach(_precision f64 f32)
@@ -64,6 +69,16 @@ foreach(_precision f64 f32)
     viscoacoustic-m3-o6-${_precision}
     elastic-o3-${_precision}-s8)
 endforeach()
+
+set(SEISSOL_CONFIG_SET_ci-nvhpc
+  elastic-o6-f64
+  elastic-o6-f32
+  acoustic-o6-f32
+  anisotropic-o6-f64
+  poroelastic-o6-f64
+  viscoelastic-m3-o6-f32
+  viscoacoustic-m3-o6-f64
+  elastic-o3-f32-s8)
 
 set(SEISSOL_CONFIG_SET_ci-gpu)
 foreach(_precision f64 f32)

@@ -27,7 +27,9 @@ jobs:
   # ---------------------------------------------------------------------------
   # Build SeisSol once per compiler, as master does: one executable of all
   # configurations of the set ci-cpu (scripts/compile/compile-variants.yaml),
-  # whose tests run the verification cases in each of them.
+  # whose tests run the verification cases in each of them. NVHPC builds the
+  # smaller set ci-nvhpc, three files at a time, as it needs far more memory than
+  # the other compilers.
   # ---------------------------------------------------------------------------
   seissol-build-test:
     name: seissol-build-test<${{matrix.setup.name}}, ${{matrix.arch}}, ${{matrix.build_type}}>
@@ -48,27 +50,37 @@ jobs:
         # `name` selects the entry from the `toolchains:` block in
         # scripts/compile/compile-variants.yaml; the compiler itself is a
         # property of the container image, which is why it stays here and not
-        # in the variant-set file. `werror` sets WARNINGS_AS_ERRORS, for the
+        # in the variant-set file. `configs` is the set of configurations to build
+        # (cmake/confignames.cmake), `jobs` the number of files that compile at a
+        # time (0: one for each CPU). `werror` sets WARNINGS_AS_ERRORS, for the
         # compilers that compile the code of SeisSol without warnings.
         setup:
           - name: gcc-13
             container: seissol/gha-cpu:davschneller-gpu-image
+            configs: ci-cpu
             parallel-builds: 1
+            jobs: 0
             pythonbreak: true
             werror: "ON"
           - name: clang-19
             container: seissol/gha-cpu:davschneller-gpu-image
+            configs: ci-cpu
             parallel-builds: 1
+            jobs: 0
             pythonbreak: true
             werror: "ON"
           - name: icx-2024
             container: seissol/gha-gpu-intel:davschneller-gpu-image
+            configs: ci-cpu
             parallel-builds: 1
+            jobs: 0
             pythonbreak: false
             werror: "OFF"
           - name: nvhpc
             container: seissol/gha-gpu-nvhpc:davschneller-gpu-image
+            configs: ci-nvhpc
             parallel-builds: 1
+            jobs: 3
             pythonbreak: true
             werror: "OFF"
     steps:
@@ -97,9 +109,11 @@ jobs:
           scripts/ci/jobs/build-variants.sh \
             --preset ci-cpu \
             --toolchain ${{ matrix.setup.name }} \
+            --set configs=${{ matrix.setup.configs }} \
             --set defines.WARNINGS_AS_ERRORS=${{ matrix.setup.werror }} \
             --install-prefix /opt/seissol \
             --max-parallel ${{ matrix.setup.parallel-builds }} \
+            --jobs ${{ matrix.setup.jobs }} \
             --report build-report.json
 
       # what a failed build or test leaves behind, for a look without logging in to GitHub (see
