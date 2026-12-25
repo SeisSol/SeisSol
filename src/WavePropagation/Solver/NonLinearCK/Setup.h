@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SETUP_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_NONLINEARCK_SETUP_H_
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
@@ -526,7 +527,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         offset += group.extent();
       }
 
-      real ghostData[tensor::ghostMap<Cfg>::size()]{};
+      alignas(Alignment) real ghostData[tensor::ghostMap<Cfg>::size()]{};
       auto ghost = init::ghostMap<Cfg>::view::create(ghostData);
       ghost.setZero();
       for (std::size_t row = 0; row < tensor::ghostMap<Cfg>::Shape[0]; ++row) {
@@ -539,7 +540,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
         }
       }
 
-      real foldedData[tensor::fluxFolded<Cfg>::size()]{};
+      alignas(Alignment) real foldedData[tensor::fluxFolded<Cfg>::size()]{};
       kernel::damageFluxGhost<Cfg> fold;
       fold.ghostMap = ghostData;
       fold.fluxFolded = foldedData;
