@@ -94,6 +94,15 @@ foreach(line ${output})
     continue()
   endif()
   set(test ${line})
+  # Two test cases of one name would run twice each and hide which of them has failed. (The instances
+  # of a template share one where doctest does not know the names of the types, and writes <>.)
+  if(DEFINED "_found_${test}")
+    message(FATAL_ERROR
+      "Two test cases have the name '${test}'. (For the instances of a template, include "
+      "TestConfigs.h before the first test of the file.)"
+    )
+  endif()
+  set("_found_${test}" TRUE)
   # use escape commas to handle properly test cases with commas inside the name
   string(REPLACE "," "\\," test_name ${test})
   # ...and add to script
