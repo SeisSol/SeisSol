@@ -285,7 +285,7 @@ foreach (mesh box6-fsg box6-fsg2)
       PARAMETERS wave.par
       STEPS 20
       SET ${SEISSOL_ZERO_STATE}
-      MATERIAL material-ocean.yaml
+      MATERIAL material-ocean-layer.yaml
       REQUIRE "equations=elastic|viscoelastic|acoustic|viscoacoustic"
       EXPECT_ZERO
       LABELS "null;fsg")
@@ -310,13 +310,13 @@ seissol_add_minitest(
     LABELS "smoke;fsg")
 
 # The free surface with gravity on a fluid. One that attenuates, with quality factors as good as
-# infinite (material-ocean.yaml), has to move as the one without attenuation: that of the
+# infinite (material-ocean-layer.yaml), has to move as the one without attenuation: that of the
 # configuration of the same order, in the same precision or, if the build has none, in double
 # precision.
 set(SEISSOL_GRAVITY_BOX
     MESH box6-fsg
     PARAMETERS wave.par
-    MATERIAL material-ocean.yaml
+    MATERIAL material-ocean-layer.yaml
     STEPS 64
     SET "equations.GravitationalAcceleration=1.0e6"
         "Output.EnergyOutput=1"
@@ -1381,7 +1381,7 @@ seissol_add_with_companions(
 
 set(SEISSOL_GRAVITY
     PARAMETERS wave.par
-    MATERIAL material-ocean.yaml
+    MATERIAL material-ocean-layer.yaml
     # so strong that the surface moves as fast as sound crosses the depth of the fluid
     SET "equations.GravitationalAcceleration=1.0e6"
         "equations.BoundaryFileName='boundary-rigid.yaml'"
