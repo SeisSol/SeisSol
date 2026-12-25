@@ -288,6 +288,15 @@ foreach (mesh box6-fsg box6-fsg2)
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
+# such a face needs a cell without shear, which the solid of the case does not have
+seissol_add_minitest(
+    NAME reject-box6-fsg-solid
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "present on a cell that does not qualify"
+    LABELS "smoke;fsg")
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
@@ -863,12 +872,14 @@ seissol_add_comparison(
 # Several configurations in one run. ConfigMap puts the cells beyond the split
 # plane of mat48 (group 2) into another configuration of the executable than the
 # cells before it, so that each face of the plane joins the two. The pairs are
-# those of the set ci-interaction (cmake/confignames.cmake): across their faces,
+# those of the set ci-interaction (cmake/confignames.cmake) and, below them,
+# those of ci-companions: across their faces,
 # the time integrals of a neighbor change order and precision, within a medium
 # (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
 # fluid, a poroelastic and a damaged solid): each of the media meets every other
-# one. Some more are of the set ci-cpu, for the damaged solid in order 6. A
+# one, in either set. Some more, between them, are of the set ci-cpu, for the
+# damaged solid in order 6. A
 # case runs in the configuration of the near half, in a build that holds both,
 # and only the suite of that configuration has it; the material file has a
 # medium for each half. Only a pair in double precision keeps a snapshot
@@ -911,6 +922,27 @@ set(SEISSOL_INTERACTION_PAIRS
     damage-o6-f64:acoustic-o6-f64:solid-fluid
     elastic-o6-f64:damage-o6-f64:solid-uniform
     damage-o6-f64:damage-o6-f32:solid-uniform
+
+    elastic-o4-f64:acoustic-o4-f64:solid-fluid
+    elastic-o4-f64:viscoelastic-m3-o4-f32:solid-solid
+    elastic-o4-f64:anisotropic-o3-f64:solid-uniform
+    anisotropic-o3-f64:viscoelastic-m3-o4-f32:solid-solid
+    acoustic-o4-f64:elastic-o4-f64:fluid-solid
+    acoustic-o4-f64:anisotropic-o3-f64:fluid-solid
+    elastic-o4-f64:poroelastic-o3-f64:solid-poro
+    anisotropic-o3-f64:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:acoustic-o4-f64:poro-fluid
+    viscoelastic-m3-o4-f32:viscoacoustic-m3-o4-f32:solid-fluid
+    elastic-o4-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    anisotropic-o3-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    viscoelastic-m3-o4-f32:acoustic-o4-f64:solid-fluid
+    viscoelastic-m3-o4-f32:poroelastic-o3-f64:solid-poro
+    poroelastic-o3-f64:viscoacoustic-m3-o4-f32:poro-fluid
+    damage-o4-f64:elastic-o4-f64:solid-solid
+    damage-o4-f64:anisotropic-o3-f64:solid-solid
+    damage-o4-f64:viscoelastic-m3-o4-f32:solid-solid
+    damage-o4-f64:poroelastic-o3-f64:solid-poro
+    elastic-o4-f64:damage-o4-f64:solid-uniform
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
 
@@ -1009,9 +1041,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   # identity-fault48-nofault), between two solids. The points and the quantities of its faces are
   # those of one of the two sides (dr::faultConfig). Where these are of the lower order, as between
   # an elastic and a poroelastic solid here, what the other side has beyond that order leaves through
-  # the fault as through an outflow, and not as through the face of the other run: a difference of
-  # the size of the discretization error, for which there is the exact solution of the matched waves
-  # only.
+  # the fault as through an outflow, and not as through the face of the other run. In a uniform
+  # medium, that is the same; else there is a difference of the size of the discretization error,
+  # for which there is the exact solution of the matched waves only.
   if (media MATCHES "^solid-(solid|uniform|poro)$")
     seissol_add_minitest(
         NAME interaction-fault-${near}-${far}
@@ -1024,6 +1056,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction;dr")
     seissol_fault_sees_all(${near} ${far} sees_all)
+    if (media STREQUAL "solid-uniform")
+      set(sees_all TRUE)
+    endif()
     # Between two damaged cells, a face damps with the bounds of the wave speeds of their damage, and
     # a fault with the tangent of the stress at its points: the two agree without damage only.
     if (near MATCHES "^damage-" AND far MATCHES "^damage-")
@@ -1530,6 +1565,17 @@ seissol_add_rupture(NAME rupture-rs-aging-nucleation FL 101 FAULT fault-rs.yaml
 seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
                     MESH faultskew48 SET ${SEISSOL_NO_NUCLEATION} EXPECT_ZERO
                     LABELS null)
+
+# Without its nucleation, a fault with a rate-and-state law goes on creeping at
+# its initial slip rate, 1e-16 m/s, and the receivers have to say so. The
+# tractions could not tell: in single precision, the rounding of 75 MPa is worth
+# 1e-6 m/s.
+seissol_add_rupture(NAME rest-rupture-rs-aging FL 3 FAULT fault-rs.yaml
+                    SET ${SEISSOL_RS} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
+seissol_add_rupture(NAME rest-rupture-rs-fvw-tp FL 103 FAULT fault-rs-fvw-tp.yaml
+                    SET ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_NO_NUCLEATION}
+                    AT_MOST "SRs:2e-16" "SRd:2e-16" NO_SNAPSHOT)
 
 # rupture across rank boundaries: fault faces end up in the copy layer
 seissol_add_rupture(NAME rupture-lsw-mpi4 FL 16 FAULT fault-lsw.yaml RANKS 4
@@ -2769,7 +2815,7 @@ seissol_add_minitest(
     REQUIRE equations=damage
     SET ${SEISSOL_ZERO_STATE} "equations.heldbackground=1"
     NO_SNAPSHOT
-    ACTIVITY "v1|v2|v3:<1e-12"
+    AT_MOST "v1|v2|v3:1e-12"
     LABELS "smoke;damage")
 seissol_add_minitest(
     NAME damage-rest-free
@@ -2807,9 +2853,9 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       far MATCHES "^damage-")
     continue()
   endif()
-  set(rest "v1|v2|v3:<1e-12")
+  set(rest "v1|v2|v3:1e-12")
   if ("${near}:${far}" MATCHES "-f32")
-    set(rest "v1|v2|v3:<1e-4")
+    set(rest "v1|v2|v3:1e-4")
   endif()
   set(beside
       PARAMETERS wave.par
@@ -2818,7 +2864,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       # the relaxation frequencies are read where a configuration of the run is anelastic
       SET ${SEISSOL_ZERO_STATE} "equations.ConfigMap='2:${far}'"
           "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
-      ACTIVITY ${rest}
+      AT_MOST ${rest}
       NO_SNAPSHOT)
   set(nodal
       MESH periodic324-halves
@@ -2939,7 +2985,7 @@ seissol_add_minitest(
     REQUIRE equations=damage "variant=curved"
     SET ${SEISSOL_ZERO_STATE}
     NO_SNAPSHOT
-    ACTIVITY "v1|v2|v3:<1e-12:<1e-4"
+    AT_MOST "v1|v2|v3:1e-12:1e-4"
     LABELS "smoke;damage")
 
 # A damage that grows through the critical damage of its strain direction, uniformly on a periodic
@@ -2962,7 +3008,8 @@ seissol_add_minitest(
     SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
         "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='critical'"
     NO_SNAPSHOT
-    ACTIVITY "alpha:0.68" "alpha:<0.70" "breakage:0.2" "breakage:<0.5" "v1|v2|v3:<1e-10:<1e-4"
+    ACTIVITY "alpha:0.68" "breakage:0.2"
+    AT_MOST "alpha:0.70" "breakage:0.5" "v1|v2|v3:1e-10:1e-4"
     LABELS "smoke;damage")
 seissol_add_minitest(
     NAME damage-breakage-one
@@ -2976,7 +3023,8 @@ seissol_add_minitest(
     SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
         "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='one'"
     NO_SNAPSHOT
-    ACTIVITY "alpha:0.75" "breakage:0.99" "v1|v2|v3:<1e-10:<1e-4"
+    ACTIVITY "alpha:0.75" "breakage:0.99"
+    AT_MOST "v1|v2|v3:1e-10:1e-4"
     LABELS "smoke;damage")
 
 # The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
@@ -3007,7 +3055,8 @@ foreach (variant file held)
       SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
       FILES ${fault} faultreceiver.dat
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3" "v1|v2|v3:<20"
+      ACTIVITY "SRs|SRd:1e-3"
+      AT_MOST "v1|v2|v3:20"
       LABELS "dr;damage")
 endforeach()
 seissol_add_comparison(
@@ -3071,7 +3120,8 @@ foreach (ranks 1 4)
           "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
       FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3" "alpha:0.4" "alpha:<0.9" "v1|v2|v3:<20"
+      ACTIVITY "SRs|SRd:1e-3" "alpha:0.4"
+      AT_MOST "alpha:0.9" "v1|v2|v3:20"
       LABELS "smoke;mpi;dr;damage")
 endforeach()
 seissol_add_comparison(
@@ -3106,7 +3156,8 @@ foreach (variant file held)
       SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
       FILES ${fault} faultreceiver.dat
       NO_SNAPSHOT
-      ACTIVITY "SRs|SRd:1e-3" "v1|v2|v3:<20"
+      ACTIVITY "SRs|SRd:1e-3"
+      AT_MOST "v1|v2|v3:20"
       LABELS "dr;damage")
 endforeach()
 seissol_add_comparison(
@@ -3134,5 +3185,5 @@ seissol_add_minitest(
     SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw-locked.yaml'"
     FILES fault1d-lsw-locked.yaml faultreceiver.dat
     NO_SNAPSHOT
-    ACTIVITY "v1|v2|v3:<1e-10" "SRs|SRd:<1e-10"
+    AT_MOST "v1|v2|v3:1e-10" "SRs|SRd:1e-10"
     LABELS "dr;damage")

@@ -46,7 +46,8 @@ std::vector<std::string> faceTypeProblems(const std::vector<FaceTypeCensus>& cen
  * binary was built for, and aborts with a combined diagnostic if any of them is unavailable.
  *
  * The analytical boundary additionally needs the configured scenario to supply a state at
- * arbitrary times, so it is checked against the scenario registry as well.
+ * arbitrary times, so it is checked against the scenario registry as well. The free surface with
+ * gravity needs a cell without shear: the cells have to have their materials already.
  *
  * Without this, an unavailable boundary condition degenerates into a silent no-op: the local
  * kernel falls through its switch and the face contributes nothing, which is indistinguishable

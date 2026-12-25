@@ -43,6 +43,15 @@ With fused simulations, the analytical and the Dirichlet boundary condition and 
 gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
 run of its own now.
 
+Free surfaces with gravity on cells with shear
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the types of the faces are checked after the materials are set)
+
+A run stops during initialization if a cell with a free surface with gravity (face type 2) has a shear
+modulus other than zero, as :doc:`boundary-conditions` says. The check was there, but came before the
+cells had their materials, and let every cell pass: the run went on with a condition that is meant for
+a fluid. The surface of a solid is an ordinary free surface (face type 1).
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)
@@ -188,6 +197,21 @@ rupture time of 0.
 Checkpoints now also hold the slip rate magnitude, from which the rupture time of
 the first time step after a restart is interpolated; checkpoints written before
 cannot be restored.
+
+The slip rate of rate-and-state friction laws
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the fault output takes the slip rate that the friction law has found)
+
+With a rate-and-state friction law, ``SRs`` and ``SRd`` of the fault output are now the
+slip rate that the law has found in the last sub time step, as ``Mud`` and ``StV`` are
+its friction coefficient and its state. They used to be evaluated once more from the
+tractions and the strength, whose difference on a fault that hardly moves is their
+rounding: in single precision, up to 1e-5 m/s where the fault creeps at 1e-12 m/s.
+Like the slip, the friction coefficient and the state, they belong to the quadrature
+point next to the receiver, while the tractions are evaluated at the receiver itself.
+On a coarse mesh, this can change the slip rate by 1 or 2 percent.
+``SlipRateOutputType=0``, which takes the difference of the velocities on both sides of
+the fault, and linear slip weakening are as they were.
 
 The receivers of fused simulations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

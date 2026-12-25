@@ -325,19 +325,20 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 #                      [SNAPSHOT_EVERYWHERE] [LTS] [GENERATE_MESH]
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
-#                      [ACTIVITY column:threshold[:threshold] ...]
+#                      [ACTIVITY column:threshold ...]
+#                      [AT_MOST column:bound[:bound] ...]
 #                      [EXPECT_SUMMARY path=value ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [OUTPUT_POINTS degree] [LABELS label ...])
 #
+# ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
+# and off the fault, to exceed a threshold and to stay within a bound. Of several
+# columns, separated by |, one has to exceed the threshold, and all have to stay
+# within the bound. A second bound is the one of a build in single precision, for
+# what holds to rounding, such as a state of rest: v1|v2|v3:1e-12:1e-4.
+#
 # EXPECT_SUMMARY requires values of the run summary, the path through its keys
 # separated by dots: e.g. simulation.cellUpdates, which counts the time steps.
-#
-# ACTIVITY requires the largest magnitude a receiver records of one of the
-# columns, separated by |, to exceed the threshold; with < before the threshold
-# (column:<threshold), it requires that of all of them to stay at or below it.
-# A second threshold is the one of a build in single precision, for what holds
-# to rounding, such as a state of rest: v1|v2|v3:<1e-12:<1e-4.
 #
 # REQUIRE is matched against capabilities.json by the runner, not here: a case
 # that this build cannot run has to remain a visible skip. File names and
@@ -371,7 +372,7 @@ function(seissol_add_minitest)
   cmake_parse_arguments(MT
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE;LTS;GENERATE_MESH"
       "NAME;MESH;PARAMETERS;MATERIAL;RANKS;THREADS;STEPS;TIMESTEP;THRESHOLDS;EXPECT_FAILURE;SNAPSHOT_KEY;RESTART;OUTPUT_POINTS"
-      "REQUIRE;SET;ENV;FILES;ACTIVITY;EXPECT_SUMMARY;RESTART_SET;LABELS"
+      "REQUIRE;SET;ENV;FILES;ACTIVITY;AT_MOST;EXPECT_SUMMARY;RESTART_SET;LABELS"
       ${ARGN})
   if (NOT MT_NAME OR NOT MT_MESH OR NOT MT_PARAMETERS)
     message(FATAL_ERROR "seissol_add_minitest needs NAME, MESH and PARAMETERS")
@@ -457,6 +458,9 @@ function(seissol_add_minitest)
   endforeach()
   foreach (entry ${MT_ACTIVITY})
     list(APPEND arguments --activity ${entry})
+  endforeach()
+  foreach (entry ${MT_AT_MOST})
+    list(APPEND arguments --at-most ${entry})
   endforeach()
   foreach (entry ${MT_EXPECT_SUMMARY})
     list(APPEND arguments --expect-summary ${entry})
@@ -1023,10 +1027,12 @@ endfunction()
 # ---------------------------------------------------------------------------
 # seissol_add_rupture(NAME <name> FL <law> FAULT <file> [SET ...] [ENV ...] [MESH mesh]
 #                     [RANKS n] [THREADS n] [EXPECT_FAILURE regex] [EXPECT_ZERO]
+#                     [AT_MOST column:bound ...]
 #                     [FILES name ...] [RESTART step [RESTART_SET ...]]
 #                     [REQUIRE key=value ...])
 #
-# A case of a friction law on fault48 (see the friction laws in Cases.cmake).
+# A case of a friction law on fault48 (see the friction laws in Cases.cmake),
+# whose fault has to slip, unless EXPECT_ZERO or AT_MOST says otherwise.
 # REQUIRE adds to the elastic build every such case requires.
 # ---------------------------------------------------------------------------
 
@@ -1034,7 +1040,7 @@ function(seissol_add_rupture)
   cmake_parse_arguments(RUP
       "EXPECT_ZERO;NO_SNAPSHOT;SNAPSHOT_EVERYWHERE"
       "NAME;FL;FAULT;MESH;RANKS;THREADS;EXPECT_FAILURE;RESTART"
-      "SET;ENV;FILES;RESTART_SET;REQUIRE;LABELS"
+      "SET;ENV;FILES;AT_MOST;RESTART_SET;REQUIRE;LABELS"
       ${ARGN})
   if (NOT RUP_MESH)
     set(RUP_MESH fault48)
@@ -1042,6 +1048,8 @@ function(seissol_add_rupture)
   set(options "")
   if (RUP_EXPECT_ZERO)
     list(APPEND options EXPECT_ZERO)
+  elseif (RUP_AT_MOST)
+    list(APPEND options AT_MOST ${RUP_AT_MOST})
   else()
     list(APPEND options ACTIVITY "SRs|SRd:1e-6")
   endif()

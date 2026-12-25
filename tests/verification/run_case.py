@@ -519,6 +519,7 @@ def check_outputs(
     activity,
     expect_zero=False,
     simulations=1,
+    bounds=(),
     single=False,
 ):
     """Check that the run produced finite output, and that it did something.
@@ -529,10 +530,11 @@ def check_outputs(
     volume receivers record, except the time, has to be exactly zero, as it
     must be for a zero initial state without sources. The on-fault receivers
     are left out of that demand, since friction coefficients and state
-    variables are not zero on a fault at rest. With fused simulations, each
-    of them has to show the activity on its own. `single` tells whether the
-    run computed in single precision, for the demands that give a threshold
-    of its own for it.
+    variables are not zero on a fault at rest. ``bounds`` demands of
+    columns that no value exceeds a bound, e.g. of the slip rate of a fault
+    that creeps; ``single`` tells whether the run computed in single
+    precision, for which a bound can have another value. With fused
+    simulations, each of them has to show the activity on its own.
     """
     problems = []
     directory = work / Path(prefix).parent
@@ -586,13 +588,9 @@ def check_outputs(
     for demand in activity:
         # "SRs|SRd:1e-6" is satisfied by either column; which fault direction
         # carries the slip depends on the orientation convention, which the
-        # check has no business assuming. "v1|v2:<1e-12" bounds both from
-        # above instead, for a case that has to stay at rest to rounding, and
-        # "v1|v2:<1e-12:<1e-4" with a bound of its own in single precision.
-        names, *thresholds = demand.split(":")
-        threshold = thresholds[-1 if single else 0]
-        at_most = threshold.startswith("<")
-        threshold = float(threshold.lstrip("<"))
+        # check has no business assuming
+        names, _, threshold = demand.partition(":")
+        threshold = float(threshold)
         candidates = names.split("|")
         seen = [
             [
@@ -613,18 +611,27 @@ def check_outputs(
             which = f"simulation {simulation}: " if simulations > 1 else ""
             if not values:
                 problems.append(f"{which}the receivers do not contain {names!r}")
-            elif at_most:
-                if max(values) > threshold:
-                    problems.append(
-                        f"{which}max |{names}| is {max(values):g}, expected at "
-                        f"most {threshold:g}"
-                    )
             elif max(values) <= threshold:
                 # a case that runs cleanly but never excites anything tests nothing
                 problems.append(
                     f"{which}max |{names}| is {max(values):g}, expected more "
                     f"than {threshold:g}"
                 )
+
+    for demand in bounds:
+        # "v1|v2:1e-12" bounds both columns, "v1|v2:1e-12:1e-4" by another
+        # value in single precision
+        names, *values = demand.split(":")
+        bound = values[-1 if single else 0]
+        for name in names.split("|"):
+            for (column,) in receiver_columns(name, simulations):
+                if column not in extrema:
+                    problems.append(f"the receivers do not contain {column!r}")
+                elif extrema[column] > float(bound):
+                    problems.append(
+                        f"max |{column}| is {extrema[column]:g}, expected at most "
+                        f"{bound}"
+                    )
     return problems
 
 
@@ -1615,6 +1622,7 @@ def _command_run(args):
             args.activity,
             args.expect_zero,
             simulation_count(parameters, capabilities),
+            args.at_most,
             capabilities["precision"] == "single",
         )
         problems += check_summary(work, prefix, args.expect_summary)
@@ -1966,13 +1974,14 @@ def _command_snapshot(args):
             problems, worst, identical = compare_fingerprints(
                 reference["outputs"], current["outputs"]
             )
-            if not problems and not worst:
+            changed = [
+                field.split("-")[0]
+                for field in ("mesh-id", "inputs-id")
+                if reference.get(field) != current[field]
+            ]
+            if not problems and not worst and not changed:
                 print(f"reference unchanged: {reference_path}")
                 return 0
-            changed = []
-            for field in ("mesh-id", "inputs-id"):
-                if reference.get(field) != current[field]:
-                    changed.append(field.split("-")[0])
             print(f"replacing reference {reference_path}")
             print(f"  it was computed at {reference['environment'].get('commit')}")
             if changed:
@@ -5035,8 +5044,15 @@ def main(argv=None):
         "--activity",
         action="append",
         default=[],
-        metavar="COLUMN:THRESHOLD[:SINGLE]",
+        metavar="COLUMN:THRESHOLD",
         help="insist that the run actually excited something",
+    )
+    run.add_argument(
+        "--at-most",
+        action="append",
+        default=[],
+        metavar="COLUMN[|COLUMN...]:BOUND[:SINGLE]",
+        help="insist that no value of the columns exceeds the bound in size",
     )
     run.add_argument(
         "--thresholds", help="judge the analytical error against this table"

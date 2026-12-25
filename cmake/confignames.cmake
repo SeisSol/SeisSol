@@ -71,12 +71,27 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # conversions, which no other set takes, since all of their configurations of one simulation share
 # their order.
 #
+# ci-companions: what the CPU CI builds with the companions of its configurations (MATERIAL_NODAL and
+# CURVILINEAR): the six materials and the damaged one, each once, in the orders 3 and 4 and in both
+# precisions, which makes 21 configurations with the companions, about as many as ci-cpu has. A
+# material that varies in a cell and curved cells run the same code in every order; the low ones
+# keep the build as short as that of ci-cpu. Two materials of order 4 are among the solids and the
+# fluids, as the exact waves through the face between two media ask for (matched-* in
+# tests/verification/Cases.cmake).
+#
+# ci-companions: what the CPU CI builds with the companions of its configurations (MATERIAL_NODAL and
+# CURVILINEAR): the six materials, each once, in the orders 3 and 4 and in both precisions, which
+# makes 18 configurations with the companions, as many as ci-cpu has. A material that varies in a
+# cell and curved cells run the same code in every order; the low ones keep the build as short as
+# that of ci-cpu. Two materials of order 4 are among the solids and the fluids, as the exact waves
+# through the face between two media ask for (matched-* in tests/verification/Cases.cmake).
+#
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
 #
 # all: the sets o2 to o8 together, o6 first: a run that names no configuration takes elastic-o6-f64,
 # the configuration of a build with the default parameters.
-set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction)
+set(SEISSOL_CONFIG_SETS ci-cpu ci-gpu ci-sanitize ci-interaction ci-companions)
 
 set(SEISSOL_CONFIG_SET_ci-cpu)
 foreach(_precision f64 f32)
@@ -121,6 +136,23 @@ set(SEISSOL_CONFIG_SET_ci-interaction
   viscoacoustic-m3-o4-f32
   poroelastic-o5-f64
   damage-o4-f64)
+
+set(SEISSOL_CONFIG_SET_ci-companions
+  elastic-o4-f64
+  acoustic-o4-f64
+  anisotropic-o3-f64
+  poroelastic-o3-f64
+  viscoelastic-m3-o4-f32
+  viscoacoustic-m3-o4-f32
+  damage-o4-f64)
+
+set(SEISSOL_CONFIG_SET_ci-companions
+  elastic-o4-f64
+  acoustic-o4-f64
+  anisotropic-o3-f64
+  poroelastic-o3-f64
+  viscoelastic-m3-o4-f32
+  viscoacoustic-m3-o4-f32)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})

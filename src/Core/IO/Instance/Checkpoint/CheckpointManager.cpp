@@ -32,6 +32,7 @@
 #include <iterator>
 #include <list>
 #include <memory>
+#include <mpi.h>
 #include <optional>
 #include <string>
 #include <utils/logger.h>
@@ -131,9 +132,14 @@ void CheckpointManager::registerStorage(const std::string& name,
         ++group;
       }
       if (group == storages_.size()) {
-        storages_.push_back({&storage, name, base, {}, {}, {}});
+        storages_.push_back({.storage = &storage,
+                             .name = name,
+                             .config = base,
+                             .parts = {},
+                             .ids = {},
+                             .variables = {}});
       }
-      storages_[group].parts.push_back({&layer, 0});
+      storages_[group].parts.push_back({.firstLayer = &layer, .cells = 0});
       previous = config;
     }
     auto& ckpStorage = storages_[group];
@@ -347,7 +353,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
         ++openGroups;
       }
     }
-    const auto closeGroups = [&]() {
+    const auto closeGroups = [&] {
       for (std::size_t i = 0; i < openGroups; ++i) {
         reader.closeGroup();
       }
@@ -404,7 +410,7 @@ double CheckpointManager::loadCheckpoint(const std::string& file) {
         std::memset(datastore, 0, storesize);
       }
       reader.readDataRaw(datastore, variable.name, count, variable.datatype);
-      const auto mpiType = datatype::convertToMPI(variable.datatype);
+      MPI_Datatype mpiType = datatype::convertToMPI(variable.datatype);
       for (std::size_t i = 0; i < ckpStorage.parts.size(); ++i) {
         distributions.push_back(distributorsOfParts[i]->distributeRaw(
             variable.data[i], datastore, mpiType, mpiType, {}));
