@@ -199,6 +199,10 @@ void WaveCluster<Cfg>::start() {
     localKernel_.setBoundaryFaces(boundaryFaces_);
     spacetimeKernel_.setBoundaryFaces(boundaryFaces_);
   }
+  if (!started_) {
+    computeNeighborIntegrationFlops();
+    started_ = true;
+  }
 }
 
 template <typename Cfg>

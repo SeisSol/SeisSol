@@ -22,7 +22,9 @@
 // corrector applies it alone, to the jump of the two traces, the cell's own less the neighbour's,
 // which on a face with a neighbour is the flux of both sides only as long as the operators of the
 // two sides add up to the normal flux -- the comparison with the neighbour's operator checks that
-// as well.
+// as well. What a skin between two poroelastic cells keeps back of the filtration is not in that
+// jump, and there the corrector runs a second time, for the cell's own trace alone
+// (initializer::splitGodunovStates).
 //
 // Where the flux is the scalars at the points of a face, the corrector applies one set of them to
 // the jump of the two traces, the neighbour's less the cell's own; the part of either side is then
@@ -55,6 +57,7 @@
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/InterfaceFace.h"
@@ -86,6 +89,12 @@ struct HasFaceOperators : std::true_type {};
 /// (see CurvedBoundary.t.h).
 template <typename Cfg>
 struct FoldsCondition : std::bool_constant<HasFaceOperators<Cfg>::value && !Curvilinear<Cfg>> {};
+
+/// Those of them whose faces have one matrix per side, between cells that may have a skin between
+/// them.
+template <typename Cfg>
+struct TakesSkin : std::bool_constant<HasFaceOperators<Cfg>::value && !NodalMaterial<Cfg> &&
+                                      model::InterfaceVariables<model::MaterialOf<Cfg>>::Porous> {};
 
 /// The boundary conditions whose operator the flux itself carries, besides a face with a
 /// neighbour. Gravity and Dirichlet fold the map of their ghost state into the operator of the
@@ -249,8 +258,10 @@ void requireUpdate(const Eigen::MatrixXd& got, const Eigen::MatrixXd& expected) 
   }
 }
 
+/// Compares the corrector of a face of this type with the flux in the volume form. A regular face
+/// may have a skin of the conductance `conductance`, if the cells can have one (TakesSkin).
 template <typename Cfg>
-void compareAgainstVolumeForm(FaceType faceType) {
+void compareAgainstVolumeForm(FaceType faceType, double conductance = model::Unsealed) {
   using real = Real<Cfg>;
   using Material = model::MaterialOf<Cfg>;
   using Lifted = weightadjusted::Lifted<Cfg>;
@@ -280,8 +291,22 @@ void compareAgainstVolumeForm(FaceType faceType) {
     alignas(Alignment) std::array<real, tensor::QgodNeighbor<Cfg>::size()> godNeighbor{};
     auto viewGodLocal = init::QgodLocal<Cfg>::view::create(godLocal.data());
     auto viewGodNeighbor = init::QgodNeighbor<Cfg>::view::create(godNeighbor.data());
-    seissol::model::getTransposedGodunovState(
-        frame.turned(local), frame.turned(neighbor), faceType, viewGodLocal, viewGodNeighbor);
+    const bool skin = !std::isinf(conductance);
+    if (!skin) {
+      seissol::model::getTransposedGodunovState(
+          frame.turned(local), frame.turned(neighbor), faceType, viewGodLocal, viewGodNeighbor);
+    }
+    if constexpr (TakesSkin<Cfg>::value) {
+      if (skin) {
+        const auto godunov = seissol::model::coupledGodunov(local, neighbor, conductance);
+        for (std::size_t from = 0; from < NQ; ++from) {
+          for (std::size_t to = 0; to < NQ; ++to) {
+            viewGodLocal(from, to) = static_cast<real>(godunov.local(to, from));
+            viewGodNeighbor(from, to) = static_cast<real>(godunov.neighbor(to, from));
+          }
+        }
+      }
+    }
     takeOwnTraceOff<Cfg>(viewGodLocal);
     alignas(Alignment) std::array<real, tensor::star<Cfg>::size(0)> star{};
     auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
@@ -315,6 +340,14 @@ void compareAgainstVolumeForm(FaceType faceType) {
     }
     const auto aplusDense = denseOf(init::AplusT<Cfg>::view::create(aplus.data()), NQ, Written);
     const auto aminusDense = denseOf(init::AminusT<Cfg>::view::create(aminus.data()), NQ, Written);
+
+    // at a skin, the corrector applies the two in another form: one for the jump of the traces, and
+    // one for the cell's own trace alone
+    if (skin) {
+      initializer::splitGodunovStates<Cfg>(godLocal.data(), godNeighbor.data());
+      localSolver.execute();
+      neighborSolver.execute();
+    }
 
     // the fields of the cell and of its neighbour
     alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> dofs{};
@@ -371,6 +404,11 @@ void compareAgainstVolumeForm(FaceType faceType) {
           }
         } else {
           applyFaceCorrector<Cfg>(own.data(), across.data(), localData, face, update.data());
+          if (skin) {
+            LocalIntegrationData<Cfg> ownTraceData{};
+            std::copy(aminus.begin(), aminus.end(), ownTraceData.nApNm1[face]);
+            applyFaceCorrector<Cfg>(own.data(), zero.data(), ownTraceData, face, update.data());
+          }
         }
 
         const auto viewI = init::I<Cfg>::view::create(dofs.data());
@@ -550,6 +588,17 @@ TEST_CASE_TEMPLATE_DEFINE("The face corrector is the flux of both sides of a fac
   }
 }
 TEST_CASE_TEMPLATE_APPLY(FaceCorrectorFlux, ConfigsWhere<facecorrectortest::HasFaceOperators>);
+
+TEST_CASE_TEMPLATE_DEFINE("The face corrector is the flux of both sides of a face with a skin" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          FaceCorrectorSkin) {
+  for (const double conductance : {0.0, 1e-7}) {
+    CAPTURE(conductance);
+    facecorrectortest::compareAgainstVolumeForm<Cfg>(FaceType::Regular, conductance);
+  }
+}
+TEST_CASE_TEMPLATE_APPLY(FaceCorrectorSkin, ConfigsWhere<facecorrectortest::TakesSkin>);
 
 TEST_CASE_TEMPLATE_DEFINE("A boundary condition folded into the flux of the cell's own side" *
                               doctest::test_suite("model"),

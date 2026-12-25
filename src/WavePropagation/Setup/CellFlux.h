@@ -40,11 +40,12 @@ namespace seissol::initializer {
  *
  * On a regular face the Godunov states of the two sides add up to the identity, so there the
  * local flux is the neighbor's negated, and the corrector applies it to the jump of the two traces
- * alone (see the corrector in the generator); any other face reads a trace of zeros as the
- * neighbor's. A face towards a neighbor of another family of configurations, whose Godunov state
- * for the side of the neighbor is the identity with the contribution of the neighbor in the
- * coupling matrix of the face (see kernels::ConfigBoundary), reads a trace of zeros as well, and
- * its corrector applies the flux for the side of the neighbor to the converted trace apart.
+ * alone (see the corrector in the generator; at a skin the states do not add up, see
+ * splitGodunovStates); any other face reads a trace of zeros as the neighbor's. A face towards a
+ * neighbor of another family of configurations, whose Godunov state for the side of the neighbor is
+ * the identity with the contribution of the neighbor in the coupling matrix of the face (see
+ * kernels::ConfigBoundary), reads a trace of zeros as well, and its corrector applies the flux for
+ * the side of the neighbor to the converted trace apart.
  */
 template <typename Cfg, typename ViewT>
 void toCorrectorForm(ViewT& godunovLocal) {
@@ -54,6 +55,31 @@ void toCorrectorForm(ViewT& godunovLocal) {
     if (godunovLocal.isInRange(i, i)) {
       godunovLocal(i, i) -= 1;
     }
+  }
+}
+
+/**
+ * Takes the Godunov states of a face, `local` (tensor::QgodLocal, in the form of toCorrectorForm)
+ * and `neighbor` (tensor::QgodNeighbor), apart in the way the corrector applies them where they do
+ * not add up to the identity.
+ *
+ * The corrector applies one matrix to the jump of the two traces, which is the flux of both sides
+ * as long as the states add up (see toCorrectorForm). At a skin between two poroelastic cells they
+ * do not (model::interfaceGodunov): the skin lets through what the pore pressures of both sides
+ * drive, and not the filtration that the two cells have in common. Then the jump takes the state of
+ * the side of the neighbor, negated, and the rest, the sum of the two, applies to the trace of the
+ * cell alone. Afterwards, `local` is the state of the matrix for the jump
+ * (LocalIntegrationData::nApNm1), and `neighbor` the one of the matrix for the trace of the cell
+ * (NeighboringIntegrationData::nAmNm1), which CellLocalInformation::ownTraceFluxes announces. See
+ * kernels::applyFaceCorrectors.
+ */
+template <typename Cfg>
+void splitGodunovStates(Real<Cfg>* local, Real<Cfg>* neighbor) {
+  static_assert(tensor::QgodLocal<Cfg>::size() == tensor::QgodNeighbor<Cfg>::size());
+  for (std::size_t i = 0; i < tensor::QgodLocal<Cfg>::size(); ++i) {
+    const auto rest = local[i] + neighbor[i];
+    local[i] = -neighbor[i];
+    neighbor[i] = rest;
   }
 }
 

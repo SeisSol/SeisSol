@@ -587,9 +587,6 @@ def main():
         cmdArgsDict["old_gpu_interface"] = isOldGpuInterface
         cmdArgsDict["trace_blocks"] = traceBlocks
         cmdArgsDict["own_addressing"] = ownAddressing
-        # whether a cell of the configuration can have a neighbor of another family of
-        # configurations (see kernels.configboundary)
-        cmdArgsDict["coupled"] = bool(boundaryPlan.coupled)
         cmdArgsDict["material_points"] = materialPoints
         cmdArgsDict["material_operator"] = args.material_operator
 

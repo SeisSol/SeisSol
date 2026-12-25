@@ -72,11 +72,17 @@ variables of the face, to which a matrix per point applies (see
 :doc:`interface-flux`).
 
 Where the flux is one matrix per side -- in the configurations a run names, whose
-material is constant in every cell -- each trace takes its own,
-:math:`t_O A^+ + R\,t_N A^-`, and the lift goes through ``traceLift``,
-:math:`\mathrm{rDivM}(i)\,M_2`. A face without a neighbour applies the matrix of
-the side outside the cell to the trace of zeros; a free surface has no state there,
-and its matrix of that side is zero (``hasExteriorOperator``).
+material is constant in every cell -- the corrector applies the one of the cell's own
+side to the jump of the two traces, :math:`(t_O - R\,t_N)\,A^+`: in the strong form,
+the matrices of the two sides are each other's negated (``toCorrectorForm``). The lift
+goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face without a neighbour
+reads the trace of zeros as the neighbour's.
+
+One part of a flux is not in that jump: what a skin between two poroelastic cells
+(``interface_conductance``, see :doc:`physical-models`) keeps back of the filtration
+through the face. Such a face takes the corrector twice: for the jump of the traces with
+the matrix of the neighbour's side, negated, and for the cell's own trace with the sum of
+the two matrices (``splitGodunovStates``).
 
 The local integral writes the traces of a cell, the neighbour integral applies
 the correctors of all of its faces; on the device, one kernel writes the traces

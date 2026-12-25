@@ -102,6 +102,8 @@ class WaveCluster : public CellCluster {
   protected:
   /// Before the steps from a synchronization point on: takes the displacements of the faces of the
   /// surface of the layer of the cluster from their storage, which is laid out after the clusters.
+  /// The first time, it also counts the work of the corrections again: which faces take a second
+  /// corrector (CellLocalInformation::ownTraceFluxes) is known with the flux matrices alone.
   void start() override;
 
   std::function<void()> hostPrediction(const StepParams& params) override;
@@ -169,6 +171,8 @@ class WaveCluster : public CellCluster {
   std::array<PerformanceEstimate, static_cast<std::size_t>(ComputePart::NumComputeParts)>
       estimate_{};
   std::array<std::size_t, static_cast<std::size_t>(ComputePart::NumComputeParts)> perfHandle_{};
+  //! whether the cluster has started (see start())
+  bool started_{false};
 
   unsigned regionComputeLocalIntegration_{};
   unsigned regionComputeNeighboringIntegration_{};

@@ -295,6 +295,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       const double volume = MeshTools::volume(elements[meshId], vertices);
 
+      // the faces of the cell with a second matrix, for its own trace (splitGodunovStates)
+      std::uint8_t ownTraceFluxes = 0;
+
       for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
         CoordinateT normal{};
         CoordinateT tangent1{};
@@ -325,6 +328,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // whether the Godunov state of the face is the one of the interface variables (see
         // model::coupledGodunov)
         bool interfaceState = false;
+        // whether a skin lies between the two cells, both poroelastic
+        bool skin = false;
         dispatchConfig(neighborConfig, [&](auto neighborCfg) {
           using NeighborCfg = decltype(neighborCfg);
           using MaterialT = model::MaterialOf<Cfg>;
@@ -395,6 +400,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 setTransposed(qGodLocal, godunov.local);
                 setTransposed(qGodNeighbor, godunov.neighbor);
                 interfaceState = true;
+                skin = true;
                 return;
               }
             }
@@ -588,6 +594,16 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         auto localState = init::QgodLocal<Cfg>::view::create(localStateData);
         toCorrectorForm<Cfg>(localState);
 
+        if constexpr (!NodalMaterial<Cfg>) {
+          // at a skin, the flux is not the one of the jump of the two traces: the trace of the cell
+          // gets a matrix of its own, in the place of the one for the side of the neighbor (a
+          // companion keeps that part at the points of the face, see InterfaceSkin)
+          if (skin) {
+            splitGodunovStates<Cfg>(localStateData, qGodNeighborData);
+            ownTraceFluxes = static_cast<std::uint8_t>(ownTraceFluxes | (1U << side));
+          }
+        }
+
         runtime::kernel::computeFluxSolverLocal localKrnl;
         localKrnl.fluxScale = fluxScale;
         localKrnl.AplusT =
@@ -669,6 +685,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           foldKrnl.execute(Variant);
         }
       }
+
+      cellInformation[cell].ownTraceFluxes = ownTraceFluxes;
 
       seissol::model::initializeSpecificLocalData<Cfg>(
           materialLocal, timeStepWidth, &localIntegration[cell].specific);

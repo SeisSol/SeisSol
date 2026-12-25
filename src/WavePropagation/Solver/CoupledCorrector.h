@@ -197,7 +197,8 @@ using CoupledCorrectorT = CoupledCorrector<HasCoupledCorrector<Cfg>, Cfg>;
 /// What the correctors of the faces of a cell with the information `cellInformation` cost. Both
 /// sides of a face cost the same. A face towards a medium of another kind takes a corrector of its
 /// own in a companion (CoupledCorrector), and elsewhere the regular one twice: for the trace of the
-/// cell and for the converted one of the neighbor (applyFaceCorrectors).
+/// cell and for the converted one of the neighbor (applyFaceCorrectors). So does a face whose flux
+/// has a part in the trace of the cell alone (CellLocalInformation::ownTraceFluxes).
 template <typename Cfg>
 PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInformation) {
   PerformanceEstimate estimate;
@@ -210,8 +211,9 @@ PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInforma
     if (coupled && CoupledCorrectors<Cfg>) {
       estimate += CoupledCorrectorT<Cfg>::metrics(face, family);
     } else {
-      estimate += PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face) *
-                  static_cast<std::uint64_t>(coupled ? 2 : 1);
+      estimate +=
+          PerformanceEstimate::fromKernel<kernel::faceCorrector<Cfg>>(face) *
+          static_cast<std::uint64_t>(coupled || cellInformation.hasOwnTraceFlux(face) ? 2 : 1);
     }
   }
   return estimate;

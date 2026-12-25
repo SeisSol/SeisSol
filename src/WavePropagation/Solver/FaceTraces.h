@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_FACETRACES_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_FACETRACES_H_
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Offset.h"
@@ -143,6 +144,10 @@ void bindCorrectorOperands(KernelT& krnl,
 /// corrector applies the flux of the cell for the side of the neighbor
 /// (NeighboringIntegrationData::nAmNm1) on top, as the cell's own trace. The faces of a companion
 /// with a trace there take a corrector of their own instead (CoupledCorrector), and none here.
+///
+/// The same goes for the part of the flux that the jump of the traces does not have, on the faces
+/// with one (CellLocalInformation::ownTraceFluxes): that matrix then is the one for the trace of
+/// the cell alone (initializer::splitGodunovStates).
 template <typename Cfg, typename KernelT>
 void applyFaceCorrectors(
     const KernelT& prototype,
@@ -164,16 +169,21 @@ void applyFaceCorrectors(
     krnl.execute(face);
   }
   if constexpr (!NodalMaterial<Cfg>) {
-    if (coupledTraces != nullptr) {
-      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-        if ((*coupledTraces)[face] != nullptr) {
-          // the converted trace as the cell's own, against the trace of zeros the neighbor has
-          // here, with the matrix of the side of the neighbor
-          krnl.faceTrace = (*coupledTraces)[face];
-          krnl.faceTraceNeighbor = neighborTraces[face];
-          krnl.AplusT = data.template get<LTS::NeighboringIntegration>().nAmNm1[face];
-          krnl.execute(face);
-        }
+    if (coupledTraces == nullptr && cellInformation.ownTraceFluxes == 0) {
+      return;
+    }
+    alignas(Alignment) static constexpr Real<Cfg> ZeroTrace[tensor::faceTrace<Cfg>::size()]{};
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      // the converted trace as the cell's own, or that trace itself, with the second matrix
+      const auto* trace = coupledTraces != nullptr ? (*coupledTraces)[face] : nullptr;
+      if (trace == nullptr && cellInformation.hasOwnTraceFlux(face)) {
+        trace = data.template get<LTS::FaceTraces>()[face];
+      }
+      if (trace != nullptr) {
+        krnl.faceTrace = trace;
+        krnl.faceTraceNeighbor = ZeroTrace;
+        krnl.AplusT = data.template get<LTS::NeighboringIntegration>().nAmNm1[face];
+        krnl.execute(face);
       }
     }
   }
@@ -262,7 +272,8 @@ void writeFaceTracesBatched(const KernelT& prototype,
 /// into nothing. The cells with a face towards a neighbor of another family of configurations run
 /// once more, with the converted trace of the neighbor as the own one of that face, zeros
 /// elsewhere, and the operator of the side of the neighbor (NeighboringIntegrationData::nAmNm1);
-/// those of a companion read zeros there, and take a corrector of their own (CoupledCorrector).
+/// those of a companion read zeros there, and take a corrector of their own (CoupledCorrector). So
+/// do the cells with a face whose flux has a part in their own trace alone, with that trace there.
 template <typename Cfg, typename KernelT, typename BindTargetT>
 void applyFaceCorrectorsBatched(const KernelT& prototype,
                                 recording::ConditionalTable& table,
