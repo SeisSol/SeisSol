@@ -46,6 +46,18 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
     return this->template stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
   }
 
+  /// The tractions as the strength leaves them, and the slip rate as the friction law has found it.
+  /// Taken from the tractions, the slip rate of a fault that hardly moves would be their rounding:
+  /// in single precision, up to 1e-5 m/s on a fault that creeps at 1e-12 m/s.
+  template <typename Cfg>
+  void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope) {
+    ReceiverOutputImpl<Derived>::updateLocalTractions(local, strength, strengthSlope);
+    local.slipRateTangent1 =
+        this->template stateAt<DynamicRupture::SlipRate1>(local, local.gpIndex);
+    local.slipRateTangent2 =
+        this->template stateAt<DynamicRupture::SlipRate2>(local, local.gpIndex);
+  }
+
   template <typename Cfg>
   void handleNonConvergence(LocalInfo<Cfg>& local) {
     const auto* inner = this->template getCellData<LTSRateAndState::ConvergenceInner>(local);
@@ -83,6 +95,9 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
         this->drStorage_->template info<LTSRateAndState::ConvergenceInner>().index);
     baseVector.push_back(
         this->drStorage_->template info<LTSRateAndState::ConvergenceOuter>().index);
+    // for the slip rate (see updateLocalTractions)
+    baseVector.push_back(this->drStorage_->template info<DynamicRupture::SlipRate1>().index);
+    baseVector.push_back(this->drStorage_->template info<DynamicRupture::SlipRate2>().index);
     return baseVector;
   }
 };
