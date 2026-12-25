@@ -294,7 +294,13 @@ class LinearCK(ADERDGBase):
     def addTime(self, generator, targets):
         powers = [Scalar(f"power({i})") for i in range(self.order)]
         for target in targets:
-            with self.singleDefinitions(target == "gpu"):
+            # a device writes each temporary once, and has no room for the
+            # operator of a curved cell at all of its points
+            onDevice = target == "gpu"
+            with (
+                self.singleDefinitions(onDevice),
+                self.factoredOperator(onDevice and self.curvilinear),
+            ):
                 name_prefix = generate_kernel_name_prefix(target)
 
                 qShape = (

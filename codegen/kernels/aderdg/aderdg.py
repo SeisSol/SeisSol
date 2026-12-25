@@ -543,14 +543,12 @@ class ADERDGBase(ABC):
         # part and the material (_configureLeftFactor). In a curved cell the
         # metric varies from point to point as the material does, and the two
         # form the operator at every point together (_configurePointOperator),
-        # unless the solver applies the metric to the derivatives there
-        # (metricAtPoints).
+        # unless the kernel applies the metric to the derivatives there, which
+        # then combine into the groups of the split (metricAtPoints).
         self.leftFactor = not self.curvilinear
-        if self.leftFactor or self.metricAtPoints():
-            self._configureLeftFactor(entries, count, starSpp, npoints)
-        else:
-            self._configurePointOperator(entries, count, starSpp, npoints)
+        self._configureLeftFactor(entries, count, starSpp, npoints)
         if self.curvilinear:
+            self._configurePointOperator(entries, count, starSpp, npoints)
             self._configureCurvedSplit(entries, count, starSpp, npoints)
 
         if self.nodalFaceFlux:
@@ -570,8 +568,9 @@ class ADERDGBase(ABC):
         instead sends the entries of the derivatives to the groups of the
         operator (_configureLeftFactor), each of them once: 18 and 24 per
         direction, with the material after that. That takes less work for a
-        porous medium, and none of it has to be kept."""
-        return False
+        porous medium, and none of it has to be kept: so do the kernels that
+        apply everything one after the other (factoredOperator)."""
+        return self.curvilinear and getattr(self, "_factoredOperator", False)
 
     def _configurePointOperator(self, entries, count, starSpp, npoints):
         """Sets up the operator formed at every sample point of a curved cell:
@@ -2053,9 +2052,15 @@ class ADERDGBase(ABC):
     @contextmanager
     def factoredOperator(self, enabled=True):
         """Lets a kernel apply the coefficients of the material one after the
-        other wherever it applies the operator, also in a build that asks for
-        the operator at the points (nodalAssembly): what is folded there has to
-        be kept through the kernel, and a device has little room for that."""
+        other wherever it applies the operator, and the metric of a curved cell
+        before them (metricAtPoints), also in a build that asks for the operator
+        at the points (nodalAssembly).
+
+        What is folded there has to be kept through the kernel. A device keeps
+        it in the memory that a block of threads shares, 64 to 228 KiB of it,
+        and stores the operator of a point with the entries that are zero: 243
+        numbers for an elastic medium, 154 KB for a cell of order 6 in double
+        precision, and 405 for a viscoelastic one."""
         previous = getattr(self, "_factoredOperator", False)
         self._factoredOperator = enabled
         try:

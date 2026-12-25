@@ -149,6 +149,16 @@ for its momentum rows (below) is consistent: it takes the operator without
 material, which is one operator inside the cell and on its faces, and the
 material comes in through the weight.
 
+**A predictor on a GPU keeps no operator.** The operator of a direction at a
+point has as many entries as the material reaches in any direction, and the
+predictor of the host folds metric and material into it once per cell. That of
+every medium on a GPU, and that of a porous medium everywhere, applies the two
+one after the other instead, every time (``metricAtPoints``): the derivatives in
+the reference directions get the metric at the points, and what comes out the
+material. That takes about as many operations, and nothing has to be kept
+between them. The folded operators of an elastic cell of order 6 take 154 KB in
+double precision, and a block of threads of an RTX 3080 shares 101 KB.
+
 **The predictor keeps the degrees a constant operator gives.** A constant
 operator drops a degree with every time derivative, so for a scheme of order
 :math:`N` the k-th derivative of the predictor has the degree :math:`N-1-k`.
@@ -363,8 +373,8 @@ What is not done
 - The fault output on a curved face: its points are on the face and take the
   frame of the quadrature point they read the fault at, but the triangles the
   elementwise output writes at order zero are plane between their corners.
-- ``MATERIAL_OPERATOR=factored``, which would fold the metric at every
-  application.
+- ``MATERIAL_OPERATOR=factored`` on the host, which would apply the metric every
+  time, as on a GPU.
 
 Checks
 ------
