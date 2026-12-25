@@ -45,6 +45,7 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
 
+#include <array>
 #include <cstddef>
 #endif
 
@@ -96,8 +97,13 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
     return anyOfResult;
   }();
 
+  // The derivatives leave the kernel only where somebody reads them: what the caller writes on the
+  // faces from timeDerivatives, or the condition of the free surface with gravity below.
   alignas(PagesizeStack) real temporaryBuffer[Solver<Cfg>::DerivativesSize];
-  auto* derivativesBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
+  real* derivativesBuffer = timeDerivatives;
+  if (derivativesBuffer == nullptr && updateDisplacement) {
+    derivativesBuffer = temporaryBuffer;
+  }
 
   kernel::derivative<Cfg> krnl = krnlPrototype_;
   kernels::bindStarOperands<Cfg>(krnl, data.template get<LTS::LocalIntegration>());
@@ -107,8 +113,10 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   kernels::bindSourceOperands(krnl, data.template get<LTS::LocalIntegration>());
 
   krnl.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
-  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+  if (derivativesBuffer != nullptr) {
+    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+      krnl.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+    }
   }
 
   krnl.I = timeIntegrated;
@@ -129,7 +137,8 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
     streamstore(tensor::dQ<Cfg>::size(0), data.template get<LTS::Dofs>(), derivativesBuffer);
   }
 
-  krnl.execute();
+  // the second member keeps the derivatives in the kernel
+  krnl.execute(derivativesBuffer != nullptr ? 0 : 1);
 
   // Do not compute it like this if at interface
   // Compute integrated displacement over time step if needed.
@@ -168,14 +177,22 @@ void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  kernel::gpu_derivative<Cfg> derivativesKrnl = deviceKrnlPrototype_;
 
   const ConditionalKey timeVolumeKernelKey(KernelNames::Time || KernelNames::Volume);
-  if (dataTable.contains(timeVolumeKernelKey)) {
-    auto& entry = dataTable[timeVolumeKernelKey];
 
-    const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
+  // Runs a member of the kernel: the first one, which writes the derivatives out, or the second
+  // one, which keeps them; over the cells of a layer with the numbers `cells`, or all of them
+  // without.
+  const auto predict = [&](void* stream,
+                           std::size_t member,
+                           const unsigned* cells,
+                           std::size_t numElements) {
+    auto& entry = dataTable[timeVolumeKernelKey];
+    kernel::gpu_derivative<Cfg> derivativesKrnl = deviceKrnlPrototype_;
     derivativesKrnl.numElements = numElements;
+    if constexpr (requires { derivativesKrnl.elementIndices; }) {
+      derivativesKrnl.elementIndices = cells;
+    }
     SEISSOL_BIND_BATCH(
         derivativesKrnl, I, entry.get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
 
@@ -195,10 +212,13 @@ void Spacetime<Cfg>::computeBatchedAder(
     }
     kernels::bindSourceOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
 
-    const auto derivatives = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      SEISSOL_BIND_BATCH(
-          derivativesKrnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
+    if (member == 0) {
+      // a table with one pointer for each of these cells
+      const auto derivatives = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
+      for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+        SEISSOL_BIND_BATCH(
+            derivativesKrnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
+      }
     }
 
     // the field at the start of the step, to which the kernel adds the volume term of the corrector
@@ -206,15 +226,37 @@ void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_BIND_BATCH(
         derivativesKrnl, Q, entry.get<real*>(inner_keys::Wp::Id::Dofs)->getBatchData(), 0);
 
-    const auto maxTmpMem = yateto::getMaxTmpMemRequired(derivativesKrnl);
-    auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));
-
     for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
       derivativesKrnl.power(der) = coeffs.state[der];
     }
-    derivativesKrnl.linearAllocator.initialize(tmpMem.get());
-    derivativesKrnl.streamPtr = runtime.stream();
-    derivativesKrnl.execute();
+
+    auto* tmpMem = device_.api().allocMemAsync(
+        yateto::getMaxTmpMemRequired(derivativesKrnl) * numElements, stream);
+    derivativesKrnl.linearAllocator.initialize(static_cast<real*>(tmpMem));
+    derivativesKrnl.streamPtr = stream;
+    derivativesKrnl.execute(member);
+    device_.api().freeMemAsync(tmpMem, stream);
+  };
+
+  if constexpr (Spacetime<Cfg>::KeepsDerivativesOnDevice) {
+    // the cells of the two members are different ones, so the two run side by side
+    const std::array<ConditionalKey, 2> keys{
+        ConditionalKey(*KernelNames::Time, *ComputationKind::WithDerivatives),
+        ConditionalKey(*KernelNames::Time, *ComputationKind::WithoutDerivatives)};
+    runtime.envMany(
+        keys.size(),
+        [&](void* stream, std::size_t member) {
+          auto* cells = dataTable[keys[member]].get<unsigned>(inner_keys::Indices::Id::Cells);
+          predict(stream, member, cells->getDeviceDataPtr(), cells->getSize());
+        },
+        [&](std::size_t member) { return dataTable.contains(keys[member]); });
+  } else if (dataTable.contains(timeVolumeKernelKey)) {
+    runtime.env([&](void* stream) {
+      predict(stream,
+              0,
+              nullptr,
+              dataTable[timeVolumeKernelKey].get<real*>(inner_keys::Wp::Id::Dofs)->getSize());
+    });
   }
 
   if (updateDisplacement) {
@@ -278,7 +320,8 @@ PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
 
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::metrics() const {
-  auto estimate = SEISSOL_KERNEL_ESTIMATE(kernel::derivative<Cfg>, kernel::gpu_derivative<Cfg>)();
+  // (both members do the same operations)
+  auto estimate = SEISSOL_KERNEL_ESTIMATE(kernel::derivative<Cfg>, kernel::gpu_derivative<Cfg>)(0);
 
   // legacy memory estimate
   std::uint64_t reals = 0;

@@ -14,6 +14,7 @@
 #include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Solver/LocalIntegrationRecorder.h"
 
 #include <cmath>
 #include <cstddef>
@@ -206,6 +207,21 @@ TEST_CASE("The cost of a layer between and beyond the measured sizes" *
   const solver::LayerCost steep({{8, 2e-6}, {16, 18e-6}});
   CHECK(steep(1) == 0.0);
   CHECK(steep.fixedCells() == 0.0);
+}
+
+TEST_CASE("From how many cells on the predictor keeps the time derivatives nobody reads" *
+          doctest::test_suite("solver")) {
+  // a cell saves 10 ns, a launch takes 8 us: the cells have to save four times that
+  CHECK(static_cast<double>(solver::keepingThreshold(30e-9, 20e-9, 8e-6)) ==
+        doctest::Approx(3200).epsilon(1e-3));
+  // the less a cell saves, the more cells it takes
+  CHECK(solver::keepingThreshold(30e-9, 25e-9, 8e-6) >
+        solver::keepingThreshold(30e-9, 20e-9, 8e-6));
+
+  // a kernel that is slower, as fast, or faster only within the noise
+  CHECK(solver::keepingThreshold(20e-9, 23e-9, 8e-6) == recording::NeverKeepDerivatives);
+  CHECK(solver::keepingThreshold(20e-9, 20e-9, 8e-6) == recording::NeverKeepDerivatives);
+  CHECK(solver::keepingThreshold(20e-9, 19.8e-9, 8e-6) == recording::NeverKeepDerivatives);
 }
 
 } // namespace seissol::unit_test

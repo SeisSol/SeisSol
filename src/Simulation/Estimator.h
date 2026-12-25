@@ -13,6 +13,7 @@
 #include "Simulation/Bench/Proxy.h"
 
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -101,6 +102,25 @@ class LayerCost {
  * seconds (some 20 ms per size and run, the setup of each run, a warm-up of 0.3 s).
  */
 auto measureLayerCost(ConfigId config) -> LayerCost;
+
+/**
+ * From how many cells on a launch of their own pays off that takes `launch` seconds, for cells the
+ * predictor takes `keeping` seconds for with it, and `writing` seconds without: where they save
+ * several times what the launch costs. recording::NeverKeepDerivatives if they save nothing, or no
+ * more than the noise of the measurement.
+ */
+auto keepingThreshold(double writing, double keeping, double launch) -> std::size_t;
+
+/**
+ * Sets for each configuration in `configs` from how many cells of a layer on its predictor keeps
+ * the time derivatives that nobody reads on the device (see
+ * recording::derivativeKeepingThreshold()), if its kernel can. `setting` is a number of cells for
+ * all of them, `off` for never, or `auto` for what pays off on this device: then the proxy times
+ * the predictor of a large layer, with all cells writing their derivatives and with all keeping
+ * them, and that of a few cells, which is what a launch costs; the median over the ranks counts.
+ * Collective.
+ */
+void chooseDerivativeKeeping(const std::vector<ConfigId>& configs, const std::string& setting);
 
 } // namespace seissol::solver
 

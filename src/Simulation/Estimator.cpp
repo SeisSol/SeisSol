@@ -23,14 +23,20 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/LocalIntegrationRecorder.h"
 #include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <mpi.h>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <utils/logger.h>
 #include <vector>
@@ -90,16 +96,19 @@ auto estimatedCost(ConfigId config) -> double {
   return static_cast<double>(flop) * static_cast<double>(realSize);
 }
 
-/// One step of the cost run of `config` with `cells` cells: the best of `repetitions` runs of
-/// `steps` steps each.
-auto layerStepTime(ConfigId config, unsigned cells, unsigned steps, int repetitions) -> double {
-  auto proxyConfig = costProxyConfig(config, cells);
+/// One step of the proxy run `proxyConfig`: the best of `repetitions` runs of `steps` steps each.
+auto stepTime(proxy::ProxyConfig proxyConfig, unsigned steps, int repetitions) -> double {
   proxyConfig.timesteps = steps;
   auto best = std::numeric_limits<double>::infinity();
   for (int i = 0; i < repetitions; ++i) {
     best = std::min(best, proxy::runProxy(proxyConfig).time / steps);
   }
   return best;
+}
+
+/// One step of the cost run of `config` with `cells` cells, as stepTime().
+auto layerStepTime(ConfigId config, unsigned cells, unsigned steps, int repetitions) -> double {
+  return stepTime(costProxyConfig(config, cells), steps, repetitions);
 }
 
 /// The proxy run of the loops `kernels` of `cells` cells of `config` whose faces all lie on a fault
@@ -245,6 +254,82 @@ auto measureLayerCost(ConfigId config) -> LayerCost {
     points.emplace_back(sizes[i], times[i]);
   }
   return LayerCost(std::move(points));
+}
+
+auto keepingThreshold(double writing, double keeping, double launch) -> std::size_t {
+  // the time of a kernel varies by a few percent from one measurement to the next
+  constexpr double Resolution = 0.02;
+  // The cells have to save a few times what the launch takes on an idle device: with the kernels of
+  // other layers next to it, a launch also waits for its turn.
+  constexpr double Margin = 4;
+  const auto saving = writing - keeping;
+  if (!(saving > Resolution * writing)) {
+    return recording::NeverKeepDerivatives;
+  }
+  return static_cast<std::size_t>(std::ceil(Margin * launch / saving));
+}
+
+void chooseDerivativeKeeping(const std::vector<ConfigId>& configs, const std::string& setting) {
+  std::vector<ConfigId> able;
+  std::ranges::copy_if(configs, std::back_inserter(able), [](ConfigId config) {
+    return dispatchConfig(config, [](auto cfg) {
+      using Cfg = decltype(cfg);
+      return kernels::Spacetime<Cfg>::KeepsDerivativesOnDevice;
+    });
+  });
+
+  if (setting != "auto") {
+    auto threshold = recording::NeverKeepDerivatives;
+    if (setting != "off") {
+      // the whole value as a number of cells: no sign, nothing after the digits
+      const auto* end = setting.data() + setting.size();
+      const auto [parsed, error] = std::from_chars(setting.data(), end, threshold);
+      if (error != std::errc{} || parsed != end) {
+        logError() << "SEISSOL_KEEP_DERIVATIVES has to be a number of cells, auto or off, not"
+                   << setting;
+      }
+    }
+    for (const auto config : able) {
+      recording::setDerivativeKeepingThreshold(config, threshold);
+    }
+    return;
+  }
+
+  for (const auto config : able) {
+    // enough cells that their derivatives take turns in the caches of a device, and so few that
+    // they take but a few steps to time
+    constexpr unsigned ManyCells = 32768;
+    constexpr unsigned FewCells = 64;
+    constexpr int Repetitions = 2;
+    // with the kernels after the predictor, whose data the derivatives push out of the caches
+    const auto time = [&](std::size_t threshold, unsigned cells, unsigned steps) {
+      recording::setDerivativeKeepingThreshold(config, threshold);
+      auto proxyConfig = costProxyConfig(config, cells);
+      proxyConfig.kernels = {proxy::Kernel::Local};
+      // a device that has been idle raises its clocks only under load (see miniSeisSol)
+      proxyConfig.warmup = threshold == recording::NeverKeepDerivatives ? 0.3 : 0.0;
+      return statistics::parallelSummary(stepTime(proxyConfig, steps, Repetitions)).median;
+    };
+    const auto writing = time(recording::NeverKeepDerivatives, ManyCells, 100) / ManyCells;
+    const auto keeping = time(0, ManyCells, 100) / ManyCells;
+    const auto launch = time(0, FewCells, 1000);
+    auto threshold = keepingThreshold(writing, keeping, launch);
+    // the same on all ranks
+    Mpi::mpi.broadcast(&threshold, 0);
+    recording::setDerivativeKeepingThreshold(config, threshold);
+
+    const auto times = std::to_string(writing * 1e9) + " ns per cell and step, " +
+                       std::to_string(keeping * 1e9) + " ns with them kept";
+    if (threshold == recording::NeverKeepDerivatives) {
+      logInfo() << "The predictor of" << configName(configValue(config)).c_str()
+                << "writes out all time derivatives:" << times.c_str()
+                << "(SEISSOL_KEEP_DERIVATIVES).";
+    } else {
+      logInfo() << "The predictor of" << configName(configValue(config)).c_str()
+                << "keeps the time derivatives nobody reads from" << threshold
+                << "such cells of a layer on:" << times.c_str() << "(SEISSOL_KEEP_DERIVATIVES).";
+    }
+  }
 }
 
 auto miniSeisSol(ConfigId config) -> double {
