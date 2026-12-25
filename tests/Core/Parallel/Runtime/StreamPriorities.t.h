@@ -20,15 +20,12 @@ namespace streampriorities {
 
 using parallel::runtime::StreamPriorityMode;
 
-/// the priority of a layer with the given priorities set up; leaves none set up
+/// the priority of a layer with the given priorities
 inline std::optional<double>
     priorityWith(const char* value, std::size_t clusterCount, HaloType halo, std::size_t cluster) {
   const auto priorities = parallel::runtime::streamPrioritiesFromString(value, clusterCount);
   REQUIRE(priorities.has_value());
-  parallel::runtime::useStreamPriorities(priorities.value());
-  const auto priority = parallel::runtime::streamPriorityOf(halo, cluster);
-  parallel::runtime::useStreamPriorities({});
-  return priority;
+  return parallel::runtime::streamPriorityOf(priorities.value(), halo, cluster);
 }
 
 } // namespace streampriorities

@@ -8,6 +8,8 @@
 #include "Alignment.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Monitoring/DeviceTimeline.h"
+#include "Core/Monitoring/DeviceTimer.h"
 #include "Core/Monitoring/FlopCounter.h"
 #include "Core/Monitoring/LoopStatistics.h"
 #include "Core/Monitoring/Metric.h"
@@ -83,6 +85,8 @@ class ClusterBench : public LoopBench {
   FaultSides::Storage faultSides_;
   monitoring::FlopCounter flopCounter_;
   LoopStatistics loopStatistics_;
+  //! times the loops on the device, as in a run; before the clusters, whose timers add to it
+  DeviceTimeline deviceTimeline_;
   //! the work of the plasticity in a correction
   PerformanceEstimate plasticityEstimate_{};
 
@@ -97,6 +101,11 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
   loopStatistics_.addRegion("computeLocalIntegration");
   loopStatistics_.addRegion("computeNeighboringIntegration");
   loopStatistics_.addRegion("computeDynamicRupture");
+  deviceTimeline_.setUp(DeviceTimer::canTimeEvents(), /*enabled=*/true);
+  const solver::ClusterContext context{.loopStatistics = &loopStatistics_,
+                                       .deviceTimeline = &deviceTimeline_,
+                                       .actorStateStatistics = nullptr,
+                                       .streamPriorities = {}};
 
   LTS::Layer& layer = data_.cells();
   const typename solver::WaveCluster<Cfg>::Setup waveSetup{.flopCounter = flopCounter_,
@@ -113,9 +122,7 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
                                                             /*printProgress=*/false,
                                                             &layer,
                                                             waveSetup,
-                                                            &loopStatistics_,
-                                                            nullptr,
-                                                            nullptr);
+                                                            context);
 
   if (data_.plasticity() != CellPlasticity::None) {
     waveCluster_->addCellStage(std::make_unique<kernels::PlasticityStage<Cfg>>(
@@ -141,9 +148,7 @@ ClusterBench<Cfg>::ClusterBench(const BenchSetup& setup) : data_(setup) {
         faultSides_,
         isDeviceOn() ? data_.frictionLawDevice() : data_.frictionLaw(),
         flopCounter_,
-        &loopStatistics_,
-        nullptr,
-        nullptr);
+        context);
   }
 }
 

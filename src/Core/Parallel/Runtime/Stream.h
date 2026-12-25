@@ -170,20 +170,14 @@ std::optional<StreamPriorities> streamPrioritiesFromString(const std::string& va
 std::string describeStreamPriorities(const StreamPriorities& priorities);
 
 /**
- * The priorities of the streams of the clusters: none, unless useStreamPriorities() has set some.
- * Nothing else changes them.
- */
-const StreamPriorities& streamPriorities();
-
-/// sets up the priorities of the streams of the clusters, before any cluster exists
-void useStreamPriorities(const StreamPriorities& priorities);
-
-/**
  * The priority of the streams of the work of a layer, of the halo type `halo` in the time cluster
  * `cluster` (of its cell cluster, or with `faces` of its dynamic rupture cluster): with HSA queues,
- * that of its HSA queue (see hsaQueuePriorityOf()); otherwise as streamPriorities() say, or none.
+ * that of its HSA queue (see hsaQueuePriorityOf()); otherwise as `priorities` say, or none.
  */
-std::optional<double> streamPriorityOf(HaloType halo, std::size_t cluster, bool faces = false);
+std::optional<double> streamPriorityOf(const StreamPriorities& priorities,
+                                       HaloType halo,
+                                       std::size_t cluster,
+                                       bool faces = false);
 
 class ManagedStream {
   public:

@@ -275,7 +275,7 @@ void seissolMain(seissol::SeisSol& seissolInstance) {
   // make sure everyone is really done
   logInfo() << "Simulation done.";
   seissol::Mpi::mpi.barrier();
-  DeviceTimeline::stopKernelTrace();
+  seissolInstance.timeManager().deviceTimeline().stopKernelTrace();
   monitoring::Trace::write(seissolInstance.outputPrefix() + "-trace.json",
                            seissol::Mpi::mpi.comm());
   summary["memory"]["atEnd"] = memorySection(summary, "AtEnd");

@@ -90,8 +90,9 @@ class LayerCost {
 
 /**
  * Times a step of the time, local and neighbor kernels of a layer of `config` with the proxy, with
- * 8 cells and twice as many each time up to 16384, or until a step takes longer than 20 ms on all
- * ranks; on every rank (on the device in device builds, with the threads of the rank otherwise).
+ * 8 cells and twice as many each time up to 16384 (on a device, as many of them as fit into an
+ * eighth of its memory), or until a step takes longer than 20 ms on all ranks; on every rank (on
+ * the device in device builds, with the threads of the rank otherwise).
  * Each size is the median over the ranks: the same on all of them. Collective; takes a few
  * seconds (some 20 ms per size and run, the setup of each run, a warm-up of 0.3 s).
  */

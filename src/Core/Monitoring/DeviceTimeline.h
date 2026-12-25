@@ -75,8 +75,22 @@ class DeviceTimeline {
   DeviceTimeline& operator=(const DeviceTimeline&) = delete;
   DeviceTimeline& operator=(DeviceTimeline&&) = delete;
 
-  /// whether the work on the device gets timed (see DeviceTimer::available() and enabled())
-  [[nodiscard]] static bool active();
+  /**
+   * Sets up whether the device times the work (see DeviceTimer::canTimeEvents()), and whether it
+   * should (SEISSOL_DEVICE_LOOP_STATISTICS); before any work gets timed. It times nothing until
+   * then.
+   */
+  void setUp(bool available, bool enabled);
+
+  /// whether the device times the work; otherwise, the loops keep the time of the host
+  [[nodiscard]] bool available() const { return available_; }
+
+  /// whether the work on a device that times it gets timed; otherwise, it does not count at all.
+  /// Each timed piece of work costs two records of events.
+  [[nodiscard]] bool enabled() const { return enabled_; }
+
+  /// whether the work on the device gets timed
+  [[nodiscard]] bool active() const { return available_ && enabled_; }
 
   /**
    * With a trace (see monitoring::Trace) and SEISSOL_TRACE_KERNELS=1: lets the device put each of
@@ -84,8 +98,8 @@ class DeviceTimeline {
    * device::AbstractAPI::traceDevice(); HIP with HSA queues). stopKernelTrace() waits until all of
    * them are in; call it before the trace gets written.
    */
-  static void startKernelTrace(bool requested);
-  static void stopKernelTrace();
+  void startKernelTrace(bool requested);
+  void stopKernelTrace();
 
   /**
    * Starts an epoch; once the device is done with all work before it.
@@ -114,7 +128,12 @@ class DeviceTimeline {
   /// the time of a completed event of the epoch, relative to its start
   [[nodiscard]] double sinceBegin(void* event) const;
 
+  bool available_{false};
+  bool enabled_{true};
+
+  // whether the device puts its kernels into the trace
   // (only with a device)
+  [[maybe_unused]] bool kernelTrace_{false};
   [[maybe_unused]] void* stream_{nullptr};
   [[maybe_unused]] void* reference_{nullptr};
   [[maybe_unused]] void* end_{nullptr};

@@ -29,11 +29,15 @@
 
 namespace seissol::solver {
 
-/// Where a cluster reports what it does.
-struct ClusterMonitoring {
+/// What a run gives each of its clusters.
+struct ClusterContext {
+  /// where the cluster reports the times of its loops, those on the device, and what it waits for
   LoopStatistics* loopStatistics{nullptr};
   DeviceTimeline* deviceTimeline{nullptr};
   ActorStateStatistics* actorStateStatistics{nullptr};
+
+  /// the priorities of the streams of all clusters
+  parallel::runtime::StreamPriorities streamPriorities;
 };
 
 /**
@@ -73,9 +77,7 @@ class ComputeCluster : public AbstractTimeCluster {
                  std::string kind,
                  bool faces,
                  unsigned int profilingId,
-                 LoopStatistics* loopStatistics,
-                 DeviceTimeline* deviceTimeline,
-                 ActorStateStatistics* actorStateStatistics);
+                 const ClusterContext& context);
 
   ActorEvent recordActionEvent() override;
   void waitForEvent(const ActorEvent& event) override;

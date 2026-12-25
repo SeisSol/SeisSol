@@ -193,6 +193,11 @@ auto runProxy(const ProxyConfig& config) -> ProxyOutput;
 /// without running them.
 auto estimateProxy(const ProxyConfig& config) -> PerformanceEstimate;
 
+/// How many of its cells the loops of `config` can have where their data take the part `share` of
+/// the memory of the device at most (with the pinned memory of the host that belongs to them): all
+/// of them where they fit, and where the loops run on the host; one at least.
+auto cellsWithinDeviceMemory(const ProxyConfig& config, double share) -> std::uint64_t;
+
 } // namespace seissol::proxy
 
 #endif // SEISSOL_SRC_SIMULATION_BENCH_PROXY_H_
