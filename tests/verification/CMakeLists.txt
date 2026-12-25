@@ -163,6 +163,7 @@ seissol_add_minimesh(NAME box6-fsg2 PRESET box6
                      ARGS --bc zmax=free-surface-gravity,xmin=free-surface-gravity)
 # the cases give the Dirichlet faces their ghost state in an easi file
 seissol_add_minimesh(NAME box48-dirichlet PRESET box48 ARGS --bc xmin=dirichlet)
+seissol_add_minimesh(NAME mat48-dirichlet PRESET mat48 ARGS --bc all=dirichlet)
 
 add_test(NAME verification.minimesh.self-test
          COMMAND ${Python3_EXECUTABLE}

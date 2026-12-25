@@ -39,6 +39,7 @@
 #include "WavePropagation/Output/ReceiverWriter.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Setup/DirichletCondition.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 
 #include <Eigen/Core>
@@ -565,6 +566,14 @@ json::Value checkEasiModel(const std::string& parameter,
               "the plasticity of the configuration " + name);
       }
     });
+  }
+  if (parameter.starts_with("equations.boundaryfilename")) {
+    const auto misnamed =
+        initializer::misnamedBoundaryTerms(supplied, parameters.runConfigs.configs());
+    if (!misnamed.empty()) {
+      report.problem("The easi model " + modelFile + " that " + parameter + " names supplies " +
+                     misnamed + ".");
+    }
   }
   if (parsed != nullptr) {
     *parsed = std::make_unique<data::EasiReader>(std::move(component), modelFile, dimensions);
