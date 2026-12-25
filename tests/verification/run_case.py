@@ -1360,11 +1360,12 @@ def _command_run(args):
     for name in files:
         shutil.copy(case_dir / name, work / Path(name).name)
     if args.output_points is not None:
-        points = output_points(args.mesh, args.output_points)
-        (work / "receiver.dat").write_text(
-            "".join(" ".join(map(repr, map(float, p))) + "\n" for p in points),
-            encoding="utf-8",
-        )
+        placed = output_points(args.mesh, args.output_points)
+        for name, points in zip(("receiver.dat", "faultreceiver.dat"), placed):
+            (work / name).write_text(
+                "".join(" ".join(map(repr, map(float, p))) + "\n" for p in points),
+                encoding="utf-8",
+            )
 
     # what the run was computed from, so that a snapshot comparison can tell a
     # change of the inputs from a change of the numerics. The absolute mesh
@@ -4457,7 +4458,10 @@ def output_points(mesh, degree):
     and the others are centers of the subcells of an output of values per
     cell which splits every cell, or face, into four. In a mesh of curved
     cells, all of them are nodes: such an output tells where the corners of a
-    subcell are, whose mean is not its center there."""
+    subcell are, whose mean is not its center there.
+
+    And points for on-fault receivers: all inner nodes of the faces of the fault,
+    if there is one, of such an output."""
     import itertools
 
     import h5py
@@ -4508,7 +4512,19 @@ def output_points(mesh, degree):
             choice = choices[index % len(choices)]
             weights = choice[index // len(choices) % len(choice)]
             points.append(place(cell, vertices, weights))
-    return np.array(points)
+    # (the cells on both sides of a face of the fault have the same points on it)
+    fault = {
+        frozenset(connect[cell, list(minimesh.FACE_VERTICES[side])]): (cell, side)
+        for cell, side in zip(
+            *np.nonzero(tags == minimesh.FACE_TYPES["dynamic-rupture"])
+        )
+    }
+    on_fault = [
+        place(cell, minimesh.FACE_VERTICES[side], weights)
+        for cell, side in fault.values()
+        for weights in nodes(3)
+    ]
+    return np.array(points), np.array(on_fault)
 
 
 def integration_weights(count):
@@ -4719,6 +4735,136 @@ def _command_outputs(args):
     absent = set().union(*missing.values())
     if absent:
         problems.append(f"nothing to compare for {', '.join(sorted(absent))}")
+    print(
+        "largest deviations from the receivers, relative to the largest value of the kind: "
+        + ", ".join(f"{key}={value:.3g}" for key, value in sorted(worst.items()))
+    )
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# what an on-fault receiver takes the wave field for, by the unit; the rest it records is the state
+# of the friction law and what that adds up
+WAVE_ON_FAULT = {
+    "traction": ("T_s", "T_d", "P_n", "Ts0", "Td0", "Pn0"),
+    "velocity": ("SRs", "SRd", "u_n"),
+}
+
+
+def _command_fault_outputs(args):
+    """Hold the output of the whole fault of a case, one of nodal values, against
+    its on-fault receivers, which its run put at nodes of it (see output_points).
+
+    Both have the state of the friction law at the end of a time step. For the
+    wave field, the output takes the unknowns there, but a receiver the
+    prediction of the step that ends there; only the first sample of a run, or
+    of its continuation from a checkpoint, comes from the unknowns as well. So
+    what depends on the wave field has to agree up to rounding at the start, and
+    up to the error of the method later on."""
+    import numpy as np
+
+    result = {"name": f"outputs-{args.name}"}
+    case, returncode = case_to_judge(args, result)
+    if case is None:
+        return returncode
+    capabilities = case["capabilities"]
+    tolerance = (
+        args.tolerance_single
+        if capabilities.get("precision") == "single"
+        else args.tolerance_double
+    )
+    # (the prediction of a poroelastic cell meets the unknowns only weakly at the start of a step)
+    tolerance_start = (
+        max(tolerance, args.tolerance_weak_start)
+        if capabilities.get("equations") == "poroelastic"
+        else tolerance
+    )
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = [
+        path
+        for _, path in sorted(
+            receiver_files(work, prefix, RECEIVER_KINDS["fault"]).items()
+        )
+    ]
+    headers = [read_receiver_header(path) for path in paths]
+    positions = np.array(
+        [[float(header[f"x{axis}"][0]) for axis in (1, 2, 3)] for header in headers]
+    )
+    recorded = [read_receiver(path) for path in paths]
+    names = recorded[0][0]
+    samples = np.array([rows for _, rows in recorded])
+    sampled = samples[0, :, 0]
+    problems = []
+    if np.any(samples[:, :, 0] != sampled):
+        problems.append("the receivers sample at different times")
+
+    # The output of a run that went on from a checkpoint starts after it. The one of the run before,
+    # which has been moved out of its way, ends with the unknowns that are in the checkpoint.
+    times, fields = [], {}
+    for path in sorted((work / prefix.parent).glob(f"{prefix.name}-fault.*vtkhdf")):
+        written_at, points, written = read_field_output(path)
+        cell, point, distances = nearest_points(points, positions)
+        off = np.count_nonzero(distances > 1e-9 * np.max(np.ptp(points, axis=(0, 1))))
+        if off > 0:
+            problems.append(
+                f"{path.name}: {off} of {len(paths)} receivers are at none of its points"
+            )
+        for step in np.nonzero(np.isin(written_at, sampled))[0]:
+            times.append(written_at[step])
+            for name, values in written.items():
+                fields.setdefault(name, []).append(values[step, cell, point])
+        print(f"{path.name}: {len(written_at)} times, {len(written)} fields")
+    at = [int(np.nonzero(sampled == time)[0][0]) for time in times]
+    print(f"{len(paths)} receivers, {len(times)} times to compare")
+    if len(at) < 2 or at[0] != 0:
+        problems.append("the output lacks the time of the first sample, or later ones")
+
+    kinds = {}
+    for column, name in enumerate(names[1:], start=1):
+        quantity = quantity_of(name)
+        kind = next(
+            (kind for kind, members in WAVE_ON_FAULT.items() if quantity in members),
+            quantity,
+        )
+        # the simulation of a fused run: SRs[1] of a receiver is SRs-1 of the output
+        field = quantity + name.removeprefix(quantity).replace("[", "-").rstrip("]")
+        if field not in fields:
+            problems.append(f"the output has no {field}")
+            continue
+        kinds.setdefault(kind, []).append((column, field))
+    compared = {field for members in kinds.values() for _, field in members}
+    for field in sorted(fields.keys() - compared):
+        problems.append(f"the receivers record no {field}")
+    worst = {}
+    for kind, members in kinds.items():
+        exact = np.stack([samples[:, at, column] for column, _ in members])
+        written = np.stack([np.transpose(fields[field]) for _, field in members])
+        differences = np.abs(written - exact)
+        for when, chosen, allowed in (
+            ("start", slice(0, 1), tolerance_start),
+            (
+                "later",
+                slice(1, None),
+                args.tolerance_method if kind in WAVE_ON_FAULT else tolerance,
+            ),
+        ):
+            largest = float(np.max(differences[:, :, chosen], initial=0.0))
+            scale = float(np.max(np.abs(exact[:, :, chosen]), initial=0.0))
+            deviation = largest / scale if scale > 0.0 else largest
+            worst[f"{when}:{kind}"] = deviation
+            if not deviation <= allowed:
+                problems.append(
+                    f"{when}, the {kind} deviates from the receivers by {deviation:.3g}, "
+                    f"above {allowed:.3g}"
+                )
     print(
         "largest deviations from the receivers, relative to the largest value of the kind: "
         + ", ".join(f"{key}={value:.3g}" for key, value in sorted(worst.items()))
@@ -5170,6 +5316,30 @@ def main(argv=None):
     )
     outputs.add_argument("--result")
     outputs.set_defaults(func=_command_outputs)
+
+    fault_outputs = commands.add_parser(
+        "fault-outputs",
+        help="hold the output of the whole fault against on-fault receivers at its points",
+    )
+    fault_outputs.add_argument("--name", required=True)
+    fault_outputs.add_argument("--case-result", required=True)
+    fault_outputs.add_argument("--work", required=True)
+    fault_outputs.add_argument("--tolerance-double", type=float, required=True)
+    fault_outputs.add_argument("--tolerance-single", type=float, required=True)
+    fault_outputs.add_argument(
+        "--tolerance-method",
+        type=float,
+        required=True,
+        help="for what takes the wave field, after the start",
+    )
+    fault_outputs.add_argument(
+        "--tolerance-weak-start",
+        type=float,
+        required=True,
+        help="for what takes the wave field, at the start of a poroelastic run",
+    )
+    fault_outputs.add_argument("--result")
+    fault_outputs.set_defaults(func=_command_fault_outputs)
 
     coverage = commands.add_parser(
         "coverage", help="account for declared versus run cases"

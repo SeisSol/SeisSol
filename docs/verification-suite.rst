@@ -121,8 +121,8 @@ does, would magnify a difference by rounding beyond any bound. Where a column
 holds nothing but rounding, as those of the shear stresses in a fluid, it is
 the largest value of the whole vector or tensor (``SCALE vector``).
 
-The outputs of the wave field and of the free surface
------------------------------------------------------
+The outputs of the wave field, of the free surface and of the fault
+-------------------------------------------------------------------
 
 The cases ``output-box48``, ``output-box48-mpi2``, ``output-box48-restart`` and
 ``output-box48-lts`` write each of the two outputs twice, as values per cell of
@@ -150,6 +150,16 @@ the case holds the search for the cell of a receiver, the place of the points of
 outputs and the values there against each other. ``patchwork-outputs-*`` do it in runs in
 several configurations (see :ref:`patchworks`): a cell writes what its material has, and
 NaN for the quantities of the others.
+
+``output-matfault48``, ``output-matfault48-restart`` and ``output-matfault48-bent-mpi3`` hold the
+output of the whole fault (``Elementwise``), as nodal values of the degree 8, against on-fault
+receivers at all nodes inside the faces of the fault while it ruptures (``run_case.py
+fault-outputs``); the last one on a curved fault, for whose receivers three ranks look for the
+face. What the friction law keeps agrees to rounding. As to what takes the wave field, as the
+tractions do, the output evaluates the unknowns at the end of a time step, and a receiver the
+prediction of the step that ends there: these agree up to the error of the method, and to rounding
+at the start of the run and at the checkpoint that it went on from, where the receivers evaluate
+the unknowns too.
 
 Several configurations in one run
 ---------------------------------

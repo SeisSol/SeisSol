@@ -1997,6 +1997,53 @@ seissol_add_comparison(
     TOLERANCE 0
     LABELS "bitwise;mpi;dr")
 
+# The output of the whole fault, as nodal values, against on-fault receivers at all inner nodes of
+# it: what both record while a fault ruptures under a state without any symmetry. From one run, from
+# one that went on from a checkpoint, and on curved cells and three ranks.
+set(porous "")
+if (SEISSOL_VERIFICATION_CONFIG MATCHES "^poroelastic")
+  set(porous "-porous")
+endif()
+foreach (run "" -restart -bent-mpi3)
+  set(name output-matfault48${run})
+  set(mesh matfault48)
+  set(options STEPS 32)
+  if (run STREQUAL "-restart")
+    list(APPEND options RESTART 16)
+  elseif (run STREQUAL "-bent-mpi3")
+    set(mesh matfault48-bent)
+    # (the step that the orders 7 and 8 take there)
+    set(options STEPS 64 TIMESTEP 3.0517578125e-05 RANKS 3)
+  endif()
+  seissol_add_minitest(
+      NAME ${name}
+      MESH ${mesh}
+      ${options}
+      PARAMETERS rupture.par
+      FILES fault-lsw${porous}.yaml inicondition-patchwork.yaml
+      OUTPUT_POINTS 8
+      REQUIRE "equations=elastic|anisotropic|viscoelastic|poroelastic"
+      SET "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+          "DynamicRupture.OutputPointType=5"
+          "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-patchwork.yaml'"
+          "Elementwise.vtkorder=8"
+          "Elementwise.printtimeinterval_sec=4.8828125e-04"
+          "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+          "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      LABELS "smoke;output;dr")
+  seissol_add_case_check(
+      NAME ${name}
+      MESH ${mesh}
+      KIND outputs
+      CHECK fault-outputs
+      ARGS --tolerance-double 1e-11 --tolerance-single 1e-4 --tolerance-method 0.1
+           --tolerance-weak-start 1e-3
+      LABELS "output;dr")
+endforeach()
+
 # The cells next to the fault take a numerical flux of their own (numfluxnearfault, the Godunov
 # flux by default), on all faces but those of the fault: a rank has to take it as well where only
 # the cell of the other rank touches the fault, or the two sides of the face apply different fluxes.
