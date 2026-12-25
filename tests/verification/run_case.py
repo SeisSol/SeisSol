@@ -4415,7 +4415,9 @@ def output_points(mesh, degree):
     Every other one is a node of an output of nodal values of the degree
     `degree` (a vtkorder), going through its inner nodes from cell to cell,
     and the others are centers of the subcells of an output of values per
-    cell which splits every cell, or face, into four."""
+    cell which splits every cell, or face, into four. In a mesh of curved
+    cells, all of them are nodes: such an output tells where the corners of a
+    subcell are, whose mean is not its center there."""
     import itertools
 
     import h5py
@@ -4427,6 +4429,20 @@ def output_points(mesh, degree):
         connect = handle["connect"][:].astype(np.int64)
         boundary_format, _, _ = minimesh.infer_formats(handle)
         tags = minimesh.decode_boundary(handle["boundary"][:], boundary_format)
+        midpoints = minimesh.read_midpoints(handle)
+
+    def place(cell, vertices, weights):
+        # the point with these barycentric coordinates in the simplex of some of the vertices of
+        # the cell, by the map of the cell
+        at = np.zeros(4)
+        at[list(vertices)] = weights
+        corners = coords[connect[cell]]
+        if midpoints is None:
+            return at @ corners
+        first, second = np.array(minimesh.GMSH_EDGES).T
+        return (at * (2.0 * at - 1.0)) @ corners + (
+            4.0 * at[first] * at[second]
+        ) @ midpoints[cell]
 
     def nodes(corners):
         inner = itertools.product(range(1, degree), repeat=corners)
@@ -4438,17 +4454,20 @@ def output_points(mesh, degree):
         3: [(np.ones(3) + 3.0 * corner) / 6.0 for corner in np.eye(3)]
         + [np.full(3, 1.0 / 3.0)],
     }
-    surface = np.nonzero(tags == minimesh.FACE_TYPES["free-surface"])
+    cells = [(cell, range(4)) for cell in range(connect.shape[0])]
     faces = [
-        connect[cell, list(minimesh.FACE_VERTICES[side])]
-        for cell, side in zip(*surface)
+        (cell, minimesh.FACE_VERTICES[side])
+        for cell, side in zip(*np.nonzero(tags == minimesh.FACE_TYPES["free-surface"]))
     ]
     points = []
-    for simplices, corners in ((connect, 4), (faces, 3)):
-        choices = (nodes(corners), centers[corners])
-        for index, simplex in enumerate(simplices):
-            choice = choices[index % 2]
-            points.append(choice[index // 2 % len(choice)] @ coords[simplex])
+    for simplices, corners in ((cells, 4), (faces, 3)):
+        choices = [nodes(corners)]
+        if midpoints is None:
+            choices.append(centers[corners])
+        for index, (cell, vertices) in enumerate(simplices):
+            choice = choices[index % len(choices)]
+            weights = choice[index // len(choices) % len(choice)]
+            points.append(place(cell, vertices, weights))
     return np.array(points)
 
 
@@ -4526,10 +4545,28 @@ def field_outputs(work, prefix, kind):
     )
 
 
+def nearest_points(points, positions):
+    """The point of an output nearest to each of `positions`: its cell, its
+    place in the cell, and the distance."""
+    import numpy as np
+
+    flat = points.reshape(-1, 3)
+    distances = np.empty(len(positions))
+    nearest = np.empty(len(positions), dtype=np.int64)
+    for index, position in enumerate(positions):
+        squares = np.sum((flat - position) ** 2, axis=1)
+        nearest[index] = np.argmin(squares)
+        distances[index] = np.sqrt(squares[nearest[index]])
+    cells, places = np.unravel_index(nearest, points.shape[:2])
+    return cells, places, distances
+
+
 def _command_outputs(args):
     """Hold the outputs of the wave field and of the free surface of a case
     against its receivers, which its run put at points of both (see
-    output_points)."""
+    output_points). In a run in several configurations, a receiver records the
+    quantities of the material of its cell; the outputs hold those of all of
+    them, and no number where a cell does not have one."""
     import numpy as np
 
     result = {"name": f"outputs-{args.name}"}
@@ -4547,37 +4584,40 @@ def _command_outputs(args):
         [[float(header[f"x{axis}"][0]) for axis in (1, 2, 3)] for header in headers]
     )
     recorded = [read_receiver(path) for path in paths]
-    names = recorded[0][0]
-    samples = np.array([rows for _, rows in recorded])
 
     step = args.timestep
     substeps = round(step / float(parameters.get("Output", "pickdt")))
-    expected_times = np.arange(samples.shape[1]) * (step / substeps)
-    if not np.array_equal(
-        samples[:, :, 0], np.broadcast_to(expected_times, samples.shape[:2])
-    ):
-        raise SystemExit("the receivers do not sample at the parts of the time steps")
-    expected = expected_outputs(
-        names,
-        samples,
-        step,
-        substeps,
-        parameters.get("Discretization", "ClusteredLTS") == "1",
-    )
+    # the receivers by the names of what they record, and what the outputs hold there
+    members = {}
+    for index, (names, _) in enumerate(recorded):
+        members.setdefault(tuple(names), []).append(index)
+    expected = {}
+    for names, indices in members.items():
+        samples = np.array([recorded[index][1] for index in indices])
+        times = np.arange(samples.shape[1]) * (step / substeps)
+        if not np.array_equal(
+            samples[:, :, 0], np.broadcast_to(times, samples.shape[:2])
+        ):
+            raise SystemExit(
+                "the receivers do not sample at the parts of the time steps"
+            )
+        expected[names] = expected_outputs(
+            names,
+            samples,
+            step,
+            substeps,
+            parameters.get("Discretization", "ClusteredLTS") == "1",
+        )
     tolerance = (
         args.tolerance_single
         if case["capabilities"].get("precision") == "single"
         else args.tolerance_double
     )
-    # A poroelastic cell predicts a time step by a polynomial that meets the unknowns at its start
-    # only weakly. The receivers sample the predictor, and so do not record the unknowns there; the
-    # displacements integrate it as well.
-    weak_start = case["capabilities"]["equations"] == "poroelastic"
 
     worst = {}
     problems = []
     outputs = []
-    missing = set(expected)
+    missing = {names: set(fields) for names, fields in expected.items()}
     for kind in ("volume", "surface"):
         found = field_outputs(work, prefix, kind)
         if not found:
@@ -4585,12 +4625,9 @@ def _command_outputs(args):
         outputs += found
     for path in outputs:
         times, points, fields = read_field_output(path)
-        distances = np.linalg.norm(points[:, :, None] - positions, axis=3)
-        cell, point = np.unravel_index(
-            np.argmin(distances.reshape(-1, len(positions)), axis=0), points.shape[:2]
-        )
+        cell, point, distances = nearest_points(points, positions)
         extent = np.max(np.ptp(points, axis=(0, 1)))
-        here = np.min(distances, axis=(0, 1)) <= 1e-9 * extent
+        here = distances <= 1e-9 * extent
         label = path.name[len(prefix.name) + 1 :]
         print(
             f"{label}: {int(np.count_nonzero(here))} of {len(positions)} receivers at its "
@@ -4598,35 +4635,50 @@ def _command_outputs(args):
         )
         steps = np.rint(times / step).astype(int)
         compared = {}
-        for name in fields.keys() & expected.keys():
-            kind, reference = expected[name]
-            # (the receivers do not sample the end of the run, which has no time step after it)
-            known = steps < reference.shape[1]
-            if not np.any(here) or not np.any(known):
-                continue
-            missing.discard(name)
-            written = fields[name][known][:, cell[here], point[here]]
-            exact = reference[here][:, steps[known]].T
-            largest, scale = compared.get(kind, (0.0, 0.0))
-            compared[kind] = (
-                _larger(largest, float(np.max(np.abs(written - exact)))),
-                max(scale, float(np.max(np.abs(exact)))),
-            )
+        for names, indices in members.items():
+            # A poroelastic cell predicts a time step by a polynomial that meets the unknowns at
+            # its start only weakly. The receivers sample the predictor, and so do not record the
+            # unknowns there; the displacements integrate it as well.
+            weak_start = any(name.partition("[")[0] == "v1_f" for name in names)
+            at = np.array(indices)
+            held = here[at]
+            at = at[held]
+            for name in fields.keys() & expected[names].keys():
+                kind, reference = expected[names][name]
+                # (the receivers do not sample the end of the run, which has no time step after it)
+                known = steps < reference.shape[1]
+                if not np.any(held) or not np.any(known):
+                    continue
+                missing[names].discard(name)
+                written = fields[name][known][:, cell[at], point[at]]
+                exact = reference[held][:, steps[known]].T
+                key = (kind, weak_start and kind != "displacement")
+                largest, scale = compared.get(key, (0.0, 0.0))
+                compared[key] = (
+                    _larger(largest, float(np.max(np.abs(written - exact)))),
+                    max(scale, float(np.max(np.abs(exact)))),
+                )
+            elsewhere = set().union(*expected.values()) - expected[names].keys()
+            for name in sorted(fields.keys() & elsewhere):
+                if not np.all(np.isnan(fields[name][:, cell[at], point[at]])):
+                    problems.append(
+                        f"{label}: {name} has a value where the material does not have it"
+                    )
         if not compared:
             problems.append(f"{label}: no value at a point and a time of the receivers")
-        for kind, (largest, scale) in compared.items():
+        for (kind, weak), (largest, scale) in compared.items():
             deviation = largest / scale if scale > 0.0 else largest
-            worst[f"{label}:{kind}"] = deviation
-            allowed = tolerance
-            if weak_start and kind != "displacement":
-                allowed = max(tolerance, args.tolerance_weak_start)
+            allowed = max(tolerance, args.tolerance_weak_start) if weak else tolerance
+            entry = f"{label}:{kind}"
+            worst[entry] = _larger(worst.get(entry, 0.0), deviation)
             if not deviation <= allowed:
                 problems.append(
                     f"{label}: the {kind} deviates from the receivers by {deviation:.3g}, above "
                     f"{allowed:.3g}"
                 )
-    if missing:
-        problems.append(f"nothing to compare for {', '.join(sorted(missing))}")
+    absent = set().union(*missing.values())
+    if absent:
+        problems.append(f"nothing to compare for {', '.join(sorted(absent))}")
     print(
         "largest deviations from the receivers, relative to the largest value of the kind: "
         + ", ".join(f"{key}={value:.3g}" for key, value in sorted(worst.items()))

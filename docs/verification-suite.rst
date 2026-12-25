@@ -136,6 +136,13 @@ With local time stepping, a cell adds up its own, wider time steps, so the time
 integrals agree to the first order in the time step only. A quantity that the
 receivers record and no output holds is an error as well.
 
+``output-mat48-bent`` does the same on curved cells between curved free surfaces, for the
+nodal values: the receivers are at the points that the map of a cell gives the nodes. So
+the case holds the search for the cell of a receiver, the place of the points of the
+outputs and the values there against each other. ``patchwork-outputs-*`` do it in runs in
+several configurations (see :ref:`patchworks`): a cell writes what its material has, and
+NaN for the quantities of the others.
+
 Several configurations in one run
 ---------------------------------
 
@@ -271,6 +278,8 @@ the bits of a run on four ranks, with curved faces between them, against one on 
 ``fault1d-lsw-bent`` is a rupture on a plane fault between curved cells, against its exact
 solution (:doc:`verification-exact-solutions`).
 
+.. _patchworks:
+
 Patchworks
 ----------
 
@@ -306,6 +315,12 @@ double precision alone, which leave less room for an error than all of them (``-
    bits of the one on one. On curved faces between two orders and in cells whose material
    varies inside them, the momentum is kept up to an error of the method, which is larger
    than that of rounding.
+
+``patchwork-outputs-*``
+   The outputs of the wave field and of the free surface of that state between free
+   surfaces, against receivers at their points, as in ``output-box48``: from one run,
+   continued from a checkpoint (``-restart``), and on curved cells and three ranks
+   (``-bent-mpi3``).
 
 ``patchwork-alone`` and ``patchwork-companions``
    The same state in every configuration by itself, held to the same balances, which so hold

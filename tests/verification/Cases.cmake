@@ -110,6 +110,14 @@ seissol_add_output_check(
     SINGLE_TOLERANCE 0.1
     REQUIRE ${SEISSOL_WAVE_MATERIALS}
     LABELS "smoke;lts")
+# on curved cells, inside and at a free surface that is curved
+seissol_add_output_check(
+    NAME output-mat48-bent
+    MESH mat48-bent
+    TOLERANCE 1e-10
+    SINGLE_TOLERANCE 1e-4
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} variant=curved
+    LABELS "smoke;curved")
 
 # plasticity is a runtime switch, so it needs no separate build. Under the
 # parameters of material-plastic.yaml, the wave of the case stays elastic: it
@@ -1597,6 +1605,38 @@ foreach (members all double)
           ARGS --tolerance ${bound}
           LABELS interaction patchwork)
     endif()
+  endforeach()
+
+  # what the outputs hold in cells of every material, order and precision
+  foreach (case outputs outputs-restart outputs-bent-mpi3)
+    set(preset box324-lts)
+    set(options "")
+    if (case MATCHES "bent")
+      if (NOT CURVILINEAR)
+        continue()
+      endif()
+      set(preset box324-lts-bent)
+    endif()
+    if (case MATCHES "restart$")
+      list(APPEND options RESTART 8)
+    elseif (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+    endif()
+    set(bound 1e-10)
+    if (members STREQUAL "all")
+      set(bound 1e-4)
+    endif()
+    seissol_add_output_check(
+        NAME patchwork-${case}-${members}
+        CONFIGS ${configs}
+        MESHES ${members}-outputs
+        PRESET ${preset}
+        MATERIAL material-patchwork.yaml
+        STATE inicondition-patchwork.yaml
+        TOLERANCE ${bound}
+        SINGLE_TOLERANCE ${bound}
+        ${options}
+        LABELS "interaction;patchwork")
   endforeach()
 endforeach()
 
