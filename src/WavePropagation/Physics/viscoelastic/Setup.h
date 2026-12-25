@@ -34,6 +34,20 @@ struct MaterialSetup<ViscoElasticMaterial<N>>
     : public MaterialSetupDefaults<ViscoElasticMaterial<N>> {
   using MaterialT = ViscoElasticMaterial<N>;
 
+  /// The boundary conditions are those of the base material, with what they ask of a cell: the
+  /// attenuation acts inside the cells.
+  static constexpr FaceTypeSupport supportsFaceType(FaceType faceType) {
+    return MaterialSetup<ElasticMaterial>::supportsFaceType(faceType);
+  }
+
+  static constexpr FaceTypeSupport cellRequirementForFaceType(FaceType faceType) {
+    return MaterialSetup<ElasticMaterial>::cellRequirementForFaceType(faceType);
+  }
+
+  static bool cellMeetsFaceType(FaceType faceType, const MaterialT& material) {
+    return MaterialSetup<ElasticMaterial>::cellMeetsFaceType(faceType, material);
+  }
+
   /// The flux is the base material's, and so is its decomposition.
   static constexpr std::size_t NumCoefficients = MaterialSetup<ElasticMaterial>::NumCoefficients;
   static constexpr auto CoefficientEntries = MaterialSetup<ElasticMaterial>::CoefficientEntries;

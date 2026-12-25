@@ -5,10 +5,11 @@
 #
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
-# The water of the layers of layer192 and layer192-sphere: its speed of sound,
-# 4000 m/s, and the gravity of the cases go through its depth of 40 m in about the
-# same time. The shear modulus and the quality factors are for the configurations
-# that read them; the latter leave a viscoacoustic one next to no loss.
+# The fluid below the free surfaces with gravity: its speed of sound, 4000 m/s,
+# goes through its depth in about the time in which the gravity of the cases
+# moves the surface. The shear modulus and the quality factors are for the
+# configurations that read them; the latter leave a viscoelastic or a
+# viscoacoustic one next to no loss.
 !ConstantMap
 map:
   rho:    2500.0
