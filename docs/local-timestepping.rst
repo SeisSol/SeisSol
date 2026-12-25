@@ -173,15 +173,17 @@ The cost model
 ~~~~~~~~~~~~~~
 
 Both searches minimize a cost per unit of simulated time.
-Writing :math:`W_k` for the summed vertex weight of cluster :math:`k` and :math:`n_k` for its update
-factor (how many base time steps pass between two of its updates), that cost is
+Writing :math:`W_k` for the vertex weight of cluster :math:`k`, summed over all ranks, and
+:math:`n_k` for its update factor (how many base time steps pass between two of its updates), that
+cost is
 
 .. math::
 
-    C = \sum_k \frac{c_\text{launch} + c_\text{update} \max(W_k, T_\text{fill})}
+    C = \sum_k \frac{P w c_\text{launch} + c_\text{update} \max(W_k, P w T_\text{fill})}
                      {n_k \lambda (\Delta t)^\text{min}}
 
-with :math:`c_\text{update}` given by *LtsCostUpdate*, :math:`c_\text{launch}` by *LtsCostLaunch*
+with the number of ranks :math:`P`, the weight :math:`w` of a cell (*VertexWeightElement*),
+:math:`c_\text{update}` given by *LtsCostUpdate*, :math:`c_\text{launch}` by *LtsCostLaunch*
 and :math:`T_\text{fill}` by *LtsCostFill*.
 
 With the default values this is exactly the update counting that SeisSol has always used, namely
@@ -193,10 +195,18 @@ The two additional terms model what counting updates misses, in particular on GP
 * :math:`T_\text{fill}` is the amount of work below which an update takes as long as an update
   carrying exactly that much work, because the device never saturates.
 
+Every rank launches its own kernels and has its own device to fill.
+Both terms therefore count for one rank, and in cells: *LtsCostLaunch* is the number of cells that a
+rank could update in the time that an update of a cluster takes in addition to its cells.
+The same values hold for any number of ranks and any *VertexWeightElement*; on more ranks, the
+search takes fewer time clusters.
+
 Both make a cluster that holds almost nothing expensive, which is what allows the search to decide
 that a coarser ladder is worth it.
 Sensible values depend on the machine and the backend and have to be measured; there is no
 meaningful default beyond zero.
+On NVIDIA GB200 nodes (one rank for each GPU, elastic material, order 6, single precision),
+*LtsCostLaunch* gave the shortest run times with a few hundred cells.
 
 .. warning::
 

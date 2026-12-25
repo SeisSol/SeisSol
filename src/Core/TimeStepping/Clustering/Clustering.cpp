@@ -13,6 +13,7 @@
 #include "Core/Common/RunConfigs.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/PUMLReader.h"
+#include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 #include "Core/TimeStepping/Clustering/ClusterSmoother.h"
 #include "Core/TimeStepping/Clustering/ClusteringCost.h"
@@ -122,7 +123,8 @@ const ClusteringResult&
         .autoMerge = ltsParameters.isAutoMergeUsed(),
         .allowedPerformanceLossRatio = ltsParameters.getAllowedPerformanceLossRatioAutoMerge(),
         .autoMergeBaseline = autoMergeBaseline,
-        .costModel = ltsParameters.getClusterCostModel(),
+        .costModel = ltsParameters.getClusterCostModel().forRanks(
+            static_cast<std::size_t>(Mpi::mpi.size()), static_cast<double>(vertexWeightElement_)),
         .maxRatio = ltsParameters.getMaxRate()};
 
     std::unique_ptr<LadderSearch> search;

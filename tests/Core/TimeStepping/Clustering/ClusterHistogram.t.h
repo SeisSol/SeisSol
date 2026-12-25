@@ -5,6 +5,7 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Core/TimeStepping/Clustering/ClusterCostModel.h"
 #include "Core/TimeStepping/Clustering/ClusterHistogram.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 #include "Core/TimeStepping/Clustering/ClusteringCost.h"
@@ -99,6 +100,19 @@ TEST_CASE("ClusterHistogram: cost agrees with the per-cell cost" *
     const auto rate = std::vector<std::uint64_t>{2};
     const auto ladder = ClusterLadder::ofSize(rate, MinimalTimestep, histogram.clusterCount());
     CHECK(histogram.cost(ladder) == histogram.cost(ladder, ClusterCount - 1));
+  }
+
+  SUBCASE("a cost model adds what every update of a cluster costs") {
+    const auto rate = std::vector<std::uint64_t>{2};
+    const auto ladder = ClusterLadder::ofSize(rate, MinimalTimestep, histogram.clusterCount());
+    CHECK(histogram.cost(ladder, ClusterCostModel{}) == histogram.cost(ladder));
+
+    const ClusterCostModel model{.updateCost = 2.0, .launchCost = 3.0, .fillThreshold = 12.0};
+    // the weights are 16, 6, 11, 18 and 5
+    const auto expected = ((3.0 + 32.0) + (3.0 + 24.0) / 2.0 + (3.0 + 24.0) / 4.0 +
+                           (3.0 + 36.0) / 8.0 + (3.0 + 24.0) / 16.0) /
+                          MinimalTimestep;
+    CHECK(histogram.cost(ladder, model) == AbsApprox(expected).epsilon(1e-12));
   }
 }
 

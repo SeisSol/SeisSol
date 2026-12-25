@@ -8,6 +8,7 @@
 #include "Core/TimeStepping/Clustering/ClusterHistogram.h"
 
 #include "Core/Parallel/MPI.h"
+#include "Core/TimeStepping/Clustering/ClusterCostModel.h"
 #include "Core/TimeStepping/Clustering/ClusterLadder.h"
 
 #include <algorithm>
@@ -68,6 +69,16 @@ double ClusterHistogram::cost(const ClusterLadder& ladder, std::size_t maxCluste
   }
   cost += folded / static_cast<double>(ladder.updateFactor(cap));
 
+  return cost / ladder.baseTimestep();
+}
+
+double ClusterHistogram::cost(const ClusterLadder& ladder, const ClusterCostModel& model) const {
+  assert(clusterCount() <= ladder.clusterCount());
+
+  double cost = 0.0;
+  for (std::size_t cluster = 0; cluster < clusterCount(); ++cluster) {
+    cost += model.clusterTerm(weight(cluster), ladder.updateFactor(cluster));
+  }
   return cost / ladder.baseTimestep();
 }
 
