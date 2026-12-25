@@ -20,7 +20,9 @@
     "therefore not reproducible across rank counts; LInf uses MPI_MAX and is.",
     "A fused build has keys of its own, ending in /s and its simulation count:",
     "its simulations carry the wave in phases of their own, and the largest",
-    "error among them is larger than the one of a single simulation."
+    "error among them is larger than the one of a single simulation.",
+    "The poroelastic solid has no threshold in order 3: this mesh does not",
+    "resolve its slow P wave then, and the error is the one of a field of zeros."
   ],
   "entries": {
     "elastic/o2/double": {
@@ -36,6 +38,10 @@
       "LInf_rel": 0.58
     },
     "elastic/o3/single/s8": {
+      "L2_rel": 0.098,
+      "LInf_rel": 0.58
+    },
+    "elastic/o3/double/s4": {
       "L2_rel": 0.098,
       "LInf_rel": 0.58
     },
