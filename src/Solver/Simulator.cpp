@@ -358,7 +358,10 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     lastIo = io;
 
     seissolInstance.flopCounter().printPerformanceUpdate(currentSplit);
-    const auto currentCounters = counters.snapshot(currentSplit);
+    // all ranks leave out the counters that take too long to read for this epoch, by rank 0
+    double stretch = currentSplit - lastSplit;
+    Mpi::mpi.broadcast(&stretch, 0);
+    const auto currentCounters = counters.snapshot(currentSplit, stretch);
     epoch.counters = counters.reduce(lastCounters, currentCounters);
     lastCounters = currentCounters;
     lastSplit = currentSplit;
@@ -381,6 +384,9 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     // use an empty log message as visual separator
     logInfo() << "";
   }
+
+  // the counters over all epochs need those that the last epoch was too short for
+  counters.complete(lastCounters);
 
   // the outputs whose interval does not end at the final time write here
   ioStopwatch.start();

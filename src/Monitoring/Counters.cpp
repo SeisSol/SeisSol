@@ -19,6 +19,11 @@
 
 namespace seissol::monitoring {
 
+namespace {
+//! what a counter may take to read, of the time since the snapshot before
+constexpr double MaxReadShare = 0.01;
+} // namespace
+
 std::size_t Counters::add(CounterInfo info, Reader reader) {
   counters_.push_back(Counter{.info = std::move(info), .reader = std::move(reader)});
   return counters_.size() - 1;
@@ -35,14 +40,27 @@ std::optional<std::size_t> Counters::find(std::string_view name) const {
   return {};
 }
 
-Counters::Snapshot Counters::snapshot(double time) const {
+Counters::Snapshot Counters::snapshot(double time, std::optional<double> stretch) const {
   Snapshot snapshot;
   snapshot.time = time;
   snapshot.values.reserve(counters_.size());
-  for (const auto& counter : counters_) {
-    snapshot.values.push_back(counter.reader());
+  for (std::size_t counter = 0; counter < counters_.size(); ++counter) {
+    const bool worthIt = !stretch.has_value() || stretch.value() >= shortestStretch(counter);
+    snapshot.values.push_back(worthIt ? counters_[counter].reader() : std::nullopt);
   }
   return snapshot;
+}
+
+double Counters::shortestStretch(std::size_t counter) const {
+  return info(counter).readTime / MaxReadShare;
+}
+
+void Counters::complete(Snapshot& snapshot) const {
+  for (std::size_t counter = 0; counter < snapshot.values.size(); ++counter) {
+    if (!snapshot.values[counter].has_value()) {
+      snapshot.values[counter] = counters_[counter].reader();
+    }
+  }
 }
 
 Counters::Totals Counters::reduce(const Snapshot& from, const Snapshot& to) const {
