@@ -201,8 +201,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
 
     double slipRateStrike{};
     double slipRateDip{};
-    /// slip rate in the fault-local frame, as the friction reconstruction resolves it; exactly zero
-    /// where the fault holds
+    /// slip rate in the fault-local frame, as updateLocalTractions() sets it: the one that the
+    /// friction law has found, or the one that the reconstruction of its solve resolves, which is
+    /// exactly zero where the fault holds
     double slipRateTangent1{};
     double slipRateTangent2{};
 
@@ -315,8 +316,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
-  /// strength and its slope by the normal traction; the friction laws that set the slip rate
-  /// otherwise provide their own. A fault that holds has a slip rate of exactly zero.
+  /// strength and its slope by the normal traction; the friction laws whose slip rate does not
+  /// follow from the strength alone provide their own. A fault that holds has a slip rate of
+  /// exactly zero.
   template <typename Cfg>
   static void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope);
   /// Sets the slip rate along (tangent1, tangent2), and the tractions and the fault-normal velocity

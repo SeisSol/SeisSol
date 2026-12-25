@@ -189,6 +189,21 @@ Checkpoints now also hold the slip rate magnitude, from which the rupture time o
 the first time step after a restart is interpolated; checkpoints written before
 cannot be restored.
 
+The slip rate of rate-and-state friction laws
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the fault output takes the slip rate that the friction law has found)
+
+With a rate-and-state friction law, ``SRs`` and ``SRd`` of the fault output are now the
+slip rate that the law has found in the last sub time step, as ``Mud`` and ``StV`` are
+its friction coefficient and its state. They used to be evaluated once more from the
+tractions and the strength, whose difference on a fault that hardly moves is their
+rounding: in single precision, up to 1e-5 m/s where the fault creeps at 1e-12 m/s.
+Like the slip, the friction coefficient and the state, they belong to the quadrature
+point next to the receiver, while the tractions are evaluated at the receiver itself.
+On a coarse mesh, this can change the slip rate by 1 or 2 percent.
+``SlipRateOutputType=0``, which takes the difference of the velocities on both sides of
+the fault, and linear slip weakening are as they were.
+
 The receivers of fused simulations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 (since the verification cases on mini meshes)

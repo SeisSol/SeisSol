@@ -508,7 +508,13 @@ def receiver_columns(name, simulations):
 
 
 def check_outputs(
-    work, prefix, require_finite, activity, expect_zero=False, simulations=1
+    work,
+    prefix,
+    require_finite,
+    activity,
+    expect_zero=False,
+    simulations=1,
+    bounds=(),
 ):
     """Check that the run produced finite output, and that it did something.
 
@@ -517,8 +523,10 @@ def check_outputs(
     volume receivers record, except the time, has to be exactly zero, as it
     must be for a zero initial state without sources. The on-fault receivers
     are left out of that demand, since friction coefficients and state
-    variables are not zero on a fault at rest. With fused simulations, each
-    of them has to show the activity on its own.
+    variables are not zero on a fault at rest. ``bounds`` demands of single
+    columns that no value exceeds a bound, e.g. of the slip rate of a fault
+    that creeps. With fused simulations, each of them has to show the activity
+    on its own.
     """
     problems = []
     directory = work / Path(prefix).parent
@@ -592,6 +600,16 @@ def check_outputs(
                 problems.append(
                     f"{which}max |{names}| is {max(values):g}, expected more "
                     f"than {threshold:g}"
+                )
+
+    for demand in bounds:
+        name, _, bound = demand.partition(":")
+        for (column,) in receiver_columns(name, simulations):
+            if column not in extrema:
+                problems.append(f"the receivers do not contain {column!r}")
+            elif extrema[column] > float(bound):
+                problems.append(
+                    f"max |{column}| is {extrema[column]:g}, expected at most {bound}"
                 )
     return problems
 
@@ -1582,6 +1600,7 @@ def _command_run(args):
             args.activity,
             args.expect_zero,
             simulation_count(parameters, capabilities),
+            args.at_most,
         )
         problems += check_summary(work, prefix, args.expect_summary)
 
@@ -4602,6 +4621,13 @@ def main(argv=None):
         default=[],
         metavar="COLUMN:THRESHOLD",
         help="insist that the run actually excited something",
+    )
+    run.add_argument(
+        "--at-most",
+        action="append",
+        default=[],
+        metavar="COLUMN:BOUND",
+        help="insist that no value of the column exceeds the bound in size",
     )
     run.add_argument(
         "--thresholds", help="judge the analytical error against this table"
