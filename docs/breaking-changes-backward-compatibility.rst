@@ -242,7 +242,10 @@ tractions and the strength, whose difference on a fault that hardly moves is the
 rounding: in single precision, up to 1e-5 m/s where the fault creeps at 1e-12 m/s.
 Like the slip, the friction coefficient and the state, they belong to the quadrature
 point next to the receiver, while the tractions are evaluated at the receiver itself.
-On a coarse mesh, this can change the slip rate by 1 or 2 percent.
+Where the slip rate varies within a face, as behind the front of a rupture, this changes
+the output on a coarse mesh: by 1 or 2 percent in small tests, and by 18 to 27 percent
+over the whole fault (in the L2 norm) in the coarse reference runs of TPV101 and TPV104.
+The rupture itself stays the same.
 ``SlipRateOutputType=0``, which takes the difference of the velocities on both sides of
 the fault, and linear slip weakening are as they were.
 
