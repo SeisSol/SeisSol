@@ -138,36 +138,47 @@ void findMeshIds(const Eigen::Vector3d* points,
     }
   }
 
-  // now reduce over all ranks for the best fit: first the key, then the global id among the cells
-  // that share the best key
-
+  // now over all ranks: first the key, then the global id among the cells that share the best key
   std::vector<double> keys(numPoints);
-  for (std::size_t point = 0; point < numPoints; ++point) {
-    keys[point] = best[point].key;
-  }
-  MPI_Allreduce(
-      MPI_IN_PLACE, keys.data(), keys.size(), MPI_DOUBLE, MPI_MIN, seissol::Mpi::mpi.comm());
-
   std::vector<std::uint64_t> globalIds(numPoints);
   for (std::size_t point = 0; point < numPoints; ++point) {
-    globalIds[point] = best[point].key == keys[point]
-                           ? static_cast<std::uint64_t>(best[point].globalId)
-                           : std::numeric_limits<std::uint64_t>::max();
+    keys[point] = best[point].key;
+    globalIds[point] = static_cast<std::uint64_t>(best[point].globalId);
+  }
+  const auto assigned = assignPoints(keys, globalIds);
+  for (std::size_t i = 0; i < numPoints; ++i) {
+    contained[i] = assigned[i] ? 1 : 0;
+  }
+}
+
+std::vector<bool> assignPoints(const std::vector<double>& keys,
+                               const std::vector<std::uint64_t>& ids) {
+  auto bestKeys = keys;
+  MPI_Allreduce(MPI_IN_PLACE,
+                bestKeys.data(),
+                bestKeys.size(),
+                MPI_DOUBLE,
+                MPI_MIN,
+                seissol::Mpi::mpi.comm());
+
+  std::vector<std::uint64_t> bestIds(ids.size());
+  for (std::size_t point = 0; point < ids.size(); ++point) {
+    bestIds[point] =
+        keys[point] == bestKeys[point] ? ids[point] : std::numeric_limits<std::uint64_t>::max();
   }
   MPI_Allreduce(MPI_IN_PLACE,
-                globalIds.data(),
-                globalIds.size(),
+                bestIds.data(),
+                bestIds.size(),
                 seissol::Mpi::castToMpiType<std::uint64_t>(),
                 MPI_MIN,
                 seissol::Mpi::mpi.comm());
 
-  for (std::size_t i = 0; i < numPoints; ++i) {
-    contained[i] = best[i].key < std::numeric_limits<double>::infinity() &&
-                           best[i].key == keys[i] &&
-                           static_cast<std::uint64_t>(best[i].globalId) == globalIds[i]
-                       ? 1
-                       : 0;
+  std::vector<bool> assigned(keys.size());
+  for (std::size_t point = 0; point < keys.size(); ++point) {
+    assigned[point] = keys[point] < std::numeric_limits<double>::infinity() &&
+                      keys[point] == bestKeys[point] && ids[point] == bestIds[point];
   }
+  return assigned;
 }
 
 } // namespace seissol::initializer

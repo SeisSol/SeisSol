@@ -134,6 +134,10 @@ To generate ASCII receiver files, configure the **Pickpoint** namelist as in thi
 
 **printtimeinterval** determines how frequently the output is generated — every **printtimeinterval** (local) time step. Please note that using this output with local time-stepping may result in differently sampled receiver files.
 
+``PPFileName`` lists the positions of the receivers, one per line. A receiver goes to the closest one
+of the fault faces that it lies on, or over or under along their normal, however far, and is moved
+onto that face. A position that lies over none of the faces is an error.
+
 .. _outputmask-1:
 
 OutputMask

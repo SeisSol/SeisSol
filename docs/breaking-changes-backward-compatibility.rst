@@ -299,6 +299,10 @@ alike. Four names change with that:
 The data next to the first of them follow, e.g. ``<prefix>-volume_cell.h5`` in place of
 ``<prefix>_cell.h5``.
 
+The text files of the receivers have no rank in their names any more:
+``<prefix>-receiver-00001.dat`` and ``<prefix>-faultreceiver-00001.dat`` in place of
+``<prefix>-receiver-00001-00000.dat`` and ``<prefix>-faultreceiver-00001-00000.dat``.
+
 The version of easi
 ~~~~~~~~~~~~~~~~~~~
 

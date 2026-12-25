@@ -49,6 +49,13 @@ TEST_CASE("Point mapper") {
   REQUIRE(meshId == expectedMeshId);
 }
 
+TEST_CASE("Point mapper: a rank takes the points that it has the best key for") {
+  constexpr auto None = std::numeric_limits<double>::infinity();
+  // (on several ranks, all of them have the same keys and ids here)
+  const auto assigned = seissol::initializer::assignPoints({0.0, None, 1e300}, {4, 0, 7});
+  CHECK(assigned == std::vector<bool>{true, false, true});
+}
+
 TEST_CASE("Point mapper: a point on a shared face goes to the cell with the smaller global id") {
   // two cells meeting in the face z = 0, both positively oriented
   const std::array<std::array<double, 3>, 5> coordinates{
