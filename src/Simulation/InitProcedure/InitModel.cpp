@@ -364,14 +364,16 @@ void initModel(seissol::SeisSol& seissolInstance) {
             << parameters::fluxToString(seissolInstance.parameters().wavePropagation.fluxNearFault)
                    .c_str();
 
-  internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
-                                 seissolInstance.parameters().initialization.type);
   internal::checkConfigBoundaries(seissolInstance.memoryManager().ltsStorage());
 
   // init cell materials (needs LTS, to place the material in; this part was translated from
   // FORTRAN)
   logInfo() << "Initialize cell material parameters.";
   initializeCellMaterial(seissolInstance);
+
+  // whether the cells can have their faces depends on their material as well
+  internal::checkFaceTypeSupport(seissolInstance.memoryManager().ltsStorage(),
+                                 seissolInstance.parameters().initialization.type);
 
   // init memory layout (needs cell material values to initialize e.g. displacements correctly)
   logInfo() << "Initialize Memory layout.";

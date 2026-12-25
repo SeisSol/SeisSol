@@ -76,6 +76,15 @@ With fused simulations, the analytical and the Dirichlet boundary condition and 
 gravity, together with the energy of its displacement, were wrong. Each simulation has the results of a
 run of its own now.
 
+Free surfaces with gravity on cells with shear
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the types of the faces are checked after the materials are set)
+
+A run stops during initialization if a cell with a free surface with gravity (face type 2) has a shear
+modulus other than zero, as :doc:`boundary-conditions` says. The check was there, but came before the
+cells had their materials, and let every cell pass: the run went on with a condition that is meant for
+a fluid. The surface of a solid is an ordinary free surface (face type 1).
+
 The plastic strain
 ~~~~~~~~~~~~~~~~~~
 (since the plastic strain takes the stress that the relaxation releases)

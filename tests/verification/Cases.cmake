@@ -220,6 +220,15 @@ foreach (mesh box6-fsg box6-fsg2)
       EXPECT_ZERO
       LABELS "null;fsg")
 endforeach()
+# such a face needs a cell without shear, which the solid of the case does not have
+seissol_add_minitest(
+    NAME reject-box6-fsg-solid
+    MESH box6-fsg
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE equations=elastic
+    EXPECT_FAILURE "present on a cell that does not qualify"
+    LABELS "smoke;fsg")
 
 # the initial stress is hydrostatic and below yield, so the plasticity update
 # must leave a zero perturbation untouched
