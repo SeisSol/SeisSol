@@ -107,7 +107,11 @@ std::size_t
 
   std::int32_t adjust = 0;
 
+  // Not with NVHPC (24.9): in an `omp simd` loop, it loses what the body writes into an array that
+  // is a member of a struct, as the deviator of a node is, so that no node would ever yield.
+#ifndef __NVCOMPILER
 #pragma omp simd reduction(max : adjust)
+#endif
   for (std::size_t ip = 0; ip < NumTotalPoints; ++ip) {
     // Combine with the previous value: under the reduction, each SIMD lane keeps only its own
     // last value, so a plain assignment would discard all but the last chunk of nodes.
@@ -139,7 +143,10 @@ std::size_t
       }
     };
 
+    // (not with NVHPC either, see above)
+#ifndef __NVCOMPILER
 #pragma omp simd
+#endif
     for (std::size_t qp = 0; qp < NumTotalPoints; ++qp) {
       relaxNode(qp);
     }

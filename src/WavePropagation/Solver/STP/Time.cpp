@@ -111,7 +111,7 @@ void Spacetime<Cfg>::executeSTP(double timeStepWidth,
   if (!defaultTimestep) {
     const auto sourceMatrix = init::ET<Cfg>::view::create(
         data.template get<LTS::LocalIntegration>().specific.sourceMatrix);
-    real zinvData[kernels::familySize<tensor::Zinv<Cfg>>()];
+    alignas(Alignment) real zinvData[kernels::familySize<tensor::Zinv<Cfg>>()];
     model::ZInvInitializer<Cfg,
                            seissol::model::MaterialOf<Cfg>,
                            0,
