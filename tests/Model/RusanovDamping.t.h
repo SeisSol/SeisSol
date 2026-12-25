@@ -267,4 +267,33 @@ TEST_CASE("The Rusanov flux between two materials") {
   }
 }
 
+TEST_CASE("The memory variables follow the corrections of the flux") {
+  using namespace rusanovdampingtest;
+
+  // they get the strain that belongs to what a correction does to the stresses
+  if constexpr (MaterialT::Mechanisms > 0) {
+    const MaterialT material(SolutionData<MaterialT>::MaterialVal1);
+    real data[tensor::QcorrLocal::size()]{};
+    auto correction = init::QcorrLocal::view::create(data);
+    Eigen::MatrixXd stress(6, Count);
+    for (int from = 0; from < Count; ++from) {
+      for (int to = 0; to < 6; ++to) {
+        stress(to, from) = 1 + 0.7 * to * to - 1.3 * from * (to - 2);
+        correction(from, to) = static_cast<real>(stress(to, from));
+      }
+    }
+    model::addAnelasticCorrections(material, correction);
+    Eigen::MatrixXd strain(6, Count);
+    for (int from = 0; from < Count; ++from) {
+      for (int to = 0; to < 6; ++to) {
+        // (the shear strains count twice, see stiffnessOf)
+        strain(to, from) = (to < 3 ? 1 : 2) * correction(from, Count + to);
+        CHECK(correction(from, to) == static_cast<real>(stress(to, from)));
+      }
+    }
+    const Eigen::MatrixXd difference = stiffnessOf(material) * strain - stress;
+    CHECK(difference.cwiseAbs().maxCoeff() < Epsilon * stress.cwiseAbs().maxCoeff());
+  }
+}
+
 } // namespace seissol::unit_test

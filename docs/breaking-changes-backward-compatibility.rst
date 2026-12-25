@@ -209,8 +209,14 @@ at such faces, and waves could grow without bound: in a periodic bar whose wave 
 factor of two, the energy grew by 16 percent every 3750 time steps (order 4, CFL 0.5). Between two
 different poroelastic materials, the Rusanov flux is now the Godunov flux. An initial condition with
 the same stress in solids of different stiffness, whose strains differ then, does not stay as it is
-with the Rusanov flux any more; with the Godunov flux, it does. Within one material, and for the
-Godunov flux, which is the default, the results stay.
+with the Rusanov flux any more; with the Godunov flux, it does.
+
+Within one material, the results stay, except in viscoelastic media. There, the memory variables now
+follow what the damping does to the stresses; without that, they drifted away from the strain, and the
+energy that the strain stores could rise for a while. The velocities and the stresses change slightly:
+in our tests, the error of a plane wave by at most four percent of itself, and the energies of a run
+that started from noise by at most 0.3 percent (order 6, :math:`Q_s = 10`). For the Godunov flux,
+which is the default, all results stay.
 
 The viscoelastic equations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

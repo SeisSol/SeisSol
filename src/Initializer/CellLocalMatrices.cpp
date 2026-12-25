@@ -360,6 +360,8 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
               rusanovMinusView(i, i) = -wavespeed * 0.5;
             }
           }
+          seissol::model::addAnelasticCorrections(materialLocal, rusanovPlusView);
+          seissol::model::addAnelasticCorrections(materialLocal, rusanovMinusView);
 
           kernel::computeFluxSolverLocal localKrnl;
           localKrnl.fluxScale = fluxScale;
