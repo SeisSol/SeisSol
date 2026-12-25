@@ -11,8 +11,8 @@
     "rounded up (viscoacoustic in order 4: with SOLVER=linearck, which",
     "measures the memory variables as well), as is LInf_rel of",
     "elastic in orders 4 and 5, which no CI job ran until ci-cpu took them,",
-    "and of anisotropic in order 4, which none runs: their errors had grown",
-    "by about half. To measure again, run ctest -L convergence with",
+    "and of anisotropic in orders 3 and 4, which none runs: their errors had",
+    "grown by about half. To measure again, run ctest -L convergence with",
     "SEISSOL_RECORD_THRESHOLDS=1, which writes the observed values next to",
     "each case.",
     "Use the relative norms: the absolute ones scale with the amplitude of",
@@ -67,6 +67,10 @@
       "L2_rel": 5.3e-05,
       "LInf_rel": 0.00069
     },
+    "anisotropic/o3/double": {
+      "L2_rel": 0.098,
+      "LInf_rel": 0.46
+    },
     "anisotropic/o4/double": {
       "L2_rel": 0.018,
       "LInf_rel": 0.16
@@ -80,8 +84,16 @@
       "LInf_rel": 0.0025
     },
     "poroelastic/o4/double": {
-      "L2_rel": null,
-      "LInf_rel": null
+      "L2_rel": 0.26,
+      "LInf_rel": 2.4
+    },
+    "poroelastic/o4/single": {
+      "L2_rel": 0.26,
+      "LInf_rel": 2.4
+    },
+    "poroelastic/o5/double": {
+      "L2_rel": 0.037,
+      "LInf_rel": 0.57
     },
     "viscoelastic/o4/double": {
       "L2_rel": 0.019,
@@ -90,6 +102,10 @@
     "viscoelastic/o4/single": {
       "L2_rel": 0.019,
       "LInf_rel": 0.16
+    },
+    "viscoelastic/o5/single": {
+      "L2_rel": 0.0022,
+      "LInf_rel": 0.021
     },
     "viscoelastic/o6/double": {
       "L2_rel": 0.00021,
@@ -104,6 +120,10 @@
       "LInf_rel": 0.0028
     },
     "viscoacoustic/o4/double": {
+      "L2_rel": 0.0064,
+      "LInf_rel": 0.047
+    },
+    "viscoacoustic/o4/single": {
       "L2_rel": 0.0064,
       "LInf_rel": 0.047
     },
