@@ -36,10 +36,10 @@ class HelperThread {
   std::atomic<bool> isFinished_;
   std::atomic<bool> shouldReset_;
   std::thread thread_;
-  // the free CPUs, computed by the thread that creates the helper: the computation is a collective
-  // on the processes of the node, which the helper thread must not call (it starts anew in each
-  // epoch)
-  async::as::CpuMask freeMask_;
+  // the CPU of the communication thread, computed by the thread that creates the helper: the
+  // computation is a collective on the processes of the node, which the helper thread must not call
+  // (it starts anew in each epoch)
+  async::as::CpuMask mask_;
 };
 
 } // namespace seissol::parallel
