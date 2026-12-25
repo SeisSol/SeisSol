@@ -18,6 +18,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 #include "Core/TimeStepping/Halo/Mpi/StagedMpiHaloTransport.h"
 
 #include <Device/device.h>
@@ -53,19 +54,20 @@ inline void exchangeRing(bool persistent) {
 
   std::array<void*, RegionCount> copyDevice{};
   std::array<void*, RegionCount> ghostDevice{};
-  solver::HaloCommunication halo(1, std::vector<solver::RemoteClusterPair>(1));
+  solver::RemoteClusterPair regions;
   for (std::size_t region = 0; region < RegionCount; ++region) {
     const auto bytes = regionSizes[region] * sizeof(double);
     copyDevice[region] = device.api().allocGlobMem(bytes);
     ghostDevice[region] = device.api().allocGlobMem(bytes);
-    halo[0][0].copy.emplace_back(
+    regions.copy.emplace_back(
         copyDevice[region], regionSizes[region], RealType::F64, sendTo[region], region);
-    halo[0][0].ghost.emplace_back(
+    regions.ghost.emplace_back(
         ghostDevice[region], regionSizes[region], RealType::F64, receiveFrom[region], region);
   }
 
   {
-    solver::StagedMpiHaloTransport transport(halo[0][0], persistent);
+    solver::MpiRequestPool requests;
+    solver::StagedMpiHaloTransport transport(regions, persistent, requests);
 
     // several exchanges, so that the staging buffers need to be refreshed each time
     for (int step = 0; step < StepCount; ++step) {

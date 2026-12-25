@@ -11,12 +11,16 @@
 #include "Core/TimeStepping/Halo/HaloTransport.h"
 #include "Core/TimeStepping/Halo/TaskHaloTransport.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -34,7 +38,7 @@ namespace taskhalotransport {
 
 /**
  * A transport whose sends and receives complete after a given number of tests each, and which
- * records what it has seen of the data when it started.
+ * records what it has seen of the data whenever it started a send.
  */
 class SlowTransport : public HaloTransport {
   public:
@@ -44,7 +48,7 @@ class SlowTransport : public HaloTransport {
     REQUIRE_FALSE(sending);
     sending = true;
     sendTests_ = 0;
-    dataAtSend = data_.load();
+    dataAtSends.push_back(data_.load());
   }
   bool testSend() override {
     if (sending && ++sendTests_ > Latency) {
@@ -55,6 +59,9 @@ class SlowTransport : public HaloTransport {
   }
   void startReceive() override {
     REQUIRE_FALSE(receiving);
+    if (onReceive) {
+      onReceive();
+    }
     receiving = true;
     receiveTests_ = 0;
   }
@@ -71,7 +78,8 @@ class SlowTransport : public HaloTransport {
   bool receiving{false};
   std::atomic<int> completedSends{0};
   std::atomic<int> completedReceives{0};
-  int dataAtSend{-1};
+  std::vector<int> dataAtSends;
+  std::function<void()> onReceive;
 
   private:
   const std::atomic<int>& data_;
@@ -191,9 +199,84 @@ TEST_CASE("In a task graph, the halo exchange orders itself with the work on the
   });
   polling.reset();
 
-  CHECK(transport->dataAtSend == 1);
+  CHECK(transport->dataAtSends == std::vector<int>{1});
   CHECK(receivedWhenCorrected == 1);
   CHECK(sentWhenOverwritten == 1);
+  CHECK(engine.outstanding() == 0);
+}
+
+TEST_CASE("In a task graph, one halo exchange waits for the copy layers of all configurations" *
+          doctest::test_suite("solver")) {
+  using namespace taskhalotransport;
+  const TaskGraphScope scope;
+
+  // two copy layers which one ghost cluster exchanges together; the first one is slow to get
+  // written, the second one is slow to read the ghost layers
+  constexpr std::size_t CopyCount = 2;
+  std::array<HostRuntime, CopyCount> copies;
+  HostRuntime ghost;
+  for (auto& copy : copies) {
+    copy.observe(ghost);
+    ghost.observe(copy);
+  }
+
+  std::atomic<int> copyData{0};
+  TaskHaloEngine engine;
+  auto slow = std::make_unique<SlowTransport>(copyData);
+  auto* transport = slow.get();
+  TaskHaloTransport tasks(std::move(slow), engine);
+  tasks.setHostTokens(ghost.neighborTokens(), ghost.sharedToken());
+
+  std::atomic<int> readers{0};
+  std::atomic<int> readersAtReceive{-1};
+  transport->onReceive = [&] { readersAtReceive = readers.load(); };
+  std::array<std::atomic<int>, CopyCount> receivedWhenCorrected{-1, -1};
+  std::array<std::atomic<int>, CopyCount> sentWhenOverwritten{-1, -1};
+  std::atomic<bool> created{false};
+  std::optional<PollingThread> polling;
+  if (!HostRuntime::detachedTasksNeverBlock()) {
+    polling.emplace(engine, created);
+  }
+  HostRuntime::epoch([&] {
+    for (std::size_t i = 0; i < CopyCount; ++i) {
+      copies[i].action({.readsNeighbors = false, .writesShared = true}, [&, i] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(i == 0 ? 20 : 0));
+        ++copyData;
+      });
+    }
+    tasks.startSend();
+    CHECK(tasks.testSend());
+    tasks.startReceive();
+    CHECK(tasks.testReceive());
+    for (std::size_t i = 0; i < CopyCount; ++i) {
+      copies[i].action({.readsNeighbors = true, .writesShared = false}, [&, i] {
+        receivedWhenCorrected[i] = transport->completedReceives.load();
+        std::this_thread::sleep_for(std::chrono::milliseconds(i == 0 ? 0 : 20));
+        ++readers;
+      });
+      copies[i].action({.readsNeighbors = false, .writesShared = true}, [&, i] {
+        sentWhenOverwritten[i] = transport->completedSends.load();
+        ++copyData;
+      });
+    }
+    // the next exchange overwrites what both layers read, and sends what both have written since
+    tasks.startSend();
+    tasks.startReceive();
+
+    created = true;
+    if (!polling.has_value()) {
+      awaitExchanges(engine);
+    }
+  });
+  polling.reset();
+
+  CHECK(transport->dataAtSends == std::vector<int>{2, 4});
+  CHECK(readersAtReceive == 2);
+  for (std::size_t i = 0; i < CopyCount; ++i) {
+    CAPTURE(i);
+    CHECK(receivedWhenCorrected[i] == 1);
+    CHECK(sentWhenOverwritten[i] == 1);
+  }
   CHECK(engine.outstanding() == 0);
 }
 
@@ -245,7 +328,7 @@ TEST_CASE("In a task graph of a single thread, the halo exchange goes on from ep
     });
     polling.reset();
 
-    CHECK(transport->dataAtSend == epoch);
+    CHECK(transport->dataAtSends.back() == epoch);
     CHECK(receivedWhenCorrected == epoch);
     CHECK(transport->completedSends == epoch);
     CHECK(engine.outstanding() == 0);

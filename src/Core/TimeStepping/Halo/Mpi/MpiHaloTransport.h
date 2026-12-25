@@ -10,8 +10,10 @@
 
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Halo/HaloTransport.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <list>
 #include <mpi.h>
 #include <string>
@@ -31,16 +33,6 @@ struct RegionTrace {
   double begin{-1};
 };
 
-/**
- * Tests the requests of the given regions, and removes the completed ones from the list (and puts
- * them into the trace, if given). Returns true once the list is empty. `requests` holds those of
- * all regions of the exchange, where the ones of the regions completed before are inactive
- * (persistent) or null.
- */
-bool testRequests(std::vector<MPI_Request>& requests,
-                  std::list<std::size_t>& regions,
-                  const RegionTrace* trace = nullptr);
-
 /// the start of an exchange for RegionTrace::begin: now if the trace records, else negative
 double regionTraceBegin();
 
@@ -56,10 +48,11 @@ std::string describePending(const RemoteClusterPair& regions,
 
 /**
  * Sends and receives the halo regions directly with MPI, from and into the memory they reside in.
+ * All transports of a process test their messages together, in the given pool.
  */
 class MpiHaloTransport : public HaloTransport {
   public:
-  MpiHaloTransport(const RemoteClusterPair& regions, bool persistent);
+  MpiHaloTransport(const RemoteClusterPair& regions, bool persistent, MpiRequestPool& requests);
   ~MpiHaloTransport() override = default;
 
   MpiHaloTransport(const MpiHaloTransport&) = delete;
@@ -77,10 +70,15 @@ class MpiHaloTransport : public HaloTransport {
   private:
   RemoteClusterPair regions_;
   bool persistent_;
+  MpiRequestPool& requests_;
+  // the latest request of each region, or its persistent one
   std::vector<MPI_Request> sendRequests_;
   std::vector<MPI_Request> recvRequests_;
+  // the regions in flight, and the latest look at the requests that this transport knows
   std::list<std::size_t> sendQueue_;
   std::list<std::size_t> receiveQueue_;
+  std::uint64_t sendLook_{0};
+  std::uint64_t receiveLook_{0};
   double sendBegin_{-1};
   double receiveBegin_{-1};
 };

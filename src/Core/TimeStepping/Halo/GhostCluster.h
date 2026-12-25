@@ -134,14 +134,28 @@ class GhostCluster : public AbstractTimeCluster {
   double sendTraceBegin_{-1};
   double receiveTraceBegin_{-1};
 
-  // with concurrent clusters, a send or receive waits for the device work of the copy layer actions
-  // that started it: the send for the data to be written, the receive for the ghost data to be read
-  bool sendDeferred_{false};
-  bool receiveDeferred_{false};
-  long deferredSendTarget_{0};
-  long deferredReceiveTarget_{0};
-  std::vector<ActorEvent> deferredSendEvents_;
-  std::vector<ActorEvent> deferredReceiveEvents_;
+  /**
+   * With concurrent clusters, a send or receive waits for the device work of the copy layer actions
+   * that started it: the send for the data to be written, the receive for the ghost data to be
+   * read.
+   */
+  struct DeferredTransfer {
+    using Clock = std::chrono::steady_clock;
+
+    bool waiting{false};
+    long target{0};
+    // what has not been found completed yet
+    std::vector<ActorEvent> events;
+    Clock::time_point since;
+    Clock::time_point nextLook;
+
+    void defer(long newTarget, std::vector<ActorEvent> newEvents);
+
+    /// Whether the transfer may start now; it waits no longer then.
+    bool ready();
+  };
+  DeferredTransfer deferredSend_;
+  DeferredTransfer deferredReceive_;
 };
 
 } // namespace seissol::solver

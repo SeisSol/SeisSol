@@ -166,7 +166,7 @@ ActResult GhostCluster::act() {
     }
 
     const auto finalSteps = this->finalSteps();
-    if (!receiving_ && !sending_ && !receiveDeferred_ && !sendDeferred_ &&
+    if (!receiving_ && !sending_ && !deferredReceive_.waiting && !deferredSend_.waiting &&
         ct_.predictionsSinceLastSync >= finalSteps && ct_.stepsSinceLastSync >= finalSteps) {
       state_ = ActorState::Synced;
     }
@@ -179,25 +179,47 @@ ActResult GhostCluster::act() {
   return result;
 }
 
-void GhostCluster::startDeferred() {
-  // whether the work behind all of the events has completed; keeps those it has to ask for again
-  const auto completed = [](std::vector<ActorEvent>& events) {
-#ifdef ACL_DEVICE
-    std::erase_if(events, [](const ActorEvent& event) {
-      return !event || device::DeviceInstance::instance().api().isEventCompleted(event.get());
-    });
-#else
-    events.clear();
-#endif
-    return events.empty();
-  };
-  if (sendDeferred_ && completed(deferredSendEvents_)) {
-    sendDeferred_ = false;
-    sendCopyLayers(deferredSendTarget_);
+void GhostCluster::DeferredTransfer::defer(long newTarget, std::vector<ActorEvent> newEvents) {
+  assert(!waiting);
+  waiting = true;
+  target = newTarget;
+  events = std::move(newEvents);
+  since = Clock::now();
+  nextLook = since;
+}
+
+bool GhostCluster::DeferredTransfer::ready() {
+  if (!waiting) {
+    return false;
   }
-  if (receiveDeferred_ && completed(deferredReceiveEvents_)) {
-    receiveDeferred_ = false;
-    receiveGhostLayers(deferredReceiveTarget_);
+#ifdef ACL_DEVICE
+  // Each question takes a lock of the driver that the threads which launch work need as well. So
+  // only one event gets asked in vain, and the next look comes the later, the longer the wait.
+  constexpr int LooksPerWait = 32;
+  const auto now = Clock::now();
+  if (now < nextLook) {
+    return false;
+  }
+  while (!events.empty()) {
+    const auto& event = events.back();
+    if (event && !device::DeviceInstance::instance().api().isEventCompleted(event.get())) {
+      nextLook = now + (now - since) / LooksPerWait;
+      return false;
+    }
+    events.pop_back();
+  }
+#endif
+  events.clear();
+  waiting = false;
+  return true;
+}
+
+void GhostCluster::startDeferred() {
+  if (deferredSend_.ready()) {
+    sendCopyLayers(deferredSend_.target);
+  }
+  if (deferredReceive_.ready()) {
+    receiveGhostLayers(deferredReceive_.target);
   }
 }
 
@@ -217,10 +239,7 @@ void GhostCluster::handleNeighborPrediction(const NeighborCluster& /*neighbor*/)
       // the send waits on the device until the copy layers have written the data
       sendCopyLayers(target, writesOfCopyLayers());
     } else if (concurrent()) {
-      assert(!sendDeferred_);
-      sendDeferred_ = true;
-      deferredSendTarget_ = target;
-      deferredSendEvents_ = writesOfCopyLayers();
+      deferredSend_.defer(target, writesOfCopyLayers());
     } else {
       sendCopyLayers(target);
     }
@@ -245,10 +264,7 @@ void GhostCluster::handleNeighborCorrection(const NeighborCluster& /*neighbor*/)
       // the receive waits on the device until the copy layers have read the last ghost data
       receiveGhostLayers(target, readsOfCopyLayers());
     } else if (concurrent()) {
-      assert(!receiveDeferred_);
-      receiveDeferred_ = true;
-      deferredReceiveTarget_ = target;
-      deferredReceiveEvents_ = readsOfCopyLayers();
+      deferredReceive_.defer(target, readsOfCopyLayers());
     } else {
       receiveGhostLayers(target);
     }
@@ -278,7 +294,7 @@ GhostCluster::GhostCluster(double maxTimeStepSize,
 
 void GhostCluster::reset() {
   // all transfers of the previous interval have completed when this cluster synchronized
-  assert(!receiving_ && !sending_ && !receiveDeferred_ && !sendDeferred_);
+  assert(!receiving_ && !sending_ && !deferredReceive_.waiting && !deferredSend_.waiting);
   AbstractTimeCluster::reset();
 
   // in a task graph, the exchanges wait for the work on the copy layers and on the ghost layers
@@ -333,8 +349,8 @@ void GhostCluster::reportState() {
 
 void GhostCluster::finalize() {
   // the events may belong to pools that go away before this cluster
-  deferredSendEvents_.clear();
-  deferredReceiveEvents_.clear();
+  deferredSend_.events.clear();
+  deferredReceive_.events.clear();
   AbstractTimeCluster::finalize();
   transport_->finalize();
 }

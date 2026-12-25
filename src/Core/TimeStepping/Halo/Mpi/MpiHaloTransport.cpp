@@ -10,6 +10,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Trace.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 
 #include <cstddef>
 #include <list>
@@ -37,38 +38,6 @@ void traceRegion(const RegionTrace& trace, std::size_t region) {
 
 double regionTraceBegin() { return monitoring::Trace::recording() ? monitoring::Trace::now() : -1; }
 
-bool testRequests(std::vector<MPI_Request>& requests,
-                  std::list<std::size_t>& regions,
-                  const RegionTrace* trace) {
-  if (regions.empty()) {
-    return true;
-  }
-  // one call for the requests of all regions: MPI_Testsome skips those of the regions completed
-  // before (inactive or null), and runs the progress engine of MPI once, where an MPI_Test per
-  // region ran it once per region
-  thread_local std::vector<int> completed;
-  completed.resize(requests.size());
-  int completedCount = 0;
-  MPI_Testsome(static_cast<int>(requests.size()),
-               requests.data(),
-               &completedCount,
-               completed.data(),
-               MPI_STATUSES_IGNORE);
-  if (completedCount == MPI_UNDEFINED) {
-    // no request is active any more, so no region can still be pending
-    regions.clear();
-    return true;
-  }
-  for (int i = 0; i < completedCount; ++i) {
-    const auto region = static_cast<std::size_t>(completed[i]);
-    if (trace != nullptr) {
-      traceRegion(*trace, region);
-    }
-    regions.remove(region);
-  }
-  return regions.empty();
-}
-
 std::string describePending(const RemoteClusterPair& regions,
                             const std::list<std::size_t>& sends,
                             const std::list<std::size_t>& receives) {
@@ -93,9 +62,11 @@ std::string MpiHaloTransport::describe() const {
   return describePending(regions_, sendQueue_, receiveQueue_);
 }
 
-MpiHaloTransport::MpiHaloTransport(const RemoteClusterPair& regions, bool persistent)
-    : regions_(regions), persistent_(persistent), sendRequests_(regions.copy.size()),
-      recvRequests_(regions.ghost.size()) {
+MpiHaloTransport::MpiHaloTransport(const RemoteClusterPair& regions,
+                                   bool persistent,
+                                   MpiRequestPool& requests)
+    : regions_(regions), persistent_(persistent), requests_(requests),
+      sendRequests_(regions.copy.size()), recvRequests_(regions.ghost.size()) {
   if (persistent_) {
     for (std::size_t region = 0; region < regions_.copy.size(); ++region) {
       MPI_Send_init(regions_.copy[region].data,
@@ -135,12 +106,18 @@ void MpiHaloTransport::startSend() {
                 sendRequests_.data() + region);
     }
     sendQueue_.push_back(region);
+    requests_.add(sendRequests_[region], [this, region] {
+      traceRegion({.clusters = &regions_.copy, .send = true, .begin = sendBegin_}, region);
+      sendQueue_.remove(region);
+    });
   }
 }
 
 bool MpiHaloTransport::testSend() {
-  const RegionTrace trace{.clusters = &regions_.copy, .send = true, .begin = sendBegin_};
-  return testRequests(sendRequests_, sendQueue_, &trace);
+  if (!sendQueue_.empty()) {
+    requests_.look(sendLook_);
+  }
+  return sendQueue_.empty();
 }
 
 void MpiHaloTransport::startReceive() {
@@ -159,12 +136,18 @@ void MpiHaloTransport::startReceive() {
                 recvRequests_.data() + region);
     }
     receiveQueue_.push_back(region);
+    requests_.add(recvRequests_[region], [this, region] {
+      traceRegion({.clusters = &regions_.ghost, .send = false, .begin = receiveBegin_}, region);
+      receiveQueue_.remove(region);
+    });
   }
 }
 
 bool MpiHaloTransport::testReceive() {
-  const RegionTrace trace{.clusters = &regions_.ghost, .send = false, .begin = receiveBegin_};
-  return testRequests(recvRequests_, receiveQueue_, &trace);
+  if (!receiveQueue_.empty()) {
+    requests_.look(receiveLook_);
+  }
+  return receiveQueue_.empty();
 }
 
 void MpiHaloTransport::finalize() {
