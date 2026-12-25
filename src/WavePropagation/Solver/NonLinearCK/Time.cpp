@@ -91,10 +91,10 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
                                  real* timeIntegrated,
                                  real* timeDerivatives,
                                  bool /*updateDisplacement*/) {
-  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
-  assert(reinterpret_cast<uintptr_t>(timeIntegrated) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
+  assert(reinterpret_cast<uintptr_t>(timeIntegrated) % Vectorsize == 0);
   assert(timeDerivatives == nullptr ||
-         reinterpret_cast<uintptr_t>(timeDerivatives) % Alignment == 0);
+         reinterpret_cast<uintptr_t>(timeDerivatives) % Vectorsize == 0);
   const auto& quadrature = coeffs.quadrature;
   assert(quadrature.nodes.size() == stepNodes<Cfg>());
 
@@ -449,8 +449,8 @@ template <typename Cfg>
 void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
                          const real* timeDerivatives,
                          real timeEvaluated[tensor::I<Cfg>::size()]) {
-  assert((reinterpret_cast<uintptr_t>(timeDerivatives)) % Alignment == 0);
-  assert((reinterpret_cast<uintptr_t>(timeEvaluated)) % Alignment == 0);
+  assert((reinterpret_cast<uintptr_t>(timeDerivatives)) % Vectorsize == 0);
+  assert((reinterpret_cast<uintptr_t>(timeEvaluated)) % Vectorsize == 0);
 
   // The columns the transported tensor shares with the state: the Taylor sum the linear solver
   // evaluates, over its own expansion and its own basis.
@@ -523,8 +523,8 @@ template <typename Cfg>
 void Time<Cfg>::stateToTransport(const real* dofs,
                                  const NonLinearLocalData<Cfg>& local,
                                  real* transported) {
-  assert(reinterpret_cast<uintptr_t>(dofs) % Alignment == 0);
-  assert(reinterpret_cast<uintptr_t>(transported) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(dofs) % Vectorsize == 0);
+  assert(reinterpret_cast<uintptr_t>(transported) % Vectorsize == 0);
 
   kernel::stateToTransport<Cfg> krnl;
   krnl.bindGlobals(seissol::Pool<Cfg>::host());

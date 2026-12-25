@@ -75,7 +75,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
     const std::array<const real*, Cell::NumFaces>& neighborTraces,
     const std::array<const real*, Cell::NumFaces>* coupledTraces,
     double timeStepWidth) {
-  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
 
   const auto& cellInformation = data.template get<LTS::CellInformation>();
   const auto& cellDrMapping = data.template get<LTS::DRMapping>();
@@ -90,7 +90,7 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
       // What crosses a rupture face is not a state, so the pair of a regular face is zero here and
       // running it would buy nothing. What does cross is the flux the friction law imposed, and
       // this is where it is lifted from the points of the face back onto the cell.
-      assert(reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov) % Alignment == 0);
+      assert(reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov) % Vectorsize == 0);
       dynamicRupture::kernel::nodalFlux<Cfg> drKrnl = drPrototype_;
       kernels::bindFaultFluxOperands<Cfg>(drKrnl, cellDrMapping[face].fluxSolver);
       drKrnl.QInterpolated = cellDrMapping[face].godunov;

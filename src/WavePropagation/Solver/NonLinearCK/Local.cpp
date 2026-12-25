@@ -59,8 +59,8 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
                                  LocalTmp<Cfg>& tmp,
                                  double /*time*/,
                                  double /*timeStepWidth*/) {
-  assert(reinterpret_cast<uintptr_t>(timeIntegratedDoFs) % Alignment == 0);
-  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Alignment == 0);
+  assert(reinterpret_cast<uintptr_t>(timeIntegratedDoFs) % Vectorsize == 0);
+  assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
 
   // as the linear solvers do: the terms go into a buffer, which is added to the field once
   alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
