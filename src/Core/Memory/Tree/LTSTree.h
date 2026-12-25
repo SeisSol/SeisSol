@@ -179,7 +179,7 @@ class Storage {
    * configuration take from the sizes of its tensors how far each cell is aligned, which holds if
    * the first one is; the cells of the configuration before may end anywhere. The layers of one
    * configuration leave no gaps, since e.g. the checkpoints take a variable as one array over all
-   * layers; nor do the variables that have the same type in every configuration.
+   * of them; nor do the variables that have the same type in every configuration.
    */
   std::vector<std::vector<std::size_t>>
       layerOffsets(void (Layer::*addSizes)(std::vector<std::size_t>&)) {

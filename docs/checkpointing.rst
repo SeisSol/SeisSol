@@ -68,6 +68,8 @@ The following restart configurations (besides restarting with the same configura
 * viscoelastic to isotropic/anisotropic elastic (_not_ the other way round)
 
 The checkpoint names the configuration that it was written in. SeisSol prints a warning if the restarted run computes in another one.
+A run whose cells compute in several configurations (see :ref:`several_configurations`) restarts in the same ones only, and each cell in the one that it had.
+The companions of a configuration (``MATERIAL_NODAL``, ``CURVILINEAR``) do not count as others here: they hold their cells as the configuration does, and so a cell may restart in another one of them.
 
 For the friction laws, the following is the case:
 
@@ -84,12 +86,11 @@ Note however, that the following restrictions apply.
 * the array padding needs to match. (i.e. the checkpoints are architecture-dependent; transfer from CPU to GPU is not supported in general; neither is a change of the precision, since the arrays are padded to a number of bytes, nor the transfer between builds with and without ``DEVICE_LAYOUT_RULE``)
 * the basis of the polynomials (``BASIS``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another basis
 * the quadrature rule on the fault (``DR_QUAD_RULE``) needs to match; the checkpoint states it, and SeisSol refuses to restart from one of another rule
-* a run whose cells compute in several configurations (see :ref:`several_configurations`) can neither write checkpoints nor restart from them yet
 
 Manually Defining a Checkpoint
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Last date of update: 2026-12-22, for version 1 of the format.
+Last date of update: 2026-12-25, for version 1 of the format.
 
 Note: we do not recommend this procedure, as the format is still subject to change and might be incompatible with future versions of SeisSol. Use with care.
 
@@ -97,12 +98,14 @@ A checkpoint is an Hdf5 file with one group, ``checkpoint``. The group has the f
 
 * ``__version``, the version of the checkpoint format (currently 1)
 * ``__time``, the simulation time (in s) that the checkpoint was recorded at
-* ``__config``, the name of the configuration that the run computes in, ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>][-nodal|-curved]``: e.g. ``elastic-o6-f64``, or ``viscoelastic-m3-o4-f32-s8`` for the viscoelastic material with 3 relaxation mechanisms at the convergence order 4 (i.e. polynomials of degree 3) in single precision, with 8 simulations fused in a cell. The mechanisms are left out if there are none, the fused simulations if there is only one; ``-nodal`` and ``-curved`` mark the companions that ``MATERIAL_NODAL`` and ``CURVILINEAR`` build
+* ``__config``, the name of the configuration that the run computes in, ``<material>[-m<mechanisms>]-o<order>-<f32|f64>[-s<fused simulations>]``: e.g. ``elastic-o6-f64``, or ``viscoelastic-m3-o4-f32-s8`` for the viscoelastic material with 3 relaxation mechanisms at the convergence order 4 (i.e. polynomials of degree 3) in single precision, with 8 simulations fused in a cell. The mechanisms are left out if there are none, the fused simulations if there is only one. The companions ``-nodal`` and ``-curved`` that ``MATERIAL_NODAL`` and ``CURVILINEAR`` build are not named: a checkpoint has their cells among those of the configuration that they belong to.
 * ``__simulations``, the number of simulations of the run (``SimCount``)
 * ``__padding``, the size (in bytes) that the arrays are padded to; see below
 * ``__friction_law``, the number of the friction law (``FL``)
 * ``__quadrature_rule``, the quadrature rule on the fault (``DR_QUAD_RULE``): ``dunavant`` or ``stroud``
 * ``__basis``, the basis of the polynomials (``BASIS``): ``dubiner``, ``dubiner-normalized`` or ``bernstein``
+
+If the cells of the run compute in several configurations, ``__config`` holds the names of all of them, separated by ``;``, and ``checkpoint`` has one group per configuration, named after it, which holds the subgroups below for the cells and faces of that configuration, e.g. ``checkpoint/elastic-o6-f64/lts`` and ``checkpoint/acoustic-o4-f64/lts``.
 
 Checkpoints of earlier versions of SeisSol have no ``__version``. SeisSol still reads them, but it prints a warning.
 
