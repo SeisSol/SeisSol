@@ -30,10 +30,8 @@ TEST_CASE("The busy time of the device counts each moment once" *
 
 TEST_CASE("Without timing on the device, an epoch has no device time" *
           doctest::test_suite("monitoring")) {
-  if (DeviceTimeline::active()) {
-    return;
-  }
   DeviceTimeline timeline;
+  CHECK_FALSE(timeline.active());
   timeline.beginEpoch();
   const auto activity = timeline.endEpoch();
   CHECK(activity.span == doctest::Approx(0.0));
