@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace seissol::sourceterm {
 
@@ -100,6 +101,20 @@ void transformMomentTensor(const double localMomentTensor[3][3],
   }
 }
 
+template <typename Cfg>
+void stressToQuantities([[maybe_unused]] const model::MaterialOf<Cfg>& material,
+                        [[maybe_unused]] Real<Cfg>* rates) {
+  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Damage) {
+    const auto solid = material.undamagedSolid();
+    const double volumetric =
+        solid.lambda / (3.0 * solid.lambda + 2.0 * solid.mu) * (rates[0] + rates[1] + rates[2]);
+    for (std::size_t i = 0; i < 6; ++i) {
+      const double deviating = rates[i] - (i < 3 ? volumetric : 0.0);
+      rates[i] = static_cast<Real<Cfg>>(deviating / (2.0 * solid.mu));
+    }
+  }
+}
+
 #define SEISSOL_INSTANTIATE(Cfg)                                                                   \
   template void transformMomentTensor<Cfg>(const double localMomentTensor[3][3],                   \
                                            const double localSolidVelocityComponent[3],            \
@@ -108,7 +123,8 @@ void transformMomentTensor(const double localMomentTensor[3][3],
                                            double strike,                                          \
                                            double dip,                                             \
                                            double rake,                                            \
-                                           Real<Cfg>* forceComponents);
+                                           Real<Cfg>* forceComponents);                            \
+  template void stressToQuantities<Cfg>(const model::MaterialOf<Cfg>& material, Real<Cfg>* rates);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)
 #undef SEISSOL_INSTANTIATE
 

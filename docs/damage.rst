@@ -427,6 +427,9 @@ What is supported
 +-------------------------------------------+--------------------------------------------------+
 | Receivers, wavefield and surface output   | as for any other material                        |
 +-------------------------------------------+--------------------------------------------------+
+| Point sources                             | yes; a moment acts as the strain that goes with  |
+|                                           | it in the undamaged solid (see below)            |
++-------------------------------------------+--------------------------------------------------+
 | Other configurations in the build         | possible, none needed (e.g.                      |
 |                                           | ``CONFIGS=damage-o4-f64``); a damaged cell can   |
 |                                           | meet a cell of any other material, and of        |
@@ -439,7 +442,7 @@ What is supported
 |                                           | included (see below)                             |
 +-------------------------------------------+--------------------------------------------------+
 
-Six of those entries deserve their reason.
+Seven of those entries deserve their reason.
 
 *Dynamic rupture* needs a mechanical traction at the fault, and here the
 traction is derived from the state rather than being part of it: the
@@ -464,6 +467,19 @@ friction law compares the fault file's initial stress plus the interpolated
 traction against the strength, and an initial strain in the material already
 contributes to the second of those. Either the fault file or the material may
 carry the background, not both.
+
+*Point sources* are forces, which act as in any other material, and moments, among them those
+of a slip (see :doc:`point-source-older-implementation`). A moment :math:`M` raises the stress of
+a linear material. A damaged cell keeps its strain, so there it raises that, by the strain that
+goes with the moment in the undamaged solid,
+
+.. math::
+
+   \frac{1}{2 \mu_0} \left(M - \frac{\lambda_0}{3 \lambda_0 + 2 \mu_0}
+   \operatorname{tr}(M)\, I\right),
+
+whatever its damage is by then. As long as the solid is undamaged, it radiates what an elastic
+one of its moduli does (``source-damage-periodic162``).
 
 *Local time stepping* works by reconstructing a part of a neighbor's step.
 For the state that is the usual Taylor sum; for the stress it is a second

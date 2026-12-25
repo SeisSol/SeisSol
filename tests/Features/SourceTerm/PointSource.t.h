@@ -235,6 +235,47 @@ TEST_CASE_TEMPLATE("Transform moment tensor into the quantity layout" *
   }
 }
 
+TEST_CASE_TEMPLATE("What a source raises the stress by, in the quantities of a cell" *
+                       doctest::test_suite("sourceterm"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  using real = Real<Cfg>;
+  using MaterialT = model::MaterialOf<Cfg>;
+
+  auto rates = std::array<real, tensor::update<Cfg>::Size>{};
+  for (std::size_t i = 0; i < rates.size(); ++i) {
+    rates[i] = static_cast<real>((i % 2 == 0 ? 1.0e6 : -0.7e6) * (static_cast<double>(i) + 1.5));
+  }
+  const auto moment = rates;
+
+  MaterialT material{};
+  if constexpr (MaterialT::Type == model::MaterialType::Damage) {
+    // the strain whose undamaged stress is the moment; nothing else changes
+    constexpr double Lambda = 3.0e10;
+    constexpr double Mu = 2.5e10;
+    material.lambda0 = Lambda;
+    material.mu0 = Mu;
+    seissol::sourceterm::stressToQuantities<Cfg>(material, rates.data());
+    const double volumetric = Lambda * (static_cast<double>(rates[0]) + rates[1] + rates[2]);
+    for (std::size_t i = 0; i < 6; ++i) {
+      CAPTURE(i);
+      const double stress = 2.0 * Mu * rates[i] + (i < 3 ? volumetric : 0.0);
+      CHECK(stress ==
+            doctest::Approx(moment[i]).epsilon(100 * std::numeric_limits<real>::epsilon()));
+    }
+    for (std::size_t i = 6; i < rates.size(); ++i) {
+      CAPTURE(i);
+      CHECK(rates[i] == moment[i]);
+    }
+  } else {
+    seissol::sourceterm::stressToQuantities<Cfg>(material, rates.data());
+    for (std::size_t i = 0; i < rates.size(); ++i) {
+      CAPTURE(i);
+      CHECK(rates[i] == moment[i]);
+    }
+  }
+}
+
 TEST_CASE_TEMPLATE("A copy of point sources, as the device gets it, holds as many of them" *
                        doctest::test_suite("sourceterm"),
                    Cfg,

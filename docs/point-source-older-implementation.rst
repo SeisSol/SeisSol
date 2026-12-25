@@ -81,6 +81,9 @@ In the anisotropic case, :math:`\lambda` and :math:`\mu` are replaced by the ent
 For acoustic and viscoacoustic materials, only :math:`M_{xx}` enters the pressure equation and :math:`d_i` the velocity equations.
 The memory variables of the viscoelastic and viscoacoustic equations receive no source term.
 
+A damaged material keeps its strain rather than its stress; there, a moment enters the equations of the strain, as
+the strain that goes with it in the undamaged solid (see :doc:`damage`).
+
 Where the material varies inside a cell (``MATERIAL_NODAL``, see :doc:`weight-adjusted-cells`), :math:`\rho` is
 the density at the place of the source rather than the mean of the cell. It is that of the polynomial that the
 samples of the cell are projected to, with which the cell gets the impulse of the force.

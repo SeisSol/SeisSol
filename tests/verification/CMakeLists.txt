@@ -633,6 +633,7 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
+#                        [COLUMNS quantity ...]
 #                        [SCALE value|column|vector] [RESTARTED tolerance]
 #                        [ENERGIES tolerance] [LABELS label ...])
 #
@@ -644,7 +645,9 @@ endfunction()
 # simulations can be compared. RECEIVERS restricts the comparison to the
 # volume or the on-fault receivers. The columns NEGATE names are compared with
 # the opposite sign of the candidate, for a candidate that states them in a
-# frame of the other orientation. SCALE column relates a difference to the
+# frame of the other orientation. COLUMNS compares the quantities it names
+# alone, for runs in materials that have no others in common. SCALE column
+# relates a difference to the
 # largest value of its column rather than to the two values, for runs that
 # differ by rounding, which a value that passes through zero would magnify, and
 # SCALE vector to the largest value of all components of the vector or tensor
@@ -665,7 +668,7 @@ function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
       "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;RESTARTED;ENERGIES"
-      "SIMULATIONS;NEGATE;LABELS"
+      "SIMULATIONS;NEGATE;COLUMNS;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
     set(CMP_TOLERANCE 0)
@@ -689,6 +692,9 @@ function(seissol_add_comparison)
   endforeach()
   foreach (column ${CMP_NEGATE})
     list(APPEND simulations --negate ${column})
+  endforeach()
+  foreach (column ${CMP_COLUMNS})
+    list(APPEND simulations --column ${column})
   endforeach()
   if (DEFINED CMP_RESTARTED)
     list(APPEND simulations --restarted ${CMP_RESTARTED})

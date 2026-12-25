@@ -202,7 +202,7 @@ void transformNRFSourceToInternalSource(const Subfault& subfault,
                                         const Offsets& offsets,
                                         const Offsets& nextOffsets,
                                         const std::array<std::vector<double>, 3>& sliprates,
-                                        const seissol::model::Material* material,
+                                        const model::MaterialOf<Cfg>& material,
                                         PointSources<Cfg>& pointSources,
                                         std::size_t index,
                                         std::size_t tensorIndex) {
@@ -219,7 +219,7 @@ void transformNRFSourceToInternalSource(const Subfault& subfault,
   faultBasis[8] = subfault.normal(2);
 
   std::array<double, 81> stiffnessTensor{};
-  switch (material->getMaterialType()) {
+  switch (material.getMaterialType()) {
   case seissol::model::MaterialType::Anisotropic:
     [[fallthrough]];
   case seissol::model::MaterialType::Poroelastic: {
@@ -227,21 +227,24 @@ void transformNRFSourceToInternalSource(const Subfault& subfault,
       logError() << "There are specific fault parameters for the fault. This is only compatible "
                     "with isotropic (visco)elastic materials.";
     }
-    material->getFullStiffnessTensor(stiffnessTensor);
+    material.getFullStiffnessTensor(stiffnessTensor);
     break;
   }
+  case seissol::model::MaterialType::Damage:
+    [[fallthrough]];
   case seissol::model::MaterialType::Viscoelastic:
     [[fallthrough]];
   case seissol::model::MaterialType::Elastic: {
-    seissol::model::ElasticMaterial em =
-        *dynamic_cast<const seissol::model::ElasticMaterial*>(material);
-    em.mu = (subfault.mu == 0.0) ? em.mu : subfault.mu;
+    seissol::model::ElasticMaterial em;
+    em.rho = material.getDensity();
+    em.lambda = material.getLambdaBar();
+    em.mu = (subfault.mu == 0.0) ? material.getMuBar() : subfault.mu;
     em.getFullStiffnessTensor(stiffnessTensor);
     break;
   }
   default:
-    logError() << "NRF sources are only compatible with isotropic (visco)elastic, anisotropic, and "
-                  "poroelastic materials.";
+    logError() << "NRF sources are only compatible with isotropic (visco)elastic, damaged, "
+                  "anisotropic, and poroelastic materials.";
     break;
   }
 
@@ -255,10 +258,13 @@ void transformNRFSourceToInternalSource(const Subfault& subfault,
   transformKernel.stiffnessTensor =
       runtime::init::stiffnessTensor::view(Variant, stiffnessTensorReal.data());
   transformKernel.rotateNRF = runtime::init::rotateNRF::view(Variant, faultBasis.data());
-  transformKernel.tensorNRF = runtime::init::tensorNRF::view(
-      Variant, pointSources.tensor.data() + tensorIndex * tensor::update<Cfg>::Size);
+  auto* tensor = pointSources.tensor.data() + tensorIndex * tensor::update<Cfg>::Size;
+  transformKernel.tensorNRF = runtime::init::tensorNRF::view(Variant, tensor);
 
   transformKernel.execute(Variant);
+  for (std::size_t sr = 0; sr < Offsets().size(); ++sr) {
+    stressToQuantities<Cfg>(material, tensor + sr * tensor::update<Cfg>::Size);
+  }
 
   pointSources.onsetTime[index] = subfault.tinit;
   pointSources.samplingInterval[index] = subfault.timestep;
@@ -292,13 +298,13 @@ struct NrfFile : public SourceFile {
   void transform(PointSources<Cfg>& sources,
                  std::size_t sourceIndex,
                  std::size_t index,
-                 const seissol::model::Material& material) {
+                 const model::MaterialOf<Cfg>& material) {
     const std::size_t nrfIndex = originalIndex[sourceIndex];
     transformNRFSourceToInternalSource(nrf.subfaults[nrfIndex],
                                        nrf.sroffsets[nrfIndex],
                                        nrf.sroffsets[nrfIndex + 1],
                                        nrf.sliprates,
-                                       &material,
+                                       material,
                                        sources,
                                        index,
                                        sources.sampleRange[index]);
@@ -322,7 +328,7 @@ struct FsrmFile : public SourceFile {
   void transform(PointSources<Cfg>& sources,
                  std::size_t sourceIndex,
                  std::size_t index,
-                 const seissol::model::Material& material) {
+                 const model::MaterialOf<Cfg>& material) {
     const std::size_t fsrmIndex = originalIndex[sourceIndex];
 
     auto* tensor = sources.tensor.data() + sources.sampleRange[index] * tensor::update<Cfg>::Size;
@@ -338,6 +344,7 @@ struct FsrmFile : public SourceFile {
     for (std::size_t i = 0; i < tensor::update<Cfg>::Size; ++i) {
       tensor[i] *= fsrm.areas[fsrmIndex];
     }
+    stressToQuantities<Cfg>(material, tensor);
     if (model::MaterialOf<Cfg>::Type != model::MaterialType::Poroelastic) {
       for (std::size_t i = 0; i < Cell::Dim; ++i) {
         tensor[model::MaterialOf<Cfg>::VelocityOffset + i] /= material.rho;

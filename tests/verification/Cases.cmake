@@ -3433,6 +3433,39 @@ foreach (config damage-o4-f64 damage-o6-f64 damage-o6-f32)
   seissol_add_matched_waves(NEAR ${config} FAR ${config} MEDIA solid-solid)
 endforeach()
 
+# The waves of point sources, a force and a moment in every cell, in the damaged solid in its elastic
+# limit and in the elastic one of its undamaged moduli. The damaged solid keeps its strain, which a
+# moment enters as the strain that goes with it there (see docs/damage.rst): so both have the same
+# velocities.
+if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  set(sources
+      MESH periodic162
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 20
+      SET ${SEISSOL_ZERO_STATE}
+      SOURCES 1
+      NO_SNAPSHOT
+      ACTIVITY "v1|v2|v3:1e-12"
+      LABELS "smoke;source;damage")
+  seissol_add_with_companions(NAME source-damage-periodic162 ${sources})
+  string(REPLACE "damage" "elastic" config ${SEISSOL_VERIFICATION_CONFIG})
+  seissol_add_minitest(
+      NAME source-damage-periodic162-elastic
+      ${sources}
+      REQUIRE configurations=${config}
+      SET "equations.Configuration='${config}'")
+  seissol_add_comparison(
+      NAME identity-source-damage-periodic162-elastic
+      REFERENCE source-damage-periodic162
+      CANDIDATE source-damage-periodic162-elastic
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-4
+      SCALE vector
+      COLUMNS v1 v2 v3
+      LABELS "identity;source;damage")
+endif()
+
 # Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
 # jump of the strain as large as the pre-strain, whose waves are shocks and
 # rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear

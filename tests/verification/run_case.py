@@ -801,6 +801,7 @@ def compare_receivers(
     negate=(),
     scale="value",
     restarted=None,
+    columns=(),
 ):
     """Compare two runs' receiver output.
 
@@ -826,6 +827,9 @@ def compare_receivers(
     of the discretization, for which `restarted` is the tolerance. It is relative
     to the largest value at that time in all receivers, of all components of a
     vector: a first sample without the wave field would be off by one.
+
+    With `columns`, only the quantities of these names are compared, as for two
+    materials that have no others in common.
     """
     problems = []
     worst = {}
@@ -848,7 +852,23 @@ def compare_receivers(
             continue
         identical = False
         names, rows_left = read_receiver(left[name])
-        _, rows_right = read_receiver(right[name])
+        others, rows_right = read_receiver(right[name])
+        if columns:
+            kept = [
+                [0, *(c for quantity in columns for c in columns_of(labels, quantity))]
+                for labels in (names, others)
+            ]
+            names, others = (
+                [labels[column] for column in keep]
+                for labels, keep in zip((names, others), kept)
+            )
+            rows_left, rows_right = (
+                [[row[column] for column in keep] for row in rows]
+                for rows, keep in zip((rows_left, rows_right), kept)
+            )
+            if names != others:
+                problems.append(f"{name}: the runs have other simulations")
+                continue
         if restarted is not None and "-faultreceiver-" in name:
             times = {row[0]: index for index, row in enumerate(rows_left)}
             start = times.get(rows_right[0][0]) if rows_right else None
@@ -1765,6 +1785,7 @@ def _command_compare(args):
             negate=frozenset(args.negate),
             scale=args.scale,
             restarted=args.restarted,
+            columns=args.column,
         )
     if args.energies is not None:
         energy_problems, energy_worst = compare_energies(
@@ -5672,6 +5693,13 @@ def main(argv=None):
         default=[],
         metavar="COLUMN",
         help="compare this column with the opposite sign of the candidate; repeatable",
+    )
+    compare.add_argument(
+        "--column",
+        action="append",
+        default=[],
+        metavar="QUANTITY",
+        help="compare this quantity alone, by its name in both runs; repeatable",
     )
     compare.add_argument(
         "--scale",
