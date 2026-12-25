@@ -210,12 +210,18 @@ seissol_add_test_module(core
 )
 seissol_add_test_module(wavepropagation
     WavePropagation/Output/TestOutput.cpp
+    # (in several files, as they take much memory and time to compile)
+    WavePropagation/Physics/TestCurvedCells.cpp
+    WavePropagation/Physics/TestMaterialOperators.cpp
     WavePropagation/Physics/TestPhysics.cpp
+    WavePropagation/Physics/TestRiemannProblem.cpp
     WavePropagation/Setup/TestSetup.cpp
     WavePropagation/Solver/TestSolver.cpp
 )
 seissol_add_test_module(features
     Features/DynamicRupture/TestDynamicRupture.cpp
+    Features/DynamicRupture/TestFrictionSolver.cpp
+    Features/DynamicRupture/TestImpedance.cpp
     Features/InitialConditions/TestInitialConditions.cpp
     Features/Plasticity/TestPlasticity.cpp
     Features/SourceTerm/TestSourceTerm.cpp

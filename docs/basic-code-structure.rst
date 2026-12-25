@@ -74,7 +74,7 @@ tests/
 Keep all folders in ``PascalCase`` here.
 
 The unit tests mirror ``src/``: a test lies in the folder of what it tests, e.g. ``tests/Core/Geometry`` for ``src/Core/Geometry`` or ``tests/Features/DynamicRupture/Physics`` for ``src/Features/DynamicRupture/Physics``.
-A test is a header ``<Name>.t.h``, which the file ``Test<Folder>.cpp`` of its folder includes; ``tests/CMakeLists.txt`` builds these files into one test executable per layer: ``core``, ``core-mpi`` (the tests on several ranks, which the files ``Test<Folder>MPI.cpp`` gather), ``wavepropagation``, ``features`` and ``simulation``.
+A test is a header ``<Name>.t.h``, which the file ``Test<Folder>.cpp`` of its folder includes, or another ``Test*.cpp`` there if a single file would take too much memory to compile; ``tests/CMakeLists.txt`` builds these files into one test executable per layer: ``core``, ``core-mpi`` (the tests on several ranks, which the files ``Test<Folder>MPI.cpp`` gather), ``wavepropagation``, ``features`` and ``simulation``.
 
 ================ =============
 Folder           Description

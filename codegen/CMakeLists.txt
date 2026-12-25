@@ -142,9 +142,11 @@ set(GENERATE_ARGS "${CMAKE_COMMAND}" -E env "PYTHONPATH=${CODEGEN_PYTHONPATH}"
      "--unit_tests" ${UNIT_TESTS_VALUE}
      "--device_shards" ${DEVICE_SHARDS})
 
-# find out which files will be generated
+# find out which files will be generated (stopping here with the message of the generator, e.g. that
+# the configurations do not go together)
 execute_process(COMMAND ${GENERATE_ARGS} "--mode" "collect"
-     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+     COMMAND_ERROR_IS_FATAL ANY)
 
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/GeneratedCode/targets.json" SEISSOL_CODEGEN_TARGETS)
 
