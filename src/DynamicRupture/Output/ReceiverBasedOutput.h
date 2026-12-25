@@ -25,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <type_traits>
+#include <utils/logger.h>
 #include <vector>
 
 namespace seissol::dr::output {
@@ -223,6 +224,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
     Gets the cell data defined by the type StorageT.
     (we cannot just access the storage data structure in case we need to sparsely copy data for the
     onfault receiver output on GPUs)
+
+    getOutputVariables() has to name every variable that is read here: only those come from the
+    device, and only for those is there a state at the start of the step (see stateAt()).
    */
   template <typename StorageT, typename Cfg>
   [[nodiscard]] const std::remove_extent_t<seissol::initializer::StorageType<StorageT, Cfg>>*
@@ -233,6 +237,11 @@ class ReceiverOutputImpl : public ReceiverOutput {
       return reinterpret_cast<const ValueT*>(
           local.state->gatheredVariable(devVar->second, local.faceId));
     } else {
+      if (!local.state->deviceVariableSets.empty()) {
+        // the host holds what the variable was at some time before
+        logError() << "The fault output reads a variable that it does not get from the device:"
+                   << drStorage_->info<StorageT>().index;
+      }
       return local.layer->template var<StorageT>(Cfg())[local.ltsId];
     }
   }
