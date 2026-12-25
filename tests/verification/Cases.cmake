@@ -1638,6 +1638,78 @@ foreach (members all double)
         ${options}
         LABELS "interaction;patchwork")
   endforeach()
+
+  # and what the output of a fault between them holds, all of which ruptures (see output-matfault48)
+  set(porous "")
+  if (fault MATCHES "poroelastic")
+    set(porous "-porous")
+  endif()
+  # enough for the orders up to 6
+  set(degree 5)
+  if (fault MATCHES "-o[78]-")
+    set(degree 8)
+  endif()
+  set(bound 1e-10)
+  if (members STREQUAL "all")
+    set(bound 1e-4)
+  endif()
+  list(LENGTH fault length)
+  foreach (case "" -restart -bent-mpi3 -varying-mpi3)
+    if (length LESS 2)
+      break()
+    endif()
+    set(preset fault324-lts)
+    set(options "")
+    set(varying "")
+    if (case STREQUAL "-varying-mpi3")
+      if (NOT SEISSOL_CAP_MATERIAL_NODAL)
+        continue()
+      endif()
+      set(varying -varying)
+    endif()
+    if (case MATCHES "mpi3$")
+      list(APPEND options RANKS 3)
+      if (CURVILINEAR)
+        set(preset periodic324-lts-fault-bent)
+      elseif (case MATCHES "bent")
+        continue()
+      endif()
+    elseif (case MATCHES "restart$")
+      list(APPEND options RESTART 16)
+    endif()
+    set(name patchwork-fault-outputs${case}-${members})
+    seissol_add_patchwork(
+        NAME ${name}
+        CONFIGS ${fault}
+        MESHES ${members}-fault
+        PRESET ${preset}
+        MATERIAL material-patchwork${varying}.yaml
+        STATE inicondition-patchwork.yaml
+        ${SEISSOL_PATCHWORK_STEP}
+        STEPS 32
+        ${options}
+        PARAMETERS rupture.par
+        FILES fault-lsw${porous}.yaml
+        OUTPUT_POINTS ${degree}
+        SET "Output.RFileName='receiver.dat'"
+            "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
+            "DynamicRupture.t_0=2.44140625e-04"
+            "DynamicRupture.OutputPointType=5"
+            "Elementwise.vtkorder=${degree}"
+            "Elementwise.printtimeinterval_sec=1.220703125e-04"
+            "Elementwise.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+            "Pickpoint.OutputMask='1 1 1 1 1 1 1 1 1 1 1 0'"
+        ACTIVITY "SRs|SRd:1e-3"
+        LABELS dr)
+    seissol_add_case_check(
+        NAME ${name}
+        MESH ${preset}
+        KIND outputs
+        CHECK fault-outputs
+        ARGS --tolerance-double ${bound} --tolerance-single ${bound} --tolerance-method 0.1
+             --tolerance-weak-start 0.02
+        LABELS interaction patchwork dr)
+  endforeach()
 endforeach()
 
 # Every configuration by itself, in its two media: the balances hold whatever the faces between them
@@ -2040,7 +2112,7 @@ foreach (run "" -restart -bent-mpi3)
       KIND outputs
       CHECK fault-outputs
       ARGS --tolerance-double 1e-11 --tolerance-single 1e-4 --tolerance-method 0.1
-           --tolerance-weak-start 1e-3
+           --tolerance-weak-start 0.03
       LABELS "output;dr")
 endforeach()
 

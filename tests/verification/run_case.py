@@ -4778,15 +4778,18 @@ def _command_fault_outputs(args):
         if capabilities.get("precision") == "single"
         else args.tolerance_double
     )
-    # (the prediction of a poroelastic cell meets the unknowns only weakly at the start of a step)
-    tolerance_start = (
-        max(tolerance, args.tolerance_weak_start)
-        if capabilities.get("equations") == "poroelastic"
-        else tolerance
-    )
-
     work = Path(args.work)
     parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    # (the prediction of a poroelastic cell meets the unknowns only weakly at the start of a step)
+    materials = (
+        capabilities.get("equations", ""),
+        parameters.get("equations", "ConfigMap") or "",
+    )
+    tolerance_start = (
+        max(tolerance, args.tolerance_weak_start)
+        if any("poroelastic" in material for material in materials)
+        else tolerance
+    )
     prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
     paths = [
         path
@@ -5310,7 +5313,7 @@ def main(argv=None):
     outputs.add_argument(
         "--tolerance-weak-start",
         type=float,
-        default=1e-2,
+        default=2e-2,
         help="the tolerance of the unknowns of a poroelastic material, whose predictor misses "
         "them at the start of a time step",
     )

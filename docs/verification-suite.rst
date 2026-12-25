@@ -159,7 +159,8 @@ face. What the friction law keeps agrees to rounding. As to what takes the wave 
 tractions do, the output evaluates the unknowns at the end of a time step, and a receiver the
 prediction of the step that ends there: these agree up to the error of the method, and to rounding
 at the start of the run and at the checkpoint that it went on from, where the receivers evaluate
-the unknowns too.
+the unknowns too (but for poroelastic cells, whose predictor meets them only weakly).
+``patchwork-fault-outputs-*`` do it for a fault between several configurations.
 
 Several configurations in one run
 ---------------------------------
@@ -339,6 +340,12 @@ double precision alone, which leave less room for an error than all of them (``-
    surfaces, against receivers at their points, as in ``output-box48``: from one run,
    continued from a checkpoint (``-restart``), and on curved cells and three ranks
    (``-bent-mpi3``).
+
+``patchwork-fault-outputs-*``
+   A fault between solids of all configurations that ruptures in that state: its output as a
+   whole against on-fault receivers, as in ``output-matfault48``, from one run, continued from a
+   checkpoint (``-restart``), and on three ranks with curved cells (``-bent-mpi3``) and with
+   media that vary inside the cells (``-varying-mpi3``).
 
 ``patchwork-alone`` and ``patchwork-companions``
    The same state in every configuration by itself, held to the same balances, which so hold
