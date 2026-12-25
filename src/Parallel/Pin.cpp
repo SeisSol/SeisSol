@@ -346,22 +346,27 @@ std::vector<std::vector<int>> Pinning::shareFreeCpus(const NodeCpus& node) {
   return shares;
 }
 
-std::vector<int> Pinning::ownFreeCpus() const {
+std::vector<std::vector<int>> Pinning::freeCpusOfNode() const {
 #ifdef __linux__
   const std::size_t process = Mpi::mpi.sharedMemMpiRank();
+  const std::size_t processCount = Mpi::mpi.sharedMemMpiSize();
   const auto allowedMask = allowedCpus(onlineMask_.set);
 
   if (!parsedFreeCPUsMask_.empty()) {
-    const auto& cpus = parsedFreeCPUsMask_[process];
+    // (there may be more entries than processes)
+    std::vector<std::vector<int>> shares(processCount);
+    std::copy_n(parsedFreeCPUsMask_.begin(), processCount, shares.begin());
     std::vector<int> allowed;
-    std::ranges::copy_if(cpus, std::back_inserter(allowed), [&](int cpu) {
+    std::ranges::copy_if(shares[process], std::back_inserter(allowed), [&](int cpu) {
       return CPU_ISSET(cpu, &allowedMask) != 0;
     });
-    return allowed.empty() ? cpus : allowed;
+    if (!allowed.empty()) {
+      shares[process] = allowed;
+    }
+    return shares;
   }
 
   const std::size_t cpuCount = get_nprocs_conf();
-  const std::size_t processCount = Mpi::mpi.sharedMemMpiSize();
   // per process of the node: the CPUs in its mask
   const auto gather = [&](const cpu_set_t& mask) {
     // (unsigned char, as MPI defines the bitwise reductions for integer types only)
@@ -388,14 +393,22 @@ std::vector<int> Pinning::ownFreeCpus() const {
   }
 #endif // USE_NUMA_AWARE_PINNING
 
-  auto share = shareFreeCpus(node)[process];
-  if (share.empty()) {
+  auto shares = shareFreeCpus(node);
+  if (shares[process].empty()) {
     // the CPUs this process could use if the operating system let it run on them (see mayRunOn())
     const auto online = cpusOf(onlineMask_.set);
     std::ranges::fill(node.allowed, online);
-    share = shareFreeCpus(node)[process];
+    shares[process] = shareFreeCpus(node)[process];
   }
-  return share;
+  return shares;
+#else
+  return {};
+#endif // __linux__
+}
+
+std::vector<int> Pinning::ownFreeCpus() const {
+#ifdef __linux__
+  return freeCpusOfNode()[Mpi::mpi.sharedMemMpiRank()];
 #else
   return {};
 #endif // __linux__
@@ -411,22 +424,63 @@ CpuMask Pinning::getCommunicationCPUMask() const {
 #endif // __linux__
 }
 
-CpuMask Pinning::getFreeCPUsMask() const {
+std::vector<int> Pinning::outputCpus(std::vector<int> freeCpus) const {
 #ifdef __linux__
-  auto cpus = ownFreeCpus();
-  if (communicationThread_ && cpus.size() > 1) {
-    cpus.erase(cpus.begin());
-  } else if (communicationThread_ && cpus.size() == 1 && DeviceBuild) {
+  if (communicationThread_ && freeCpus.size() > 1) {
+    freeCpus.erase(freeCpus.begin());
+  } else if (communicationThread_ && freeCpus.size() == 1 && DeviceBuild) {
     // A thread that uses MPI must not share the CPU of the communication thread: whenever it takes
     // the turn of that one within MPI, it waits for the lock that the communication thread holds.
     // The workers have next to nothing to do.
     const auto background =
-        backgroundCpus(cpusOf(openmpMask_.set), cpus, communicationThread_, cpusOfThisThread());
+        backgroundCpus(cpusOf(openmpMask_.set), freeCpus, communicationThread_, cpusOfThisThread());
     if (!background.empty()) {
-      cpus = background;
+      return background;
     }
   }
-  return maskOf(cpus);
+#endif // __linux__
+  return freeCpus;
+}
+
+CpuMask Pinning::getFreeCPUsMask() const {
+#ifdef __linux__
+  return maskOf(outputCpus(ownFreeCpus()));
+#else
+  return {};
+#endif // __linux__
+}
+
+std::vector<int> Pinning::collectorCpus(const std::vector<std::vector<int>>& shares,
+                                        std::size_t process,
+                                        bool communicationThread) {
+  std::set<int> taken(shares[process].begin(), shares[process].end());
+  if (communicationThread) {
+    for (const auto& share : shares) {
+      if (!share.empty()) {
+        taken.insert(share.front());
+      }
+    }
+  }
+  std::vector<int> cpus;
+  for (const auto& share : shares) {
+    std::ranges::copy_if(
+        share, std::back_inserter(cpus), [&](int cpu) { return !taken.contains(cpu); });
+  }
+  return cpus;
+}
+
+CpuMask Pinning::getCollectorCPUMask() const {
+#ifdef __linux__
+  const auto shares = freeCpusOfNode();
+  const std::size_t process = Mpi::mpi.sharedMemMpiRank();
+  const auto allowedMask = allowedCpus(onlineMask_.set);
+  auto cpus = collectorCpus(shares, process, communicationThread_);
+  std::erase_if(cpus, [&](int cpu) { return CPU_ISSET(cpu, &allowedMask) == 0; });
+  if (cpus.empty() && DeviceBuild) {
+    // the workers have next to nothing to do
+    cpus = backgroundCpus(cpusOf(openmpMask_.set), {}, false, cpusOfThisThread());
+  }
+  return maskOf(cpus.empty() ? outputCpus(shares[process]) : cpus);
 #else
   return {};
 #endif // __linux__
