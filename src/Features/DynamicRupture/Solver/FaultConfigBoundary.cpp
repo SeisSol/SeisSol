@@ -34,10 +34,8 @@
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/StarOperands.h"
-#include "WavePropagation/Solver/TraceConversion.h"
 
 #include <algorithm>
-#include <any>
 #include <array>
 #include <cassert>
 #include <cstddef>

@@ -11,7 +11,6 @@
 
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
-#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
@@ -31,7 +30,6 @@
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
@@ -52,7 +50,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <utils/logger.h>
 #include <vector>
 
