@@ -51,7 +51,7 @@ struct Axis {
 
 class Expander {
   public:
-  explicit Expander(const Program& in) : in_(in), from_(in.arena()) {}
+  Expander(const Program& in, bool contract) : in_(in), from_(in.arena()), contract_(contract) {}
 
   ExpandedProgram expand() {
     Program& out = result_.program;
@@ -71,7 +71,7 @@ class Expander {
     result_.uses.assign(in_.grids().size(), GridUse{});
 
     // what the outputs and the states need, made in the order of the arena, which is topological
-    std::vector<char> reachable(from_.size(), 0);
+    uses_.assign(from_.size(), 0);
     std::vector<NodeId> stack(in_.roots().begin(), in_.roots().end());
     for (const auto& state : in_.state()) {
       stack.push_back(state.root);
@@ -83,16 +83,15 @@ class Expander {
     while (!stack.empty()) {
       const NodeId id = stack.back();
       stack.pop_back();
-      if (id == NoNode || reachable[static_cast<std::size_t>(id)] != 0) {
+      if (id == NoNode || uses_[static_cast<std::size_t>(id)]++ != 0) {
         continue;
       }
-      reachable[static_cast<std::size_t>(id)] = 1;
       from_.children(id, kids);
       stack.insert(stack.end(), kids.begin(), kids.end());
     }
     mapped_.assign(from_.size(), NoNode);
     for (std::size_t index = 0; index < from_.size(); ++index) {
-      if (reachable[index] != 0) {
+      if (uses_[index] != 0) {
         mapped_[index] = make(static_cast<NodeId>(index));
       }
     }
@@ -163,6 +162,11 @@ class Expander {
       if (node.strict) {
         return a.strictPw(node.fn, mapped(node.a), mapped(node.b), node.type);
       }
+      if (contract_ && (node.fn == Fn::Add || node.fn == Fn::Sub)) {
+        if (const NodeId fused = contracted(node); fused != NoNode) {
+          return fused;
+        }
+      }
       switch (arity(node.fn)) {
       case 1:
         return a.pw(node.fn, mapped(node.a), node.type);
@@ -191,6 +195,36 @@ class Expander {
     }
     }
     fail(std::string("a node of the kind ") + name(node.kind) + " cannot be written out");
+  }
+
+  /// The sum or the difference `node` as a fused multiply-add, where an operand is a product, or a
+  /// negated one, that nothing else reads (LowerOptions::contract); NoNode otherwise. A product
+  /// that is needed anyway would save nothing.
+  NodeId contracted(const Node& node) {
+    const auto readOnce = [&](NodeId id, Fn fn) {
+      const Node& operand = from_[id];
+      return operand.kind == Kind::PW && operand.fn == fn && !operand.strict &&
+             uses_[static_cast<std::size_t>(id)] == 1;
+    };
+    const auto signedBy = [&](bool negative, NodeId x) {
+      return negative ? arena().pw(Fn::Neg, x, node.type) : x;
+    };
+    for (const bool left : {true, false}) {
+      NodeId product = left ? node.a : node.b;
+      bool negative = !left && node.fn == Fn::Sub;
+      while (readOnce(product, Fn::Neg)) {
+        product = from_[product].a;
+        negative = !negative;
+      }
+      if (readOnce(product, Fn::Mul)) {
+        return arena().pw(Fn::Fma,
+                          signedBy(negative, mapped(from_[product].a)),
+                          mapped(from_[product].b),
+                          signedBy(left && node.fn == Fn::Sub, mapped(left ? node.b : node.a)),
+                          node.type);
+      }
+    }
+    return NoNode;
   }
 
   NodeId lookup(NodeId id, const Node& node) {
@@ -507,6 +541,9 @@ class Expander {
 
   const Program& in_;
   const Arena& from_;
+  bool contract_;
+  /// by NodeId of `in_`: how many values, outputs, next states and checks read it
+  std::vector<std::int32_t> uses_;
   ExpandedProgram result_;
   std::vector<NodeId> mapped_;
   std::optional<Reach> reach_;
@@ -515,7 +552,9 @@ class Expander {
 
 } // namespace
 
-ExpandedProgram expandLookups(const Program& program) { return Expander(program).expand(); }
+ExpandedProgram expandLookups(const Program& program, bool contract) {
+  return Expander(program, contract).expand();
+}
 
 std::vector<GridUse> gridUses(const Program& program) {
   const Arena& arena = program.arena();

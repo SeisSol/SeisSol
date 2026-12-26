@@ -18,8 +18,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -40,7 +42,8 @@ void contractTyped(const ContractOperands& operands,
                    const std::size_t* points,
                    std::size_t first,
                    std::size_t count,
-                   T* dst) {
+                   T* dst,
+                   bool fused) {
   const auto* matrix = static_cast<const MatrixT*>(operands.matrix);
   const auto* block = static_cast<const char*>(operands.block);
   const std::size_t rows = operands.rows;
@@ -58,7 +61,9 @@ void contractTyped(const ContractOperands& operands,
     for (std::size_t m = 0; m < cols; ++m) {
       BlockT coefficient{};
       std::memcpy(&coefficient, coefficients + m * operands.modeStride, sizeof(BlockT));
-      sum += static_cast<T>(matrixRow[m * leadingDimension]) * static_cast<T>(coefficient);
+      const T entry = static_cast<T>(matrixRow[m * leadingDimension]);
+      const T value = static_cast<T>(coefficient);
+      sum = fused ? std::fma(entry, value, sum) : sum + entry * value;
     }
     dst[lane] = sum;
   }
@@ -69,13 +74,14 @@ void contractBlockTyped(const ContractOperands& operands,
                         const std::size_t* points,
                         std::size_t first,
                         std::size_t count,
-                        T* dst) {
+                        T* dst,
+                        bool fused) {
   switch (operands.blockType) {
   case DataType::F32:
-    contractTyped<T, MatrixT, float>(operands, points, first, count, dst);
+    contractTyped<T, MatrixT, float>(operands, points, first, count, dst, fused);
     return;
   case DataType::F64:
-    contractTyped<T, MatrixT, double>(operands, points, first, count, dst);
+    contractTyped<T, MatrixT, double>(operands, points, first, count, dst, fused);
     return;
   default:
     fail("a contraction block has to be stored as f32 or f64");
@@ -89,13 +95,14 @@ void contractLanes(const ContractOperands& operands,
                    const std::size_t* points,
                    std::size_t first,
                    std::size_t count,
-                   T* dst) {
+                   T* dst,
+                   bool fused) {
   switch (operands.matrixType) {
   case DataType::F32:
-    contractBlockTyped<T, float>(operands, points, first, count, dst);
+    contractBlockTyped<T, float>(operands, points, first, count, dst, fused);
     return;
   case DataType::F64:
-    contractBlockTyped<T, double>(operands, points, first, count, dst);
+    contractBlockTyped<T, double>(operands, points, first, count, dst, fused);
     return;
   default:
     fail("a contraction matrix has to be stored as f32 or f64");
@@ -103,9 +110,9 @@ void contractLanes(const ContractOperands& operands,
 }
 
 template void contractLanes<double>(
-    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, double*);
+    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, double*, bool);
 template void contractLanes<float>(
-    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, float*);
+    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, float*, bool);
 
 template <typename T>
 ContractOperands TileIo<T>::contraction(MatrixId /*matrix*/, BlockId /*block*/) const {
@@ -341,9 +348,9 @@ TileInterpreter<T>::TileInterpreter(const Program& program,
                                     const LoweredProgram& lowered,
                                     const GridArrays* grids,
                                     const InterpreterOptions& options)
-    : lowered_(&lowered), grids_(grids), perturbation_(options.perturbation),
-      decisions_(options.decisions), branches_(options.branches),
-      numInputs_(static_cast<std::int32_t>(program.inputs().size())),
+    : lowered_(&lowered), grids_(grids), asWritten_(options.asWritten),
+      perturbation_(options.perturbation), decisions_(options.decisions),
+      branches_(options.branches), numInputs_(static_cast<std::int32_t>(program.inputs().size())),
       numOutputs_(static_cast<std::int32_t>(program.outputs().size())),
       stateSlots_(lowered.stateSlotCount()) {
   // the data moves in its type; the operations compute in theirs
@@ -452,14 +459,11 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
     }
   };
 
-  // a product, or an operation of the maths library, moved by its ulps up or down per point
+  // an operation that a backend may compute otherwise, off by up to its ulps per point
   const auto perturb = [&](const Instruction& inst, auto* dst) {
     using U = std::remove_pointer_t<decltype(dst)>;
     int ulps = 0;
     switch (inst.fn) {
-    case Fn::Mul:
-      ulps = inst.strict ? 0 : perturbation_.productUlps;
-      break;
     case Fn::Exp:
     case Fn::Log:
     case Fn::Log2:
@@ -481,6 +485,11 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
     case Fn::Pow:
       ulps = perturbation_.boundedUlps;
       break;
+    case Fn::Div:
+    case Fn::Rcp:
+    case Fn::Sqrt:
+      ulps = std::is_same_v<U, float> ? perturbation_.quotientUlps : 0;
+      break;
     default:
       break;
     }
@@ -491,9 +500,10 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
     for (std::size_t l = 0; l < count; ++l) {
       const std::uint64_t draw =
           splitMix64(perturbation_.seed ^ splitMix64(((first + l) << 20U) ^ index));
-      const U toward = (draw & 1U) != 0 ? std::numeric_limits<U>::infinity()
-                                        : -std::numeric_limits<U>::infinity();
-      for (int step = 0; step < ulps; ++step) {
+      const int off = static_cast<int>(draw % static_cast<std::uint64_t>(2 * ulps + 1)) - ulps;
+      const U toward =
+          off > 0 ? std::numeric_limits<U>::infinity() : -std::numeric_limits<U>::infinity();
+      for (int step = 0; step < std::abs(off); ++step) {
         dst[l] = std::nextafter(dst[l], toward);
       }
     }
@@ -567,8 +577,12 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
       if constexpr (std::is_integral_v<U>) {
         fail("a contraction computes on whole numbers");
       } else {
-        contractLanes<U>(
-            io.contraction(inst.matrix, inst.block), io.points(first), first, count, dst);
+        contractLanes<U>(io.contraction(inst.matrix, inst.block),
+                         io.points(first),
+                         first,
+                         count,
+                         dst,
+                         inst.fused && !asWritten_);
       }
       break;
     case Opcode::Pw: {
@@ -595,6 +609,13 @@ void TileInterpreter<T>::runStage(const StageCode& stage,
         // the decisions before the values: the result may take the slot of the condition
         if (inst.fn == Fn::Select) {
           decide(inst, [&](std::size_t l) { return a0[l] != U(0); });
+        }
+        if (inst.fn == Fn::Fma && asWritten_) {
+#pragma omp simd
+          for (std::size_t l = 0; l < count; ++l) {
+            dst[l] = a0[l] * a1[l] + a2[l];
+          }
+          break;
         }
         pwLanes<U>(inst.fn, a0, a1, a2, dst, count);
         if (perturbation_.on) {

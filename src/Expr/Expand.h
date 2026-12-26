@@ -88,9 +88,10 @@ struct ExpandedProgram {
   std::vector<GridUse> uses;
 };
 
-/// `program`, typed (typed()), with its lookups written out. Throws std::invalid_argument for a
-/// grid sampled with different numbers of coordinates.
-[[nodiscard]] ExpandedProgram expandLookups(const Program& program);
+/// `program`, typed (typed()), with its lookups written out and, with `contract`, its products
+/// contracted into sums (LowerOptions::contract), but for those of a lookup. Throws
+/// std::invalid_argument for a grid sampled with different numbers of coordinates.
+[[nodiscard]] ExpandedProgram expandLookups(const Program& program, bool contract = false);
 
 /// How `program` samples its grids (by GridId), as expandLookups() finds it, without writing the
 /// lookups out. Throws std::invalid_argument for a grid sampled with different numbers of

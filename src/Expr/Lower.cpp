@@ -304,8 +304,10 @@ class Emitter {
   Emitter(const Program& program,
           const Analysis& analysis,
           const ChannelMap& channels,
-          std::vector<std::int32_t>& operands)
-      : program_(program), analysis_(analysis), channels_(channels), operands_(operands) {}
+          std::vector<std::int32_t>& operands,
+          bool contract)
+      : program_(program), analysis_(analysis), channels_(channels), operands_(operands),
+        contract_(contract) {}
 
   // `steps` must give the values in a topological order (branchedOrder()), closed under operands,
   // except at the imported-value boundary. The values of a branch come between its If and EndIf;
@@ -464,6 +466,7 @@ class Emitter {
           inst.op = Opcode::Contract;
           inst.matrix = node.matrix;
           inst.block = node.block;
+          inst.fused = contract_;
           break;
         case Kind::Cast:
           inst.op = Opcode::Convert;
@@ -541,6 +544,7 @@ class Emitter {
   const Analysis& analysis_;
   const ChannelMap& channels_;
   std::vector<std::int32_t>& operands_;
+  bool contract_;
   std::unordered_map<NodeId, std::int32_t> boundary_;
   std::unordered_map<NodeId, std::int32_t> slotOfLiveOut_;
 };
@@ -600,6 +604,7 @@ std::uint64_t LowerOptions::fingerprint() const {
   s += std::to_string(hoistThreshold);
   s += ';';
   s += std::to_string(branchThreshold);
+  s += contract ? ";contract" : "";
 
   std::uint64_t h = FnvOffset;
   for (const char c : s) {
@@ -692,6 +697,9 @@ std::string LoweredProgram::dump() const {
       if (i.strict) {
         out += " strict";
       }
+      if (i.fused) {
+        out += " fused";
+      }
       if (i.op == Opcode::Contract) {
         out += " m" + std::to_string(i.matrix) + " b" + std::to_string(i.block);
       }
@@ -747,9 +755,9 @@ bool LoweredProgram::usesPercentile() const {
 }
 
 LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
-  // every value with its type, every literal once per type it is used in, and the lookups written
-  // out
-  const ExpandedProgram expanded = expandLookups(typed(untyped));
+  // every value with its type, every literal once per type it is used in, the lookups written out,
+  // and the products contracted
+  const ExpandedProgram expanded = expandLookups(typed(untyped), options.contract);
   const Program& program = expanded.program;
   const Arena& arena = program.arena();
   const ChannelMap channels(program);
@@ -837,6 +845,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
   out.stateSlotCount_ = static_cast<std::int32_t>(program.state().size());
   out.computeType_ = program.computeType();
   out.dataType_ = data;
+  out.contracted_ = options.contract;
   out.gridUses_ = expanded.uses;
 
   // Persistent slot layout: declared state first, so Binding can initialise
@@ -853,7 +862,7 @@ LoweredProgram lower(const Program& untyped, const LowerOptions& options) {
   }
   out.persistentSlotCount_ = nextPersistent;
 
-  Emitter emitter(program, an, channels, out.operands_);
+  Emitter emitter(program, an, channels, out.operands_, options.contract);
 
   // the weight of a value for the branches: one load for one the stage imports
   const auto weightIn = [&](const std::vector<char>& leaves) {

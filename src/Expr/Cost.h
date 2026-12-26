@@ -58,7 +58,8 @@ struct StageCost {
   /// offsets and conditions of the written-out lookups, and their conversions. Integer
   /// instructions, counted with the operations, but not as floating-point operations.
   std::uint64_t integer{0};
-  /// The multiply-adds of the contractions, one per coefficient. A contraction
+  /// The multiply-adds: of the contractions of a block, one per coefficient, and
+  /// of the products contracted into sums (Fn::Fma). A contraction of a block
   /// also loads one matrix entry and one block coefficient per multiply-add,
   /// which are counted under `loads`.
   std::uint64_t fma{0};
@@ -71,8 +72,8 @@ struct StageCost {
   }
 
   /// The floating-point operations, as SeisSol counts them (monitoring::FlopCounter): an operation
-  /// one, also one of the maths library, and a multiply-add of a contraction two, as the
-  /// generated kernels count theirs. Not a measure of time (see weighted()).
+  /// one, also one of the maths library, and a multiply-add two, as the generated kernels count
+  /// theirs. Not a measure of time (see weighted()).
   [[nodiscard]] std::uint64_t flops() const {
     return additive + multiplicative + divisions + transcendentals + 2 * fma;
   }

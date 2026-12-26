@@ -20,7 +20,7 @@ namespace seissol::expr {
 
 namespace {
 
-enum class Class : std::uint8_t { Additive, Multiplicative, Division, Transcendental };
+enum class Class : std::uint8_t { Additive, Multiplicative, Fused, Division, Transcendental };
 
 /// Which cost class each Fn falls into.
 ///
@@ -51,6 +51,8 @@ Class classify(Fn fn) {
     return Class::Additive;
   case Fn::Mul:
     return Class::Multiplicative;
+  case Fn::Fma:
+    return Class::Fused;
   case Fn::Div:
   case Fn::Rcp:
   case Fn::Mod:
@@ -145,6 +147,9 @@ StageCost countStage(const Program& program,
         break;
       case Class::Multiplicative:
         ++costs.multiplicative;
+        break;
+      case Class::Fused:
+        ++costs.fma;
         break;
       case Class::Division:
         ++costs.divisions;

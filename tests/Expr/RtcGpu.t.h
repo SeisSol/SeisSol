@@ -199,7 +199,7 @@ bool nvrtcAccepts(const std::string& source, bool& ran, std::string& log) {
   }
   ran = true;
   const std::vector<const char*> options = {
-      "--gpu-architecture=compute_75", "--std=c++17", "-default-device"};
+      "--gpu-architecture=compute_75", "--std=c++17", "--fmad=false", "-default-device"};
   const bool compiled = compile(program, static_cast<int>(options.size()), options.data()) == 0;
   std::size_t size = 0;
   logSize(program, &size);
@@ -238,7 +238,7 @@ bool hiprtcAccepts(const std::string& source, const char* arch, bool& ran, std::
   }
   ran = true;
   const std::string archOption = std::string("--offload-arch=") + arch;
-  const std::vector<const char*> options = {"--std=c++17", archOption.c_str()};
+  const std::vector<const char*> options = {"--std=c++17", "-ffp-contract=off", archOption.c_str()};
   const bool compiled = compile(program, static_cast<int>(options.size()), options.data()) == 0;
   std::size_t size = 0;
   logSize(program, &size);
@@ -577,8 +577,9 @@ void insidePoints(std::vector<double>& x, std::vector<double>& y) {
 /// Whether the CUDA source emitted for `source`, compiled for the host, gives the interpreter's
 /// bits at a ladder of points; with `indirect`, the kernel takes its arguments through memory
 /// (GpuLayout::indirect), here host memory, as a device copy of GpuArguments::staticImage() and
-/// the dynamic fields by value. A program that reads `t` gets it as a uniform input.
-bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect = false) {
+/// the dynamic fields by value; with `contract`, both contract products into sums
+/// (LowerOptions::contract). A program that reads `t` gets it as a uniform input.
+bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect, bool contract) {
   ran = false;
   const Program program = compileSderivModule(source);
   const std::size_t numPoints = 14;
@@ -609,17 +610,20 @@ bool deviceCodeAgrees(const std::string& source, bool& ran, bool indirect = fals
   }
 
   Binding binding = Binding::bind(program, table);
-  REQUIRE(gpuRejection(program, lower(program), binding, nullptr) == GpuRejection::None);
+  BackendOptions options;
+  options.lowering.contract = contract;
+  const LoweredProgram lowered = lower(program, options.lowering);
+  REQUIRE(gpuRejection(program, lowered, binding, nullptr) == GpuRejection::None);
 
   df::GridStore store;
-  const auto kernel = makeKernel(program, binding, store, {});
+  const auto kernel = makeKernel(program, binding, store, options);
   kernel->precompute(table);
   kernel->run(table);
 
   GpuLayout layout = gpuLayoutOf(binding);
   layout.indirect = indirect;
   const std::string generated = std::string(HostShim) +
-                                emitGpuSource(program, lower(program), layout, GpuTarget::Cuda) +
+                                emitGpuSource(program, lowered, layout, GpuTarget::Cuda) +
                                 emitGpuHostTrampoline(layout, "double");
   void* handle = compileForHost(generated);
   if (handle == nullptr) {
@@ -965,17 +969,22 @@ TEST_SUITE("ExprRtcGpu") {
     const Binding binding = Binding::bind(program, table);
     GpuLayout layout = gpuLayoutOf(binding);
     layout.grids = {df::ElementType::Float};
-    const LoweredProgram lowered = lower(program);
+    LowerOptions options;
+    options.contract = true;
+    const LoweredProgram lowered = lower(program, options);
 
-    // each product and sum rounded on its own, on every target
+    // each product and sum of the lookup rounded on its own, on every target; a product and a sum
+    // of a coordinate at once
     const std::string cuda = emitGpuSource(program, lowered, layout, GpuTarget::Cuda);
     CHECK(cuda.find("__dmul_rn") != std::string::npos);
+    CHECK(cuda.find("fmaf(") != std::string::npos);
     CHECK(cuda.find("SeissolExprGrid* grid0;") != std::string::npos);
     CHECK(cuda.find("(const float*)(g->data)") != std::string::npos);
     const std::string opencl = emitGpuSource(program, lowered, layout, GpuTarget::OpenCl);
     CHECK(opencl.find("#pragma OPENCL FP_CONTRACT OFF") != std::string::npos);
     CHECK(opencl.find("__global SeissolExprGrid* grid0,") != std::string::npos);
     CHECK(opencl.find("llround") == std::string::npos);
+    CHECK(opencl.find("fma(") != std::string::npos);
     {
       bool ran = false;
       std::string log;
@@ -1023,7 +1032,7 @@ TEST_SUITE("ExprRtcGpu") {
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       CAPTURE(static_cast<int>(computeType));
       Program program = compileSderivModule(
-          "in x, y\nout def u = percentile(abs(x) * 10.0, [x, y, -y, 0.5, -0.0])\n");
+          "in x, y\nout def u = percentile(abs(x) * 10.0, [x, y, -y, 0.5, -0.0]) + x * y\n");
       program.setComputeType(computeType);
       std::vector<double> x(2);
       std::vector<double> y(2);
@@ -1034,7 +1043,9 @@ TEST_SUITE("ExprRtcGpu") {
       table.bindView<double>("u", Direction::Out, out.data());
       const Binding binding = Binding::bind(program, table);
       const GpuLayout layout = gpuLayoutOf(binding);
-      const LoweredProgram lowered = lower(program);
+      LowerOptions options;
+      options.contract = true;
+      const LoweredProgram lowered = lower(program, options);
       REQUIRE(lowered.usesPercentile());
       const std::string function = codegen::percentileFunction(lowered.run().code.back().type);
 
@@ -1044,6 +1055,7 @@ TEST_SUITE("ExprRtcGpu") {
       CHECK(cuda.find("__ddiv_rn") != std::string::npos);
       const std::string hip = emitGpuSource(program, lowered, layout, GpuTarget::Hip);
       CHECK(hip.find("#pragma clang fp contract(off)") != std::string::npos);
+      CHECK(hip.find(computeType == ComputeType::F32 ? "fmaf(" : "fma(") != std::string::npos);
       const std::string opencl = emitGpuSource(program, lowered, layout, GpuTarget::OpenCl);
       CHECK(opencl.find("#pragma OPENCL FP_CONTRACT OFF") != std::string::npos);
       // abs of a floating-point number is fabs in OpenCL C, whose abs takes integers only
@@ -1226,10 +1238,13 @@ TEST_SUITE("ExprRtcGpu") {
       const char* const label = program.first;
       const char* const source = program.second;
       CAPTURE(label);
-      // with the arguments by value, and through memory (GpuLayout::indirect)
-      for (const bool indirect : {false, true}) {
+      // with the arguments by value, and through memory (GpuLayout::indirect); as written, and with
+      // products contracted into sums
+      for (const auto& [indirect, contract] :
+           std::vector<std::pair<bool, bool>>{{false, false}, {true, false}, {false, true}}) {
         CAPTURE(indirect);
-        const bool same = deviceCodeAgrees(source, ran, indirect);
+        CAPTURE(contract);
+        const bool same = deviceCodeAgrees(source, ran, indirect, contract);
         if (!ran) {
           break;
         }
@@ -1523,7 +1538,7 @@ TEST_SUITE("ExprRtcGpu") {
     const std::vector<std::uint32_t> cellIndex = {3, 0, 2};
 
     std::vector<double> interpreted(2 * NumPoints, -1.0);
-    std::vector<double> emitted(2 * NumPoints, -1.0);
+    std::vector<double> asWritten;
     DataTable table(NumPoints);
     table.bindViewConst<double>("x", Direction::In, x.data());
     table.bindBlock<float>("v", dofs.data(), Cols, 2 * Cols, 1, cellIndex.data());
@@ -1533,38 +1548,48 @@ TEST_SUITE("ExprRtcGpu") {
     table.bindView<double>("r", Direction::Out, interpreted.data() + NumPoints);
 
     Binding binding = Binding::bind(program, table);
-    REQUIRE(gpuRejection(program, lower(program), binding, nullptr) == GpuRejection::None);
     df::GridStore store;
-    const auto kernel = makeKernel(program, binding, store, {});
-    kernel->precompute(table);
-    kernel->run(table);
+    // as written, and with the products contracted into the sums
+    for (const bool fused : {false, true}) {
+      CAPTURE(fused);
+      BackendOptions options;
+      options.lowering.contract = fused;
+      const LoweredProgram lowered = lower(program, options.lowering);
+      REQUIRE(gpuRejection(program, lowered, binding, nullptr) == GpuRejection::None);
+      const auto kernel = makeKernel(program, binding, store, options);
+      kernel->precompute(table);
+      kernel->run(table);
+      CHECK((interpreted != asWritten));
+      asWritten = interpreted;
 
-    const GpuLayout layout = gpuLayoutOf(binding);
-    const std::string generated = std::string(HostShim) +
-                                  emitGpuSource(program, lower(program), layout, GpuTarget::Cuda) +
-                                  emitGpuHostTrampoline(layout, "double");
-    void* handle = compileForHost(generated);
-    if (handle == nullptr) {
-      WARN_MESSAGE(false, "no usable C++ compiler; the device code generator was not executed");
-      return;
+      const GpuLayout layout = gpuLayoutOf(binding);
+      const std::string generated = std::string(HostShim) +
+                                    emitGpuSource(program, lowered, layout, GpuTarget::Cuda) +
+                                    emitGpuHostTrampoline(layout, "double");
+      void* handle = compileForHost(generated);
+      if (handle == nullptr) {
+        WARN_MESSAGE(false, "no usable C++ compiler; the device code generator was not executed");
+        return;
+      }
+      auto* invoke = reinterpret_cast<void (*)(void**)>(dlsym(handle, "seissol_expr_invoke"));
+      REQUIRE(invoke != nullptr);
+
+      std::vector<double> emitted(2 * NumPoints, -1.0);
+      KernelArgs args{};
+      std::vector<void*> bases = {emitted.data(), emitted.data() + NumPoints};
+      args.outputs = bases.data();
+      args.outputCount = 2;
+      args.first = 0;
+      args.count = NumPoints;
+      GpuArguments packed(binding, args, nullptr);
+      invoke(packed.data());
+
+      CHECK(std::memcmp(interpreted.data(), emitted.data(), interpreted.size() * sizeof(double)) ==
+            0);
+
+      // one pointer per matrix and four fields per block in the argument block
+      CHECK(packed.fieldCount() == 3 * (1 + 2) + 1 + 4 * 2 + 4);
     }
-    auto* invoke = reinterpret_cast<void (*)(void**)>(dlsym(handle, "seissol_expr_invoke"));
-    REQUIRE(invoke != nullptr);
-
-    KernelArgs args{};
-    std::vector<void*> bases = {emitted.data(), emitted.data() + NumPoints};
-    args.outputs = bases.data();
-    args.outputCount = 2;
-    args.first = 0;
-    args.count = NumPoints;
-    GpuArguments packed(binding, args, nullptr);
-    invoke(packed.data());
-
-    CHECK(std::memcmp(interpreted.data(), emitted.data(), interpreted.size() * sizeof(double)) ==
-          0);
-
-    // one pointer per matrix and four fields per block in the argument block
-    CHECK(packed.fieldCount() == 3 * (1 + 2) + 1 + 4 * 2 + 4);
   }
 
   TEST_CASE("a column per cell reaches the device kernel with its divisor and index") {
@@ -1800,8 +1825,10 @@ TEST_SUITE("ExprRtcGpu") {
       table.bindView<double>("s", Direction::Out, s.data());
       table.bindView<double>("u", Direction::Out, u.data());
       const Binding binding = Binding::bind(program, table);
+      LowerOptions options;
+      options.contract = true;
       const std::string source =
-          emitGpuSource(program, lower(program), gpuLayoutOf(binding), GpuTarget::Cuda);
+          emitGpuSource(program, lower(program, options), gpuLayoutOf(binding), GpuTarget::Cuda);
       bool ran = false;
       std::string log;
       const bool accepted = nvrtcAccepts(source, ran, log);

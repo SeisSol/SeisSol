@@ -175,6 +175,8 @@ TEST_SUITE("Expr::Ir") {
     }
     Fn unknown{};
     CHECK_FALSE(fnFromName("definitely-not-an-op", unknown));
+    // the lowering's, which no script names
+    CHECK_FALSE(fnFromName(name(Fn::Fma), unknown));
   }
 }
 

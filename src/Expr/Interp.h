@@ -106,7 +106,8 @@ namespace seissol::expr {
   BINARY(Eq, (x == y ? T(1) : T(0)))                                                               \
   BINARY(And, ((x != T(0) && y != T(0)) ? T(1) : T(0)))                                            \
   BINARY(Or, ((x != T(0) || y != T(0)) ? T(1) : T(0)))                                             \
-  TERNARY(Select, (x != T(0) ? y : z))
+  TERNARY(Select, (x != T(0) ? y : z))                                                             \
+  TERNARY(Fma, (std::fma(x, y, z)))
 
 // Scalar evaluation of one pointwise op. `args` holds arity(f) values.
 template <typename T>
@@ -202,19 +203,21 @@ struct ContractOperands {
 // The reference contraction, which every backend is checked against bit for bit:
 //   dst[lane] = sum_m T(M[row][m]) * T(block[cell][m]),  cell = p / rows, row = p mod rows,
 // for the point p = points[lane] (or first + lane when `points` is null), summed one coefficient
-// after the other in ascending m, in the compute type, without fused multiply-adds. One point is
-// one dot product; there is nothing to reorder.
+// after the other in ascending m, in the compute type, each product and each sum rounded, or with
+// `fused` (Instruction::fused) both at once. One point is one dot product; there is nothing to
+// reorder.
 template <typename T>
 void contractLanes(const ContractOperands& operands,
                    const std::size_t* points,
                    std::size_t first,
                    std::size_t count,
-                   T* dst);
+                   T* dst,
+                   bool fused = false);
 
 extern template void contractLanes<double>(
-    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, double*);
+    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, double*, bool);
 extern template void contractLanes<float>(
-    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, float*);
+    const ContractOperands&, const std::size_t*, std::size_t, std::size_t, float*, bool);
 
 // Binding::gather / Binding::scatter, with the table already bound in.
 template <typename T>
@@ -279,21 +282,26 @@ inline constexpr std::size_t MaxTileSize = 2048;
 std::size_t chooseTileSize(std::int32_t peakSlots, ComputeType type, std::size_t budgetBytes);
 
 /// A perturbed evaluation, the reference against which a backend on a GPU is checked (the
-/// specification's "Checking a GPU backend"): every product moved by `productUlps` ulp, which
-/// covers its contraction into a fused multiply-add, and every operation of the maths library by
-/// `boundedUlps`, the distance of another one; up or down as SplitMix64 of `seed`, the point and
-/// the operation decides. The other operations, and the strict ones of a written-out lookup, which
-/// a GPU computes as the interpreter does, stay as they are.
+/// specification's "Checking a GPU backend"): every operation of the maths library is off by up to
+/// `boundedUlps` ulp, the distance of another one, and every division and square root in binary32
+/// by up to `quotientUlps`, for a backend that does not round them correctly; by how many,
+/// SplitMix64 of `seed`, the point and the operation draws. The other operations, which a GPU
+/// computes as the interpreter does, stay as they are.
 struct Perturbation {
   bool on{false};
   std::uint64_t seed{0};
-  int productUlps{1};
   int boundedUlps{4};
+  int quotientUlps{0};
 };
 
 struct InterpreterOptions {
   std::size_t tileSize{0}; // 0 -> chooseTileSize
   std::size_t budgetBytes{DefaultTileBudgetBytes};
+  /// Computes each multiply-add of a lowering that contracts products into sums
+  /// (LowerOptions::contract) as the product and the sum it stands for, each rounded: the values of
+  /// the program as written, and the decisions of its selects comparable with those of the
+  /// contracted one.
+  bool asWritten{false};
   Perturbation perturbation;
   /// Where non-null, one signature per point of the decisions of its selects (SplitMix64 over the
   /// selects in order and whether each took its first branch): two evaluations decide every
@@ -365,6 +373,7 @@ class TileInterpreter {
   const LoweredProgram* lowered_;
   const GridArrays* grids_;
   std::size_t tileSize_{0};
+  bool asWritten_{false};
   Perturbation perturbation_;
   std::vector<std::uint64_t>* decisions_{nullptr};
   std::map<std::size_t, std::vector<std::uint8_t>>* branches_{nullptr};

@@ -178,14 +178,14 @@ TEST_SUITE("ExprRtcCpu") {
     CHECK(comparison->deviating == 1);
     CHECK(comparison->worst.find("`u` at point 0") != std::string::npos);
 
-    // against the perturbed reference, as a GPU is checked, the contraction is within the spread
-    // of products moved by an ulp; a value beyond it is not
+    // against the perturbed reference, as a GPU is checked, whose evaluations contract as well, the
+    // contraction is within the tolerance; a value beyond it is not
     const auto tolerant = compareWithInterpreter(program, binding, store, &table, nullptr, true);
     REQUIRE(tolerant.has_value());
     CHECK(tolerant->perturbed);
     CHECK(tolerant->deviating == 0);
-    CHECK(tolerant->tolerance[0] >= std::ldexp(1.0, -52));
-    CHECK(tolerant->worstRatio <= 1.0);
+    CHECK(tolerant->tolerance[0] == std::ldexp(1.0, -53));
+    CHECK(tolerant->worstRatio == 0.5);
     CHECK(tolerant->unstable.empty());
     u[0] = 1e-10;
     const auto beyond = compareWithInterpreter(program, binding, store, &table, nullptr, true);
@@ -204,20 +204,53 @@ TEST_SUITE("ExprRtcCpu") {
     const std::vector<double> inputs = {
         1.0 + std::ldexp(1.0, -27), 2.0, 1.0 - std::ldexp(1.0, -27), 3.0, -1.0, 1.0};
     df::GridStore store;
-    const auto contracted =
-        compareValues(program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, true);
+    const auto contracted = compareValues(
+        program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, BackendKind::RtcCuda, false);
     REQUIRE(contracted.has_value());
     CHECK(contracted->deviating == 0);
     CHECK(contracted->interpreter == std::vector<double>{0.0, 7.0});
-    const auto off = compareValues(program, store, pool, inputs, {0.0, 7.5}, true);
+    const auto off =
+        compareValues(program, store, pool, inputs, {0.0, 7.5}, BackendKind::RtcCuda, false);
     REQUIRE(off.has_value());
     CHECK(off->deviating == 1);
     CHECK(off->worst.find("`u` at point 7") != std::string::npos);
-    // bit for bit, the contraction deviates
-    const auto exact =
-        compareValues(program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, false);
+    // of a kernel that computes as written, the contraction deviates
+    const auto exact = compareValues(
+        program, store, pool, inputs, {-std::ldexp(1.0, -54), 7.0}, BackendKind::RtcCuda, true);
     REQUIRE(exact.has_value());
     CHECK(exact->deviating == 1);
+  }
+
+  TEST_CASE("a division through OpenCL is not rounded correctly in binary32, and may deviate so") {
+    Program program = loadCore("#!sderiv 1\nin x, y\nout u = x / y\nout v = sqrt(x)\n", "");
+    program.setComputeType(ComputeType::F32);
+    constexpr std::size_t Points = 64;
+    CallPool pool;
+    std::vector<double> inputs(2 * Points);
+    std::vector<double> values(2 * Points);
+    // each off by 2 ulp, one up, one down
+    const auto off = [](float value, float toward) {
+      return static_cast<double>(std::nextafter(std::nextafter(value, toward), toward));
+    };
+    for (std::size_t k = 0; k < Points; ++k) {
+      pool.points.push_back(k);
+      pool.identities.push_back(k);
+      const float x = 1.0F + static_cast<float>(k) / 7.0F;
+      const float y = 3.0F + static_cast<float>(k % 5);
+      inputs[k] = x;
+      inputs[Points + k] = y;
+      values[k] = off(x / y, 100.0F);
+      values[Points + k] = off(std::sqrt(x), 0.0F);
+    }
+    df::GridStore store;
+    const auto deviating = [&](BackendKind kind, bool strict) {
+      const auto found = compareValues(program, store, pool, inputs, values, kind, strict);
+      REQUIRE(found.has_value());
+      return found->deviating;
+    };
+    CHECK(deviating(BackendKind::RtcOpenCl, false) == 0);
+    CHECK(deviating(BackendKind::RtcOpenCl, true) == 2 * Points);
+    CHECK(deviating(BackendKind::RtcCuda, false) == 2 * Points);
   }
 
   TEST_CASE("a program with a grid lookup compiles and samples as the interpreter does") {

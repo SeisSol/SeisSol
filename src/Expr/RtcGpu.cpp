@@ -279,7 +279,8 @@ void emitDisplacement(std::ostringstream& out, bool perCell) {
 // fused multiply-add; on HIP in functions without contraction, since its __dmul_rn is a plain
 // product unless OCML_BASIC_ROUNDED_OPERATIONS is defined, which clang contracts with a sum once
 // it is inlined; and without contraction at all in OpenCL C, where FP_CONTRACT is off in a program
-// that samples a grid. The samples are the same bits as on the host.
+// that samples a grid. The driver keeps the compilers from contracting anywhere; that the samples
+// are the same bits as on the host does not depend on it.
 
 /// The descriptor of a grid and the loads of the grids `lowered` samples. Nothing for a program
 /// without grids, whose source stays as it was.

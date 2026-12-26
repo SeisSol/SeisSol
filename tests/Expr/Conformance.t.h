@@ -582,10 +582,10 @@ TEST_SUITE("expr conformance") {
   }
 
   TEST_CASE("the check of a GPU backend accepts a stand-in, and rejects mutants") {
-    // u = x * y + z, which a GPU contracts; v = sin(x) * y, whose sine another math library moves;
-    // w = select(lt(x * y, 1), v, u), which decides otherwise where x * y is 1 by a rounding
-    const Program program = loadCore("#!sderiv 1\nin x, y, z\ndef p = x * y\ndef u = p + z\n"
-                                     "def s = sin(x)\ndef v = s * y\ndef c = lt(p, 1)\n"
+    // u = y * z + x, which a GPU contracts; v = sin(x) * y, whose sine another math library moves;
+    // w = select(lt(x * y - 1, 0), v, u), which decides otherwise where x * y is 1 by a rounding
+    const Program program = loadCore("#!sderiv 1\nin x, y, z\ndef u = y * z + x\n"
+                                     "def s = sin(x)\ndef v = s * y\ndef c = lt(x * y - 1, 0)\n"
                                      "def w = select(c, v, u)\nout u = u\nout v = v\nout w = w\n",
                                      "");
     // the points: one where the product rounds to 1, the others of every magnitude
@@ -621,32 +621,30 @@ TEST_SUITE("expr conformance") {
       }
       return value;
     };
-    // what a backend writes, with the sine `sine` and the select decided by `decide`
-    const auto written = [&](const std::function<double(std::size_t)>& sine,
-                             const std::function<bool(std::size_t, double)>& decide) {
+    // what a backend writes that contracts, with the sine `sine`
+    const auto written = [&](const std::function<double(std::size_t)>& sine) {
       std::vector<double> values(3 * Points);
       for (std::size_t k = 0; k < Points; ++k) {
-        const double u = std::fma(x[k], y[k], z[k]);
+        const double u = std::fma(y[k], z[k], x[k]);
         const double v = sine(k) * y[k];
         values[k] = u;
         values[Points + k] = v;
-        values[2 * Points + k] = decide(k, x[k] * y[k]) ? v : u;
+        values[2 * Points + k] = std::fma(x[k], y[k], -1.0) < 0.0 ? v : u;
       }
       return values;
     };
-    const auto asWritten = [](std::size_t /*k*/, double product) { return product < 1.0; };
     df::GridStore store;
     const auto judge = [&](const std::vector<double>& values) {
-      const auto found = compareValues(program, store, pool, inputs, values, true);
+      const auto found =
+          compareValues(program, store, pool, inputs, values, BackendKind::RtcCuda, false);
       REQUIRE(found.has_value());
       return *found;
     };
 
-    // the stand-in: contracted, a sine up to 3 ulp off (the bound k_fn = 4), and the select
-    // decided otherwise where a rounding decides it -- accepted, the point unstable
-    const auto standIn = judge(written(
-        [&](std::size_t k) { return moved(std::sin(x[k]), static_cast<int>(k % 7) - 3); },
-        [](std::size_t k, double product) { return k == Critical ? true : product < 1.0; }));
+    // the stand-in: contracted, so that the select decides otherwise where the product is 1 by a
+    // rounding, and a sine up to 3 ulp off (the bound k_fn = 4) -- accepted, the point unstable
+    const auto standIn = judge(
+        written([&](std::size_t k) { return moved(std::sin(x[k]), static_cast<int>(k % 7) - 3); }));
     CHECK(standIn.deviating == 0);
     CHECK(std::find(standIn.unstable.begin(), standIn.unstable.end(), Critical) !=
           standIn.unstable.end());
@@ -654,22 +652,165 @@ TEST_SUITE("expr conformance") {
 
     // mutants: a sine in binary32
     const auto narrow = judge(written(
-        [&](std::size_t k) { return static_cast<double>(std::sin(static_cast<float>(x[k]))); },
-        asWritten));
+        [&](std::size_t k) { return static_cast<double>(std::sin(static_cast<float>(x[k]))); }));
     CHECK(narrow.deviating > 0);
     // a sine moved by three times the bound (twice the bound lies on the tolerance, c = 2)
-    const auto far =
-        judge(written([&](std::size_t k) { return moved(std::sin(x[k]), 12); }, asWritten));
+    const auto far = judge(written([&](std::size_t k) { return moved(std::sin(x[k]), 12); }));
     CHECK(far.deviating > 0);
     // a deviation confined to the values far below the largest: |v| spans 2^-20 to 2^20, and only
     // those below 2^-10 are off, by a relative 1e-9, far below 1e-9 of the largest
-    const auto small = judge(written(
-        [&](std::size_t k) {
-          const double sine = std::sin(x[k]);
-          return std::fabs(sine * y[k]) < std::ldexp(1.0, -10) ? sine * (1.0 + 1e-9) : sine;
-        },
-        asWritten));
+    const auto small = judge(written([&](std::size_t k) {
+      const double sine = std::sin(x[k]);
+      return std::fabs(sine * y[k]) < std::ldexp(1.0, -10) ? sine * (1.0 + 1e-9) : sine;
+    }));
     CHECK(small.deviating > 0);
+  }
+
+  TEST_CASE("the check of a GPU backend draws again where a few evaluations miss a library") {
+    // u = select(lt(sin(x), y), 1, 2), where y is an ulp below the sine: a library whose sine is
+    // two ulp lower decides otherwise everywhere, and so do a third of the perturbed evaluations.
+    // At one point in 26, eight of them do not.
+    const Program program =
+        loadCore("#!sderiv 1\nin x, y\nout u = select(lt(sin(x), y), 1, 2)\n", "");
+    constexpr std::size_t Points = 4096;
+    CallPool pool;
+    for (std::size_t k = 0; k < Points; ++k) {
+      pool.points.push_back(k);
+      pool.identities.push_back(k);
+    }
+    df::GridStore store;
+    // the check of that library, with y `ulps` below the sine
+    const auto judge = [&](int ulps) {
+      std::vector<double> inputs(2 * Points);
+      std::uint64_t state = 3;
+      for (std::size_t k = 0; k < Points; ++k) {
+        const double x = 0.1 + uniform(state);
+        double y = std::sin(x);
+        for (int i = 0; i < ulps; ++i) {
+          y = std::nextafter(y, 0.0);
+        }
+        inputs[k] = x;
+        inputs[Points + k] = y;
+      }
+      const auto found = compareValues(program,
+                                       store,
+                                       pool,
+                                       inputs,
+                                       std::vector<double>(Points, 1.0),
+                                       BackendKind::RtcCuda,
+                                       false);
+      REQUIRE(found.has_value());
+      return *found;
+    };
+    const auto within = judge(1);
+    INFO(within.worst);
+    CHECK(within.deviating == 0);
+    CHECK(within.unstable.size() == Points);
+    // beyond the bound, no evaluation does
+    const auto beyond = judge(5);
+    CHECK(beyond.deviating == Points);
+    CHECK(beyond.unstable.empty());
+  }
+
+  TEST_CASE("random programs on a device give what its check expects") {
+    // The bits of the interpreter that contracts the same products, but for the maths library.
+    // Eight programs, or as many as SEISSOL_EXPR_FUZZ says.
+    const auto device = deviceBackendOfBuild();
+    if (device == BackendKind::RtcCpu) {
+      return;
+    }
+    const char* asked = std::getenv("SEISSOL_EXPR_FUZZ");
+    const int programs = asked == nullptr ? 8 : std::atoi(asked);
+    constexpr std::size_t Points = 1024;
+    double worst = 0.0;
+    int contracted = 0;
+    for (int q = 0; q < programs; ++q) {
+      std::uint64_t state = 1000 + static_cast<std::uint64_t>(q);
+      const auto below = [&](std::size_t n) {
+        return static_cast<std::size_t>(uniform(state) * static_cast<double>(n));
+      };
+      std::vector<std::string> values = {"x", "y", "z", "w"};
+      std::vector<std::string> unread;
+      // mostly what nothing reads yet, so that most operations matter
+      const auto operand = [&]() {
+        if (!unread.empty() && below(4) != 0) {
+          const auto at = unread.begin() + static_cast<std::ptrdiff_t>(below(unread.size()));
+          std::string name = *at;
+          unread.erase(at);
+          return name;
+        }
+        return values[below(values.size())];
+      };
+      std::string text = "#!sderiv 1\nin x, y, z, w\n";
+      bool calls = false;
+      const std::size_t operations = 4 + below(24);
+      for (std::size_t k = 0; k < operations; ++k) {
+        const std::string name = "t" + std::to_string(k);
+        const std::size_t kind = below(20);
+        const std::string a = operand();
+        std::string e;
+        if (kind == 0) {
+          e = "sin(" + a + ")";
+        } else if (kind == 1) {
+          e = "exp(-abs(" + a + "))";
+        } else {
+          const char* const sign = kind < 7 ? " + " : kind < 11 ? " - " : kind < 19 ? " * " : " / ";
+          e = a + sign + operand();
+        }
+        // what the check allows a deviation for: a function, or a division through OpenCL
+        calls = calls || kind < 2 || (kind == 19 && device == BackendKind::RtcOpenCl);
+        text += "def " + name + " = " + e + "\n";
+        values.push_back(name);
+        unread.push_back(name);
+      }
+      std::string sum;
+      for (const auto& name : unread) {
+        sum += (sum.empty() ? "" : " + ") + name;
+      }
+      text += "out u = " + sum + "\n";
+      CAPTURE(text);
+      for (const auto type : {ComputeType::F64, ComputeType::F32}) {
+        Program program = loadCore(text, "");
+        program.setComputeType(type);
+        std::vector<std::vector<double>> points(Points, std::vector<double>(4));
+        std::vector<double> inputs(4 * Points);
+        CallPool pool;
+        for (std::size_t k = 0; k < Points; ++k) {
+          for (std::size_t i = 0; i < 4; ++i) {
+            const double value = (uniform(state) - 0.5) * 6.0;
+            points[k][i] = type == ComputeType::F32 ? static_cast<float>(value) : value;
+            inputs[i * Points + k] = points[k][i];
+          }
+          pool.points.push_back(k);
+          pool.identities.push_back(k);
+        }
+        // the check of makeKernel() would stop the tests, where this one says what deviates
+        setenv("SEISSOL_EXPR_CHECK", "off", 1);
+        const auto written = outputsAt(program, points, device);
+        unsetenv("SEISSOL_EXPR_CHECK");
+        if (!written.has_value()) {
+          MESSAGE("this build has no backend " << name(device) << " at hand");
+          return;
+        }
+        std::vector<double> backend(Points);
+        for (std::size_t k = 0; k < Points; ++k) {
+          backend[k] = (*written)[k][0];
+        }
+        df::GridStore store;
+        const auto found = compareValues(program, store, pool, inputs, backend, device, false);
+        REQUIRE(found.has_value());
+        CAPTURE(found->worst);
+        CHECK(found->deviating == 0);
+        if (!calls) {
+          // the tolerance is twice the distance of the contracted value
+          CHECK((found->worstRatio == 0.0 || found->worstRatio == 0.5));
+          contracted += found->worstRatio == 0.5 ? 1 : 0;
+        }
+        worst = std::max(worst, found->worstRatio);
+      }
+    }
+    CHECK(contracted > 0);
+    MESSAGE(programs << " programs, at most " << worst << " of the tolerance");
   }
 
   TEST_CASE("a file with a million definitions loads, prints and runs") {

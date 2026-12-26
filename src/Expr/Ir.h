@@ -157,7 +157,9 @@ enum class Fn : std::uint8_t {
   And,
   Or,
   // ternary
-  Select
+  Select,
+  // the lowering's, never a script's: a * b + c, rounded once (LowerOptions::contract)
+  Fma
 };
 
 constexpr int arity(Fn f) {
@@ -189,6 +191,7 @@ constexpr int arity(Fn f) {
   case Fn::Erf:
     return 1;
   case Fn::Select:
+  case Fn::Fma:
     return 3;
   default:
     return 2;
@@ -210,11 +213,11 @@ struct Node {
   double value{};            // Const
   NodeId a{NoNode};          // PW arg0 / Cast.x / GridLoad offset
   NodeId b{NoNode};          // PW arg1
-  NodeId c{NoNode};          // PW arg2 (Select only)
+  NodeId c{NoNode};          // PW arg2 (Select, Fma)
   std::int32_t argBegin{0};  // Lookup: coordinate children; Percentile: the values; span into
   std::int32_t argCount{0};  // Arena::args_
-  // PW: computed as written, each operation rounded on its own: a backend that contracts a*b + c
-  // into a fused multiply-add elsewhere does not here. The arithmetic of a written-out lookup,
+  // PW: computed as written, each operation rounded on its own, also by a lowering that contracts
+  // products into sums elsewhere (LowerOptions::contract). The arithmetic of a written-out lookup,
   // whose samples are the same bits on every backend (expandLookups()).
   bool strict{false};
 };

@@ -44,6 +44,18 @@ TEST_SUITE("ExprCost") {
     CHECK(contraction.flops() == 41);
   }
 
+  TEST_CASE("a product contracted into a sum is a multiply-add") {
+    const Program program = compileSderivModule("in x, y, z\nout def u = x * y + z\n");
+    LowerOptions options;
+    options.contract = true;
+    const auto plain = cost(program, lower(program), program.computeType()).run;
+    const auto contracted = cost(program, lower(program, options), program.computeType()).run;
+    CHECK(plain.fma == 0);
+    CHECK(contracted.fma == 1);
+    CHECK(contracted.operations() == plain.operations() - 1);
+    CHECK(contracted.flops() == plain.flops());
+  }
+
   TEST_CASE("a Select costs both arms") {
     // Interp.h evaluates both, so the count has to as well.
     const Program program =

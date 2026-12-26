@@ -223,9 +223,10 @@ void emitPercentileFunctions(std::ostringstream& out,
 /// vectoriser work at all.
 ///
 /// A contraction is emitted as the same loop the interpreter runs -- ascending
-/// over the coefficients, one multiply-add after the other -- so a target that
-/// compiles without contraction of floating-point expressions agrees with the
-/// interpreter bit for bit.
+/// over the coefficients, one multiply-add after the other, fused where the
+/// lowering says so (Instruction::fused) -- so a target that compiles without
+/// contraction of floating-point expressions agrees with the interpreter bit
+/// for bit.
 ///
 /// A lookup samples through the addressing (StageAddressing::lookup), at its coordinates converted
 /// to binary64, as the interpreter does; it throws std::invalid_argument for a target without one

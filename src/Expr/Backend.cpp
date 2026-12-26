@@ -1191,9 +1191,20 @@ std::vector<double> contractionValues(const Program& program,
   return values;
 }
 
-/// What the interpreter gives at the pool: its outputs, the branches of its selects, and, for
-/// `perturbed`, from R = 8 perturbed evaluations, the tolerance of each value and the unstable
-/// points.
+/// How a backend computes otherwise than the interpreter, which the evaluations that give its
+/// tolerances allow for.
+struct BackendArithmetic {
+  /// with a maths library of its own, on a device; otherwise, it gives the bits of the interpreter
+  bool perturbed{false};
+  /// contracts products into sums (LowerOptions::contract)
+  bool contracted{false};
+  /// by up to how many ulp a division or a square root in binary32 is off
+  int quotientUlps{0};
+};
+
+/// What the interpreter gives at the pool: its outputs, the branches of its selects, and, from
+/// perturbed evaluations that compute as the backend does (`arithmetic`), the tolerance of each
+/// value and the unstable points.
 struct PoolReference {
   std::vector<double> outputs;
   std::map<std::size_t, std::vector<std::uint8_t>> branches;
@@ -1206,28 +1217,44 @@ PoolReference interpret(const Program& program,
                         const GridArrays* arrays,
                         std::size_t points,
                         const MakeIo& makeIo,
-                        bool perturbed) {
+                        const std::vector<double>& backend,
+                        const BackendArithmetic& arithmetic) {
+  // R = 8, and more while a value of the backend lies beyond its tolerance: where two functions
+  // cancel, a few draws may all do so
   constexpr int Runs = 8;
+  constexpr int MostRuns = 64;
   constexpr double Spread = 2.0;
-  const LoweredProgram lowered = lower(program, LowerOptions{});
+  LowerOptions lowering;
+  lowering.contract = arithmetic.contracted;
+  const LoweredProgram lowered = lower(program, lowering);
   PoolReference reference;
   std::vector<std::uint64_t> decisions(points, 0);
   InterpreterOptions options;
+  options.asWritten = true;
   options.decisions = &decisions;
   options.branches = &reference.branches;
   interpretAt<T>(program, lowered, arrays, points, options, makeIo, reference.outputs);
   reference.unstable.assign(points, false);
-  if (!perturbed) {
+  if (!arithmetic.perturbed) {
     return reference;
   }
   reference.tolerance.assign(reference.outputs.size(), 0.0);
+  const auto beyond = [&] {
+    for (std::size_t v = 0; v < backend.size(); ++v) {
+      if (std::fabs(backend[v] - reference.outputs[v]) > reference.tolerance[v]) {
+        return true;
+      }
+    }
+    return false;
+  };
   std::vector<double> values;
-  for (int run = 0; run < Runs; ++run) {
+  for (int run = 0; run < Runs || (run < MostRuns && beyond()); ++run) {
     std::vector<std::uint64_t> moved(points, 0);
     InterpreterOptions perturbation;
     perturbation.decisions = &moved;
     perturbation.perturbation.on = true;
     perturbation.perturbation.seed = splitMix64(static_cast<std::uint64_t>(run) + 1);
+    perturbation.perturbation.quotientUlps = arithmetic.quotientUlps;
     interpretAt<T>(program, lowered, arrays, points, perturbation, makeIo, values);
     for (std::size_t v = 0; v < values.size(); ++v) {
       const double deviation = std::fabs(values[v] - reference.outputs[v]);
@@ -1257,7 +1284,7 @@ BackendComparison compareAt(const Program& program,
                             const std::vector<double>& backend,
                             const MakeFloat& makeFloat,
                             const MakeDouble& makeDouble,
-                            bool perturbed) {
+                            const BackendArithmetic& arithmetic) {
   const auto& points = callPool.points;
   const auto& identities = callPool.identities;
   const std::size_t pool = points.size();
@@ -1287,11 +1314,11 @@ BackendComparison compareAt(const Program& program,
   const GridArrays* sampled = ids.empty() ? nullptr : &arrays;
   const PoolReference reference =
       lower(program, LowerOptions{}).dataType() == ComputeType::F32
-          ? interpret<float>(program, sampled, pool, makeFloat, perturbed)
-          : interpret<double>(program, sampled, pool, makeDouble, perturbed);
+          ? interpret<float>(program, sampled, pool, makeFloat, backend, arithmetic)
+          : interpret<double>(program, sampled, pool, makeDouble, backend, arithmetic);
 
   BackendComparison comparison;
-  comparison.perturbed = perturbed;
+  comparison.perturbed = arithmetic.perturbed;
   comparison.compared = pool;
   comparison.scope = callPool.scope;
   std::vector<std::uint64_t> hashes(pool);
@@ -1324,7 +1351,7 @@ BackendComparison compareAt(const Program& program,
         worstOfOutput[o] = deviation;
         worstPoint[o] = k;
       }
-      if (perturbed) {
+      if (arithmetic.perturbed) {
         const double tolerance = reference.tolerance[o * pool + k];
         const double ratio =
             tolerance > 0.0 ? deviation / tolerance : std::numeric_limits<double>::infinity();
@@ -1462,7 +1489,7 @@ BackendComparison compareAt(const Program& program,
   comparison.inputs.assign(inputCount * n, 0.0);
   comparison.interpreter.assign(rows * n, 0.0);
   comparison.backend.assign(rows * n, 0.0);
-  if (perturbed) {
+  if (arithmetic.perturbed) {
     comparison.tolerance.assign(rows * n, 0.0);
   }
   for (std::size_t j = 0; j < n; ++j) {
@@ -1475,7 +1502,7 @@ BackendComparison compareAt(const Program& program,
     for (std::size_t o = 0; o < rows; ++o) {
       comparison.interpreter[o * n + j] = reference.outputs[o * pool + k];
       comparison.backend[o * n + j] = backend[o * pool + k];
-      if (perturbed) {
+      if (arithmetic.perturbed) {
         comparison.tolerance[o * n + j] = reference.tolerance[o * pool + k];
       }
     }
@@ -1803,7 +1830,7 @@ void reportComparison(const Program& program,
                                 std::to_string(found.worstRatio) + " of it,"
                           : "gives the bits of the interpreter";
     logInfo() << "expr: the" << name.c_str() << "kernel of program"
-              << fingerprintOf(program).c_str() << how.c_str() << "at" << found.points.size()
+              << fingerprintOf(program).c_str() << how.c_str() << "at" << found.compared
               << ("points of its first call" + unstable + ".").c_str();
     return;
   }
@@ -1924,8 +1951,11 @@ std::optional<BackendComparison> compareWithInterpreter(const Program& program,
   };
   const auto makeFloat = makeIo(0.0F);
   const auto makeDouble = makeIo(0.0);
+  BackendArithmetic arithmetic;
+  arithmetic.perturbed = perturbed;
+  arithmetic.contracted = perturbed;
   auto comparison =
-      compareAt(program, grids, callPool, inputs, backend, makeFloat, makeDouble, perturbed);
+      compareAt(program, grids, callPool, inputs, backend, makeFloat, makeDouble, arithmetic);
   comparison.callFirst = first;
   return comparison;
 }
@@ -1935,7 +1965,8 @@ std::optional<BackendComparison> compareValues(const Program& program,
                                                const CallPool& pool,
                                                const std::vector<double>& inputs,
                                                const std::vector<double>& backend,
-                                               bool perturbed) {
+                                               BackendKind kind,
+                                               bool strict) {
   const auto& points = pool.points;
   if (!program.state().empty() || !program.matrices().empty() || !program.blocks().empty() ||
       points.empty()) {
@@ -1951,7 +1982,12 @@ std::optional<BackendComparison> compareValues(const Program& program,
   };
   const auto makeFloat = makeIo(0.0F);
   const auto makeDouble = makeIo(0.0);
-  return compareAt(program, grids, pool, inputs, backend, makeFloat, makeDouble, perturbed);
+  BackendArithmetic arithmetic;
+  arithmetic.perturbed = true;
+  arithmetic.contracted = !strict;
+  // what OpenCL asks for in binary32, 2.5 and 3 ulp, unless its build asks for more
+  arithmetic.quotientUlps = kind == BackendKind::RtcOpenCl && !strict ? 3 : 0;
+  return compareAt(program, grids, pool, inputs, backend, makeFloat, makeDouble, arithmetic);
 }
 
 std::vector<double> interpretValues(const Program& program,
@@ -2334,11 +2370,15 @@ std::unique_ptr<Kernel> makeKernel(const Program& program,
   case BackendKind::RtcCuda:
   case BackendKind::RtcHip:
   case BackendKind::RtcOpenCl: {
-    LoweredProgram lowered = lower(program, options.lowering);
+    // with products contracted into sums, but where the kernel or the run asks for arithmetic as
+    // written
+    BackendOptions device = options;
+    device.lowering.contract = !options.strict && !scriptSettings().strict;
+    LoweredProgram lowered = lower(program, device.lowering);
     auto kernel = makeRtcGpuKernel(program,
                                    binding,
                                    std::move(lowered),
-                                   options,
+                                   device,
                                    options.preferred == BackendKind::RtcCuda  ? GpuTarget::Cuda
                                    : options.preferred == BackendKind::RtcHip ? GpuTarget::Hip
                                                                               : GpuTarget::OpenCl,

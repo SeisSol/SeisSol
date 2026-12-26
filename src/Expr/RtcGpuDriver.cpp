@@ -151,10 +151,8 @@ bool ensureContext() {
   return true;
 }
 
-DeviceFunction compileCuda(const std::string& source,
-                           const std::string& arch,
-                           const std::string& dumpName,
-                           bool strict) {
+DeviceFunction
+    compileCuda(const std::string& source, const std::string& arch, const std::string& dumpName) {
   DeviceFunction loaded;
   if (!ensureContext()) {
     logWarning() << "expr: no usable CUDA context; not using the compiled device backend.";
@@ -167,16 +165,14 @@ DeviceFunction compileCuda(const std::string& source,
     return loaded;
   }
 
-  // --fmad is left at its default, i.e. contraction ON, unless the run asks for arithmetic as
-  // written (strict). Unlike the CPU backend, bitwise agreement with the interpreter is NOT the bar
-  // here by default: turning FMA off costs real throughput on a GPU, and the accepted difference
-  // is a documented one-ulp-per-contraction bound rather than none at all. Division and square
-  // root are correctly rounded by NVRTC's default (--prec-div, --prec-sqrt).
+  // Without contraction by the compiler: the source holds the fused multiply-adds
+  // (LowerOptions::contract), which the interpreter computes to the same bits. A compiler would
+  // place them anew with every version, and where it computes a sum twice, for two of its uses, may
+  // contract one of the two only. Division and square root are correctly rounded by NVRTC's
+  // default (--prec-div, --prec-sqrt).
   const std::string archOption = "--gpu-architecture=compute_" + arch;
-  std::vector<const char*> optionList = {archOption.c_str(), "--std=c++17", "-default-device"};
-  if (strict) {
-    optionList.push_back("--fmad=false");
-  }
+  const std::vector<const char*> optionList = {
+      archOption.c_str(), "--std=c++17", "--fmad=false", "-default-device"};
 
   const nvrtcResult compiled =
       nvrtcCompileProgram(program, static_cast<int>(optionList.size()), optionList.data());
@@ -290,7 +286,7 @@ bool deviceAccessibleCuda(const void* pointer) {
 
 #if defined(SEISSOL_EXPR_HAVE_HIPRTC)
 
-DeviceFunction compileHip(const std::string& source, const std::string& arch, bool strict) {
+DeviceFunction compileHip(const std::string& source, const std::string& arch) {
   DeviceFunction loaded;
 
   hiprtcProgram program = nullptr;
@@ -302,14 +298,11 @@ DeviceFunction compileHip(const std::string& source, const std::string& arch, bo
   // Without an architecture, HIPRTC compiles for the current device, which is the one the kernel
   // runs on.
   const std::string archOption = "--offload-arch=" + arch;
-  std::vector<const char*> optionList = {"--std=c++17"};
+  // without contraction by the compiler, as on CUDA; division and square root in binary32 are
+  // correctly rounded by HIP's default
+  std::vector<const char*> optionList = {"--std=c++17", "-ffp-contract=off"};
   if (!arch.empty()) {
     optionList.push_back(archOption.c_str());
-  }
-  // as written: no contraction; division and square root in binary32 are correctly rounded by
-  // HIP's default
-  if (strict) {
-    optionList.push_back("-ffp-contract=off");
   }
 
   const hiprtcResult compiled =
@@ -416,12 +409,12 @@ std::optional<OpenClExecutable>
   // the log of the compiler, which the exception of a failed build does not carry
   std::string log;
   try {
-    // as written: no contraction (in the source), and division and square root in binary32
-    // correctly rounded, which OpenCL leaves to an option of the build
-    auto bundle = syclex::create_kernel_bundle_from_source(
-        queue.get_context(),
-        syclex::source_language::opencl,
-        strict ? "#pragma OPENCL FP_CONTRACT OFF\n" + source : source);
+    // without contraction by the compiler, as on CUDA; as written, division and square root in
+    // binary32 correctly rounded as well, which OpenCL leaves to an option of the build
+    auto bundle =
+        syclex::create_kernel_bundle_from_source(queue.get_context(),
+                                                 syclex::source_language::opencl,
+                                                 "#pragma OPENCL FP_CONTRACT OFF\n" + source);
     const std::vector<std::string> options{"-cl-fp32-correctly-rounded-divide-sqrt"};
     return strict ? syclex::build(
                         bundle,
@@ -596,12 +589,12 @@ DeviceFunction compileFor(GpuTarget target,
   codegen::dump(dumpName + (target == GpuTarget::OpenCl ? ".cl" : ".cu"), source);
 #if defined(SEISSOL_EXPR_HAVE_NVRTC)
   if (target == GpuTarget::Cuda) {
-    return compileCuda(source, arch, dumpName, strict);
+    return compileCuda(source, arch, dumpName);
   }
 #endif
 #if defined(SEISSOL_EXPR_HAVE_HIPRTC)
   if (target == GpuTarget::Hip) {
-    return compileHip(source, arch, strict);
+    return compileHip(source, arch);
   }
 #endif
 #if defined(SEISSOL_EXPR_HAVE_SYCL)
@@ -1207,7 +1200,8 @@ class RtcGpuKernel final : public Kernel {
         outputValues[o * points.size() + k] = *value;
       }
     }
-    const auto comparison = compareValues(program_, *store_, pool, inputValues, outputValues, true);
+    const auto comparison = compareValues(
+        program_, *store_, pool, inputValues, outputValues, kind(), !lowered_.contracted());
     if (comparison.has_value()) {
       reportComparison(program_, kind(), *comparison);
     }

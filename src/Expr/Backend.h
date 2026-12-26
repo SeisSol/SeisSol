@@ -285,9 +285,10 @@ struct BackendComparison {
   std::size_t deviating{0};
   std::string worst;
   /// Compared against the perturbed reference (a backend on a GPU): the tolerance of each value,
-  /// [output][point], c = 2 times the largest deviation of R = 8 perturbed evaluations from the
-  /// reference; the points where one of them decides a select otherwise than the reference
-  /// (unstable); and the largest ratio of a deviation of the backend to its tolerance.
+  /// [output][point], c = 2 times the largest deviation of the perturbed evaluations from the
+  /// reference, which are R = 8, and up to 64 while the backend lies beyond the tolerance of these;
+  /// the points where one of them decides a select otherwise than the reference (unstable); and
+  /// the largest ratio of a deviation of the backend to its tolerance.
   bool perturbed{false};
   std::vector<double> tolerance;
   std::vector<std::size_t> unstable;
@@ -308,8 +309,9 @@ struct BackendComparison {
 /// SEISSOL_EXPR_CHECK=error (the default) stops a run where it deviates, `warn` warns, `off` checks
 /// nothing.
 ///
-/// `perturbed` compares as for a backend on a GPU (the specification's "Checking a GPU backend"):
-/// against the tolerance of each value from perturbed evaluations, rather than bit for bit.
+/// `perturbed` compares as for a backend on a GPU (the specification's "Checking a GPU backend"),
+/// which contracts products into sums (LowerOptions::contract): against the tolerance of each
+/// value from perturbed evaluations, which do so as well, rather than bit for bit.
 [[nodiscard]] std::optional<BackendComparison>
     compareWithInterpreter(const Program& program,
                            const Binding& binding,
@@ -319,15 +321,19 @@ struct BackendComparison {
                            bool perturbed = false,
                            const std::vector<double>* states = nullptr);
 
-/// The same, from the inputs and outputs of the points of a pool read back by whoever can (a
-/// backend on a device): inputs[input * points + k] in the order of Program::inputs(),
-/// backend[output * points + k]. Nothing for a program with state or contractions.
+/// The same as for a backend on a GPU, from the inputs and outputs of the points of a pool read
+/// back by whoever can (the backend): inputs[input * points + k] in the order of Program::inputs(),
+/// backend[output * points + k]. The backend is one of `kind`; unless it computes as written
+/// (`strict`, BackendOptions::strict), it contracts products into sums, and does not round division
+/// and square root in binary32 correctly through OpenCL. Nothing for a program with state or
+/// contractions.
 [[nodiscard]] std::optional<BackendComparison> compareValues(const Program& program,
                                                              reader::datafield::GridStore& grids,
                                                              const CallPool& pool,
                                                              const std::vector<double>& inputs,
                                                              const std::vector<double>& backend,
-                                                             bool perturbed);
+                                                             BackendKind kind,
+                                                             bool strict);
 
 /// Adds to `pool` the points that the rules over all points of a call of `count` points from
 /// `first` choose, from what a backend wrote there (`outputs`, [output][point - first]) and the
@@ -485,9 +491,9 @@ struct BackendOptions {
   /// The shape of a compiled CPU kernel; for the RtcCpu backend only.
   KernelShape shape{KernelShape::Auto};
 
-  /// Whether a device kernel computes as written: without contracting a product and a sum into a
-  /// fused multiply-add, and with correctly rounded division and square root through OpenCL. A
-  /// device kernel does so as well where the run asks for it (ScriptSettings::strict); the
+  /// Whether a device kernel computes as written: without contracting products into sums
+  /// (LowerOptions::contract), and with correctly rounded division and square root through OpenCL.
+  /// A device kernel does so as well where the run asks for it (ScriptSettings::strict); the
   /// interpreter and the compiled CPU kernels always do.
   bool strict{false};
 };

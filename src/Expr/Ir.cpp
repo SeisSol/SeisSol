@@ -604,6 +604,8 @@ const char* name(Fn f) {
     return "or";
   case Fn::Select:
     return "select";
+  case Fn::Fma:
+    return "fma";
   }
   return "?";
 }
@@ -611,7 +613,8 @@ const char* name(Fn f) {
 namespace {
 
 // Driven off name(Fn) so the two tables cannot drift apart. The Fn enum is dense
-// and Select is its last member, which is the only ordering fact relied on here.
+// and Select is the last member a script may name, which is the only ordering
+// fact relied on here.
 template <typename Enum, Enum Last>
 bool fromNameImpl(const std::string& s, Enum& out) {
   for (int i = 0; i <= static_cast<int>(Last); ++i) {

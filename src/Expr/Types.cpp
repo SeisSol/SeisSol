@@ -303,8 +303,7 @@ class Typer {
   /// The nodes of the values the outputs and the states need, each in the types it is needed in
   /// (a literal may be needed in several): found from the roots down, then made in the order of the
   /// arena of the program, so that a program without conversions keeps the order of its values,
-  /// and the lowering emits its instructions as before (a device kernel that contracts into fused
-  /// multiply-adds then keeps its bits).
+  /// and with it that of its instructions.
   void buildAll() {
     const std::size_t count = types_.size();
     // per node, a bit per type it is needed in

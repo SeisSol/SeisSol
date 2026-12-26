@@ -32,10 +32,12 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -320,6 +322,17 @@ Program randomProgram(std::mt19937& rng, int depth, bool withLookup, int outputC
   return program;
 }
 
+/// The products that `lowered` contracts into sums.
+int multiplyAdds(const LoweredProgram& lowered) {
+  int count = 0;
+  for (const StageCode* stage : {&lowered.precompute(), &lowered.run()}) {
+    for (const Instruction& inst : stage->code) {
+      count += inst.op == Opcode::Pw && inst.fn == Fn::Fma ? 1 : 0;
+    }
+  }
+  return count;
+}
+
 template <typename T>
 std::vector<T> randomInputs(std::mt19937& rng, std::size_t numInputs, std::size_t numPoints) {
   std::uniform_real_distribution<double> dist(-2.0, 2.0);
@@ -373,9 +386,11 @@ TEST_SUITE("Expr::Interp") {
   }
 
   TEST_CASE("matches the scalar reference bit for bit") {
-    // with lookups: their instructions against datafield::sampleBatch()
+    // with lookups: their instructions against datafield::sampleBatch(); and the lowering that
+    // contracts products into sums, computed as written
     TestGrids grids;
     std::mt19937 rng(20260821);
+    int contractions = 0;
 
     for (int trial = 0; trial < 40; ++trial) {
       const bool withLookup = (trial % 3) == 0;
@@ -394,12 +409,17 @@ TEST_SUITE("Expr::Interp") {
 
         for (const std::size_t tile :
              {std::size_t{1}, std::size_t{3}, std::size_t{8}, std::size_t{64}}) {
-          const LoweredProgram lowered = lower(program);
+          const bool contract = tile == 3 || tile == 64;
+          LowerOptions lowering;
+          lowering.contract = contract;
+          const LoweredProgram lowered = lower(program, lowering);
+          contractions += multiplyAdds(lowered);
           std::vector<double> outputs(program.outputs().size() * numPoints, 0.0);
           ArrayTileIo<double> io(
               inputs, outputs, numPoints, program.inputs().size(), program.outputs().size());
           InterpreterOptions options;
           options.tileSize = tile;
+          options.asWritten = contract;
           TileInterpreter<double> interp(program, lowered, &grids, options);
           std::vector<double> persistent(
               static_cast<std::size_t>(lowered.persistentSlotCount()) * numPoints, 0.0);
@@ -413,6 +433,89 @@ TEST_SUITE("Expr::Interp") {
         }
       }
     }
+    CHECK(contractions > 0);
+  }
+
+  TEST_CASE("a lowering contracts a product into the only sum that reads it") {
+    // the values of x, y, z and w, whose products round
+    const std::vector<double> at = {1.1, -2.3, 0.7, 3.9};
+    const auto check = [&](auto tag, ComputeType type) {
+      using T = decltype(tag);
+      const std::vector<T> inputs(at.begin(), at.end());
+      const T x = inputs[0];
+      const T y = inputs[1];
+      const T z = inputs[2];
+      const T w = inputs[3];
+      const T p = x * y;
+      const T q = z * w;
+      struct Case {
+        const char* text;
+        int contractions;
+        T written;
+        T contracted;
+      };
+      const std::vector<Case> cases = {
+          {"x * y + z", 1, p + z, std::fma(x, y, z)},
+          {"z + x * y", 1, z + p, std::fma(x, y, z)},
+          {"x * y - z", 1, p - z, std::fma(x, y, -z)},
+          {"z - x * y", 1, z - p, std::fma(-x, y, z)},
+          // negated
+          {"-(x * y) + z", 1, z - p, std::fma(-x, y, z)},
+          {"z - -(x * y)", 1, z + p, std::fma(x, y, z)},
+          // of two products the left one
+          {"x * y + z * w", 1, p + q, std::fma(x, y, q)},
+          {"x * y - z * w", 1, p - q, std::fma(x, y, -q)},
+          {"x * y + z * w + x * z", 2, p + q + x * z, std::fma(x, z, std::fma(x, y, q))},
+          // a product another value reads as well, or the same sum twice, is needed anyway
+          {"(x * y + z) - x * y", 0, (p + z) - p, (p + z) - p},
+          {"x * y + x * y", 0, p + p, p + p},
+          {"x * y / (x * y + z)", 0, p / (p + z), p / (p + z)},
+          // no product goes into a sum
+          {"x * y / (z + w)", 0, p / (z + w), p / (z + w)},
+          {"min(x * y, z) + w", 0, std::fmin(p, z) + w, std::fmin(p, z) + w},
+      };
+      for (const auto& each : cases) {
+        CAPTURE(each.text);
+        Program program =
+            loadCore("#!sderiv 1\nin x, y, z, w\nout u = " + std::string(each.text) + "\n", "");
+        program.setComputeType(type);
+        const auto evaluate = [&](const LoweredProgram& lowered, bool asWritten) {
+          std::vector<T> outputs(1, T(0));
+          ArrayTileIo<T> io(inputs, outputs, 1, 4, 1);
+          InterpreterOptions options;
+          options.asWritten = asWritten;
+          std::vector<T> persistent(1, T(0));
+          TileInterpreter<T>(program, lowered, nullptr, options).run(io, 1, persistent.data());
+          return outputs[0];
+        };
+        const LoweredProgram plain = lower(program);
+        CHECK(multiplyAdds(plain) == 0);
+        CHECK_FALSE(plain.contracted());
+        CHECK(evaluate(plain, false) == each.written);
+        LowerOptions options;
+        options.contract = true;
+        const LoweredProgram lowered = lower(program, options);
+        CHECK(multiplyAdds(lowered) == each.contractions);
+        CHECK(lowered.contracted());
+        CHECK(evaluate(lowered, false) == each.contracted);
+        CHECK(evaluate(lowered, true) == each.written);
+      }
+    };
+    check(0.0, ComputeType::F64);
+    check(0.0F, ComputeType::F32);
+
+    // what an output, a next value or a check reads is needed as well
+    LowerOptions options;
+    options.contract = true;
+    for (const char* text : {"in x, y, z\ndef p = x * y\nout p = p\nout u = p + z\n",
+                             "in x, y, z\nstate s = 0\ndef p = x * y\nnext s = p\nout u = p + z\n",
+                             "in x, y, z\ndef p = x * y\ncheck p, \"p\"\nout u = p + z\n"}) {
+      CAPTURE(text);
+      const Program program = loadCore("#!sderiv 1\n" + std::string(text), "");
+      CHECK(multiplyAdds(lower(program, options)) == 0);
+    }
+    // and a kernel of one lowering is none of the other
+    CHECK(options.fingerprint() != LowerOptions{}.fingerprint());
   }
 
   // Hoisting must be a pure scheduling change. If it is not, the difference
@@ -760,29 +863,26 @@ TEST_SUITE("Expr::Interp") {
     CHECK(reporter.failures[3].point == 4);
   }
 
-  TEST_CASE("a perturbed evaluation moves products, and marks the points whose selects flip") {
-    // u = select(lt(x * y, 1), 1, 2): at x = 1 + 2^-27, y = 1 - 2^-27 the product rounds to 1, a
-    // product moved down by an ulp is below it; at x = 2, y = 3 no ulp decides
-    Program program;
-    program.addInput("x", DT::F64);
-    program.addInput("y", DT::F64);
-    Arena& arena = program.arena();
-    const NodeId product = arena.pw(Fn::Mul, arena.field("x"), arena.field("y"));
-    program.addOutput("u",
-                      DT::F64,
-                      arena.pw(Fn::Select,
-                               arena.pw(Fn::Lt, product, arena.konst(1.0)),
-                               arena.konst(1.0),
-                               arena.konst(2.0)));
-    program.addOutput("p", DT::F64, product);
-    validate(program);
-    const std::vector<double> inputs = {
-        1.0 + std::ldexp(1.0, -27), 2.0, 1.0 - std::ldexp(1.0, -27), 3.0};
+  TEST_CASE("a perturbed evaluation moves functions, and marks the points whose selects flip") {
+    // u = select(lt(sin(x), y), 1, 2): at the first point, y is the sine of x, and one an ulp less
+    // is below it; at the second no ulp decides
+    const Program program = loadCore("#!sderiv 1\nin x, y\ndef s = sin(x)\n"
+                                     "out u = select(lt(s, y), 1, 2)\nout s = s\nout p = x * y\n",
+                                     "");
+    const std::vector<double> x = {1.0, 2.0};
+    const double sine = std::sin(x[0]);
+    const std::vector<double> inputs = {x[0], x[1], sine, 0.5};
+    // the values up to 4 ulp off, in order
+    std::vector<double> allowed(9, sine);
+    for (std::size_t i = 0; i < 4; ++i) {
+      allowed[3 - i] = std::nextafter(allowed[4 - i], 0.0);
+      allowed[5 + i] = std::nextafter(allowed[4 + i], 1.0);
+    }
     const LoweredProgram lowered = lower(program);
     const auto evaluate = [&](const Perturbation& perturbation,
                               std::vector<std::uint64_t>& decisions) {
-      std::vector<double> outputs(4, 0.0);
-      ArrayTileIo<double> io(inputs, outputs, 2, 2, 2);
+      std::vector<double> outputs(6, 0.0);
+      ArrayTileIo<double> io(inputs, outputs, 2, 2, 3);
       InterpreterOptions options;
       options.perturbation = perturbation;
       options.decisions = &decisions;
@@ -794,35 +894,35 @@ TEST_SUITE("Expr::Interp") {
     std::vector<std::uint64_t> reference(2, 0);
     const auto exact = evaluate(Perturbation{}, reference);
     CHECK(exact[0] == 2.0);
-    CHECK(exact[2] == 1.0);
-    bool flipped = false;
-    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+    CHECK(exact[2] == sine);
+    std::set<double> sines;
+    for (std::uint64_t seed = 1; seed <= 256; ++seed) {
       std::vector<std::uint64_t> decisions(2, 0);
-      const auto moved = evaluate(Perturbation{true, seed, 1, 4}, decisions);
-      // the product, an ulp off, the same way for the same seed
-      CHECK(std::fabs(moved[2] - 1.0) <= std::ldexp(1.0, -52));
-      CHECK(moved[2] != 1.0);
-      CHECK(std::fabs(moved[3] - 6.0) <= std::ldexp(1.0, -50));
+      const auto moved = evaluate(Perturbation{true, seed, 4}, decisions);
+      sines.insert(moved[2]);
+      // the same way for the same seed
       std::vector<std::uint64_t> again(2, 0);
-      CHECK(evaluate(Perturbation{true, seed, 1, 4}, again)[2] == moved[2]);
-      // the select of the second point never flips; that of the first where the product is below 1
+      CHECK(evaluate(Perturbation{true, seed, 4}, again) == moved);
+      // the select of the second point never flips; that of the first where the sine is below y
       CHECK(decisions[1] == reference[1]);
-      CHECK((decisions[0] != reference[0]) == (moved[2] < 1.0));
-      flipped = flipped || decisions[0] != reference[0];
+      CHECK((decisions[0] != reference[0]) == (moved[2] < sine));
+      // a product stays as it is
+      CHECK(moved[4] == exact[4]);
+      CHECK(moved[5] == exact[5]);
     }
-    CHECK(flipped);
+    // every distance up to the bound, and none beyond
+    CHECK(sines == std::set<double>(allowed.begin(), allowed.end()));
   }
 
   TEST_CASE("a select whose value takes the slot of its condition records what it decided") {
-    // w = select(lt(x * y, 1), v, u): the value of the select takes the slot of its condition, and
-    // the decision is the condition's, not the value's (which is not zero either way). At x = 1 +
-    // 2^-27, y = 1 - 2^-27 the product rounds to 1; a product moved down by an ulp is below it.
+    // w = select(lt(sin(x), z), v, u): the value of the select takes the slot of its condition, and
+    // the decision is the condition's, not the value's (which is not zero either way). z is the
+    // sine of x; one moved down by an ulp is below it.
     const Program program = loadCore("#!sderiv 1\nin x, y, z\ndef p = x * y\ndef u = p + z\n"
-                                     "def s = sin(x)\ndef v = s * y\ndef c = lt(p, 1)\n"
+                                     "def s = sin(x)\ndef v = s * y\ndef c = lt(s, z)\n"
                                      "def w = select(c, v, u)\nout u = u\nout v = v\nout w = w\n",
                                      "");
-    const std::vector<double> inputs = {
-        1.0 + std::ldexp(1.0, -27), 1.0 - std::ldexp(1.0, -27), 0.25};
+    const std::vector<double> inputs = {1.0, 1.25, std::sin(1.0)};
     const LoweredProgram lowered = lower(program);
     const auto& code = lowered.run().code;
     const auto select = std::find_if(code.begin(), code.end(), [](const Instruction& inst) {
@@ -853,7 +953,7 @@ TEST_SUITE("Expr::Interp") {
     bool flipped = false;
     for (std::uint64_t run = 1; run <= 8; ++run) {
       std::vector<std::uint64_t> decisions(1, 0);
-      const auto moved = evaluate(Perturbation{true, splitMix64(run), 1, 4}, decisions, nullptr);
+      const auto moved = evaluate(Perturbation{true, splitMix64(run), 4}, decisions, nullptr);
       const bool other = moved[2] != moved[0];
       CHECK(other == (decisions[0] != reference[0]));
       flipped = flipped || other;

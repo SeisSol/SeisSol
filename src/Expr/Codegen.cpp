@@ -129,6 +129,7 @@ void emitContraction(std::ostringstream& out,
                      const Instruction& inst,
                      const std::string& dst,
                      const std::string& computeType,
+                     MathStyle style,
                      const ContractAddressing& contract,
                      const char* indent) {
   const auto& shape = contract.shapes.at(static_cast<std::size_t>(inst.matrix));
@@ -137,6 +138,10 @@ void emitContraction(std::ostringstream& out,
   const auto& index = contract.indexType;
   const auto& global = contract.global;
   const std::string inner = std::string(indent) + "  ";
+  const std::string entry =
+      "(" + computeType + ")c_matrix[c_m * " + std::to_string(shape.leadingDimension) + "]";
+  const std::string coefficient =
+      "(" + computeType + ")(*(" + global + "const " + blockType + "*)(c_block + c_m * c_step))";
 
   // C-style casts and no initializer syntax, so that the text is valid C++ and OpenCL C alike.
   out << indent << "{\n"
@@ -154,9 +159,13 @@ void emitContraction(std::ostringstream& out,
       << matrixType << "*)(" << contract.matrix(inst.matrix) << ") + c_row;\n"
       << inner << computeType << " c_sum = (" << computeType << ")0;\n"
       << inner << "for (" << index << " c_m = 0; c_m < " << shape.cols << "; ++c_m) {\n"
-      << inner << "  c_sum += (" << computeType << ")c_matrix[c_m * " << shape.leadingDimension
-      << "] * (" << computeType << ")(*(" << global << "const " << blockType
-      << "*)(c_block + c_m * c_step));\n"
+      << inner << "  "
+      << (inst.fused
+              ? "c_sum = " +
+                    substitute(
+                        expressionText(Fn::Fma), entry, coefficient, "c_sum", computeType, style)
+              : "c_sum += " + entry + " * " + coefficient)
+      << ";\n"
       << inner << "}\n"
       << inner << dst << " = c_sum;\n"
       << indent << "}\n";
@@ -545,7 +554,7 @@ void emitStageBody(std::ostringstream& out,
         throw std::invalid_argument(
             "expr: a contraction reached a code generator that cannot address blocks");
       }
-      emitContraction(out, inst, dst, type, *addressing.contract, pad);
+      emitContraction(out, inst, dst, type, style, *addressing.contract, pad);
       break;
     case Opcode::Percentile:
       emitPercentile(out, inst, operands, dst, slotName, current);

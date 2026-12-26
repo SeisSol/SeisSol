@@ -594,14 +594,18 @@ mirror); the boundaries, the slip rates of ``FL = 36`` and the derived outputs r
 a check for now.
 
 At its first call, a compiled kernel is compared with the interpreter, which evaluates the script
-as written at up to 64 points of the call; the log says whether the two agree. On the CPU they give
-the same bits. On a GPU, which may contract a product and a sum into a fused multiply-add and has a
-maths library of its own, each value has a tolerance: twice the largest deviation of eight
-evaluations by the interpreter with every product moved by an ulp and every function of the maths
-library by four, and a point where one of them decides a ``select`` otherwise counts as unstable. A
-kernel that deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets
-it go on with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute
-the scripts as written, at some cost of throughput: without fused multiply-adds, and with division and
+as written at some of the points of the call (the pool, see below); the log says whether the two
+agree. On the CPU they give the same bits. A GPU deviates in two ways. It computes a product and the
+sum it goes into as one fused multiply-add, wherever nothing else reads the product: the script
+decides where, not the compiler of the GPU, so that the interpreter can evaluate it the same way. And
+its maths library is another one (through OpenCL in binary32, so are its division and its square
+root). So each value has a tolerance: twice the largest deviation from the script as written of eight
+evaluations by the interpreter, with the fused multiply-adds of the kernel and with every function of
+the maths library off by up to four ulp; where the kernel lies beyond that, up to 56 more evaluations
+may widen it. A point where one of them decides a ``select`` otherwise counts as unstable. A kernel
+that still deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it
+go on with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
+scripts as written, at some cost of throughput: without fused multiply-adds, and with division and
 square root correctly rounded also through OpenCL, so that only its maths library makes its values
 differ from those of the CPU -- for a run compared with a CPU run, where a condition near its
 threshold or a state that accumulates would otherwise decide or sum otherwise. The scripts evaluated

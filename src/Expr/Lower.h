@@ -109,6 +109,8 @@ struct Instruction {
   NodeId node{NoNode}; // provenance, for diagnostics and codegen comments
   // Pw: computed as written, without contraction (Node::strict)
   bool strict{false};
+  // Contract: each product and the sum it goes into rounded once (LowerOptions::contract)
+  bool fused{false};
 };
 
 // A write of a transient into an output or a persistent slot. It runs before the instruction at
@@ -184,6 +186,13 @@ struct LowerOptions {
   // before they become a branch of the code (StageCode::branches). A larger value than any program
   // weighs makes no branches, which gives the same values.
   std::int32_t branchThreshold{DefaultBranchThreshold};
+  // Whether products are contracted into sums: a sum or a difference with a product, or a negated
+  // one, that nothing else reads is one operation (Fn::Fma), rounded once, of two such products
+  // with the left one; and so are the products of a contraction of a block. What a device kernel
+  // computes, at half the operations. The program says where, not the compiler of the device, which
+  // may contract one use of a sum and not the other: so every backend gives the same bits for a
+  // program lowered so, up to its maths library.
+  bool contract{false};
 
   // Identity of the lowering configuration. NOT part of Program::fingerprint():
   // options shape the kernel but not the program, so the kernel cache mixes this
@@ -206,6 +215,9 @@ class LoweredProgram {
   /// outputs, the states and the hoisted values (see dataType()).
   [[nodiscard]] ComputeType computeType() const { return computeType_; }
   [[nodiscard]] ComputeType dataType() const { return dataType_; }
+
+  /// Whether products are contracted into sums (LowerOptions::contract).
+  [[nodiscard]] bool contracted() const { return contracted_; }
 
   /// Whether an instruction computes in another type than the compute type.
   [[nodiscard]] bool mixesTypes() const;
@@ -241,6 +253,7 @@ class LoweredProgram {
   std::int32_t persistentSlotCount_{0};
   ComputeType computeType_{ComputeType::F64};
   ComputeType dataType_{ComputeType::F64};
+  bool contracted_{false};
   std::vector<GridUse> gridUses_;
 };
 
