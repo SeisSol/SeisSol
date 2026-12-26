@@ -17,6 +17,7 @@
 #include "Cost.t.h"
 #include "Expr.t.h"
 #include "Interp.t.h"
+#include "Interval.t.h"
 #include "Layers.t.h"
 #include "MeshData.t.h"
 #include "Record.t.h"

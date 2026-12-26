@@ -21,6 +21,7 @@ add_library(seissol-expr OBJECT
     Branches.cpp
     Expand.cpp
     Interp.cpp
+    Interval.cpp
     Record.cpp
     Rewrite.cpp
     SderivFrontend.cpp
