@@ -2507,6 +2507,18 @@ class Lowering {
     return {};
   }
 
+  /// The positions of the calls of the module compiled whose values are evaluated, the innermost
+  /// first.
+  [[nodiscard]] std::vector<int> callsAround() const {
+    std::vector<int> positions;
+    for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
+      if (site->function != nullptr && site->node->module == 0) {
+        positions.push_back(site->node->position);
+      }
+    }
+    return positions;
+  }
+
   /// The type `id`, the names of types replaced by what they stand for, and the lengths of arrays
   /// by their values in `scope` -- those of a type that a module declares outside of any -- or, not
   /// `measured`, or where nothing has bound one yet, by 0.
@@ -3135,6 +3147,7 @@ private:
       const auto fixed = fixedValueOf(condition);
       if (!fixed.has_value()) {
         conditions.emplace_back(condition, id);
+        checkCalls_.try_emplace({condition, id}, callsAround());
       } else if (*fixed == 0.0) {
         failCheck(id);
       }
@@ -3733,6 +3746,8 @@ private:
   /// the messages of the checks of the blocks, by their conditions, and whether one guards a number
   std::unordered_map<SurfaceId, std::string> checks_;
   bool guards_{false};
+  /// the calls that lead to a check of a block (callsAround()), by the node of its condition there
+  std::map<std::pair<NodeId, SurfaceId>, std::vector<int>> checkCalls_;
   /// the levels of the evaluation at present (Level), the names on the way to it (Path), and
   /// whether it is in a branch that the point chooses (Branch)
   int depth_{0};
@@ -3783,6 +3798,16 @@ private:
   /// the condition `id`.
   [[nodiscard]] bool guards() const { return guards_; }
   [[nodiscard]] const std::string& messageOf(SurfaceId id) const { return checks_.at(id); }
+
+  /// Where the check of the condition `id` is whose node is `condition`: its own position, then
+  /// those of the calls of the module compiled that lead there, the innermost first.
+  [[nodiscard]] std::vector<int> positionsOf(NodeId condition, SurfaceId id) const {
+    std::vector<int> positions{surface_[id].position};
+    if (const auto calls = checkCalls_.find({condition, id}); calls != checkCalls_.end()) {
+      positions.insert(positions.end(), calls->second.begin(), calls->second.end());
+    }
+    return positions;
+  }
 
   /// The node of the definition `name` without parameters, where another reads it.
   [[nodiscard]] std::optional<NodeId> definition(const std::string& name) const {
@@ -3951,11 +3976,11 @@ void loadImports(ParsedProgram& parsed,
 
 /// `program`, that of `lowering`, with the checks of blocks, those of the numbers they guard
 /// (isGuarded()), which are the numbers themselves in it: each counts where the program uses such a
-/// number, as a sample of a dataset that fails beyond its volume does (Branches.h). `positionOf`
-/// gives where a condition is.
+/// number, as a sample of a dataset that fails beyond its volume does (Branches.h). `at` gives the
+/// line of a position.
 Program checkedProgram(const Program& program,
                        Lowering& lowering,
-                       const std::function<SourcePosition(SurfaceId)>& positionOf) {
+                       const std::function<SourcePosition(int)>& at) {
   const Arena& arena = program.arena();
   const auto nodes = nodesRead(program);
   const bool converted =
@@ -4028,7 +4053,9 @@ Program checkedProgram(const Program& program,
                                              : reach.masked(id, truth(node.b), target.konst(1.0));
     if (known.emplace(root, check).second) {
       result.addCheck(root, lowering.messageOf(check));
-      result.addSource(SourceOf{SourceOf::What::Node, root, std::string(), positionOf(check)});
+      for (const int position : lowering.positionsOf(node.b, check)) {
+        result.addSource(SourceOf{SourceOf::What::Node, root, std::string(), at(position)});
+      }
     }
   }
   return result;
@@ -4461,8 +4488,7 @@ void compileModules(const std::string& source,
   const bool large = options.warn && program.arena().size() >= UnusualOperations;
   const auto largest = large ? lowering.largestShare() : std::nullopt;
   if (lowering.guards()) {
-    program = checkedProgram(
-        program, lowering, [&](SurfaceId condition) { return at(surface[condition].position); });
+    program = checkedProgram(program, lowering, at);
   }
   const std::size_t operations = large ? operationsOf(program) : 0;
   if (auto warning = sizeWarning(operations); !warning.empty()) {

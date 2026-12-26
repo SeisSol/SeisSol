@@ -714,7 +714,8 @@ function says what it is defined for:
 Such a check counts where the value of the expression is used: that of ``wave_speed`` here only at
 the points below the surface. A condition that does not depend on the point, as the one of
 ``smooth``, is decided when the module is loaded, so every script may call a function with one; if
-it does not hold, the error names the call.
+it does not hold, the error names the call. So does the message of a point that does not meet a
+check: it has the line of the check, and those of the calls that lead there.
 
 At its first call, a compiled kernel is compared with the interpreter, which evaluates the script as
 written at some of the points of the call (the pool, see below); the log says whether the two agree.

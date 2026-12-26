@@ -1563,15 +1563,25 @@ TEST_SUITE("SderivFrontend") {
     CHECK(stateNames(states) == std::vector<std::string>{"u.f.check.n", "u.g.s.m"});
     CHECK(states.checks().size() == 2);
 
-    // where it is, which the message of a failure names
+    // where it is, and the call that leads there, which the message of a failure names
     const auto program = compileSderivModule(root + "out u = if y > 0 then root(x) else 0\n");
     const auto positions = program.sourcesOfNode(program.checks()[0].root);
-    REQUIRE(positions.size() == 1);
+    REQUIRE(positions.size() == 2);
     CHECK(positions[0].line == 2);
     CHECK(positions[0].column == 23);
-    CHECK(firstCheckText(program) == "\"no root\" (from 2:23)");
+    CHECK(firstCheckText(program) == "\"no root\" (from 2:23, 3:23)");
     const std::string text = printCore(program);
     CHECK(printCore(loadCore(text, "")) == text);
+    CHECK(firstCheckText(loadCore(text, "")) == firstCheckText(program));
+    // of a check in no function its own place alone, and of one behind two calls both, the
+    // innermost first, as every use of the function has its own
+    CHECK(firstCheckText(compileSderivModule(in + "out u = check x > 0, \"x\" in x\n")) ==
+          "\"x\" (from 2:17)");
+    const auto nested =
+        compileSderivModule(root + "def half(v) = root(v) / 2\nout u = half(x)\nout v = half(y)\n");
+    REQUIRE(nested.checks().size() == 2);
+    CHECK(fromText(nested.sourcesOfNode(nested.checks()[0].root)) == " (from 2:23, 3:15, 4:9)");
+    CHECK(fromText(nested.sourcesOfNode(nested.checks()[1].root)) == " (from 2:23, 3:15, 5:9)");
   }
 
   TEST_CASE("a check in a block whose condition is fixed is decided when the module is loaded") {
