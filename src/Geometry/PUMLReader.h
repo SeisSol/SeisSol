@@ -108,6 +108,25 @@ struct HighOrderArrays {
 using VertexOrder = std::array<std::uint8_t, Cell::NumVertices>;
 
 /**
+ * The canonical local vertex numbering of a cell: sort the vertices by global topological id,
+ * then repair the orientation with the transposition (2 3) where the sorted order would come out
+ * positively oriented. Returns the map from the new local slot to the old one.
+ *
+ * Sorting alone already forces the face orientation index to zero on every interior face.
+ * FirstFaceVertex is the smallest local index on each face, hence under a sorted numbering it is
+ * the vertex with the smallest id on that face -- and both sides of a face agree on which vertex
+ * that is. The transposition (2 3) leaves local slots 0 and 1 alone and therefore keeps that
+ * property intact, which no other odd permutation does.
+ *
+ * The sort key has to be the global topological id: the topology identifies the two sides of a
+ * face, and only the global id is an ordering that both sides agree on across rank boundaries,
+ * where the rank-local vertex indices are unrelated to each other. The orientation in turn has to
+ * be judged on the geometry. For periodic meshes the two differ.
+ */
+VertexOrder canonicalVertexOrder(const std::array<PUML::GlobalId, Cell::NumVertices>& topoVertices,
+                                 const std::array<const double*, Cell::NumVertices>& coords);
+
+/**
  * The canonical local vertex order of every local cell of the two meshes, which have to
  * correspond cell by cell and slot by slot (as they do from reading until getMesh(),
  * partitioning included). It needs no communication: the sort key is the global vertex id from
