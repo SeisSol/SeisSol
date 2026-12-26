@@ -179,7 +179,7 @@ dataset m (kind = "asagi", path = "/data/vmodel.nc", variable = "data",
 def f(p) = p * p + 1.5
 def two = 2
 state f64 sum = 0.0
-def sum = f64(m.rho(x, y, t) * f(z)) + sum
+next sum = f64(m.rho(x, y, t) * f(z)) + sum
 out def u = real(sum) - pi * select(lt(x, y), m.vs(x, y, t), -0.25)
 out def w = exp(-x) / two
 )");
@@ -1001,10 +1001,10 @@ out h = 0x1.8p+1 + inf - nan * 2. + .5 + 1e-3 - -2.5
     const Program counter = compileSderivModule("state n = 0\nnext n = n + 1\nout u = n\n");
     REQUIRE(counter.state().size() == 1);
     CHECK(counter.fingerprint() ==
-          compileSderivModule("state n = 0\ndef n = n + 1\nout def u = n\n").fingerprint());
+          compileSderivModule("state n = 0\nnext n = n + 1\nout def u = n\n").fingerprint());
     CHECK(errorOf("next n = 1\nout u = 1\n").find("`next` gives the next value of a state") !=
           std::string::npos);
-    CHECK(errorOf("state n = 0\nnext n = 1\ndef n = 2\nout u = n\n").find("duplicate") !=
+    CHECK(errorOf("state n = 0\nnext n = 1\nnext n = 2\nout u = n\n").find("is given twice") !=
           std::string::npos);
     // a definition `pi` of the module leaves the constant to the library, which reads it
     const std::string am = "in x\nimport stress\n"

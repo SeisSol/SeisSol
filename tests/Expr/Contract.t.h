@@ -497,9 +497,9 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("two programs merge into one, which computes what they share once") {
     const Program first = compileSderivModule("in v, x\nout def a = v * 2.0 + x\n");
-    const Program second = compileSderivModule(
-        "in v, y\n"
-        "state s = 0.0\nout def s = s + v * 2.0\nout def b = sin(v * 2.0) + y\n");
+    const Program second =
+        compileSderivModule("in v, y\nstate s = 0.0\ndef now = s + v * 2.0\n"
+                            "next s = now\nout s = now\nout def b = sin(v * 2.0) + y\n");
     const Program merged = mergePrograms(first, second);
 
     std::vector<std::string> inputs;
@@ -558,17 +558,19 @@ TEST_SUITE("ExprContract") {
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(first, first)), std::invalid_argument);
     // a state of one is an input of the other
     const Program reader = compileSderivModule("in s\nout def c = s + 1.0\n");
-    const Program state = compileSderivModule("in v\nstate s = 0.0\nout def s = s + v\n");
+    const Program state =
+        compileSderivModule("in v\nstate s = 0.0\ndef now = s + v\nnext s = now\nout s = now\n");
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(reader, state)), std::invalid_argument);
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(state, reader)), std::invalid_argument);
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(state, state)), std::invalid_argument);
   }
 
   TEST_CASE("a program restricted to what is there computes the rest as before") {
-    const Program program = compileSderivModule(
-        "in Qp, v, x\n"
-        "state acc = 0.0\nout def acc = acc + Qp * 2.0\nout def a = v * 2.0 + x\n"
-        "out def b = Qp + v\nout def pprime = -v\nout def c = acc + 1.0\n");
+    const Program program =
+        compileSderivModule("in Qp, v, x\nstate acc = 0.0\ndef now = acc + Qp * 2.0\n"
+                            "next acc = now\nout acc = now\nout def a = v * 2.0 + x\n"
+                            "out def b = Qp + v\nout def pprime = -v\n"
+                            "out def c = acc + 1.0\n");
     Restriction restriction;
     const Program restricted = restrictProgram(
         program,
@@ -650,9 +652,10 @@ TEST_SUITE("ExprContract") {
     CHECK_THROWS_AS(static_cast<void>(definitionsOf(program, "nothere")), std::invalid_argument);
 
     // a state belongs to the definitions of what reads it, and only there
-    const Program kept = compileSderivModule("in v\n"
-                                             "state s = 0.0\nout def s = max(s, abs(v))\n"
-                                             "out def w = 2.0 * v\n");
+    const Program kept =
+        compileSderivModule("in v\n"
+                            "state s = 0.0\ndef now = max(s, abs(v))\nnext s = now\nout s = now\n"
+                            "out def w = 2.0 * v\n");
     CHECK(definitionsOf(kept, "s").find("state ") != std::string::npos);
     CHECK(definitionsOf(kept, "w").find("state ") == std::string::npos);
     CHECK(loadCore(definitionsOf(kept, "s"), "").state().size() == 1);

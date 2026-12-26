@@ -774,7 +774,9 @@ TEST_CASE("DerivedOutput: a maximum over time follows a hand-kept reference") {
                                                          "out def speed = " +
                                                          speed +
                                                          "\n"
-                                                         "out def pgv = max(pgv, speed)\n"),
+                                                         "def now = max(pgv, speed)\n"
+                                                         "next pgv = now\n"
+                                                         "out pgv = now\n"),
                                sources(),
                                geometry);
   REQUIRE(derived.program().state().size() == 1);
@@ -884,9 +886,11 @@ TEST_CASE("DerivedOutput: a Lua program computes what its sderiv counterpart doe
                              ", dz_" + v3 +
                              "\n"
                              "state pgv = 0.0\n"
-                             "out def pgv = max(pgv, sqrt(" +
+                             "def now = max(pgv, sqrt(" +
                              v1 + "*" + v1 + " + " + v2 + "*" + v2 + " + " + v3 + "*" + v3 +
                              "))\n"
+                             "next pgv = now\n"
+                             "out pgv = now\n"
                              "out def divv = dx_" +
                              v1 + " + dy_" + v2 + " + dz_" + v3 + "\n";
 

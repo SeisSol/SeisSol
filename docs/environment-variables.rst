@@ -266,7 +266,10 @@ these functions, which it then hides. The traction on a plane, as a derived outp
    out def normal_stress = dot(t, n)
    out def shear_stress = norm(t - dot(t, n) * n)
 
-A state may be an array or a record, ``state peak = [0, 0, 0]``, whose next value has its shape:
+A state is a value kept from one call to the next at every point: ``state peak = 0`` declares it
+with its initial value, ``next peak = max(peak, v)`` gives its next value, and ``peak`` reads the
+value of the call before, wherever it stands. It may be an array or a record,
+``state peak = [0, 0, 0]``, whose next value has its shape:
 SeisSol keeps a state per number, ``peak[0]`` to ``peak[2]``. Its initial value is any expression
 of numbers the module fixes, ``[0 for t in range(180)]`` say.
 
@@ -314,7 +317,7 @@ module and constants, not the inputs of the point. The library has:
    def angles = motion.angles(180)
    state peak = [0 for t in angles]
    def now = max(peak, motion.rotated(v1, v2, angles))
-   def peak = now
+   next peak = now
    out def rotd100 = max(now)
    out def rotd50 = motion.rotd50(now)
 

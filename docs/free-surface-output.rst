@@ -97,9 +97,13 @@ wavefield.
    # surface.sderiv: the peak ground displacement and velocity, and the divergence of the velocity
    in u1, u2, u3, v1, v2, v3, dx_v1, dy_v2, dz_v3
    state pgd = 0.0
+   def displacement = max(pgd, sqrt(u1*u1 + u2*u2 + u3*u3))
+   next pgd = displacement
+   out pgd = displacement
    state pgv = 0.0
-   out def pgd = max(pgd, sqrt(u1*u1 + u2*u2 + u3*u3))
-   out def pgv = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+   def velocity = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+   next pgv = velocity
+   out pgv = velocity
    out def divv = dx_v1 + dy_v2 + dz_v3
 
 .. code-block:: Fortran

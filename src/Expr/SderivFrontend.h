@@ -42,7 +42,7 @@
 //                    // defaults ("z", "clamp")
 //   + statedecl  := 'state' [ TYPE ] NAME '=' expr    // numbers the program fixes
 //   + check      := 'check' expr ',' STR    // a condition every point meets (Program::checks())
-//   + nextdecl   := 'next' NAME '=' expr     // the next value of a state, as 'def' NAME '=' expr
+//   + nextdecl   := 'next' NAME '=' expr     // the next value of a state
 //   + named      := 'out' NAME '=' expr      // an output, which is no definition
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
 //   + comment    := '#' { any } NEWLINE
@@ -114,24 +114,25 @@
 // `out def NAME(params)` is refused: an output is a value per point, not a
 // function, and there is no call site for it to take arguments from.
 //
-// STATE is a value per point that survives from one call to the next
-// (Program::state()). `state NAME = initial` declares it, and the definition of
-// the same name gives its next value; every reference to NAME -- including the
-// one in its own definition -- reads the value of the previous call, so all
-// states update as one parallel assignment. Made an output with `out def`, the
-// same name is state AND output: the running value is written along with every
-// call, and the consumer reads it at its own cadence. A maximum over time:
+// STATE is a value per point that survives from one call to the next (Program::state()).
+// `state NAME = initial` declares it, and `next NAME = e` gives its next value. Every reference to
+// NAME, also the one in e, reads the value of the previous call, so all states update as one
+// parallel assignment. A maximum over time, written with every call, where the consumer reads it
+// at its own cadence:
 //
 //     state pgv = 0.0
-//     out def pgv = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+//     def now = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+//     next pgv = now
+//     out pgv = now
 //
 // and one that restarts whenever a window counter advances:
 //
 //     state last = -1.0
 //     state peak = 0.0
-//     def fresh = lt(last, window)
-//     out def peak = select(fresh, v, max(peak, v))
-//     def last = window
+//     def now = select(lt(last, window), v, max(peak, v))
+//     next peak = now
+//     next last = window
+//     out peak = now
 //
 // A NAME IS OF ONE THING in a module: an input, a state, a definition, a dataset or an imported
 // module. The outputs have names of their own: `out v1 = e` makes no definition, so it may have

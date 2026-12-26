@@ -236,7 +236,8 @@ TEST_CASE("A slip rate script that cannot be used says why") {
   rejects("in t\n"
           "out def slip_strike = t\nout def slip_dip = t\nout def other = 1.0\n");
   // state
-  rejects("state s = 0.0\nout def s = s + 1.0\nout def slip_strike = s\nout def slip_dip = s\n");
+  rejects("state s = 0.0\ndef now = s + 1.0\nnext s = now\n"
+          "out s = now\nout def slip_strike = s\nout def slip_dip = s\n");
 }
 
 } // namespace seissol::unit_test

@@ -42,10 +42,11 @@ inline bool hasInput(const Program& program, const std::string& name) {
 
 TEST_SUITE("ExprState") {
 
-  TEST_CASE("a state is declared, updated by its definition and not an input") {
-    const Program program = compileSderivModule("in v1, v2\n"
-                                                "state pgv = 0.0\n"
-                                                "out def pgv = max(pgv, sqrt(v1*v1 + v2*v2))\n");
+  TEST_CASE("a state is declared, given its next value and not an input") {
+    const Program program = compileSderivModule(
+        "in v1, v2\n"
+        "state pgv = 0.0\n"
+        "def now = max(pgv, sqrt(v1*v1 + v2*v2))\nnext pgv = now\nout pgv = now\n");
     REQUIRE(program.state().size() == 1);
     CHECK(program.state()[0].name == "pgv");
     CHECK(program.state()[0].initial == 0.0);
@@ -57,11 +58,11 @@ TEST_SUITE("ExprState") {
     CHECK(hasInput(program, "v1"));
   }
 
-  TEST_CASE("a state updated by a plain definition is no output, and its reads are inputs") {
+  TEST_CASE("a state is no output by itself, and what its next value reads are inputs") {
     const Program program = compileSderivModule("in window, window2\n"
                                                 "state last = -1.0\n"
                                                 "out def fresh = lt(last, window)\n"
-                                                "def last = window2\n");
+                                                "next last = window2\n");
     REQUIRE(program.state().size() == 1);
     CHECK(program.state()[0].initial == -1.0);
     REQUIRE(program.outputs().size() == 1);
@@ -86,17 +87,27 @@ TEST_SUITE("ExprState") {
       CHECK(thrown);
     };
     rejects("state a = 0.0\nout def b = a\n", "never updated");
-    rejects("state a = 0.0\nstate a = 1.0\nout def a = a\n", "duplicate state");
-    rejects("state a = 0.0\ndef a(v) = v\nout def b = a(1.0)\n", "cannot take parameters");
+    rejects("state a = 0.0\nout def b = a\n", "its next value is `next a = ...`");
+    rejects("state a = 0.0\nstate a = 1.0\nnext a = a\nout u = a\n", "duplicate state");
+    rejects("state a = 0.0\nnext a = 1.0\nnext a = a\nout u = a\n",
+            "the next value of the state `a` is given twice");
+    rejects("next a = 1.0\nout u = 1.0\n", "`a` is none");
+    // a definition is something else, with parameters or without, an output or not
+    const std::string definition = "`a` is a state and a definition; the next value of a state is "
+                                   "`next a = ...`, and an output "
+                                   "of its name `out a = ...`";
+    rejects("state a = 0.0\ndef a = 1.0\nout b = a\n", definition);
+    rejects("state a = 0.0\nnext a = 1.0\nout def a = a\n", definition);
+    rejects("state a = 0.0\nnext a = 1.0\ndef a(v) = v\nout b = a(1.0)\n", definition);
     // a state may have the name of a function, which a call of the name still is
-    CHECK_NOTHROW(
-        static_cast<void>(compileSderivModule("state sqrt = 0.0\nout def sqrt = sqrt(4.0)\n")));
+    CHECK_NOTHROW(static_cast<void>(compileSderivModule(
+        "state sqrt = 0.0\ndef now = sqrt(4.0)\nnext sqrt = now\nout sqrt = now\n")));
   }
 
   TEST_CASE("a maximum over time is a state per point") {
-    const Program program = compileSderivModule(
-        "in v1, v2, v3\n"
-        "state pgv = 0.0\nout def pgv = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))\n");
+    const Program program = compileSderivModule("in v1, v2, v3\nstate pgv = 0.0\n"
+                                                "def now = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))\n"
+                                                "next pgv = now\nout pgv = now\n");
     constexpr std::size_t NumPoints = 6;
     constexpr std::size_t Calls = 5;
 
@@ -141,12 +152,13 @@ TEST_SUITE("ExprState") {
   TEST_CASE("a window maximum restarts itself through a stride-0 counter") {
     // The counter is a variable of the consumer, bound once as a stride-0 view: the next call
     // sees its new value without a rebind. The restart rule lives in the model.
-    const Program program = compileSderivModule("in window, v\n"
-                                                "state last = -1.0\n"
-                                                "state peak = 0.0\n"
-                                                "def fresh = lt(last, window)\n"
-                                                "out def peak = select(fresh, v, max(peak, v))\n"
-                                                "out def last = window\n");
+    const Program program = compileSderivModule(
+        "in window, v\n"
+        "state last = -1.0\n"
+        "state peak = 0.0\n"
+        "def fresh = lt(last, window)\n"
+        "def now_peak = select(fresh, v, max(peak, v))\nnext peak = now_peak\nout peak = now_peak\n"
+        "def now_last = window\nnext last = now_last\nout last = now_last\n");
     double window = 0.0;
     double v = 0.0;
     double peak = -1.0;
@@ -179,12 +191,13 @@ TEST_SUITE("ExprState") {
     // Two states, one of them updated by a plain definition, kept per cell of a gathered subset
     // of two layers whose bases move per call -- [state][point][simulation] in a cell, as a
     // solver's storage holds them -- against the same program with the states in the Binding.
-    const Program program = compileSderivModule("in v, w\n"
-                                                "state peak = -1.0\n"
-                                                "state total = 0.5\n"
-                                                "out def peak = max(peak, v)\n"
-                                                "out def ratio = total / (1.0 + abs(peak))\n"
-                                                "def total = total + v * w\n");
+    const Program program =
+        compileSderivModule("in v, w\n"
+                            "state peak = -1.0\n"
+                            "state total = 0.5\n"
+                            "def now = max(peak, v)\nnext peak = now\nout peak = now\n"
+                            "out def ratio = total / (1.0 + abs(peak))\n"
+                            "next total = total + v * w\n");
     constexpr std::size_t Rows = 3;
     constexpr std::size_t States = 2;
     constexpr std::size_t Simulations = 2;
@@ -309,8 +322,8 @@ TEST_SUITE("ExprState") {
   }
 
   TEST_CASE("a state kept by the table is checked") {
-    const Program program =
-        compileSderivModule("in v\nstate peak = 0.0\nout def peak = max(peak, v)\n");
+    const Program program = compileSderivModule(
+        "in v\nstate peak = 0.0\ndef now = max(peak, v)\nnext peak = now\nout peak = now\n");
     std::vector<double> v(4);
     std::vector<double> peak(4);
     std::vector<double> storage(8);
@@ -347,30 +360,38 @@ TEST_SUITE("ExprState") {
     const auto of = [](const std::string& text) {
       return stateFingerprintText(compileSderivModule(text));
     };
-    const std::string base = of("in v1, dt, v2\n"
-                                "state u = 0.0\nout def u = u + v1 * dt\nout def w = 2.0 * v2\n");
+    const std::string base = of(
+        "in v1, dt, v2\n"
+        "state u = 0.0\ndef now = u + v1 * dt\nnext u = now\nout u = now\nout def w = 2.0 * v2\n");
     CHECK(base.size() == 16);
     // another output, inputs in another order, comments: the same state
-    CHECK(of("in v3, v2, v1, dt\n"
-             "state u = 0.0\nout def w = 3.0 * v3 + v2\nout def u = u + v1 * dt\n") == base);
-    CHECK(of("in v1, dt\n"
-             "# the displacement\n\nstate u = 0.0\n# summed\nout def u = u + v1 * dt\n") == base);
+    CHECK(of("in v3, v2, v1, dt\nstate u = 0.0\n"
+             "out def w = 3.0 * v3 + v2\ndef now = u + v1 * dt\n"
+             "next u = now\nout u = now\n") == base);
+    CHECK(of("in v1, dt\n# the displacement\n\nstate u = 0.0\n# summed\n"
+             "def now = u + v1 * dt\nnext u = now\nout u = now\n") == base);
     // another quantity, initial value, update or name: another state
-    CHECK(of("in v2, dt\nstate u = 0.0\nout def u = u + v2 * dt\n") != base);
-    CHECK(of("in v1, dt\nstate u = 1.0\nout def u = u + v1 * dt\n") != base);
-    CHECK(of("in v1, dt\nstate u = 0.0\nout def u = u + 2.0 * v1 * dt\n") != base);
-    CHECK(of("in v1, dt\nstate s = 0.0\nout def s = s + v1 * dt\n") != base);
+    CHECK(of("in v2, dt\nstate u = 0.0\ndef now = u + v2 * dt\nnext u = now\nout u = now\n") !=
+          base);
+    CHECK(of("in v1, dt\nstate u = 1.0\ndef now = u + v1 * dt\nnext u = now\nout u = now\n") !=
+          base);
+    CHECK(
+        of("in v1, dt\nstate u = 0.0\ndef now = u + 2.0 * v1 * dt\nnext u = now\nout u = now\n") !=
+        base);
+    CHECK(of("in v1, dt\nstate s = 0.0\ndef now = s + v1 * dt\nnext s = now\nout s = now\n") !=
+          base);
     // a state that another one reads belongs to it
-    const std::string two =
-        of("in v1\nstate a = 0.0\nstate b = 0.0\nout def a = a + b\ndef b = v1\n");
-    CHECK(two != of("in v2\nstate a = 0.0\nstate b = 0.0\nout def a = a + b\ndef b = v2\n"));
+    const std::string two = of("in v1\nstate a = 0.0\nstate b = 0.0\ndef now = a + b\n"
+                               "next a = now\nout a = now\nnext b = v1\n");
+    CHECK(two != of("in v2\nstate a = 0.0\nstate b = 0.0\ndef now = a + b\n"
+                    "next a = now\nout a = now\nnext b = v2\n"));
     CHECK(of("in v2\nout def w = 2.0 * v2\n").empty());
   }
 
   TEST_CASE("what a state depends on, as a program and in the normal form") {
-    const Program program = compileSderivModule(
-        "in v1, v2\n"
-        "state pgv = 0.0\nout def pgv = max(pgv, abs(v1))\nout def w = 2.0 * v2\n");
+    const Program program =
+        compileSderivModule("in v1, v2\nstate pgv = 0.0\ndef now = max(pgv, abs(v1))\n"
+                            "next pgv = now\nout pgv = now\nout def w = 2.0 * v2\n");
     const Program part = stateOf(program);
     CHECK(part.outputs().empty());
     REQUIRE(part.state().size() == 1);
@@ -392,10 +413,10 @@ TEST_SUITE("ExprState") {
                             "def angles = motion.angles(8)\n"
                             "state peak = [0 for k in angles]\n"
                             "def now = max(peak, motion.rotated(v1, v2, angles))\n"
-                            "def peak = now\n"
+                            "next peak = now\n"
                             "state f = 0.0\n"
                             "def g = f + v1 * dt\n"
-                            "def f = g\n"
+                            "next f = g\n"
                             "out def rotd50 = motion.rotd50(now)\n"
                             "out def rotd100 = max(now)\n"
                             "out def sum = 2.0 * g + v2\n");
@@ -480,9 +501,10 @@ TEST_SUITE("ExprState") {
     }
 
     // an output that reads the previous value of a state cannot wait for the write
-    CHECK_FALSE(outputsOfStates(compileSderivModule("in v1\n"
-                                                    "state s = 0.0\nout def s = s + v1\n"
-                                                    "out def before = 2.0 * s\n"))
+    CHECK_FALSE(outputsOfStates(compileSderivModule(
+                                    "in v1\n"
+                                    "state s = 0.0\ndef now = s + v1\nnext s = now\nout s = now\n"
+                                    "out def before = 2.0 * s\n"))
                     .has_value());
     // without state, there is nothing to stage
     CHECK_FALSE(outputsOfStates(compileSderivModule("in v1\nout def u = 2.0 * v1\n")).has_value());

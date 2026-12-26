@@ -79,9 +79,9 @@ bool evaluate(const std::string& source,
 TEST_SUITE("ExprTypes") {
 
   TEST_CASE("conversions and typed states parse, and type the program") {
-    const Program program = compileSderivModule(
-        "in x\n"
-        "state f64 s = 0.0\nout def s = s + f64(x) * 2.0\nout def u = real(s) * x\n");
+    const Program program =
+        compileSderivModule("in x\nstate f64 s = 0.0\ndef now = s + f64(x) * 2.0\n"
+                            "next s = now\nout s = now\nout def u = real(s) * x\n");
     REQUIRE(program.state().size() == 1);
     CHECK(program.state()[0].type == ValueType::F64);
 
@@ -103,7 +103,8 @@ TEST_SUITE("ExprTypes") {
   }
 
   TEST_CASE("a program without conversions moves its data in its compute type") {
-    Program program = compileSderivModule("in x\nstate s = 0.0\nout def s = s + x\n");
+    Program program =
+        compileSderivModule("in x\nstate s = 0.0\ndef now = s + x\nnext s = now\nout s = now\n");
     program.setComputeType(ComputeType::F32);
     CHECK(dataType(program) == ComputeType::F32);
     const LoweredProgram lowered = lower(program);
@@ -157,8 +158,8 @@ TEST_SUITE("ExprTypes") {
     CHECK(errorOf("in x\nout def u = select(lt(f64(x), 1.0), x, 2.0)\n").find("are f64 and real") !=
           std::string::npos);
     CHECK(errorOf("in x\nout def u = select(real(lt(f64(x), 1.0)), x, 2.0)\n").empty());
-    CHECK(errorOf("in x\nstate f64 s = 0.0\nout def s = x\n").find("the state `s` is f64") !=
-          std::string::npos);
+    CHECK(errorOf("in x\nstate f64 s = 0.0\ndef now = x\nnext s = now\nout s = now\n")
+              .find("the state `s` is f64") != std::string::npos);
     CHECK(errorOf("state f16 s = 0.0\nout def s = s\n").find("no type of a state") !=
           std::string::npos);
     // a definition of the name of a conversion is read where the name is, the conversion called
@@ -202,20 +203,21 @@ TEST_SUITE("ExprTypes") {
       CAPTURE(static_cast<int>(backend));
       std::vector<double> wide;
       std::vector<double> narrow;
-      const bool ran = evaluate("in x\nstate f64 s = 0.0\nout def s = s + f64(x)\n",
-                                ComputeType::F32,
-                                x,
-                                t,
-                                10,
-                                backend,
-                                wide) &&
-                       evaluate("in x\nstate s = 0.0\nout def s = s + x\n",
-                                ComputeType::F32,
-                                x,
-                                t,
-                                10,
-                                backend,
-                                narrow);
+      const bool ran =
+          evaluate("in x\nstate f64 s = 0.0\ndef now = s + f64(x)\nnext s = now\nout s = now\n",
+                   ComputeType::F32,
+                   x,
+                   t,
+                   10,
+                   backend,
+                   wide) &&
+          evaluate("in x\nstate s = 0.0\ndef now = s + x\nnext s = now\nout s = now\n",
+                   ComputeType::F32,
+                   x,
+                   t,
+                   10,
+                   backend,
+                   narrow);
       if (!ran) {
         WARN_MESSAGE(ran, "the backend fell back");
         continue;

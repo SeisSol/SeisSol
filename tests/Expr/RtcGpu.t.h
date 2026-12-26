@@ -1247,10 +1247,11 @@ TEST_SUITE("ExprRtcGpu") {
     // GpuLayout::indirect: the image of the fields that stay from call to call where the kernel
     // runs (host memory here), and the values of the uniform inputs, first and count by value --
     // with a state, outputs and a uniform input, over three calls
-    const Program program = compileSderivModule("in x, t, y\n"
-                                                "state peak = -1.0\n"
-                                                "out def peak = max(peak, x * t)\n"
-                                                "out def u = y - t\n");
+    const Program program =
+        compileSderivModule("in x, t, y\n"
+                            "state peak = -1.0\n"
+                            "def now = max(peak, x * t)\nnext peak = now\nout peak = now\n"
+                            "out def u = y - t\n");
     constexpr std::size_t NumPoints = 6;
     std::vector<double> x(NumPoints);
     std::vector<double> y(NumPoints);
@@ -1368,12 +1369,13 @@ TEST_SUITE("ExprRtcGpu") {
     // Compiled for the host and called through GpuArguments: the state descriptors in the
     // argument block, a gathered subset of cells, and a non-zero initial value, which a state the
     // kernel kept itself could not have.
-    const Program program = compileSderivModule("in x, y\n"
-                                                "state peak = -1.0\n"
-                                                "state total = 0.5\n"
-                                                "out def peak = max(peak, x)\n"
-                                                "out def ratio = total / (1.0 + abs(peak))\n"
-                                                "def total = total + x * y\n");
+    const Program program =
+        compileSderivModule("in x, y\n"
+                            "state peak = -1.0\n"
+                            "state total = 0.5\n"
+                            "def now = max(peak, x)\nnext peak = now\nout peak = now\n"
+                            "out def ratio = total / (1.0 + abs(peak))\n"
+                            "next total = total + x * y\n");
     constexpr std::size_t Rows = 2;
     constexpr std::size_t NumPoints = 3 * Rows;
     constexpr std::size_t CellValues = 2 * Rows;
@@ -1762,9 +1764,9 @@ TEST_SUITE("ExprRtcGpu") {
     // contraction, in both compute types: every form the argument block and the accessors take.
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       Program program =
-          compileSderivModule("in v, t, j, x, y\n"
-                              "state s = 0.0\nout def s = s + v * t\nout def u = 2.0 * v - "
-                              "j * x\nout def w = y * t\n");
+          compileSderivModule("in v, t, j, x, y\nstate s = 0.0\ndef now = s + v * t\n"
+                              "next s = now\nout s = now\nout def u = 2.0 * v - j * x\n"
+                              "out def w = y * t\n");
       program.setComputeType(computeType);
       const auto matrix = program.internMatrix("proj", MatrixShape{2, 3, 4});
       const auto v = program.internBlock("v", 3);

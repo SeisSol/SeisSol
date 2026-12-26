@@ -231,7 +231,7 @@ A program without state is evaluated when the output is written. A program with 
 every time step of the cells, on the CPU and on a GPU, where it runs with its state in the memory
 of the GPU, so that e.g. a maximum over time does not miss what happens between two outputs. Where
 its outputs read the states only through their next values -- as ``rotd50 = motion.rotd50(now)``
-does, of ``def peak = now`` --, a step only updates the states, and the outputs are computed when
+does, of ``next peak = now`` --, a step only updates the states, and the outputs are computed when
 they are written, from the states the last step left: the same values, without the cost of a median
 over the angles at every step:
 
@@ -240,10 +240,14 @@ over the angles at every step:
    # pgv.sderiv
    in v1, v2, v3, dx_v1, dy_v2, dz_v3, int_v1, dt
    state pgv = 0.0
-   out def pgv = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+   def peak = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
+   next pgv = peak
+   out pgv = peak
    # the displacement, summed over the time steps
    state u1 = 0.0
-   out def u1 = u1 + v1 * dt
+   def displacement = u1 + v1 * dt
+   next u1 = displacement
+   out u1 = displacement
    # the displacement, from the time integral of the solver
    out def u1int = int_v1
    out def divv = dx_v1 + dy_v2 + dz_v3

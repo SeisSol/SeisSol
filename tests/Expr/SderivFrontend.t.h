@@ -175,22 +175,23 @@ TEST_SUITE("SderivFrontend") {
   TEST_CASE("the full language writes where its definitions, states and outputs come from") {
     SderivOptions options;
     options.file = "model.sderiv";
-    const auto program = compileSderivModule("in v\n"
-                                             "def a = v * v\n"
-                                             "state peak = 0.0\n"
-                                             "out def peak = max(peak, a)\n"
-                                             "check le(0, v), \"v is not negative\"\n"
-                                             "out def b = sqrt(a) + 1\n",
-                                             options);
+    const auto program =
+        compileSderivModule("in v\n"
+                            "def a = v * v\n"
+                            "state peak = 0.0\n"
+                            "def now = max(peak, a)\nnext peak = now\nout peak = now\n"
+                            "check le(0, v), \"v is not negative\"\n"
+                            "out def b = sqrt(a) + 1\n",
+                            options);
     const std::string printed = printCore(program);
     CAPTURE(printed);
     // the definition of a, the state, the outputs and the condition of the check, each where its
     // construct starts: at `def`, `state`, the `def` of `out def`, and the condition
     CHECK(printed.find("meta line = \"t0\", \"model.sderiv\", 2, 1\n") != std::string::npos);
     CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 3, 1\n") != std::string::npos);
-    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 4, 5\n") != std::string::npos);
-    CHECK(printed.find("meta line = \"b\", \"model.sderiv\", 6, 5\n") != std::string::npos);
-    CHECK(printed.find("\"model.sderiv\", 5, 7\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 6, 5\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"b\", \"model.sderiv\", 8, 5\n") != std::string::npos);
+    CHECK(printed.find("\"model.sderiv\", 7, 7\n") != std::string::npos);
     const auto b = std::find_if(program.outputs().begin(),
                                 program.outputs().end(),
                                 [](const auto& output) { return output.name == "b"; });
@@ -198,7 +199,7 @@ TEST_SUITE("SderivFrontend") {
     const auto positions =
         program.sourcesOfOutput(static_cast<std::size_t>(b - program.outputs().begin()));
     REQUIRE(!positions.empty());
-    CHECK(positions.front().text() == "model.sderiv:6:5");
+    CHECK(positions.front().text() == "model.sderiv:8:5");
     // the normal form keeps them
     CHECK(printCore(loadCore(printed, "")) == printed);
   }
@@ -790,7 +791,7 @@ TEST_SUITE("SderivFrontend") {
         "out def b = sum([i * i for i in range(4)])\n"
         "out def c = [[r[j] for r in m] for j in range(2)][1][0]\n"
         "state peak = {v = [0, 0], n = 0}\n"
-        "def peak = {v = [max(peak.v[0], x), max(peak.v[1], y)], n = peak.n + 1}\n"
+        "next peak = {v = [max(peak.v[0], x), max(peak.v[1], y)], n = peak.n + 1}\n"
         "out def p = peak.v[1] + peak.n\n");
     std::vector<std::string> states;
     for (const auto& state : program.state()) {
@@ -813,7 +814,7 @@ TEST_SUITE("SderivFrontend") {
     // the next value has the shape of the initial one
     bool thrown = false;
     try {
-      static_cast<void>(compileSderivModule("state s = [0, 0]\ndef s = [1]\nout def r = s[0]\n"));
+      static_cast<void>(compileSderivModule("state s = [0, 0]\nnext s = [1]\nout def r = s[0]\n"));
     } catch (const SderivError& error) {
       thrown = true;
       CHECK(std::string(error.what())
@@ -960,7 +961,7 @@ TEST_SUITE("SderivFrontend") {
                                             "def angles = m.angles(180)\n"
                                             "state peak = [0 for t in angles]\n"
                                             "def now = max(peak, m.rotated(v1, v2, angles))\n"
-                                            "def peak = now\n"
+                                            "next peak = now\n"
                                             "out def rotd100 = max(now)\n");
     CHECK(motion.state().size() == 180);
     std::vector<double> states(180, 0.0);

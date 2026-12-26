@@ -452,8 +452,6 @@ struct GridDeclaration {
   }
 };
 
-// A value kept per point across calls. Its next value is the definition of the same name, and
-// every reference to the name reads the value from the previous call.
 // The initial value of a state: a number, or a record or an array of them, which make a state of
 // the program per number (`s[0]`, `s.v`).
 struct InitialValue {
@@ -464,6 +462,8 @@ struct InitialValue {
   std::vector<InitialValue> items;
 };
 
+// `state s = e`: a value kept per point across calls. `next s = e` gives its next value, and every
+// other reference to the name reads the value from the previous call.
 struct StateDeclaration {
   std::string name;
   /// its initial value, an expression of numbers the program fixes (Lowering::initializeStates())
@@ -482,8 +482,9 @@ struct InputDeclaration {
   int position{0};
 };
 
-// `out v = e`: an output of the name v, which is no definition, as the core format has it.
-struct NamedOutput {
+// `out v = e`, an output of the name v, which is no definition, or `next s = e`, the next value of
+// the state s: as the core format has them.
+struct NamedValue {
   std::string name;
   SurfaceId value{-1};
   int position{0};
@@ -510,14 +511,14 @@ struct ParsedProgram {
   // `out e`: expressions whose records give an output per field
   std::vector<SurfaceId> spreads;
   // `out v = e`
-  std::vector<NamedOutput> named;
+  std::vector<NamedValue> named;
   // the outputs in the order of the source: an `out def` (an index of `exports`), an `out e` (one
   // of `spreads`) or an `out v = e` (one of `named`)
   std::vector<std::pair<OutputKind, std::size_t>> outputOrder;
   // `in x, y`: the inputs of the module, in their order
   std::vector<InputDeclaration> inputs;
-  // `next s = e`, which is `def s = e` of a state s: the names, and where
-  std::vector<std::pair<std::string, int>> nexts;
+  // `next s = e`: the next values of the states
+  std::vector<NamedValue> nexts;
   // `meta`, the lines of provenance before the declarations
   std::vector<MetaDeclaration> meta;
   std::vector<GridDeclaration> grids;
@@ -631,16 +632,12 @@ class Parser {
         continue;
       }
       if (peek().kind == TokenKind::Next) {
-        // `next s = e`: the next value of the state s, as `def s = e`
-        SurfaceNode node;
-        node.kind = SurfaceKind::Def;
-        node.position = peek().position;
+        // `next s = e`: the next value of the state s
+        const int position = peek().position;
         eat(TokenKind::Next);
-        node.text = eat(TokenKind::Name).value;
+        const std::string name = eat(TokenKind::Name).value;
         eat(TokenKind::Op, "=");
-        node.a = expression();
-        parsed.nexts.emplace_back(node.text, node.position);
-        parsed.defs.push_back(arena_.add(std::move(node)));
+        parsed.nexts.push_back(NamedValue{name, expression(), position});
         continue;
       }
       if (peek().kind == TokenKind::Import) {
@@ -707,7 +704,7 @@ class Parser {
           const Token& output = next();
           eat(TokenKind::Op, "=");
           parsed.outputOrder.emplace_back(OutputKind::Named, parsed.named.size());
-          parsed.named.push_back(NamedOutput{output.value, expression(), output.position});
+          parsed.named.push_back(NamedValue{output.value, expression(), output.position});
           continue;
         }
         // `out e`: the fields of a record, each an output of its name
@@ -1057,8 +1054,8 @@ class Parser {
     return list;
   }
 
-  // 'state' [TYPE] NAME '=' ['-'] NUM -- the initial value is a literal: it is set before any
-  // point has been seen, so there is nothing for an expression to read. TYPE is f64, f32 or real.
+  // 'state' [TYPE] NAME '=' expr -- the initial value is set before any point has been seen, so the
+  // program fixes it (Lowering::initialOf()). TYPE is f64, f32 or real.
   StateDeclaration stateDeclaration() {
     StateDeclaration state;
     state.position = peek().position;
@@ -1911,14 +1908,12 @@ class Lowering {
     return numberOf(surface_[id], definitionValue(surface_[id], empty), what);
   }
 
-  /// The numbers of the value of the definition `id` without parameters, which has the shape of
-  /// `shape`, in the order of leafNames(); `what` it is, for a message.
+  /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
+  /// of leafNames(); `what` it is, for a message.
   std::vector<NodeId>
       leavesOfShape(SurfaceId id, const InitialValue& shape, const std::string& what) {
-    Environment empty;
-    const Value value = definitionValue(surface_[id], empty);
     std::vector<NodeId> leaves;
-    collectLeaves(surface_[id], value, shape, what, leaves);
+    collectLeaves(surface_[id], lowerValue(id), shape, what, leaves);
     return leaves;
   }
 
@@ -3617,8 +3612,8 @@ void compileModules(const std::string& source,
     }
   }
 
-  // Every state needs exactly one definition of the same name, its next value; and a state name
-  // must not be anything else a name can resolve to.
+  // Every state has one next value; and a state name must not be anything else a name can resolve
+  // to.
   std::set<std::string> stateNames;
   for (const auto& state : parsed.states) {
     if (!stateNames.insert(state.name).second) {
@@ -3629,27 +3624,34 @@ void compileModules(const std::string& source,
                         "the state `" + state.name + "` has the name of a dataset component",
                         state.position);
     }
-    if (defNames.count(state.name) == 0) {
-      throw SderivError("state",
-                        "the state `" + state.name +
-                            "` is never updated; define its next value "
-                            "with `def " +
-                            state.name + " = ...` or `out def " + state.name + " = ...`",
-                        state.position);
-    }
   }
   for (const SurfaceId id : parsed.defs) {
-    if (stateNames.count(surface[id].text) != 0 && !surface[id].params.empty()) {
+    if (const auto& name = surface[id].text; stateNames.count(name) != 0) {
       throw SderivError("state",
-                        "the next value of the state `" + surface[id].text +
-                            "` cannot take parameters",
+                        "`" + name +
+                            "` is a state and a definition; the next value of a state is `next " +
+                            name + " = ...`, and an output of its name `out " + name + " = ...`",
                         surface[id].position);
     }
   }
-  for (const auto& [name, position] : parsed.nexts) {
-    if (stateNames.count(name) == 0) {
+  std::map<std::string, SurfaceId> nextValues;
+  for (const auto& next : parsed.nexts) {
+    if (stateNames.count(next.name) == 0) {
+      throw SderivError("state",
+                        "`next` gives the next value of a state, and `" + next.name + "` is none",
+                        next.position);
+    }
+    if (!nextValues.emplace(next.name, next.value).second) {
       throw SderivError(
-          "state", "`next` gives the next value of a state, and `" + name + "` is none", position);
+          "state", "the next value of the state `" + next.name + "` is given twice", next.position);
+    }
+  }
+  for (const auto& state : parsed.states) {
+    if (nextValues.count(state.name) == 0) {
+      throw SderivError("state",
+                        "the state `" + state.name +
+                            "` is never updated; its next value is `next " + state.name + " = ...`",
+                        state.position);
     }
   }
 
@@ -3765,6 +3767,9 @@ void compileModules(const std::string& source,
   for (const auto& output : parsed.named) {
     computed.push_back(output.value);
   }
+  for (const auto& next : parsed.nexts) {
+    computed.push_back(next.value);
+  }
   for (const auto& check : parsed.checks) {
     computed.push_back(check.first);
   }
@@ -3774,11 +3779,6 @@ void compileModules(const std::string& source,
     lowering.resolveNames(expressions);
   }
   computed.insert(computed.end(), parsed.exports.begin(), parsed.exports.end());
-  for (const SurfaceId id : parsed.defs) {
-    if (stateNames.count(surface[id].text) != 0) {
-      computed.push_back(id);
-    }
-  }
   lowering.prepare(initials);
   lowering.initializeStates();
   lowering.prepare(computed);
@@ -3789,7 +3789,7 @@ void compileModules(const std::string& source,
   for (const auto& [kind, index] : parsed.outputOrder) {
     if (kind == OutputKind::Named) {
       // `out v = e`: an output, no definition
-      const NamedOutput& output = parsed.named[index];
+      const NamedValue& output = parsed.named[index];
       roots.emplace_back(output.name,
                          lowering.lower(output.value, "the output `" + output.name + "`"));
       rootPositions.push_back(output.position);
@@ -3835,26 +3835,15 @@ void compileModules(const std::string& source,
   };
   std::vector<StateLeaf> stateLeaves;
   for (const auto& state : parsed.states) {
-    for (const SurfaceId id : parsed.defs) {
-      if (surface[id].text != state.name) {
-        continue;
-      }
-      const std::string what = "the next value of the state `" + state.name + "`";
-      const InitialValue& initial = lowering.initialOfState(state.name);
-      std::vector<std::string> names;
-      leafNames(initial, state.name, names);
-      std::vector<double> initials;
-      leafNumbers(initial, initials);
-      std::vector<NodeId> nexts;
-      if (initial.shape == InitialValue::Shape::Number) {
-        nexts.push_back(lowering.lowerDefinition(id, what));
-      } else {
-        nexts = lowering.leavesOfShape(id, initial, what);
-      }
-      for (std::size_t i = 0; i < names.size(); ++i) {
-        stateLeaves.push_back(
-            StateLeaf{names[i], initials[i], nexts[i], state.type, state.position});
-      }
+    const InitialValue& initial = lowering.initialOfState(state.name);
+    std::vector<std::string> names;
+    leafNames(initial, state.name, names);
+    std::vector<double> numbers;
+    leafNumbers(initial, numbers);
+    const auto nexts = lowering.leavesOfShape(
+        nextValues.at(state.name), initial, "the next value of the state `" + state.name + "`");
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      stateLeaves.push_back(StateLeaf{names[i], numbers[i], nexts[i], state.type, state.position});
     }
   }
   // and those of the checks
