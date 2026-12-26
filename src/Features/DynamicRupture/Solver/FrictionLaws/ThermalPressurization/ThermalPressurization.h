@@ -37,6 +37,9 @@ struct FluidPressureStep {
 };
 
 /**
+ * The thermal pressurization: the heat of the slip raises the pressure of the pore fluid at the
+ * fault, and with that, lowers its strength.
+ *
  * We follow Noda&Lapusta (2010) doi:10.1029/2010JB007780.
  * Define: \f$p, T\f$ pressure and temperature, \f$\Pi, \Theta\f$ fourier transform of pressure and
  * temperature respectively, \f$\Sigma = \Pi + \Lambda^\prime \Theta\f$. We solve equations (6) and

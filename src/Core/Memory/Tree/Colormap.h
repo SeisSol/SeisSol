@@ -189,15 +189,11 @@ struct LayerIdentifier {
   }
 };
 
-// NOTE: keep the ordering like this until we merge #1411. Otherwise, there will be a data layout
-// mismatch with the LtsLayout class.
+// NOTE: the order of the parts of the identifier is the one of the layers in memory (the later
+// parts vary slower): all layers of a configuration, and in them those of a time cluster, lie next
+// to each other.
 using LTSColorMap =
     ColorMap<LayerIdentifier, EnumLayer<HaloType>, EnumLayer<std::size_t>, EnumLayer<ConfigId>>;
-
-// to get a full layer representation (including Copy, Ghost, Interior), do
-// ColorMap<EnumLayer<SupportedConfigs>, RangeLayer, EnumLayer<LayerType>> to also take into account
-// different devices etc. (e.g. to get a single-process-per-node representation), define an enum
-// of the device types, and use an EnumLayer.
 
 } // namespace seissol::initializer
 #endif // SEISSOL_SRC_CORE_MEMORY_TREE_COLORMAP_H_

@@ -257,8 +257,10 @@ Output
 Two further variables are, for historic reasons, named ``XDMFWRITER``; they are
 also accepted with a ``SEISSOL_IO_`` prefix, which is the name to use:
 
-* ``XDMFWRITER_ALIGNMENT``: how far the bulk data of an output is aligned in the
-  file. A bulk write straddling a stripe boundary makes more than one storage
+* ``XDMFWRITER_ALIGNMENT``: how far the bulk data of an output is aligned in an
+  HDF5 file (in the flat binary files of an Xdmf output, the steps follow each
+  other without gaps). A bulk
+  write straddling a stripe boundary makes more than one storage
   target take part in a single write, which serializes them; what the right
   value is depends on the file system, so there is no default.
 * ``XDMFWRITER_BLOCK_SIZE``: no longer read. The previous writer gathered the data

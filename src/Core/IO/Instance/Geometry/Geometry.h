@@ -76,10 +76,11 @@ inline WriterGroup supportedWriterGroup(std::optional<WriterGroup> requested,
     return requested.value_or(WriterGroup::Monolith);
   }
   if (requested.value_or(WriterGroup::FullSnapshot) != WriterGroup::FullSnapshot) {
-    logWarning() << "The" << name
-                 << "output is written as Xdmf, which holds one step per file and references the "
-                    "unchanging parts from each of them. Its time series setting is ignored; set a "
-                    "vtkorder for this output to write VTKHDF, which can hold one.";
+    logWarning()
+        << "The" << name
+        << "output is written as Xdmf, whose files hold all steps and the unchanging parts "
+           "once. Its time series setting is ignored; set a vtkorder for this output to "
+           "write VTKHDF, which leaves the choice.";
   }
   return WriterGroup::FullSnapshot;
 }

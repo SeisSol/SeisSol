@@ -30,8 +30,8 @@ struct LocalTmp {
   alignas(Alignment) std::array<
       real,
       tensor::averageNormalDisplacement<Cfg>::size()> nodalAvgDisplacements[Cell::NumFaces]{};
-  explicit LocalTmp(double graviationalAcceleration)
-      : gravitationalFreeSurfaceBc(graviationalAcceleration) {};
+  explicit LocalTmp(double gravitationalAcceleration)
+      : gravitationalFreeSurfaceBc(gravitationalAcceleration) {};
 };
 } // namespace seissol::kernels
 

@@ -62,8 +62,7 @@ enum class Direction : std::uint8_t { In, Out, InOut };
 /// Only the view forms can fill this in: bindView and bindMemberView are both
 /// `base + index * byteStride + byteOffset` once the element type is erased,
 /// and bindConstant is the same with a stride of zero. bindComputed cannot,
-/// which is exactly what makes it the form that disqualifies a program from the
-/// device path -- see makeKernel.
+/// which is exactly what makes it the form that keeps a program from the device.
 struct StridedView {
   void* base{nullptr}; // const-ness is carried by DataEntry::direction
   std::size_t byteStride{0};
@@ -100,7 +99,7 @@ struct StridedView {
 };
 
 /// A vector of coefficients per cell, for one named quantity -- what a contraction
-/// (expr::Kind::Contract) reads instead of a column. Coefficient m of cell c lies at
+/// reads instead of a column. Coefficient m of cell c lies at
 ///   base + index(c) * cellStride + m * modeStride   (in bytes),
 /// with index(c) = cellIndex[c] if given and c otherwise; the cells are those of the point set,
 /// point p belonging to cell p / pointsPerCell.
@@ -406,8 +405,8 @@ class DataTable {
   /// onto a copy the table holds, so that a table that merely names a constant
   /// (such as `sim`) can still reach a device kernel, which bindComputed, with
   /// no address arithmetic behind it, cannot. For a value that changes from
-  /// call to call, pass its address as the base of the call (KernelArgs::inputs):
-  /// the view is uniform, so a device kernel takes the value by value.
+  /// call to call, pass its address as the base of the call: the view is
+  /// uniform, so a device kernel takes the value by value.
   template <typename T>
   void bindConstant(std::string name, const T& value) {
     auto held = std::make_shared<T>(value);
