@@ -1094,8 +1094,10 @@ class Parser {
     // A definition without parameters may take the name of a constant or a function: where the
     // name is read, it is the definition, and where it is called, the function -- as in the core
     // format, whose names of operations are no reserved words. One with parameters may not, as a
-    // call of the name would be the definition, and the function out of reach.
-    if (!node.params.empty() && (Constants.count(name) != 0 || isFunction(name))) {
+    // call of the name would be the definition, and the function out of reach. It may hide a
+    // function of arrays, though: `sum` and `norm` are names a script may well have.
+    if (!node.params.empty() && (Constants.count(name) != 0 || isFunction(name) ||
+                                 SwappedComparisons.count(name) != 0 || name == "lnot")) {
       throw SderivError("parse",
                         "the definition `" + name +
                             "` takes parameters and has the name of a constant or function",

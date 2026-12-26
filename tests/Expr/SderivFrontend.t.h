@@ -1239,8 +1239,10 @@ out def b = y
                           {3.0},
                           1) == std::vector<double>{3.0});
     // one with parameters may not: a call would no longer reach the function
-    mustReject("def exp(v) = v\nout def u = exp(1)\n", "`exp`");
-    mustReject("def pi(v) = v\nout def u = pi(1)\n", "`pi`");
+    for (const std::string name : {"exp", "pi", "f32", "select", "lt", "gt", "ge", "lnot"}) {
+      mustReject("def " + name + "(v) = v\nout def u = " + name + "(1)\n",
+                 "the definition `" + name + "` takes parameters and has the name");
+    }
   }
 
   TEST_CASE("a definition that reads itself is an error, not a recursion") {
