@@ -278,6 +278,8 @@ The ``&CubeGenerator`` section describes the box:
   cubeZ = 10
   cubeS = 100             ! the extent of the box along all axes ...
   cubeSx = 100            ! ... or along each of them
+  cubeSy = 100
+  cubeSz = 100
   cubeTx = 0              ! the center of the box
   cubeTy = 0
   cubeTz = 0
