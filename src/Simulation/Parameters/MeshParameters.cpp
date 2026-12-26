@@ -54,12 +54,12 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
     return Eigen::Vector3d(raw.data());
   };
   const Eigen::Vector3d displacement =
-      reader->readWithDefaultConverted("displacement", defaults.displacement, toVector);
+      reader->readWithDefaultConverted("displacement", defaults.transform.displacement, toVector);
   // the scaling matrix, row by row
   Eigen::Matrix3d scaling;
   Eigen::Index row = 0;
   for (const auto* field : {"scalingmatrixx", "scalingmatrixy", "scalingmatrixz"}) {
-    const Eigen::Vector3d defaultRow = defaults.scaling.row(row).transpose();
+    const Eigen::Vector3d defaultRow = defaults.transform.scaling.row(row).transpose();
     scaling.row(row) = reader->readWithDefaultConverted(field, defaultRow, toVector).transpose();
     ++row;
   }
@@ -79,7 +79,6 @@ MeshParameters readMeshParameters(ParameterReader* baseReader) {
                         .meshFileName = meshFileName,
                         .partitioningLib = partitioningLib,
                         .faceMapFile = faceMap,
-                        .displacement = displacement,
-                        .scaling = scaling};
+                        .transform = {.displacement = displacement, .scaling = scaling}};
 }
 } // namespace seissol::initializer::parameters

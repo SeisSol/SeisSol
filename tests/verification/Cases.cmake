@@ -46,6 +46,22 @@ seissol_add_minitest(
     ACTIVITY "v1:1e-12"
     LABELS "smoke;threads")
 
+# The mesh of box48 in other units and at another place, which the displacement and the scaling
+# of the mesh put right, for the time steps of the cells as well.
+seissol_add_minitest(
+    NAME smoke-box48-scaled
+    MESH box48-small
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "MeshNml.Displacement=0.5 -0.25 1.0"
+        "MeshNml.ScalingMatrixX=1024 0 0"
+        "MeshNml.ScalingMatrixY=0 1024 0"
+        "MeshNml.ScalingMatrixZ=0 0 1024"
+    ACTIVITY "v1:1e-12"
+    NO_SNAPSHOT
+    LABELS smoke)
+
 # The task graph on the host, through two epochs (the receivers write after 10 of the 20 steps),
 # whose halo exchange runs in detached tasks. With a single thread per rank, each epoch is a
 # parallel region of one thread; the OpenMP runtimes of LLVM and Intel lose count of the tasks
@@ -311,6 +327,13 @@ seissol_add_comparison(
     CANDIDATE smoke-box48-threads4
     TOLERANCE 0
     LABELS "bitwise;threads")
+
+seissol_add_comparison(
+    NAME bitwise-box48-scaled
+    REFERENCE smoke-box48
+    CANDIDATE smoke-box48-scaled
+    TOLERANCE 0
+    LABELS bitwise)
 
 foreach (suffix IN ITEMS "" "-threads2")
   seissol_add_comparison(
