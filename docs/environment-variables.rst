@@ -227,6 +227,19 @@ used only at the points that take it, and the second operand of ``and`` and ``or
 decides: a sample of a grid with ``boundary = "fail"`` there fails only at those points. The core
 format has them as ``lt``, ``le``, ``eq``, ``lor`` and ``select``.
 
+An expression may have definitions of its own, values and functions, which it alone reads. They
+stand before ``in`` and the value of the expression, in any order, and a name of theirs comes before
+the same name outside:
+
+.. code-block:: text
+
+   in t
+   def pulse(t0, width) =
+     def s = (t - t0) / width
+     def bell(v) = exp(-0.5 * v * v)
+     in s * bell(s)
+   out def v1 = pulse(1.0, 0.1) + pulse(2.0, 0.2)
+
 In an sderiv module, a value may also be a record of named values, ``{rho = 2600, mu = 1e10}``, or
 an array, ``[x, y, z]``; a matrix is an array of arrays. ``p.rho`` is a field, ``a[0]`` an element,
 whose index the script fixes. Operators and functions take them number by number: a number with

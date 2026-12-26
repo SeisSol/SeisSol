@@ -26,32 +26,34 @@ type normalized = {b_xx, b_yy, b_zz, b_xy, b_yz, b_xz}
 # Aochi and Madariaga (2003, 2004), extended to dip slip faults: easi's !STRESS_STR_DIP_SLIP_AM.
 def str_dip_slip_am(p : {mu_d, mu_s, strike, dip, s_zz, cohesion, R, DipSlipFaulting, s2ratio})
     : normalized =
-  let phi = pi / 4 - 0.5 * atan(p.mu_s) in
-  let strike = p.strike * pi / 180 in
-  let dip = p.dip * pi / 180 in
-  let phi_xyz = phi - dip in
-  let s2 = sin(2 * phi) in
-  let c2 = cos(2 * phi) in
-  let c2xyz = cos(2 * phi_xyz) in
-  let c2bis = c2 - c2xyz in
-  let szz_inv = 1 / p.s_zz in
+  def phi = pi / 4 - 0.5 * atan(p.mu_s)
+  def strike = p.strike * pi / 180
+  def dip = p.dip * pi / 180
+  def phi_xyz = phi - dip
+  def s2 = sin(2 * phi)
+  def c2 = cos(2 * phi)
+  def c2xyz = cos(2 * phi_xyz)
+  def c2bis = c2 - c2xyz
+  def szz_inv = 1 / p.s_zz
+  in
   select(le(abs(p.DipSlipFaulting), 0x1p-52),
          _am_strike_slip(p, phi, strike, dip, s2, c2, szz_inv),
          _am_dip_slip(p, phi_xyz, strike, s2, c2bis, c2xyz, szz_inv))
 
 def _am_strike_slip(p, phi, strike, dip, s2, c2, szz_inv) =
-  let ds = (p.mu_d * p.s_zz + p.R * (p.cohesion + (p.mu_s - p.mu_d) * p.s_zz)) /
-           (s2 + p.mu_d * c2 + p.R * (p.mu_s - p.mu_d) * c2) in
-  let sm = p.s_zz in
-  let s11 = sm + ds in
-  let s22 = sm - ds + 2 * ds * p.s2ratio in
-  let s33 = sm - ds in
-  let cd = cos(phi) in
-  let sd = sin(phi) in
-  let ci = cos(dip) in
-  let si = sin(dip) in
-  let cs = cos(strike) in
-  let ss = sin(strike) in
+  def ds = (p.mu_d * p.s_zz + p.R * (p.cohesion + (p.mu_s - p.mu_d) * p.s_zz)) /
+           (s2 + p.mu_d * c2 + p.R * (p.mu_s - p.mu_d) * c2)
+  def sm = p.s_zz
+  def s11 = sm + ds
+  def s22 = sm - ds + 2 * ds * p.s2ratio
+  def s33 = sm - ds
+  def cd = cos(phi)
+  def sd = sin(phi)
+  def ci = cos(dip)
+  def si = sin(dip)
+  def cs = cos(strike)
+  def ss = sin(strike)
+  in
   {b_xx = szz_inv * (cd * cd * cs * cs * s33 * si * si + cs * cs * s11 * sd * sd * si * si +
                      2 * cd * cs * s11 * sd * si * ss - 2 * cd * cs * s33 * sd * si * ss +
                      cd * cd * s11 * ss * ss + ci * ci * cs * cs * s22 + s33 * sd * sd * ss * ss),
@@ -71,16 +73,17 @@ def _am_strike_slip(p, phi, strike, dip, s2, c2, szz_inv) =
 # ds from R (A5, Aochi and Madariaga 2003), sigma 1 and 3 in the yz plane, s_zz and the mean stress
 # related by a rotation by phi + dip (A3)
 def _am_dip_slip(p, phi_xyz, strike, s2, c2bis, c2xyz, szz_inv) =
-  let ds = (p.mu_d * p.s_zz + p.R * (p.cohesion + (p.mu_s - p.mu_d) * p.s_zz)) /
-           (s2 + p.mu_d * c2bis + p.R * (p.mu_s - p.mu_d) * c2bis) in
-  let sm = p.s_zz + ds * c2xyz in
-  let s11 = sm + ds in
-  let s22 = sm - ds + 2 * ds * p.s2ratio in
-  let s33 = sm - ds in
-  let cd = cos(phi_xyz) in
-  let sd = sin(phi_xyz) in
-  let cs = cos(strike) in
-  let ss = sin(strike) in
+  def ds = (p.mu_d * p.s_zz + p.R * (p.cohesion + (p.mu_s - p.mu_d) * p.s_zz)) /
+           (s2 + p.mu_d * c2bis + p.R * (p.mu_s - p.mu_d) * c2bis)
+  def sm = p.s_zz + ds * c2xyz
+  def s11 = sm + ds
+  def s22 = sm - ds + 2 * ds * p.s2ratio
+  def s33 = sm - ds
+  def cd = cos(phi_xyz)
+  def sd = sin(phi_xyz)
+  def cs = cos(strike)
+  def ss = sin(strike)
+  in
   {b_xx = szz_inv * (cd * cd * cs * cs * s11 + cs * cs * s33 * sd * sd + ss * ss * s22),
    b_yy = szz_inv * (cd * cd * s11 * ss * ss + s33 * sd * sd * ss * ss + cs * cs * s22),
    b_zz = szz_inv * (cd * cd * s33 + sd * sd * s11),
@@ -91,28 +94,29 @@ def _am_dip_slip(p, phi_xyz, strike, s2, c2bis, c2xyz, szz_inv) =
 # Ulrich et al. (2018): easi's !OptimalStress.
 def optimal(p : {mu_d, mu_s, strike, dip, rake, effectiveConfiningStress, cohesion, R, s2ratio})
     : normalized =
-  let phi = pi / 4 - 0.5 * atan(p.mu_s) in
-  let strike = p.strike * pi / 180 in
-  let dip = p.dip * pi / 180 in
-  let rake = p.rake * pi / 180 in
-  let s2 = sin(2 * phi) in
-  let c2 = cos(2 * phi) in
-  let alpha = (2 * p.s2ratio - 1) / 3 in
-  let confining = abs(p.effectiveConfiningStress) in
-  let ds = (p.mu_d * confining + p.R * (p.cohesion + (p.mu_s - p.mu_d) * confining)) /
-           (s2 + p.mu_d * (alpha + c2) + p.R * (p.mu_s - p.mu_d) * (alpha + c2)) in
-  let sm = confining - alpha * ds in
-  let s11 = sm + ds in
-  let s22 = sm - ds + 2 * ds * p.s2ratio in
-  let s33 = sm - ds in
-  let cd = cos(-phi) in
-  let sd = sin(-phi) in
-  let cr = cos(rake) in
-  let sr = sin(rake) in
-  let ci = cos(dip) in
-  let si = sin(dip) in
-  let cs = cos(strike) in
-  let ss = sin(strike) in
+  def phi = pi / 4 - 0.5 * atan(p.mu_s)
+  def strike = p.strike * pi / 180
+  def dip = p.dip * pi / 180
+  def rake = p.rake * pi / 180
+  def s2 = sin(2 * phi)
+  def c2 = cos(2 * phi)
+  def alpha = (2 * p.s2ratio - 1) / 3
+  def confining = abs(p.effectiveConfiningStress)
+  def ds = (p.mu_d * confining + p.R * (p.cohesion + (p.mu_s - p.mu_d) * confining)) /
+           (s2 + p.mu_d * (alpha + c2) + p.R * (p.mu_s - p.mu_d) * (alpha + c2))
+  def sm = confining - alpha * ds
+  def s11 = sm + ds
+  def s22 = sm - ds + 2 * ds * p.s2ratio
+  def s33 = sm - ds
+  def cd = cos(-phi)
+  def sd = sin(-phi)
+  def cr = cos(rake)
+  def sr = sin(rake)
+  def ci = cos(dip)
+  def si = sin(dip)
+  def cs = cos(strike)
+  def ss = sin(strike)
+  in
   {b_xx = -((ci * ci * s11 * sr * sr + s33 * si * si) * cd * cd +
             2 * ci * sd * si * sr * (s33 - s11) * cd +
             (s33 * sd * sd * sr * sr + cr * cr * s22) * ci * ci + sd * sd * si * si * s11) *
@@ -163,26 +167,27 @@ def optimal(p : {mu_d, mu_s, strike, dip, rake, effectiveConfiningStress, cohesi
 # Ulrich et al. (2018), the vertical principal stress S_v the first (1), second (2) or third:
 # easi's !AndersonianStress. Compressive stress is negative.
 def andersonian(p : {mu_d, mu_s, SH_max, sig_zz, cohesion, S, s2ratio, S_v}) : normalized =
-  let phi = pi / 4 - 0.5 * atan(p.mu_s) in
-  let sh_max = p.SH_max * pi / 180 in
-  let s2 = sin(2 * phi) in
-  let c2 = cos(2 * phi) in
-  let alpha = (2 * p.s2ratio - 1) / 3 in
-  let confining = abs(p.sig_zz) in
-  let r = 1 / (1 + p.S) in
-  let ds = (p.mu_d * confining + r * (p.cohesion + (p.mu_s - p.mu_d) * confining)) /
-           (s2 + p.mu_d * (alpha + c2) + r * (p.mu_s - p.mu_d) * (alpha + c2)) in
-  let sm = confining - alpha * ds in
-  let s11 = sm + ds in
-  let s22 = sm - ds + 2 * ds * p.s2ratio in
-  let s33 = sm - ds in
-  let vertical1 = eq(p.S_v, 1) in
-  let vertical2 = eq(p.S_v, 2) in
-  let sh = select(vertical1, s22, s11) in
-  let shmin = select(vertical1, s33, select(vertical2, s33, s22)) in
-  let sv = select(vertical1, s11, select(vertical2, s22, s33)) in
-  let cs = cos(sh_max) in
-  let ss = sin(sh_max) in
+  def phi = pi / 4 - 0.5 * atan(p.mu_s)
+  def sh_max = p.SH_max * pi / 180
+  def s2 = sin(2 * phi)
+  def c2 = cos(2 * phi)
+  def alpha = (2 * p.s2ratio - 1) / 3
+  def confining = abs(p.sig_zz)
+  def r = 1 / (1 + p.S)
+  def ds = (p.mu_d * confining + r * (p.cohesion + (p.mu_s - p.mu_d) * confining)) /
+           (s2 + p.mu_d * (alpha + c2) + r * (p.mu_s - p.mu_d) * (alpha + c2))
+  def sm = confining - alpha * ds
+  def s11 = sm + ds
+  def s22 = sm - ds + 2 * ds * p.s2ratio
+  def s33 = sm - ds
+  def vertical1 = eq(p.S_v, 1)
+  def vertical2 = eq(p.S_v, 2)
+  def sh = select(vertical1, s22, s11)
+  def shmin = select(vertical1, s33, select(vertical2, s33, s22))
+  def sv = select(vertical1, s11, select(vertical2, s22, s33))
+  def cs = cos(sh_max)
+  def ss = sin(sh_max)
+  in
   {b_xx = -(cs * cs * shmin + ss * ss * sh) * confining / sv,
    b_xy = -cs * ss * (sh - shmin) * confining / sv,
    b_xz = 0,
@@ -198,11 +203,12 @@ constexpr const char* Rock = R"sderiv(
 # moduli (Biot), lambda + alpha^2 M with alpha = 1 - K / K_s and 1 / M = phi / K_f + (alpha - phi)
 # / K_s, K the bulk modulus of the drained matrix, and the density of solid and fluid together.
 def gassmann(p : {bulk_solid, bulk_fluid, porosity, rho, rho_fluid, mu, lambda}) : elastic =
-  let bulk_matrix = p.lambda + 2 / 3 * p.mu in
-  let a = (1 - bulk_matrix / p.bulk_solid) * (1 - bulk_matrix / p.bulk_solid) in
-  let b = p.porosity / p.bulk_fluid in
-  let c = (1 - p.porosity) / p.bulk_solid in
-  let d = bulk_matrix / (p.bulk_solid * p.bulk_solid) in
+  def bulk_matrix = p.lambda + 2 / 3 * p.mu
+  def a = (1 - bulk_matrix / p.bulk_solid) * (1 - bulk_matrix / p.bulk_solid)
+  def b = p.porosity / p.bulk_fluid
+  def c = (1 - p.porosity) / p.bulk_solid
+  def d = bulk_matrix / (p.bulk_solid * p.bulk_solid)
+  in
   {rho = p.porosity * p.rho_fluid + (1 - p.porosity) * p.rho,
    mu = p.mu,
    lambda = p.lambda + a / (b + c - d)}
@@ -214,15 +220,16 @@ constexpr const char* Rotation = R"sderiv(
 # The rotation of SeisSol's point sources (SourceTerm/PointSource.cpp), r[i][j] its row i and
 # column j: a moment tensor m of the fault is transpose(r) @ m @ r in x, y and z.
 def matrix(strike, dip, rake) =
-  let s = strike * pi / 180 in
-  let d = dip * pi / 180 in
-  let r = rake * pi / 180 in
-  let cs = cos(s) in
-  let ss = sin(s) in
-  let cd = cos(d) in
-  let sd = sin(d) in
-  let cr = cos(r) in
-  let sr = sin(r) in
+  def s = strike * pi / 180
+  def d = dip * pi / 180
+  def r = rake * pi / 180
+  def cs = cos(s)
+  def ss = sin(s)
+  def cd = cos(d)
+  def sd = sin(d)
+  def cr = cos(r)
+  def sr = sin(r)
+  in
   [[cr * cs + cd * sr * ss, cd * cs * sr - cr * ss, -sd * sr],
    [cd * cr * ss - cs * sr, sr * ss + cd * cr * cs, -cr * sd],
    [sd * ss, cs * sd, cd]]

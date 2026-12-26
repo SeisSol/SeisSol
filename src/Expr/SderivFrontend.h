@@ -47,7 +47,12 @@
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
 //   + comment    := '#' { any } NEWLINE
 //
-//     expr       := 'let' NAME '=' expr 'in' expr | add [ ':' type ]
+//   + expr       := block | 'if' expr 'then' expr 'else' expr | or [ ':' type ]
+//   + block      := definition { definition } 'in' expr      // none of them with 'out'
+//   + or         := and { 'or' and }
+//   + and        := not { 'and' not }
+//   + not        := 'not' not | comparison
+//   + comparison := add [ ( '<' | '<=' | '>' | '>=' | '==' | '!=' ) add ]
 //     add        := mul { ('+'|'-') mul }
 //     mul        := unary { ('*'|'/'|'@') unary }
 //     unary      := '-' unary | power
@@ -82,6 +87,14 @@
 // eye(n), len(a) and range(n); `a @ b` is matmul(a, b), and [f(v) for v in a] an element per
 // element of the array a. A definition may take the name of an intrinsic, which it hides. A state
 // may be an array or a record: a state of the program per number, `s[0]`, `s.v`.
+//
+// BLOCKS. `def a = 1 def f(v) = a * v in f(2)` is an expression with definitions of its own, values
+// and functions, which it alone reads; one `in` ends them, before its value. The rules are those
+// of the module: they stand in any order, each name once, and none reads itself, directly or
+// through others. A name of a block comes before one from outside, also within the definitions of
+// the block: `def x = x + 1` reads itself. What nothing reads is not evaluated, but its names are
+// checked. After `out`, `def` declares an output; so a block whose record gives the outputs stands
+// in parentheses, `out (def a = x in {u = a, v = 2 * a})`.
 //
 // TYPES. `type elastic = {rho, mu, lambda}` names the form of a value, structurally: a record of
 // those fields (a field without a type is a number), `number[3]` an array of 3 numbers. The
@@ -170,7 +183,7 @@
 // components =
 // ("rho", "vp", "vs"), interpolation = "linear")` makes m.rho, m.vp and m.vs callable with one to
 // six coordinates, each call one Kind::Lookup, as in the core format. There is deliberately no
-// `sample(field, ...)` special form: a special form would not compose -- no `let g = m in
+// `sample(field, ...)` special form: a special form would not compose -- no `def g = m in
 // sample(g, ...)`, no dataset through a def -- whereas a plain call does. A dotted name is no name
 // a declaration can have, so a component collides with nothing; the dataset itself shares the
 // namespace of the definitions.

@@ -71,7 +71,7 @@ out r = m.rho(x, y, z))";
 
 constexpr auto SharedSubexpression = R"(
 in x, y
-out u = let r = sqrt(x*x + y*y) in r + r * 2
+out u = def r = sqrt(x*x + y*y) in r + r * 2
 )";
 
 constexpr auto StringInExpression =
@@ -590,7 +590,87 @@ TEST_SUITE("SderivFrontend") {
     CHECK(program.grids().at(0).path == R"(C:\models\a"b.nc)");
   }
 
-  TEST_CASE("let bindings share rather than duplicate") {
+  // ------------------------------------------------------------- blocks ---
+
+  TEST_CASE("a block defines names an expression alone reads, in any order") {
+    reader::datafield::GridStore store;
+    const auto at3 = [&](const std::string& source) {
+      CAPTURE(source);
+      return interpretValues(compileSderivModule(source), store, {3.0}, 1);
+    };
+    using Values = std::vector<double>;
+    CHECK(at3("in x\nout u = def a = b + 1 def b = 2 * x in a * b\n") == Values{42.0});
+    CHECK(at3("in x\nout u = def a = def b = x in b * b in a + 1\n") == Values{10.0});
+
+    // its names come before those outside: of a parameter, an input, a constant, a dataset
+    CHECK(at3("in x\ndef f(x) = def y = x + 1 in def x = 5 in x * y\nout u = f(2) + x\n") ==
+          Values{18.0});
+    CHECK(at3("in x\nout u = def pi = 2 in pi * x\nout v = pi - pi\n") == Values{6.0, 0.0});
+    CHECK(at3("in x\ndataset m (kind = \"inline\", components = (\"rho\"), knots = ((0, 1)),\n"
+              "  values = ((1), (2)), interpolation = \"linear\")\n"
+              "out u = def m = {rho = x} in m.rho\n") == Values{3.0});
+
+    // a function reads the names of its block, of every call of the definition around it and of
+    // every element of the comprehension around it
+    CHECK(at3("in x\nout u = def k = 3 * x def f(v) = v * k in f(1) + f(k)\n") == Values{90.0});
+    CHECK(at3("in x\nout u = def g(v) = f(v) + 1 def f(v) = v * x in g(2)\n") == Values{7.0});
+    CHECK(at3("in x\ndef f(p) = def q = p * p def g(r) = r + q in g(1) + g(2)\n"
+              "out u = f(x) + f(1)\n") == Values{26.0});
+    CHECK(at3("in x\nout u = sum([def f(w) = w * v in f(x) for v in range(3)])\n") == Values{9.0});
+    CHECK(at3("in x\nout u = def f(v) = v * x in sum([f(v) + v for v in range(3)])\n") ==
+          Values{12.0});
+
+    // one without parameters may take the name of a function, as in the module: read where the
+    // name is, whether the value of the block reads it or not
+    CHECK(at3("in x\nout u = def max = 7 in max(max, x)\n") == Values{7.0});
+    CHECK(at3("in x\nout u = def max = 7 in max(2, x)\n") == Values{3.0});
+
+    // a block is an expression: an argument, a branch, the record of the outputs, what a state
+    // starts with and its next value
+    CHECK(
+        at3("in x\nout u = max(def a = x in a * a, 1) + (if x > 0 then def a = 1 in a else 0)\n") ==
+        Values{10.0});
+    CHECK(at3("in x\nout (def a = x in {u = a, v = 2 * a})\n") == Values{3.0, 6.0});
+    const auto state = compileSderivModule("in x\nstate s = def a = 2 in a * 3\n"
+                                           "next s = def t = s + x in t\nout u = s\n");
+    REQUIRE(state.state().size() == 1);
+    CHECK(state.state().front().initial == 6.0);
+
+    // with types, as those of the module
+    CHECK(at3("in x\ntype p = {a, b}\n"
+              "out u = def f(v : p) : number = v.a + v.b in f({b = x, a = 1, c = 9})\n") ==
+          Values{4.0});
+  }
+
+  TEST_CASE("a block has the rules of the module, and its errors") {
+    mustReject("in x\nout u = def a = 1 def a = 2 in a\n", "duplicate definition `a`");
+    mustReject("in x\nout u = def a = b def b = c + x def c = a in 1\n",
+               "`a` is defined in terms of itself, through `b`, `c`");
+    mustReject("in x\ndef f(x) = def x = x + 1 in x\nout u = f(x)\n",
+               "`x` is defined in terms of itself");
+    mustReject("in x\nout u = def f(v) = f(v) in f(x)\n", "`f` is defined in terms of itself");
+    mustReject("in x\ndef f(v) = def g(w) = f(w) in g(v)\nout u = f(x)\n",
+               "`f` is defined in terms of itself");
+    // the names and the types are checked also in what nothing reads, here and in the module
+    mustReject("in x\nout u = def a = dept in x\n", "`dept` is not declared");
+    mustReject("in x\nout u = def a : elastik = x in x\n", "unknown type `elastik`");
+    mustReject("in x\ndef f(v : elastik) = v\nout u = x\n", "unknown type `elastik`");
+    mustReject("in x\ndef f(v) = v : elastik\nout u = x\n", "unknown type `elastik`");
+
+    mustReject("in x\nout u = def f(a, b) = a in f(x)\n", "`f` expects 2 arguments, got 1");
+    mustReject("in x\nout u = def f(a) = a in f + x\n", "`f` expects 1 argument, got 0");
+    mustReject("in x\nout u = def a = x in a(2)\n", "`a` is a value here, and no function");
+    mustReject("in x\nout u = def m = {rho = 3} in m.rho(x)\n",
+               "`m` is a value here, so `m.rho` is no function");
+    mustReject("in x\nout u = def max(a) = a in max(x)\n",
+               "`max` takes parameters and has the name of a constant or function");
+
+    mustReject("in x\nout u = def a = 1\nout v = 2\n",
+               "`in` and its value are expected, not 'out'");
+    mustReject("in x\nout u = def a = 1\n", "`in` and its value are expected, not the end");
+  }
+
+  TEST_CASE("a definition of a block is shared, not duplicated") {
     const auto program = mustCompile(SharedSubexpression);
     int sqrtCount = 0;
     for (std::size_t i = 0; i < program.arena().size(); ++i) {

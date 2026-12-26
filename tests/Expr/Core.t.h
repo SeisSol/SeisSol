@@ -266,9 +266,9 @@ out def w = exp(-x) / two
     CHECK(printCore(loadCore(text, "")) == text);
     // the reserved words of the full language are escaped as well
     Program full;
-    full.addInput("let", reader::scripting::DataType::F64);
-    full.addOutput("u", reader::scripting::DataType::F64, full.arena().field("let"));
-    CHECK(printCore(full).find("in `let`") != std::string::npos);
+    full.addInput("for", reader::scripting::DataType::F64);
+    full.addOutput("u", reader::scripting::DataType::F64, full.arena().field("for"));
+    CHECK(printCore(full).find("in `for`") != std::string::npos);
   }
 
   TEST_CASE("SHA-256 in pieces, and of a file") {

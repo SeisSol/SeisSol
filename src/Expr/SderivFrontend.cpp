@@ -47,7 +47,6 @@ enum class TokenKind : std::uint8_t {
   Pow,
   Op,
   Name,
-  Let,
   In,
   Def,
   Out,
@@ -256,8 +255,6 @@ std::vector<Token> tokenize(const std::string& source) {
       TokenKind kind = TokenKind::Name;
       if (value == "inf" || value == "nan") {
         kind = TokenKind::Num;
-      } else if (value == "let") {
-        kind = TokenKind::Let;
       } else if (value == "in") {
         kind = TokenKind::In;
       } else if (value == "def") {
@@ -309,14 +306,14 @@ using SurfaceId = int;
 // Record: the fields `params` of the values `args`; Array: the elements `args`; Field: the field
 // `text` of `a`; Index: the element `b` of `a`; Ascription: `a` as the type `type`; Comprehension:
 // the array of `a` for every element `text` of the array `b`; Conditional: `if args[0] then
-// args[1] else args[2]`.
+// args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def.
 enum class SurfaceKind : std::uint8_t {
   Num,
   Name,
   Call,
   Binary,
   Unary,
-  Let,
+  Block,
   Def,
   Record,
   Array,
@@ -333,7 +330,7 @@ constexpr TypeId NoType = -1;
 struct SurfaceNode {
   SurfaceKind kind{};
   double number{0};
-  std::string text; // Name.id / Call.fn / Binary.op / Unary.op / Let.name / Def.name
+  std::string text; // Name.id / Call.fn / Binary.op / Unary.op / Def.name
   std::vector<SurfaceId> args;
   std::vector<std::string> params;
   SurfaceId a{-1};
@@ -714,7 +711,7 @@ class Parser {
           continue;
         }
       }
-      const SurfaceId id = definition(exported);
+      const SurfaceId id = definition(exported ? DefinitionOf::Output : DefinitionOf::Module);
       parsed.defs.push_back(id);
       if (exported) {
         parsed.outputOrder.emplace_back(OutputKind::Definition, parsed.exports.size());
@@ -1078,13 +1075,17 @@ class Parser {
     return state;
   }
 
-  SurfaceId definition(bool exported) {
+  /// What a definition is one of: the module, its outputs too, or a block, which alone reads it.
+  enum class DefinitionOf : std::uint8_t { Module, Output, Block };
+
+  SurfaceId definition(DefinitionOf of) {
     const int position = peek().position;
     eat(TokenKind::Def);
     SurfaceNode node;
     node.kind = SurfaceKind::Def;
     node.position = position;
-    node.text = qualified(eat(TokenKind::Name).value);
+    const std::string name = eat(TokenKind::Name).value;
+    node.text = of == DefinitionOf::Block ? name : qualified(name);
     if (valueIs("(")) {
       eat(TokenKind::Op, "(");
       // a parameter, and its type: `p : velocities`
@@ -1108,8 +1109,18 @@ class Parser {
     // An output is a value per point, not a function -- there is no call site
     // for it to take arguments from. Rejected here rather than at lowering so
     // the diagnostic carries the declaration's position.
-    if (exported && !node.params.empty()) {
+    if (of == DefinitionOf::Output && !node.params.empty()) {
       throw SderivError("parse", "an output definition takes no parameters", position);
+    }
+    // A definition without parameters may take the name of a constant or a function: where the
+    // name is read, it is the definition, and where it is called, the function -- as in the core
+    // format, whose names of operations are no reserved words. One with parameters may not, as a
+    // call of the name would be the definition, and the function out of reach.
+    if (!node.params.empty() && (Constants.count(name) != 0 || isFunction(name))) {
+      throw SderivError("parse",
+                        "the definition `" + name +
+                            "` takes parameters and has the name of a constant or function",
+                        position);
     }
     // the type of its value: `def lame(p : velocities) : elastic = ...`
     if (peek().kind == TokenKind::Op && valueIs(":")) {
@@ -1199,8 +1210,8 @@ class Parser {
     return id;
   }
 
-  /// How deep expressions may nest, in parentheses, arguments, lets and signs: deep enough for any
-  /// source written or generated (the specification asks for at least 256 levels), and shallow
+  /// How deep expressions may nest, in parentheses, arguments, blocks and signs: deep enough for
+  /// any source written or generated (the specification asks for at least 256 levels), and shallow
   /// enough that the parser, which recurses into them, cannot overflow its stack.
   static constexpr int MaxNesting = 2048;
 
@@ -1225,21 +1236,39 @@ private:
     Parser& parser_;
   };
 
+  /// `def a = 1 def f(x) = a * x in f(2)`: definitions of an expression, which alone reads them,
+  /// and after `in` its value.
+  SurfaceId block() {
+    SurfaceNode node;
+    node.kind = SurfaceKind::Block;
+    node.position = peek().position;
+    std::set<std::string> names;
+    while (peek().kind == TokenKind::Def) {
+      const SurfaceId id = definition(DefinitionOf::Block);
+      if (!names.insert(arena_[id].text).second) {
+        throw SderivError(
+            "parse", "duplicate definition `" + arena_[id].text + "`", arena_[id].position);
+      }
+      node.args.push_back(id);
+    }
+    if (peek().kind != TokenKind::In) {
+      throw SderivError(
+          "parse",
+          "after the definitions of an expression, `in` and its value are expected, not " +
+              (peek().kind == TokenKind::Eof ? "the end" : "'" + peek().value + "'"),
+          peek().position);
+    }
+    eat(TokenKind::In);
+    node.a = expression();
+    return arena_.add(std::move(node));
+  }
+
   SurfaceId expression() {
     const Nesting nesting(*this);
-    if (peek().kind == TokenKind::Let) {
-      SurfaceNode node;
-      node.kind = SurfaceKind::Let;
-      node.position = peek().position;
-      eat(TokenKind::Let);
-      node.text = eat(TokenKind::Name).value;
-      eat(TokenKind::Op, "=");
-      node.a = expression();
-      eat(TokenKind::In);
-      node.b = expression();
-      return arena_.add(std::move(node));
+    if (peek().kind == TokenKind::Def) {
+      return block();
     }
-    // `if c then a else b`, its last branch as far as an expression goes, as the body of a let
+    // `if c then a else b`, its last branch as far as an expression goes, as the value of a block
     if (peek().kind == TokenKind::If) {
       SurfaceNode node;
       node.kind = SurfaceKind::Conditional;
@@ -1806,19 +1835,17 @@ class Lowering {
 
   /// The number `id` is, `what` for a message: an output, a next value, a condition.
   NodeId lower(SurfaceId id, const std::string& what) {
-    Environment empty;
-    return numberOf(surface_[id], lower(id, empty), what);
+    return numberOf(surface_[id], lower(id, nullptr), what);
   }
 
   /// Evaluates the initial values of the states, numbers or records or arrays of numbers the
   /// program fixes; they give the shapes of the states.
   void initializeStates() {
     for (const auto& state : parsed_.states) {
-      Environment empty;
       const SurfaceNode& at = surface_[state.initial];
       stateShapes_.emplace(state.name,
                            initialOf(at,
-                                     lower(state.initial, empty),
+                                     lower(state.initial, nullptr),
                                      "the initial value of the state `" + state.name + "`"));
     }
   }
@@ -1882,21 +1909,11 @@ class Lowering {
       failUndeclared();
     }
     static_cast<void>(
-        dependencyOrder(parsed_.defs, reads_, [&](const std::vector<SurfaceId>& cycle) {
-          std::string through;
-          for (std::size_t i = 1; i < cycle.size(); ++i) {
-            through += (i == 1 ? ", through `" : ", `") + surface_[cycle[i]].text + "`";
-          }
-          fail(surface_[cycle.front()],
-               "`" + surface_[cycle.front()].text + "` is defined in terms of itself" + through);
-        }));
+        dependencyOrder(parsed_.defs, reads_, [&](const auto& cycle) { failCyclic(cycle); }));
   }
 
   /// The value `id` is: a number, a record or an array.
-  Value lowerValue(SurfaceId id) {
-    Environment empty;
-    return lower(id, empty);
-  }
+  Value lowerValue(SurfaceId id) { return lower(id, nullptr); }
 
   /// The number the definition `id` without parameters gives, as a value of its type where it
   /// gives one; `what` it is, for a message.
@@ -1904,8 +1921,7 @@ class Lowering {
     if (const auto known = lowered_.find(id); known != lowered_.end()) {
       return numberOf(surface_[id], known->second, what);
     }
-    Environment empty;
-    return numberOf(surface_[id], definitionValue(surface_[id], empty), what);
+    return numberOf(surface_[id], definitionValue(surface_[id], nullptr), what);
   }
 
   /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
@@ -1931,16 +1947,46 @@ class Lowering {
     for (const SurfaceId id : dependencyOrder(starts, reads_, [](const auto& /*cycle*/) {})) {
       const SurfaceNode& definition = surface_[id];
       if (definition.params.empty() && lowered_.count(id) == 0) {
-        Environment empty;
-        lowered_.emplace(id, definitionValue(definition, empty));
+        lowered_.emplace(id, definitionValue(definition, nullptr));
       }
     }
   }
 
   private:
-  using Environment = std::map<std::string, Value>;
+  /// A block: its definitions by their names, and those its value reads, directly or through
+  /// others, in the order they are evaluated in.
+  struct Block {
+    std::unordered_map<std::string, SurfaceId> definitions;
+    std::vector<SurfaceId> order;
+  };
 
-  /// What a name means where no let, parameter or comprehension binds it. The declarations of the
+  /// The values of the calls of definitions with parameters, by the definition and its arguments:
+  /// their form and their numbers. The value of a call depends on nothing else, but for a
+  /// definition of a block on the scope of the block.
+  using Calls = std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value>;
+
+  /// The values of names where an expression stands, from the innermost on: of the parameters of a
+  /// call, of the name of a comprehension, or of the definitions of a block.
+  struct Scope {
+    Scope* outer{nullptr};
+    std::map<std::string, Value> values;
+    /// of a block, itself and the values of the calls of its definitions
+    const Block* block{nullptr};
+    Calls calls;
+  };
+
+  /// The scope from `scope` outwards that has the name `name`, or null.
+  static Scope* scopeOf(Scope* scope, const std::string& name) {
+    for (; scope != nullptr; scope = scope->outer) {
+      if (scope->values.count(name) != 0 ||
+          (scope->block != nullptr && scope->block->definitions.count(name) != 0)) {
+        return scope;
+      }
+    }
+    return nullptr;
+  }
+
+  /// What a name means where no block, parameter or comprehension binds it. The declarations of the
   /// module compiled are of one namespace, and come before what the language has: `in pi` is an
   /// input, not the constant, as in the core format.
   enum class Meaning : std::uint8_t {
@@ -2039,31 +2085,62 @@ class Lowering {
             nullptr};
   }
 
-  /// The names a let, a parameter or a comprehension binds where an expression stands, from the
-  /// innermost on.
+  /// What binds names where an expression stands, from the innermost on: the parameters of a
+  /// definition, the name of a comprehension, or the definitions of a block.
   struct Names {
     std::shared_ptr<const Names> outer;
-    std::vector<std::string> bound;
+    std::vector<std::string> values;
+    /// the block whose definitions they are, or none, and the one of them the expression is in, or
+    /// the block itself for its value
+    SurfaceId block{-1};
+    SurfaceId within{-1};
   };
   using NamesPointer = std::shared_ptr<const Names>;
 
-  static bool binds(const NamesPointer& names, const std::string& name) {
+  /// What a name is bound to where an expression stands: to nothing (`scope` is null), to a value,
+  /// or to the definition `definition` of a block.
+  struct Bound {
+    const Names* scope{nullptr};
+    SurfaceId definition{-1};
+  };
+
+  [[nodiscard]] Bound bound(const NamesPointer& names, const std::string& name) const {
     for (const Names* scope = names.get(); scope != nullptr; scope = scope->outer.get()) {
-      if (std::find(scope->bound.begin(), scope->bound.end(), name) != scope->bound.end()) {
-        return true;
+      if (scope->block >= 0) {
+        const auto& definitions = blocks_.at(scope->block).definitions;
+        if (const auto found = definitions.find(name); found != definitions.end()) {
+          return {scope, found->second};
+        }
+      } else if (std::find(scope->values.begin(), scope->values.end(), name) !=
+                 scope->values.end()) {
+        return {scope, -1};
       }
     }
-    return false;
+    return {};
   }
 
-  /// The definitions of the modules that `root` reads directly, a definition or an expression; a
-  /// name it reads that is nothing is an error, or, where it may be an input, noted in
-  /// `undeclared_`. In the order of the source, and without recursion.
+  /// The definitions of the modules that `root` reads directly, a definition or an expression, the
+  /// definitions of the blocks in it included; a name it reads that is nothing is an error, or,
+  /// where it may be an input, noted in `undeclared_`. In the order of the source, and without
+  /// recursion. Fills `blocks_` and `blockReads_` for its blocks.
   std::vector<SurfaceId> definitionsRead(SurfaceId root) {
     std::vector<SurfaceId> found;
+    std::vector<SurfaceId> blocks;
     std::vector<std::pair<SurfaceId, NamesPointer>> stack;
-    if (const SurfaceNode& node = surface_[root]; node.kind == SurfaceKind::Def) {
-      stack.emplace_back(node.a, std::make_shared<const Names>(Names{nullptr, node.params}));
+    // the value of a definition, where its parameters are bound; the types it names are checked
+    const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names) {
+      const SurfaceNode& definition = surface_[id];
+      checkType(definition.type);
+      for (const TypeId type : definition.paramTypes) {
+        checkType(type);
+      }
+      stack.emplace_back(definition.a,
+                         definition.params.empty()
+                             ? names
+                             : std::make_shared<const Names>(Names{names, definition.params}));
+    };
+    if (surface_[root].kind == SurfaceKind::Def) {
+      pushDefinition(root, nullptr);
     } else {
       stack.emplace_back(root, nullptr);
     }
@@ -2081,8 +2158,11 @@ class Lowering {
       case SurfaceKind::Num:
       case SurfaceKind::Def:
         break;
-      case SurfaceKind::Unary:
       case SurfaceKind::Ascription:
+        checkType(node.type);
+        stack.emplace_back(node.a, names);
+        break;
+      case SurfaceKind::Unary:
         stack.emplace_back(node.a, names);
         break;
       case SurfaceKind::Binary:
@@ -2094,24 +2174,40 @@ class Lowering {
       case SurfaceKind::Conditional:
         pushAll(node.args);
         break;
-      case SurfaceKind::Let:
-        stack.emplace_back(node.b, std::make_shared<const Names>(Names{names, {node.text}}));
-        stack.emplace_back(node.a, names);
+      case SurfaceKind::Block: {
+        blocks.push_back(id);
+        Block& block = blocks_[id];
+        blockReads_[id];
+        for (const SurfaceId definition : node.args) {
+          block.definitions.emplace(surface_[definition].text, definition);
+          blockReads_[definition];
+        }
+        // the value stands last, and is pushed first
+        stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {}, id, id}));
+        for (auto definition = node.args.rbegin(); definition != node.args.rend(); ++definition) {
+          pushDefinition(*definition,
+                         std::make_shared<const Names>(Names{names, {}, id, *definition}));
+        }
         break;
+      }
       case SurfaceKind::Comprehension:
         stack.emplace_back(node.b, names);
         stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
         break;
       case SurfaceKind::Name:
-        if (!binds(names, node.text)) {
+        if (const Bound name = bound(names, node.text); name.scope == nullptr) {
           if (const SurfaceId definition = checkName(node); definition >= 0) {
             found.push_back(definition);
           }
+        } else if (name.definition >= 0) {
+          checkArguments(node, name.definition, 0);
+          blockReads_[name.scope->within].push_back(name.definition);
         }
         break;
       case SurfaceKind::Field: {
         const SurfaceNode& base = surface_[node.a];
-        const bool named = base.kind == SurfaceKind::Name && !binds(names, base.text);
+        const bool named =
+            base.kind == SurfaceKind::Name && bound(names, base.text).scope == nullptr;
         // `lib.v`, a value of a module imported as lib
         if (named && importsAs(base.module, base.text)) {
           found.push_back(checkImported(node, base));
@@ -2125,18 +2221,65 @@ class Lowering {
         stack.emplace_back(node.a, names);
         break;
       }
-      case SurfaceKind::Call:
-        if (binds(names, node.text)) {
-          fail(node, "`" + node.text + "` is not callable");
+      case SurfaceKind::Call: {
+        // `m.rho(x, y, z)` where m is a value and no dataset or module
+        const std::string prefix = node.text.substr(0, node.text.find('.'));
+        if (prefix != node.text && bound(names, prefix).scope != nullptr) {
+          fail(node, "`" + prefix + "` is a value here, so `" + node.text + "` is no function");
         }
-        if (const SurfaceId definition = checkCall(node); definition >= 0) {
-          found.push_back(definition);
+        if (const Bound name = bound(names, node.text); name.scope == nullptr) {
+          if (const SurfaceId definition = checkCall(node); definition >= 0) {
+            found.push_back(definition);
+          }
+        } else if (name.definition >= 0 && !surface_[name.definition].params.empty()) {
+          checkArguments(node, name.definition, node.args.size());
+          blockReads_[name.scope->within].push_back(name.definition);
+        } else if (!isCalledFunction(node.text)) {
+          fail(node, "`" + node.text + "` is a value here, and no function");
         }
         pushAll(node.args);
         break;
       }
+      }
+    }
+    for (const SurfaceId id : blocks) {
+      orderBlock(id);
     }
     return found;
+  }
+
+  /// Fails for the definitions `cycle`, each of which reads the next one, and the last the first.
+  [[noreturn]] void failCyclic(const std::vector<SurfaceId>& cycle) const {
+    std::string through;
+    for (std::size_t i = 1; i < cycle.size(); ++i) {
+      through += (i == 1 ? ", through `" : ", `") + surface_[cycle[i]].text + "`";
+    }
+    fail(surface_[cycle.front()],
+         "`" + surface_[cycle.front()].text + "` is defined in terms of itself" + through);
+  }
+
+  /// The order in which the definitions of the block `id` are evaluated: those its value reads,
+  /// directly or through others, as they stand, but each after those it reads itself. One that
+  /// reads itself is an error, also where nothing reads it.
+  void orderBlock(SurfaceId id) {
+    const auto& definitions = surface_[id].args;
+    static_cast<void>(
+        dependencyOrder(definitions, blockReads_, [&](const auto& cycle) { failCyclic(cycle); }));
+    const auto needed = dependencyOrder(blockReads_.at(id), blockReads_, [](const auto&) {});
+    const std::unordered_set<SurfaceId> read(needed.begin(), needed.end());
+    std::vector<SurfaceId> starts;
+    std::copy_if(definitions.begin(),
+                 definitions.end(),
+                 std::back_inserter(starts),
+                 [&](SurfaceId definition) { return read.count(definition) != 0; });
+    blocks_.at(id).order = dependencyOrder(starts, blockReads_, [](const auto&) {});
+  }
+
+  /// Checks that `type`, if it is one, names types that are.
+  void checkType(TypeId type) const {
+    if (type != NoType) {
+      static_cast<void>(typeOf(type));
+    }
   }
 
   /// Checks the Name `node`, which nothing binds; the definition it reads, if it is one.
@@ -2362,7 +2505,7 @@ class Lowering {
 
   /// The coordinates of a sample of the grid `grid` (an index of the declarations): as many as the
   /// IR allows, and its time axis among them.
-  std::vector<NodeId> coordinatesOf(const SurfaceNode& node, std::size_t grid, Environment& env) {
+  std::vector<NodeId> coordinatesOf(const SurfaceNode& node, std::size_t grid, Scope* scope) {
     if (node.args.empty() || node.args.size() > 6) {
       fail(node,
            "`" + node.text + "`: sampled with " + std::to_string(node.args.size()) +
@@ -2377,7 +2520,7 @@ class Lowering {
     std::vector<NodeId> coords;
     coords.reserve(node.args.size());
     for (const SurfaceId arg : node.args) {
-      coords.push_back(number(arg, env, "a coordinate of a sample"));
+      coords.push_back(numberOf(surface_[arg], lower(arg, scope), "a coordinate of a sample"));
     }
     return coords;
   }
@@ -2388,10 +2531,6 @@ class Lowering {
       fail(at, what + " is a number, not " + described(value));
     }
     return value.node;
-  }
-
-  NodeId number(SurfaceId id, Environment& env, const std::string& what) {
-    return numberOf(surface_[id], lower(id, env), what);
   }
 
   /// `op` of the numbers of `args`, leaf by leaf: a number with every number of a record or an
@@ -2946,10 +3085,10 @@ class Lowering {
     return record;
   }
 
-  /// The value of the definition `definition`, its parameters bound in `inner`, as a value of its
-  /// type where it gives one.
-  Value definitionValue(const SurfaceNode& definition, Environment& inner) {
-    Value value = lower(definition.a, inner);
+  /// The value of the definition `definition` in `scope`, which has its parameters, as a value of
+  /// its type where it gives one.
+  Value definitionValue(const SurfaceNode& definition, Scope* scope) {
+    Value value = lower(definition.a, scope);
     return definition.type == NoType
                ? value
                : conformed(
@@ -3048,7 +3187,9 @@ class Lowering {
     return Value::array(std::move(items));
   }
 
-  Value lower(SurfaceId id, Environment& env) {
+  /// The value of the expression `id` in `scope`, or, where that is null, outside of any block,
+  /// definition with parameters and comprehension.
+  Value lower(SurfaceId id, Scope* scope) {
     const SurfaceNode& node = surface_[id];
     switch (node.kind) {
     case SurfaceKind::Num:
@@ -3060,15 +3201,15 @@ class Lowering {
         return pointwise(node,
                          "`not`",
                          Fn::Eq,
-                         {lower(node.a, env), Value::number(program_.arena().konst(0.0))});
+                         {lower(node.a, scope), Value::number(program_.arena().konst(0.0))});
       }
-      return pointwise(node, "`-`", Fn::Neg, {lower(node.a, env)});
+      return pointwise(node, "`-`", Fn::Neg, {lower(node.a, scope)});
 
     case SurfaceKind::Conditional: {
       std::vector<Value> parts;
       parts.reserve(node.args.size());
       for (const SurfaceId part : node.args) {
-        parts.push_back(lower(part, env));
+        parts.push_back(lower(part, scope));
       }
       return pointwise(node, "`if`", Fn::Select, std::move(parts));
     }
@@ -3080,10 +3221,10 @@ class Lowering {
       while (surface_[surface_[spine.back()].a].kind == SurfaceKind::Binary) {
         spine.push_back(surface_[spine.back()].a);
       }
-      Value value = lower(surface_[spine.back()].a, env);
+      Value value = lower(surface_[spine.back()].a, scope);
       for (auto link = spine.rbegin(); link != spine.rend(); ++link) {
         const SurfaceNode& binary = surface_[*link];
-        Value b = lower(binary.b, env);
+        Value b = lower(binary.b, scope);
         if (binary.text == "@") {
           value = matmulOf(binary, "`@`", value, b);
           continue;
@@ -3100,30 +3241,31 @@ class Lowering {
       return value;
     }
 
-    case SurfaceKind::Let: {
-      Value value = lower(node.a, env);
-      Environment inner = env;
-      inner[node.text] = std::move(value);
-      // Sharing rather than duplication falls out of interning: the bound id is
-      // substituted, so both uses reach the same node without a CSE pass.
-      return lower(node.b, inner);
+    case SurfaceKind::Block: {
+      const Block& block = blocks_.at(id);
+      Scope inner{scope, {}, &block, {}};
+      for (const SurfaceId each : block.order) {
+        if (const SurfaceNode& definition = surface_[each]; definition.params.empty()) {
+          inner.values.emplace(definition.text, definitionValue(definition, &inner));
+        }
+      }
+      return lower(node.a, &inner);
     }
 
     case SurfaceKind::Ascription:
-      return conformed(node, lower(node.a, env), typeOf(node.type), "the value");
+      return conformed(node, lower(node.a, scope), typeOf(node.type), "the value");
 
     case SurfaceKind::Comprehension: {
       // [e for v in a]: e with v bound to every element of a
-      const Value array = lower(node.b, env);
+      const Value array = lower(node.b, scope);
       if (array.shape != Value::Shape::Array) {
         fail(node, "a comprehension runs over an array, not " + described(array));
       }
       std::vector<Value> items;
       items.reserve(array.items.size());
       for (const auto& element : array.items) {
-        Environment inner = env;
-        inner[node.text] = element;
-        items.push_back(lower(node.a, inner));
+        Scope inner{scope, {{node.text, element}}, nullptr, {}};
+        items.push_back(lower(node.a, &inner));
       }
       return Value::array(std::move(items));
     }
@@ -3133,7 +3275,7 @@ class Lowering {
       record.shape = Value::Shape::Record;
       record.names = node.params;
       for (const SurfaceId arg : node.args) {
-        record.items.push_back(lower(arg, env));
+        record.items.push_back(lower(arg, scope));
       }
       return record;
     }
@@ -3142,14 +3284,14 @@ class Lowering {
       std::vector<Value> items;
       items.reserve(node.args.size());
       for (const SurfaceId arg : node.args) {
-        items.push_back(lower(arg, env));
+        items.push_back(lower(arg, scope));
       }
       return Value::array(std::move(items));
     }
 
     case SurfaceKind::Field: {
       const SurfaceNode& base = surface_[node.a];
-      if (base.kind == SurfaceKind::Name && env.count(base.text) == 0) {
+      if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr) {
         // `lib.v`: the value v of a module imported as lib
         if (importsAs(base.module, base.text)) {
           return lowered_.at(definitionNamed(base.module, base.text + "." + node.text));
@@ -3160,7 +3302,7 @@ class Lowering {
           return Value::number(program_.arena().field(base.text + "." + node.text));
         }
       }
-      const Value record = lower(node.a, env);
+      const Value record = lower(node.a, scope);
       if (record.shape != Value::Shape::Record) {
         fail(node, "`." + node.text + "` is a field of a record, not of " + described(record));
       }
@@ -3172,19 +3314,18 @@ class Lowering {
     }
 
     case SurfaceKind::Index: {
-      const Value array = lower(node.a, env);
+      const Value array = lower(node.a, scope);
       if (array.shape != Value::Shape::Array) {
         fail(node, "an index selects an element of an array, not of " + described(array));
       }
       const std::size_t index =
-          wholeNumberOf(node, lower(node.b, env), 0, array.items.size(), "the index");
+          wholeNumberOf(node, lower(node.b, scope), 0, array.items.size(), "the index");
       return array.items[index];
     }
 
     case SurfaceKind::Name: {
-      const auto bound = env.find(node.text);
-      if (bound != env.end()) {
-        return bound->second;
+      if (const Scope* binding = scopeOf(scope, node.text); binding != nullptr) {
+        return binding->values.at(node.text);
       }
       switch (meaningOf(node)) {
       case Meaning::Input:
@@ -3212,22 +3353,34 @@ class Lowering {
     }
 
     case SurfaceKind::Call: {
-      const Callee callee = calleeOf(node);
+      // a definition with parameters of a block is evaluated in the scope of the block; where the
+      // name is that of a value, the call is of the function of the language
+      Scope* const binding = scopeOf(scope, node.text);
+      Callee callee;
+      if (binding == nullptr) {
+        callee = calleeOf(node);
+      } else {
+        const SurfaceId local =
+            binding->block == nullptr ? -1 : binding->block->definitions.at(node.text);
+        const bool called = local >= 0 && !surface_[local].params.empty();
+        callee.kind = called ? Callee::Kind::Definition : Callee::Kind::Language;
+        callee.definition = called ? local : -1;
+      }
       if (callee.kind == Callee::Kind::Component) {
         const auto grid = callee.component->grid;
-        const auto coords = coordinatesOf(node, grid, env);
+        const auto coords = coordinatesOf(node, grid, scope);
         return Value::number(
             program_.arena().lookup(gridIds_[grid], callee.component->component, coords));
       }
 
       if (callee.kind == Callee::Kind::Definition) {
         const SurfaceNode& definition = surface_[callee.definition];
-        Environment inner;
+        Scope inner{binding, {}, nullptr, {}};
         std::vector<NodeId> leaves;
         std::string form;
         for (std::size_t i = 0; i < definition.params.size(); ++i) {
           // an argument as a value of the type of its parameter, where it gives one
-          Value argument = lower(node.args[i], env);
+          Value argument = lower(node.args[i], scope);
           if (definition.paramTypes[i] != NoType) {
             argument = conformed(node,
                                  argument,
@@ -3236,15 +3389,15 @@ class Lowering {
           }
           keyOf(argument, leaves, form);
           form += ';';
-          inner[definition.params[i]] = std::move(argument);
+          inner.values.emplace(definition.params[i], std::move(argument));
         }
-        // the value of a call depends on its arguments alone
+        Calls& calls = binding == nullptr ? calls_ : binding->calls;
         auto key = std::make_tuple(callee.definition, std::move(form), std::move(leaves));
-        if (const auto known = calls_.find(key); known != calls_.end()) {
+        if (const auto known = calls.find(key); known != calls.end()) {
           return known->second;
         }
-        Value value = definitionValue(definition, inner);
-        calls_.emplace(std::move(key), value);
+        Value value = definitionValue(definition, &inner);
+        calls.emplace(std::move(key), value);
         return value;
       }
 
@@ -3252,7 +3405,7 @@ class Lowering {
       if (callee.kind == Callee::Kind::Dataset) {
         const auto& components = callee.dataset->components;
         const auto g = static_cast<std::size_t>(callee.dataset - parsed_.grids.data());
-        const auto coords = coordinatesOf(node, g, env);
+        const auto coords = coordinatesOf(node, g, scope);
         Value record;
         record.shape = Value::Shape::Record;
         for (std::size_t c = 0; c < components.size(); ++c) {
@@ -3268,7 +3421,7 @@ class Lowering {
       std::vector<Value> args;
       args.reserve(node.args.size());
       for (const SurfaceId arg : node.args) {
-        args.push_back(lower(arg, env));
+        args.push_back(lower(arg, scope));
       }
       const auto arguments = [&](std::size_t wanted) {
         if (args.size() != wanted) {
@@ -3377,9 +3530,12 @@ class Lowering {
   std::vector<const SurfaceNode*> undeclared_;
   /// the value of every definition without parameters evaluated so far (prepare())
   std::unordered_map<SurfaceId, Value> lowered_;
-  /// the value of every call of a definition with parameters so far, by its arguments: their form
-  /// and their numbers
-  std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value> calls_;
+  /// the values of the calls of the definitions of the modules so far
+  Calls calls_;
+  /// the blocks, by their nodes, and which definitions of its block every definition of one reads,
+  /// and the value of the block, by the node of the block (definitionsRead())
+  std::unordered_map<SurfaceId, Block> blocks_;
+  Reads blockReads_;
 
   public:
   /// The node of the definition `name` without parameters, where another reads it.
@@ -3579,17 +3735,6 @@ void compileModules(const std::string& source,
     if (!defNames.insert(surface[id].text).second) {
       throw SderivError(
           "parse", "duplicate definition `" + surface[id].text + "`", surface[id].position);
-    }
-    // A definition without parameters may take the name of a constant or a function: where the
-    // name is read, it is the definition, and where it is called, the function -- as in the core
-    // format, whose names of operations are no reserved words. One with parameters may not, as a
-    // call of the name would be the definition, and the function out of reach.
-    if (!surface[id].params.empty() &&
-        (Constants.count(surface[id].text) != 0 || isFunction(surface[id].text))) {
-      throw SderivError("parse",
-                        "the definition `" + surface[id].text +
-                            "` takes parameters and has the name of a constant or function",
-                        surface[id].position);
     }
   }
   const ComponentTable components = checkGrids(parsed.grids, defNames);
