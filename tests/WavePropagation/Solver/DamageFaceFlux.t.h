@@ -16,7 +16,7 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Solver/NonLinearCK/Setup.h"
+#include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
