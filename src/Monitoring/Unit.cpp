@@ -28,8 +28,6 @@ const std::vector<std::string> NegativePrefixes = {
 } // namespace
 
 namespace seissol {
-SIUnit::SIUnit(std::string unit, bool binary) : unit_(std::move(unit)), binary_(binary) {}
-
 std::string formatInteger(uint64_t value) {
   std::stringstream out;
 

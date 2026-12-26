@@ -13,6 +13,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace seissol {
@@ -21,7 +22,8 @@ std::string formatInteger(uint64_t value);
 
 struct SIUnit {
   public:
-  SIUnit(std::string unit, bool binary);
+  /// Keeps no copy of `unit`: a literal.
+  constexpr SIUnit(std::string_view unit, bool binary) : unit_(unit), binary_(binary) {}
 
   [[nodiscard]] std::string formatTime(double value, bool exact = true, int digits = 4) const;
 
@@ -32,20 +34,22 @@ struct SIUnit {
       formatScientific(double value, std::optional<double> error = {}, int digits = 4) const;
 
   private:
-  std::string unit_;
+  std::string_view unit_;
   bool binary_;
 };
 
-const inline SIUnit UnitTime = SIUnit("s", false);
-const inline SIUnit UnitFlop = SIUnit("FLOP", false);
-const inline SIUnit UnitFlopPerS = SIUnit("FLOP/s", false);
-const inline SIUnit UnitEnergy = SIUnit("J", false);
-const inline SIUnit UnitPower = SIUnit("W", false);
-const inline SIUnit UnitMoment = SIUnit("Nm", false);
-const inline SIUnit UnitMomentum = SIUnit("Ns", false);
-const inline SIUnit UnitScalar = SIUnit("", false);
-const inline SIUnit UnitByte = SIUnit("B", true);
-const inline SIUnit UnitBytePerS = SIUnit("B/s", true);
+// constexpr, so that a file which includes this header, but formats nothing, needs no symbol of
+// Unit.cpp: the library of the device code is linked without it
+inline constexpr SIUnit UnitTime = SIUnit("s", false);
+inline constexpr SIUnit UnitFlop = SIUnit("FLOP", false);
+inline constexpr SIUnit UnitFlopPerS = SIUnit("FLOP/s", false);
+inline constexpr SIUnit UnitEnergy = SIUnit("J", false);
+inline constexpr SIUnit UnitPower = SIUnit("W", false);
+inline constexpr SIUnit UnitMoment = SIUnit("Nm", false);
+inline constexpr SIUnit UnitMomentum = SIUnit("Ns", false);
+inline constexpr SIUnit UnitScalar = SIUnit("", false);
+inline constexpr SIUnit UnitByte = SIUnit("B", true);
+inline constexpr SIUnit UnitBytePerS = SIUnit("B/s", true);
 } // namespace seissol
 
 #endif // SEISSOL_SRC_MONITORING_UNIT_H_
