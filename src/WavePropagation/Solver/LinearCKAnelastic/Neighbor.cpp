@@ -14,6 +14,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -26,7 +27,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/FaceTraces.h"
-#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/FaultFluxes.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 
@@ -39,8 +40,6 @@
 #include <utility>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
-#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #endif
@@ -76,8 +75,6 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   // face (initializer::checkFaceOrientations).
   static_assert(std::size(seissol::kernel::faceCorrector<Cfg>::ExecutePtrs) == Cell::NumFaces);
 
-  const auto& cellDrMapping = data.template get<LTS::DRMapping>();
-
   // alignment of the degrees of freedom
   assert((reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>())) % Vectorsize == 0);
 
@@ -98,28 +95,18 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   }
 
   // the flux the fault supplies on its faces
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (data.template get<LTS::CellInformation>().faceTypes[face] == FaceType::DynamicRupture) {
-      assert((reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov)) % Vectorsize == 0);
-
-      dynamicRupture::kernel::nodalFlux<Cfg> drKrnl = drKrnlPrototype_;
-      kernels::bindFaultFluxOperands<Cfg>(drKrnl, cellDrMapping[face].fluxSolver);
-      drKrnl.QInterpolated = cellDrMapping[face].godunov;
-      drKrnl.Qext = fluxTarget;
-      drKrnl.execute(cellDrMapping[face].side, cellDrMapping[face].faceRelation);
-    }
-  }
+  kernels::applyFaultFluxes<Cfg>(drKrnlPrototype_, target, data);
 
   if (weightAdjusted) {
     weightAdjustment_.apply(data, kernels::operand<tensor::Qext>(qext));
   }
 
   kernel::neighbor<Cfg> nKrnl = nKrnlPrototype_;
-  nKrnl.Qext = qext;
-  nKrnl.Q = data.template get<LTS::Dofs>();
-  nKrnl.Qane = data.template get<LTS::DofsAne>();
-  nKrnl.w = data.template get<LTS::NeighboringIntegration>().specific.w;
-
+  kernels::bindOperands<Cfg>(nKrnl,
+                             kernels::operand<tensor::Q>(data.template get<LTS::Dofs>()),
+                             kernels::operand<tensor::Qane>(data.template get<LTS::DofsAne>()),
+                             kernels::operand<tensor::Qext>(qext),
+                             kernels::heldBy(data.template get<LTS::NeighboringIntegration>()));
   nKrnl.execute();
 }
 
@@ -163,7 +150,6 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
 #ifdef ACL_DEVICE
 
   using namespace seissol::recording;
-  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
 
   {
     const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
@@ -183,55 +169,8 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   coupledCorrector_.applyBatched(table, runtime, timeStepWidth, target);
   kernels::applyFaceCorrectorsBatched<Cfg>(deviceCorrectorsKrnlPrototype_, target, table, runtime);
 
-  // the flux the fault supplies on its faces; the face relations of one face are different cells
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the side is the minor index here, cf. the NeighIntegrationRecorder
-    const auto keyOf = [&](std::size_t i) {
-      return ConditionalKey(
-          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
-    };
-    // only the face relations with cells get a branch, and so a node in a graph
-    runtime.envMany(
-        *DrFaceRelations::PerFace,
-        [&](void* stream, size_t i) {
-          const auto faceRelation = face + Cell::NumFaces * i;
-          const ConditionalKey key = keyOf(i);
-
-          if (table.contains(key)) {
-            auto& entry = table[key];
-
-            const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-            drKrnl.numElements = numElements;
-
-            kernels::bindFaultFluxOperandsBatched<Cfg>(
-                drKrnl,
-                const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::FluxSolver)->getDeviceDataPtr()));
-            drKrnl.QInterpolated = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Godunov)->getDeviceDataPtr());
-            drKrnl.Qext = entry.get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-
-            // the lift keeps a temporary where the face carries it per point
-            real* tmpMem = nullptr;
-            if constexpr (seissol::dynamicRupture::kernel::gpu_nodalFlux<
-                              Cfg>::TmpMaxMemRequiredInBytes > 0) {
-              tmpMem = reinterpret_cast<real*>(device_.api().allocMemAsync(
-                  seissol::dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes *
-                      numElements,
-                  stream));
-              drKrnl.linearAllocator.initialize(tmpMem);
-            }
-
-            drKrnl.streamPtr = stream;
-            (drKrnl.*
-             seissol::dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs[faceRelation])();
-            if (tmpMem != nullptr) {
-              device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
-            }
-          }
-        },
-        [&](size_t i) { return table.contains(keyOf(i)); });
-  }
+  // the flux the fault supplies on its faces
+  kernels::applyFaultFluxesBatched<Cfg>(deviceDrKrnlPrototype_, target, table, runtime);
 
   // the weight-adjusted cells have all of their fluxes in their buffers now, and add the weight
   // applied to them to their extended fields, which are cleared above (WeightAdjustable)
@@ -240,22 +179,15 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
 
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (table.contains(key)) {
-    auto& entry = table[key];
     kernel::gpu_neighbor<Cfg> nKrnl = deviceNKrnlPrototype_;
-    nKrnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-    nKrnl.Qext =
-        const_cast<const real**>(entry.get<real*>(inner_keys::Wp::Id::DofsExt)->getDeviceDataPtr());
-    nKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
-    nKrnl.Qane = entry.get<real*>(inner_keys::Wp::Id::DofsAne)->getDeviceDataPtr();
-    nKrnl.w = const_cast<const real**>(
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-    nKrnl.extraOffset_w = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w);
-
-    SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.w);
-
-    nKrnl.streamPtr = runtime.stream();
-
-    nKrnl.execute();
+    kernels::bindOperandsBatched<Cfg>(
+        nKrnl,
+        table[key],
+        kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+        kernels::operand<tensor::Qane>(inner_keys::Wp::Id::DofsAne),
+        kernels::operand<tensor::Qext>(inner_keys::Wp::Id::DofsExt),
+        kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+    kernels::runBatched<Cfg>(nKrnl, runtime);
   }
 #else
   logError() << "No GPU implementation provided";

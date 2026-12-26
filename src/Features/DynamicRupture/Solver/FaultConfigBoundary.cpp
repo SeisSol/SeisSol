@@ -15,6 +15,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
@@ -33,7 +34,6 @@
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <algorithm>
 #include <array>
@@ -275,20 +275,20 @@ const auto& hostPool() {
 
 /// Hands the kernel `krnl` of a face in the configuration `Cfg` what the friction law imposed on a
 /// side, `imposed`, and what it read of it at its points in time, `read` (QInterpolatedTimeArray),
-/// with their weights `weights`: pointers, or a table of them for a batch.
-template <typename Cfg, typename KernelT, typename PtrT>
-void bindStates(KernelT& krnl, PtrT imposed, PtrT read, const std::vector<double>& weights) {
-  krnl.imposedState = imposed;
-  for (std::size_t point = 0; point < dr::misc::TimeSteps<Cfg>; ++point) {
-    const auto offset = point * tensor::QInterpolated<Cfg>::size();
-    if constexpr (std::is_same_v<PtrT, const Real<Cfg>*>) {
-      krnl.QDR(point) = read + offset;
-    } else {
-      krnl.QDR(point) = read;
-      krnl.extraOffset_QDR(point) = offset;
-    }
-    krnl.faultWeight(point) = static_cast<Real<Cfg>>(weights[point]);
-  }
+/// with their weights `weights`: pointers, or a table of them for a batch; the rest of its operands
+/// from `sources` (see bindOperands).
+template <typename Cfg, typename KernelT, typename PtrT, typename... SourceT>
+void bindStates(KernelT& krnl,
+                PtrT imposed,
+                PtrT read,
+                const std::vector<double>& weights,
+                const SourceT&... sources) {
+  static_assert(tensor::QDR<Cfg>::size(0) == tensor::QInterpolated<Cfg>::size());
+  bindOperands<Cfg>(krnl,
+                    operand<tensor::imposedState>(imposed),
+                    operand<tensor::QDR>(read),
+                    operand<tensor::faultWeight>([&](std::size_t point) { return weights[point]; }),
+                    sources...);
 }
 
 /// Adds the trace `rest` that the cell of a side in the configuration `SideCfg` writes per unit of
@@ -299,9 +299,10 @@ void addRestTrace(const Real<SideCfg>* rest, double weight, Real<SideCfg>* trace
   assert(rest != nullptr);
   dynamicRupture::kernel::addRestTrace<SideCfg> krnl;
   krnl.bindGlobals(hostPool<SideCfg>());
-  krnl.restTrace = rest;
-  krnl.restWeight = static_cast<Real<SideCfg>>(weight);
-  krnl.faceTrace = trace;
+  bindOperands<SideCfg>(krnl,
+                        operand<tensor::restTrace>(rest),
+                        operand<tensor::restWeight>(weight),
+                        operand<tensor::faceTrace>(trace));
   krnl.execute();
 }
 
@@ -339,9 +340,10 @@ void addRestTraces(GlobalDataStore& globalData,
                    seissol::parallel::runtime::StreamRuntime& runtime) {
   dynamicRupture::kernel::gpu_addRestTrace<SideCfg> krnl;
   krnl.bindGlobals(globalData.onDevice<SideCfg>());
-  krnl.restTrace = rest;
-  krnl.restWeight = static_cast<Real<SideCfg>>(weight);
-  krnl.faceTrace = traces;
+  bindOperands<SideCfg>(krnl,
+                        operand<tensor::restTrace>(rest),
+                        operand<tensor::restWeight>(weight),
+                        operand<tensor::faceTrace>(traces));
   executeBatched(krnl, count, runtime);
 }
 
@@ -363,8 +365,10 @@ void faultTracesIn(GlobalDataStore& globalData,
     constexpr auto Family = FamilyOf<SideCfg>;
     kernel::gpu_fromFaultCanonical<Cfg> krnl;
     krnl.bindGlobals(globalData.onDevice<Cfg>());
-    krnl.coupledCanonicalTrace(Family) = toRead;
-    krnl.faceTraceNeighbor = converted;
+    bindOperands<Cfg>(krnl,
+                      // (the kernel of a family reads the member of that one alone)
+                      operand<tensor::coupledCanonicalTrace>([&](std::size_t) { return toRead; }),
+                      operand<tensor::faceTraceNeighbor>(converted));
     executeBatched(krnl, count, runtime, Family);
   }
 }
@@ -427,8 +431,7 @@ void faultTraceOfDofs(ConfigId config,
       alignas(Alignment) SideReal ofSide[SolverOf<SideCfg>::FaceTraceSize];
       kernel::faceTrace<SideCfg> krnl;
       krnl.bindGlobals(hostPool<SideCfg>());
-      krnl.I = ofCell;
-      krnl.faceTrace = ofSide;
+      bindOperands<SideCfg>(krnl, operand<tensor::I>(ofCell), operand<tensor::faceTrace>(ofSide));
       krnl.execute(cellSide);
 
       readTrace<Cfg, SideCfg>(ofSide, data, trace);
@@ -519,7 +522,6 @@ void FaultConfigBoundary<Cfg>::interpolateSide(std::size_t face, std::size_t sid
   Time<SideCfg> timeKernel;
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> atPoints;
   atPoints.bindGlobals(hostPool<Cfg>());
-  bindFaultRotation<Cfg>(atPoints, godunovData_[face].dataTinvT);
   for (std::size_t point = 0; point < dr::misc::TimeSteps<Cfg>; ++point) {
     timeKernel.evaluateTrace(coefficients.atPoints[point], derivatives, ofSide);
     if constexpr (TakesBackgroundOff<Cfg, SideCfg>) {
@@ -530,8 +532,11 @@ void FaultConfigBoundary<Cfg>::interpolateSide(std::size_t face, std::size_t sid
                             ofSide);
     }
     // the conversion keeps the parametrisation of the side
-    atPoints.faceTraceNeighbor = faultTraceIn<Cfg, SideCfg>(ofSide, buffer);
-    atPoints.QInterpolated = qInterpolated_[side][face][point];
+    bindOperands<Cfg>(
+        atPoints,
+        heldBy(godunovData_[face]),
+        operand<tensor::faceTraceNeighbor>(faultTraceIn<Cfg, SideCfg>(ofSide, buffer)),
+        operand<tensor::QInterpolated>(qInterpolated_[side][face][point]));
     atPoints.execute(side);
   }
 }
@@ -579,47 +584,52 @@ void FaultConfigBoundary<Cfg>::imposeSide(std::size_t face, std::size_t side) co
     if constexpr (Kind == Handover::State) {
       dynamicRupture::kernel::toFaultState<Cfg> ofFace;
       ofFace.bindGlobals(hostPool<Cfg>());
-      ofFace.imposedState = imposed;
-      ofFace.faultState = state;
+      bindOperands<Cfg>(
+          ofFace, operand<tensor::imposedState>(imposed), operand<tensor::faultState>(state));
       ofFace.execute();
 
       dynamicRupture::kernel::fromFaultState<SideCfg> ofSide;
       ofSide.bindGlobals(hostPool<SideCfg>());
-      ofSide.faultState = state;
-      ofSide.imposedState = target;
+      bindOperands<SideCfg>(
+          ofSide, operand<tensor::faultState>(state), operand<tensor::imposedState>(target));
       ofSide.execute();
     } else {
       dynamicRupture::kernel::toFaultChange<Cfg> ofFace;
       ofFace.bindGlobals(hostPool<Cfg>());
-      bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
-      ofFace.faultState = state;
+      bindStates<Cfg>(ofFace, imposed, read, timeWeights_, operand<tensor::faultState>(state));
       ofFace.execute();
 
       dynamicRupture::kernel::fromFaultChange<SideCfg> ofSide;
       ofSide.bindGlobals(hostPool<SideCfg>());
-      bindFaultRotation<SideCfg>(ofSide, sideRotation);
-      ofSide.faultState = state;
-      ofSide.faceTrace = own;
-      ofSide.imposedState = target;
+      bindOperands<SideCfg>(ofSide,
+                            operand<tensor::TinvT, tensor::TinvTPoints>(sideRotation),
+                            operand<tensor::faultState>(state),
+                            operand<tensor::faceTrace>(own),
+                            operand<tensor::imposedState>(target));
       ofSide.execute(side);
     }
   } else {
     alignas(Alignment) real trace[SolverOf<Cfg>::FaceTraceSize];
     dynamicRupture::kernel::toFaultChangeTrace<Cfg> ofFace;
     ofFace.bindGlobals(hostPool<Cfg>());
-    bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
-    bindFaultRotation<Cfg>(ofFace, godunovData_[face].dataTinvT);
-    ofFace.faceTrace = trace;
+    bindStates<Cfg>(ofFace,
+                    imposed,
+                    read,
+                    timeWeights_,
+                    heldBy(godunovData_[face]),
+                    operand<tensor::faceTrace>(trace));
     ofFace.execute();
 
     alignas(Alignment) SideReal buffer[SolverOf<SideCfg>::FaceTraceSize];
     const auto* change = faultTraceIn<SideCfg, Cfg>(trace, buffer);
-    const auto imposeOnSide = [&](auto&& ofSide) {
+    const auto imposeOnSide = [&](auto ofSide, const auto&... sources) {
       ofSide.bindGlobals(hostPool<SideCfg>());
-      bindFaultRotation<SideCfg>(ofSide, sideRotation);
-      ofSide.faceTraceNeighbor = change;
-      ofSide.faceTrace = own;
-      ofSide.imposedState = target;
+      bindOperands<SideCfg>(ofSide,
+                            operand<tensor::TinvT, tensor::TinvTPoints>(sideRotation),
+                            operand<tensor::faceTraceNeighbor>(change),
+                            operand<tensor::faceTrace>(own),
+                            operand<tensor::imposedState>(target),
+                            sources...);
       ofSide.execute(side);
     };
     if constexpr (Kind == Handover::ChangeTrace) {
@@ -639,11 +649,10 @@ void FaultConfigBoundary<Cfg>::imposeSide(std::size_t face, std::size_t side) co
         faultTraceIn<SideCfg, Cfg>(faultTraceIn<Cfg, SideCfg>(own, ownInFace), seen);
       }
       const auto& absorption = layer.template var<FaultSides::Absorption>(SideCfg())[position.cell];
-      dynamicRupture::kernel::fromFaultChangeTraceAbsorbing<SideCfg> ofSide;
-      ofSide.faceTraceSeen = seen;
-      ofSide.faultImpedance = absorption.impedance;
-      ofSide.faultAdmittance = absorption.admittance;
-      imposeOnSide(ofSide);
+      imposeOnSide(dynamicRupture::kernel::fromFaultChangeTraceAbsorbing<SideCfg>{},
+                   operand<tensor::faceTraceSeen>(seen),
+                   operand<tensor::faultImpedance>(absorption.impedance),
+                   operand<tensor::faultAdmittance>(absorption.admittance));
     }
   }
 }
@@ -938,8 +947,6 @@ void FaultConfigBoundary<Cfg>::interpolateBatch(
   auto* tracesOfSide = batch.get<SideReal*>(SideBatches::TraceOfSide);
   auto* canonical = batch.get<CanonicalReal<Cfg>*>(SideBatches::CanonicalOfSide);
   auto* tracesOfFace = batch.get<real*>(SideBatches::TraceOfFace);
-  auto* states = batch.get<real*>(SideBatches::StateRead);
-  auto* rotations = batch.get<real*>(SideBatches::RotationOfFace);
 
   // each point in time has its own coefficients
   const auto sides = derivatives->getSize();
@@ -974,11 +981,13 @@ void FaultConfigBoundary<Cfg>::interpolateBatch(
 
   dynamicRupture::kernel::gpu_evaluateAndRotateTraceAtInterpolationPoints<Cfg> atPoints;
   atPoints.bindGlobals(globalData_->onDevice<Cfg>());
-  bindFaultRotation<Cfg>(atPoints, const_cast<const real**>(rotations->getDeviceDataPtr()));
-  // the conversion keeps the parametrisation of the side
-  atPoints.faceTraceNeighbor = const_cast<const real**>(tracesOfFace->getDeviceDataPtr());
-  atPoints.QInterpolated = states->getDeviceDataPtr();
-  executeBatched(atPoints, count, runtime, side);
+  // (the conversion keeps the parametrisation of the side)
+  bindOperandsBatched<Cfg>(atPoints,
+                           batch,
+                           operand<tensor::TinvT, tensor::TinvTPoints>(SideBatches::RotationOfFace),
+                           operand<tensor::faceTraceNeighbor>(SideBatches::TraceOfFace),
+                           operand<tensor::QInterpolated>(SideBatches::StateRead));
+  runBatched<Cfg>(atPoints, runtime, side);
 }
 
 template <typename Cfg>
@@ -1009,14 +1018,17 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
   if constexpr (Kind == Handover::State) {
     dynamicRupture::kernel::gpu_toFaultState<Cfg> ofFace;
     ofFace.bindGlobals(poolOfFace);
-    ofFace.imposedState = imposed;
-    ofFace.faultState = table(SideBatches::State, InCanonical);
+    bindOperands<Cfg>(ofFace,
+                      operand<tensor::imposedState>(imposed),
+                      operand<tensor::faultState>(table(SideBatches::State, InCanonical)));
     executeBatched(ofFace, count, runtime);
 
     dynamicRupture::kernel::gpu_fromFaultState<SideCfg> ofSide;
     ofSide.bindGlobals(poolOfSide);
-    ofSide.faultState = tableOfConst(SideBatches::State, InCanonical);
-    ofSide.imposedState = targets;
+    bindOperands<SideCfg>(
+        ofSide,
+        operand<tensor::faultState>(tableOfConst(SideBatches::State, InCanonical)),
+        operand<tensor::imposedState>(targets));
     executeBatched(ofSide, count, runtime);
   } else {
     // the trace of the side over the step, integrated as the friction law integrates
@@ -1033,24 +1045,33 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
     if constexpr (Kind == Handover::Change) {
       dynamicRupture::kernel::gpu_toFaultChange<Cfg> ofFace;
       ofFace.bindGlobals(poolOfFace);
-      bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
-      ofFace.faultState = table(SideBatches::State, InCanonical);
+      bindStates<Cfg>(ofFace,
+                      imposed,
+                      read,
+                      timeWeights_,
+                      operand<tensor::faultState>(table(SideBatches::State, InCanonical)));
       executeBatched(ofFace, count, runtime);
 
       dynamicRupture::kernel::gpu_fromFaultChange<SideCfg> ofSide;
       ofSide.bindGlobals(poolOfSide);
-      bindFaultRotation<SideCfg>(ofSide, rotations);
-      ofSide.faultState = tableOfConst(SideBatches::State, InCanonical);
-      ofSide.faceTrace = own;
-      ofSide.imposedState = targets;
+      bindOperands<SideCfg>(
+          ofSide,
+          operand<tensor::TinvT, tensor::TinvTPoints>(rotations),
+          operand<tensor::faultState>(tableOfConst(SideBatches::State, InCanonical)),
+          operand<tensor::faceTrace>(own),
+          operand<tensor::imposedState>(targets));
       executeBatched(ofSide, count, runtime, side);
     } else {
       auto** tracesOfFace = table(SideBatches::TraceOfFace, OfFace);
       dynamicRupture::kernel::gpu_toFaultChangeTrace<Cfg> ofFace;
       ofFace.bindGlobals(poolOfFace);
-      bindStates<Cfg>(ofFace, imposed, read, timeWeights_);
-      bindFaultRotation<Cfg>(ofFace, tableOfConst(SideBatches::RotationOfFace, OfFace));
-      ofFace.faceTrace = tracesOfFace;
+      bindStates<Cfg>(ofFace,
+                      imposed,
+                      read,
+                      timeWeights_,
+                      operand<tensor::TinvT, tensor::TinvTPoints>(
+                          tableOfConst(SideBatches::RotationOfFace, OfFace)),
+                      operand<tensor::faceTrace>(tracesOfFace));
       executeBatched(ofFace, count, runtime);
 
       // What the face saw of the trace of the side, behind the changes. The background, which it
@@ -1095,22 +1116,24 @@ void FaultConfigBoundary<Cfg>::imposeBatch(
       }
       const auto** changes = tableOfConst(SideBatches::TraceOfSide, OfSide);
 
-      const auto imposeOnSides = [&](auto&& ofSide) {
+      const auto imposeOnSides = [&](auto ofSide, const auto&... sources) {
         ofSide.bindGlobals(poolOfSide);
-        bindFaultRotation<SideCfg>(ofSide, rotations);
-        ofSide.faceTraceNeighbor = changes;
-        ofSide.faceTrace = own;
-        ofSide.imposedState = targets;
+        bindOperands<SideCfg>(ofSide,
+                              operand<tensor::TinvT, tensor::TinvTPoints>(rotations),
+                              operand<tensor::faceTraceNeighbor>(changes),
+                              operand<tensor::faceTrace>(own),
+                              operand<tensor::imposedState>(targets),
+                              sources...);
         executeBatched(ofSide, count, runtime, side);
       };
       if constexpr (Kind == Handover::ChangeTrace) {
         imposeOnSides(dynamicRupture::kernel::gpu_fromFaultChangeTrace<SideCfg>{});
       } else {
-        dynamicRupture::kernel::gpu_fromFaultChangeTraceAbsorbing<SideCfg> ofSide;
-        ofSide.faceTraceSeen = changes + count;
-        ofSide.faultImpedance = tableOfConst(SideBatches::Impedance, OfSide);
-        ofSide.faultAdmittance = tableOfConst(SideBatches::Admittance, OfSide);
-        imposeOnSides(ofSide);
+        imposeOnSides(
+            dynamicRupture::kernel::gpu_fromFaultChangeTraceAbsorbing<SideCfg>{},
+            operand<tensor::faceTraceSeen>(changes + count),
+            operand<tensor::faultImpedance>(tableOfConst(SideBatches::Impedance, OfSide)),
+            operand<tensor::faultAdmittance>(tableOfConst(SideBatches::Admittance, OfSide)));
       }
     }
   }

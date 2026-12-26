@@ -94,9 +94,8 @@ the batch in the place of the addresses, and ``kernels::runBatched`` runs the ke
 the data of a cell through tables of pointers. One that runs over all cells of a layer, in the order
 of the layer, needs none for what a cell holds itself: its operands can be stated by the number of
 the cell (``overLayer`` in ``codegen/kernels/aderdg/aderdg.py``), which the generator does where the
-device code generator can (TensorForge from version 8 of the interface of yateto on). The two
-functions hand a kernel whichever of the two it takes, as ``SEISSOL_BIND_BATCH``
-(``Core/Memory/Batch/BatchData.h``) does for a single operand.
+device code generator can (TensorForge from version 8 of the interface of yateto on). The binder
+hands a kernel whichever of the two it takes.
 
 Its sources go into ``WavePropagation/CMakeLists.txt``, with a compile definition
 ``SEISSOL_KERNELS_<SOLVER>``, and its generated kernels into ``codegen``; its name and kind go into

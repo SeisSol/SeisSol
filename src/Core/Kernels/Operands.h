@@ -142,14 +142,14 @@ BatchPlace<DataT> placeOf(recording::BatchTable* /*batch*/, DataT** table) {
   return {recording::BatchData<DataT>{.table = table}, 0};
 }
 
-/// The operand `TensorT` alone, whose place or value its caller names (see operand).
-template <template <typename> class TensorT, typename ValueT>
+/// The operands `TensorT` alone, whose place or value their caller names (see operand).
+template <typename ValueT, template <typename> class... TensorT>
 struct Named {
   ValueT value;
 
   template <typename Cfg, typename OperandT, typename... IndexT>
   static constexpr bool has() {
-    return std::is_same_v<typename OperandT::Tensor, TensorT<Cfg>>;
+    return (std::is_same_v<typename OperandT::Tensor, TensorT<Cfg>> || ...);
   }
 
   template <typename Cfg, typename OperandT, typename... IndexT>
@@ -394,10 +394,11 @@ class Binder {
  * The operand `TensorT`, e.g. tensor::Q, at `value`: a pointer or an array; for a batch, a variable
  * of it, or a table of pointers; for a scalar, its value. The members of a family lie one after the
  * other behind a pointer (or in the variable), are the entries of an array of them, or what a
- * function makes of their index.
+ * function makes of their index. Several tensors can share the place, where it depends on the
+ * configuration which of them its kernel asks for.
  */
-template <template <typename> class TensorT, typename ValueT>
-operands::Named<TensorT, std::decay_t<ValueT>> operand(ValueT&& value) {
+template <template <typename> class... TensorT, typename ValueT>
+operands::Named<std::decay_t<ValueT>, TensorT...> operand(ValueT&& value) {
   return {std::forward<ValueT>(value)};
 }
 

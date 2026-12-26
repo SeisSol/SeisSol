@@ -12,6 +12,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -31,8 +32,9 @@
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
-#include "WavePropagation/Solver/NonLinearCK/Data.h"
+#include "Core/Memory/Batch/ConditionalKey.h"
+#include "Core/Memory/Batch/EncodedConstants.h"
+#include "WavePropagation/Solver/CellData.h"
 #endif
 
 #ifndef ACL_DEVICE
@@ -65,28 +67,16 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   // as the linear solvers do: the terms go into a buffer, which is added to the field once
   alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
 
-  const auto& localIntegration = data.template get<LTS::LocalIntegration>();
-  kernel::damageCellIntegral<Cfg> krnl = cellIntegralPrototype_;
-  krnl.I = timeIntegratedDoFs;
-  krnl.Q = update;
-  krnl.sourceI = tmp.sourceIntegral;
-  krnl.materialParameters = localIntegration.specific.parameters;
   // The reference direction a derivative is taken along is not a physical one: which physical
   // direction it is, is the geometry the cell was meshed with, and the volume term needs it as
-  // much as the recursion does.
-  if constexpr (requires { krnl.star; }) {
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-      krnl.star(i) = localIntegration.starMatrices[i];
-    }
-  }
-  // where the cell may be curved, at the points: the cofactor of its map, and 1 / J for the
-  // inverse of its mass matrix weighed with J (CurvedParameters)
-  if constexpr (requires { krnl.curvedCofactor; }) {
-    for (std::size_t i = 0; i < Cell::Dim; ++i) {
-      krnl.curvedCofactor(i) = localIntegration.specific.curvedCofactor[i];
-    }
-    krnl.curvedWeight = localIntegration.specific.curvedWeight;
-  }
+  // much as the recursion does. Where the cell may be curved, it is the cofactor of its map at the
+  // points, and the inverse of its mass matrix is weighed with 1 / J (CurvedParameters).
+  kernel::damageCellIntegral<Cfg> krnl = cellIntegralPrototype_;
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::heldBy(data.template get<LTS::LocalIntegration>()),
+                             kernels::operand<tensor::I>(timeIntegratedDoFs),
+                             kernels::operand<tensor::Q>(update),
+                             kernels::operand<tensor::sourceI>(tmp.sourceIntegral));
   krnl.execute();
 
   // the trace of what the cell transports on every face, which the corrector of the cell reads
@@ -110,55 +100,17 @@ void Local<Cfg>::computeBatchedIntegral(
 
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (dataTable.contains(key)) {
-    auto& entry = dataTable[key];
-    const auto pointers = [&](auto id) { return entry.get<real*>(id)->getDeviceDataPtr(); };
-    const auto constPointers = [&](auto id) { return const_cast<const real**>(pointers(id)); };
-    const auto** localIntegrationPtrs = constPointers(inner_keys::Wp::Id::LocalIntegrationData);
-
-    // The parameters of a cell sit in the part of its local integration data the solver keeps for
-    // itself (see Spacetime::computeBatchedAder).
-    constexpr auto ParametersOffset = offsetof(LocalIntegrationData<Cfg>, specific) +
-                                      offsetof(NonLinearLocalData<Cfg>, parameters);
-    static_assert(ParametersOffset % sizeof(real) == 0,
-                  "The parameters of a cell are not aligned to the real size.");
-    SEISSOL_ARRAY_OFFSET_ASSERT(LocalIntegrationData<Cfg>, starMatrices);
-
     // The kernel adds the volume term and the sources to the state, which the host collects in a
     // buffer first.
     kernel::gpu_damageCellIntegral<Cfg> krnl = deviceCellIntegralPrototype_;
-    krnl.numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-    krnl.I = constPointers(inner_keys::Wp::Id::Idofs);
-    krnl.Q = pointers(inner_keys::Wp::Id::Dofs);
-    krnl.sourceI = constPointers(inner_keys::Wp::Id::SourceIntegral);
-    krnl.materialParameters = localIntegrationPtrs;
-    krnl.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-    if constexpr (requires { krnl.star; }) {
-      for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::star<Cfg>>(); ++i) {
-        krnl.star(i) = localIntegrationPtrs;
-        krnl.extraOffset_star(i) = SEISSOL_ARRAY_OFFSET(LocalIntegrationData<Cfg>, starMatrices, i);
-      }
-    }
-    // where the cell may be curved, its geometry at the points, as on the host
-    if constexpr (requires { krnl.curvedCofactor; }) {
-      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific);
-      SEISSOL_ARRAY_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedCofactor);
-      SEISSOL_OFFSET_ASSERT(NonLinearLocalData<Cfg>, curvedWeight);
-      const auto specific = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific);
-      for (std::size_t i = 0; i < Cell::Dim; ++i) {
-        krnl.curvedCofactor(i) = localIntegrationPtrs;
-        krnl.extraOffset_curvedCofactor(i) =
-            specific + SEISSOL_ARRAY_OFFSET(NonLinearLocalData<Cfg>, curvedCofactor, i);
-      }
-      krnl.curvedWeight = localIntegrationPtrs;
-      krnl.extraOffset_curvedWeight =
-          specific + SEISSOL_OFFSET(NonLinearLocalData<Cfg>, curvedWeight);
-    }
-    auto tmpMem = runtime.memoryHandle<real>(
-        (kernel::gpu_damageCellIntegral<Cfg>::TmpMaxMemRequiredInBytes * krnl.numElements) /
-        sizeof(real));
-    krnl.linearAllocator.initialize(tmpMem.get());
-    krnl.streamPtr = runtime.stream();
-    krnl.execute();
+    kernels::bindOperandsBatched<Cfg>(
+        krnl,
+        dataTable[key],
+        kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData),
+        kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+        kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+        kernels::operand<tensor::sourceI>(inner_keys::Wp::Id::SourceIntegral));
+    kernels::runBatched<Cfg>(krnl, runtime);
   }
 
   // the trace of what the cell transports on every face, a batch per face (kernels::FusesFaces)
@@ -166,14 +118,14 @@ void Local<Cfg>::computeBatchedIntegral(
       deviceFaceTracePrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::None,
-      inner_keys::Wp::Id::FaceTrace,
       dataTable,
       runtime,
       [](auto& krnl, auto& entry, std::size_t /*face*/) {
-        krnl.I = const_cast<const real**>(
-            entry.template get<real*>(inner_keys::Wp::Id::Idofs)->getDeviceDataPtr());
-        krnl.faceTrace =
-            entry.template get<real*>(inner_keys::Wp::Id::FaceTrace)->getDeviceDataPtr();
+        kernels::bindOperandsBatched<Cfg>(
+            krnl,
+            entry,
+            kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+            kernels::operand<tensor::faceTrace>(inner_keys::Wp::Id::FaceTrace));
       });
 #else
   logError() << "No GPU implementation provided";

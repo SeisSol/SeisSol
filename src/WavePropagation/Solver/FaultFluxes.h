@@ -32,29 +32,38 @@
 
 namespace seissol::kernels {
 
-/// Lifts the flux the fault imposes on the fault faces of a cell (LTS::DRMapping) from the points
-/// of these faces into `target`, the operand the kernel adds to, e.g. operand<tensor::Q>(update);
-/// `prototype` is a nodalFlux kernel with its globals bound.
+/// Lifts the flux the fault imposes on the fault face `face` of a cell (LTS::DRMapping) from the
+/// points of the face into `target`, the operand the kernel adds to, e.g.
+/// operand<tensor::Q>(update); `prototype` is a nodalFlux kernel with its globals bound.
+template <typename Cfg, typename KernelT, typename TargetT>
+void applyFaultFlux(const KernelT& prototype,
+                    const TargetT& target,
+                    LTS::Ref<Cfg>& data,
+                    std::size_t face) {
+  const auto& mapping = data.template get<LTS::DRMapping>()[face];
+  assert(reinterpret_cast<std::uintptr_t>(mapping.godunov) % Vectorsize == 0);
+  KernelT krnl = prototype;
+  bindOperands<Cfg>(krnl,
+                    target,
+                    operand<tensor::QInterpolated>(mapping.godunov),
+                    laidOutAs<FaultFluxLayout<Cfg>>(mapping.fluxSolver));
+  krnl.execute(mapping.side, mapping.faceRelation);
+}
+
+/// The same for all the fault faces of a cell.
 template <typename Cfg, typename KernelT, typename TargetT>
 void applyFaultFluxes(const KernelT& prototype, const TargetT& target, LTS::Ref<Cfg>& data) {
   const auto& cellInformation = data.template get<LTS::CellInformation>();
-  const auto& drMapping = data.template get<LTS::DRMapping>();
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     if (cellInformation.faceTypes[face] == FaceType::DynamicRupture) {
-      assert(reinterpret_cast<std::uintptr_t>(drMapping[face].godunov) % Vectorsize == 0);
-      KernelT krnl = prototype;
-      bindOperands<Cfg>(krnl,
-                        target,
-                        operand<tensor::QInterpolated>(drMapping[face].godunov),
-                        laidOutAs<FaultFluxLayout<Cfg>>(drMapping[face].fluxSolver));
-      krnl.execute(drMapping[face].side, drMapping[face].faceRelation);
+      applyFaultFlux<Cfg>(prototype, target, data, face);
     }
   }
 }
 
 #ifdef ACL_DEVICE
-/// The same for the batches the recorder noted (recording::NeighIntegrationRecorder), one per side
-/// and face relation, with a variable of these for `target`.
+/// applyFaultFluxes for the batches the recorder noted (recording::NeighIntegrationRecorder), one
+/// per side and face relation, with a variable of these for `target`.
 template <typename Cfg, typename KernelT, typename TargetT>
 void applyFaultFluxesBatched(const KernelT& prototype,
                              const TargetT& target,

@@ -63,33 +63,6 @@ std::size_t commonDistance(const std::vector<DataType*>& pointers) {
   return distance / sizeof(DataType);
 }
 
-// NOLINTBEGIN(bugprone-macro-parentheses)
-
-// IMPORTANT: this macro names members of a kernel, which cannot be safeguarded by parentheses. The
-// kernel has to depend on a template parameter.
-
-/// Hands the operand `operand` of the device kernel `krnl` what the cells of a batch have in `data`
-/// (a BatchData), from the entry `offset` on. The operand of a family takes its index at the end:
-/// SEISSOL_BIND_BATCH(krnl, star, data, offset, dim).
-///
-/// A kernel takes a table of pointers, or, where the generator addresses what the cells of a layer
-/// hold by the number of the cell (codegen/kernels/addressing.py), the array.
-#define SEISSOL_BIND_BATCH(krnl, operand, data, offset, ...)                                       \
-  do {                                                                                             \
-    const auto& batchDataArg = (data);                                                             \
-    auto& batchOperandArg = (krnl).operand __VA_OPT__((__VA_ARGS__));                              \
-    if constexpr (requires { (krnl).stride_##operand; }) {                                         \
-      batchOperandArg = batchDataArg.requireArray() + (offset);                                    \
-      (krnl).stride_##operand __VA_OPT__((__VA_ARGS__)) = batchDataArg.distance;                   \
-    } else {                                                                                       \
-      batchOperandArg =                                                                            \
-          const_cast<std::remove_reference_t<decltype(batchOperandArg)>>(batchDataArg.table);      \
-      (krnl).extraOffset_##operand __VA_OPT__((__VA_ARGS__)) = (offset);                           \
-    }                                                                                              \
-  } while (false)
-
-// NOLINTEND(bugprone-macro-parentheses)
-
 } // namespace seissol::recording
 
 #endif // SEISSOL_SRC_CORE_MEMORY_BATCH_BATCHDATA_H_

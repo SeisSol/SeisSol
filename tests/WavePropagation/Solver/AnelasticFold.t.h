@@ -8,13 +8,13 @@
 #include "Alignment.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/CellData.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,12 +43,6 @@ void checkClose(const RealT (&actual)[Size], const RealT (&expected)[Size]) {
             tolerance * std::max(1.0, std::abs(static_cast<double>(expected[i]))));
   }
 }
-
-/// Whether the local kernel `KernelT` takes the relaxation as one matrix (E); where the material
-/// varies inside a cell (NodalSource), it forms it from the scalars of the source at the sample
-/// points instead.
-template <typename KernelT>
-constexpr bool TakesSourceMatrix = requires(KernelT& krnl) { krnl.E; };
 
 /// Whether the local kernel folds the fluxes of the boundary into the field. Those of a cell that
 /// may be curved come with the ones of the other faces, in the neighbor integral.
@@ -111,17 +105,15 @@ TEST_CASE_TEMPLATE_DEFINE("A nodal flux folded on its own adds what it adds in t
       kernel::local<Cfg> krnl;
       // the matrices of the samples, where the source is formed at them
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
-      krnl.Q = dofs;
-      krnl.Qane = dofsAne;
-      krnl.Qext = dofsExt;
-      krnl.Iane = iane;
-      krnl.W = bigW;
-      krnl.w = w;
-      if constexpr (anelastic_fold::TakesSourceMatrix<kernel::local<Cfg>>) {
-        krnl.E = e;
-      } else {
-        kernels::bindSourceOperands(krnl, local);
-      }
+      kernels::bindOperands<Cfg>(krnl,
+                                 kernels::operand<tensor::Q>(dofs),
+                                 kernels::operand<tensor::Qane>(dofsAne),
+                                 kernels::operand<tensor::Qext>(dofsExt),
+                                 kernels::operand<tensor::Iane>(iane),
+                                 kernels::operand<tensor::W>(bigW),
+                                 kernels::operand<tensor::w>(w),
+                                 kernels::operand<tensor::E>(e),
+                                 kernels::heldBy(local));
       krnl.execute();
     };
     const auto nodalFlux = [&](real* dofsExt) {

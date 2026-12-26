@@ -29,7 +29,6 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -73,9 +72,10 @@ struct Lifted<Cfg, true> {
   static void addVolume(Real<Cfg>* timeIntegrated, Real<Cfg>* target, const LocalT& local) {
     kernel::volumeExt<Cfg> volume{};
     volume.bindGlobals(seissol::Pool<Cfg>::host());
-    volume.I = timeIntegrated;
-    volume.Qext = target;
-    kernels::bindStarOperands<Cfg>(volume, local);
+    kernels::bindOperands<Cfg>(volume,
+                               kernels::heldBy(local),
+                               kernels::operand<tensor::I>(timeIntegrated),
+                               kernels::operand<tensor::Qext>(target));
     volume.execute();
   }
 };

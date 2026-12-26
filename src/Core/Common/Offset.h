@@ -23,20 +23,10 @@ namespace seissol {
 
 #define SEISSOL_OFFSET(type, member) (offsetof(type, member) / sizeof(real))
 
-#define SEISSOL_ARRAY_OFFSET(type, member, arrayidx)                                               \
-  (SEISSOL_OFFSET(type, member[0]) +                                                               \
-   (arrayidx) * (SEISSOL_OFFSET(type, member[1]) - SEISSOL_OFFSET(type, member[0])))
-
 #define SEISSOL_OFFSET_ASSERT(type, member)                                                        \
   static_assert(offsetof(type, member) % sizeof(real) == 0,                                        \
                 "Offset not compatible with the given real type. Type: " SEISSOL_STRINGIFY(        \
                     type) " . Member: " SEISSOL_STRINGIFY(member));
-
-#define SEISSOL_ARRAY_OFFSET_ASSERT(type, member)                                                  \
-  SEISSOL_OFFSET_ASSERT(type, member);                                                             \
-  static_assert((offsetof(type, member[1]) - offsetof(type, member[0])) % sizeof(real) == 0,       \
-                "Array offset not compatible with the given real type. Type: " SEISSOL_STRINGIFY(  \
-                    type) " . Array member: " SEISSOL_STRINGIFY(member));
 
 // NOLINTEND(bugprone-macro-parentheses)
 

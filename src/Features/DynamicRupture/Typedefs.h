@@ -17,6 +17,7 @@
 #include "Core/Common/Real.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
+#include "Core/Kernels/OperandOf.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
@@ -505,6 +506,11 @@ struct DRGodunovData {
   Real<Cfg> surfaceJacobians[MayBeCurved<Cfg>
                                  ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
                                  : 1]{};
+
+  [[nodiscard]] const auto&
+      at(kernels::OperandOf<Cfg, tensor::TinvT, tensor::TinvTPoints> /*operand*/) const {
+    return dataTinvT;
+  }
 };
 
 template <typename Cfg>

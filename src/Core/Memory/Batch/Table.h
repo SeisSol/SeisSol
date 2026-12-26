@@ -45,7 +45,7 @@ class GenericTableEntry {
   }
 
   /// Where a kernel finds what the entries point to: through them, or as an array, if they follow
-  /// each other at one distance (see SEISSOL_BIND_BATCH).
+  /// each other at one distance (see kernels::bindOperandsBatched).
   [[nodiscard]] auto getBatchData()
     requires HoldsPointers
   {
