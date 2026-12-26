@@ -1590,7 +1590,7 @@ foreach (members all double)
       seissol_add_patchwork(
           NAME ${name}
           CONFIGS ${${media}}
-          MESHES ${members}-${media}
+          MESHES ${members}-waves-${media}
           PRESET ${preset}
           MATERIAL material-patchwork-matched.yaml
           STATE ${state}
