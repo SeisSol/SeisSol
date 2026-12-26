@@ -139,8 +139,13 @@ std::unique_ptr<reader::scripting::DataReader> ScriptScope::reader(
   if (compiled == nullptr) {
     return reader;
   }
-  auto restricted = restrict(compiled->program(), config, path);
-  if (restricted.outputs().size() == compiled->program().outputs().size()) {
+  const auto& program = compiled->program();
+  auto restricted = restrict(program, config, path);
+  // the script as it is, where the configuration has all it gives and declares
+  if (restricted.outputs().size() == program.outputs().size() &&
+      std::all_of(program.inputs().begin(), program.inputs().end(), [&](const auto& input) {
+        return keepsInput(config, input.name);
+      })) {
     return reader;
   }
   // a reference of the whole script would read what the configuration does not have

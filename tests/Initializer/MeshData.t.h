@@ -76,7 +76,8 @@ TEST_CASE("Materials: data on the mesh gives the material of every cell" *
   writeMaterial(directory.file("cells.h5"), 3);
   const std::string script = directory.file("material.sderiv");
   std::ofstream(script)
-      << "dataset m (kind = \"cells\", path = \"cells.h5\", variable = \"material\",\n"
+      << "in z\n"
+         "dataset m (kind = \"cells\", path = \"cells.h5\", variable = \"material\",\n"
          "           components = (\"rho\", \"mu\", \"lambda\"))\n"
          "out def rho = m.rho\n"
          "out def mu = m.mu\n"

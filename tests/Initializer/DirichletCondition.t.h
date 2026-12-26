@@ -56,8 +56,9 @@ TEST_CASE("DirichletCondition: a script reads the group and the material of the 
   const std::string& velocity = MaterialT::Quantities[MaterialT::VelocityOffset];
 
   const ModelFile file("boundary.sderiv",
-                       "out def const_" + velocity + " = 0.5 * group + " + first + "\n" +
-                           "out def map_" + velocity + "_" + velocity + " = -" + last + "\n");
+                       "in group, " + first + ", " + last + "\n" + "out def const_" + velocity +
+                           " = 0.5 * group + " + first + "\n" + "out def map_" + velocity + "_" +
+                           velocity + " = -" + last + "\n");
   const initializer::DirichletCondition condition("sderiv:" + file.path());
 
   std::vector<double> parameters(names.size());

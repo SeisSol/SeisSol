@@ -96,7 +96,7 @@ TEST_SUITE("ExprRtcCpu") {
   // These need no compiler and so run everywhere.
 
   TEST_CASE("the emitted source turns transients into locals, not slots") {
-    const Program program = compileSderivModule("out def u = sqrt(x*x + y*y)\n");
+    const Program program = compileSderivModule("in x, y\nout def u = sqrt(x*x + y*y)\n");
     const std::string source = emitCpuSource(program, lower(program));
 
     CHECK(source.find("seissol_expr_run") != std::string::npos);
@@ -111,7 +111,7 @@ TEST_SUITE("ExprRtcCpu") {
     // std::exp contains an `x`. A plain string replace of the operand
     // placeholder would corrupt the function name into something that still
     // compiles for some operand names and computes nonsense.
-    const Program program = compileSderivModule("out def u = exp(x)\n");
+    const Program program = compileSderivModule("in x\nout def u = exp(x)\n");
     const std::string source = emitCpuSource(program, lower(program));
     CHECK(source.find("std::exp(s") != std::string::npos);
   }
@@ -119,7 +119,7 @@ TEST_SUITE("ExprRtcCpu") {
   TEST_CASE("constants keep every bit") {
     // %.17g, not std::to_string: the latter truncates at six decimals, which
     // would quietly emit a different program than the one that was lowered.
-    const Program program = compileSderivModule("out def u = x * 0.1234567890123456789\n");
+    const Program program = compileSderivModule("in x\nout def u = x * 0.1234567890123456789\n");
     const std::string source = emitCpuSource(program, lower(program));
     CHECK(source.find("0.12345678901234568") != std::string::npos);
   }
@@ -127,7 +127,7 @@ TEST_SUITE("ExprRtcCpu") {
   TEST_CASE("the first call of a compiled kernel is compared with the interpreter") {
     // x * y + z, at x = 1 + 2^-27, y = 1 - 2^-27, z = -1: rounded on its own, the product is 1 and
     // the sum 0; contracted into a fused multiply-add, the sum is -2^-54
-    const Program program = compileSderivModule("out def u = x * y + z\n");
+    const Program program = compileSderivModule("in x, y, z\nout def u = x * y + z\n");
     std::vector<double> x = {1.0 + std::ldexp(1.0, -27), 2.0};
     std::vector<double> y = {1.0 - std::ldexp(1.0, -27), 3.0};
     std::vector<double> z = {-1.0, 1.0};
@@ -196,7 +196,7 @@ TEST_SUITE("ExprRtcCpu") {
 
   TEST_CASE("values read back from a device are compared with the perturbed reference") {
     // a GPU contracts x * y + z: within the tolerance; a value further off is not
-    const Program program = compileSderivModule("out def u = x * y + z\n");
+    const Program program = compileSderivModule("in x, y, z\nout def u = x * y + z\n");
     CallPool pool;
     pool.points = {3, 7};
     pool.identities = {3, 7};
@@ -224,6 +224,7 @@ TEST_SUITE("ExprRtcCpu") {
     // written out (expandLookups()): the compiled kernel reads the grid through its descriptor, in
     // both shapes, at points inside the grid and far beyond it
     const Program program = compileSderivModule(
+        "in x, y, z\n"
         "dataset m (kind = \"asagi\", path = \"ramp.nc\", components = (\"a\", \"b\"), "
         "interpolation "
         "= \"linear\")\n"
@@ -286,20 +287,28 @@ TEST_SUITE("ExprRtcCpu") {
   TEST_CASE("the compiled kernel is bitwise identical to the interpreter") {
     bool compiled = false;
     const std::vector<std::pair<const char*, const char*>> programs = {
-        {"arithmetic and powers", "out def u = (x*y - z)/(t*t + 1.0) + x**3.0\n"},
+        {"arithmetic and powers", "in x, y, z, t\nout def u = (x*y - z)/(t*t + 1.0) + x**3.0\n"},
         {"roots, exp and logs",
+         "in x\n"
          "def a = abs(x) + 1.0\nout def u = sqrt(a) + exp(0.0-a) + log(a) + log2(a) + log10(a)\n"},
-        {"trigonometry", "out def u = sin(x)+cos(y)+tan(z)+atan(t)+atan2(x,y)\n"},
-        {"hyperbolics", "out def u = sinh(x/1e3)+cosh(y/1e3)+tanh(z)+erf(t)\n"},
-        {"rounding and sign", "out def u = floor(x)+ceil(y)+round(z)+sign(t)+abs(x)\n"},
-        {"min, max, mod", "out def u = min(x,y)+max(z,t)+mod(x, 3.0)\n"},
+        {"trigonometry", "in x, y, z, t\nout def u = sin(x)+cos(y)+tan(z)+atan(t)+atan2(x,y)\n"},
+        {"hyperbolics", "in x, y, z, t\nout def u = sinh(x/1e3)+cosh(y/1e3)+tanh(z)+erf(t)\n"},
+        {"rounding and sign",
+         "in x, y, z, t\nout def u = floor(x)+ceil(y)+round(z)+sign(t)+abs(x)\n"},
+        {"min, max, mod", "in x, y, z, t\nout def u = min(x,y)+max(z,t)+mod(x, 3.0)\n"},
         {"comparisons and select",
+         "in x, y, z, t\n"
          "out def u = select(land(lt(x,y), ge(z,t)), x, y) + select(lnot(eq(x,y)), 1.0, 2.0)\n"},
-        {"several outputs", "def a = x*x+y*y\nout def u = a\nout def v = a-z\nout def w = a*t\n"},
-        {"a shared subexpression", "def a = sqrt(abs(x))\nout def u = a+a*a\nout def v = a*a*a\n"},
+        {"several outputs",
+         "in x, y, z, t\n"
+         "def a = x*x+y*y\nout def u = a\nout def v = a-z\nout def w = a*t\n"},
+        {"a shared subexpression",
+         "in x\ndef a = sqrt(abs(x))\nout def u = a+a*a\nout def v = a*a*a\n"},
         {"a negative zero and the infinities as constants",
+         "in x, y\n"
          "out def u = x * -0.0\nout def v = select(lt(x, y), inf, -inf) + y\n"},
         {"percentiles",
+         "in x, y, z, t\n"
          "out def u = median(x, y, z, t) + percentile(30, [x, y, z, t, 2.0 * x])\n"
          "out def v = percentile(min(abs(x), 10.0) * 10.0, y, z, -z, 0.0, -0.0)\n"},
     };
@@ -320,6 +329,7 @@ TEST_SUITE("ExprRtcCpu") {
 
   TEST_CASE("run(KernelArgs) and run(table) agree on the compiled backend too") {
     const Program program = compileSderivModule(
+        "in x, y, z\n"
         "def a = x*x + y*y\nout def u = a + z\nout def v = a - z\nout def w = a*z\n");
     constexpr std::size_t Nodes = 9;
 
@@ -368,7 +378,7 @@ TEST_SUITE("ExprRtcCpu") {
   }
 
   TEST_CASE("two kernels for one program share the compiled artifact") {
-    const Program program = compileSderivModule("out def u = x * 17.0 + 1.0\n");
+    const Program program = compileSderivModule("in x\nout def u = x * 17.0 + 1.0\n");
     std::vector<double> x = {1.0, 2.0};
     std::vector<double> out(2, 0.0);
 
@@ -395,7 +405,7 @@ TEST_SUITE("ExprRtcCpu") {
   TEST_CASE("a deep program takes the shape of a tile, with the bits of the interpreter") {
     // Newton iterations, unrolled: a chain of dependent operations, one of them through the maths
     // library, which keeps the loop over the points from being vectorized
-    std::string source = "def v0 = 1.0 + x * x\ndef w0 = 0.5\n";
+    std::string source = "in x, y\ndef v0 = 1.0 + x * x\ndef w0 = 0.5\n";
     constexpr int Steps = 12;
     for (int i = 1; i <= Steps; ++i) {
       const auto previous = std::to_string(i - 1);
@@ -412,7 +422,7 @@ TEST_SUITE("ExprRtcCpu") {
     const auto lowered = lower(program);
     REQUIRE(codegen::criticalPath(lowered.run(), lowered.operands()) >= TileDepth);
     CHECK(emitCpuSource(program, lowered).find("#pragma omp simd") != std::string::npos);
-    const Program shallow = compileSderivModule("out def u = x * y + 1.0\n");
+    const Program shallow = compileSderivModule("in x, y\nout def u = x * y + 1.0\n");
     CHECK(emitCpuSource(shallow, lower(shallow)).find("#pragma omp simd") == std::string::npos);
 
     // more points than a block, and not a multiple of one
@@ -460,7 +470,8 @@ TEST_SUITE("ExprRtcCpu") {
   TEST_CASE("a percentile computes the bits of the interpreter, one point after the other and in "
             "tiles") {
     const Program program =
-        compileSderivModule("out def u = percentile(min(abs(x), 3.0) * 30.0, [y, x * y, 0.5, -y, "
+        compileSderivModule("in x, y\n"
+                            "out def u = percentile(min(abs(x), 3.0) * 30.0, [y, x * y, 0.5, -y, "
                             "x, y * y, -0.0, 0.0])\n"
                             "out def w = median([x + y * k for k in range(9)])\n");
     constexpr std::size_t NumPoints = 333;

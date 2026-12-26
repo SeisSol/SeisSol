@@ -95,6 +95,7 @@ TEST_SUITE("expr data on the mesh") {
 
   TEST_CASE("the full language reads data per cell as the core format does") {
     const Program program = compileSderivModule(
+        "in x\n"
         "dataset d (kind = \"cells\", path = \"material.h5\", variable = \"material\",\n"
         "           components = (\"rho\", \"vs\"))\n"
         "out def mu = d.rho * (d.vs * d.vs) + x\n");
@@ -130,7 +131,7 @@ TEST_SUITE("expr data on the mesh") {
           [&] { static_cast<void>(loadCore("#!sderiv 1\nin x\n" + declaration + rest, "")); });
     };
     const auto full = [&](const std::string& text) {
-      return failureOf([&] { static_cast<void>(compileSderivModule(text)); });
+      return failureOf([&] { static_cast<void>(compileSderivModule("in x\n" + text)); });
     };
     CHECK(core("out u = d.rho(x)\n").find("read without coordinates, as `d.rho`") !=
           std::string::npos);

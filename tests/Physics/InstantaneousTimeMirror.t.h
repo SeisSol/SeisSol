@@ -163,7 +163,10 @@ TEST_CASE("Instantaneous Time Mirror: a script changes any parameter of a materi
     material.qs = 29.0;
     material.initialize(parameters);
     std::vector<model::ViscoElasticMaterial<3>> materials(1, material);
-    itm::mirror("out def Qp = Qp0 * n\nout def mu = mu0 * n * n\n", 2.0, materials, parameters);
+    itm::mirror("in Qp0, n, mu0\nout def Qp = Qp0 * n\nout def mu = mu0 * n * n\n",
+                2.0,
+                materials,
+                parameters);
 
     // the same as a material with these parameters from the start
     model::ViscoElasticMaterial<3> expected;
@@ -190,7 +193,10 @@ TEST_CASE("Instantaneous Time Mirror: a script changes any parameter of a materi
     material.porosity = 0.2;
     material.permeability = 1e-12;
     std::vector<model::PoroElasticMaterial> materials(1, material);
-    itm::mirror("out def porosity = porosity0 * 0.5\nout def rho = rho0 + x\n", 2.0, materials);
+    itm::mirror("in porosity0, rho0, x\n"
+                "out def porosity = porosity0 * 0.5\nout def rho = rho0 + x\n",
+                2.0,
+                materials);
     CHECK(materials.front().porosity == 0.1);
     CHECK(materials.front().rho == 2500.5);
     CHECK(materials.front().permeability == 1e-12);

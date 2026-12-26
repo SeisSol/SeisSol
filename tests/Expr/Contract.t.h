@@ -104,7 +104,8 @@ struct Fixture {
 };
 
 /// The pointwise model: it reads v and w as ordinary channels.
-const char* const Model = "def a = 2.0 * v - w * t\n"
+const char* const Model = "in v, w, t\n"
+                          "def a = 2.0 * v - w * t\n"
                           "out def u = a * a + sqrt(abs(v))\n"
                           "out def r = select(lt(v, w), v, w) + t\n";
 
@@ -178,7 +179,7 @@ TEST_SUITE("ExprContract") {
   }
 
   TEST_CASE("validation checks the block against the columns of the matrix") {
-    Program program = compileSderivModule("out def u = v\n");
+    Program program = compileSderivModule("in v\nout def u = v\n");
     const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
     const auto shortBlock = program.internBlock("v", Cols - 1);
     CHECK_THROWS_AS(substituteByContraction(program, matrix, {{"v", shortBlock}}),
@@ -213,7 +214,7 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("the interpreter contracts as the reference does, through a gathered cell index") {
     const Fixture fixture;
-    Program program = compileSderivModule("out def u = v\nout def r = w\n");
+    Program program = compileSderivModule("in v, w\nout def u = v\nout def r = w\n");
     const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
     const auto v = program.internBlock("v", Cols);
     const auto w = program.internBlock("w", Cols);
@@ -364,7 +365,7 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("a reordered point set contracts at the points it was given") {
     const Fixture fixture;
-    Program program = compileSderivModule("out def u = v + group\n");
+    Program program = compileSderivModule("in v, group\nout def u = v + group\n");
     const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
     const auto v = program.internBlock("v", Cols);
     substituteByContraction(program, matrix, {{"v", v}});
@@ -434,7 +435,7 @@ TEST_SUITE("ExprContract") {
   TEST_CASE("a channel can be replaced by an expression over new channels") {
     // the physical derivative of v by the chain rule over reference derivatives and the rows of
     // the inverse Jacobian -- the form the derived output offers dx_<quantity> in
-    Program program = compileSderivModule("out def u = dx_v * 2.0 + w\n");
+    Program program = compileSderivModule("in dx_v, w\nout def u = dx_v * 2.0 + w\n");
     std::map<std::string, ChannelBuilder> builders;
     builders.emplace("dx_v", [](Arena& arena) {
       NodeId sum = NoNode;
@@ -476,7 +477,7 @@ TEST_SUITE("ExprContract") {
   }
 
   TEST_CASE("a contraction costs one multiply-add and two loads per coefficient") {
-    Program program = compileSderivModule("out def u = v\n");
+    Program program = compileSderivModule("in v\nout def u = v\n");
     const auto matrix = program.internMatrix("proj", MatrixShape{Rows, Cols, Ld});
     const auto v = program.internBlock("v", Cols);
     substituteByContraction(program, matrix, {{"v", v}});
@@ -495,8 +496,9 @@ TEST_SUITE("ExprContract") {
   }
 
   TEST_CASE("two programs merge into one, which computes what they share once") {
-    const Program first = compileSderivModule("out def a = v * 2.0 + x\n");
+    const Program first = compileSderivModule("in v, x\nout def a = v * 2.0 + x\n");
     const Program second = compileSderivModule(
+        "in v, y\n"
         "state s = 0.0\nout def s = s + v * 2.0\nout def b = sin(v * 2.0) + y\n");
     const Program merged = mergePrograms(first, second);
 
@@ -552,11 +554,11 @@ TEST_SUITE("ExprContract") {
   }
 
   TEST_CASE("programs that both have a name do not merge") {
-    const Program first = compileSderivModule("out def a = v + 1.0\n");
+    const Program first = compileSderivModule("in v\nout def a = v + 1.0\n");
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(first, first)), std::invalid_argument);
     // a state of one is an input of the other
-    const Program reader = compileSderivModule("out def c = s + 1.0\n");
-    const Program state = compileSderivModule("state s = 0.0\nout def s = s + v\n");
+    const Program reader = compileSderivModule("in s\nout def c = s + 1.0\n");
+    const Program state = compileSderivModule("in v\nstate s = 0.0\nout def s = s + v\n");
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(reader, state)), std::invalid_argument);
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(state, reader)), std::invalid_argument);
     CHECK_THROWS_AS(static_cast<void>(mergePrograms(state, state)), std::invalid_argument);
@@ -564,6 +566,7 @@ TEST_SUITE("ExprContract") {
 
   TEST_CASE("a program restricted to what is there computes the rest as before") {
     const Program program = compileSderivModule(
+        "in Qp, v, x\n"
         "state acc = 0.0\nout def acc = acc + Qp * 2.0\nout def a = v * 2.0 + x\n"
         "out def b = Qp + v\nout def pprime = -v\nout def c = acc + 1.0\n");
     Restriction restriction;
@@ -647,7 +650,8 @@ TEST_SUITE("ExprContract") {
     CHECK_THROWS_AS(static_cast<void>(definitionsOf(program, "nothere")), std::invalid_argument);
 
     // a state belongs to the definitions of what reads it, and only there
-    const Program kept = compileSderivModule("state s = 0.0\nout def s = max(s, abs(v))\n"
+    const Program kept = compileSderivModule("in v\n"
+                                             "state s = 0.0\nout def s = max(s, abs(v))\n"
                                              "out def w = 2.0 * v\n");
     CHECK(definitionsOf(kept, "s").find("state ") != std::string::npos);
     CHECK(definitionsOf(kept, "w").find("state ") == std::string::npos);

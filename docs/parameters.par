@@ -40,7 +40,8 @@ ITMReflectionType = 1 ! 1 reflects both waves, 2 reflects both waves with consta
 ! cell (x, y, z), each parameter before the mirror (rho0, mu0, Qp0, ...) and the scaling factor of
 ! the mirror (n; 1/n for the second one); what it does not give stays. The time steps scale as for
 ! ITMReflectionType, whose mirror SeisSol otherwise writes as such a script itself (elastic, and
-! type 1 anisotropic). E.g. type 1: `out def mu = mu0 * n * n` and `out def lambda = lambda0 * n * n`.
+! type 1 anisotropic). E.g. type 1: `in mu0, lambda0, n`, `out mu = mu0 * n * n` and
+! `out lambda = lambda0 * n * n`.
 ! In a run of several materials, each configuration takes the parameters of its material.
 
 numflux = 'godunov' ! The numerical flux. Values: 'godunov', 'rusanov'

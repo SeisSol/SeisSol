@@ -43,88 +43,99 @@ constexpr auto GridAndDef = R"(
 # density and Lame parameters from a velocity model
 dataset m (kind = "asagi", path = "model.nc", components = ("rho", "vp", "vs"),
         interpolation = "linear")
+in x, y, z
 
 def mu(px, py, pz) = m.rho(px, py, pz) * m.vs(px, py, pz) ** 2
 
-mu(x, y, z)
+out r = mu(x, y, z)
 )";
 
 constexpr auto TwoGridsInterleaved = R"(
 dataset vel (kind = "asagi", path = "vel.nc", components = ("vp", "vs"), interpolation = "linear")
 def half(a) = a / 2
 dataset fault (kind = "scec", path = "fault.txt", components = ("mu_s"), interpolation = "nearest")
-half(vel.vp(x, y, z)) + fault.mu_s(x, y)
+in x, y, z
+out r = half(vel.vp(x, y, z)) + fault.mu_s(x, y)
 )";
 
 constexpr auto SelectOverLookup = R"(
+in x, y, z
 dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-select(lt(z, -1000), m.rho(x, y, z), 2700)
+out r = select(lt(z, -1000), m.rho(x, y, z), 2700)
 )";
 
 constexpr auto EscapedPath =
     R"(dataset m (kind = "asagi", path = "C:\\models\\a\"b.nc", components = ("rho"), interpolation = "linear")
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
 constexpr auto SharedSubexpression = R"(
-let r = sqrt(x*x + y*y) in r + r * 2
+in x, y
+out u = let r = sqrt(x*x + y*y) in r + r * 2
 )";
 
 constexpr auto StringInExpression =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-m.rho(x, y, z) + "oops")";
+in x, y, z
+out r = m.rho(x, y, z) + "oops")";
 
 constexpr auto UnknownKind =
     R"(dataset m (kind = "hdf5", path = "m.nc", components = ("rho"), interpolation = "linear")
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
 constexpr auto UnknownInterpolation =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "model.nc")
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
 constexpr auto NoComponents =
     R"(dataset m (kind = "asagi", path = "model.nc", interpolation = "linear")
-x)";
+out r = 1)";
 
 constexpr auto DuplicateComponent =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho", "rho"), interpolation = "linear")
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
 constexpr auto GridNamedLikeDefinition =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
 def m(a) = a
-m(x))";
+out r = m(1))";
 
 constexpr auto NoSuchComponent =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-m.vp(x, y, z))";
+in x, y, z
+out r = m.vp(x, y, z))";
 
-constexpr auto NoSuchGrid = R"(n.rho(x, y, z))";
+constexpr auto NoSuchGrid = "in x, y, z\nout r = n.rho(x, y, z)\n";
 
 constexpr auto GridAsValue =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-m + 1)";
+out r = m + 1)";
 
 constexpr auto ComponentWithoutCoordinates =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-m.rho + 1)";
+out r = m.rho + 1)";
 
 constexpr auto UnterminatedString = R"(dataset m (kind = "asagi", path = "model.nc)
-x)";
+out r = 1)";
 
 constexpr auto BareNameForString =
     R"(dataset m (kind = asagi, path = "model.nc", components = ("rho"), interpolation = "linear")
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
 constexpr auto WrongCoordinateCount =
     R"(dataset m (kind = "asagi", path = "model.nc", components = ("rho"), interpolation = "linear")
-m.rho(x, y, z, t, x, y, z))";
+in x, y, z, t
+out r = m.rho(x, y, z, t, x, y, z))";
 
 constexpr auto PositionalGrid = R"(dataset m = "asagi", "model.nc", "linear", "rho"
-m.rho(x, y, z))";
+in x, y, z
+out r = m.rho(x, y, z))";
 
-Program mustCompile(const std::string& source) {
-  return compileSderiv(source, /*outputName=*/"out");
-}
+Program mustCompile(const std::string& source) { return compileSderivModule(source); }
 
 void mustReject(const std::string& source, const std::string& fragment) {
   // The message is part of the contract here: these are user-facing syntax
@@ -133,7 +144,7 @@ void mustReject(const std::string& source, const std::string& fragment) {
   // the bundled one.)
   bool thrown = false;
   try {
-    static_cast<void>(compileSderiv(source, "out"));
+    static_cast<void>(compileSderivModule(source));
   } catch (const SderivError& error) {
     thrown = true;
     const std::string message = error.what();
@@ -164,7 +175,8 @@ TEST_SUITE("SderivFrontend") {
   TEST_CASE("the full language writes where its definitions, states and outputs come from") {
     SderivOptions options;
     options.file = "model.sderiv";
-    const auto program = compileSderivModule("def a = v * v\n"
+    const auto program = compileSderivModule("in v\n"
+                                             "def a = v * v\n"
                                              "state peak = 0.0\n"
                                              "out def peak = max(peak, a)\n"
                                              "check le(0, v), \"v is not negative\"\n"
@@ -174,11 +186,11 @@ TEST_SUITE("SderivFrontend") {
     CAPTURE(printed);
     // the definition of a, the state, the outputs and the condition of the check, each where its
     // construct starts: at `def`, `state`, the `def` of `out def`, and the condition
-    CHECK(printed.find("meta line = \"t0\", \"model.sderiv\", 1, 1\n") != std::string::npos);
-    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 2, 1\n") != std::string::npos);
-    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 3, 5\n") != std::string::npos);
-    CHECK(printed.find("meta line = \"b\", \"model.sderiv\", 5, 5\n") != std::string::npos);
-    CHECK(printed.find("\"model.sderiv\", 4, 7\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"t0\", \"model.sderiv\", 2, 1\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 3, 1\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"peak\", \"model.sderiv\", 4, 5\n") != std::string::npos);
+    CHECK(printed.find("meta line = \"b\", \"model.sderiv\", 6, 5\n") != std::string::npos);
+    CHECK(printed.find("\"model.sderiv\", 5, 7\n") != std::string::npos);
     const auto b = std::find_if(program.outputs().begin(),
                                 program.outputs().end(),
                                 [](const auto& output) { return output.name == "b"; });
@@ -186,13 +198,14 @@ TEST_SUITE("SderivFrontend") {
     const auto positions =
         program.sourcesOfOutput(static_cast<std::size_t>(b - program.outputs().begin()));
     REQUIRE(!positions.empty());
-    CHECK(positions.front().text() == "model.sderiv:5:5");
+    CHECK(positions.front().text() == "model.sderiv:6:5");
     // the normal form keeps them
     CHECK(printCore(loadCore(printed, "")) == printed);
   }
 
   TEST_CASE("a grid of layers gives its knots and values, and a file its axes") {
     const auto program = mustCompile(
+        "in x, z\n"
         "dataset layers (kind = \"inline\", components = (\"rho\", \"mu\"),\n"
         "             knots = ((-3000, -2000, -1000)),\n"
         "             values = ((3000, 40), (2700, 20), (2600, 10)),\n"
@@ -201,7 +214,7 @@ TEST_SUITE("SderivFrontend") {
         "(\"vs\"),\n"
         "        axes = (\"uniform\", \"knots\"), interpolation = (\"cubic\", \"previous\"),\n"
         "        boundary = (\"clamp\", \"fail\"))\n"
-        "layers.rho(z) + layers.mu(z) + m.vs(x, z)");
+        "out r = layers.rho(z) + layers.mu(z) + m.vs(x, z)\n");
     REQUIRE(program.grids().size() == 2);
     const auto& layers = program.grids()[0];
     CHECK(layers.kind == reader::datafield::GridKind::Inline);
@@ -221,44 +234,49 @@ TEST_SUITE("SderivFrontend") {
 
     // an axis of knots is not cubic; a file reads its knots
     mustReject(
+        "in z\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", variable = \"data\", components = "
         "(\"vs\"), axes = (\"knots\"), interpolation = \"cubic\", boundary = \"clamp\")\n"
-        "m.vs(z)",
+        "out r = m.vs(z)\n",
         "not cubic");
     mustReject(
+        "in z\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", variable = \"data\", components = "
         "(\"vs\"), knots = ((1, 2)), interpolation = \"linear\", boundary = \"clamp\")\n"
-        "m.vs(z)",
+        "out r = m.vs(z)\n",
         "a dataset of the kind \"asagi\" has no attribute `knots`");
   }
 
   TEST_CASE("the values of an inline grid nest as its axes and components") {
     // two axes: a row per knot of axis 1, a node per knot of axis 0, the components of a node
-    const auto program = mustCompile("dataset t (kind = \"inline\", components = (\"a\", \"b\"),\n"
+    const auto program = mustCompile("in x, z\n"
+                                     "dataset t (kind = \"inline\", components = (\"a\", \"b\"),\n"
                                      "        knots = ((0, 1, 2), (10, 20)),\n"
                                      "        values = (((1, 2), (3, 4), (5, 6)),\n"
                                      "                  ((7, 8), (9, 10), (11, 12))),\n"
                                      "        interpolation = \"linear\")\n"
-                                     "t.a(x, z) + t.b(x, z)");
+                                     "out r = t.a(x, z) + t.b(x, z)\n");
     REQUIRE(program.grids().size() == 1);
     REQUIRE(program.grids()[0].data != nullptr);
     CHECK(program.grids()[0].data->values ==
           std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
 
-    const std::string head = "dataset t (kind = \"inline\", components = (\"a\", \"b\"), knots = "
+    const std::string head = "in x, z\n"
+                             "dataset t (kind = \"inline\", components = (\"a\", \"b\"), knots = "
                              "((0, 1, 2), (10, 20)), interpolation = \"linear\", values = ";
     // the flat form of before, a row too short, a node without its second component, a number
     // where a node is, and a tuple where a number is
-    mustReject(head + "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))\nt.a(x, z)",
+    mustReject(head + "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))\nout r = t.a(x, z)\n",
                "expected the 2 nodes along axis 1, not 12");
-    mustReject(head + "(((1, 2), (3, 4)), ((7, 8), (9, 10), (11, 12))))\nt.a(x, z)",
+    mustReject(head + "(((1, 2), (3, 4)), ((7, 8), (9, 10), (11, 12))))\nout r = t.a(x, z)\n",
                "expected the 3 nodes along axis 0, not 2");
-    mustReject(head + "(((1, 2), (3, 4), (5)), ((7, 8), (9, 10), (11, 12))))\nt.a(x, z)",
+    mustReject(head + "(((1, 2), (3, 4), (5)), ((7, 8), (9, 10), (11, 12))))\nout r = t.a(x, z)\n",
                "expected the 2 components of a node (a, b), not 1");
-    mustReject(head + "(((1, 2), (3, 4), 5), ((7, 8), (9, 10), (11, 12))))\nt.a(x, z)",
+    mustReject(head + "(((1, 2), (3, 4), 5), ((7, 8), (9, 10), (11, 12))))\nout r = t.a(x, z)\n",
                "expected a tuple of the 2 components of a node (a, b)");
-    mustReject(head + "(((1, 2), (3, 4), (5, (6))), ((7, 8), (9, 10), (11, 12))))\nt.a(x, z)",
-               "a value of a node is a number, not a tuple");
+    mustReject(
+        head + "(((1, 2), (3, 4), (5, (6))), ((7, 8), (9, 10), (11, 12))))\nout r = t.a(x, z)\n",
+        "a value of a node is a number, not a tuple");
   }
 
   TEST_CASE("a grid gives the attributes of its kind, and the defaults fill the rest") {
@@ -272,40 +290,48 @@ TEST_SUITE("SderivFrontend") {
     CHECK(fault.grids()[1].variable.empty());
     CHECK(fault.grids()[1].columns == std::vector<std::string>{"mu_s"});
     const auto table = mustCompile(
+        "in z\n"
         "dataset t (kind = \"table\", path = \"profile.csv\", coordinates = (\"depth\"),\n"
         "        components = (\"rho\", \"vs\"), interpolation = \"linear\")\n"
-        "t.vs(z)");
+        "out r = t.vs(z)\n");
     CHECK(table.grids()[0].kind == reader::datafield::GridKind::Table);
     CHECK(table.grids()[0].coordinates == std::vector<std::string>{"depth"});
     CHECK(table.grids()[0].columns == std::vector<std::string>{"rho", "vs"});
     CHECK(table.grids()[0].axisOf(0) == reader::datafield::AxisKind::Knots);
 
-    mustReject("dataset f (kind = \"scec\", path = \"f.txt\", variable = \"z\", components = "
-               "(\"mu_s\"), interpolation = \"linear\")\nf.mu_s(x, z)",
+    mustReject("in x, z\n"
+               "dataset f (kind = \"scec\", path = \"f.txt\", variable = \"z\", components = "
+               "(\"mu_s\"), interpolation = \"linear\")\nout r = f.mu_s(x, z)\n",
                "a dataset of the kind \"scec\" has no attribute `variable`");
-    mustReject("dataset f (kind = \"scec\", path = \"f.txt\", components = (\"friction\"), "
-               "interpolation = \"linear\")\nf.friction(x, z)",
+    mustReject("in x, z\n"
+               "dataset f (kind = \"scec\", path = \"f.txt\", components = (\"friction\"), "
+               "interpolation = \"linear\")\nout r = f.friction(x, z)\n",
                "a SCEC file has no component \"friction\"; it has s_normal, s_strike");
-    mustReject("dataset t (kind = \"table\", path = \"t.csv\", components = (\"v\"), interpolation "
-               "= \"linear\")\nt.v(z)",
+    mustReject("in z\n"
+               "dataset t (kind = \"table\", path = \"t.csv\", components = (\"v\"), interpolation "
+               "= \"linear\")\nout r = t.v(z)\n",
                "gives no coordinates");
-    mustReject("dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
-               "(\"z\"), interpolation = \"linear\")\nt.z(z)",
+    mustReject("in z\n"
+               "dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
+               "(\"z\"), interpolation = \"linear\")\nout r = t.z(z)\n",
                "the column \"z\" of a table is a coordinate and a component");
-    mustReject("dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
-               "(\"v\"), interpolation = \"cubic\")\nt.v(z)",
+    mustReject("in z\n"
+               "dataset t (kind = \"table\", path = \"t.csv\", coordinates = (\"z\"), components = "
+               "(\"v\"), interpolation = \"cubic\")\nout r = t.v(z)\n",
                "not cubic");
-    mustReject("dataset l (kind = \"inline\", path = \"l.txt\", components = (\"v\"), knots = ((1, "
-               "2)), values = ((1), (2)), interpolation = \"linear\")\nl.v(z)",
+    mustReject("in z\n"
+               "dataset l (kind = \"inline\", path = \"l.txt\", components = (\"v\"), knots = ((1, "
+               "2)), values = ((1), (2)), interpolation = \"linear\")\nout r = l.v(z)\n",
                "a dataset of the kind \"inline\" has no attribute `path`");
   }
 
   TEST_CASE("a grid declared with attributes states its boundary and its time axis") {
     const auto program = mustCompile(
+        "in x, y, z, t\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", variable = \"data\",\n"
         "        components = (\"rho\", \"mu\"), interpolation = \"cubic\", boundary = \"fail\",\n"
         "        time = 3)\n"
-        "m.mu(x, y, z, t)");
+        "out r = m.mu(x, y, z, t)\n");
     REQUIRE(program.grids().size() == 1);
     const auto& desc = program.grids()[0];
     CHECK(desc.path == "model.nc");
@@ -328,38 +354,100 @@ TEST_SUITE("SderivFrontend") {
 
     // one component may stand alone; the time axis is optional
     const auto single = mustCompile(
+        "in x, y\n"
         "dataset g (kind = \"asagi\", path = \"g.nc\", variable = \"z\", components = \"v\",\n"
-        "        interpolation = \"linear\", boundary = \"clamp\")\ng.v(x, y)");
+        "        interpolation = \"linear\", boundary = \"clamp\")\nout r = g.v(x, y)\n");
     CHECK_FALSE(single.grids()[0].timeAxis.has_value());
   }
 
   TEST_CASE("a grid declared with attributes gives all of them, once, and only those") {
-    const std::string head = "dataset m (kind = \"asagi\", path = \"m.nc\", variable = \"z\", "
+    const std::string head = "in x, y, z\n"
+                             "dataset m (kind = \"asagi\", path = \"m.nc\", variable = \"z\", "
                              "components = (\"rho\")";
-    mustReject(head + ")\nm.rho(x, y, z)", "gives no interpolation");
-    mustReject(head + ", interpolation = \"linear\", boundary = \"wrap\")\nm.rho(x, y, z)",
+    const std::string sample = "\nout r = m.rho(x, y, z)\n";
+    mustReject(head + ")" + sample, "gives no interpolation");
+    mustReject(head + ", interpolation = \"linear\", boundary = \"wrap\")" + sample,
                "unknown boundary \"wrap\"");
-    mustReject(head + ", interpolation = \"linear\", colour = \"red\")\nm.rho(x, y, z)",
+    mustReject(head + ", interpolation = \"linear\", colour = \"red\")" + sample,
                "unknown attribute `colour`");
-    mustReject(head + ", interpolation = \"linear\", boundary = \"clamp\", boundary = "
-                      "\"fail\")\nm.rho(x, y, z)",
+    mustReject(head + ", interpolation = \"linear\", boundary = \"clamp\", boundary = \"fail\")" +
+                   sample,
                "`boundary` is given twice");
-    mustReject(head + ", interpolation = \"linear\", time = 1.5)\nm.rho(x, y, z)",
-               "the time is an axis");
-    mustReject(head + ", interpolation = \"linear\", time = 3)\nm.rho(x, y, z)",
-               "axis 3 is the time");
+    mustReject(head + ", interpolation = \"linear\", time = 1.5)" + sample, "the time is an axis");
+    mustReject(head + ", interpolation = \"linear\", time = 3)" + sample, "axis 3 is the time");
   }
 
-  TEST_CASE("the input signature is inferred with no declaration at all") {
-    // Every unresolved name that is not a const, builtin, def, let or grid
-    // component is an input channel. Unlike the Lua path this needs no
-    // parameter-name trick and has no counterpart to output_parameters.
-    const auto program = mustCompile(GridAndDef);
-    std::vector<std::string> inputs;
-    for (const auto& in : program.inputs()) {
-      inputs.push_back(in.name);
-    }
-    CHECK(inputs == std::vector<std::string>{"x", "y", "z"});
+  TEST_CASE("the inputs of a program are the declared ones, in the order of the declarations") {
+    const auto inputs = [](const std::string& source) {
+      std::vector<std::string> names;
+      const auto program = compileSderivModule(source);
+      for (const auto& input : program.inputs()) {
+        names.push_back(input.name);
+      }
+      return names;
+    };
+    CHECK(inputs(GridAndDef) == std::vector<std::string>{"x", "y", "z"});
+    // however they are read, also not at all; and where the declarations stand does not matter
+    CHECK(inputs("out u = s + x\nin t, x\nin s\n") == std::vector<std::string>{"t", "x", "s"});
+    CHECK(inputs("out u = 1\n").empty());
+  }
+
+  TEST_CASE("an input is a number, or a record of numbers, whose fields are inputs") {
+    registerRecordType("elastic", {"rho", "mu", "lambda"});
+    const auto names = [](const Program& program) {
+      std::vector<std::string> all;
+      for (const auto& input : program.inputs()) {
+        all.push_back(input.name);
+      }
+      return all;
+    };
+    const auto program = compileSderivModule("in material : elastic, x\n"
+                                             "def vs(m : elastic) = sqrt(m.mu / m.rho)\n"
+                                             "out u = vs(material) + x\n");
+    CHECK(names(program) == std::vector<std::string>{"rho", "mu", "lambda", "x"});
+    CHECK(program.fingerprint() ==
+          compileSderivModule("in rho, mu, lambda, x\nout u = sqrt(mu / rho) + x\n").fingerprint());
+    // a type of the module, or one written where it is needed; and a number may say so
+    CHECK(names(compileSderivModule("in p : pair, n : number\ntype pair = {a, b}\n"
+                                    "out u = p.a - p.b * n\n")) ==
+          std::vector<std::string>{"a", "b", "n"});
+    CHECK(names(compileSderivModule("in p : {a, b}\nout u = p.a - p.b\n")) ==
+          std::vector<std::string>{"a", "b"});
+    // the fields of two records are not two inputs of one name
+    mustReject("in p : {a, b}, q : {b, c}\nout u = p.b - q.b\n", "the input `b` is declared twice");
+    mustReject("in p : {a, b}, b\nout u = p.b - b\n", "the input `b` is declared twice");
+
+    mustReject("in n : number[3]\nout u = n[0]\n",
+               "the input `n` is a number or a record of numbers, not a `number[3]`");
+    mustReject("in s : {n : number[3]}\nout u = s.n[0]\n",
+               "the input `s` is a number or a record of numbers");
+    mustReject("in material : elastic\nout u = material\n",
+               "the output `u` is a number, not a record of rho, mu, lambda");
+    // the record is the input, and its fields are read through it
+    mustReject("in p : {a, b}\nout u = a\n", "`a` is not declared");
+  }
+
+  TEST_CASE("a module declares every input it reads, once") {
+    // all of them in one message, each at its place, with the declaration that is missing
+    mustReject("in x\ndef v = x * depht\nout u = v + y\n",
+               "`depht` is not declared; a module declares its inputs, as `in depht, y`");
+    // in definitions nothing reads, too
+    mustReject("in x\ndef unread(a) = a + b\nout u = x\n", "`b` is not declared");
+    mustReject("in x\nin x\nout u = x\n", "the input `x` is declared twice");
+    mustReject("in x, x\nout u = x\n", "the input `x` is declared twice");
+    // the names of a module are of one thing each
+    mustReject("in s\nstate s = 0\nnext s = s + 1\nout u = s\n", "an input and a state");
+    mustReject("in d\ndataset d (kind = \"asagi\", path = \"m.nc\", components = (\"a\"), "
+               "interpolation = \"linear\")\nout u = d\n",
+               "an input and a dataset");
+    mustReject("in v\ndef v = 1\nout u = v\n", "`v` is an input and a definition");
+    // the outputs have names of their own
+    mustReject("in v\nout def v = -v\n",
+               "an output of the name of an input is no definition: `out v = ...`");
+    CHECK(compileSderivModule("in v\nout v = -v\n").outputs()[0].name == "v");
+    // a function takes as many arguments as it has parameters, also in what nothing reads
+    mustReject("def f(a, b) = a + b\ndef unread = f(1)\nout u = 1\n",
+               "`f` expects 2 arguments, got 1");
   }
 
   TEST_CASE("dataset and def declarations interleave in any order") {
@@ -394,33 +482,38 @@ TEST_SUITE("SderivFrontend") {
       CHECK(compileSderivModule(operators).fingerprint() ==
             compileSderivModule(functions).fingerprint());
     };
-    same("out def r = if x < 0 then a else b\n", "out def r = select(lt(x, 0), a, b)\n");
-    same("out def r = x <= y\n", "out def r = le(x, y)\n");
+    same("in x, a, b\nout def r = if x < 0 then a else b\n",
+         "in x, a, b\nout def r = select(lt(x, 0), a, b)\n");
+    same("in x, y\nout def r = x <= y\n", "in x, y\nout def r = le(x, y)\n");
     // gt and ge as in the full language: lt and le of the swapped operands, which the inputs read
     // in the order of the source
-    same("out def r = x > y\n", "out def r = gt(x, y)\n");
-    same("out def r = x >= y\n", "out def r = ge(x, y)\n");
-    same("out def r = x == y\n", "out def r = eq(x, y)\n");
-    same("out def r = x != y\n", "out def r = eq(eq(x, y), 0)\n");
-    same("out def r = not x\n", "out def r = eq(x, 0)\n");
+    same("in x, y\nout def r = x > y\n", "in x, y\nout def r = gt(x, y)\n");
+    same("in x, y\nout def r = x >= y\n", "in x, y\nout def r = ge(x, y)\n");
+    same("in x, y\nout def r = x == y\n", "in x, y\nout def r = eq(x, y)\n");
+    same("in x, y\nout def r = x != y\n", "in x, y\nout def r = eq(eq(x, y), 0)\n");
+    same("in x\nout def r = not x\n", "in x\nout def r = eq(x, 0)\n");
     // a truth value as it is, another number as one
-    same("out def r = x < 0 and y < 0\n", "out def r = select(lt(x, 0), lt(y, 0), 0)\n");
-    same("out def r = x or y\n", "out def r = select(x, 1, lor(y, 0))\n");
+    same("in x, y\nout def r = x < 0 and y < 0\n",
+         "in x, y\nout def r = select(lt(x, 0), lt(y, 0), 0)\n");
+    same("in x, y\nout def r = x or y\n", "in x, y\nout def r = select(x, 1, lor(y, 0))\n");
     // the precedences: not over the comparisons, and over or, the sums over the comparisons; the
     // last branch of an if as far as it goes
-    same("out def r = not x < y\n", "out def r = eq(lt(x, y), 0)\n");
-    same("out def r = a or b and c\n", "out def r = select(a, 1, select(b, lor(c, 0), 0))\n");
-    same("out def r = x + 1 < 2 * y\n", "out def r = lt(x + 1, 2 * y)\n");
-    same("out def r = if a then 1 else if b then 2 else 3 + x\n",
-         "out def r = select(a, 1, select(b, 2, 3 + x))\n");
-    same("out def r = 1 + (if a then 1 else 2)\n", "out def r = 1 + select(a, 1, 2)\n");
+    same("in x, y\nout def r = not x < y\n", "in x, y\nout def r = eq(lt(x, y), 0)\n");
+    same("in a, b, c\nout def r = a or b and c\n",
+         "in a, b, c\nout def r = select(a, 1, select(b, lor(c, 0), 0))\n");
+    same("in x, y\nout def r = x + 1 < 2 * y\n", "in x, y\nout def r = lt(x + 1, 2 * y)\n");
+    same("in a, b, x\nout def r = if a then 1 else if b then 2 else 3 + x\n",
+         "in a, b, x\nout def r = select(a, 1, select(b, 2, 3 + x))\n");
+    same("in a\nout def r = 1 + (if a then 1 else 2)\n", "in a\nout def r = 1 + select(a, 1, 2)\n");
     // field by field
-    same("out if z < 0 then {a = 1, b = x} else {a = 2, b = y}\n",
+    same("in z, x, y\nout if z < 0 then {a = 1, b = x} else {a = 2, b = y}\n",
+         "in z, x, y\n"
          "out def a = select(lt(z, 0), 1, 2)\nout def b = select(lt(z, 0), x, y)\n");
   }
 
   TEST_CASE("the operators give 1 and 0, and a NaN is true") {
-    const auto program = compileSderivModule("out def less = x < y\n"
+    const auto program = compileSderivModule("in x, y\n"
+                                             "out def less = x < y\n"
                                              "out def greater = x > y\n"
                                              "out def differ = x != y\n"
                                              "out def both = x and y\n"
@@ -452,36 +545,42 @@ TEST_SUITE("SderivFrontend") {
       CHECK(compileSderivModule(language).fingerprint() ==
             compileSderivModule(expected).fingerprint());
     };
-    same("out def m = median(x, y, z)\n", "out def m = percentile(50, x, y, z)\n");
-    same("out def m = median([x, y, z])\n", "out def m = percentile(50, x, y, z)\n");
-    same("out def m = percentile(90, [x, y, 2 * x])\n",
-         "out def m = percentile(90, x, y, 2 * x)\n");
-    same("out def m = median([x * k for k in range(3)])\n",
-         "out def m = percentile(50, x * 0, x * 1, x * 2)\n");
+    same("in x, y, z\nout def m = median(x, y, z)\n",
+         "in x, y, z\nout def m = percentile(50, x, y, z)\n");
+    same("in x, y, z\nout def m = median([x, y, z])\n",
+         "in x, y, z\nout def m = percentile(50, x, y, z)\n");
+    same("in x, y\nout def m = percentile(90, [x, y, 2 * x])\n",
+         "in x, y\nout def m = percentile(90, x, y, 2 * x)\n");
+    same("in x\nout def m = median([x * k for k in range(3)])\n",
+         "in x\nout def m = percentile(50, x * 0, x * 1, x * 2)\n");
     // the values in the order given
-    const Program program = compileSderivModule("out def m = percentile(p, y, x)\n");
+    const Program program = compileSderivModule("in p, y, x\nout def m = percentile(p, y, x)\n");
     const Node& node = program.arena()[program.roots()[0]];
     REQUIRE(node.kind == Kind::Percentile);
     CHECK(node.argCount == 2);
     // a definition of the name hides it
     reader::datafield::GridStore store;
-    const auto values = interpretValues(
-        compileSderivModule("def median(a) = 2 * a\nout def m = median(x)\n"), store, {3.0}, 1);
+    const auto values =
+        interpretValues(compileSderivModule("in x\ndef median(a) = 2 * a\nout def m = median(x)\n"),
+                        store,
+                        {3.0},
+                        1);
     CHECK(values == std::vector<double>{6.0});
 
-    mustReject("median()", "takes numbers, or one array of them");
-    mustReject("percentile(50)", "takes the percentile and numbers");
-    mustReject("percentile([1, 2], x)", "the percentile of `percentile` is a number");
-    mustReject("median([x, [y]])", "takes numbers, or one array of them");
-    mustReject("median({a = x})", "takes numbers, or one array of them");
+    mustReject("out r = median()\n", "takes numbers, or one array of them");
+    mustReject("out r = percentile(50)\n", "takes the percentile and numbers");
+    mustReject("in x\nout r = percentile([1, 2], x)\n",
+               "the percentile of `percentile` is a number");
+    mustReject("in x, y\nout r = median([x, [y]])\n", "takes numbers, or one array of them");
+    mustReject("in x\nout r = median({a = x})\n", "takes numbers, or one array of them");
   }
 
   TEST_CASE("comparisons do not chain, and the negation is not") {
-    mustReject("x < y < z", "comparisons do not chain");
-    mustReject("x == y != z", "comparisons do not chain");
-    mustReject("!x", "the negation is `not`");
-    mustReject("if x then 1", "expected `else`");
-    mustReject("1 + if x then 1 else 2", "unexpected");
+    mustReject("in x, y, z\nout r = x < y < z\n", "comparisons do not chain");
+    mustReject("in x, y, z\nout r = x == y != z\n", "comparisons do not chain");
+    mustReject("in x\nout r = !x\n", "the negation is `not`");
+    mustReject("in x\nout r = if x then 1\n", "expected `else`");
+    mustReject("in x\nout r = 1 + if x then 1 else 2\n", "unexpected");
   }
 
   TEST_CASE("backslashes and quotes survive a file path") {
@@ -506,18 +605,21 @@ TEST_SUITE("SderivFrontend") {
 
   TEST_CASE("a record holds named values, which operations take field by field") {
     // the fields of shallow in another order: matched by name, in the order of deep
-    const auto records = compileSderivModule("def deep = {rho = 2700, mu = 3e10}\n"
+    const auto records = compileSderivModule("in z\n"
+                                             "def deep = {rho = 2700, mu = 3e10}\n"
                                              "def shallow = {mu = 1e10 + z, rho = 2600 - 0.5 * z}\n"
                                              "out select(lt(z, -2000), deep, shallow)\n");
     const auto numbers =
-        compileSderivModule("out def rho = select(lt(z, -2000), 2700, 2600 - 0.5 * z)\n"
+        compileSderivModule("in z\n"
+                            "out def rho = select(lt(z, -2000), 2700, 2600 - 0.5 * z)\n"
                             "out def mu = select(lt(z, -2000), 3e10, 1e10 + z)\n");
     REQUIRE(records.outputs().size() == 2);
     CHECK(records.outputs()[0].name == "rho");
     CHECK(records.outputs()[1].name == "mu");
     CHECK(records.fingerprint() == numbers.fingerprint());
     // a number with every field, and a field of a record
-    const auto scaled = compileSderivModule("def p = {a = x, b = 2 * x}\n"
+    const auto scaled = compileSderivModule("in x\n"
+                                            "def p = {a = x, b = 2 * x}\n"
                                             "out 0.5 * p + {b = 1, a = 2}\n"
                                             "out def c = p.b\n");
     reader::datafield::GridStore store;
@@ -527,13 +629,15 @@ TEST_SUITE("SderivFrontend") {
 
   TEST_CASE("a function takes and gives records, and a grid samples all of its components") {
     const auto records =
-        compileSderivModule("dataset m (kind = \"asagi\", path = \"model.nc\", components = "
+        compileSderivModule("in x, y, z\n"
+                            "dataset m (kind = \"asagi\", path = \"model.nc\", components = "
                             "(\"rho\", \"vp\", \"vs\"),\n"
                             "        interpolation = \"linear\")\n"
                             "def lame(p) = {rho = p.rho, mu = p.rho * p.vs ** 2,\n"
                             "               lambda = p.rho * (p.vp ** 2 - 2 * p.vs ** 2)}\n"
                             "out lame(m(x, y, z))\n");
     const auto numbers = compileSderivModule(
+        "in x, y, z\n"
         "dataset m (kind = \"asagi\", path = \"model.nc\", components = (\"rho\", \"vp\", "
         "\"vs\"),\n"
         "        interpolation = \"linear\")\n"
@@ -550,6 +654,7 @@ TEST_SUITE("SderivFrontend") {
 
   TEST_CASE("arrays and matrices, their elements and the intrinsics of them") {
     const auto program = compileSderivModule(
+        "in x, y, z\n"
         "def n = [x, y, z]\n"
         "def s = [[1, 2, 3], [2, 4, 5], [3, 5, 6]]\n"
         "out def a = dot(matmul(s, n), n)\n"
@@ -572,7 +677,7 @@ TEST_SUITE("SderivFrontend") {
     CHECK(values[5] == 5.0);
     CHECK(values[6] == 6.0);
     // a definition may take the name of an intrinsic, which it hides
-    const auto hidden = compileSderivModule("def sum(a, b) = a - b\nout def r = sum(x, 1)\n");
+    const auto hidden = compileSderivModule("in x\ndef sum(a, b) = a - b\nout def r = sum(x, 1)\n");
     CHECK(interpretValues(hidden, store, {5.0}, 1) == std::vector<double>{4.0});
   }
 
@@ -595,10 +700,10 @@ TEST_SUITE("SderivFrontend") {
            "the operands of `+` do not fit: a record of a and a record of b");
     reject("out def r = sum([1, 2] + [1, 2, 3])\n",
            "the operands of `+` do not fit: an array of 2 and an array of 3");
-    reject("out def r = x.rho\n", "`.rho` is a field of a record, not of a number");
+    reject("in x\nout def r = x.rho\n", "`.rho` is a field of a record, not of a number");
     reject("out def r = {a = 1}.b\n", "a record of a has no field `b`");
     reject("out def r = [1, 2][2]\n", "the index is a whole number from 0 to 1, not 2");
-    reject("out def r = [1, 2][x]\n", "the index is a whole number the program fixes");
+    reject("in x\nout def r = [1, 2][x]\n", "the index is a whole number the program fixes");
     reject("out def r = {a = 1}\n", "the output `r` is a number, not a record of a");
     reject("out [1, 2]\n", "`out` of an expression gives the fields of a record as outputs");
     reject("out {a = [1, 2]}\n", "the output `a` is a number, not an array of 2");
@@ -607,9 +712,9 @@ TEST_SUITE("SderivFrontend") {
     reject("out def r = det([[1, 2], [3, 4], [5, 6]])\n", "takes a square matrix, not 3 by 2");
     reject("out def r = det(eye(4))\n", "takes a matrix of 1 by 1 to 3 by 3");
     reject("out def r = cross([1, 2], [3, 4])\n", "takes two vectors of 3");
-    reject("out def r = sum(x)\n", "`sum` takes an array, not a number");
-    reject("out def r = len(range(x))[0]\n", "a whole number the program fixes");
-    reject("check {a = 1}, \"never\"\nout def r = x\n",
+    reject("in x\nout def r = sum(x)\n", "`sum` takes an array, not a number");
+    reject("in x\nout def r = len(range(x))[0]\n", "a whole number the program fixes");
+    reject("check {a = 1}, \"never\"\nout def r = 1\n",
            "the condition of a check is a number, not a record of a");
   }
 
@@ -617,6 +722,7 @@ TEST_SUITE("SderivFrontend") {
     registerRecordType("elastic", {"rho", "mu", "lambda"});
     // a record with more fields is of the type, as its fields of the type
     const auto typed = compileSderivModule(
+        "in x\n"
         "type velocities = {rho, vp, vs}\n"
         "def lame(p : velocities) : elastic =\n"
         "  {rho = p.rho, mu = p.rho * p.vs ** 2, lambda = p.rho * (p.vp ** 2 - 2 * p.vs ** 2)}\n"
@@ -627,22 +733,14 @@ TEST_SUITE("SderivFrontend") {
     CHECK(typed.outputs()[1].name == "mu");
     CHECK(typed.outputs()[2].name == "lambda");
     const auto untyped =
-        compileSderivModule("out def rho = 2700 + x\n"
+        compileSderivModule("in x\n"
+                            "out def rho = 2700 + x\n"
                             "out def mu = (2700 + x) * 3464 ** 2\n"
                             "out def lambda = (2700 + x) * (6000 ** 2 - 2 * 3464 ** 2)\n");
     CHECK(typed.fingerprint() == untyped.fingerprint());
-    // the material of the point: material.rho reads the input rho, material : t those of t
-    const auto material = compileSderivModule("type shear = {rho, mu}\n"
-                                              "def m = material : shear\n"
-                                              "out def vs = sqrt(m.mu / m.rho)\n"
-                                              "out def r = material.rho * 2\n");
-    std::set<std::string> inputs;
-    for (const auto& input : material.inputs()) {
-      inputs.insert(input.name);
-    }
-    CHECK(inputs == std::set<std::string>{"rho", "mu"});
     // arrays of a length, and records of records
-    const auto nested = compileSderivModule("type side = {material : elastic, normal : number[3]}\n"
+    const auto nested = compileSderivModule("in x\n"
+                                            "type side = {material : elastic, normal : number[3]}\n"
                                             "def s : side = {normal = [x, 0, 1], material =\n"
                                             "  {lambda = 2, mu = 1, rho = 3}, extra = 5}\n"
                                             "out def a = s.material.mu + s.normal[0]\n");
@@ -675,17 +773,17 @@ TEST_SUITE("SderivFrontend") {
     reject("out def r = sum([1, 2] : number[3])\n", "is no `number[3]`: it is an array of 2");
     reject("type t = {a, b}\nout def r = ({a = 1, b = [2]} : t).a\n",
            "the value, field b, is no `number`: it is an array of 1");
-    reject("out def r = (x : vector)[0]\n", "unknown type `vector`");
-    reject("type elastic = {rho}\nout def r = x\n", "the type `elastic` is one of SeisSol");
-    reject("type t = {a}\ntype t = {b}\nout def r = x\n", "duplicate type `t`");
-    reject("type a = {b : c}\ntype c = {d : a}\nout def r = x\n", "is defined in terms of itself");
-    reject("type t = {a, a}\nout def r = x\n", "the type has the field `a` twice");
-    reject("out def r = material\n", "`material` is the material of the point");
-    reject("out def r = (material : number[3])[0]\n", "`material` is a record of the parameters");
+    reject("in x\nout def r = (x : vector)[0]\n", "unknown type `vector`");
+    reject("in x : vector\nout def r = 1\n", "unknown type `vector`");
+    reject("type elastic = {rho}\nout def r = 1\n", "the type `elastic` is one of SeisSol");
+    reject("type t = {a}\ntype t = {b}\nout def r = 1\n", "duplicate type `t`");
+    reject("type a = {b : c}\ntype c = {d : a}\nout def r = 1\n", "is defined in terms of itself");
+    reject("type t = {a, a}\nout def r = 1\n", "the type has the field `a` twice");
   }
 
   TEST_CASE("@, comprehensions, and states of arrays and records") {
     const auto program = compileSderivModule(
+        "in x, y\n"
         "def m = [[1, 2], [3, 4]]\n"
         "def v = [x, y]\n"
         "out def a = (m @ v)[1] + (v @ m)[0]\n"
@@ -715,7 +813,7 @@ TEST_SUITE("SderivFrontend") {
     // the next value has the shape of the initial one
     bool thrown = false;
     try {
-      static_cast<void>(compileSderivModule("state s = [0, 0]\ndef s = [x]\nout def r = s[0]\n"));
+      static_cast<void>(compileSderivModule("state s = [0, 0]\ndef s = [1]\nout def r = s[0]\n"));
     } catch (const SderivError& error) {
       thrown = true;
       CHECK(std::string(error.what())
@@ -744,7 +842,7 @@ TEST_SUITE("SderivFrontend") {
     SderivOptions options;
     options.file = (directory / "model.sderiv").string();
     const auto program =
-        compileSderivModule("import \"lib.sderiv\" as lib\n"
+        compileSderivModule("in x\nimport \"lib.sderiv\" as lib\n"
                             "import motion\n"
                             "def p : lib.pair = {a = x, b = 3, c = 4}\n"
                             "out def m = lib.mean(lib.scaled(p))\n"
@@ -754,6 +852,19 @@ TEST_SUITE("SderivFrontend") {
     reader::datafield::GridStore store;
     // mean of 2 x and 3, at x = 2.5; and |2.5 cos t| at 0, 45, 90 and 135 degrees
     CHECK(interpretValues(program, store, {2.5}, 1) == std::vector<double>{4.0, 0.5, 2.5});
+
+    // two modules that import two files by one name read each its own
+    write("x.sderiv", "def g(v) = 2 * v\n");
+    write("y.sderiv", "def g(v) = 3 * v\n");
+    write("one.sderiv", "import \"x.sderiv\" as b\ndef f(v) = b.g(v)\n");
+    write("two.sderiv", "import \"y.sderiv\" as b\ndef f(v) = b.g(v)\n");
+    const auto twice = compileSderivModule("in x\n"
+                                           "import \"one.sderiv\" as one\n"
+                                           "import \"two.sderiv\" as two\n"
+                                           "out u = one.f(x)\n"
+                                           "out v = two.f(x)\n",
+                                           options);
+    CHECK(interpretValues(twice, store, {1.0}, 1) == std::vector<double>{2.0, 3.0});
 
     const auto reject =
         [&](const std::string& library, const std::string& source, const std::string& fragment) {
@@ -780,6 +891,22 @@ TEST_SUITE("SderivFrontend") {
            uses,
            "bad.sderiv:1:16: resolve: a definition of a library reads its parameters, the "
            "definitions of its module and constants, and `z` is none of them");
+    // no definition or type of the module that imports it, and no module that one imports
+    reject("def f(v) = v + half\n",
+           "import \"bad.sderiv\" as bad\ndef half = 0.5\nout def r = bad.f(1)\n",
+           "bad.sderiv:1:16: resolve: a definition of a library reads its parameters");
+    reject("def f(v : pair) = v.a\n",
+           "import \"bad.sderiv\" as bad\ntype pair = {a, b}\nout def r = bad.f({a = 1, b = 2})\n",
+           "bad.sderiv:1:11: resolve: unknown type `pair`");
+    reject("def f(v) = motion.angles(v)[0]\n",
+           "import \"bad.sderiv\" as bad\nimport motion\nout def r = bad.f(1)\n",
+           "bad.sderiv:1:12: resolve: `motion` is no dataset");
+    // what nothing reads is checked as well
+    reject("def f(v) = v\ndef unread(v) = v + z\n", uses, "bad.sderiv:2:21: resolve:");
+    // and a name of its own comes before that of the language
+    write("bad.sderiv", "def pi = 3\ndef f(v) = v * pi\n");
+    CHECK(interpretValues(compileSderivModule(uses, options), store, {}, 1) ==
+          std::vector<double>{3.0});
     reject("import \"bad.sderiv\" as again\ndef f(v) = v\n", uses, "imports itself");
     reject(
         "def f(v) = v\n", "import tensors\nout def r = 1\n", "the library has no module `tensors`");
@@ -801,6 +928,7 @@ TEST_SUITE("SderivFrontend") {
     registerRecordType("elastic", {"rho", "mu", "lambda"});
     // Gassmann: lambda + alpha^2 M, the density of solid and fluid
     const auto rock = compileSderivModule(
+        "in phi\n"
         "import rock\n"
         "out rock.gassmann({bulk_solid = 3.6e10, bulk_fluid = 2.2e9, porosity = phi, rho = 2650,\n"
         "                   rho_fluid = 1000, mu = 1e10, lambda = 5e9}) : elastic\n");
@@ -817,6 +945,7 @@ TEST_SUITE("SderivFrontend") {
     // the rotation of a point source: by strike 90, dip 90 and rake 0 the axes are permuted, and
     // a rotated tensor keeps its trace
     const auto rotation = compileSderivModule(
+        "in s\n"
         "import rotation\n"
         "def r = rotation.matrix(90, 90, 0)\n"
         "def m = rotation.rotate([[1, 0, 0], [0, 2, 0], [0, 0, 3]], rotation.matrix(s, 40, 10))\n"
@@ -826,7 +955,8 @@ TEST_SUITE("SderivFrontend") {
     CHECK(rotated[0] == 1.0);
     CHECK(rotated[1] == doctest::Approx(6.0).epsilon(1e-14));
     // RotD100 over two calls, its state an array of a state per angle
-    const auto motion = compileSderivModule("import motion as m\n"
+    const auto motion = compileSderivModule("in v1, v2\n"
+                                            "import motion as m\n"
                                             "def angles = m.angles(180)\n"
                                             "state peak = [0 for t in angles]\n"
                                             "def now = max(peak, m.rotated(v1, v2, angles))\n"
@@ -840,7 +970,8 @@ TEST_SUITE("SderivFrontend") {
     CHECK(first[0] <= 5.0);
 
     // RotD50 and GMRotD50 of the largest motions along the angles
-    const auto medians = compileSderivModule("import motion as m\n"
+    const auto medians = compileSderivModule("in v1, v2\n"
+                                             "import motion as m\n"
                                              "def peaks = m.rotated(v1, v2, m.angles(180))\n"
                                              "out def rotd50 = m.rotd50(peaks)\n"
                                              "out def gmrotd50 = m.gmrotd50(peaks)\n");
@@ -912,19 +1043,14 @@ TEST_SUITE("SderivFrontend") {
     mustReject(WrongCoordinateCount, "1..6");
   }
 
-  // -------------------------------------------------------- cross-frontend -
-
-  TEST_CASE("the same model traces to the same fingerprint from Lua and sderiv") {
-    // The point of one shared IR: two frontends, one Program. If this ever
-    // fails it is a lowering difference between the frontends, not a modelling
-    // difference, because both sources are written to be the same expression.
-    const auto sderiv = mustCompile(R"(
+  TEST_CASE("the defaults of a dataset are what they say, written out") {
+    const auto program = mustCompile(R"(
+in x, y, z
 dataset m (kind = "asagi", path = "model.nc", variable = "z", components = ("rho"),
         interpolation = "linear", boundary = "clamp")
-select(lt(z, -1000), m.rho(x, y, z), 2700)
+out r = select(lt(z, -1000), m.rho(x, y, z), 2700)
 )");
-    const auto lua = mustCompile(SelectOverLookup);
-    CHECK(sderiv.fingerprint() == lua.fingerprint());
+    CHECK(program.fingerprint() == mustCompile(SelectOverLookup).fingerprint());
   }
 
   // ------------------------------------------------------ out def ----------
@@ -932,6 +1058,7 @@ select(lt(z, -1000), m.rho(x, y, z), 2700)
   TEST_CASE("a module names its own outputs and they can read each other") {
     const auto program = compileSderivModule(R"SD(
 # a small material model
+in x, y, z
 dataset m (kind = "asagi", path = "model.nc", variable = "data", components = ("rho", "vp", "vs"),
         interpolation = "linear")
 
@@ -952,47 +1079,46 @@ out def lambda = rho * m.vp(x, y, z)**2.0 - 2.0 * mu
 
   TEST_CASE("an output read by a later output is interned, not duplicated") {
     // The reason the outputs live in ONE module rather than three sources: the
-    // shared subexpression must be one node, or the module form buys nothing
-    // over three calls to compileSderiv.
-    const auto shared = compileSderivModule("out def a = sqrt(x)\nout def b = a + a\n");
+    // shared subexpression must be one node, or a module buys nothing over
+    // three of one output each.
+    const auto shared = compileSderivModule("in x\nout def a = sqrt(x)\nout def b = a + a\n");
     const auto separate =
-        compileSderivModule("out def a = sqrt(x)\nout def b = sqrt(x) + sqrt(x)\n");
+        compileSderivModule("in x\nout def a = sqrt(x)\nout def b = sqrt(x) + sqrt(x)\n");
     CHECK(shared.arena().size() == separate.arena().size());
   }
 
   TEST_CASE("comments and blank lines are ignored") {
     const auto withComments = compileSderivModule(R"SD(
 # leading comment
+in x, y
 out def a = x + 1.0   # trailing comment
 #
 out def b = y
 )SD");
-    const auto without = compileSderivModule("out def a = x + 1.0\nout def b = y\n");
+    const auto without = compileSderivModule("in x, y\nout def a = x + 1.0\nout def b = y\n");
     CHECK(withComments.fingerprint() == without.fingerprint());
   }
 
   TEST_CASE("out def is refused where it would not mean anything") {
     // A function has no call site to take arguments from, so an exported one
     // cannot be evaluated per point.
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("out def f(a) = a * 2.0\n")),
-                    SderivError);
+    mustReject("out def f(a) = a * 2.0\n", "an output definition takes no parameters");
 
     // No outputs at all: the module produces nothing, which is a configuration
     // error rather than an empty program.
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("def a = x\n")), SderivError);
+    mustReject("in x\ndef a = x\n", "the module declares no outputs");
 
-    // Both forms at once would leave it open which one is "the" output.
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("out def a = x\nx + 1.0\n")),
-                    SderivError);
+    // An expression by itself has no name: every output says its own.
+    mustReject("in x\nx + 1.0\n", "expected a declaration");
+    mustReject("in x\nout def a = x\nx + 1.0\n", "expected a declaration");
 
     // A duplicate plain def is an error, not last-wins.
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("def a = x\ndef a = y\nout def b = a\n")),
-                    SderivError);
+    mustReject("def a = 1\ndef a = 2\nout def b = a\n", "duplicate definition `a`");
   }
 
   TEST_CASE("g is an input: the gravitational acceleration, which a run gives") {
-    // an input like any other, where it is declared and where it is not
-    CHECK(compileSderivModule("out def u = 2 * g\n").inputs()[0].name == "g");
+    // an input like any other, which the module declares
+    CHECK(compileSderivModule("in g\nout def u = 2 * g\n").inputs()[0].name == "g");
     Program program = compileSderivModule("in x, g, y\nout u = g * x\n");
     REQUIRE(program.inputs().size() == 3);
     // a run gives its value, from the parameter file; the other inputs keep their places
@@ -1008,7 +1134,7 @@ out def b = y
     reader::datafield::GridStore store;
     CHECK(interpretValues(program, store, {2.0, 0.0}, 1) == std::vector<double>{9.81e-3 * 2.0});
     // and without it, a program keeps the input
-    Program kept = compileSderivModule("out u = g\n");
+    Program kept = compileSderivModule("in g\nout u = g\n");
     supplyRunInputs(kept);
     CHECK(kept.inputs().size() == 1);
   }
@@ -1017,44 +1143,41 @@ out def b = y
     // where the name is read, it is the definition; where it is called, the function -- as in the
     // core format, whose names of operations are no reserved words
     reader::datafield::GridStore store;
-    CHECK(
-        interpretValues(compileSderivModule("def g = 2.0 * x\nout def u = g\n"), store, {3.0}, 1) ==
-        std::vector<double>{6.0});
     CHECK(interpretValues(
-              compileSderivModule("def exp = x\nout def u = exp + exp(0.0)\n"), store, {3.0}, 1) ==
-          std::vector<double>{4.0});
-    CHECK(
-        interpretValues(compileSderivModule("out def pi = x\nout def u = pi\n"), store, {3.0}, 1) ==
-        std::vector<double>{3.0, 3.0});
+              compileSderivModule("in x\ndef g = 2.0 * x\nout def u = g\n"), store, {3.0}, 1) ==
+          std::vector<double>{6.0});
+    CHECK(interpretValues(compileSderivModule("in x\ndef exp = x\nout def u = exp + exp(0.0)\n"),
+                          store,
+                          {3.0},
+                          1) == std::vector<double>{4.0});
     CHECK(interpretValues(
-              compileSderivModule("def max = x\nout def u = max(max, 2.0)\n"), store, {3.0}, 1) ==
-          std::vector<double>{3.0});
+              compileSderivModule("in x\nout def pi = x\nout def u = pi\n"), store, {3.0}, 1) ==
+          std::vector<double>{3.0, 3.0});
+    CHECK(interpretValues(compileSderivModule("in x\ndef max = x\nout def u = max(max, 2.0)\n"),
+                          store,
+                          {3.0},
+                          1) == std::vector<double>{3.0});
     // one with parameters may not: a call would no longer reach the function
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("def exp(v) = v\nout def u = exp(x)\n")),
-                    SderivError);
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("def pi(v) = v\nout def u = pi(x)\n")),
-                    SderivError);
+    mustReject("def exp(v) = v\nout def u = exp(1)\n", "`exp`");
+    mustReject("def pi(v) = v\nout def u = pi(1)\n", "`pi`");
   }
 
   TEST_CASE("a definition that reads itself is an error, not a recursion") {
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("out def a = a + 1.0\n")), SderivError);
-    CHECK_THROWS_AS(
-        static_cast<void>(compileSderivModule("def a = b * 2.0\ndef b = a\nout def c = a\n")),
-        SderivError);
-    CHECK_THROWS_AS(
-        static_cast<void>(compileSderivModule("def f(p) = f(p) + 1.0\nout def c = f(x)\n")),
-        SderivError);
+    mustReject("out def a = a + 1.0\n", "`a` is defined in terms of itself");
+    mustReject("def a = b * 2.0\ndef b = c\ndef c = a\nout def d = a\n",
+               "`a` is defined in terms of itself, through `b`, `c`");
+    mustReject("def f(p) = f(p) + 1.0\nout def c = f(1)\n", "`f` is defined in terms of itself");
+    // in what nothing reads, too
+    mustReject("def a = a\nout def b = 1\n", "`a` is defined in terms of itself");
     // a function applied to itself is not a cycle
     CHECK_NOTHROW(
-        static_cast<void>(compileSderivModule("def f(p) = 2.0 * p\nout def c = f(f(x))\n")));
+        static_cast<void>(compileSderivModule("in x\ndef f(p) = 2.0 * p\nout def c = f(f(x))\n")));
   }
 
-  TEST_CASE("an input the consumer names reads the input next to a definition of its name") {
+  TEST_CASE("an output may have the name of an input, which the module reads as the input") {
     // the inner state of a boundary onto its ghost state, as one parallel assignment
-    SderivOptions options;
-    options.inputs = {"v1", "s_xy"};
     const auto program = compileSderivModule(
-        "out def v1 = -v1\nout def s_xy = s_xy + 0.5 * v1\nout def s_yy = 3.0\n", options);
+        "in v1, s_xy\nout v1 = -v1\nout s_xy = s_xy + 0.5 * v1\nout s_yy = 3.0\n");
     std::set<std::string> inputs;
     for (const auto& input : program.inputs()) {
       inputs.insert(input.name);
@@ -1092,15 +1215,12 @@ out def b = y
     // the input v1, not the ghost value
     CHECK(ghost[1] == 4.0);
     CHECK(ghost[2] == 3.0);
-
-    // without the option, the same module reads itself
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule("out def v1 = -v1\n")), SderivError);
   }
 
   TEST_CASE("every definition is lowered once, however often it is read") {
     // every definition reads the previous one three times: lowered again at every read, the chain
     // would take 3^60 steps
-    std::string source = "def v0 = x\n";
+    std::string source = "in x\ndef v0 = x\n";
     for (int i = 1; i <= 60; ++i) {
       const auto previous = "v" + std::to_string(i - 1);
       source += "def v" + std::to_string(i) + " = " + previous + " * " + previous + " - " +
@@ -1113,7 +1233,7 @@ out def b = y
     CHECK(program.arena().size() <= 3 * 60 + 2);
 
     // as does a function, per argument
-    std::string calls = "def f(p) = p * p + 1.0\ndef w0 = x\n";
+    std::string calls = "in x\ndef f(p) = p * p + 1.0\ndef w0 = x\n";
     for (int i = 1; i <= 40; ++i) {
       const auto previous = "w" + std::to_string(i - 1);
       calls += "def w" + std::to_string(i) + " = f(" + previous + ") + f(" + previous + ")\n";
@@ -1124,12 +1244,12 @@ out def b = y
 
   TEST_CASE("long chains of definitions and of terms take no stack") {
     constexpr int Chain = 30000;
-    std::string chain = "def d0 = x\n";
+    std::string chain = "in x\ndef d0 = x\n";
     for (int i = 1; i <= Chain; ++i) {
       chain += "def d" + std::to_string(i) + " = d" + std::to_string(i - 1) + " + 1.0\n";
     }
     chain += "out def u = d" + std::to_string(Chain) + "\n";
-    std::string sum = "out def u = x";
+    std::string sum = "in x\nout def u = x";
     for (int i = 0; i < 100000; ++i) {
       sum += " + 1.0";
     }
@@ -1153,36 +1273,12 @@ out def b = y
 
   TEST_CASE("an expression nested too deep is an error, not a crash") {
     const auto nested = [](int depth) {
-      return "out def u = " + std::string(static_cast<std::size_t>(depth), '(') + "x" +
+      return "in x\nout def u = " + std::string(static_cast<std::size_t>(depth), '(') + "x" +
              std::string(static_cast<std::size_t>(depth), ')') + "\n";
     };
     CHECK_NOTHROW(static_cast<void>(compileSderivModule(nested(256))));
-    CHECK_THROWS_AS(static_cast<void>(compileSderivModule(nested(100000))), SderivError);
-    CHECK_THROWS_AS(
-        static_cast<void>(compileSderivModule("out def u = " + std::string(100000, '-') + "x\n")),
-        SderivError);
-  }
-
-  TEST_CASE("the inputs are in the order the source reads them first") {
-    // a definition is read where it is named, before what follows
-    const auto program =
-        compileSderivModule("def v = y + t\nout def u = x + v * z\nout def w = gt(s, x)\n");
-    std::vector<std::string> inputs;
-    for (const auto& input : program.inputs()) {
-      inputs.push_back(input.name);
-    }
-    CHECK(inputs == std::vector<std::string>{"x", "y", "t", "z", "s"});
-  }
-
-  TEST_CASE("the two module forms stay separate") {
-    // The trailing-expression form still works and is still named by the caller.
-    const auto named = compileSderiv("x * 2.0", "rho");
-    REQUIRE(named.outputs().size() == 1);
-    CHECK(named.outputs()[0].name == "rho");
-
-    // Naming an output from outside a module that names its own is a mismatch,
-    // not something to resolve silently in either direction.
-    CHECK_THROWS_AS(static_cast<void>(compileSderiv("out def rho = x\n", "sigma")), SderivError);
+    mustReject(nested(100000), "nested");
+    mustReject("in x\nout def u = " + std::string(100000, '-') + "x\n", "nested");
   }
 }
 

@@ -137,6 +137,7 @@ is an error.
 .. code-block:: text
 
    # regions.sderiv
+   in x, y, z, group
    # the wave field within 10 km of the hypocenter, in groups 1 and 2
    out def wavefield = if group <= 2 then 1.0e4 - sqrt(x*x + y*y + (z + 1.2e4)*(z + 1.2e4)) else 0.0
    # the free surface within the box |x| < 50 km, |y| < 30 km
@@ -237,6 +238,7 @@ over the angles at every step:
 .. code-block:: text
 
    # pgv.sderiv
+   in v1, v2, v3, dx_v1, dy_v2, dz_v3, int_v1, dt
    state pgv = 0.0
    out def pgv = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
    # the displacement, summed over the time steps

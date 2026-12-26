@@ -98,14 +98,14 @@ std::string generatedOf(const std::string& path) {
 /// as its source, with its hash, which the loader checks -- so a model edited since does not run
 /// with the program of before. A configuration error where there is no core file, or one of
 /// another source: compute nodes have no Python to write it. Throws expr::SderivError.
-expr::Program compilePython(const std::string& path, const expr::SderivOptions& sderivOptions) {
+expr::Program compilePython(const std::string& path) {
   const std::string core = generatedOf(path);
   std::error_code error;
   if (!std::filesystem::exists(core, error)) {
     logError() << "The Python model" << path << "has no core file" << core
                << "; write it with: python -m seissol.trace" << path;
   }
-  expr::SderivOptions options = sderivOptions;
+  expr::SderivOptions options;
   options.file = core;
   auto program = expr::compileSderivModule(readFile(core), options);
   // the core file names the model as its source, relative to itself
@@ -127,7 +127,7 @@ expr::Program compilePython(const std::string& path, const expr::SderivOptions& 
 /// The reader of the Python model `path`, through its core file (compilePython()).
 std::unique_ptr<DataReader> buildPython(const std::string& path) {
   try {
-    auto program = compilePython(path, {});
+    auto program = compilePython(path);
     expr::supplyRunInputs(program);
     logInfo() << "Read the core file of the Python model" << path << "with"
               << program.outputs().size() << "outputs.";
@@ -217,13 +217,11 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
   return nullptr;
 }
 
-std::optional<expr::Program> buildProgram(const std::string& path,
-                                          std::string* reason,
-                                          const expr::SderivOptions& sderivOptions) {
+std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason) {
   const auto kind = kindOf(path);
   if (kind == "sderiv") {
     const std::string source = readFile(fileOf(path));
-    expr::SderivOptions options = sderivOptions;
+    expr::SderivOptions options;
     options.file = fileOf(path);
     try {
       auto program = expr::compileSderivModule(source, options);
@@ -241,7 +239,7 @@ std::optional<expr::Program> buildProgram(const std::string& path,
   }
   if (kind == "python") {
     try {
-      auto program = compilePython(fileOf(path), sderivOptions);
+      auto program = compilePython(fileOf(path));
       expr::supplyRunInputs(program);
       return program;
     } catch (const expr::SderivError& error) {

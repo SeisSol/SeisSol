@@ -712,8 +712,16 @@ TEST_CASE("DerivedOutput: a program written in sderiv gives the built-in outputs
   const DerivedProgram builtIn(waveFieldProgram(selection), sources(), geometry);
 
   // the strain and rotation as a model author would write them, with the chain rule spelled out
-  std::string source;
   const auto v = [](std::size_t i) { return MaterialT::Quantities[MaterialT::VelocityOffset + i]; };
+  std::string source = "in jinv00, jinv01, jinv02, jinv10, jinv11, jinv12, jinv20, jinv21, jinv22";
+  for (const auto& prefix : {std::string("int_"), std::string()}) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        source += ", " + prefix + v(i) + "_r" + std::to_string(k);
+      }
+    }
+  }
+  source += "\n";
   const std::string axes = "xyz";
   for (const auto& prefix : {std::string("int_"), std::string()}) {
     for (std::size_t i = 0; i < 3; ++i) {
@@ -760,7 +768,9 @@ TEST_CASE("DerivedOutput: a maximum over time follows a hand-kept reference") {
   const std::string& v3 = MaterialT::Quantities[MaterialT::VelocityOffset + 2];
   const std::string speed =
       "sqrt(" + v1 + "*" + v1 + " + " + v2 + "*" + v2 + " + " + v3 + "*" + v3 + ")";
-  const DerivedProgram derived(expr::compileSderivModule("state pgv = 0.0\n"
+  const DerivedProgram derived(expr::compileSderivModule("in " + v1 + ", " + v2 + ", " + v3 +
+                                                         "\n"
+                                                         "state pgv = 0.0\n"
                                                          "out def speed = " +
                                                          speed +
                                                          "\n"
@@ -870,7 +880,10 @@ TEST_CASE("DerivedOutput: a Lua program computes what its sderiv counterpart doe
                           " }\n"
                           "end\n"
                           "return M\n";
-  const std::string sderiv = "state pgv = 0.0\n"
+  const std::string sderiv = "in " + v1 + ", " + v2 + ", " + v3 + ", dx_" + v1 + ", dy_" + v2 +
+                             ", dz_" + v3 +
+                             "\n"
+                             "state pgv = 0.0\n"
                              "out def pgv = max(pgv, sqrt(" +
                              v1 + "*" + v1 + " + " + v2 + "*" + v2 + " + " + v3 + "*" + v3 +
                              "))\n"
@@ -925,11 +938,13 @@ TEST_CASE("DerivedOutput: shared reference derivatives are contracted once") {
 
 TEST_CASE("DerivedOutput: the vocabulary is checked") {
   const auto geometry = refinedGeometry(1);
-  const auto unknown = expr::compileSderivModule("out def a = v7 * 2.0\n");
+  const auto unknown = expr::compileSderivModule("in v7\nout def a = v7 * 2.0\n");
   CHECK_THROWS_AS(DerivedProgram(unknown, sources(), geometry), std::invalid_argument);
 
-  const auto known = expr::compileSderivModule("out def a = dz_" + MaterialT::Quantities[0] +
-                                               " + jinv12 + x * y * z + t + dt\n");
+  const std::string derivative = "dz_" + MaterialT::Quantities[0];
+  const auto known =
+      expr::compileSderivModule("in jinv12, x, y, z, t, dt, " + derivative +
+                                "\nout def a = " + derivative + " + jinv12 + x * y * z + t + dt\n");
   const DerivedProgram derived(known, sources(), geometry);
   CHECK(derived.readsJacobian());
   CHECK(derived.readsCoordinates());
@@ -950,9 +965,9 @@ TEST_CASE("DerivedOutput: a parameter of the material is one value per cell") {
   const std::string& first = names.front();
   const std::string& last = names.back();
   const std::string& velocity = MaterialT::Quantities[MaterialT::VelocityOffset];
-  const auto program =
-      expr::compileSderivModule("out def v = " + velocity + "\nout def a = " + first + " * " +
-                                velocity + " + " + last + "\nout def b = " + last + "\n");
+  const auto program = expr::compileSderivModule(
+      "in " + velocity + ", " + first + ", " + last + "\nout def v = " + velocity +
+      "\nout def a = " + first + " * " + velocity + " + " + last + "\nout def b = " + last + "\n");
   reader::datafield::GridStore store;
 
   const auto check = [&](const Evaluation& evaluation,
@@ -991,7 +1006,8 @@ TEST_CASE("DerivedOutput: a parameter of the material is one value per cell") {
   // without derivatives
   for (const auto& spelling : {"dx_" + first, first + "_r1"}) {
     CAPTURE(spelling);
-    CHECK_THROWS_AS(DerivedProgram(expr::compileSderivModule("out def a = " + spelling + "\n"),
+    CHECK_THROWS_AS(DerivedProgram(expr::compileSderivModule("in " + spelling +
+                                                             "\nout def a = " + spelling + "\n"),
                                    withParameters(sources()),
                                    refinedGeometry(1)),
                     std::invalid_argument);
@@ -1057,8 +1073,9 @@ TEST_CASE("DerivedOutput: a derivative on a face is the one in the cell at the s
   Faces faces(8, 11);
 
   const std::string& quantity = MaterialT::Quantities[MaterialT::VelocityOffset];
-  const auto program = expr::compileSderivModule("out def a = dx_" + quantity + " * dz_int_" +
-                                                 quantity + " + dy_" + quantity + "\n");
+  const auto program = expr::compileSderivModule(
+      "in dx_" + quantity + ", dz_int_" + quantity + ", dy_" + quantity + "\nout def a = dx_" +
+      quantity + " * dz_int_" + quantity + " + dy_" + quantity + "\n");
   const DerivedProgram onFaces(program, surfaceSources(), SurfacePoints(geometry));
   Evaluation surface(onFaces, faces.cells, 0, &faces);
   reader::datafield::GridStore store;
@@ -1087,7 +1104,7 @@ TEST_CASE("DerivedOutput: a derivative on a face is the one in the cell at the s
 
 TEST_CASE("DerivedOutput: the coordinates are the affine map of the element at its points") {
   const auto program =
-      expr::compileSderivModule("out def px = x\nout def py = y\nout def pz = z\n");
+      expr::compileSderivModule("in x, y, z\nout def px = x\nout def py = y\nout def pz = z\n");
   reader::datafield::GridStore store;
 
   // the cells of the wave field
@@ -1129,8 +1146,8 @@ TEST_CASE("DerivedOutput: the coordinates are the affine map of the element at i
 }
 
 TEST_CASE("DerivedOutput: the displacement is read on faces, and without derivatives") {
-  const auto reads = [](const std::string& expression) {
-    return expr::compileSderivModule("out def a = " + expression + "\n");
+  const auto reads = [](const std::string& input) {
+    return expr::compileSderivModule("in " + input + "\nout def a = " + input + "\n");
   };
   const auto faceGeometry = surfaceGeometry(1, 0);
   // a cell has no face nodes
@@ -1142,8 +1159,11 @@ TEST_CASE("DerivedOutput: the displacement is read on faces, and without derivat
   CHECK_THROWS_AS(DerivedProgram(reads("u3_r0"), surfaceSources(), SurfacePoints(faceGeometry)),
                   std::invalid_argument);
   // the derivatives of the quantities of the cell are there
+  const std::string derivative = "dx_" + MaterialT::Quantities[0];
   const DerivedProgram derived(
-      reads("u1 + dx_" + MaterialT::Quantities[0]), surfaceSources(), SurfacePoints(faceGeometry));
+      expr::compileSderivModule("in u1, " + derivative + "\nout def a = u1 + " + derivative + "\n"),
+      surfaceSources(),
+      SurfacePoints(faceGeometry));
   CHECK(derived.readsJacobian());
   CHECK(derived.matrixBases(3).size() == derived.program().matrices().size());
   CHECK(derived.matrixBases(0) != derived.matrixBases(3));

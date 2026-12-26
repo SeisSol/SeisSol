@@ -193,7 +193,8 @@ std::pair<std::vector<int>, std::vector<std::complex<double>>>
 
 std::string planeWaveModule(const PlaneWaveSum& sum, const std::vector<std::string>& names) {
   std::string source = "# a plane wave, written by SeisSol from the eigenpairs of the plane wave "
-                       "operator of the material\n";
+                       "operator of the material\n"
+                       "in x, y, z, t, sim\n";
   source.append(concat({"def phase = ", sum.phase, "\n"}));
 
   // per component of the state, the sum of each wave

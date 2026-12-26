@@ -73,6 +73,7 @@ see :ref:`output_region_file`.
 .. code-block:: text
 
    # regions.sderiv: the free surface within 20 km of the epicenter
+   in x, y
    out def surface = 2.0e4 - sqrt(x*x + y*y)
 
 Derived outputs
@@ -94,6 +95,7 @@ wavefield.
 .. code-block:: text
 
    # surface.sderiv: the peak ground displacement and velocity, and the divergence of the velocity
+   in u1, u2, u3, v1, v2, v3, dx_v1, dy_v2, dz_v3
    state pgd = 0.0
    state pgv = 0.0
    out def pgd = max(pgd, sqrt(u1*u1 + u2*u2 + u3*u3))

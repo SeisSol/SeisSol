@@ -55,6 +55,7 @@ std::vector<std::unique_ptr<InitialField>> scholteWave(ConfigId config) {
   // zero (below the epsilon of a double)
   const std::string source = concat({
       "# a Scholte wave along z = 0, written by SeisSol: acoustic above, elastic below\n",
+      "in x, z, t, mu\n",
       "def omega = ",
       literal(2.0 * std::acos(-1.0)),
       "\ndef omega2 = omega * omega\n",
@@ -87,6 +88,7 @@ std::vector<std::unique_ptr<InitialField>> scholteWave(ConfigId config) {
 std::vector<std::unique_ptr<InitialField>> snellsLaw(ConfigId config) {
   const std::string source = concat({
       "# a plane wave refracted at z = 0, written by SeisSol: acoustic above, elastic below\n",
+      "in x, z, t, mu\n",
       "def omega = ",
       literal(2.0 * std::acos(-1.0)),
       "\ndef acoustic = lt(abs(mu), ",
@@ -161,6 +163,7 @@ std::vector<std::unique_ptr<InitialField>>
       "# a standing wave in an ocean, written by SeisSol (mode ",
       std::to_string(mode),
       ")\n",
+      "in x, y, z, t, rho\n",
       "def kx = ",
       literal(kX),
       "\ndef ky = ",
@@ -216,6 +219,7 @@ std::vector<std::unique_ptr<InitialField>>
 
   const std::string source = concat({
       "# a gaussian perturbation of the pressure, written by SeisSol\n",
+      "in x, y, z\n",
       "def dx = x - ",
       literal(o1),
       "\ndef dy = y - ",
@@ -256,6 +260,7 @@ std::vector<std::unique_ptr<InitialField>>
   // before, during and after the mirror, which starts at tm and lasts tau
   const std::string source = concat({
       "# an acoustic wave travelling through a time mirror, written by SeisSol\n",
+      "in x, t\n",
       "def rho0 = ",
       literal(rho0),
       "\ndef c0 = ",

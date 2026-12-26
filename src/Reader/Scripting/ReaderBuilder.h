@@ -8,7 +8,6 @@
 #define SEISSOL_SRC_READER_SCRIPTING_READERBUILDER_H_
 
 #include "Expr/Program.h"
-#include "Expr/SderivFrontend.h"
 #include "Reader/Scripting/DataReader.h"
 
 #include <memory>
@@ -37,10 +36,7 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
 /// model the Lua frontend translates (`lua:` or a .lua file). Nothing for
 /// an easi file, or for a Lua model the frontend does not translate, in which case `reason` (if
 /// given) says why. An sderiv module that does not compile is a configuration error.
-/// `sderivOptions` are passed on to the sderiv compiler.
-std::optional<expr::Program> buildProgram(const std::string& path,
-                                          std::string* reason = nullptr,
-                                          const expr::SderivOptions& sderivOptions = {});
+std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason = nullptr);
 
 } // namespace seissol::reader::scripting
 #endif // SEISSOL_SRC_READER_SCRIPTING_READERBUILDER_H_

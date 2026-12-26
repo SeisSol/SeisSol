@@ -473,9 +473,12 @@ struct StateDeclaration {
   ValueType type{ValueType::Real};
 };
 
-// `in x, y`: an input, declared as the core format declares it.
+// `in x, y`: an input, declared as the core format declares it; `in material : elastic`: a record
+// of inputs, those of the names of the fields of the type.
 struct InputDeclaration {
   std::string name;
+  /// NoType for a number
+  TypeId type{NoType};
   int position{0};
 };
 
@@ -511,8 +514,7 @@ struct ParsedProgram {
   // the outputs in the order of the source: an `out def` (an index of `exports`), an `out e` (one
   // of `spreads`) or an `out v = e` (one of `named`)
   std::vector<std::pair<OutputKind, std::size_t>> outputOrder;
-  // `in x, y`: the inputs the module declares, in their order; a module that declares any has no
-  // others
+  // `in x, y`: the inputs of the module, in their order
   std::vector<InputDeclaration> inputs;
   // `next s = e`, which is `def s = e` of a state s: the names, and where
   std::vector<std::pair<std::string, int>> nexts;
@@ -523,7 +525,6 @@ struct ParsedProgram {
   std::vector<ImportDeclaration> imports;
   // `check c, "message"`: the conditions every point has to meet (Program::checks())
   std::vector<std::pair<SurfaceId, std::string>> checks;
-  SurfaceId expression{-1}; // -1 when the module declares its outputs itself
 };
 
 // =============================================== catalogs (spec-defined) ====
@@ -610,11 +611,18 @@ class Parser {
       }
       metaAllowed = false;
       if (peek().kind == TokenKind::In) {
-        // `in x, y`
+        // `in x, y`, `in material : elastic`
         eat(TokenKind::In);
         while (true) {
-          const Token& input = eat(TokenKind::Name);
-          parsed.inputs.push_back(InputDeclaration{input.value, input.position});
+          const Token& name = eat(TokenKind::Name);
+          InputDeclaration input;
+          input.name = name.value;
+          input.position = name.position;
+          if (peek().kind == TokenKind::Op && valueIs(":")) {
+            eat(TokenKind::Op, ":");
+            input.type = typeExpression();
+          }
+          parsed.inputs.push_back(std::move(input));
           if (!(peek().kind == TokenKind::Op && valueIs(","))) {
             break;
           }
@@ -717,19 +725,15 @@ class Parser {
       }
     }
 
-    // A module is EITHER a trailing expression, whose name the caller supplies,
-    // OR a set of `out def`s that name themselves. Allowing both would leave it
-    // open which one is "the" output, and a file that grew an `out def` while
-    // keeping its trailing expression would silently gain a second one.
-    if (parsed.exports.empty() && parsed.spreads.empty() && parsed.named.empty() &&
-        qualifier_.empty()) {
-      parsed.expression = expression();
+    if (peek().kind != TokenKind::Eof) {
+      throw SderivError("parse",
+                        qualifier_.empty()
+                            ? "expected a declaration, as `in x`, `def f(a) = ...` or `out v = "
+                              "...`, not '" +
+                                  peek().value + "'"
+                            : "a library declares definitions, types and imports only",
+                        peek().position);
     }
-    if (!qualifier_.empty() && peek().kind != TokenKind::Eof) {
-      throw SderivError(
-          "parse", "a library declares definitions, types and imports only", peek().position);
-    }
-    eat(TokenKind::Eof);
     return parsed;
   }
 
@@ -1728,10 +1732,6 @@ bool isCalledFunction(const std::string& name) {
          name == "lnot" || name == "percentile" || name == "median";
 }
 
-/// The material of the point: `material.rho` reads the input `rho`, and `material : elastic` the
-/// inputs of the fields of the type, as the consumer supplies the parameters of the material.
-constexpr const char* MaterialName = "material";
-
 /// The most elements `range(n)` makes, and the largest matrix of `eye(n)`: arrays are unrolled.
 constexpr std::size_t MostRange = std::size_t{1} << 16U;
 constexpr std::size_t MostEye = 64;
@@ -1743,25 +1743,66 @@ struct ModuleInfo {
   std::map<std::string, int> imports;
 };
 
+/// The definitions that definitions read, by their nodes.
+using Reads = std::unordered_map<SurfaceId, std::vector<SurfaceId>>;
+
+/// The definitions `starts` and those they read, directly or through others, each after those it
+/// reads itself; without recursion, as a chain of definitions may be long. One that reads itself so
+/// is an error, which `cyclic` throws, given the definitions from it on to the one that reads it.
+std::vector<SurfaceId>
+    dependencyOrder(const std::vector<SurfaceId>& starts,
+                    const Reads& reads,
+                    const std::function<void(const std::vector<SurfaceId>&)>& cyclic) {
+  enum class Mark : std::uint8_t { Open, Done };
+  std::unordered_map<SurfaceId, Mark> marks;
+  std::vector<SurfaceId> order;
+  for (const SurfaceId start : starts) {
+    if (!marks.emplace(start, Mark::Open).second) {
+      continue;
+    }
+    std::vector<std::pair<SurfaceId, std::size_t>> stack{{start, 0}};
+    while (!stack.empty()) {
+      auto& [id, next] = stack.back();
+      const auto& read = reads.at(id);
+      if (next == read.size()) {
+        marks[id] = Mark::Done;
+        order.push_back(id);
+        stack.pop_back();
+        continue;
+      }
+      const SurfaceId child = read[next++];
+      const auto [mark, isNew] = marks.emplace(child, Mark::Open);
+      if (isNew) {
+        stack.emplace_back(child, 0);
+      } else if (mark->second == Mark::Open) {
+        std::vector<SurfaceId> cycle;
+        for (const auto& [open, _] : stack) {
+          if (open == child || !cycle.empty()) {
+            cycle.push_back(open);
+          }
+        }
+        cyclic(cycle);
+      }
+    }
+  }
+  return order;
+}
+
 class Lowering {
   public:
   Lowering(const SurfaceArena& surface,
            const ParsedProgram& parsed,
            const ComponentTable& components,
            const std::vector<GridId>& gridIds,
-           const std::set<std::string>& inputs,
            const std::vector<ModuleInfo>& modules,
            Program& program)
       : surface_(surface), parsed_(parsed), components_(components), gridIds_(gridIds),
-        inputs_(inputs), modules_(modules), program_(program) {
+        modules_(modules), program_(program) {
     for (const SurfaceId id : parsed_.defs) {
       defs_[surface_[id].text] = id;
     }
     for (const auto& state : parsed_.states) {
       states_.insert(state.name);
-    }
-    for (const auto& input : parsed_.inputs) {
-      declared_.insert(input.name);
     }
     builtinTypes_ = recordTypes();
   }
@@ -1791,11 +1832,67 @@ class Lowering {
   }
 
   /// Resolves the types the module declares, so that one that names no type is an error also where
-  /// nothing uses it.
-  void resolveTypes() const {
+  /// nothing uses it, and those of its inputs.
+  void resolveTypes() {
     for (const auto& declaration : parsed_.types) {
       static_cast<void>(typeOf(declaration.type));
     }
+    for (const auto& input : parsed_.inputs) {
+      Type type = input.type == NoType ? Type{} : typeOf(input.type);
+      const bool numbers = type.kind == Type::Kind::Record &&
+                           std::all_of(type.items.begin(), type.items.end(), [](const Type& field) {
+                             return field.kind == Type::Kind::Number;
+                           });
+      if (type.kind != Type::Kind::Number && !numbers) {
+        failAt(input.position,
+               "the input `" + input.name + "` is a number or a record of numbers, not a `" +
+                   type.name + "`");
+      }
+      inputs_.emplace(input.name, std::move(type));
+    }
+  }
+
+  /// The inputs of the program, those of the module in their order, where they are declared: of a
+  /// record those of the names of its fields.
+  [[nodiscard]] std::vector<std::pair<std::string, int>> inputNames() const {
+    std::vector<std::pair<std::string, int>> names;
+    for (const auto& input : parsed_.inputs) {
+      const Type& type = inputs_.at(input.name);
+      if (type.kind == Type::Kind::Number) {
+        names.emplace_back(input.name, input.position);
+      }
+      for (const auto& field : type.names) {
+        names.emplace_back(field, input.position);
+      }
+    }
+    return names;
+  }
+
+  /// Finds what every name is that the modules read, in all their definitions, whether anything
+  /// reads those or not, and in `expressions`, the others of the module compiled. A name that is
+  /// nothing is an error, and so is a definition that reads itself, directly or through others.
+  void resolveNames(const std::vector<SurfaceId>& expressions) {
+    // in the order of the source, so that the first error is the one reported
+    std::vector<SurfaceId> roots = parsed_.defs;
+    roots.insert(roots.end(), expressions.begin(), expressions.end());
+    std::stable_sort(roots.begin(), roots.end(), [&](SurfaceId a, SurfaceId b) {
+      return surface_[a].position < surface_[b].position;
+    });
+    for (const SurfaceId root : roots) {
+      reads_[root] = definitionsRead(root);
+    }
+    if (!undeclared_.empty()) {
+      failUndeclared();
+    }
+    static_cast<void>(
+        dependencyOrder(parsed_.defs, reads_, [&](const std::vector<SurfaceId>& cycle) {
+          std::string through;
+          for (std::size_t i = 1; i < cycle.size(); ++i) {
+            through += (i == 1 ? ", through `" : ", `") + surface_[cycle[i]].text + "`";
+          }
+          fail(surface_[cycle.front()],
+               "`" + surface_[cycle.front()].text + "` is defined in terms of itself" + through);
+        }));
   }
 
   /// The value `id` is: a number, a record or an array.
@@ -1807,6 +1904,9 @@ class Lowering {
   /// The number the definition `id` without parameters gives, as a value of its type where it
   /// gives one; `what` it is, for a message.
   NodeId lowerDefinition(SurfaceId id, const std::string& what) {
+    if (const auto known = lowered_.find(id); known != lowered_.end()) {
+      return numberOf(surface_[id], known->second, what);
+    }
     Environment empty;
     return numberOf(surface_[id], definitionValue(surface_[id], empty), what);
   }
@@ -1822,120 +1922,61 @@ class Lowering {
     return leaves;
   }
 
-  /// Lowers the definitions without parameters that the expressions `roots` read, directly or
-  /// through others, each once, and in an order in which a definition comes after those it reads;
-  /// the expressions themselves are lowered after, with lower(). So no definition is lowered again
-  /// where it is read once more, which was exponential in the depth of a chain of shared
-  /// definitions, and no definition is lowered inside another: the length of a chain of
-  /// definitions takes no stack. A definition that reads itself is an error, as before. It also
-  /// fixes the order of the channels, that of their first read in the source, from the first
-  /// expression on (channels()).
+  /// Evaluates the definitions without parameters that `roots` read, expressions given to
+  /// resolveNames() or definitions, directly or through others: each once, and after those it
+  /// reads. So none is evaluated again where it is read once more, which would be exponential in
+  /// the depth of a chain of shared definitions, and none inside another: the length of a chain of
+  /// definitions takes no stack.
   void prepare(const std::vector<SurfaceId>& roots) {
-    // the definitions the roots reach, and which each reads
-    std::map<std::string, std::vector<std::string>> reads;
-    std::vector<std::string> pending;
+    std::vector<SurfaceId> starts;
     for (const SurfaceId root : roots) {
-      for (auto& name : definitionsRead(root, {})) {
-        pending.push_back(std::move(name));
-      }
+      const auto& read = reads_.at(root);
+      starts.insert(starts.end(), read.begin(), read.end());
     }
-    while (!pending.empty()) {
-      const std::string name = std::move(pending.back());
-      pending.pop_back();
-      if (reads.count(name) != 0) {
-        continue;
-      }
-      const SurfaceNode& definition = surface_[defs_.at(name)];
-      auto read = definitionsRead(
-          definition.a, std::set<std::string>(definition.params.begin(), definition.params.end()));
-      pending.insert(pending.end(), read.begin(), read.end());
-      reads.emplace(name, std::move(read));
-    }
-
-    // a definition after those it reads: a depth-first walk, without recursion
-    enum class Mark : std::uint8_t { New, Open, Done };
-    std::map<std::string, Mark> marks;
-    std::vector<std::string> order;
-    for (const auto& [start, _] : reads) {
-      if (marks[start] != Mark::New) {
-        continue;
-      }
-      std::vector<std::pair<std::string, std::size_t>> stack{{start, 0}};
-      marks[start] = Mark::Open;
-      while (!stack.empty()) {
-        auto& [name, next] = stack.back();
-        const auto& read = reads.at(name);
-        if (next < read.size()) {
-          const std::string child = read[next++];
-          auto& mark = marks[child];
-          if (mark == Mark::Open) {
-            fail(surface_[defs_.at(child)], "`" + child + "` is defined in terms of itself");
-          }
-          if (mark == Mark::New) {
-            mark = Mark::Open;
-            stack.emplace_back(child, 0);
-          }
-          continue;
-        }
-        marks[name] = Mark::Done;
-        order.push_back(name);
-        stack.pop_back();
-      }
-    }
-    for (const auto& name : order) {
-      const SurfaceNode& definition = surface_[defs_.at(name)];
-      if (definition.params.empty() && lowered_.count(name) == 0) {
+    for (const SurfaceId id : dependencyOrder(starts, reads_, [](const auto& /*cycle*/) {})) {
+      const SurfaceNode& definition = surface_[id];
+      if (definition.params.empty() && lowered_.count(id) == 0) {
         Environment empty;
-        lowered_.emplace(name, definitionValue(definition, empty));
+        lowered_.emplace(id, definitionValue(definition, empty));
       }
     }
-
-    channels_ = channelsInOrder(roots);
   }
-
-  // Channels the roots read, in the order of their first read in the source, from the first root
-  // on, as a walk that reads a definition where it is named meets them (see prepare()).
-  // Deterministic because the walk is, which matters: the signature order feeds the binding and,
-  // through it, the tile layout.
-  [[nodiscard]] const std::vector<std::string>& channels() const { return channels_; }
 
   private:
   using Environment = std::map<std::string, Value>;
 
-  /// What a name resolves to where it is read, besides a binding of a let or a parameter (which
-  /// comes first): an input the module declares or the consumer names, a state, a definition, a
-  /// constant, or else (where it is not called) a channel. The order is that of lower(): what the
-  /// module declares comes before what the language has, so that `in g` is an input, not the
-  /// constant, as in the core format.
-  enum class Resolution : std::uint8_t { Input, State, Constant, Definition, Other };
+  /// What a name means where no let, parameter or comprehension binds it. The declarations of the
+  /// module compiled are of one namespace, and come before what the language has: `in pi` is an
+  /// input, not the constant, as in the core format.
+  enum class Meaning : std::uint8_t {
+    Input,
+    State,
+    Definition,
+    Constant,
+    Module,
+    Dataset,
+    Function,
+    Nothing
+  };
 
-  /// The name the name `text` of a node of the module `module` reads, as definitions and types are
-  /// registered: in a library its own names qualified (`stress.phi`), `b.f` of a module it imports
-  /// as b the definition f of that module.
+  /// The definition that `text` names in the module `module`: one of its own, or as `b.f` the
+  /// definition f of the module it imports as b; or none (-1).
+  [[nodiscard]] SurfaceId definitionNamed(int module, const std::string& text) const {
+    const auto found = defs_.find(qualifiedName(module, text));
+    return found == defs_.end() ? -1 : found->second;
+  }
+
+  /// `text` of the module `module` as its definitions and types are registered: with the qualifier
+  /// of the module, or, as `b.f`, with that of the module it imports as b.
   [[nodiscard]] std::string qualifiedName(int module, const std::string& text) const {
     const ModuleInfo& info = modules_[static_cast<std::size_t>(module)];
     if (const auto dot = text.find('.'); dot != std::string::npos) {
       const auto imported = info.imports.find(text.substr(0, dot));
       if (imported != info.imports.end()) {
-        return modules_[static_cast<std::size_t>(imported->second)].qualifier + "." +
-               text.substr(dot + 1);
-      }
-      return text;
-    }
-    if (!info.qualifier.empty()) {
-      std::string own = info.qualifier + "." + text;
-      if (defs_.count(own) != 0 || declaresType(own)) {
-        return own;
+        return modules_[static_cast<std::size_t>(imported->second)].qualifier + text.substr(dot);
       }
     }
-    return text;
-  }
-
-  /// Whether a module declares the type `name` (qualified).
-  [[nodiscard]] bool declaresType(const std::string& name) const {
-    return std::any_of(parsed_.types.begin(), parsed_.types.end(), [&](const auto& declaration) {
-      return declaration.name == name;
-    });
+    return info.qualifier.empty() ? text : info.qualifier + "." + text;
   }
 
   /// Whether `name` is the name a node of the module `module` imports a module as.
@@ -1943,340 +1984,311 @@ class Lowering {
     return modules_[static_cast<std::size_t>(module)].imports.count(name) != 0;
   }
 
-  /// The definition `alias.field` of a Field node of a Name `alias` a module is imported as, or
-  /// empty.
-  [[nodiscard]] std::string importedValue(const SurfaceNode& field,
-                                          const std::set<std::string>& bound) const {
-    const SurfaceNode& base = surface_[field.a];
-    if (base.kind != SurfaceKind::Name || bound.count(base.text) != 0 ||
-        !importsAs(base.module, base.text)) {
-      return {};
+  /// What the name of the Name `node` means, which nothing binds. A library reads its definitions
+  /// and the constants only.
+  [[nodiscard]] Meaning meaningOf(const SurfaceNode& node) const {
+    const std::string& name = node.text;
+    const bool library = node.module != 0;
+    if (!library && inputs_.count(name) != 0) {
+      return Meaning::Input;
     }
-    return qualifiedName(base.module, base.text + "." + field.text);
-  }
-
-  [[nodiscard]] Resolution resolve(const std::string& name) const {
-    if (declared_.count(name) != 0 || inputs_.count(name) != 0) {
-      return Resolution::Input;
+    if (!library && states_.count(name) != 0) {
+      return Meaning::State;
     }
-    if (states_.count(name) != 0) {
-      return Resolution::State;
-    }
-    if (defs_.count(name) != 0) {
-      return Resolution::Definition;
+    if (definitionNamed(node.module, name) >= 0) {
+      return Meaning::Definition;
     }
     if (Constants.count(name) != 0) {
-      return Resolution::Constant;
+      return Meaning::Constant;
     }
-    return Resolution::Other;
-  }
-
-  /// What the name `name` of `node` resolves to: in a library, a constant before a definition of
-  /// the module compiled, as lower() reads it there.
-  [[nodiscard]] Resolution resolveAt(const SurfaceNode& node, const std::string& name) const {
-    if (node.module != 0 && Constants.count(node.text) != 0) {
-      return Resolution::Constant;
+    if (importsAs(node.module, name)) {
+      return Meaning::Module;
     }
-    return resolve(name);
+    if (!library && gridNamed(name) != nullptr) {
+      return Meaning::Dataset;
+    }
+    return isFunction(name) ? Meaning::Function : Meaning::Nothing;
   }
 
-  /// Whether a call of `name` reaches a definition of that name: one with parameters, or one
-  /// without where the language has no function of the name. A definition without parameters is
-  /// read where its name is, and a call of the name is the function, as in the core format, where a
-  /// program may have a definition `max` and call `max(a, b)`.
-  [[nodiscard]] bool callsDefinition(const std::string& name, const std::string& text) const {
-    const auto definition = defs_.find(name);
-    return definition != defs_.end() &&
-           (!surface_[definition->second].params.empty() || !isCalledFunction(text));
+  /// What a call reaches: a definition, a component of a dataset or all of them, or a function of
+  /// the language.
+  struct Callee {
+    enum class Kind : std::uint8_t { Definition, Component, Dataset, Language, Nothing };
+    Kind kind{Kind::Nothing};
+    SurfaceId definition{-1};
+    const ComponentFunction* component{nullptr};
+    const GridDeclaration* dataset{nullptr};
+  };
+
+  /// What the Call `node` reaches, whose name nothing binds. A definition without parameters is
+  /// read where its name is, and a call of the name is the function of the language, as in the core
+  /// format, where a program may have a definition `max` and call `max(a, b)`.
+  [[nodiscard]] Callee calleeOf(const SurfaceNode& node) const {
+    // the datasets are those of the module compiled
+    if (const auto component = components_.find(node.text);
+        node.module == 0 && component != components_.end()) {
+      return {
+          Callee::Kind::Component, -1, &component->second, &parsed_.grids[component->second.grid]};
+    }
+    const SurfaceId definition = definitionNamed(node.module, node.text);
+    if (definition >= 0 && (!surface_[definition].params.empty() || !isCalledFunction(node.text))) {
+      return {Callee::Kind::Definition, definition, nullptr, nullptr};
+    }
+    if (const GridDeclaration* dataset = node.module == 0 ? gridNamed(node.text) : nullptr;
+        dataset != nullptr) {
+      return {Callee::Kind::Dataset, -1, nullptr, dataset};
+    }
+    return {isCalledFunction(node.text) ? Callee::Kind::Language : Callee::Kind::Nothing,
+            -1,
+            nullptr,
+            nullptr};
   }
 
-  /// The names of the definitions the expression `root` reads directly, where the names `bound`
-  /// are bound; without recursion.
-  [[nodiscard]] std::vector<std::string> definitionsRead(SurfaceId root,
-                                                         const std::set<std::string>& bound) const {
-    std::vector<std::string> found;
-    using Scope = std::shared_ptr<const std::set<std::string>>;
-    std::vector<std::pair<SurfaceId, Scope>> stack{
-        {root, std::make_shared<const std::set<std::string>>(bound)}};
+  /// The names a let, a parameter or a comprehension binds where an expression stands, from the
+  /// innermost on.
+  struct Names {
+    std::shared_ptr<const Names> outer;
+    std::vector<std::string> bound;
+  };
+  using NamesPointer = std::shared_ptr<const Names>;
+
+  static bool binds(const NamesPointer& names, const std::string& name) {
+    for (const Names* scope = names.get(); scope != nullptr; scope = scope->outer.get()) {
+      if (std::find(scope->bound.begin(), scope->bound.end(), name) != scope->bound.end()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The definitions of the modules that `root` reads directly, a definition or an expression; a
+  /// name it reads that is nothing is an error, or, where it may be an input, noted in
+  /// `undeclared_`. In the order of the source, and without recursion.
+  std::vector<SurfaceId> definitionsRead(SurfaceId root) {
+    std::vector<SurfaceId> found;
+    std::vector<std::pair<SurfaceId, NamesPointer>> stack;
+    if (const SurfaceNode& node = surface_[root]; node.kind == SurfaceKind::Def) {
+      stack.emplace_back(node.a, std::make_shared<const Names>(Names{nullptr, node.params}));
+    } else {
+      stack.emplace_back(root, nullptr);
+    }
     while (!stack.empty()) {
-      const auto [id, scope] = stack.back();
+      const auto [id, names] = stack.back();
       stack.pop_back();
       const SurfaceNode& node = surface_[id];
+      // the parts of a node are walked in the order of the source, so the last is pushed first
+      const auto pushAll = [&, &names = names](const std::vector<SurfaceId>& parts) {
+        for (auto part = parts.rbegin(); part != parts.rend(); ++part) {
+          stack.emplace_back(*part, names);
+        }
+      };
       switch (node.kind) {
-      case SurfaceKind::Unary:
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Binary:
-        stack.emplace_back(node.a, scope);
-        stack.emplace_back(node.b, scope);
-        break;
-      case SurfaceKind::Let: {
-        stack.emplace_back(node.a, scope);
-        auto inner = std::make_shared<std::set<std::string>>(*scope);
-        inner->insert(node.text);
-        stack.emplace_back(node.b, std::move(inner));
-        break;
-      }
-      case SurfaceKind::Name: {
-        const std::string name = qualifiedName(node.module, node.text);
-        if (scope->count(node.text) == 0 && resolveAt(node, name) == Resolution::Definition) {
-          found.push_back(name);
-        }
-        break;
-      }
-      case SurfaceKind::Call: {
-        for (const SurfaceId arg : node.args) {
-          stack.emplace_back(arg, scope);
-        }
-        const std::string name = qualifiedName(node.module, node.text);
-        if (scope->count(node.text) == 0 && components_.count(node.text) == 0 &&
-            callsDefinition(name, node.text)) {
-          found.push_back(name);
-        }
-        break;
-      }
-      case SurfaceKind::Record:
-      case SurfaceKind::Array:
-        for (const SurfaceId arg : node.args) {
-          stack.emplace_back(arg, scope);
-        }
-        break;
-      case SurfaceKind::Field:
-        // `lib.v`, a value of a module imported as lib
-        if (const auto value = importedValue(node, *scope);
-            !value.empty() && defs_.count(value) != 0) {
-          found.push_back(value);
-          break;
-        }
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Ascription:
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Index:
-        stack.emplace_back(node.a, scope);
-        stack.emplace_back(node.b, scope);
-        break;
-      case SurfaceKind::Comprehension: {
-        stack.emplace_back(node.b, scope);
-        auto inner = std::make_shared<std::set<std::string>>(*scope);
-        inner->insert(node.text);
-        stack.emplace_back(node.a, std::move(inner));
-        break;
-      }
-      case SurfaceKind::Conditional:
-        for (const SurfaceId part : node.args) {
-          stack.emplace_back(part, scope);
-        }
-        break;
       case SurfaceKind::Num:
       case SurfaceKind::Def:
+        break;
+      case SurfaceKind::Unary:
+      case SurfaceKind::Ascription:
+        stack.emplace_back(node.a, names);
+        break;
+      case SurfaceKind::Binary:
+      case SurfaceKind::Index:
+        pushAll({node.a, node.b});
+        break;
+      case SurfaceKind::Record:
+      case SurfaceKind::Array:
+      case SurfaceKind::Conditional:
+        pushAll(node.args);
+        break;
+      case SurfaceKind::Let:
+        stack.emplace_back(node.b, std::make_shared<const Names>(Names{names, {node.text}}));
+        stack.emplace_back(node.a, names);
+        break;
+      case SurfaceKind::Comprehension:
+        stack.emplace_back(node.b, names);
+        stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
+        break;
+      case SurfaceKind::Name:
+        if (!binds(names, node.text)) {
+          if (const SurfaceId definition = checkName(node); definition >= 0) {
+            found.push_back(definition);
+          }
+        }
+        break;
+      case SurfaceKind::Field: {
+        const SurfaceNode& base = surface_[node.a];
+        const bool named = base.kind == SurfaceKind::Name && !binds(names, base.text);
+        // `lib.v`, a value of a module imported as lib
+        if (named && importsAs(base.module, base.text)) {
+          found.push_back(checkImported(node, base));
+          break;
+        }
+        // `d.c`, a value per cell of the mesh
+        if (named && base.module == 0 && gridNamed(base.text) != nullptr) {
+          checkComponent(node, base.text, node.text, false);
+          break;
+        }
+        stack.emplace_back(node.a, names);
+        break;
+      }
+      case SurfaceKind::Call:
+        if (binds(names, node.text)) {
+          fail(node, "`" + node.text + "` is not callable");
+        }
+        if (const SurfaceId definition = checkCall(node); definition >= 0) {
+          found.push_back(definition);
+        }
+        pushAll(node.args);
         break;
       }
     }
     return found;
   }
 
-  /// The channels the roots read, as described at channels(): a walk in the order of the source,
-  /// which reads a definition where it is first named; without recursion.
-  [[nodiscard]] std::vector<std::string>
-      channelsInOrder(const std::vector<SurfaceId>& roots) const {
-    std::vector<std::string> channels;
-    std::set<std::string> seen;
-    std::set<std::string> expanded;
-    std::set<std::pair<std::string, std::vector<SurfaceId>>> calls;
-    using Scope = std::shared_ptr<const std::set<std::string>>;
-    const auto empty = std::make_shared<const std::set<std::string>>();
-    std::vector<std::pair<SurfaceId, Scope>> stack;
-    // the last root first, so that the first one is walked first
-    for (auto root = roots.rbegin(); root != roots.rend(); ++root) {
-      stack.emplace_back(*root, empty);
+  /// Checks the Name `node`, which nothing binds; the definition it reads, if it is one.
+  SurfaceId checkName(const SurfaceNode& node) {
+    const std::string& name = node.text;
+    switch (meaningOf(node)) {
+    case Meaning::Input:
+    case Meaning::State:
+    case Meaning::Constant:
+      return -1;
+    case Meaning::Definition: {
+      const SurfaceId id = definitionNamed(node.module, name);
+      checkArguments(node, id, 0);
+      return id;
     }
-    const auto add = [&](const std::string& name) {
-      if (seen.insert(name).second) {
-        channels.push_back(name);
+    case Meaning::Module:
+      fail(node, "`" + name + "` is a module; its definitions are read as " + name + ".name");
+    case Meaning::Dataset:
+      if (gridNamed(name)->kind == "cells") {
+        fail(node,
+             "`" + name +
+                 "` is a dataset of a value per cell of the mesh; a component of it is read as " +
+                 name + ".c");
       }
-    };
-    const auto bound = [](const Scope& scope) {
-      return [scope](const std::string& name) { return scope->count(name) != 0; };
-    };
-    // the inputs of the fields of a type of `material`
-    const auto addFields = [&](TypeId id) {
-      const Type type = typeOf(id);
-      for (const auto& name : type.names) {
-        add(name);
-      }
-    };
-    // the types `material` is given as by the arguments of a call, met after its arguments
-    std::vector<TypeId> pending;
-    // the body of a definition: of a type and `material`, the inputs of the fields of the type
-    const auto walkBody = [&](const SurfaceNode& definition, const Scope& inner) {
-      if (definition.type != NoType && isMaterial(surface_[definition.a], bound(inner))) {
-        addFields(definition.type);
-        return;
-      }
-      stack.emplace_back(definition.a, inner);
-    };
-    while (!stack.empty()) {
-      const auto [id, scope] = stack.back();
-      stack.pop_back();
-      const SurfaceNode& node = surface_[id];
-      switch (node.kind) {
-      case SurfaceKind::Unary:
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Binary:
-        // the left operand first, so it is pushed last
-        stack.emplace_back(node.b, scope);
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Let: {
-        auto inner = std::make_shared<std::set<std::string>>(*scope);
-        inner->insert(node.text);
-        stack.emplace_back(node.b, std::move(inner));
-        stack.emplace_back(node.a, scope);
-        break;
-      }
-      case SurfaceKind::Name: {
-        if (scope->count(node.text) != 0 || isMaterial(node, bound(scope))) {
-          break;
-        }
-        const std::string name = qualifiedName(node.module, node.text);
-        const auto resolution = resolveAt(node, name);
-        if ((resolution == Resolution::Input || resolution == Resolution::Other) &&
-            node.module == 0) {
-          add(node.text);
-        } else if (resolution == Resolution::Definition && expanded.insert(name).second) {
-          walkBody(surface_[defs_.at(name)], empty);
-        }
-        break;
-      }
-      case SurfaceKind::Call: {
-        const std::string name = qualifiedName(node.module, node.text);
-        const auto definition = defs_.find(name);
-        const bool callsDefinition = scope->count(node.text) == 0 &&
-                                     components_.count(node.text) == 0 &&
-                                     this->callsDefinition(name, node.text);
-        // the body of a definition after its arguments, which lower() binds first; the body of one
-        // with parameters once per call of other arguments
-        if (callsDefinition && calls.emplace(name, node.args).second) {
-          const SurfaceNode& callee = surface_[definition->second];
-          walkBody(callee,
-                   std::make_shared<const std::set<std::string>>(callee.params.begin(),
-                                                                 callee.params.end()));
-        }
-        for (std::size_t i = node.args.size(); i-- > 0;) {
-          // `material` as the argument of a parameter of a type: the inputs of its fields
-          if (callsDefinition && i < surface_[definition->second].paramTypes.size() &&
-              surface_[definition->second].paramTypes[i] != NoType &&
-              isMaterial(surface_[node.args[i]], bound(scope))) {
-            pending.emplace_back(surface_[definition->second].paramTypes[i]);
-            continue;
-          }
-          stack.emplace_back(node.args[i], scope);
-        }
-        break;
-      }
-      case SurfaceKind::Record:
-      case SurfaceKind::Array:
-        // the first field first, so it is pushed last
-        for (auto arg = node.args.rbegin(); arg != node.args.rend(); ++arg) {
-          stack.emplace_back(*arg, scope);
-        }
-        break;
-      case SurfaceKind::Field:
-        // `material.rho`: the input `rho`
-        if (isMaterial(surface_[node.a], bound(scope))) {
-          add(node.text);
-          break;
-        }
-        // `d.c` of data on the mesh: an input channel after all others (compileSderivModule())
-        if (const SurfaceNode& base = surface_[node.a]; base.kind == SurfaceKind::Name &&
-                                                        scope->count(base.text) == 0 &&
-                                                        gridNamed(base.text) != nullptr) {
-          break;
-        }
-        // `lib.v`, a value of a module imported as lib
-        if (const auto value = importedValue(node, *scope);
-            !value.empty() && defs_.count(value) != 0) {
-          if (expanded.insert(value).second) {
-            walkBody(surface_[defs_.at(value)], empty);
-          }
-          break;
-        }
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Ascription:
-        if (isMaterial(surface_[node.a], bound(scope))) {
-          addFields(node.type);
-          break;
-        }
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Index:
-        stack.emplace_back(node.b, scope);
-        stack.emplace_back(node.a, scope);
-        break;
-      case SurfaceKind::Comprehension: {
-        auto inner = std::make_shared<std::set<std::string>>(*scope);
-        inner->insert(node.text);
-        stack.emplace_back(node.a, std::move(inner));
-        stack.emplace_back(node.b, scope);
-        break;
-      }
-      case SurfaceKind::Conditional:
-        // the condition first, so it is pushed last
-        for (auto part = node.args.rbegin(); part != node.args.rend(); ++part) {
-          stack.emplace_back(*part, scope);
-        }
-        break;
-      case SurfaceKind::Num:
-      case SurfaceKind::Def:
-        break;
-      }
-      // the inputs of the fields of a type `material` was given as, in their order
-      for (const TypeId type : pending) {
-        addFields(type);
-      }
-      pending.clear();
+      fail(node,
+           "`" + name + "` is a dataset; a component of it is sampled as " + name +
+               ".c(x, y, z), all of them as " + name + "(x, y, z)");
+    case Meaning::Function:
+      fail(node, "`" + name + "` is a function and must be called");
+    case Meaning::Nothing:
+      break;
     }
-    return channels;
+    if (node.module != 0) {
+      fail(node,
+           "a definition of a library reads its parameters, the definitions of its module and "
+           "constants, and `" +
+               name + "` is none of them");
+    }
+    undeclared_.push_back(&node);
+    return -1;
+  }
+
+  /// Fails for the names that are nothing and may be inputs the module does not declare.
+  [[noreturn]] void failUndeclared() const {
+    std::vector<std::string> names;
+    for (const SurfaceNode* node : undeclared_) {
+      if (std::find(names.begin(), names.end(), node->text) == names.end()) {
+        names.push_back(node->text);
+      }
+    }
+    std::string list;
+    for (const auto& name : names) {
+      list += (list.empty() ? "" : ", ") + name;
+    }
+    fail(*undeclared_.front(),
+         "`" + names.front() + "` is not declared; a module declares its inputs, as `in " + list +
+             "`");
+  }
+
+  /// Checks that the definition `id`, which `node` reads or calls, takes `arguments` arguments.
+  void checkArguments(const SurfaceNode& node, SurfaceId id, std::size_t arguments) const {
+    if (const auto& params = surface_[id].params; params.size() != arguments) {
+      fail(node,
+           "`" + node.text + "` expects " + std::to_string(params.size()) + " argument" +
+               (params.size() == 1 ? "" : "s") + ", got " + std::to_string(arguments));
+    }
+  }
+
+  /// The value of a module that the Field `node` of the name `base` of the module reads.
+  [[nodiscard]] SurfaceId checkImported(const SurfaceNode& node, const SurfaceNode& base) const {
+    const SurfaceId id = definitionNamed(node.module, base.text + "." + node.text);
+    if (id < 0) {
+      fail(node, "the module `" + base.text + "` has no definition `" + node.text + "`");
+    }
+    checkArguments(node, id, 0);
+    return id;
+  }
+
+  /// Checks that the dataset `name` has the component `component`, which `node` reads, with
+  /// coordinates or without.
+  void checkComponent(const SurfaceNode& node,
+                      const std::string& name,
+                      const std::string& component,
+                      bool coordinates) const {
+    const GridDeclaration& dataset = *gridNamed(name);
+    const std::string sample = name + "." + component;
+    if (std::find(dataset.components.begin(), dataset.components.end(), component) ==
+        dataset.components.end()) {
+      std::string list;
+      for (const auto& each : dataset.components) {
+        list += (list.empty() ? "" : ", ") + each;
+      }
+      fail(node, "the dataset `" + name + "` has no component `" + component + "`; it has " + list);
+    }
+    if (dataset.kind == "cells" && coordinates) {
+      fail(node,
+           "the dataset `" + name +
+               "` holds a value per cell of the mesh, read without coordinates, as " + sample);
+    }
+    if (dataset.kind != "cells" && !coordinates) {
+      fail(node,
+           "`" + sample + "` is a component of a dataset, sampled with coordinates: " + sample +
+               "(x, y, z)");
+    }
+  }
+
+  /// Checks what the Call `node` calls, whose name nothing binds; the definition, if it is one.
+  [[nodiscard]] SurfaceId checkCall(const SurfaceNode& node) const {
+    const Callee callee = calleeOf(node);
+    const auto dot = node.text.find('.');
+    const std::string prefix = node.text.substr(0, dot);
+    const std::string suffix = dot == std::string::npos ? "" : node.text.substr(dot + 1);
+    switch (callee.kind) {
+    case Callee::Kind::Definition:
+      checkArguments(node, callee.definition, node.args.size());
+      return callee.definition;
+    case Callee::Kind::Component:
+      checkComponent(node, prefix, suffix, true);
+      return -1;
+    case Callee::Kind::Dataset:
+      if (callee.dataset->kind == "cells") {
+        fail(node,
+             "the dataset `" + node.text +
+                 "` holds a value per cell of the mesh, read without coordinates, a component as " +
+                 node.text + ".c");
+      }
+      return -1;
+    case Callee::Kind::Language:
+      return -1;
+    case Callee::Kind::Nothing:
+      break;
+    }
+    if (dot == std::string::npos) {
+      fail(node, "unknown function `" + node.text + "`");
+    }
+    if (importsAs(node.module, prefix)) {
+      fail(node, "the module `" + prefix + "` has no definition `" + suffix + "`");
+    }
+    if (node.module != 0 || gridNamed(prefix) == nullptr) {
+      fail(node, "`" + prefix + "` is no dataset, so `" + node.text + "` samples nothing");
+    }
+    checkComponent(node, prefix, suffix, true);
+    return -1;
   }
 
   [[noreturn]] void fail(const SurfaceNode& node, const std::string& message) const {
     throw SderivError("resolve", message, node.position);
-  }
-
-  /// The definition of `node` while it is being lowered: one that is reached again reads itself.
-  class Expansion {
-public:
-    Expansion(Lowering& lowering, const SurfaceNode& node, const std::string& name)
-        : lowering_(lowering) {
-      auto& expanding = lowering_.expanding_;
-      if (std::find(expanding.begin(), expanding.end(), name) != expanding.end()) {
-        lowering_.fail(node, "`" + node.text + "` is defined in terms of itself");
-      }
-      expanding.push_back(name);
-    }
-    ~Expansion() { lowering_.expanding_.pop_back(); }
-    Expansion(const Expansion&) = delete;
-    Expansion& operator=(const Expansion&) = delete;
-    Expansion(Expansion&&) = delete;
-    Expansion& operator=(Expansion&&) = delete;
-
-private:
-    Lowering& lowering_;
-  };
-
-  NodeId channel(const SurfaceNode& node) { return program_.arena().field(node.text); }
-
-  /// Fails for the input `node` reads where the module declares its inputs and not this one.
-  void undeclared(const SurfaceNode& node) const {
-    if (!declared_.empty()) {
-      fail(node,
-           "`" + node.text + "` is not declared; the module declares its inputs, as `in " +
-               node.text + "`");
-    }
   }
 
   [[nodiscard]] static bool isComparisonOrLogic(const std::string& op) {
@@ -2779,25 +2791,6 @@ private:
     }
   }
 
-  /// The value of the definition `name` without parameters, which `node` reads: the same wherever
-  /// it is read, since it reads no environment.
-  Value definitionNamed(const SurfaceNode& node, const std::string& name) {
-    const SurfaceNode& definition = surface_[defs_.at(name)];
-    if (!definition.params.empty()) {
-      fail(node,
-           "`" + node.text + "` expects " + std::to_string(definition.params.size()) +
-               " arguments");
-    }
-    if (const auto known = lowered_.find(name); known != lowered_.end()) {
-      return known->second;
-    }
-    const Expansion expansion(*this, node, name);
-    Environment inner;
-    Value value = definitionValue(definition, inner);
-    lowered_.emplace(name, value);
-    return value;
-  }
-
   /// The numbers of a value, in its order, and its form ("n", "{rho:n}", "[n,n]"): what a call
   /// of a definition depends on.
   static void keyOf(const Value& value, std::vector<NodeId>& leaves, std::string& form) {
@@ -2862,7 +2855,7 @@ private:
     case TypeExpression::Kind::Name:
       break;
     }
-    // a type a module declares, else one of SeisSol
+    // a type of its module or of one that module imports, else one of SeisSol
     const std::string qualified = qualifiedName(expression.module, expression.name);
     for (const auto& declaration : parsed_.types) {
       if (declaration.name != qualified) {
@@ -2942,58 +2935,30 @@ private:
     return record;
   }
 
-  /// Whether `node` is `material`, the material of the point, where `bound` tells the names a let
-  /// or a parameter binds.
-  template <typename Bound>
-  [[nodiscard]] bool isMaterial(const SurfaceNode& node, const Bound& bound) const {
-    return node.kind == SurfaceKind::Name && node.module == 0 && node.text == MaterialName &&
-           !bound(node.text) && resolve(node.text) == Resolution::Other &&
-           gridNamed(node.text) == nullptr;
-  }
-
-  /// `material` as a value of `type`, a record of numbers: the inputs of the names of its fields.
-  Value materialAs(const SurfaceNode& at, const Type& type) {
-    if (type.kind != Type::Kind::Record) {
-      fail(at,
-           "`material` is a record of the parameters of the material, not a `" + type.name + "`");
+  /// The value of the input `name` of the module: a number of the point, or a record of such, the
+  /// inputs of the names of its fields.
+  Value inputValue(const std::string& name) {
+    const Type& type = inputs_.at(name);
+    if (type.kind == Type::Kind::Number) {
+      return Value::number(program_.arena().field(name));
     }
     Value record;
     record.shape = Value::Shape::Record;
     record.names = type.names;
-    for (std::size_t i = 0; i < type.names.size(); ++i) {
-      if (type.items[i].kind != Type::Kind::Number) {
-        fail(at,
-             "a parameter of the material is a number, and the field `" + type.names[i] + "` of `" +
-                 type.name + "` is not");
-      }
-      record.items.push_back(Value::number(program_.arena().field(type.names[i])));
+    for (const auto& field : type.names) {
+      record.items.push_back(Value::number(program_.arena().field(field)));
     }
     return record;
-  }
-
-  /// The value of `id` as a value of `type` (conformed()); of `material`, the record of its inputs.
-  Value ascribed(const SurfaceNode& at,
-                 SurfaceId id,
-                 const Type& type,
-                 Environment& env,
-                 const std::string& what) {
-    if (isMaterial(surface_[id], [&](const std::string& name) { return env.count(name) != 0; })) {
-      return materialAs(at, type);
-    }
-    return conformed(at, lower(id, env), type, what);
   }
 
   /// The value of the definition `definition`, its parameters bound in `inner`, as a value of its
   /// type where it gives one.
   Value definitionValue(const SurfaceNode& definition, Environment& inner) {
-    if (definition.type == NoType) {
-      return lower(definition.a, inner);
-    }
-    return ascribed(definition,
-                    definition.a,
-                    typeOf(definition.type),
-                    inner,
-                    "the value of " + definition.text);
+    Value value = lower(definition.a, inner);
+    return definition.type == NoType
+               ? value
+               : conformed(
+                     definition, value, typeOf(definition.type), "the value of " + definition.text);
   }
 
   /// The numbers of `value`, which has the shape of `shape`, in the order of leafNames(); `what` it
@@ -3150,7 +3115,7 @@ private:
     }
 
     case SurfaceKind::Ascription:
-      return ascribed(node, node.a, typeOf(node.type), env, "the value");
+      return conformed(node, lower(node.a, env), typeOf(node.type), "the value");
 
     case SurfaceKind::Comprehension: {
       // [e for v in a]: e with v bound to every element of a
@@ -3188,49 +3153,16 @@ private:
     }
 
     case SurfaceKind::Field: {
-      // `m.rho` of a dataset m, without coordinates
-      if (const SurfaceNode& base = surface_[node.a]; base.kind == SurfaceKind::Name &&
-                                                      env.count(base.text) == 0 &&
-                                                      gridNamed(base.text) != nullptr) {
-        const GridDeclaration& grid = *gridNamed(base.text);
-        const std::string sample = base.text + "." + node.text;
-        if (std::find(grid.components.begin(), grid.components.end(), node.text) ==
-            grid.components.end()) {
-          std::string list;
-          for (const auto& each : grid.components) {
-            list += (list.empty() ? "" : ", ") + each;
-          }
-          fail(node,
-               "the dataset `" + base.text + "` has no component `" + node.text + "`; it has " +
-                   list);
+      const SurfaceNode& base = surface_[node.a];
+      if (base.kind == SurfaceKind::Name && env.count(base.text) == 0) {
+        // `lib.v`: the value v of a module imported as lib
+        if (importsAs(base.module, base.text)) {
+          return lowered_.at(definitionNamed(base.module, base.text + "." + node.text));
         }
-        if (grid.kind == "cells") {
-          // data on the mesh: the value of the cell of the point, an input channel the consumer
-          // binds per cell (and the program has after all others, compileSderivModule())
-          return Value::number(program_.arena().field(sample));
-        }
-        fail(node,
-             "`" + sample + "` is a component of a dataset, sampled with coordinates: " + sample +
-                 "(x, y, z)");
-      }
-      // `material.rho`: the input `rho`, the parameter of the material of the point
-      if (isMaterial(surface_[node.a],
-                     [&](const std::string& name) { return env.count(name) != 0; })) {
-        return Value::number(program_.arena().field(node.text));
-      }
-      // `lib.v`: the value v of a module imported as lib
-      {
-        std::set<std::string> bound;
-        for (const auto& [name, value] : env) {
-          bound.insert(name);
-        }
-        if (const auto value = importedValue(node, bound); !value.empty()) {
-          if (defs_.count(value) == 0) {
-            fail(node,
-                 "the module `" + surface_[node.a].text + "` has no definition `" + node.text +
-                     "`");
-          }
-          return definitionNamed(node, value);
+        // `d.c` of data on the mesh: the value of the cell of the point, an input channel the
+        // consumer binds per cell (and the program has after all others, addCellChannels())
+        if (base.module == 0 && gridNamed(base.text) != nullptr) {
+          return Value::number(program_.arena().field(base.text + "." + node.text));
         }
       }
       const Value record = lower(node.a, env);
@@ -3259,171 +3191,77 @@ private:
       if (bound != env.end()) {
         return bound->second;
       }
-      // a library reads its parameters, the definitions of its module and constants only
-      if (node.module != 0) {
-        const auto constant = Constants.find(node.text);
-        if (constant != Constants.end()) {
-          return Value::number(program_.arena().konst(constant->second));
-        }
-        const std::string name = qualifiedName(node.module, node.text);
-        if (defs_.count(name) != 0) {
-          return definitionNamed(node, name);
-        }
-        fail(node,
-             "a definition of a library reads its parameters, the definitions of its module and "
-             "constants, and `" +
-                 node.text + "` is none of them");
-      }
-      // An input the module declares is the input, whatever else its name could be.
-      if (declared_.count(node.text) != 0) {
-        return Value::number(channel(node));
-      }
-      // An input the consumer names reads the input, as a state reads its previous value; a module
-      // that declares its inputs declares it as well.
-      if (inputs_.count(node.text) != 0) {
-        undeclared(node);
-        return Value::number(channel(node));
-      }
-      // A state reads its value from the previous call -- also where the definition of the same
-      // name, its next value, is in scope. That is what makes the update a parallel assignment.
-      if (states_.count(node.text) != 0) {
+      switch (meaningOf(node)) {
+      case Meaning::Input:
+        return inputValue(node.text);
+      case Meaning::State: {
+        // the value of the previous call, also in the next value of the state: that makes the
+        // update of all states a parallel assignment
         const auto shape = stateShapes_.find(node.text);
         if (shape == stateShapes_.end()) {
           fail(node, "the initial value of a state reads no state");
         }
         return stateValue(shape->second, node.text);
       }
-      // a definition of the module before a constant of the language: `def g = ...` hides g
-      if (defs_.count(node.text) != 0) {
-        return definitionNamed(node, node.text);
+      case Meaning::Definition:
+        return lowered_.at(definitionNamed(node.module, node.text));
+      case Meaning::Constant:
+        return Value::number(program_.arena().konst(Constants.at(node.text)));
+      case Meaning::Module:
+      case Meaning::Dataset:
+      case Meaning::Function:
+      case Meaning::Nothing:
+        break; // which resolveNames() has refused
       }
-      const auto constant = Constants.find(node.text);
-      if (constant != Constants.end()) {
-        return Value::number(program_.arena().konst(constant->second));
-      }
-      if (importsAs(node.module, node.text)) {
-        fail(node,
-             "`" + node.text + "` is a module; its definitions are read as " + node.text + ".name");
-      }
-      if (const GridDeclaration* grid = gridNamed(node.text); grid != nullptr) {
-        if (grid->kind == "cells") {
-          fail(node,
-               "`" + node.text +
-                   "` is a dataset of a value per cell of the mesh; a component of "
-                   "it is read as " +
-                   node.text + ".c");
-        }
-        fail(node,
-             "`" + node.text + "` is a dataset; a component of it is sampled as " + node.text +
-                 ".c(x, y, z), all of them as " + node.text + "(x, y, z)");
-      }
-      if (node.text == MaterialName) {
-        fail(node,
-             "`material` is the material of the point: a parameter of it is read as "
-             "material.rho, those of a type as material : elastic");
-      }
-      // (the name of an intrinsic of arrays is a name like any other where it is not called)
-      if (isFunction(node.text)) {
-        fail(node, "`" + node.text + "` is a function and must be called");
-      }
-      // Everything left is an input channel. No declaration, no catalogue -- unless the module
-      // declares its inputs.
-      undeclared(node);
-      return Value::number(channel(node));
+      fail(node, "`" + node.text + "` is no value");
     }
 
     case SurfaceKind::Call: {
-      if (env.count(node.text) != 0) {
-        fail(node, "`" + node.text + "` is not callable");
+      const Callee callee = calleeOf(node);
+      if (callee.kind == Callee::Kind::Component) {
+        const auto grid = callee.component->grid;
+        const auto coords = coordinatesOf(node, grid, env);
+        return Value::number(
+            program_.arena().lookup(gridIds_[grid], callee.component->component, coords));
       }
 
-      // the grids are those of the module compiled
-      const auto component = node.module == 0 ? components_.find(node.text) : components_.end();
-      if (component != components_.end()) {
-        if (parsed_.grids[component->second.grid].kind == "cells") {
-          fail(node,
-               "the dataset `" + parsed_.grids[component->second.grid].name +
-                   "` holds a value per cell of the mesh, read without coordinates, as " +
-                   node.text);
-        }
-        const auto coords = coordinatesOf(node, component->second.grid, env);
-        return Value::number(program_.arena().lookup(
-            gridIds_[component->second.grid], component->second.component, coords));
-      }
-      const std::string name = qualifiedName(node.module, node.text);
-      if (const auto dot = node.text.find('.');
-          dot != std::string::npos && defs_.count(name) == 0) {
-        const std::string gridName = node.text.substr(0, dot);
-        if (importsAs(node.module, gridName)) {
-          fail(node,
-               "the module `" + gridName + "` has no definition `" + node.text.substr(dot + 1) +
-                   "`");
-        }
-        const GridDeclaration* grid = gridNamed(gridName);
-        if (grid == nullptr) {
-          fail(node, "`" + gridName + "` is no dataset, so `" + node.text + "` samples nothing");
-        }
-        std::string list;
-        for (const auto& each : grid->components) {
-          list += (list.empty() ? "" : ", ") + each;
-        }
-        fail(node,
-             "the dataset `" + gridName + "` has no component `" + node.text.substr(dot + 1) +
-                 "`; it has " + list);
-      }
-
-      const auto def = defs_.find(name);
-      if (def != defs_.end() && callsDefinition(name, node.text)) {
-        const SurfaceNode& definition = surface_[def->second];
-        if (node.args.size() != definition.params.size()) {
-          fail(node,
-               "`" + node.text + "` expects " + std::to_string(definition.params.size()) +
-                   " arguments, got " + std::to_string(node.args.size()));
-        }
+      if (callee.kind == Callee::Kind::Definition) {
+        const SurfaceNode& definition = surface_[callee.definition];
         Environment inner;
         std::vector<NodeId> leaves;
         std::string form;
         for (std::size_t i = 0; i < definition.params.size(); ++i) {
           // an argument as a value of the type of its parameter, where it gives one
-          Value argument =
-              definition.paramTypes[i] == NoType
-                  ? lower(node.args[i], env)
-                  : ascribed(node,
-                             node.args[i],
-                             typeOf(definition.paramTypes[i]),
-                             env,
-                             "the argument " + definition.params[i] + " of " + node.text);
+          Value argument = lower(node.args[i], env);
+          if (definition.paramTypes[i] != NoType) {
+            argument = conformed(node,
+                                 argument,
+                                 typeOf(definition.paramTypes[i]),
+                                 "the argument " + definition.params[i] + " of " + node.text);
+          }
           keyOf(argument, leaves, form);
           form += ';';
           inner[definition.params[i]] = std::move(argument);
         }
         // the value of a call depends on its arguments alone
-        auto key = std::make_tuple(name, std::move(form), std::move(leaves));
+        auto key = std::make_tuple(callee.definition, std::move(form), std::move(leaves));
         if (const auto known = calls_.find(key); known != calls_.end()) {
           return known->second;
         }
-        const Expansion expansion(*this, node, name);
         Value value = definitionValue(definition, inner);
         calls_.emplace(std::move(key), value);
         return value;
       }
 
-      // m(x, y, z): every component of the grid m, a record of their names
-      if (const GridDeclaration* grid = node.module == 0 ? gridNamed(node.text) : nullptr;
-          grid != nullptr) {
-        if (grid->kind == "cells") {
-          fail(node,
-               "the dataset `" + grid->name +
-                   "` holds a value per cell of the mesh, read "
-                   "without coordinates, a component as " +
-                   grid->name + ".c");
-        }
-        const auto g = static_cast<std::size_t>(grid - parsed_.grids.data());
+      // m(x, y, z): every component of the dataset m, a record of their names
+      if (callee.kind == Callee::Kind::Dataset) {
+        const auto& components = callee.dataset->components;
+        const auto g = static_cast<std::size_t>(callee.dataset - parsed_.grids.data());
         const auto coords = coordinatesOf(node, g, env);
         Value record;
         record.shape = Value::Shape::Record;
-        for (std::size_t c = 0; c < grid->components.size(); ++c) {
-          record.names.push_back(grid->components[c]);
+        for (std::size_t c = 0; c < components.size(); ++c) {
+          record.names.push_back(components[c]);
           record.items.push_back(Value::number(
               program_.arena().lookup(gridIds_[g], static_cast<std::int32_t>(c), coords)));
         }
@@ -3527,50 +3365,42 @@ private:
   const ParsedProgram& parsed_;
   const ComponentTable& components_;
   const std::vector<GridId>& gridIds_;
-  const std::set<std::string>& inputs_;
   const std::vector<ModuleInfo>& modules_;
   Program& program_;
+  /// the definitions of all modules, by their qualified names
   std::map<std::string, SurfaceId> defs_;
   std::set<std::string> states_;
-  /// the inputs the module declares (`in x`); where it declares any, it has no others
-  std::set<std::string> declared_;
+  /// the inputs of the module and their types (resolveTypes())
+  std::map<std::string, Type> inputs_;
   /// the initial value of every state, which gives its shape (initializeStates())
   std::map<std::string, InitialValue> stateShapes_;
   /// the types SeisSol offers by name (recordTypes())
   std::map<std::string, std::vector<std::string>> builtinTypes_;
-  std::vector<std::string> channels_;
-  /// the value of every definition without parameters lowered so far
-  std::map<std::string, Value> lowered_;
+  /// the definitions every definition and every other expression reads (resolveNames())
+  Reads reads_;
+  /// the names that are nothing, which may be inputs the module does not declare
+  std::vector<const SurfaceNode*> undeclared_;
+  /// the value of every definition without parameters evaluated so far (prepare())
+  std::unordered_map<SurfaceId, Value> lowered_;
+  /// the value of every call of a definition with parameters so far, by its arguments: their form
+  /// and their numbers
+  std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value> calls_;
 
   public:
-  /// The node of the definition `name` without parameters, where it was lowered.
+  /// The node of the definition `name` without parameters, where another reads it.
   [[nodiscard]] std::optional<NodeId> definition(const std::string& name) const {
-    const auto found = lowered_.find(name);
+    const auto found = lowered_.find(defs_.at(name));
     if (found == lowered_.end() || !found->second.isNumber()) {
       return std::nullopt;
     }
     return found->second.node;
   }
-
-  private:
-  /// the value of every call of a definition with parameters so far, by its arguments: their form
-  /// and their numbers
-  std::map<std::tuple<std::string, std::string, std::vector<NodeId>>, Value> calls_;
-  /// the definitions being lowered, innermost last
-  std::vector<std::string> expanding_;
 };
 
 } // namespace
 
 namespace {
 
-// Compile one source into `program`. `externalName` is set for the trailing-
-// expression form, where the caller names the single output; it is null for a
-// module that declares its own outputs with `out def`.
-//
-// Shared by both entry points rather than duplicated, because everything from
-// the grid interning down is identical and the only difference is where the
-// output names come from.
 // The text of a module of a compilation: its file, and the offset of its first character among
 // the positions of all modules -- the module compiled first, at 0, and then those it imports.
 struct ModuleSource {
@@ -3684,8 +3514,9 @@ void loadImports(ParsedProgram& parsed,
         const std::string own =
             declaration.file ? std::filesystem::path(file).parent_path().string() : std::string();
         for (const auto& nested : module.imports) {
-          modules[static_cast<std::size_t>(index)].imports.emplace(nested.name,
-                                                                   load(index, nested, own));
+          // first the module, which joins `modules` and may move them
+          const int target = load(index, nested, own);
+          modules[static_cast<std::size_t>(index)].imports.emplace(nested.name, target);
         }
         loading.pop_back();
         parsed.defs.insert(parsed.defs.end(), module.defs.begin(), module.defs.end());
@@ -3702,12 +3533,10 @@ void loadImports(ParsedProgram& parsed,
   }
 }
 
+/// Compiles the module `source` into `program`, with those it imports, which join `sources`.
 void compileModules(const std::string& source,
-                    const std::string* externalName,
-                    reader::scripting::DataType type,
                     const SderivOptions& options,
                     Program& program,
-                    std::vector<std::string>& channelOrder,
                     std::vector<ModuleSource>& sources) {
   SurfaceArena surface;
   const auto tokens = tokenize(source);
@@ -3717,16 +3546,8 @@ void compileModules(const std::string& source,
   std::vector<ModuleInfo> modules(1);
   loadImports(parsed, surface, modules, sources);
 
-  if (externalName != nullptr && parsed.expression < 0) {
-    throw SderivError("parse",
-                      "the caller named the output `" + *externalName +
-                          "`, but this module declares its own outputs with `out def`",
-                      0);
-  }
-  if (externalName == nullptr && parsed.exports.empty() && parsed.spreads.empty() &&
-      parsed.named.empty()) {
-    throw SderivError(
-        "parse", "the module declares no outputs; mark at least one definition `out def`", 0);
+  if (parsed.outputOrder.empty()) {
+    throw SderivError("parse", "the module declares no outputs, as `out v = ...`", 0);
   }
 
   // the lines of the modules, which give the positions of their declarations
@@ -3841,15 +3662,26 @@ void compileModules(const std::string& source,
         throw SderivError(
             "parse", "the input `" + input.name + "` is declared twice", input.position);
       }
-      const bool taken = defNames.count(input.name) != 0 || stateNames.count(input.name) != 0 ||
-                         std::any_of(parsed.grids.begin(),
-                                     parsed.grids.end(),
-                                     [&](const auto& grid) { return grid.name == input.name; });
-      if (taken) {
+      if (stateNames.count(input.name) != 0) {
+        throw SderivError("parse", "`" + input.name + "` is an input and a state", input.position);
+      }
+      if (std::any_of(parsed.grids.begin(), parsed.grids.end(), [&](const auto& grid) {
+            return grid.name == input.name;
+          })) {
+        throw SderivError(
+            "parse", "`" + input.name + "` is an input and a dataset", input.position);
+      }
+    }
+    for (const SurfaceId id : parsed.defs) {
+      // where the definition is: the input is declared rightly, at a boundary, say, whose ghost
+      // state has the names of the state inside
+      if (inputNames.count(surface[id].text) != 0) {
         throw SderivError("parse",
-                          "`" + input.name +
-                              "` is declared as an input and as a definition, a state or a dataset",
-                          input.position);
+                          "`" + surface[id].text +
+                              "` is an input and a definition; an output of the name of an input "
+                              "is no definition: `out " +
+                              surface[id].text + " = ...`",
+                          surface[id].position);
       }
     }
   }
@@ -3905,93 +3737,95 @@ void compileModules(const std::string& source,
     }
   }
 
-  Lowering lowering(surface, parsed, components, gridIds, options.inputs, modules, program);
+  Lowering lowering(surface, parsed, components, gridIds, modules, program);
   lowering.resolveTypes();
-  lowering.initializeStates();
 
-  // the expressions of the outputs and of the next values of the states, whose definitions are
-  // lowered first
-  std::vector<SurfaceId> rootExpressions;
-  if (externalName != nullptr) {
-    rootExpressions.push_back(parsed.expression);
-  } else {
-    for (const SurfaceId id : parsed.exports) {
-      rootExpressions.push_back(surface[id].a);
-    }
-    for (const SurfaceId id : parsed.spreads) {
-      rootExpressions.push_back(id);
-    }
-    for (const auto& output : parsed.named) {
-      rootExpressions.push_back(output.value);
-    }
-  }
-  for (const auto& state : parsed.states) {
-    for (const SurfaceId id : parsed.defs) {
-      if (surface[id].text == state.name) {
-        rootExpressions.push_back(surface[id].a);
+  // the inputs of the program, those of the fields of a record among them: each once, and none of
+  // the name of a state, whose value a program reads by its name as well
+  {
+    std::set<std::string> names;
+    for (const auto& [name, position] : lowering.inputNames()) {
+      if (!names.insert(name).second) {
+        throw SderivError("parse", "the input `" + name + "` is declared twice", position);
+      }
+      if (stateNames.count(name) != 0) {
+        throw SderivError("parse", "`" + name + "` is an input and a state", position);
       }
     }
+  }
+
+  // the expressions of the module: the initial values of the states, and what it computes, the
+  // outputs, the next values of the states and the conditions of the checks. The definitions they
+  // read are evaluated first
+  std::vector<SurfaceId> initials;
+  for (const auto& state : parsed.states) {
+    initials.push_back(state.initial);
+  }
+  std::vector<SurfaceId> computed = parsed.spreads;
+  for (const auto& output : parsed.named) {
+    computed.push_back(output.value);
   }
   for (const auto& check : parsed.checks) {
-    rootExpressions.push_back(check.first);
+    computed.push_back(check.first);
   }
-  lowering.prepare(rootExpressions);
+  {
+    std::vector<SurfaceId> expressions = initials;
+    expressions.insert(expressions.end(), computed.begin(), computed.end());
+    lowering.resolveNames(expressions);
+  }
+  computed.insert(computed.end(), parsed.exports.begin(), parsed.exports.end());
+  for (const SurfaceId id : parsed.defs) {
+    if (stateNames.count(surface[id].text) != 0) {
+      computed.push_back(id);
+    }
+  }
+  lowering.prepare(initials);
+  lowering.initializeStates();
+  lowering.prepare(computed);
 
-  // Roots first, names after, so `channels()` has seen every output before the
-  // channel order is folded in.
+  // the outputs, in the order of the source, and where they are, for their `meta line`
   std::vector<std::pair<std::string, NodeId>> roots;
-  // and where they are, for their `meta line`
   std::vector<int> rootPositions;
-  if (externalName != nullptr) {
-    roots.emplace_back(*externalName,
-                       lowering.lower(parsed.expression, "the expression of the module"));
-  } else {
-    for (const auto& [kind, index] : parsed.outputOrder) {
-      if (kind == OutputKind::Named) {
-        // `out v = e`: an output, no definition
-        const NamedOutput& output = parsed.named[index];
-        roots.emplace_back(output.name,
-                           lowering.lower(output.value, "the output `" + output.name + "`"));
-        rootPositions.push_back(output.position);
-        continue;
-      }
-      if (kind == OutputKind::Definition) {
-        // Lowered through the ordinary Name path, so an `out def` reads exactly
-        // like any other definition -- including from a later output that names
-        // it. Interning makes the shared subexpression one node either way.
-        const SurfaceId id = parsed.exports[index];
-        roots.emplace_back(surface[id].text,
-                           lowering.lower(surface[id].a, "the output `" + surface[id].text + "`"));
-        rootPositions.push_back(surface[id].position);
-        continue;
-      }
-      // `out e`: a field of the record e is an output of its name
-      const SurfaceId id = parsed.spreads[index];
-      const Value record = lowering.lowerValue(id);
-      if (record.shape != Value::Shape::Record) {
+  for (const auto& [kind, index] : parsed.outputOrder) {
+    if (kind == OutputKind::Named) {
+      // `out v = e`: an output, no definition
+      const NamedOutput& output = parsed.named[index];
+      roots.emplace_back(output.name,
+                         lowering.lower(output.value, "the output `" + output.name + "`"));
+      rootPositions.push_back(output.position);
+      continue;
+    }
+    if (kind == OutputKind::Definition) {
+      const SurfaceId id = parsed.exports[index];
+      roots.emplace_back(surface[id].text,
+                         lowering.lowerDefinition(id, "the output `" + surface[id].text + "`"));
+      rootPositions.push_back(surface[id].position);
+      continue;
+    }
+    // `out e`: a field of the record e is an output of its name
+    const SurfaceId id = parsed.spreads[index];
+    const Value record = lowering.lowerValue(id);
+    if (record.shape != Value::Shape::Record) {
+      throw SderivError("resolve",
+                        "`out` of an expression gives the fields of a record as outputs, and "
+                        "this is " +
+                            described(record) + "; `out v = e` gives one output",
+                        surface[id].position);
+    }
+    for (std::size_t i = 0; i < record.items.size(); ++i) {
+      if (!record.items[i].isNumber()) {
         throw SderivError("resolve",
-                          "`out` of an expression gives the fields of a record as outputs, and "
-                          "this is " +
-                              described(record) + "; `out def v = e` gives one output",
+                          "the output `" + record.names[i] + "` is a number, not " +
+                              described(record.items[i]),
                           surface[id].position);
       }
-      for (std::size_t i = 0; i < record.items.size(); ++i) {
-        if (!record.items[i].isNumber()) {
-          throw SderivError("resolve",
-                            "the output `" + record.names[i] + "` is a number, not " +
-                                described(record.items[i]),
-                            surface[id].position);
-        }
-        roots.emplace_back(record.names[i], record.items[i].node);
-        rootPositions.push_back(surface[id].position);
-      }
+      roots.emplace_back(record.names[i], record.items[i].node);
+      rootPositions.push_back(surface[id].position);
     }
   }
 
-  // The next values of the states, lowered before the channels are collected: a definition that
-  // is not an output may read channels nothing else does.
-  // A state of an array or a record is a state of the program per number, `s[0]`, `s.v`, whose
-  // next value is the number of the next value of the same place.
+  // the next values of the states: a state of an array or a record is a state of the program per
+  // number, `s[0]`, `s.v`, whose next value is the number of the next value of the same place
   struct StateLeaf {
     std::string name;
     double initial{0.0};
@@ -4029,20 +3863,12 @@ void compileModules(const std::string& source,
     checkRoots.push_back(lowering.lower(check.first, "the condition of a check"));
   }
 
-  // the inputs the module declares, in their order, those it does not read too -- the program of a
-  // core file, which reads the same here -- and then the others in the order of their first read
-  for (const auto& input : parsed.inputs) {
-    if (std::find(channelOrder.begin(), channelOrder.end(), input.name) == channelOrder.end()) {
-      channelOrder.push_back(input.name);
-    }
+  // the inputs, those the module does not read too, as in the program of a core file
+  for (const auto& [name, position] : lowering.inputNames()) {
+    program.addInput(name, reader::scripting::DataType::F64);
   }
-  for (const auto& name : lowering.channels()) {
-    if (std::find(channelOrder.begin(), channelOrder.end(), name) == channelOrder.end()) {
-      channelOrder.push_back(name);
-    }
-  }
-  for (auto& [name, root] : roots) {
-    program.addOutput(name, type, root);
+  for (const auto& [name, root] : roots) {
+    program.addOutput(name, reader::scripting::DataType::F64, root);
   }
   for (const auto& leaf : stateLeaves) {
     program.addState(leaf.name, leaf.initial, leaf.next, leaf.type);
@@ -4114,12 +3940,10 @@ void compileModules(const std::string& source,
           SourceOf{SourceOf::What::Node, *node, std::string(), at(surface[id].position)});
     }
   }
-  if (externalName == nullptr) {
-    for (std::size_t i = 0; i < roots.size(); ++i) {
-      if (lined.count({SourceOf::What::Output, roots[i].first}) == 0) {
-        program.addSource(
-            SourceOf{SourceOf::What::Output, NoNode, roots[i].first, at(rootPositions[i])});
-      }
+  for (std::size_t i = 0; i < roots.size(); ++i) {
+    if (lined.count({SourceOf::What::Output, roots[i].first}) == 0) {
+      program.addSource(
+          SourceOf{SourceOf::What::Output, NoNode, roots[i].first, at(rootPositions[i])});
     }
   }
   for (const auto& leaf : stateLeaves) {
@@ -4142,15 +3966,10 @@ void compileModules(const std::string& source,
 
 namespace {
 
-void compileSource(const std::string& source,
-                   const std::string* externalName,
-                   reader::scripting::DataType type,
-                   const SderivOptions& options,
-                   Program& program,
-                   std::vector<std::string>& channelOrder) {
+void compileSource(const std::string& source, const SderivOptions& options, Program& program) {
   std::vector<ModuleSource> sources{ModuleSource{options.file, source, 0}};
   try {
-    compileModules(source, externalName, type, options, program, channelOrder, sources);
+    compileModules(source, options, program, sources);
   } catch (const CoreError&) {
     throw;
   } catch (const SderivError& error) {
@@ -4209,26 +4028,6 @@ void positioned(const std::string& source, const std::string& file, F&& compile)
   }
 }
 
-Program compileSderiv(const std::vector<SderivOutput>& outputs) {
-  Program program;
-  std::vector<std::string> channelOrder;
-  for (const auto& output : outputs) {
-    positioned(output.source, "", [&] {
-      compileSource(output.source, &output.name, output.type, {}, program, channelOrder);
-    });
-  }
-  for (const auto& name : channelOrder) {
-    program.addInput(name, reader::scripting::DataType::F64);
-  }
-  addCellChannels(program);
-  validate(program);
-  return program;
-}
-
-Program compileSderiv(const std::string& source, const std::string& outputName) {
-  return compileSderiv({SderivOutput{outputName, source, reader::scripting::DataType::F64}});
-}
-
 Program compileSderivModule(const std::string& source) {
   return compileSderivModule(source, SderivOptions{});
 }
@@ -4262,14 +4061,7 @@ Program compileSderivModule(const std::string& source, const SderivOptions& opti
     return loadCore(source, options.file);
   }
   Program program;
-  std::vector<std::string> channelOrder;
-  positioned(source, options.file, [&] {
-    compileSource(
-        source, nullptr, reader::scripting::DataType::F64, options, program, channelOrder);
-  });
-  for (const auto& name : channelOrder) {
-    program.addInput(name, reader::scripting::DataType::F64);
-  }
+  positioned(source, options.file, [&] { compileSource(source, options, program); });
   addCellChannels(program);
   validate(program);
   return program;

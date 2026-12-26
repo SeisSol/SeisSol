@@ -76,6 +76,7 @@ struct Cells {
 TEST_CASE("OutputRegions: an element is in the region where the model is positive at a corner" *
           doctest::test_suite("initializer")) {
   const ModelFile file("region.sderiv",
+                       "in x, group\n"
                        "out def wavefield = 0.5 - x\n"
                        "out def surface = select(eq(group, 2.0), 1.0, 0.0)\n");
   const OutputRegions regions("sderiv:" + file.path());
@@ -90,6 +91,7 @@ TEST_CASE("OutputRegions: an element is in the region where the model is positiv
 TEST_CASE("OutputRegions: a model reads the parameters of the material of a cell" *
           doctest::test_suite("initializer")) {
   const ModelFile file("region.sderiv",
+                       "in rho, group\n"
                        "out def wavefield = rho - 1.5\n"
                        "out def surface = select(eq(group, 2.0), 2.5 - rho, 0.0)\n");
   const OutputRegions regions("sderiv:" + file.path());

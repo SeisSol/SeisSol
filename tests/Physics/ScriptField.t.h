@@ -62,6 +62,7 @@ inline std::vector<std::array<double, 3>> randomPoints(std::size_t count, unsign
 TEST_CASE("ScriptField: a compiled script gives the quantities at any points and times" *
           doctest::test_suite("physics")) {
   const ScriptFile script("field.sderiv",
+                          "in x, t, rho, mu, y, lambda, z, sim\n"
                           "out def v1 = sin(x) * cos(t)\n"
                           "out def s_xx = rho * x + mu * y + lambda * z + sim\n");
   const physics::ScriptField field("sderiv:" + script.path(), Quantities, Parameters, 2, true);
@@ -91,6 +92,7 @@ TEST_CASE("ScriptField: a compiled script gives the quantities at any points and
 TEST_CASE("ScriptField: many threads evaluate at once as one does alone" *
           doctest::test_suite("physics")) {
   const ScriptFile script("threads.sderiv",
+                          "in x, y, z, t\n"
                           "out def v2 = exp(-(x*x + y*y + z*z)) * sin(10.0 * t)\n"
                           "out def s_yz = x * y - z * t\n");
   const physics::ScriptField field("sderiv:" + script.path(), Quantities, Parameters, 0, true);
@@ -127,13 +129,14 @@ TEST_CASE("ScriptField: many threads evaluate at once as one does alone" *
 TEST_CASE("ScriptField: a script for the initial condition only is accepted until evaluated" *
           doctest::test_suite("physics")) {
   // the mesh group is known to the initial condition, not at a boundary node
-  const ScriptFile script("group.sderiv", "out def v1 = group * x\n");
+  const ScriptFile script("group.sderiv", "in group, x\nout def v1 = group * x\n");
   CHECK_NOTHROW(physics::ScriptField("sderiv:" + script.path(), Quantities, Parameters, 0, true));
 }
 
 TEST_CASE("ScriptField: a script reads every parameter of the material" *
           doctest::test_suite("physics")) {
   const ScriptFile script("poro.sderiv",
+                          "in porosity, x, viscosity, rho_fluid, bulk_fluid\n"
                           "out def v1 = porosity * x + viscosity\n"
                           "out def s_xx = rho_fluid * bulk_fluid\n");
   const auto parameters = model::scriptParameterNames<model::PoroElasticMaterial>();
@@ -159,7 +162,7 @@ TEST_CASE("ScriptField: a script reads every parameter of the material" *
 
 TEST_CASE("ScriptField: a script that reads what the material does not have says what it has" *
           doctest::test_suite("physics")) {
-  const ScriptFile script("unknown.sderiv", "out def v1 = porosity * x\n");
+  const ScriptFile script("unknown.sderiv", "in porosity, x\nout def v1 = porosity * x\n");
   const physics::ScriptField field("sderiv:" + script.path(), Quantities, Parameters, 0, true);
   CHECK(field.error().find("`porosity`") != std::string::npos);
   CHECK(field.error().find("rho, mu, lambda") != std::string::npos);

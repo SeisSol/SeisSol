@@ -257,9 +257,9 @@ The script reads the inner state by the names of the quantities of the material
 elastic one, as for the Dirichlet boundary), ``x``, ``y``, ``z``, ``t``, ``sim``, and the
 parameters of the material of the cell (:ref:`script_material_parameters`). It gives the ghost
 state by the same names; a quantity it does not give is the one inside. There are no ``map_*`` or
-``const_*`` terms. In an sderiv module a quantity reads the inner state wherever it
-appears, also next to the definition of its ghost value: the module is one parallel
-assignment. As with the Dirichlet boundary, ``frame = 1`` states both states in the
+``const_*`` terms. An sderiv module declares the quantities it reads, ``in v1``, and gives the
+ghost value by the same name, ``out v1 = -v1``: ``v1`` reads the inner state wherever it appears,
+and the module is one parallel assignment. As with the Dirichlet boundary, ``frame = 1`` states both states in the
 face-aligned basis (the first axis is the outward normal); the default, 0, is global
 coordinates. The frame is the same on every face, so it may read nothing. In a run of several
 materials, a script gives and reads the quantities of each, and each configuration takes those of
@@ -278,12 +278,14 @@ A rigid wall, and one that bounces back less of a fast normal velocity:
 .. code-block:: text
 
   # wall.sderiv
-  out def frame = 1.0
-  out def v1 = -v1
+  in v1
+  out frame = 1.0
+  out v1 = -v1
 
   # damped.sderiv
-  out def frame = 1.0
-  out def v1 = -v1 / (1.0 + abs(v1) / 0.1)
+  in v1
+  out frame = 1.0
+  out v1 = -v1 / (1.0 + abs(v1) / 0.1)
 
 In Lua, the same wall:
 

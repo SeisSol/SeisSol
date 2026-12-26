@@ -173,6 +173,7 @@ TEST_SUITE("ExprCore") {
   TEST_CASE("a program prints, loads back the same, and prints the same again") {
     // from the full language: names, nesting, functions, constants, states and types
     const Program program = compileSderivModule(R"(
+in x, y, t, z
 dataset m (kind = "asagi", path = "/data/vmodel.nc", variable = "data",
            components = ("rho", "vs"), interpolation = "cubic", boundary = "fail", time = 2)
 def f(p) = p * p + 1.5
@@ -194,7 +195,8 @@ out def w = exp(-x) / two
     CHECK(text.find("state f64 sum = 0\n") != std::string::npos);
 
     // and computes the same bits
-    const Program plain = compileSderivModule("out def u = (x - y) * exp(-x) / (z + 0.1)\n"
+    const Program plain = compileSderivModule("in x, y, z\n"
+                                              "out def u = (x - y) * exp(-x) / (z + 0.1)\n"
                                               "out def v = select(le(x, 0.3), pow(y, 2), -z)\n");
     const Program back = loadCore(printCore(plain), "");
     const auto expected = evaluateAt(plain, {{"x", 0.25}, {"y", -1.5}, {"z", 3.0}});
@@ -304,7 +306,7 @@ out def w = exp(-x) / two
          {loadCore("#!sderiv 1\nin x, group\nout u = select(lt(x, 0.5), x, 2 * x)\n"
                    "out g = group * 1\n",
                    ""),
-          compileSderivModule("out def u = -5.4 * t - 3.14 * x\nout def a = -(2 * t)\n",
+          compileSderivModule("in t, x\nout def u = -5.4 * t - 3.14 * x\nout def a = -(2 * t)\n",
                               SderivOptions{})}) {
       const Program again = loadCore(printCore(program), "");
       CAPTURE(printCore(program));
@@ -653,7 +655,8 @@ out rho = t4
     CHECK(without.fingerprint() != with.fingerprint());
 
     // the full language has them as well
-    const Program full = compileSderivModule("check lt(x, 2), \"x below 2\"\nout def u = x\n");
+    const Program full =
+        compileSderivModule("in x\ncheck lt(x, 2), \"x below 2\"\nout def u = x\n");
     REQUIRE(full.checks().size() == 1);
     CHECK(printCore(full).find("def t0 = lt(x, 2)\ncheck t0, \"x below 2\"\n") !=
           std::string::npos);
@@ -694,7 +697,7 @@ out rho = t4
     CHECK(std::isinf(valueOf("inf")));
     CHECK(std::isnan(valueOf("nan")));
 
-    const Program program = compileSderivModule("out def u = rcp(x)\nout def v = lnot(x)\n");
+    const Program program = compileSderivModule("in x\nout def u = rcp(x)\nout def v = lnot(x)\n");
     const auto& arena = program.arena();
     CHECK(arena[program.roots()[0]].fn == Fn::Rcp);
     // eq(x, 0): true where x is false, also for values other than 0 and 1
@@ -735,7 +738,7 @@ out rho = t4
     SderivOptions options;
     options.file = "model.sderiv";
     try {
-      static_cast<void>(compileSderivModule("def a = 1\nout def u = a +\n  * x\n", options));
+      static_cast<void>(compileSderivModule("def a = 1\nout u = a +\n  * 2\n", options));
       FAIL("the module compiled");
     } catch (const CoreError& error) {
       CHECK(error.where().line == 3);
@@ -745,7 +748,8 @@ out rho = t4
     // and a relative grid path is relative to the file
     options.file = "/data/run/model.sderiv";
     const Program program =
-        compileSderivModule("dataset m (kind = \"asagi\", path = \"vmodel.nc\", components = "
+        compileSderivModule("in x\n"
+                            "dataset m (kind = \"asagi\", path = \"vmodel.nc\", components = "
                             "(\"rho\"), interpolation = \"linear\")\n"
                             "out def u = m.rho(x)\n",
                             options);
@@ -986,7 +990,9 @@ out h = 0x1.8p+1 + inf - nan * 2. + .5 + 1e-3 - -2.5
     };
     CHECK(errorOf("in x\nout u = x + y\n").find("`y` is not declared") != std::string::npos);
     CHECK(errorOf("in x, x\nout u = x\n").find("declared twice") != std::string::npos);
-    CHECK(errorOf("in x\ndef x = 1\nout u = x\n").find("as an input and as a definition") !=
+    CHECK(errorOf("in x\ndef x = 1\nout u = x\n").find("`x` is an input and a definition") !=
+          std::string::npos);
+    CHECK(errorOf("in s\nstate s = 0\nnext s = 1\nout u = s\n").find("an input and a state") !=
           std::string::npos);
     // an input the module declares is the input, not the constant of its name
     CHECK(interpretValues(compileSderivModule("in g\nout u = 2 * g\n"), store, {3.0}, 1) ==
@@ -1001,25 +1007,25 @@ out h = 0x1.8p+1 + inf - nan * 2. + .5 + 1e-3 - -2.5
     CHECK(errorOf("state n = 0\nnext n = 1\ndef n = 2\nout u = n\n").find("duplicate") !=
           std::string::npos);
     // a definition `pi` of the module leaves the constant to the library, which reads it
-    const std::string am = "import stress\nout stress.str_dip_slip_am({mu_d = 0.2, mu_s = 0.6, "
+    const std::string am = "in x\nimport stress\n"
+                           "out stress.str_dip_slip_am({mu_d = 0.2, mu_s = 0.6, "
                            "strike = x, dip = 60, s_zz = -1e8, cohesion = 0, R = 0.7, "
                            "DipSlipFaulting = 0, s2ratio = 0.5})\n";
-    const Program hidden = compileSderivModule("def pi = y\n" + am);
-    CHECK(hidden.inputs().size() == 1);
-    CHECK(hidden.fingerprint() == compileSderivModule(am).fingerprint());
+    CHECK(compileSderivModule("def pi = 2 * x\n" + am).fingerprint() ==
+          compileSderivModule(am).fingerprint());
     // an output of `out v = e` is no definition: its name reads the input
-    CHECK(interpretValues(compileSderivModule("out rho = 1.1 * rho\n"), store, {2.0}, 1) ==
+    CHECK(interpretValues(compileSderivModule("in rho\nout rho = 1.1 * rho\n"), store, {2.0}, 1) ==
           std::vector<double>{1.1 * 2.0});
     // meta before the declarations, and a meta line that names what the module has
     const Program meta = compileSderivModule(
-        "meta generator = \"test\", 1\nmeta line = \"u\", \"a.yaml\", 3, 4\nout u = x\n");
+        "meta generator = \"test\", 1\nmeta line = \"u\", \"a.yaml\", 3, 4\nin x\nout u = x\n");
     REQUIRE(meta.meta().size() == 1);
     CHECK(meta.meta()[0].values[1].text == "1");
     REQUIRE(meta.sources().size() == 1);
     CHECK(meta.sources()[0].position == SourcePosition{"a.yaml", 3, 4});
-    CHECK(errorOf("out u = x\nmeta generator = \"test\"\n").find("meta lines come before") !=
+    CHECK(errorOf("out u = 1\nmeta generator = \"test\"\n").find("meta lines come before") !=
           std::string::npos);
-    CHECK(errorOf("meta line = \"v\", \"a.yaml\", 3, 4\nout u = x\n").find("no definition") !=
+    CHECK(errorOf("meta line = \"v\", \"a.yaml\", 3, 4\nout u = 1\n").find("no definition") !=
           std::string::npos);
     // `meta`, `next` and `in` are words of the full language, which backquotes make names
     CHECK(!errorOf("def next = 1\nout u = next\n").empty());

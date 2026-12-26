@@ -183,6 +183,24 @@ configuration of ``f32``: a time late in a run, which binary32 resolves to about
 that cancels, such as ``1 - cos(x)`` for a small ``x`` (``2 * sin(x / 2) ** 2`` does not). A derived
 output with state, and the slip rates of a script that gives the slip, compute in binary64 always.
 
+An sderiv module declares the inputs it reads, with ``in``, and names its outputs, with ``out``:
+
+.. code-block:: text
+
+   in z, material : elastic
+   def vs(m : elastic) = sqrt(m.mu / m.rho)
+   out def slowness = 1 / vs(material)
+   out depth = -z
+
+Its inputs are those the consumer offers at a point: the position, the quantities, the parameters
+of the material, as the documentation of each consumer lists them. A record of them has the names
+of its type (below): ``in material : elastic`` declares ``rho``, ``mu`` and ``lambda``, which
+``material.rho`` and so on read. A name the module neither declares nor defines is an error that
+lists all of them, so a misspelt one is found where it is written; a declared input the consumer
+does not have is an error as well, whether anything reads it or not. ``out def v = e`` is an output
+and a definition, which other expressions read as ``v``; ``out v = e`` is an output only, which may
+have the name of an input. The declarations stand in any order.
+
 A script may also compute a part in binary64 itself, and leave the rest in the precision of the
 configuration: in an sderiv module, ``f64(x)`` is ``x`` in binary64 (an input such as ``t`` read as
 binary64 from the start), ``real(x)`` in the precision of the configuration, and ``f32(x)`` in
@@ -194,6 +212,7 @@ phase late in a run in binary64, and the rest in the precision of the configurat
 
 .. code-block:: text
 
+   in t
    def amplitude = 0.12
    def frequency = 1.0
    def phase = 2.0 * pi * frequency * f64(t)
@@ -219,6 +238,7 @@ from a grid below 2 km and from formulas above, say:
 
 .. code-block:: text
 
+   in x, y, z
    dataset m (kind = "asagi", path = "model.nc", components = ("rho", "vp", "vs"),
               interpolation = "linear")
    def lame(p) = {rho = p.rho, mu = p.rho * p.vs ** 2,
@@ -239,6 +259,7 @@ these functions, which it then hides. The traction on a plane, as a derived outp
 
 .. code-block:: text
 
+   in s_xx, s_yy, s_zz, s_xy, s_yz, s_xz
    def n = [0.6, 0, 0.8]
    def s = [[s_xx, s_xy, s_xz], [s_xy, s_yy, s_yz], [s_xz, s_yz, s_zz]]
    def t = s @ n
@@ -254,12 +275,13 @@ A type names the form of a value: ``type velocities = {rho, vp, vs}`` is a recor
 number[3]}``. The materials of SeisSol are types of their parameters -- ``elastic``, ``acoustic``,
 ``viscoelastic``, ``viscoacoustic``, ``anisotropic``, ``poroelastic`` and ``plasticity``, in the
 order of their material files. ``e : t`` is ``e`` as a value of ``t``: SeisSol checks that it has
-the fields of ``t``, and keeps only those, in the order of ``t``. A definition, its parameters and
-an output may give a type; ``out e : elastic`` gives the parameters of an elastic material, and a
-missing one is an error that names it:
+the fields of ``t``, and keeps only those, in the order of ``t``. An input, a definition, its
+parameters and an output may give a type; ``out e : elastic`` gives the parameters of an elastic
+material, and a missing one is an error that names it:
 
 .. code-block:: text
 
+   in x, y, z
    type velocities = {rho, vp, vs}
    def lame(p : velocities) : elastic =
      {rho = p.rho, mu = p.rho * p.vs ** 2, lambda = p.rho * (p.vp ** 2 - 2 * p.vs ** 2)}
@@ -287,6 +309,7 @@ module and constants, not the inputs of the point. The library has:
 
 .. code-block:: text
 
+   in v1, v2
    import motion
    def angles = motion.angles(180)
    state peak = [0 for t in angles]
@@ -294,10 +317,6 @@ module and constants, not the inputs of the point. The library has:
    def peak = now
    out def rotd100 = max(now)
    out def rotd50 = motion.rotd50(now)
-
-``material`` is the material of the point, where a consumer supplies its parameters (the boundary
-conditions and the derived outputs, say): ``material.rho`` reads the input ``rho``, and
-``material : elastic`` gives the record of ``rho``, ``mu`` and ``lambda``.
 
 Records and arrays are resolved when the module is read: the program computes the numbers a module
 written number by number computes, in the same order, to the same bits.
@@ -440,6 +459,7 @@ it moves at synchronization points as the simulation advances. For example, the 
 
 .. code-block:: text
 
+   in t
    dataset w (kind = "asagi", path = "wall.nc", variable = "v", components = ("v1"),
               interpolation = "linear", time = 0)
    out def v1 = w.v1(t)
@@ -461,23 +481,21 @@ that samples the grid at other times (``w.v1(t + 0.5)``, say) stops the run with
 ``residentslices`` keeps all slices of the file in memory.
 
 A module that starts with the line ``#!sderiv 1`` is read in the core format of sderiv, the
-explicit form that tools and other frontends write: every input is declared (``in x, y, z``), every
-value is a definition (``def t0 = x * y``), an output reads ``out u = t0``, a state is declared with
-its initial value (``state s = 0``) and given its value for the next call (``next s = t0``), and a
-dataset states all of its attributes, as above. There are no implicit inputs and no constants such
-as ``pi``; a relative path of a dataset is relative to the file, and an error names its line and
-column.
+explicit form that tools and other frontends write: every value is a number and a definition
+(``def t0 = x * y``), an output reads ``out u = t0``, a state is declared with its initial value
+(``state s = 0``) and given its value for the next call (``next s = t0``), and a dataset states all
+of its attributes, as above. There are no constants such as ``pi``; a relative path of a dataset is
+relative to the file, and an error names its line and column.
 
 Every core file is also a module of the full language: without its header, it reads as the same
 program. The full language has the declarations of the core format for that -- ``in``, ``next``,
 ``out u = ...``, ``meta`` and names in backquotes -- and both reserve the same words, which only a
-name in backquotes may be. A module that declares its inputs with ``in`` has those, in
-their order, and no others: a name it does not declare is an error, which catches a misspelt one.
-What a module declares comes before what the language has: with ``in pi``, ``pi`` is the input, not
+name in backquotes may be. What a module declares comes before what the language has: with
+``in pi``, ``pi`` is the input, not
 the constant, and a definition ``max`` without parameters is read where ``max`` is, while
 ``max(a, b)`` stays the function.
 
-``g`` is an input, which SeisSol gives every script it builds: the gravitational acceleration of the
+``g`` is an input that SeisSol gives every script (``in g``): the gravitational acceleration of the
 parameter file (``GravitationalAcceleration`` in ``&equations``, by default 9.81), which differs in
 scaled units (:doc:`scaling`). ``ssol.g`` in a Lua model is that input as well. A program that SeisSol
 evaluates has the value in place of the input, so its normal form and its fingerprint have it.

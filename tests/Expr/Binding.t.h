@@ -48,7 +48,7 @@ std::size_t inputIndex(const Program& program, const std::string& name) {
 TEST_SUITE("ExprBinding") {
 
   TEST_CASE("gather converts every column type into the compute tile") {
-    const Program program = compileSderiv("x * 2.0 + y + group", "out");
+    const Program program = compileSderivModule("in x, y, group\nout u = x * 2.0 + y + group\n");
     constexpr std::size_t NumPoints = 5;
 
     std::vector<float> x = {1.0F, 2.0F, 3.0F, 4.0F, 5.0F};
@@ -60,7 +60,7 @@ TEST_SUITE("ExprBinding") {
     table.bindView<float>("x", Direction::In, x.data());
     table.bindView<double>("y", Direction::In, y.data());
     table.bindView<std::int32_t>("group", Direction::In, group.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     const Binding binding = Binding::bind(program, table);
     REQUIRE(binding.numPoints() == NumPoints);
@@ -88,7 +88,7 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("the f32 compute path gathers, scatters and allocates state") {
-    Program program = compileSderiv("x + 1.0", "out");
+    Program program = compileSderivModule("in x\nout u = x + 1.0\n");
     program.setComputeType(ComputeType::F32);
     constexpr std::size_t NumPoints = 4;
 
@@ -97,7 +97,7 @@ TEST_SUITE("ExprBinding") {
 
     DataTable table(NumPoints);
     table.bindView<double>("x", Direction::In, x.data());
-    table.bindView<float>("out", Direction::Out, out.data());
+    table.bindView<float>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
 
@@ -118,7 +118,7 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("an unsorted group column is partitioned and permuted") {
-    const Program program = compileSderiv("x + group", "out");
+    const Program program = compileSderivModule("in x, group\nout u = x + group\n");
     constexpr std::size_t NumPoints = 6;
 
     std::vector<double> x = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
@@ -128,7 +128,7 @@ TEST_SUITE("ExprBinding") {
     DataTable table(NumPoints);
     table.bindView<double>("x", Direction::In, x.data());
     table.bindView<std::int32_t>("group", Direction::In, group.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     const Binding binding = Binding::bind(program, table);
     REQUIRE(binding.groupRanges().size() == 3);
@@ -157,7 +157,7 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("an already-grouped point set keeps its order") {
-    const Program program = compileSderiv("x + group", "out");
+    const Program program = compileSderivModule("in x, group\nout u = x + group\n");
     constexpr std::size_t NumPoints = 4;
 
     std::vector<double> x = {0.0, 1.0, 2.0, 3.0};
@@ -167,7 +167,7 @@ TEST_SUITE("ExprBinding") {
     DataTable table(NumPoints);
     table.bindView<double>("x", Direction::In, x.data());
     table.bindView<std::int32_t>("group", Direction::In, group.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     const Binding binding = Binding::bind(program, table);
     CHECK(binding.groupRanges().size() == 2);
@@ -177,13 +177,13 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("a program without a group input is not partitioned") {
-    const Program program = compileSderiv("x + 1.0", "out");
+    const Program program = compileSderivModule("in x\nout u = x + 1.0\n");
     std::vector<double> x = {1.0, 2.0};
     std::vector<double> out(2, 0.0);
 
     DataTable table(2);
     table.bindView<double>("x", Direction::In, x.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     const Binding binding = Binding::bind(program, table);
     CHECK(binding.groupRanges().empty());
@@ -191,7 +191,7 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("bind rejects tables it cannot resolve unambiguously") {
-    const Program program = compileSderiv("x + y", "out");
+    const Program program = compileSderivModule("in x, y\nout u = x + y\n");
     std::vector<double> x = {1.0};
     std::vector<double> y = {2.0};
     std::vector<double> out = {0.0};
@@ -199,7 +199,7 @@ TEST_SUITE("ExprBinding") {
     SUBCASE("a required input has no column") {
       DataTable table(1);
       table.bindView<double>("x", Direction::In, x.data());
-      table.bindView<double>("out", Direction::Out, out.data());
+      table.bindView<double>("u", Direction::Out, out.data());
       CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
     }
 
@@ -208,7 +208,7 @@ TEST_SUITE("ExprBinding") {
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("y", Direction::In, y.data());
-      table.bindView<double>("out", Direction::Out, out.data());
+      table.bindView<double>("u", Direction::Out, out.data());
       CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
     }
 
@@ -216,7 +216,7 @@ TEST_SUITE("ExprBinding") {
       DataTable table(1);
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("y", Direction::In, y.data());
-      table.bindView<double>("out", Direction::In, out.data());
+      table.bindView<double>("u", Direction::In, out.data());
       CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
     }
 
@@ -227,7 +227,7 @@ TEST_SUITE("ExprBinding") {
       DataTable table(1);
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("y", Direction::In, y.data());
-      table.bindViewConst<double>("out", Direction::InOut, out.data());
+      table.bindViewConst<double>("u", Direction::InOut, out.data());
       CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
     }
 
@@ -235,7 +235,7 @@ TEST_SUITE("ExprBinding") {
       DataTable table(0);
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("y", Direction::In, y.data());
-      table.bindView<double>("out", Direction::Out, out.data());
+      table.bindView<double>("u", Direction::Out, out.data());
       CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
     }
 
@@ -245,14 +245,14 @@ TEST_SUITE("ExprBinding") {
       DataTable table(1);
       table.bindView<double>("x", Direction::In, x.data());
       table.bindView<double>("y", Direction::In, y.data());
-      table.bindView<double>("out", Direction::Out, out.data());
+      table.bindView<double>("u", Direction::Out, out.data());
       table.bindView<double>("unused", Direction::In, x.data());
       CHECK_NOTHROW(Binding::bind(program, table));
     }
   }
 
   TEST_CASE("a batch-computed column is asked for whole runs, also under a permutation") {
-    const Program program = compileSderiv("x + group", "out");
+    const Program program = compileSderivModule("in x, group\nout u = x + group\n");
     constexpr std::size_t NumPoints = 8;
 
     // two groups, interleaved in pairs: the permutation then consists of runs of two
@@ -269,7 +269,7 @@ TEST_SUITE("ExprBinding") {
           }
         });
     table.bindViewConst<std::int32_t>("group", Direction::In, group.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     const Binding binding = Binding::bind(program, table);
     REQUIRE(binding.permutation().size() == NumPoints);
@@ -291,7 +291,7 @@ TEST_SUITE("ExprBinding") {
 
   TEST_CASE("a batch-computed column can be evaluated per call without the table") {
     // the host backends gather it through the binding's copy of the range accessor
-    const Program program = compileSderiv("x * 2.0", "out");
+    const Program program = compileSderivModule("in x\nout u = x * 2.0\n");
     constexpr std::size_t NumPoints = 10;
     std::vector<double> out(NumPoints, -1.0);
     DataTable table(NumPoints);
@@ -300,7 +300,7 @@ TEST_SUITE("ExprBinding") {
         values[i] = static_cast<double>(first + i);
       }
     });
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
     Binding binding = Binding::bind(program, table);
     CHECK_FALSE(binding.addressable());
     CHECK(binding.hostAddressable());
@@ -324,7 +324,7 @@ TEST_SUITE("ExprBinding") {
   }
 
   TEST_CASE("a column per cell reads the element of its cell, also through a cell index") {
-    const Program program = compileSderiv("x * j", "out");
+    const Program program = compileSderivModule("in x, j\nout u = x * j\n");
     constexpr std::size_t PointsPerCell = 3;
     constexpr std::size_t NumPoints = 4 * PointsPerCell;
 
@@ -343,7 +343,7 @@ TEST_SUITE("ExprBinding") {
       table.bindViewConst<double>("x", Direction::In, x.data());
       table.bindCellView<double>(
           "j", perCell.data(), PointsPerCell, 2, 1, indexed ? cellIndex.data() : nullptr);
-      table.bindView<double>("out", Direction::Out, out.data());
+      table.bindView<double>("u", Direction::Out, out.data());
 
       const Binding binding = Binding::bind(program, table);
       CHECK(binding.addressable());
@@ -362,19 +362,19 @@ TEST_SUITE("ExprBinding") {
 
   TEST_CASE("an output cannot be bound per cell") {
     // several points would write the same element
-    const Program program = compileSderiv("x", "out");
+    const Program program = compileSderivModule("in x\nout u = x\n");
     std::vector<double> x(4);
     std::vector<double> out(2);
     DataTable table(4);
     table.bindViewConst<double>("x", Direction::In, x.data());
-    table.bindCellView<double>("out", out.data(), 2);
+    table.bindCellView<double>("u", out.data(), 2);
     CHECK_THROWS_AS(Binding::bind(program, table), std::invalid_argument);
   }
 
   TEST_CASE("a column per point of a cell is read and written in the layout of the cells") {
     // three points per cell, the cells eight values apart, the points of a cell two apart -- a
     // column of a tensor of a face per cell, for one
-    const Program program = compileSderiv("2.0 * x + j", "out");
+    const Program program = compileSderivModule("in x, j\nout u = 2.0 * x + j\n");
     constexpr std::size_t PointsPerCell = 3;
     constexpr std::size_t Cells = 3;
     constexpr std::size_t NumPoints = Cells * PointsPerCell;
@@ -396,7 +396,7 @@ TEST_SUITE("ExprBinding") {
           "x", x.data(), PointsPerCell, CellStride, PointStride, Offset, cellIndex.data());
       table.bindCellView<double>("j", j.data(), PointsPerCell, 1, 0, cellIndex.data());
       table.bindCellPointView<double>(
-          "out", Direction::Out, out.data(), PointsPerCell, CellStride, PointStride, Offset);
+          "u", Direction::Out, out.data(), PointsPerCell, CellStride, PointStride, Offset);
       const Binding binding = Binding::bind(program, table);
       CHECK(binding.addressable());
 

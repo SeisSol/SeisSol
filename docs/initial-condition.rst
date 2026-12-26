@@ -52,8 +52,9 @@ which the scheme represents exactly:
 
 .. code-block:: text
 
-  out def s_xx = 0.1 * x
-  out def v1 = 0.1 * t
+  in x, t
+  out s_xx = 0.1 * x
+  out v1 = 0.1 * t
 
 The script also serves the analytical boundary condition, which evaluates it at the nodes of a
 face and the times of a time step as the simulation runs. A program is compiled once and then
@@ -67,13 +68,14 @@ wave along :math:`x` whose speed and amplitudes the material gives:
 
 .. code-block:: text
 
+  in x, t, rho, mu, lambda
   def a = 0.01
   def c = sqrt((lambda + 2.0 * mu) / rho)
   def phase = 6.283185307179586 * (x - c * t)
-  out def v1 = a * sin(phase)
-  out def s_xx = -rho * c * a * sin(phase)
-  out def s_yy = -lambda / c * a * sin(phase)
-  out def s_zz = -lambda / c * a * sin(phase)
+  out v1 = a * sin(phase)
+  out s_xx = -rho * c * a * sin(phase)
+  out s_yy = -lambda / c * a * sin(phase)
+  out s_zz = -lambda / c * a * sin(phase)
 
 .. _script_material_parameters:
 

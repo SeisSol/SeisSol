@@ -18,7 +18,9 @@ import sderiv
 
 class Programs(unittest.TestCase):
     def test_evaluate_at_points(self):
-        program = sderiv.compile("out def u = x * y + 1\nout def v = sqrt(abs(x))\n")
+        program = sderiv.compile(
+            "in x, y\nout def u = x * y + 1\nout def v = sqrt(abs(x))\n"
+        )
         self.assertEqual(program.inputs, ["x", "y"])
         self.assertEqual(program.outputs, ["u", "v"])
         self.assertEqual(program.compute_type, "f64")
@@ -31,7 +33,7 @@ class Programs(unittest.TestCase):
         self.assertEqual(program.evaluate(x=2.0, y=3.0, z=5.0)["u"].tolist(), [7.0])
 
     def test_inputs_given_wrong(self):
-        program = sderiv.compile("out def u = x + y\n")
+        program = sderiv.compile("in x, y\nout def u = x + y\n")
         with self.assertRaises(KeyError):
             program.evaluate(x=1.0)
         with self.assertRaises(ValueError):
@@ -40,7 +42,9 @@ class Programs(unittest.TestCase):
             program.evaluate(x=np.zeros((2, 2)), y=1.0)
 
     def test_normal_form(self):
-        program = sderiv.compile("out def rho = if z < -2000 then 2700 else 2600\n")
+        program = sderiv.compile(
+            "in z\nout def rho = if z < -2000 then 2700 else 2600\n"
+        )
         core = program.core()
         self.assertTrue(core.startswith("#!sderiv 1\n"))
         self.assertEqual(str(program), core)
@@ -73,7 +77,7 @@ class Programs(unittest.TestCase):
             sderiv.load("/nonexistent/model.sderiv")
 
     def test_state(self):
-        program = sderiv.compile("state s = 0\nnext s = s + x\nout u = s\n")
+        program = sderiv.compile("in x\nstate s = 0\nnext s = s + x\nout u = s\n")
         self.assertEqual(program.states, {"s": 0.0})
         with self.assertRaises(ValueError):
             program.evaluate(x=1.0)
@@ -89,7 +93,7 @@ class Programs(unittest.TestCase):
         np.testing.assert_array_equal(states["s"], [6.0, 7.0, 8.0])
 
     def test_check(self):
-        program = sderiv.compile('check x < 1, "x below 1"\nout def u = x\n')
+        program = sderiv.compile('in x\ncheck x < 1, "x below 1"\nout def u = x\n')
         self.assertEqual(program.checks, ["x below 1"])
         np.testing.assert_array_equal(program.evaluate(x=[0.0, 0.5])["u"], [0.0, 0.5])
         with self.assertRaises(sderiv.EvaluationError) as caught:
@@ -98,14 +102,14 @@ class Programs(unittest.TestCase):
         self.assertIn("point 1", str(caught.exception))
 
     def test_g_is_an_input(self):
-        program = sderiv.compile("out def p = 2600 * g * -z\n")
+        program = sderiv.compile("in g, z\nout def p = 2600 * g * -z\n")
         self.assertEqual(sorted(program.inputs), ["g", "z"])
         self.assertEqual(
             program.evaluate(g=9.81e-3, z=-2.0)["p"].tolist(), [2600 * 9.81e-3 * 2.0]
         )
 
     def test_meta(self):
-        program = sderiv.compile('meta generator = "test", 1\nout u = x\n')
+        program = sderiv.compile('meta generator = "test", 1\nin x\nout u = x\n')
         self.assertEqual(program.meta, [("generator", ["test", 1])])
 
     def test_compute_type(self):
@@ -151,14 +155,14 @@ class Programs(unittest.TestCase):
         program = sderiv.compile(
             'dataset layers (kind = "inline", components = ("rho"), knots = ((-3000, -1000)),\n'
             '                values = ((2700), (2600)), interpolation = "previous")\n'
-            "out def rho = layers.rho(z)\n"
+            "in z\nout def rho = layers.rho(z)\n"
         )
         self.assertEqual(len(program.datasets), 1)
         values = program.evaluate(z=[-4000.0, -2000.0, 0.0])["rho"]
         np.testing.assert_array_equal(values, [2700.0, 2700.0, 2600.0])
 
     def test_nan_and_infinity(self):
-        program = sderiv.compile("out def u = x / y\n")
+        program = sderiv.compile("in x, y\nout def u = x / y\n")
         values = program.evaluate(x=[1.0, 0.0], y=[0.0, 0.0])["u"]
         self.assertTrue(math.isinf(values[0]))
         self.assertTrue(math.isnan(values[1]))

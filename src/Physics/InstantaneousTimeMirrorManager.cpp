@@ -70,14 +70,17 @@ std::optional<std::string>
   if (materialType == model::MaterialType::Elastic) {
     switch (reflectionType) {
     case ReflectionType::BothWaves:
-      return header + "out def mu = mu0 * n * n\nout def lambda = lambda0 * n * n\n";
+      return header + "in mu0, lambda0, n\n"
+                      "out def mu = mu0 * n * n\nout def lambda = lambda0 * n * n\n";
     case ReflectionType::BothWavesVelocity:
       return header +
+             "in rho0, mu0, lambda0, n\n"
              "out def rho = rho0 * n\nout def mu = mu0 * n\nout def lambda = lambda0 * n\n";
     case ReflectionType::Pwave:
-      return header + "out def lambda = lambda0 * n * n\n";
+      return header + "in lambda0, n\nout def lambda = lambda0 * n * n\n";
     case ReflectionType::Swave:
-      return header + "out def rho = n * rho0\nout def mu = n * mu0\n"
+      return header + "in rho0, mu0, lambda0, n\n"
+                      "out def rho = n * rho0\nout def mu = n * mu0\n"
                       "out def lambda = (lambda0 + 2.0 * mu0) / n - 2.0 * n * mu0\n";
     }
   }
@@ -85,7 +88,7 @@ std::optional<std::string>
       isAnisotropicReflectionTypeSupported(reflectionType)) {
     // for anisotropic materials, you could scale down density or scale up all the
     // direction-dependent coefficients; the density is simpler
-    return header + "out def rho = rho0 / (n * n)\n";
+    return header + "in rho0, n\nout def rho = rho0 / (n * n)\n";
   }
   return std::nullopt;
 }

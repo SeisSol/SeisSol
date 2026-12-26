@@ -1202,12 +1202,13 @@ TEST_CASE("easi walker: the module stress of the library gives the bits of the s
       walker.addOutput(name, sc::DataType::F64, out.at(name));
     }
     // the library's
-    std::string record;
+    std::string inputs;
     for (const auto& name : special->in) {
-      record += (record.empty() ? "" : ", ") + name + " = " + name;
+      inputs += (inputs.empty() ? "" : ", ") + name;
     }
-    const auto library = expr::compileSderivModule("import stress\nout stress." + function + "({" +
-                                                   record + "}) : stress.normalized\n");
+    const auto library =
+        expr::compileSderivModule("in p : {" + inputs + "}\nimport stress\nout stress." + function +
+                                  "(p) : stress.normalized\n");
     REQUIRE(library.outputs().size() == special->out.size());
     const auto expected = valuesOf(walker);
     const auto actual = valuesOf(library);

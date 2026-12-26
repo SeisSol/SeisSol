@@ -19,7 +19,6 @@
 #include "Expr/Backend.h"
 #include "Expr/Program.h"
 #include "Expr/RtcGpuDriver.h"
-#include "Expr/SderivFrontend.h"
 #include "GeneratedCode/init.h"
 #include "Initializer/BasicTypedefs.h"
 #include "Initializer/InitProcedure/DerivedOutput.h"
@@ -343,19 +342,9 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
   const auto& fileName = seissolParams.model.nonlinearDirichletFileName;
   const auto configs = seissolParams.model.configs();
   const auto scope = physics::ghostStateScope(configs);
-  std::vector<std::string> innerState;
-  for (const auto config : configs) {
-    for (const auto& name : physics::quantityNamesOf(config)) {
-      if (std::find(innerState.begin(), innerState.end(), name) == innerState.end()) {
-        innerState.push_back(name);
-      }
-    }
-  }
   const bool anyFace = std::any_of(present.begin(), present.end(), [](bool face) { return face; });
   if (!fileName.empty()) {
-    expr::SderivOptions options;
-    options.inputs.insert(innerState.begin(), innerState.end());
-    if (const auto program = reader::scripting::buildProgram(fileName, nullptr, options)) {
+    if (const auto program = reader::scripting::buildProgram(fileName)) {
       if (anyFace) {
         scope.checkKept(*program, fileName);
       }
@@ -389,7 +378,6 @@ void initializeNonlinearDirichlet(seissol::SeisSol& seissolInstance) {
               std::vector<std::string>(quantities.begin(), quantities.end()),
               model::scriptParameterNames<model::MaterialOf<Cfg>>(),
               Cfg::ConvergenceOrder,
-              innerState,
               scope.filter(config, fileName),
               expr::stepComputeType<Real<Cfg>>(),
               onHost[config]));

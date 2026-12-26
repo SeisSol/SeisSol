@@ -74,7 +74,8 @@ inline void evaluate(const std::shared_ptr<const SlipRateScript>& script,
 TEST_CASE("The slip of a script imposes its increment over each sub-step, rotated into the face") {
   using namespace sliprate;
   const auto script = std::make_shared<const SlipRateScript>(
-      expr::compileSderivModule("out def slip_strike = strike_slip * t * t\n"
+      expr::compileSderivModule("in strike_slip, t, dip_slip\n"
+                                "out def slip_strike = strike_slip * t * t\n"
                                 "out def slip_dip = dip_slip * t\n"),
       "test");
   CHECK(script->cumulative());
@@ -121,7 +122,8 @@ TEST_CASE("The slip of a script imposes its increment over each sub-step, rotate
 TEST_CASE("The slip rate of a script is imposed as it is given at the end of a sub-step") {
   using namespace sliprate;
   const auto script = std::make_shared<const SlipRateScript>(
-      expr::compileSderivModule("out def slip_rate_strike = 2.0 * t + dt\n"
+      expr::compileSderivModule("in t, dt, x, sim\n"
+                                "out def slip_rate_strike = 2.0 * t + dt\n"
                                 "out def slip_rate_dip = x * sim\n"),
       "test");
   CHECK(!script->cumulative());
@@ -156,6 +158,7 @@ TEST_CASE("The slip of a script adds up over the sub-steps, and agrees with FL 3
   // the cumulative slip of FL 34: the smooth step of the Gaussian source time function
   const auto script = std::make_shared<const SlipRateScript>(
       expr::compileSderivModule(
+          "in strike_slip, t, rupture_onset, rupture_rise_time, dip_slip\n"
           "def tau = t - rupture_onset\n"
           "def ramp = exp((tau - rupture_rise_time) * (tau - rupture_rise_time) / "
           "(tau * (tau - 2.0 * rupture_rise_time)))\n"
@@ -226,11 +229,12 @@ TEST_CASE("A slip rate script that cannot be used says why") {
                     std::invalid_argument);
   };
   // one direction only
-  rejects("out def slip_strike = t\n");
+  rejects("in t\nout def slip_strike = t\n");
   // the slip along one direction, the rate along the other
-  rejects("out def slip_strike = t\nout def slip_rate_dip = 1.0\n");
+  rejects("in t\nout def slip_strike = t\nout def slip_rate_dip = 1.0\n");
   // something else
-  rejects("out def slip_strike = t\nout def slip_dip = t\nout def other = 1.0\n");
+  rejects("in t\n"
+          "out def slip_strike = t\nout def slip_dip = t\nout def other = 1.0\n");
   // state
   rejects("state s = 0.0\nout def s = s + 1.0\nout def slip_strike = s\nout def slip_dip = s\n");
 }

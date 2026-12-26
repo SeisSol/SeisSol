@@ -44,9 +44,8 @@ class NonlinearDirichlet {
   /// parameters `parameters`, integrated over a step with `timePoints` points. A script that cannot
   /// be used is a configuration error.
   ///
-  /// In a run of several configurations, `inputs` are the quantities of all of them, which an
-  /// sderiv module reads as the inner state (expr::SderivOptions::inputs) -- the quantities if
-  /// empty -- and `filter` restricts the program to the configuration at hand (see ScriptScope).
+  /// In a run of several configurations, `filter` restricts the program to the one at hand (see
+  /// ScriptScope).
   /// The integrals compute in `computeType` (expr::stepComputeType()); without `onHost`, the one
   /// for the host is a program only (GhostStateIntegral), for a run that evaluates the boundary on
   /// a device only.
@@ -54,13 +53,11 @@ class NonlinearDirichlet {
                      std::vector<std::string> quantities,
                      std::vector<std::string> parameters,
                      std::size_t timePoints,
-                     const std::vector<std::string>& inputs = {},
                      const ProgramFilter& filter = {},
                      expr::ComputeType computeType = expr::ComputeType::F64,
                      bool onHost = true);
 
-  /// The condition of a program, which `name` names in messages; from sderiv, it is compiled with
-  /// the quantities as its inputs (expr::SderivOptions::inputs). Throws std::invalid_argument for a
+  /// The condition of a program, which `name` names in messages. Throws std::invalid_argument for a
   /// program that cannot be used.
   NonlinearDirichlet(const expr::Program& program,
                      const std::string& name,

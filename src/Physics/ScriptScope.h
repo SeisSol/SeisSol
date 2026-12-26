@@ -49,9 +49,9 @@ using ProgramFilter = std::function<expr::Program(const expr::Program&)>;
 /// serves them all gives and reads the names of each. In a configuration, an output is left out
 /// that is a name only other configurations of the run take, or that reads a name only other
 /// configurations provide, directly or through a state (expr::restrictProgram); the consumer takes
-/// what is left out as not given. Any other name stays, also one that no configuration knows, for
-/// the consumer to report as it does in a run of one configuration -- which therefore runs the
-/// script as it is.
+/// what is left out as not given. An input that nothing left reads goes as well. Any other name
+/// stays, also one that no configuration knows, for the consumer to report as it does in a run of
+/// one configuration -- which therefore runs the script as it is.
 class ScriptScope {
   public:
   /// The configurations `configs` of a run, which provide the inputs `provides` says, and take the
@@ -76,7 +76,7 @@ class ScriptScope {
 
   /// The reader of the script at `path` (reader::scripting::buildReader with `defaultInArgs`) for
   /// the configuration `config`: of the restricted program if the script compiles and something is
-  /// left out, else the reader as it is built.
+  /// left out -- an output, or an input that no output reads -- else the reader as it is built.
   [[nodiscard]] std::unique_ptr<reader::scripting::DataReader>
       reader(const std::string& path,
              const std::vector<std::string>& defaultInArgs,

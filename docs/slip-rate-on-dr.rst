@@ -81,12 +81,13 @@ FL=34, for instance, as a script:
 .. code-block:: text
 
    # gaussian.sderiv: the smooth step of the Gaussian source time function
+   in t, strike_slip, dip_slip, rupture_onset, rupture_rise_time
    def tau = t - rupture_onset
    def ramp = exp((tau - rupture_rise_time) * (tau - rupture_rise_time) /
                   (tau * (tau - 2.0 * rupture_rise_time)))
    def smooth = if tau <= 0.0 then 0.0 else if tau < rupture_rise_time then ramp else 1.0
-   out def slip_strike = strike_slip * smooth
-   out def slip_dip = dip_slip * smooth
+   out slip_strike = strike_slip * smooth
+   out slip_dip = dip_slip * smooth
 
 .. code-block:: lua
 

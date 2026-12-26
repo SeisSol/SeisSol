@@ -47,11 +47,7 @@ void checkAgainstHost(const std::string& source, bool readsInner, bool zeroOther
   auto components = model::stateNames<model::MaterialOf<Cfg>>();
   components.resize(Batch::Columns);
   const auto parameters = model::scriptParameterNames<model::MaterialOf<Cfg>>();
-  expr::SderivOptions options;
-  if (readsInner) {
-    options.inputs.insert(components.begin(), components.end());
-  }
-  const auto program = expr::compileSderivModule(source, options);
+  const auto program = expr::compileSderivModule(source);
   const physics::GhostStateIntegral integral(program,
                                              "test",
                                              components,
@@ -159,22 +155,25 @@ TEST_CASE("GhostStateBatch: the faces of a batch in one kernel, as the host does
   const auto& last = components[kernels::GhostStateBatch<Cfg, false>::Columns - 1];
 
   SUBCASE("the analytical boundary: the nodes, the time, sim and the material") {
-    checkAgainstHost<false>("out def " + last + " = x * t + rho + sim\nout def " + first +
-                                " = y * y - z * t * t\n",
+    checkAgainstHost<false>("in x, y, z, t, rho, sim\nout " + last + " = x * t + rho + sim\nout " +
+                                first + " = y * y - z * t * t\n",
                             false);
   }
   SUBCASE("the analytical boundary, which writes zero where the script gives nothing") {
-    checkAgainstHost<false>("out def " + last + " = x * t + rho + sim\n", false, true);
+    checkAgainstHost<false>(
+        "in x, t, rho, sim\nout " + last + " = x * t + rho + sim\n", false, true);
   }
   SUBCASE("the nonlinear Dirichlet boundary: the state inside at the time points") {
-    checkAgainstHost<false>("out def " + first + " = -2.0 * " + first + " + x * t\nout def " +
-                                last + " = " + last + " * " + first + "\n",
+    checkAgainstHost<false>("in x, t, " + first + ", " + last + "\nout " + first + " = -2.0 * " +
+                                first + " + x * t\nout " + last + " = " + last + " * " + first +
+                                "\n",
                             true);
   }
   SUBCASE("the same in the face-aligned basis") {
     const auto& lastAligned = components[kernels::GhostStateBatch<Cfg, true>::Columns - 1];
-    checkAgainstHost<true>("out def " + first + " = -" + first + " * rho\nout def " + lastAligned +
-                               " = " + lastAligned + " + z\n",
+    checkAgainstHost<true>("in z, rho, " + first + ", " + lastAligned + "\nout " + first + " = -" +
+                               first + " * rho\nout " + lastAligned + " = " + lastAligned +
+                               " + z\n",
                            true);
   }
 }

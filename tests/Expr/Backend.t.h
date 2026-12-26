@@ -113,7 +113,7 @@ class LinearRampGrid final : public df::Grid {
 TEST_SUITE("ExprBackend") {
 
   TEST_CASE("a pointwise program runs end to end") {
-    const Program program = compileSderiv("x * 2.0 + y", "out");
+    const Program program = compileSderivModule("in x, y\nout u = x * 2.0 + y\n");
     constexpr std::size_t NumPoints = 8;
 
     std::vector<double> x(NumPoints);
@@ -127,7 +127,7 @@ TEST_SUITE("ExprBackend") {
     DataTable table(NumPoints);
     table.bindView<double>("x", Direction::In, x.data());
     table.bindView<double>("y", Direction::In, y.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     df::GridStore store;
@@ -143,11 +143,11 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("a grid lookup reaches the sampler and skips the other components") {
-    const Program program = compileSderiv(
+    const Program program = compileSderivModule(
+        "in x, y, z\n"
         "dataset m (kind = \"asagi\", path = \"ramp.nc\", components = (\"a\", \"b\"), "
         "interpolation = \"linear\")\n"
-        "m.b(x, y, z)",
-        "out");
+        "out u = m.b(x, y, z)\n");
     REQUIRE(program.grids().size() == 1);
     constexpr std::size_t NumPoints = 5;
 
@@ -160,7 +160,7 @@ TEST_SUITE("ExprBackend") {
     table.bindViewConst<double>("x", Direction::In, x.data());
     table.bindViewConst<double>("y", Direction::In, y.data());
     table.bindViewConst<double>("z", Direction::In, z.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     df::GridStore store;
@@ -179,10 +179,11 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("a grid lookup works from the f32 compute path") {
-    Program program = compileSderiv("dataset m (kind = \"asagi\", path = \"ramp.nc\", components = "
-                                    "(\"a\", \"b\"), interpolation = \"linear\")\n"
-                                    "m.a(x, y, z)",
-                                    "out");
+    Program program = compileSderivModule(
+        "in x, y, z\n"
+        "dataset m (kind = \"asagi\", path = \"ramp.nc\", components = (\"a\", \"b\"), "
+        "interpolation = \"linear\")\n"
+        "out u = m.a(x, y, z)\n");
     program.setComputeType(ComputeType::F32);
     constexpr std::size_t NumPoints = 4;
 
@@ -195,7 +196,7 @@ TEST_SUITE("ExprBackend") {
     table.bindViewConst<double>("x", Direction::In, x.data());
     table.bindViewConst<double>("y", Direction::In, y.data());
     table.bindViewConst<double>("z", Direction::In, z.data());
-    table.bindView<float>("out", Direction::Out, out.data());
+    table.bindView<float>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     df::GridStore store;
@@ -214,10 +215,11 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("a record counts where a grid is sampled beyond its volume, and samples two") {
-    const Program program =
-        compileSderivModule("dataset m (kind = \"asagi\", path = \"ramp.nc\", components = (\"a\", "
-                            "\"b\"), interpolation = \"linear\")\nout def v = m.a(x, y, z)\n",
-                            SderivOptions{});
+    const Program program = compileSderivModule(
+        "in x, y, z\n"
+        "dataset m (kind = \"asagi\", path = \"ramp.nc\", components = (\"a\", \"b\"), "
+        "interpolation = \"linear\")\n"
+        "out def v = m.a(x, y, z)\n");
     constexpr std::size_t NumPoints = 100;
     // x from -2 to 9 over a volume from 0 to 7, and one z that is NaN
     std::vector<double> x(NumPoints);
@@ -284,7 +286,7 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("a partitioned point set lands back on the right points") {
-    const Program program = compileSderiv("x + group", "out");
+    const Program program = compileSderivModule("in x, group\nout u = x + group\n");
     constexpr std::size_t NumPoints = 6;
 
     const std::vector<double> x = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
@@ -294,7 +296,7 @@ TEST_SUITE("ExprBackend") {
     DataTable table(NumPoints);
     table.bindViewConst<double>("x", Direction::In, x.data());
     table.bindViewConst<std::int32_t>("group", Direction::In, group.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     REQUIRE(binding.groupRanges().size() == 3);
@@ -311,7 +313,7 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("hoisting is applied and survives across run() calls") {
-    const Program program = compileSderiv("sqrt(x) * y", "out");
+    const Program program = compileSderivModule("in x, y\nout u = sqrt(x) * y\n");
     constexpr std::size_t NumPoints = 4;
 
     const std::vector<double> x = {4.0, 9.0, 16.0, 25.0};
@@ -321,7 +323,7 @@ TEST_SUITE("ExprBackend") {
     DataTable table(NumPoints);
     table.bindViewConst<double>("x", Direction::In, x.data());
     table.bindView<double>("y", Direction::In, y.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     df::GridStore store;
@@ -353,13 +355,13 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("an unimplemented backend falls back rather than returning null") {
-    const Program program = compileSderiv("x + 1.0", "out");
+    const Program program = compileSderivModule("in x\nout u = x + 1.0\n");
     std::vector<double> x = {1.0, 2.0};
     std::vector<double> out(2, 0.0);
 
     DataTable table(2);
     table.bindView<double>("x", Direction::In, x.data());
-    table.bindView<double>("out", Direction::Out, out.data());
+    table.bindView<double>("u", Direction::Out, out.data());
 
     Binding binding = Binding::bind(program, table);
     df::GridStore store;
@@ -384,7 +386,7 @@ TEST_SUITE("ExprBackend") {
     // compute capability for NVRTC and a nonsense -march= for a host compiler.
     // Passing it across a fallback made the CPU kernel fail to compile and drop
     // another level, silently.
-    const Program program = compileSderivModule("out def u = x * 3.0\n");
+    const Program program = compileSderivModule("in x\nout def u = x * 3.0\n");
     std::vector<double> x = {1.0, 2.0};
     std::vector<double> out(2, 0.0);
 
@@ -413,6 +415,7 @@ TEST_SUITE("ExprBackend") {
     // numerical paths, or the element-wise call site would silently drift from
     // the dense one.
     const Program program = compileSderivModule(
+        "in x, y, z, group\n"
         "def a = x*x + y*y\nout def u = a + z*group\nout def v = a - z\nout def w = a*z\n");
     constexpr std::size_t Nodes = 9;
 
@@ -484,7 +487,7 @@ TEST_SUITE("ExprBackend") {
   }
 
   TEST_CASE("a computed column makes a binding unaddressable") {
-    const Program program = compileSderivModule("out def u = x + group\n");
+    const Program program = compileSderivModule("in x, group\nout def u = x + group\n");
     std::vector<double> x = {1.0, 2.0};
     std::vector<double> out(2, 0.0);
 

@@ -11,7 +11,6 @@
 #include "Expr/Binding.h"
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
-#include "Expr/SderivFrontend.h"
 #include "Physics/GhostState.h"
 #include "Physics/ScriptScope.h"
 #include "Reader/Datafield/Grid.h"
@@ -76,17 +75,12 @@ NonlinearDirichlet::NonlinearDirichlet(const std::string& path,
                                        std::vector<std::string> quantities,
                                        std::vector<std::string> parameters,
                                        std::size_t timePoints,
-                                       const std::vector<std::string>& inputs,
                                        const ProgramFilter& filter,
                                        expr::ComputeType computeType,
                                        bool onHost)
     : name_(path), quantities_(std::move(quantities)), parameters_(std::move(parameters)) {
-  // in sderiv, a quantity reads the inner state also next to the definition of its ghost value
-  expr::SderivOptions options;
-  const auto& innerState = inputs.empty() ? quantities_ : inputs;
-  options.inputs.insert(innerState.begin(), innerState.end());
   std::string reason;
-  const auto program = reader::scripting::buildProgram(path, &reason, options);
+  const auto program = reader::scripting::buildProgram(path, &reason);
   if (!program.has_value()) {
     logError() << "The nonlinear Dirichlet boundary" << path
                << "has to be a script that compiles, an sderiv module or a Lua model that "

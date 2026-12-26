@@ -80,6 +80,7 @@ TEST_SUITE("ExprTypes") {
 
   TEST_CASE("conversions and typed states parse, and type the program") {
     const Program program = compileSderivModule(
+        "in x\n"
         "state f64 s = 0.0\nout def s = s + f64(x) * 2.0\nout def u = real(s) * x\n");
     REQUIRE(program.state().size() == 1);
     CHECK(program.state()[0].type == ValueType::F64);
@@ -102,7 +103,7 @@ TEST_SUITE("ExprTypes") {
   }
 
   TEST_CASE("a program without conversions moves its data in its compute type") {
-    Program program = compileSderivModule("state s = 0.0\nout def s = s + x\n");
+    Program program = compileSderivModule("in x\nstate s = 0.0\nout def s = s + x\n");
     program.setComputeType(ComputeType::F32);
     CHECK(dataType(program) == ComputeType::F32);
     const LoweredProgram lowered = lower(program);
@@ -116,7 +117,8 @@ TEST_SUITE("ExprTypes") {
   TEST_CASE("typing a program without conversions keeps the order of its values") {
     // so that the lowering emits the same instructions as before there were types: a device kernel
     // that contracts into fused multiply-adds would round otherwise where its source changed
-    const Program program = compileSderivModule("def a = x * x + t\ndef b = sin(a) * 2.0 + a\nout "
+    const Program program = compileSderivModule("in x, t\n"
+                                                "def a = x * x + t\ndef b = sin(a) * 2.0 + a\nout "
                                                 "def u = b * b - a\nout def v = a + 1.0\n");
     const Program result = typed(program);
     const auto sequence = [](const Program& p) {
@@ -148,21 +150,22 @@ TEST_SUITE("ExprTypes") {
   }
 
   TEST_CASE("operands of different types are an error, literals take the type they meet") {
-    CHECK(errorOf("out def u = f64(x) * x\n").find("are f64 and real") != std::string::npos);
-    CHECK(errorOf("out def u = f64(x) * 2.0 + 1.0\n").empty());
-    CHECK(errorOf("out def u = real(f64(x) * 2.0) + x\n").empty());
+    CHECK(errorOf("in x\nout def u = f64(x) * x\n").find("are f64 and real") != std::string::npos);
+    CHECK(errorOf("in x\nout def u = f64(x) * 2.0 + 1.0\n").empty());
+    CHECK(errorOf("in x\nout def u = real(f64(x) * 2.0) + x\n").empty());
     // also a condition: no implicit conversion
-    CHECK(errorOf("out def u = select(lt(f64(x), 1.0), x, 2.0)\n").find("are f64 and real") !=
+    CHECK(errorOf("in x\nout def u = select(lt(f64(x), 1.0), x, 2.0)\n").find("are f64 and real") !=
           std::string::npos);
-    CHECK(errorOf("out def u = select(real(lt(f64(x), 1.0)), x, 2.0)\n").empty());
-    CHECK(errorOf("state f64 s = 0.0\nout def s = x\n").find("the state `s` is f64") !=
+    CHECK(errorOf("in x\nout def u = select(real(lt(f64(x), 1.0)), x, 2.0)\n").empty());
+    CHECK(errorOf("in x\nstate f64 s = 0.0\nout def s = x\n").find("the state `s` is f64") !=
           std::string::npos);
     CHECK(errorOf("state f16 s = 0.0\nout def s = s\n").find("no type of a state") !=
           std::string::npos);
     // a definition of the name of a conversion is read where the name is, the conversion called
-    CHECK(errorOf("def f64 = x\nout def u = real(f64(f64))\n").empty());
-    CHECK(errorOf("def f64(v) = v\nout def u = f64(x)\n").find("function") != std::string::npos);
-    CHECK(errorOf("out def u = f64(x, x)\n").find("takes 1 argument") != std::string::npos);
+    CHECK(errorOf("in x\ndef f64 = x\nout def u = real(f64(f64))\n").empty());
+    CHECK(errorOf("in x\ndef f64(v) = v\nout def u = f64(x)\n").find("function") !=
+          std::string::npos);
+    CHECK(errorOf("in x\nout def u = f64(x, x)\n").find("takes 1 argument") != std::string::npos);
   }
 
   TEST_CASE("binary64 where the script asks for it, in a program of binary32") {
@@ -172,7 +175,7 @@ TEST_SUITE("ExprTypes") {
     for (const auto backend : {BackendKind::Interpreter, BackendKind::RtcCpu}) {
       CAPTURE(static_cast<int>(backend));
       std::vector<double> out;
-      const bool ran = evaluate("out def d = f64(t) - f64(x)\nout def e = t - x\n",
+      const bool ran = evaluate("in t, x\nout def d = f64(t) - f64(x)\nout def e = t - x\n",
                                 ComputeType::F32,
                                 x,
                                 t,
@@ -199,16 +202,20 @@ TEST_SUITE("ExprTypes") {
       CAPTURE(static_cast<int>(backend));
       std::vector<double> wide;
       std::vector<double> narrow;
-      const bool ran =
-          evaluate("state f64 s = 0.0\nout def s = s + f64(x)\n",
-                   ComputeType::F32,
-                   x,
-                   t,
-                   10,
-                   backend,
-                   wide) &&
-          evaluate(
-              "state s = 0.0\nout def s = s + x\n", ComputeType::F32, x, t, 10, backend, narrow);
+      const bool ran = evaluate("in x\nstate f64 s = 0.0\nout def s = s + f64(x)\n",
+                                ComputeType::F32,
+                                x,
+                                t,
+                                10,
+                                backend,
+                                wide) &&
+                       evaluate("in x\nstate s = 0.0\nout def s = s + x\n",
+                                ComputeType::F32,
+                                x,
+                                t,
+                                10,
+                                backend,
+                                narrow);
       if (!ran) {
         WARN_MESSAGE(ran, "the backend fell back");
         continue;
@@ -230,10 +237,13 @@ TEST_SUITE("ExprTypes") {
   TEST_CASE("the compiled kernel computes each type as the interpreter does, bit for bit") {
     const std::vector<std::string> sources = {
         // binary64 in a program of binary32, also through the maths library
+        "in t, x\n"
         "out def u = real(sin(f64(t)) * f64(x) + exp(f64(x) / 1e3))\nout def v = sin(t) * x\n",
         // binary32 in a program of binary64
+        "in x, t\n"
         "out def u = real(f32(x) * f32(t) - sqrt(abs(f32(x))))\nout def v = x * t\n",
         // a deep chain through the maths library, in the shape of a tile
+        "in x\n"
         "def a0 = asinh(f64(x))\ndef a1 = asinh(a0 + a0 * a0)\ndef a2 = asinh(a1 + a1 * a0)\n"
         "def a3 = asinh(a2 + a2 * a1)\ndef a4 = asinh(a3 + a3 * a2)\ndef a5 = asinh(a4 + a4 * a3)\n"
         "def a6 = asinh(a5 + a5 * a4)\ndef a7 = asinh(a6 + a6 * a5)\ndef a8 = asinh(a7 + a7 * a6)\n"

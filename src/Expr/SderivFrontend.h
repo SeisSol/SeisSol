@@ -20,18 +20,15 @@
 // reach for; Lua stays for the models that already exist and for the ones that
 // genuinely need a general-purpose language.
 //
-// Two things also fall out for free. The input signature is exact with no
-// declaration at all -- every unresolved name that is not a constant, builtin,
-// def, let or dataset component IS an input channel, so there is no counterpart to
-// M.input_parameters and no lua_getlocal trick. And `select`, `lt`, `le`, `eq`,
-// `land`, `lor`, `lnot` are ordinary builtins spelled exactly as on the Lua
-// side, so a model can be transliterated between the two without renaming.
+// `select`, `lt`, `le`, `eq`, `land`, `lor`, `lnot` are ordinary builtins spelled
+// exactly as on the Lua side, so a model can be transliterated between the two
+// without renaming.
 //
 // GRAMMAR (deltas against the derived-output frontend marked +):
 //
-//   + program    := { metadecl } { definition | spread | named | typedecl | importdecl |
-//   datasetdecl |
-//                     statedecl | nextdecl | inputdecl | check } ( expr | ) EOF
+//   + program    := { metadecl } { inputdecl | definition | spread | named | typedecl |
+//                     importdecl | datasetdecl | statedecl | nextdecl | check } EOF
+//   + inputdecl  := 'in' NAME [ ':' type ] { ',' NAME [ ':' type ] }
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
 //   + definition := [ 'out' ] 'def' NAME [ '(' param { ',' param } ')' ] [ ':' type ] '=' expr
 //   + param      := NAME [ ':' type ]
@@ -45,8 +42,6 @@
 //                    // defaults ("z", "clamp")
 //   + statedecl  := 'state' [ TYPE ] NAME '=' expr    // numbers the program fixes
 //   + check      := 'check' expr ',' STR    // a condition every point meets (Program::checks())
-//   + inputdecl  := 'in' NAME { ',' NAME }   // the inputs, in their order; then there are no
-//   others
 //   + nextdecl   := 'next' NAME '=' expr     // the next value of a state, as 'def' NAME '=' expr
 //   + named      := 'out' NAME '=' expr      // an output, which is no definition
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
@@ -61,6 +56,16 @@
 //     primary    := NUM | NAME [ '(' args ')' ] | NAME '.' NAME '(' args ')' | '(' expr ')'
 //                 | '{' NAME '=' expr { ',' NAME '=' expr } '}' | '[' expr { ',' expr } ']'
 //                 | '[' expr 'for' NAME 'in' expr ']'
+//
+// The declarations stand in any order, but for the meta lines, which come first.
+//
+// INPUTS are declared: `in x, y, t` names what the module reads of the point, and `in material :
+// elastic` a record of numbers, whose fields are inputs of their names -- the names the consumer
+// supplies the parameters of its material by. The inputs of the program are those, in their order,
+// whether anything reads them or not. A name that is nothing is an error, which says every name the
+// module does not declare; it is one in every definition, also in those nothing reads and in the
+// modules it imports. So a name misspelt is found where it is written, and not as an input the
+// consumer does not know.
 //
 // RECORDS AND ARRAYS. A value is a number, a record of named values ({rho = 2600, mu = 1e10}),
 // or an array of values ([x, y, z]); a matrix is an array of arrays. `p.rho` is a field, `a[0]` an
@@ -82,10 +87,8 @@
 // those fields (a field without a type is a number), `number[3]` an array of 3 numbers. The
 // materials of SeisSol are types of their parameters (registerRecordType()). `e : t` is e as a
 // value of t: checked, and of the fields of t, in its order -- a record may have more, which it
-// leaves out. A definition, its parameters and an output (`out e : elastic`) may give a type.
-// `material` is the material of the point: `material.rho` reads the input rho, `material : t` the
-// inputs of the fields of t -- the names the consumer supplies the parameters of its material by.
-// None of it reaches the program: types are checked and resolved here.
+// leaves out. An input, a definition, its parameters and an output (`out e : elastic`) may give a
+// type. None of it reaches the program: types are checked and resolved here.
 //
 // IMPORT. `import stress` imports a module of the library (SderivLibrary.h), `import "lib.sderiv"
 // as lib` a file, relative to the importing one; its definitions and types are read qualified,
@@ -130,26 +133,22 @@
 //     out def peak = select(fresh, v, max(peak, v))
 //     def last = window
 //
-// INPUTS A CONSUMER NAMES (SderivOptions::inputs) read the input of that name wherever they are
-// referenced, as a state reads its previous value, also where a definition of the same name is in
-// scope; that definition only gives the output of the name. So a module may map a state onto the
-// next one name by name, the inner state of a boundary onto its ghost state, say, as one parallel
+// A NAME IS OF ONE THING in a module: an input, a state, a definition, a dataset or an imported
+// module. The outputs have names of their own: `out v1 = e` makes no definition, so it may have
+// the name of an input, which every expression reads. So a module may map a state onto the next one
+// name by name, the inner state of a boundary onto its ghost state, say, as one parallel
 // assignment:
 //
-//     out def v1 = -v1
-//     out def s_xy = s_xy + 0.1 * v1      # v1 is the input here too
+//     in v1, s_xy
+//     out v1 = -v1
+//     out s_xy = s_xy + 0.1 * v1      # v1 is the input here too
 //
-// Otherwise a definition that reads itself, directly or through others, is an error.
-//
-// A module is EITHER a trailing expression, whose name the caller supplies via
-// compileSderiv(source, name), OR one or more `out def`s -- never both, because
-// then it would be open which one is "the" output.
+// A definition that reads itself, directly or through others, is an error.
 //
 // EVERY CORE FILE IS A MODULE TOO (Core.h): without its header, it reads here as the same program.
 // So this language has the declarations of the core format -- `in`, `next`, `out v = e`, `meta`
-// and names in backquotes, which are never keywords -- and the same reserved words. A module that
-// declares its inputs with `in` has those, in their order, whether it reads them or not, and no
-// others: a name it does not declare is an error, not an input. What a module declares comes before
+// and names in backquotes, which are never keywords -- and the same reserved words. What a module
+// declares comes before
 // what the language has: an input or a definition `pi` is read where its name is, not the
 // constant; a definition without parameters is read where its name is, and a call of its name is
 // the function of that name -- `def max = x` and `max(max, 2)`, as the core format, whose names of
@@ -159,7 +158,7 @@
 // lines record the provenance, which is checked as that of a core file.
 //
 // `g` IS AN INPUT, not a constant: the gravitational acceleration varies with the parameter file
-// (scaled units, say), and SeisSol gives it to every script it builds (supplyRunInputs()).
+// (scaled units, say). SeisSol gives it to every script that declares it (supplyRunInputs()).
 //
 // STRINGS ARE CONFINED TO datasetdecl. They are lexed everywhere but primary() has
 // no string case, so a string in an expression is a parse error that names the
@@ -178,7 +177,6 @@
 #include "Expr/Program.h"
 
 #include <map>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -197,40 +195,14 @@ class SderivError : public std::runtime_error {
   int position_;
 };
 
-// One source per output. The caller supplies the output names because the
-// language has no place to put them: a source is one expression, and the
-// consumer's DataTable already knows which columns it wants filled.
-struct SderivOutput {
-  std::string name;
-  std::string source;
-  reader::scripting::DataType type{reader::scripting::DataType::F64};
-};
-
-// Compile one or more sources into a single Program. All outputs share one
-// Arena, so a subexpression common to two outputs is interned once and the
-// backends see the sharing.
-//
-// Throws SderivError on any lexing, parsing, name-resolution or dataset-check
-// failure. Unlike the Lua path there is no fallback to fall back TO, so a
-// failure here is a hard configuration error and the caller should logError.
-[[nodiscard]] Program compileSderiv(const std::vector<SderivOutput>& outputs);
-
-/// Compile ONE source that names its own outputs with `out def`.
-///
-/// The form a `.sderiv` file on disk takes, and the reason it exists: the
-/// overload above takes one source PER OUTPUT, so a three-quantity material
-/// model would repeat its dataset declarations and helper definitions three times.
-/// Here the prologue is written once and every output can read the ones above
-/// it by name.
-///
-/// Throws SderivError if the source has no `out def`, or if it ends in a bare
-/// expression instead.
+/// The program of the module `source`, whose file may be a `.sderiv` file. Throws SderivError on
+/// any lexing, parsing, name-resolution or dataset-check failure. Unlike the Lua path there is no
+/// fallback to fall back TO, so a failure here is a hard configuration error and the caller should
+/// logError.
 [[nodiscard]] Program compileSderivModule(const std::string& source);
 
 /// What a consumer tells the compiler of a module beyond its source.
 struct SderivOptions {
-  /// Names that read the input of that name wherever they are referenced (see above).
-  std::set<std::string> inputs;
   /// The file the source comes from, if any: a source in the core format (Core.h) names it in its
   /// errors, and its relative dataset paths are relative to its directory.
   std::string file;
@@ -245,11 +217,8 @@ void registerRecordType(const std::string& name, const std::vector<std::string>&
 [[nodiscard]] std::map<std::string, std::vector<std::string>> recordTypes();
 
 /// The same, with `options`. A source that starts with the header `#!sderiv` is in the core format
-/// (Core.h), which declares its inputs itself; `options.inputs` does not apply to it.
+/// (Core.h).
 [[nodiscard]] Program compileSderivModule(const std::string& source, const SderivOptions& options);
-
-// Convenience for the single-output case and for tests.
-[[nodiscard]] Program compileSderiv(const std::string& source, const std::string& outputName);
 
 } // namespace seissol::expr
 

@@ -1004,7 +1004,7 @@ TEST_SUITE("ExprRtcGpu") {
     CHECK(wide.fingerprint() != layout.fingerprint());
 
     // a program without grids keeps its source
-    const Program plain = compileSderivModule("out def u = x * y\n");
+    const Program plain = compileSderivModule("in x, y\nout def u = x * y\n");
     DataTable plainTable(2);
     plainTable.bindViewConst<double>("x", Direction::In, x.data());
     plainTable.bindViewConst<double>("y", Direction::In, y.data());
@@ -1022,8 +1022,8 @@ TEST_SUITE("ExprRtcGpu") {
   TEST_CASE("the device source of a percentile is valid for every target, in either type") {
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       CAPTURE(static_cast<int>(computeType));
-      Program program =
-          compileSderivModule("out def u = percentile(abs(x) * 10.0, [x, y, -y, 0.5, -0.0])\n");
+      Program program = compileSderivModule(
+          "in x, y\nout def u = percentile(abs(x) * 10.0, [x, y, -y, 0.5, -0.0])\n");
       program.setComputeType(computeType);
       std::vector<double> x(2);
       std::vector<double> y(2);
@@ -1078,7 +1078,7 @@ TEST_SUITE("ExprRtcGpu") {
     // NVRTC has no <cmath>, so `std::sqrt` would not resolve. The maths
     // built-ins are unqualified in device code, and the substitution knows it --
     // which is why there is one expression table and not two.
-    const Program program = compileSderivModule("out def u = sqrt(x) + exp(y)\n");
+    const Program program = compileSderivModule("in x, y\nout def u = sqrt(x) + exp(y)\n");
     std::vector<double> x(2);
     std::vector<double> y(2);
     std::vector<double> u(2);
@@ -1101,7 +1101,7 @@ TEST_SUITE("ExprRtcGpu") {
     // has to be resolved at generation time. Strides are scalars read once per
     // thread; baking those would give one kernel per binding layout instead of
     // one per program, for nothing.
-    const Program program = compileSderivModule("out def u = x + 1.0\n");
+    const Program program = compileSderivModule("in x\nout def u = x + 1.0\n");
     std::vector<float> x(4);
     std::vector<double> u(4);
     DataTable table(4);
@@ -1121,7 +1121,7 @@ TEST_SUITE("ExprRtcGpu") {
   }
 
   TEST_CASE("the HIP target brings its own runtime header") {
-    const Program program = compileSderivModule("out def u = x\n");
+    const Program program = compileSderivModule("in x\nout def u = x\n");
     std::vector<double> x(2);
     std::vector<double> u(2);
     DataTable table(2);
@@ -1144,7 +1144,8 @@ TEST_SUITE("ExprRtcGpu") {
 
     SUBCASE("a grid lookup is none: the kernel samples the grid itself") {
       const Program program =
-          compileSderivModule("dataset m (kind = \"asagi\", path = \"model.nc\", components = "
+          compileSderivModule("in x, y, z\n"
+                              "dataset m (kind = \"asagi\", path = \"model.nc\", components = "
                               "(\"rho\"), interpolation = \"linear\")\n"
                               "out def u = m.rho(x, y, z)\n");
       std::vector<double> y(2);
@@ -1159,7 +1160,7 @@ TEST_SUITE("ExprRtcGpu") {
     }
 
     SUBCASE("a computed column") {
-      const Program program = compileSderivModule("out def u = x + group\n");
+      const Program program = compileSderivModule("in x, group\nout def u = x + group\n");
       DataTable table(2);
       table.bindViewConst<double>("x", Direction::In, x.data());
       table.bindComputed("group", [](std::size_t) -> std::int32_t { return 1; });
@@ -1170,7 +1171,7 @@ TEST_SUITE("ExprRtcGpu") {
     }
 
     SUBCASE("a host pointer") {
-      const Program program = compileSderivModule("out def u = x + 1.0\n");
+      const Program program = compileSderivModule("in x\nout def u = x + 1.0\n");
       DataTable table(2);
       table.bindViewConst<double>("x", Direction::In, x.data());
       table.bindView<double>("u", Direction::Out, u.data());
@@ -1186,31 +1187,37 @@ TEST_SUITE("ExprRtcGpu") {
     // depends on the program, and getting the packing wrong makes the kernel
     // write nothing at all rather than crash.
     const std::vector<std::pair<const char*, const char*>> programs = {
-        {"arithmetic and powers", "out def u = (x*y)/(x*x + 1.0) + x**3.0\n"},
+        {"arithmetic and powers", "in x, y\nout def u = (x*y)/(x*x + 1.0) + x**3.0\n"},
         {"roots, exp and logs",
+         "in x\n"
          "def a = abs(x)+1.0\nout def u = sqrt(a)+exp(0.0-a)+log(a)+log2(a)+log10(a)\n"},
-        {"trigonometry", "out def u = sin(x)+cos(y)+tan(x)+atan(y)+atan2(x,y)\n"},
-        {"hyperbolics", "out def u = sinh(x/1e3)+cosh(y/1e3)+tanh(x)+erf(y)\n"},
-        {"rounding and sign", "out def u = floor(x)+ceil(y)+round(x)+sign(y)+abs(x)\n"},
-        {"min, max, mod", "out def u = min(x,y)+max(x,y)+mod(x,3.0)\n"},
+        {"trigonometry", "in x, y\nout def u = sin(x)+cos(y)+tan(x)+atan(y)+atan2(x,y)\n"},
+        {"hyperbolics", "in x, y\nout def u = sinh(x/1e3)+cosh(y/1e3)+tanh(x)+erf(y)\n"},
+        {"rounding and sign", "in x, y\nout def u = floor(x)+ceil(y)+round(x)+sign(y)+abs(x)\n"},
+        {"min, max, mod", "in x, y\nout def u = min(x,y)+max(x,y)+mod(x,3.0)\n"},
         {"comparisons and select",
+         "in x, y\n"
          "out def u = select(land(lt(x,y), ge(y,x)), x, y) + select(lnot(eq(x,y)),1.0,2.0)\n"},
-        {"several outputs", "def a = x*y\nout def u = a\nout def v = a - x\n"},
-        {"a shared subexpression", "def a = sqrt(abs(x))\nout def u = a+a*a+a*a*a\n"},
+        {"several outputs", "in x, y\ndef a = x*y\nout def u = a\nout def v = a - x\n"},
+        {"a shared subexpression", "in x\ndef a = sqrt(abs(x))\nout def u = a+a*a+a*a*a\n"},
         {"binary32 in a program of binary64",
+         "in x, y\n"
          "def a = f32(x) * f32(y) - sqrt(abs(f32(x))) + sin(f32(y)) + exp(f32(x) / 1e3)\n"
          "out def u = real(a) + x\nout def v = f32(y) * 2.0\n"},
         {"a negative zero and the infinities as constants",
+         "in x, y\n"
          "out def u = x * -0.0\nout def v = select(lt(x, y), inf, -inf) + y\n"},
         {"percentiles",
+         "in x, y\n"
          "out def u = median(x, y, x * y, 0.5) + percentile(30, [x, y, x - y, 2.0, -0.0])\n"
          "out def v = percentile(min(abs(x), 10.0) * 10.0, y, -y, 0.0, -0.0)\n"},
         {"branches of selects, nested, and an else",
+         "in x, y\n"
          "def c = lt(x, 0.0)\n"
          "def a = exp(x / 1e6) * sin(y) + log(abs(y) + 1.0) * cos(x)\n"
          "def b = select(lt(y, 1.0), sqrt(abs(y)) * exp(y / 1e6) + atan(x), x * y)\n"
          "out def u = select(c, a, b)\nout def v = select(c, a * a, x - y)\n"},
-        {"a uniform input", "out def u = x * t + y\nout def v = t - y\n"},
+        {"a uniform input", "in x, t, y\nout def u = x * t + y\nout def v = t - y\n"},
     };
 
     bool ran = false;
@@ -1240,7 +1247,8 @@ TEST_SUITE("ExprRtcGpu") {
     // GpuLayout::indirect: the image of the fields that stay from call to call where the kernel
     // runs (host memory here), and the values of the uniform inputs, first and count by value --
     // with a state, outputs and a uniform input, over three calls
-    const Program program = compileSderivModule("state peak = -1.0\n"
+    const Program program = compileSderivModule("in x, t, y\n"
+                                                "state peak = -1.0\n"
                                                 "out def peak = max(peak, x * t)\n"
                                                 "out def u = y - t\n");
     constexpr std::size_t NumPoints = 6;
@@ -1360,7 +1368,8 @@ TEST_SUITE("ExprRtcGpu") {
     // Compiled for the host and called through GpuArguments: the state descriptors in the
     // argument block, a gathered subset of cells, and a non-zero initial value, which a state the
     // kernel kept itself could not have.
-    const Program program = compileSderivModule("state peak = -1.0\n"
+    const Program program = compileSderivModule("in x, y\n"
+                                                "state peak = -1.0\n"
                                                 "state total = 0.5\n"
                                                 "out def peak = max(peak, x)\n"
                                                 "out def ratio = total / (1.0 + abs(peak))\n"
@@ -1485,7 +1494,7 @@ TEST_SUITE("ExprRtcGpu") {
     // A contraction compiled for the host and called through GpuArguments: covers the block and
     // matrix descriptors in the argument block as well as the loop.
     Program program =
-        compileSderivModule("out def u = 2.0 * v - w * x\nout def r = sqrt(abs(v))\n");
+        compileSderivModule("in v, w, x\nout def u = 2.0 * v - w * x\nout def r = sqrt(abs(v))\n");
     constexpr std::size_t Rows = 2;
     constexpr std::size_t Cols = 3;
     constexpr std::size_t Ld = 4;
@@ -1557,7 +1566,7 @@ TEST_SUITE("ExprRtcGpu") {
   }
 
   TEST_CASE("a column per cell reaches the device kernel with its divisor and index") {
-    const Program program = compileSderivModule("out def u = x * j\n");
+    const Program program = compileSderivModule("in x, j\nout def u = x * j\n");
     constexpr std::size_t PointsPerCell = 2;
     constexpr std::size_t NumPoints = 3 * PointsPerCell;
     std::vector<double> x = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
@@ -1607,7 +1616,7 @@ TEST_SUITE("ExprRtcGpu") {
   TEST_CASE("a column per point of a cell reaches the device kernel, to read and to write") {
     // the layout of a tensor per face: three points per cell, the cells eight values apart, the
     // points two apart; read through a cell index, written in the order of the cells
-    const Program program = compileSderivModule("out def u = x * j + 1.0\n");
+    const Program program = compileSderivModule("in x, j\nout def u = x * j + 1.0\n");
     constexpr std::size_t PointsPerCell = 3;
     constexpr std::size_t Cells = 3;
     constexpr std::size_t NumPoints = Cells * PointsPerCell;
@@ -1675,7 +1684,7 @@ TEST_SUITE("ExprRtcGpu") {
     // `t` is bound as a constant and moved per call to a host variable: the device kernel takes
     // its value in the argument block, so neither the binding nor the call needs device memory.
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
-      Program program = compileSderivModule("out def u = x * t + t\n");
+      Program program = compileSderivModule("in x, t\nout def u = x * t + t\n");
       program.setComputeType(computeType);
       const bool f32 = computeType == ComputeType::F32;
       constexpr std::size_t NumPoints = 5;
@@ -1753,7 +1762,8 @@ TEST_SUITE("ExprRtcGpu") {
     // contraction, in both compute types: every form the argument block and the accessors take.
     for (const auto computeType : {ComputeType::F64, ComputeType::F32}) {
       Program program =
-          compileSderivModule("state s = 0.0\nout def s = s + v * t\nout def u = 2.0 * v - "
+          compileSderivModule("in v, t, j, x, y\n"
+                              "state s = 0.0\nout def s = s + v * t\nout def u = 2.0 * v - "
                               "j * x\nout def w = y * t\n");
       program.setComputeType(computeType);
       const auto matrix = program.internMatrix("proj", MatrixShape{2, 3, 4});
@@ -1808,7 +1818,7 @@ TEST_SUITE("ExprRtcGpu") {
     // points -- a batched contraction, say -- call the expression from inside,
     // with the interior state still in registers. Without it, fusing a
     // projection would mean teaching this generator what a GEMM is.
-    const Program program = compileSderivModule("out def u = x * 2.0\n");
+    const Program program = compileSderivModule("in x\nout def u = x * 2.0\n");
     std::vector<double> x(4);
     std::vector<double> u(4);
     DataTable table(4);
@@ -1829,7 +1839,7 @@ TEST_SUITE("ExprRtcGpu") {
     // sign, the comparisons and the constant cast to the compute type, which OpenCL C can only
     // spell as a C cast
     const Program program =
-        compileSderivModule("out def u = sqrt(x) + select(lt(y, 0.5), sign(y), y)\n");
+        compileSderivModule("in x, y\nout def u = sqrt(x) + select(lt(y, 0.5), sign(y), y)\n");
     std::vector<double> x(2);
     std::vector<double> y(2);
     std::vector<double> u(2);
@@ -1871,7 +1881,7 @@ TEST_SUITE("ExprRtcGpu") {
   }
 
   TEST_CASE("both argument views come from one packing") {
-    const Program program = compileSderivModule("out def u = x + y\n");
+    const Program program = compileSderivModule("in x, y\nout def u = x + y\n");
     std::vector<double> x = {1.0};
     std::vector<double> y = {2.0};
     std::vector<double> u = {0.0};

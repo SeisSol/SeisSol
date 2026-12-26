@@ -81,7 +81,7 @@ inline std::vector<double> ghostOf(const physics::NonlinearDirichlet& condition,
 
 TEST_CASE("NonlinearDirichlet: the ghost state is a function of the inner state" *
           doctest::test_suite("physics")) {
-  // v1 is 7 (-7) inside, s_xy 4 (-4); the script reads the inner v1 next to its own definition
+  // v1 is 7 (-7) inside, s_xy 4 (-4); the script reads the inner v1 next to its output v1
   const auto check = [](const physics::NonlinearDirichlet& condition) {
     CHECK(!condition.faceAligned());
     const auto ghost = ghostOf(condition);
@@ -99,9 +99,10 @@ TEST_CASE("NonlinearDirichlet: the ghost state is a function of the inner state"
   };
 
   const ScriptFile sderiv("ghost.sderiv",
-                          "out def v1 = -v1\n"
-                          "out def s_xy = s_xy + 0.5 * v1 * v1 + x\n"
-                          "out def v2 = t * rho + sim + mu + lambda\n");
+                          "in x, t, sim, material : {rho, mu, lambda}, v1, s_xy\n"
+                          "out v1 = -v1\n"
+                          "out s_xy = s_xy + 0.5 * v1 * v1 + x\n"
+                          "out v2 = t * material.rho + sim + material.mu + material.lambda\n");
   check(physics::NonlinearDirichlet("sderiv:" + sderiv.path(), Quantities, Parameters, 1));
 
   const ScriptFile lua("ghost.lua",
@@ -116,7 +117,7 @@ TEST_CASE("NonlinearDirichlet: the ghost state is a function of the inner state"
 
 TEST_CASE("NonlinearDirichlet: the frame states the condition in the face-aligned basis" *
           doctest::test_suite("physics")) {
-  const ScriptFile script("wall.sderiv", "out def frame = 1.0\nout def v1 = -v1\n");
+  const ScriptFile script("wall.sderiv", "in v1\nout frame = 1.0\nout v1 = -v1\n");
   const physics::NonlinearDirichlet condition("sderiv:" + script.path(), Quantities, Parameters, 1);
   CHECK(condition.faceAligned());
   CHECK(ghostOf(condition)[6 * 2 + 0] == -7.0);
@@ -126,7 +127,8 @@ TEST_CASE("NonlinearDirichlet: the script reads every parameter of the material"
           doctest::test_suite("physics")) {
   // the parameters of a poroelastic material, by name; the values in that order
   const std::vector<std::string> parameters{"rho", "porosity", "viscosity"};
-  const ScriptFile script("poro.sderiv", "out def v1 = porosity * v1 + viscosity\n");
+  const ScriptFile script("poro.sderiv",
+                          "in v1, porosity, viscosity\nout v1 = porosity * v1 + viscosity\n");
   const physics::NonlinearDirichlet condition("sderiv:" + script.path(), Quantities, parameters, 1);
   const auto ghost = ghostOf(condition, {1000.0, 0.25, 2.0});
   CHECK(ghost[6 * 2 + 0] == doctest::Approx(0.25 * 7.0 + 2.0));
@@ -136,31 +138,26 @@ TEST_CASE("NonlinearDirichlet: the script reads every parameter of the material"
 TEST_CASE("NonlinearDirichlet: a script that cannot be a boundary condition says why" *
           doctest::test_suite("physics")) {
   const auto rejects = [](const std::string& source) {
-    expr::SderivOptions options;
-    options.inputs.insert(Quantities.begin(), Quantities.end());
-    CHECK_THROWS_AS(
-        physics::NonlinearDirichlet(
-            expr::compileSderivModule(source, options), "test", Quantities, Parameters, 1),
-        std::invalid_argument);
+    const auto program = expr::compileSderivModule(source);
+    CHECK_THROWS_AS(physics::NonlinearDirichlet(program, "test", Quantities, Parameters, 1),
+                    std::invalid_argument);
   };
   // a name that is no quantity
-  rejects("out def v4 = v1\n");
+  rejects("in v1\nout def v4 = v1\n");
   // an input the boundary does not have, also a parameter of another material
-  rejects("out def v1 = pressure\n");
-  rejects("out def v1 = porosity * v1\n");
+  rejects("in pressure\nout def v1 = pressure\n");
+  rejects("in v1, porosity\nout v1 = porosity * v1\n");
   // a frame that varies, or is neither 0 nor 1
-  rejects("out def frame = select(lt(x, 0.0), 1.0, 0.0)\nout def v1 = -v1\n");
-  rejects("out def frame = 2.0\nout def v1 = -v1\n");
+  rejects("in x, v1\nout frame = select(lt(x, 0.0), 1.0, 0.0)\nout v1 = -v1\n");
+  rejects("in v1\nout frame = 2.0\nout v1 = -v1\n");
   // state
-  rejects("state s = 0.0\nout def s = s + v1\nout def v1 = s\n");
+  rejects("in v1\nstate s = 0.0\nnext s = s + v1\nout v1 = s\n");
 }
 
 TEST_CASE("GhostStateIntegral: the script integrated over the time points of a step" *
           doctest::test_suite("physics")) {
-  expr::SderivOptions options;
-  options.inputs.insert("v2");
   const auto program = expr::compileSderivModule(
-      "out def v1 = t * t * x\nout def v2 = -v2\nout def s_xx = sim\n", options);
+      "in x, t, sim, v2\nout v1 = t * t * x\nout v2 = -v2\nout s_xx = sim\n");
   // s_xx is not asked for; v3 is no inner component, and the script does not give it
   const physics::GhostStateIntegral integral(program,
                                              "test",
@@ -208,7 +205,7 @@ TEST_CASE("GhostStateIntegral: the record of its first call names the points by 
       std::filesystem::temp_directory_path() /
       ("seissol-test-ghost-records-" + std::to_string(std::random_device{}()));
   expr::setRecordDirectory(directory.string(), {"build = the test"});
-  const auto program = expr::compileSderivModule("out def v1 = t * x + 0.25\n", {});
+  const auto program = expr::compileSderivModule("in t, x\nout def v1 = t * x + 0.25\n");
   const physics::GhostStateIntegral integral(
       program, "test", {"v1"}, {}, Parameters, physics::GhostStateIntegral::Missing::Zero, 2);
   const std::array<double, 3> parameters{1.0, 1.0, 1.0};
@@ -244,9 +241,7 @@ TEST_CASE("GhostStateIntegral: a quantity the script does not give is the integr
   // integrated state of the cell; the quadrature is exact for the Taylor series of the state, so
   // that is what the host computes (Missing::Inner)
   constexpr std::size_t TimePoints = 3;
-  expr::SderivOptions options;
-  options.inputs.insert(Quantities.begin(), Quantities.end());
-  const auto program = expr::compileSderivModule("out def v1 = -v1 * x + s_xx\n", options);
+  const auto program = expr::compileSderivModule("in x, v1, s_xx\nout v1 = -v1 * x + s_xx\n");
   const physics::GhostStateIntegral host(program,
                                          "test",
                                          Quantities,
@@ -318,7 +313,7 @@ TEST_CASE("GhostStateIntegral: a quantity the script does not give is the integr
 
 TEST_CASE("AnalyticalGhostState: the fields of one script share one program" *
           doctest::test_suite("physics")) {
-  const auto program = expr::compileSderivModule("out def v1 = sim + t\n");
+  const auto program = expr::compileSderivModule("in sim, t\nout def v1 = sim + t\n");
   std::vector<std::unique_ptr<physics::InitialField>> fields;
   for (std::size_t sim = 0; sim < 2; ++sim) {
     fields.push_back(
