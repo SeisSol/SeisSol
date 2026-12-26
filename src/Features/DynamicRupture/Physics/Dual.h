@@ -151,6 +151,9 @@ SEISSOL_HOSTDEVICE constexpr Dual<T> operator-(Dual<T> a) {
 }
 
 /// A constant on either side, without the detour through a dual that carries a zero derivative.
+/// The friction laws state their constants that way: NVHPC 24.9 moves a product with that zero out
+/// of the loop over the points and computes it with a register that nothing has set, so that a NaN
+/// or an infinity left there ends up in the derivative.
 /// The scalar has to be the dual's own, so that a mixed-precision expression stays visible as the
 /// cast it is.
 template <typename T>

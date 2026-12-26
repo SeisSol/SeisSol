@@ -234,14 +234,16 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * Reads the mesh of `meshFile`: the cells of its geometry, and of its topology if that is not the
    * geometry, with the arrays of the cells and their canonical vertex orders. The composition
    * clusters and weighs the cells from what it has read (see topologyMesh() etc.), and partitions
-   * them with partition(); only then is the reader a mesh reader. Collective.
+   * them with partition(); only then is the reader a mesh reader. The positions of the file go
+   * through `transform` at once, so that all of that sees them where the run has them. Collective.
    */
   PUMLReader(const std::string& meshFile,
              const seissol::FaceMap& faceMap,
              seissol::initializer::parameters::BoundaryFormat boundaryFormat =
                  seissol::initializer::parameters::BoundaryFormat::I32,
              seissol::initializer::parameters::TopologyFormat topologyFormat =
-                 seissol::initializer::parameters::TopologyFormat::Geometric);
+                 seissol::initializer::parameters::TopologyFormat::Geometric,
+             const seissol::initializer::parameters::MeshTransform& transform = {});
 
   /**
    * Takes the mesh `meshGeometry`, which comes from no file: its cells and vertices are given as
@@ -249,12 +251,14 @@ class PUMLReader : public seissol::geometry::MeshReader {
    * arrays `cellArrays` of its cells, but it is not generated yet. A mesh whose topology is not its
    * geometry, e.g. a periodic one, names the cell array of `meshGeometry` with the vertices of the
    * topology of every cell in `topology` (as /topology of a mesh file does, see
-   * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file. Collective.
+   * TopologyFormat::IdentifyFace). Otherwise as the reader of a mesh file, `transform` included.
+   * Collective.
    */
   PUMLReader(PumlMesh meshGeometry,
              const PumlCellArrays& cellArrays,
              const seissol::FaceMap& faceMap,
-             std::optional<PUML::DataHandle<PUML::GlobalId>> topology = std::nullopt);
+             std::optional<PUML::DataHandle<PUML::GlobalId>> topology = std::nullopt,
+             const seissol::initializer::parameters::MeshTransform& transform = {});
 
   /// the mesh of the topology as read (the geometry, if the file has no topology of its own), and
   /// the arrays of its cells; until partition()

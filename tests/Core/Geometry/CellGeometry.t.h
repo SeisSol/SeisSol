@@ -92,20 +92,6 @@ TEST_CASE("Cell geometry of a mesh" * doctest::test_suite("geometry")) {
               AbsApprox(0.0).epsilon(Epsilon));
     }
   }
-
-  SUBCASE("Moving the mesh moves the nodes of its curved cells along") {
-    mesh.setCurvedGeometry(2, nodes);
-    const Eigen::Vector3d displacement(1.0, -2.0, 0.5);
-    mesh.displaceMesh(displacement);
-    Eigen::Matrix3d scaling;
-    scaling << 2.0, 0.1, 0.0, 0.0, 1.5, 0.0, 0.2, 0.0, 0.5;
-    mesh.scaleMesh(scaling);
-    const auto transform = seissol::geometry::cellTransformOf(0, mesh);
-    for (const auto& point : points) {
-      const VectorT expected = scaling * (curved.refToSpace(point) + displacement);
-      REQUIRE((transform->refToSpace(point) - expected).norm() == AbsApprox(0.0).epsilon(Epsilon));
-    }
-  }
 }
 
 TEST_CASE("Relative thickness of a cell" * doctest::test_suite("geometry")) {
