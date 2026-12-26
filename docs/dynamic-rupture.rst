@@ -471,6 +471,7 @@ The waves change both of them.
 So does the slip itself where the solid on the other side is anisotropic and has no pores (see :ref:`fault_between_configurations`): the friction laws then solve for the slip, the normal stress and the pore pressure at once.
 
 The initial stress and every nucleation have to give their pore pressure next to their stress or traction, as ``p`` and as ``nuc_p``, ``nuc2_p`` and so on.
+Faults away from the porous cells of a run need none.
 The stress or traction is the total one:
 
 .. code-block:: YAML

@@ -157,8 +157,8 @@ foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial
                 box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
                 box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
-                fault1d-long fault1d-long-bimaterial fault1d-across periodic216-halves
-                matfault48 fault324-lts periodic216-fault
+                fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside
+                periodic216-halves matfault48 fault324-lts periodic216-fault
                 mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
                 periodic216-fault-bent fault1d-curved fault1d-periodic-curved layer192
