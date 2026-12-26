@@ -319,6 +319,91 @@ TEST_SUITE("expr records") {
     CHECK(replay.differing == 0);
   }
 
+  TEST_CASE("values stored in another type are compared as stored, and recorded as computed") {
+    using reader::scripting::DataType;
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("seissol-test-stored-" + std::to_string(std::random_device{}()));
+    const expr::Program program =
+        expr::loadCore("#!sderiv 1\nin x\nout u = x / 3\nout v = 2 * x\nout w = -0.25 * x\n", "");
+    constexpr std::size_t Points = 40;
+    std::vector<double> x(Points);
+    std::vector<float> u(Points);
+    std::vector<double> v(Points);
+    std::vector<std::int32_t> w(Points);
+    for (std::size_t i = 0; i < Points; ++i) {
+      x[i] = static_cast<double>(i);
+    }
+    reader::scripting::DataTable table(Points);
+    table.bindViewConst<double>("x", reader::scripting::Direction::In, x.data());
+    table.bindView<float>("u", reader::scripting::Direction::Out, u.data());
+    table.bindView<double>("v", reader::scripting::Direction::Out, v.data());
+    table.bindView<std::int32_t>("w", reader::scripting::Direction::Out, w.data());
+    auto binding = expr::Binding::bind(program, table);
+    // (doctest has no text for a DataType)
+    const bool types = expr::storedTypes(binding) ==
+                       std::vector<DataType>{DataType::F32, DataType::F64, DataType::I32};
+    CHECK(types);
+    reader::datafield::GridStore store;
+    expr::BackendOptions options;
+    options.quiet = true;
+    options.preferred = expr::BackendKind::RtcCpu;
+    const auto kernel = expr::makeKernel(program, binding, store, options);
+    if (kernel->kind() != expr::BackendKind::RtcCpu) {
+      WARN_MESSAGE(false, "no usable C++ compiler; the compiled CPU backend was not run");
+      return;
+    }
+    kernel->precompute(table);
+    // the first call is compared, and the last one again
+    expr::setRecordDirectory(directory.string(), {"build = the test"});
+    kernel->run(table);
+    kernel->run(table);
+    expr::finishRecords();
+    expr::setRecordDirectory("");
+    std::vector<expr::Record> records;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+      std::ifstream file(entry.path());
+      records.push_back(expr::parseRecord(
+          std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()),
+          entry.path().string()));
+    }
+    std::filesystem::remove_all(directory);
+    REQUIRE(records.size() == 1);
+    std::map<std::string, std::string> head(records[0].head.begin(), records[0].head.end());
+    CHECK(head["stored u"] == "f32");
+    CHECK(head.count("stored v") == 0);
+    CHECK(head["stored w"] == "i32");
+    CHECK(head["check"] == "the same bits");
+    CHECK(head["last call"] == "40 points, after 1 calls: the same bits");
+    REQUIRE(records[0].sample.size() == Points);
+    for (const auto& point : records[0].sample) {
+      const double third = point.inputs[0] / 3.0;
+      CHECK(point.interpreter[0] == third);
+      CHECK(point.backend[0] == static_cast<double>(static_cast<float>(third)));
+      CHECK(point.interpreter[2] == -0.25 * point.inputs[0]);
+      CHECK(point.backend[2] == std::trunc(-0.25 * point.inputs[0]));
+    }
+    CHECK(expr::replayRecord(records[0], store).differing == 0);
+
+    // a value that is not the one of the interpreter as stored; of a device, only from the second
+    // step of binary32 on
+    const auto deviating = [&](bool perturbed) {
+      const auto found =
+          expr::compareWithInterpreter(program, binding, store, &table, nullptr, perturbed);
+      REQUIRE(found.has_value());
+      if (found->deviating > 0) {
+        CHECK(found->worst.find("`u` at point 7") != std::string::npos);
+      }
+      return found->deviating;
+    };
+    CHECK(deviating(false) == 0);
+    u[7] = std::nextafter(u[7], 100.0F);
+    CHECK(deviating(false) == 1);
+    CHECK(deviating(true) == 0);
+    u[7] = std::nextafter(u[7], 100.0F);
+    CHECK(deviating(true) == 1);
+  }
+
   TEST_CASE("a consumer adds what it made of the values at the points of the sample") {
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() /

@@ -24,6 +24,8 @@
 //   compared = 4103 points
 //   compute = f64
 //   ...                                  the build, as SeisSol gives it
+//   stored u = f32                       a column of another type than the compute type: the check
+//                                        compares u with the interpreter's value as stored in it
 //   check = the same bits
 //   clamped m = 0 12 0, 0 0 0, 31 0 0 of 4096 points
 //   grid m = path "vmodel.nc", sha256 "5a1c...", variable "data", components "rho" "mu"

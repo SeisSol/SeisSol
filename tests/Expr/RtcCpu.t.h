@@ -221,6 +221,50 @@ TEST_SUITE("ExprRtcCpu") {
     CHECK(exact->deviating == 1);
   }
 
+  TEST_CASE("values that a device stores in binary32 are compared as stored") {
+    const Program program = compileSderivModule("in x\nout def u = x / 3.0\n");
+    CallPool pool;
+    pool.points = {3, 7};
+    pool.identities = {3, 7};
+    const std::vector<double> inputs = {1.0, 2.0};
+    df::GridStore store;
+    const auto compared = [&](double first, double second, bool narrow) {
+      const std::vector<reader::scripting::DataType> stored(narrow ? 1 : 0,
+                                                            reader::scripting::DataType::F32);
+      const auto found = compareValues(
+          program, store, pool, inputs, {first, second}, BackendKind::RtcCuda, false, stored);
+      REQUIRE(found.has_value());
+      // recorded as computed
+      CHECK(found->interpreter == std::vector<double>{1.0 / 3.0, 2.0 / 3.0});
+      return *found;
+    };
+    const auto rounded = [](double value, int up) {
+      auto single = static_cast<float>(value);
+      for (int i = 0; i < up; ++i) {
+        single = std::nextafter(single, 10.0F);
+      }
+      return static_cast<double>(single);
+    };
+    CHECK(compared(1.0 / 3.0, 2.0 / 3.0, false).deviating == 0);
+    CHECK(compared(rounded(1.0 / 3.0, 0), rounded(2.0 / 3.0, 0), false).deviating == 2);
+    CHECK(compared(rounded(1.0 / 3.0, 0), rounded(2.0 / 3.0, 0), true).deviating == 0);
+    // two values that differ by hardly anything may round apart, by one step of binary32
+    CHECK(compared(rounded(1.0 / 3.0, 1), rounded(2.0 / 3.0, 0), true).deviating == 0);
+    CHECK(compared(rounded(1.0 / 3.0, 2), rounded(2.0 / 3.0, 0), true).deviating == 1);
+
+    // a zero of the other sign is no deviation
+    const auto zero = compareValues(compileSderivModule("in x\nout def u = x - x\n"),
+                                    store,
+                                    pool,
+                                    inputs,
+                                    {-0.0, 0.0},
+                                    BackendKind::RtcCuda,
+                                    false);
+    REQUIRE(zero.has_value());
+    CHECK(zero->deviating == 0);
+    CHECK(zero->worstRatio == 0.0);
+  }
+
   TEST_CASE("a division through OpenCL is not rounded correctly in binary32, and may deviate so") {
     Program program = loadCore("#!sderiv 1\nin x, y\nout u = x / y\nout v = sqrt(x)\n", "");
     program.setComputeType(ComputeType::F32);

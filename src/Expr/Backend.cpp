@@ -56,6 +56,7 @@ namespace {
 using reader::datafield::Grid;
 using reader::datafield::GridStore;
 using reader::scripting::DataTable;
+using reader::scripting::DataType;
 
 // --- grid sampling seam -----------------------------------------------------
 
@@ -658,6 +659,8 @@ struct Tracker {
   /// per point: the inputs, then the states before; the outputs, then the next states
   std::vector<std::vector<double>> inputs;
   std::vector<std::vector<double>> values;
+  /// the types the outputs are stored in (storedTypes())
+  std::vector<DataType> stored;
   /// the calls after the first that reached a point of the sample
   std::size_t calls{0};
   /// the first point of the call the sample is of, and whether a kernel follows the sample already
@@ -1215,8 +1218,9 @@ std::vector<double> contractionValues(const Program& program,
 }
 
 /// How a backend computes otherwise than the interpreter, which the evaluations that give its
-/// tolerances allow for.
+/// tolerances allow for; and the types its outputs are stored in (storedTypes()).
 struct BackendArithmetic {
+  std::vector<DataType> stored;
   /// with a maths library of its own, on a device; otherwise, it gives the bits of the interpreter
   bool perturbed{false};
   /// contracts products into sums (LowerOptions::contract)
@@ -1230,10 +1234,49 @@ struct BackendArithmetic {
 /// value and the unstable points.
 struct PoolReference {
   std::vector<double> outputs;
+  /// the outputs as their columns store them, which those of the backend are compared with
+  std::vector<double> stored;
   std::map<std::size_t, std::vector<std::uint8_t>> branches;
   std::vector<double> tolerance;
   std::vector<bool> unstable;
 };
+
+/// What a column of the type `type` gives back of `value` once it is stored there.
+double storedIn(DataType type, double value) {
+  switch (type) {
+  case DataType::F32:
+    return static_cast<double>(static_cast<float>(value));
+  case DataType::I32:
+  case DataType::I64:
+    // (which has no zero of a sign)
+    return std::trunc(value) + 0.0;
+  case DataType::F64:
+    break;
+  }
+  return value;
+}
+
+/// How far apart the numbers of the type `type` lie at `value`, where it has fewer than binary64.
+double spacingIn(DataType type, double value) {
+  switch (type) {
+  case DataType::F32: {
+    using Limits = std::numeric_limits<float>;
+    const float magnitude = std::fabs(static_cast<float>(value));
+    if (!std::isfinite(magnitude)) {
+      return 0.0;
+    }
+    const int exponent =
+        magnitude >= Limits::min() ? std::ilogb(magnitude) : Limits::min_exponent - 1;
+    return std::ldexp(1.0, exponent + 1 - Limits::digits);
+  }
+  case DataType::I32:
+  case DataType::I64:
+    return 1.0;
+  case DataType::F64:
+    break;
+  }
+  return 0.0;
+}
 
 template <typename T, typename MakeIo>
 PoolReference interpret(const Program& program,
@@ -1257,14 +1300,27 @@ PoolReference interpret(const Program& program,
   options.decisions = &decisions;
   options.branches = &reference.branches;
   interpretAt<T>(program, lowered, arrays, points, options, makeIo, reference.outputs);
+  reference.stored = reference.outputs;
+  const std::size_t storedValues = std::min(arithmetic.stored.size() * points, backend.size());
+  for (std::size_t v = 0; v < storedValues; ++v) {
+    reference.stored[v] = storedIn(arithmetic.stored[v / points], reference.outputs[v]);
+  }
   reference.unstable.assign(points, false);
   if (!arithmetic.perturbed) {
     return reference;
   }
-  reference.tolerance.assign(reference.outputs.size(), 0.0);
+  // where the columns round the values, two that hardly differ may go up and down
+  std::vector<double> rounding(reference.outputs.size(), 0.0);
+  for (std::size_t v = 0; v < storedValues; ++v) {
+    const DataType type = arithmetic.stored[v / points];
+    if (type != DataType::F32 || std::is_same_v<T, double>) {
+      rounding[v] = spacingIn(type, reference.outputs[v]);
+    }
+  }
+  reference.tolerance = rounding;
   const auto beyond = [&] {
     for (std::size_t v = 0; v < backend.size(); ++v) {
-      if (std::fabs(backend[v] - reference.outputs[v]) > reference.tolerance[v]) {
+      if (std::fabs(backend[v] - reference.stored[v]) > reference.tolerance[v]) {
         return true;
       }
     }
@@ -1287,7 +1343,7 @@ PoolReference interpret(const Program& program,
     for (std::size_t v = 0; v < values.size(); ++v) {
       const double deviation = std::fabs(values[v] - reference.outputs[v]);
       if (!std::isnan(deviation)) {
-        reference.tolerance[v] = std::max(reference.tolerance[v], Spread * deviation);
+        reference.tolerance[v] = std::max(reference.tolerance[v], rounding[v] + Spread * deviation);
       }
     }
     for (std::size_t k = 0; k < points; ++k) {
@@ -1346,6 +1402,7 @@ BackendComparison compareAt(const Program& program,
           : interpret<double>(program, sampled, pool, makeDouble, backend, arithmetic);
 
   BackendComparison comparison;
+  comparison.stored = arithmetic.stored;
   comparison.perturbed = arithmetic.perturbed;
   comparison.compared = pool;
   comparison.scope = callPool.scope;
@@ -1370,11 +1427,15 @@ BackendComparison compareAt(const Program& program,
   for (std::size_t o = 0; o < rows; ++o) {
     for (std::size_t k = 0; k < pool; ++k) {
       const double a = backend[o * pool + k];
-      const double r = reference.outputs[o * pool + k];
+      const double r = reference.stored[o * pool + k];
       if (std::memcmp(&a, &r, sizeof(double)) == 0 || (std::isnan(a) && std::isnan(r))) {
         continue;
       }
       const double deviation = std::fabs(a - r);
+      if (arithmetic.perturbed && deviation == 0.0) {
+        // zeros of either sign
+        continue;
+      }
       if (!(deviation <= worstOfOutput[o])) {
         worstOfOutput[o] = deviation;
         worstPoint[o] = k;
@@ -1716,6 +1777,7 @@ void writeRecord(const Program& program,
                       : contractionsAsInputs(program, tracker->contractions);
   tracker->kind = kind;
   tracker->binding = binding;
+  tracker->stored = binding != nullptr ? storedTypes(*binding) : std::vector<DataType>{};
   tracker->grids = grids;
   tracker->path = path;
   std::vector<std::pair<std::size_t, std::size_t>> points;
@@ -1861,9 +1923,11 @@ void finishRecords() {
       for (std::size_t k = 0; k < n; ++k) {
         for (std::size_t o = 0; o < rows; ++o) {
           const double interpreted = values[o * n + k];
+          const double expected =
+              o < tracker->stored.size() ? storedIn(tracker->stored[o], interpreted) : interpreted;
           const double gave = record.lastCall[k].backend[o];
-          if (std::memcmp(&interpreted, &gave, sizeof(double)) != 0 &&
-              !(std::isnan(interpreted) && std::isnan(gave))) {
+          if (std::memcmp(&expected, &gave, sizeof(double)) != 0 &&
+              !(std::isnan(expected) && std::isnan(gave))) {
             ++deviating;
           }
           record.lastCall[k].interpreter[o] = interpreted;
@@ -1950,6 +2014,14 @@ void reportComparison(const Program& program,
   } else {
     logWarning() << "expr:" << what.c_str();
   }
+}
+
+std::vector<DataType> storedTypes(const Binding& binding) {
+  std::vector<DataType> types;
+  for (const auto& column : binding.outputs()) {
+    types.push_back(column.tableType);
+  }
+  return types;
 }
 
 std::optional<BackendComparison> compareWithInterpreter(const Program& program,
@@ -2057,6 +2129,7 @@ std::optional<BackendComparison> compareWithInterpreter(const Program& program,
   const auto makeFloat = makeIo(0.0F);
   const auto makeDouble = makeIo(0.0);
   BackendArithmetic arithmetic;
+  arithmetic.stored = storedTypes(binding);
   arithmetic.perturbed = perturbed;
   arithmetic.contracted = perturbed;
   auto comparison =
@@ -2071,7 +2144,8 @@ std::optional<BackendComparison> compareValues(const Program& program,
                                                const std::vector<double>& inputs,
                                                const std::vector<double>& backend,
                                                BackendKind kind,
-                                               bool strict) {
+                                               bool strict,
+                                               const std::vector<DataType>& stored) {
   const auto& points = pool.points;
   if (!program.state().empty() || !program.matrices().empty() || !program.blocks().empty() ||
       points.empty()) {
@@ -2088,6 +2162,7 @@ std::optional<BackendComparison> compareValues(const Program& program,
   const auto makeFloat = makeIo(0.0F);
   const auto makeDouble = makeIo(0.0);
   BackendArithmetic arithmetic;
+  arithmetic.stored = stored;
   arithmetic.perturbed = true;
   arithmetic.contracted = !strict;
   // what OpenCL asks for in binary32, 2.5 and 3 ulp, unless its build asks for more

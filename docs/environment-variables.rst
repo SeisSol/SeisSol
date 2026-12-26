@@ -704,18 +704,20 @@ the points below the surface. A condition that does not depend on the point, as 
 ``smooth``, is decided when the module is loaded, so every script may call a function with one; if
 it does not hold, the error names the call.
 
-At its first call, a compiled kernel is compared with the interpreter, which evaluates the script
-as written at some of the points of the call (the pool, see below); the log says whether the two
-agree. On the CPU they give the same bits. A GPU deviates in two ways. It computes a product and the
-sum it goes into as one fused multiply-add, wherever nothing else reads the product: the script
-decides where, not the compiler of the GPU, so that the interpreter can evaluate it the same way. And
-its maths library is another one (through OpenCL in binary32, so are its division and its square
-root). So each value has a tolerance: twice the largest deviation from the script as written of eight
-evaluations by the interpreter, with the fused multiply-adds of the kernel and with every function of
-the maths library off by up to four ulp; where the kernel lies beyond that, up to 56 more evaluations
-may widen it. A point where one of them decides a ``select`` otherwise counts as unstable. A kernel
-that still deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it
-go on with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
+At its first call, a compiled kernel is compared with the interpreter, which evaluates the script as
+written at some of the points of the call (the pool, see below); the log says whether the two agree.
+What is compared are the values as stored: the slip rates of a script that gives the slip are
+computed in binary64, but stored in binary32 in a configuration of ``f32``. On the CPU both give the
+same bits. A GPU deviates in two ways. It computes a product and the sum it goes into as one fused
+multiply-add, wherever nothing else reads the product: the script decides where, not the compiler of
+the GPU, so that the interpreter can evaluate it the same way. And its maths library is another one
+(through OpenCL in binary32, so are its division and its square root). So each value has a
+tolerance: twice the largest deviation from the script as written of eight evaluations by the
+interpreter, with the fused multiply-adds of the kernel and with every function of the maths library
+off by up to four ulp; where the kernel lies beyond that, up to 56 more evaluations may widen it. A
+point where one of them decides a ``select`` otherwise counts as unstable. A kernel that still
+deviates stops the run with the point and both values (``SEISSOL_EXPR_CHECK=warn`` lets it go on
+with a warning, ``off`` skips the check). ``strict = 1`` in ``&scripts`` makes a GPU compute the
 scripts as written, at some cost of throughput: without fused multiply-adds, and with division and
 square root correctly rounded also through OpenCL, so that only its maths library makes its values
 differ from those of the CPU -- for a run compared with a CPU run, where a condition near its
@@ -726,19 +728,19 @@ Every rank writes an evaluation record of every program a kernel evaluates into 
 ``<prefix>-records`` next to the outputs, one file per program, backend and rank, named after the
 fingerprint of the program: the program in the normal form of the core format, the build (version
 and commit of SeisSol, compiler, maths library), the settings of ``&scripts`` and the variables
-``SEISSOL_EASI`` and ``SEISSOL_EXPR_CHECK`` where they are set, the backend and the compute type,
-what the check of
-a compiled kernel found, and a sample of the points of its first call, with their inputs and the
-outputs of the interpreter and of the kernel (and their tolerance on a GPU), in hexadecimal. A
-point is identified by the global id of its cell or fault face and its index in it, where the
-consumer gives one (the material, plasticity, fault parameters and the scripted initial condition
-do), else by its index in the call. The kernel is checked at the pool of the call: its 4096 points
-(1024 on a GPU) of the smallest hash of their identity, and the points that the rules over all
-points of the call choose. The sample is chosen from it: the 64 points of the smallest hash, in
-every group the two of the smallest, per output the points of its smallest and its largest value
-(over all points of the call, by what the kernel wrote), per ``select`` the point of the smallest
-hash where it takes either branch, and the points where the kernel deviates most. Chosen so, the
-samples of all ranks hold that of the whole run, whatever its partition.
+``SEISSOL_EASI`` and ``SEISSOL_EXPR_CHECK`` where they are set, the backend, the compute type and,
+where it is another one, the type an output is stored in, what the check of a compiled kernel found,
+and a sample of the points of its first call, with their inputs and the outputs of the interpreter
+and of the kernel (and their tolerance on a GPU), in hexadecimal. A point is identified by the
+global id of its cell or fault face and its index in it, where the consumer gives one (the material,
+plasticity, fault parameters and the scripted initial condition do), else by its index in the call.
+The kernel is checked at the pool of the call: its 4096 points (1024 on a GPU) of the smallest hash
+of their identity, and the points that the rules over all points of the call choose. The sample is
+chosen from it: the 64 points of the smallest hash, in every group the two of the smallest, per
+output the points of its smallest and its largest value (over all points of the call, by what the
+kernel wrote), per ``select`` the point of the smallest hash where it takes either branch, and the
+points where the kernel deviates most. Chosen so, the samples of all ranks hold that of the whole
+run, whatever its partition.
 
 An output that a program computes says so: in the wave field and the free surface output (VTKHDF,
 or XDMF with HDF5), the dataset of every variable has the attribute ``sderivFingerprint``, the

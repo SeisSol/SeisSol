@@ -1278,8 +1278,14 @@ class RtcGpuKernel final : public Kernel {
         outputValues[o * points.size() + k] = *value;
       }
     }
-    const auto comparison = compareValues(
-        program_, *store_, pool, inputValues, outputValues, kind(), !lowered_.contracted());
+    const auto comparison = compareValues(program_,
+                                          *store_,
+                                          pool,
+                                          inputValues,
+                                          outputValues,
+                                          kind(),
+                                          !lowered_.contracted(),
+                                          storedTypes(*binding_));
     if (comparison.has_value()) {
       reportComparison(program_, kind(), *comparison);
     }

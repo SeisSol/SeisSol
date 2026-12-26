@@ -287,6 +287,9 @@ struct BackendComparison {
   std::vector<double> inputs;
   std::vector<double> interpreter;
   std::vector<double> backend;
+  /// the types that the outputs of the backend are stored in (storedTypes()): what these make of
+  /// the interpreter's values is what the backend's are compared with
+  std::vector<reader::scripting::DataType> stored;
   std::size_t deviating{0};
   std::string worst;
   /// Compared against the perturbed reference (a backend on a GPU): the tolerance of each value,
@@ -330,15 +333,24 @@ struct BackendComparison {
 /// back by whoever can (the backend): inputs[input * points + k] in the order of Program::inputs(),
 /// backend[output * points + k]. The backend is one of `kind`; unless it computes as written
 /// (`strict`, BackendOptions::strict), it contracts products into sums, and does not round division
-/// and square root in binary32 correctly through OpenCL. Nothing for a program with state or
-/// contractions.
-[[nodiscard]] std::optional<BackendComparison> compareValues(const Program& program,
-                                                             reader::datafield::GridStore& grids,
-                                                             const CallPool& pool,
-                                                             const std::vector<double>& inputs,
-                                                             const std::vector<double>& backend,
-                                                             BackendKind kind,
-                                                             bool strict);
+/// and square root in binary32 correctly through OpenCL. `stored`: the types of the columns the
+/// outputs were read back from (storedTypes()), of the compute type where it is empty. Nothing for
+/// a program with state or contractions.
+[[nodiscard]] std::optional<BackendComparison>
+    compareValues(const Program& program,
+                  reader::datafield::GridStore& grids,
+                  const CallPool& pool,
+                  const std::vector<double>& inputs,
+                  const std::vector<double>& backend,
+                  BackendKind kind,
+                  bool strict,
+                  const std::vector<reader::scripting::DataType>& stored = {});
+
+/// The types of the columns that `binding` stores the outputs of its program in, in their order. A
+/// program may compute in another one: the slip of a script (`FL = 36`) in binary64, for slip rates
+/// in binary32. What its kernel wrote is compared with what these columns make of the interpreter's
+/// values, which a record keeps as they are.
+[[nodiscard]] std::vector<reader::scripting::DataType> storedTypes(const Binding& binding);
 
 /// Adds to `pool` the points that the rules over all points of a call of `count` points from
 /// `first` choose, from what a backend wrote there (`outputs`, [output][point - first]) and the

@@ -356,6 +356,20 @@ void splitColumns(const Record& record,
   }
 }
 
+const char* nameOf(reader::scripting::DataType type) {
+  switch (type) {
+  case reader::scripting::DataType::F32:
+    return "f32";
+  case reader::scripting::DataType::F64:
+    return "f64";
+  case reader::scripting::DataType::I32:
+    return "i32";
+  case reader::scripting::DataType::I64:
+    return "i64";
+  }
+  return "";
+}
+
 } // namespace
 
 std::string fingerprintText(const Program& program) {
@@ -389,6 +403,13 @@ Record recordOf(const Program& program,
   }
   const bool compiled = backend != name(BackendKind::Interpreter);
   if (compiled) {
+    // where the columns of the consumer round what the program gives
+    for (std::size_t o = 0; o < std::min(found.stored.size(), program.outputs().size()); ++o) {
+      const std::string type = nameOf(found.stored[o]);
+      if (type != record.compute) {
+        record.head.emplace_back("stored " + program.outputs()[o].name, type);
+      }
+    }
     std::string check =
         found.deviating == 0
             ? (found.perturbed && found.worstRatio > 0.0 ? "within the tolerance" : "the same bits")

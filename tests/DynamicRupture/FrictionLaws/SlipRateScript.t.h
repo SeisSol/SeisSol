@@ -119,6 +119,37 @@ TEST_CASE("The slip of a script imposes its increment over each sub-step, rotate
   }
 }
 
+TEST_CASE("The slip rates from the slip of a script are computed in binary64 for binary32") {
+  using namespace sliprate;
+  const auto script = std::make_shared<const SlipRateScript>(
+      expr::compileSderivModule("in strike_slip, t\n"
+                                "out def slip_strike = strike_slip * t * t / 3.0\n"
+                                "out def slip_dip = 0.0 * t\n"),
+      "test");
+  constexpr std::size_t Points = 100;
+  const std::vector<double> deltaT = {0.1, 0.25};
+  const auto value = [](Row kind, const std::string& /*name*/, std::size_t p) {
+    return kind == Row::Parameter ? 1.0 + 0.01 * static_cast<double>(p)
+                                  : (kind == Row::Cos ? 1.0 : 0.0);
+  };
+  Layer layer(*script, Points, deltaT.size(), value);
+  // a step late in a run, whose slip rates are none that binary32 has; the kernel is compared with
+  // the interpreter at this first call
+  constexpr double Start = 20.0;
+  evaluate(script, layer, Start, deltaT);
+
+  std::vector<float> slipRates(layer.slipRates.size(), -1.0F);
+  SlipRateEvaluator evaluator(script, reader::scripting::DataType::F32, deltaT.size());
+  SlipRateEvaluator::LayerData data;
+  data.parameters = layer.rows.data();
+  data.slipRates = slipRates.data();
+  evaluator.setLayer(Points, data, data);
+  CHECK(!evaluator.evaluate(Start, deltaT, nullptr, false));
+  for (std::size_t i = 0; i < slipRates.size(); ++i) {
+    CHECK(slipRates[i] == static_cast<float>(layer.slipRates[i]));
+  }
+}
+
 TEST_CASE("The slip rate of a script is imposed as it is given at the end of a sub-step") {
   using namespace sliprate;
   const auto script = std::make_shared<const SlipRateScript>(
