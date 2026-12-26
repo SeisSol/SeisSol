@@ -293,12 +293,24 @@ int check(const std::vector<std::string>& args) {
       std::cout << "    " << program.outputs()[o].name << from << "\n";
     }
   }
-  if (!program.state().empty()) {
-    std::cout << "  states:  " << list(program.state(), [](const auto& state) {
+  const auto& states = program.state();
+  if (!states.empty()) {
+    // an array has a state per element: the first ones, and how many follow
+    constexpr std::size_t Shown = 12;
+    const auto end = states.begin() + std::min(states.size(), Shown);
+    std::cout << "  states:  " << list(std::vector(states.begin(), end), [](const auto& state) {
       return state.name + " = " + valueText(state.initial, false);
-    }) << "\n";
+    });
+    if (states.size() > Shown) {
+      std::cout << ", and " << states.size() - Shown << " more";
+    }
+    std::cout << "\n";
   }
-  std::cout << "  size:    " << seissol::expr::operationsOf(program) << " operations\n";
+  std::cout << "  size:    " << seissol::expr::operationsOf(program) << " operations";
+  if (!states.empty()) {
+    std::cout << ", " << states.size() << (states.size() == 1 ? " state" : " states");
+  }
+  std::cout << "\n";
   for (const auto& grid : program.grids()) {
     std::cout << "  dataset " << (grid.name.empty() ? std::string("(unnamed)") : grid.name) << ": "
               << grid.path << (grid.variable.empty() ? "" : ", variable " + grid.variable)

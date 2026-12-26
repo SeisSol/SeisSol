@@ -162,6 +162,10 @@ window as if the series ended now.
 - The calls of a cell are a whole number of its time steps apart. So they may be closer than the
   interval, by up to a half where that is not much longer than a time step, and ``n`` has to allow
   for it.
+- Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
+  has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
+  points take 8 GB. For its 11,627 operations SeisSol warns of an unusual size; the compiler took
+  6 s for the kernel of a CPU and 13 s for that of a GPU.
 
 High-Order VTKHDF Output
 ------------------------

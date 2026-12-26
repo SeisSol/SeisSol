@@ -282,8 +282,9 @@ The same in Lua; a returned table names the outputs, and ``M.state`` declares th
    wavefieldscript = 'sderiv:pgv.sderiv'
    /
 
-The state lives with the cells, one value per state, output point and fused simulation, and is
-written to the checkpoints, so that a restarted run continues it. The checkpoint keeps with it what
+The state lives with the cells, a value of 8 bytes per state, output point and fused simulation, and
+is written to the checkpoints, so that a restarted run continues it. ``sderiv check`` gives the
+number of states; an array has one per element. The checkpoint keeps with the state what
 its values mean: the fingerprint of what the states depend on (their updates and what these read, by
 name; not an output that no state reads, and not a comment), the output points
 (``wavefieldvtkorder``, ``refinement``, ``wavefieldprojection`` and the number of fused

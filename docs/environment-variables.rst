@@ -318,7 +318,7 @@ arguments of a function may be given by the names of its parameters, after those
 A script may be as large as the machine can handle, but loops and calls multiply its operations.
 SeisSol logs their number, and warns from 10,000 on, as a compiler may take minutes for the kernel;
 the warning names the loop or the call that most of them are of. ``sderiv check`` gives the number,
-too.
+too, and that of the states (below).
 
 A parameter with a signature, ``f : (number) -> number``, takes a function: a definition with
 parameters, a function of the language such as ``max``, or a dataset (below), ``m`` or ``m.rho``, by
