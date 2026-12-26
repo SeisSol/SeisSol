@@ -305,6 +305,17 @@ constexpr std::size_t MostEye = 64;
 /// How many levels of records and arrays the value a loop carries has at most.
 constexpr std::size_t MostNested = 64;
 
+// A state of the program, a number: one that the module declares, or a number of it, or one that an
+// expression keeps.
+struct StateLeaf {
+  std::string name;
+  double initial{0.0};
+  /// its next value
+  NodeId next{NoNode};
+  ValueType type{ValueType::Real};
+  int position{0};
+};
+
 // A module of a compilation: the qualifier of the names of its declarations (empty for the module
 // compiled), and the modules it imports, by the names it imports them as.
 struct ModuleInfo {
@@ -378,7 +389,7 @@ class Lowering {
 
   /// The number `id` is, `what` for a message: an output, a next value, a condition.
   NodeId lower(SurfaceId id, const std::string& what) {
-    return numberOf(surface_[id], lower(id, nullptr), what);
+    return numberOf(surface_[id], lowerValue(id), what);
   }
 
   /// Evaluates the initial values of the states, numbers or records or arrays of numbers the
@@ -388,9 +399,51 @@ class Lowering {
       const SurfaceNode& at = surface_[state.initial];
       stateShapes_.emplace(state.name,
                            initialOf(at,
-                                     lower(state.initial, nullptr),
+                                     lowerValue(state.initial),
                                      "the initial value of the state `" + state.name + "`"));
     }
+  }
+
+  /// Keeps `names` for what the module declares: no state of an expression has one of them.
+  void reserveNames(const std::vector<std::string>& names) {
+    names_.insert(names.begin(), names.end());
+  }
+
+  /// The states of the expressions evaluated that `roots` read, directly or through the next values
+  /// of others, in the order in which they are evaluated. One that nothing reads is no part of the
+  /// program.
+  [[nodiscard]] std::vector<StateLeaf> statesRead(std::vector<NodeId> roots) {
+    const auto& arena = program_.arena();
+    std::unordered_map<int, std::size_t> ofChannel;
+    for (std::size_t i = 0; i < kept_.size(); ++i) {
+      ofChannel.emplace(arena.findChannel(kept_[i].name), i);
+    }
+    std::vector<bool> read(kept_.size(), false);
+    std::unordered_set<NodeId> seen;
+    while (!roots.empty()) {
+      const NodeId id = roots.back();
+      roots.pop_back();
+      if (!seen.insert(id).second) {
+        continue;
+      }
+      const auto children = arena.children(id);
+      roots.insert(roots.end(), children.begin(), children.end());
+      if (arena[id].kind != Kind::Field) {
+        continue;
+      }
+      const auto state = ofChannel.find(arena[id].ch);
+      if (state != ofChannel.end() && !read[state->second]) {
+        read[state->second] = true;
+        roots.push_back(kept_[state->second].next);
+      }
+    }
+    std::vector<StateLeaf> states;
+    for (std::size_t i = 0; i < kept_.size(); ++i) {
+      if (read[i]) {
+        states.push_back(kept_[i]);
+      }
+    }
+    return states;
   }
 
   /// The initial value of the state `name` (initializeStates()).
@@ -449,12 +502,19 @@ class Lowering {
   }
 
   /// Finds what every name is that the modules read, in all their definitions, whether anything
-  /// reads those or not, and in `expressions`, the others of the module compiled. A name that is
-  /// nothing is an error, and so is a definition that reads itself, directly or through others.
-  void resolveNames(const std::vector<SurfaceId>& expressions) {
+  /// reads those or not, and in `expressions`, the others of the module compiled, each with what
+  /// the names of its states start with. A name that is nothing is an error, and so is a definition
+  /// that reads itself, directly or through others.
+  void resolveNames(const std::vector<std::pair<SurfaceId, std::string>>& expressions) {
     // in the order of the source, so that the first error is the one reported
     std::vector<SurfaceId> roots = parsed_.defs;
-    roots.insert(roots.end(), expressions.begin(), expressions.end());
+    for (const SurfaceId id : parsed_.defs) {
+      labels_[id] = surface_[id].text;
+    }
+    for (const auto& [id, label] : expressions) {
+      roots.push_back(id);
+      rootLabels_[id] = label;
+    }
     // the lengths in the types the modules declare
     for (const auto& declaration : parsed_.types) {
       for (const auto& [length, own] : partsOf(declaration.type).lengths) {
@@ -476,15 +536,18 @@ class Lowering {
         dependencyOrder(parsed_.defs, reads_, [&](const auto& cycle) { failCyclic(cycle); }));
   }
 
-  /// The value `id` is: a number, a record or an array.
-  Value lowerValue(SurfaceId id) { return lower(id, nullptr); }
+  /// The value `id`, an expression of the module, is: a number, a record or an array.
+  Value lowerValue(SurfaceId id) {
+    const Path path(*this, rootLabels_.at(id));
+    return lower(id, nullptr);
+  }
 
   /// The number the definition `id` without parameters gives, as a value of its type where it
   /// gives one; `what` it is, for a message.
   NodeId lowerDefinition(SurfaceId id, const std::string& what) {
     const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
     return numberOf(
-        surface_[id], read ? definitionOfModule(id) : definitionValue(surface_[id], nullptr), what);
+        surface_[id], read ? definitionOfModule(id) : valueOfDefinition(id, nullptr), what);
   }
 
   /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
@@ -683,52 +746,96 @@ class Lowering {
     return {};
   }
 
+  /// What the states in a part of an expression are named after: a definition, a call of which
+  /// gives the name of one with parameters, or a field of a record.
+  struct Frame {
+    /// the definition with parameters whose value it is, or none
+    SurfaceId function{-1};
+    /// what holds states, or may, in the order of the source: a state, a call of a function that
+    /// keeps one, or, as `frame`, a definition without parameters or a field, each with its name
+    struct Item {
+      std::string name;
+      SurfaceId node{-1};
+      int frame{-1};
+      bool field{false};
+    };
+    std::vector<Item> items;
+    /// the first state in it, or the first call that keeps one, or none
+    SurfaceId state{-1};
+  };
+
   /// The definitions of the modules that `root` reads directly, a definition or an expression, the
   /// definitions of the blocks in it included; a name it reads that is nothing is an error, or,
   /// where it may be an input, noted in `undeclared_`. In the order of the source, and without
-  /// recursion. Fills `blocks_` and `blockReads_` for its blocks.
+  /// recursion. Fills `blocks_` and `blockReads_` for its blocks, and `labels_` for its states.
   std::vector<SurfaceId> definitionsRead(SurfaceId root) {
     std::vector<SurfaceId> found;
     std::vector<SurfaceId> blocks;
-    std::vector<std::pair<SurfaceId, NamesPointer>> stack;
+    std::vector<Frame> frames;
+    const auto newFrame = [&](SurfaceId function) {
+      frames.push_back(Frame{function, {}, -1});
+      return static_cast<int>(frames.size()) - 1;
+    };
+    // the expressions to walk, with the names they read and the frame they are in
+    struct Part {
+      SurfaceId id{-1};
+      NamesPointer names;
+      int frame{-1};
+    };
+    std::vector<Part> stack;
     // the names of a type are checked, and its lengths are expressions: of the scope it stands in,
     // or, in a type it names, of the module
-    const auto pushType = [&](TypeId type, const NamesPointer& names) {
+    const auto pushType = [&](TypeId type, const NamesPointer& names, int frame) {
       if (type == NoType) {
         return;
       }
       const auto lengths = partsOf(type).lengths;
       for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
-        stack.emplace_back(length->first, length->second ? names : nullptr);
+        stack.push_back({length->first, length->second ? names : nullptr, frame});
       }
     };
-    // the types and the value of a definition, where its parameters are bound
-    const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names) {
+    // the types and the value of a definition, where its parameters are bound; one without any is
+    // in the frame `frame`
+    const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names, int frame) {
       const SurfaceNode& definition = surface_[id];
       const NamesPointer inner =
           definition.params.empty()
               ? names
               : std::make_shared<const Names>(Names{names, definition.params});
-      stack.emplace_back(definition.a, inner);
-      pushType(definition.type, inner);
+      const int own = definition.params.empty() ? frame : newFrame(id);
+      stack.push_back({definition.a, inner, own});
+      pushType(definition.type, inner, own);
       for (auto type = definition.paramTypes.rbegin(); type != definition.paramTypes.rend();
            ++type) {
-        pushType(*type, inner);
+        pushType(*type, inner, own);
       }
     };
     if (surface_[root].kind == SurfaceKind::Def) {
-      pushDefinition(root, nullptr);
+      pushDefinition(root, nullptr, surface_[root].params.empty() ? newFrame(-1) : -1);
     } else {
-      stack.emplace_back(root, nullptr);
+      stack.push_back({root, nullptr, newFrame(-1)});
     }
     while (!stack.empty()) {
-      const auto [id, names] = stack.back();
+      const Part part = stack.back();
       stack.pop_back();
+      const SurfaceId id = part.id;
+      const NamesPointer& names = part.names;
+      const int frame = part.frame;
       const SurfaceNode& node = surface_[id];
+      const auto push = [&](SurfaceId each, const NamesPointer& read) {
+        stack.push_back({each, read, frame});
+      };
       // the parts of a node are walked in the order of the source, so the last is pushed first
-      const auto pushAll = [&, &names = names](const std::vector<SurfaceId>& parts) {
-        for (auto part = parts.rbegin(); part != parts.rend(); ++part) {
-          stack.emplace_back(*part, names);
+      const auto pushAll = [&](const std::vector<SurfaceId>& parts) {
+        for (auto each = parts.rbegin(); each != parts.rend(); ++each) {
+          push(*each, names);
+        }
+      };
+      // a call of the definition `definition` keeps a state of its own where that keeps one
+      const auto noteCall = [&](SurfaceId definition) {
+        if (surface_[definition].stateful) {
+          frames[static_cast<std::size_t>(frame)].items.push_back(
+              {unqualified(surface_[definition]), id});
         }
       };
       switch (node.kind) {
@@ -736,17 +843,34 @@ class Lowering {
       case SurfaceKind::Def:
         break;
       case SurfaceKind::Ascription:
-        pushType(node.type, names);
-        stack.emplace_back(node.a, names);
+        pushType(node.type, names, frame);
+        push(node.a, names);
         break;
       case SurfaceKind::Unary:
-        stack.emplace_back(node.a, names);
+        push(node.a, names);
         break;
       case SurfaceKind::Binary:
       case SurfaceKind::Index:
         pushAll({node.a, node.b});
         break;
-      case SurfaceKind::Record:
+      case SurfaceKind::State:
+        // the name of the state is one of its next value alone
+        frames[static_cast<std::size_t>(frame)].items.push_back({node.text, id});
+        push(node.args.front(), std::make_shared<const Names>(Names{names, {node.text}}));
+        push(node.a, names);
+        break;
+      case SurfaceKind::Record: {
+        std::vector<int> fields;
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+          fields.push_back(newFrame(-1));
+          frames[static_cast<std::size_t>(frame)].items.push_back(
+              {node.params[i], node.args[i], fields.back(), true});
+        }
+        for (std::size_t i = node.args.size(); i-- > 0;) {
+          stack.push_back({node.args[i], names, fields[i]});
+        }
+        break;
+      }
       case SurfaceKind::Array:
       case SurfaceKind::Conditional:
         pushAll(node.args);
@@ -760,22 +884,31 @@ class Lowering {
           blockReads_[definition];
         }
         // the value stands last, and is pushed first
-        stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {}, id, id}));
-        for (auto definition = node.args.rbegin(); definition != node.args.rend(); ++definition) {
-          pushDefinition(*definition,
-                         std::make_shared<const Names>(Names{names, {}, id, *definition}));
+        push(node.a, std::make_shared<const Names>(Names{names, {}, id, id}));
+        std::vector<int> own;
+        for (const SurfaceId definition : node.args) {
+          own.push_back(-1);
+          if (surface_[definition].params.empty()) {
+            own.back() = newFrame(-1);
+            frames[static_cast<std::size_t>(frame)].items.push_back(
+                {surface_[definition].text, definition, own.back()});
+          }
+        }
+        for (std::size_t i = node.args.size(); i-- > 0;) {
+          pushDefinition(node.args[i],
+                         std::make_shared<const Names>(Names{names, {}, id, node.args[i]}),
+                         own[i]);
         }
         break;
       }
       case SurfaceKind::Comprehension:
-        stack.emplace_back(node.b, names);
-        stack.emplace_back(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
+        push(node.b, names);
+        push(node.a, std::make_shared<const Names>(Names{names, {node.text}}));
         break;
       case SurfaceKind::Fold:
         // the value and the index are names of the next value alone
-        stack.emplace_back(
-            node.args.front(),
-            std::make_shared<const Names>(Names{names, {node.text, node.params.front()}}));
+        push(node.args.front(),
+             std::make_shared<const Names>(Names{names, {node.text, node.params.front()}}));
         pushAll({node.a, node.b});
         break;
       case SurfaceKind::Name:
@@ -802,7 +935,7 @@ class Lowering {
           checkComponent(node, base.text, node.text, false);
           break;
         }
-        stack.emplace_back(node.a, names);
+        push(node.a, names);
         break;
       }
       case SurfaceKind::Call: {
@@ -814,10 +947,12 @@ class Lowering {
         if (const Bound name = bound(names, node.text); name.scope == nullptr) {
           if (const SurfaceId definition = checkCall(node); definition >= 0) {
             found.push_back(definition);
+            noteCall(definition);
           }
         } else if (name.definition >= 0 && !surface_[name.definition].params.empty()) {
           checkArguments(node, name.definition);
           blockReads_[name.scope->within].push_back(name.definition);
+          noteCall(name.definition);
         } else if (!isCalledFunction(node.text)) {
           fail(node, "`" + node.text + "` is a value here, and no function");
         } else {
@@ -831,7 +966,56 @@ class Lowering {
     for (const SurfaceId id : blocks) {
       orderBlock(id);
     }
+    nameStates(frames);
     return found;
+  }
+
+  /// The name of the definition `definition` in its module.
+  [[nodiscard]] std::string unqualified(const SurfaceNode& definition) const {
+    const auto& qualifier = modules_[static_cast<std::size_t>(definition.module)].qualifier;
+    return qualifier.empty() ? definition.text : definition.text.substr(qualifier.size() + 1);
+  }
+
+  /// Names what holds states in `frames`, those of one expression, each after those around it: by
+  /// its name, and where a frame has several of one name, by `~2` and so on from the second on, in
+  /// the order of the source. What holds none counts for nothing, so that it may come and go
+  /// without another name for a state. And checks that a function says so if it keeps a state, and
+  /// only then.
+  void nameStates(std::vector<Frame>& frames) {
+    for (auto frame = frames.rbegin(); frame != frames.rend(); ++frame) {
+      std::map<std::string, int> count;
+      for (const auto& item : frame->items) {
+        const SurfaceId state =
+            item.frame < 0 ? item.node : frames[static_cast<std::size_t>(item.frame)].state;
+        if (state < 0) {
+          continue;
+        }
+        if (frame->state < 0) {
+          frame->state = state;
+        }
+        const int n = ++count[item.name];
+        (item.field ? fieldLabels_ : labels_)[item.node] =
+            item.name + (n == 1 ? "" : "~" + std::to_string(n));
+      }
+    }
+    for (const auto& frame : frames) {
+      if (frame.function < 0) {
+        continue;
+      }
+      const SurfaceNode& function = surface_[frame.function];
+      if (function.stateful && frame.state < 0) {
+        fail(function, "`" + function.text + "` keeps no state, and is no `state def`");
+      }
+      if (!function.stateful && frame.state >= 0) {
+        const SurfaceNode& state = surface_[frame.state];
+        fail(state,
+             (state.kind == SurfaceKind::State ? "the state `" : "the call of `") + state.text +
+                 "` makes `" + unqualified(function) +
+                 "` a function that keeps a state per call, which it says: `state def " +
+                 unqualified(function) + "(" + function.params.front() +
+                 (function.params.size() == 1 ? "" : ", ...") + ") = ...`");
+      }
+    }
   }
 
   /// Fails for the definitions `cycle`, each of which reads the next one, and the last the first.
@@ -1899,15 +2083,23 @@ class Lowering {
                      definition.text);
   }
 
+  /// The value of the definition `id` without parameters in `scope`, its states named after it.
+  Value valueOfDefinition(SurfaceId id, Scope* scope) {
+    const Path path(*this, labels_, id);
+    return definitionValue(surface_[id], scope);
+  }
+
   /// Evaluates the definition `id` of a module, which has no parameters, if it is not yet.
   void prepareOne(SurfaceId id) {
     if (lowered_.count(id) != 0 || failed_.count(id) != 0) {
       return;
     }
+    const std::size_t before = kept_.size();
     try {
-      lowered_.emplace(id, definitionValue(surface_[id], nullptr));
+      lowered_.emplace(id, valueOfDefinition(id, nullptr));
     } catch (const SderivError&) {
       failed_.emplace(id, std::current_exception());
+      forgetStates(before);
     }
   }
 
@@ -1999,6 +2191,68 @@ private:
     int& depth_;
   };
 
+  /// What the names of the states evaluated while it lives start with: the names of the
+  /// definitions, the fields and the calls on the way to them, and the elements of the arrays they
+  /// are one of.
+  class Path {
+public:
+    Path(Lowering& lowering, const std::string& label)
+        : path_(lowering.path_), length_(path_.size()) {
+      if (!label.empty()) {
+        path_ += (path_.empty() ? "" : ".") + label;
+      }
+    }
+    /// The label of `id` in `labels`, if it has one: what holds no state has none.
+    Path(Lowering& lowering, const std::unordered_map<SurfaceId, std::string>& labels, SurfaceId id)
+        : path_(lowering.path_), length_(path_.size()) {
+      if (const auto label = labels.find(id); label != labels.end()) {
+        path_ += (path_.empty() ? "" : ".") + label->second;
+      }
+    }
+    Path(Lowering& lowering, std::size_t element) : path_(lowering.path_), length_(path_.size()) {
+      path_ += "[" + std::to_string(element) + "]";
+    }
+    ~Path() { path_.resize(length_); }
+    Path(const Path&) = delete;
+    Path(Path&&) = delete;
+    Path& operator=(const Path&) = delete;
+    Path& operator=(Path&&) = delete;
+
+private:
+    std::string& path_;
+    std::size_t length_;
+  };
+
+  /// While it lives, what is evaluated is in a branch that the point chooses (failInBranch()).
+  class Branch {
+public:
+    explicit Branch(Lowering& lowering, bool chosen) : branch_(lowering.branch_), before_(branch_) {
+      branch_ = branch_ || chosen;
+    }
+    ~Branch() { branch_ = before_; }
+    Branch(const Branch&) = delete;
+    Branch(Branch&&) = delete;
+    Branch& operator=(const Branch&) = delete;
+    Branch& operator=(Branch&&) = delete;
+
+private:
+    bool& branch_;
+    bool before_;
+  };
+
+  /// Fails for `node`, `what`, which keeps a state, where it is in a branch that the point chooses:
+  /// it reads as one that is updated where the branch is taken, but a state is updated in every
+  /// call.
+  void failInBranch(const SurfaceNode& node, const std::string& what) const {
+    if (branch_) {
+      fail(node,
+           what +
+               " is in a branch that depends on the point, of an `if` or behind an `and` or "
+               "`or`, and a state is updated in every call all the same: give it a `def` before, "
+               "or put the `if` into the next value of the state");
+    }
+  }
+
   [[noreturn, gnu::noinline]] void failTooDeep(const SurfaceNode& node) const {
     fail(node,
          "the expression is nested deeper than " + std::to_string(MostDepth) +
@@ -2030,6 +2284,8 @@ private:
       return valueOfComprehension(node, scope);
     case SurfaceKind::Fold:
       return valueOfFold(node, scope);
+    case SurfaceKind::State:
+      return valueOfState(id, scope);
     case SurfaceKind::Record:
       return valueOfRecord(node, scope);
     case SurfaceKind::Array:
@@ -2039,7 +2295,7 @@ private:
     case SurfaceKind::Index:
       return valueOfIndex(node, scope);
     case SurfaceKind::Call:
-      return valueOfCall(node, scope);
+      return valueOfCall(id, scope);
     case SurfaceKind::Def:
       break;
     }
@@ -2113,6 +2369,8 @@ private:
         value = std::move(*known);
         continue;
       }
+      // the second operand of `and` and `or` counts where the first does not decide
+      const Branch branch(*this, (binary.text == "and" || binary.text == "or") && !isFixed(value));
       value = operated(binary, std::move(value), lower(binary.b, scope));
     }
     return value;
@@ -2141,6 +2399,7 @@ private:
         return lower(node.args[*fixed != 0.0 ? 1 : 2], scope);
       }
     }
+    const Branch branch(*this, !isFixed(condition));
     const Value a = lower(node.args[1], scope);
     const Value b = lower(node.args[2], scope);
     return leafwise(node, "`if`", {condition, a, b}, [&](const std::vector<NodeId>& n) {
@@ -2149,7 +2408,13 @@ private:
   }
 
   [[gnu::noinline]] Value valueOfRecord(const SurfaceNode& node, Scope* scope) {
-    return Value::record(node.params, valuesOf(node.args, scope));
+    std::vector<Value> items;
+    items.reserve(node.args.size());
+    for (const SurfaceId field : node.args) {
+      const Path path(*this, fieldLabels_, field);
+      items.push_back(lower(field, scope));
+    }
+    return Value::record(node.params, std::move(items));
   }
 
   [[gnu::noinline]] Value valueOfBlock(SurfaceId id, Scope* scope) {
@@ -2161,10 +2426,12 @@ private:
         continue;
       }
       // what is wrong with it is an error where it is read, as in prepare()
+      const std::size_t before = kept_.size();
       try {
-        inner.values.emplace(definition.text, definitionValue(definition, &inner));
+        inner.values.emplace(definition.text, valueOfDefinition(each, &inner));
       } catch (const SderivError&) {
         inner.errors.emplace(definition.text, std::current_exception());
+        forgetStates(before);
       }
     }
     return lower(surface_[id].a, &inner);
@@ -2179,6 +2446,7 @@ private:
     std::vector<Value> items;
     items.reserve(array.items().size());
     for (const auto& element : array.items()) {
+      const Path path(*this, items.size());
       Scope inner{scope, {{node.text, element}}, nullptr, {}, {}};
       items.push_back(lower(node.a, &inner));
     }
@@ -2195,14 +2463,17 @@ private:
     }
     // s has one shape, that of its first value: a number of it that meets a record or an array in e
     // stands for every number there, and the loop starts anew with it
+    const std::size_t before = kept_.size();
     while (true) {
       Value value = first;
       bool restart = false;
-      for (const auto& element : array.items()) {
-        const Value next = foldStep(node, scope, value, element);
+      for (std::size_t k = 0; k < array.items().size(); ++k) {
+        const Path path(*this, k);
+        const Value next = foldStep(node, scope, value, array.items()[k]);
         if (auto wider = spread(first, next); wider.has_value()) {
           first = checkedForm(node, std::move(*wider));
           restart = true;
+          forgetStates(before);
           break;
         }
         value = shaped(node, next, first, "the next value of `" + node.text + "`", "first value");
@@ -2218,6 +2489,75 @@ private:
   Value foldStep(const SurfaceNode& node, Scope* scope, const Value& value, const Value& element) {
     Scope inner{scope, {{node.text, value}, {node.params.front(), element}}, nullptr, {}, {}};
     return lower(node.args.front(), &inner);
+  }
+
+  /// `state s = c next e`: e with s bound to the value of the call before, a state of the program
+  /// per number, of which c is the first value.
+  [[gnu::noinline]] Value valueOfState(SurfaceId id, Scope* scope) {
+    const SurfaceNode& node = surface_[id];
+    failInBranch(node, "the state `" + node.text + "`");
+    const std::string what = "value of the state `" + node.text + "`";
+    Value first = initialOf(surface_[node.a], lower(node.a, scope), "the first " + what);
+    // as in a loop, a number of c that meets a record or an array in e stands for every number
+    // there
+    const std::size_t before = kept_.size();
+    while (true) {
+      const Value state = keepState(id, first);
+      const Value next = nextOf(node, scope, state);
+      if (auto wider = spread(first, next); wider.has_value()) {
+        first = checkedForm(node, std::move(*wider));
+        forgetStates(before);
+        continue;
+      }
+      const Value value = shaped(node, next, first, "the next " + what, "first value");
+      std::vector<NodeId> leaves;
+      leavesOf(value, leaves);
+      for (std::size_t i = 0; i < leaves.size(); ++i) {
+        kept_[before + i].next = leaves[i];
+      }
+      return value;
+    }
+  }
+
+  /// The next value of the state `node` in `scope`, whose value of the call before is `state`.
+  Value nextOf(const SurfaceNode& node, Scope* scope, const Value& state) {
+    Scope inner{scope, {{node.text, state}}, nullptr, {}, {}};
+    return lower(node.args.front(), &inner);
+  }
+
+  /// The value of the call before of the state `id`, of the form and the first numbers of `first`:
+  /// states of the program, which join `kept_`, their next values still to come.
+  Value keepState(SurfaceId id, const Value& first) {
+    const SurfaceNode& node = surface_[id];
+    const Path path(*this, labels_, id);
+    // a name of its own, also where an escaped name looks like that of another state
+    std::vector<std::string> names;
+    std::string name = path_;
+    for (int n = 2;; ++n) {
+      names.clear();
+      leafNames(first, name, names);
+      if (std::none_of(names.begin(), names.end(), [&](const auto& leaf) {
+            return names_.count(leaf) != 0;
+          })) {
+        break;
+      }
+      name = path_ + "~" + std::to_string(n);
+    }
+    const auto numbers = fixedNumbersOf(first);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      names_.insert(names[i]);
+      kept_.push_back(StateLeaf{names[i], numbers[i], NoNode, node.precision, node.position});
+    }
+    return stateValue(first, name);
+  }
+
+  /// Forgets the states kept from the state `before` on, whose expressions are evaluated anew or
+  /// not at all.
+  void forgetStates(std::size_t before) {
+    for (std::size_t i = before; i < kept_.size(); ++i) {
+      names_.erase(kept_[i].name);
+    }
+    kept_.resize(before);
   }
 
   /// `form`, the form of the value `node` carries on, unless that has none: where its next value
@@ -2266,20 +2606,21 @@ private:
     return array.items()[index];
   }
 
-  [[gnu::noinline]] Value valueOfCall(const SurfaceNode& node, Scope* scope) {
+  [[gnu::noinline]] Value valueOfCall(SurfaceId id, Scope* scope) {
+    const SurfaceNode& node = surface_[id];
     // a definition with parameters of a block is evaluated in the scope of the block; where the
     // name is that of a value, the call is of the function of the language
     if (Scope* const binding = scopeOf(scope, node.text); binding != nullptr) {
       const SurfaceId local =
           binding->block == nullptr ? -1 : binding->block->definitions.at(node.text);
       return local >= 0 && !surface_[local].params.empty()
-                 ? callOfDefinition(node, scope, local, binding)
+                 ? callOfDefinition(id, scope, local, binding)
                  : callOfLanguage(node, valuesOf(node.args, scope));
     }
     const Callee callee = calleeOf(node);
     switch (callee.kind) {
     case Callee::Kind::Definition:
-      return callOfDefinition(node, scope, callee.definition, nullptr);
+      return callOfDefinition(id, scope, callee.definition, nullptr);
     case Callee::Kind::Component: {
       const auto grid = callee.component->grid;
       const auto coords = coordinatesOf(node, grid, scope);
@@ -2295,13 +2636,18 @@ private:
     return callOfLanguage(node, valuesOf(node.args, scope));
   }
 
-  /// The value of the definition `id` with parameters, called by `node` in `scope`: one of the
+  /// The value of the definition `id` with parameters, called by `call` in `scope`: one of the
   /// block of the scope `binding`, or, where that is null, of a module.
   [[gnu::noinline]] Value
-      callOfDefinition(const SurfaceNode& node, Scope* scope, SurfaceId id, Scope* binding) {
+      callOfDefinition(SurfaceId call, Scope* scope, SurfaceId id, Scope* binding) {
+    const SurfaceNode& node = surface_[call];
     const SurfaceNode& definition = surface_[id];
     Scope inner{binding, {}, nullptr, {}, {}};
     bindArguments(node, scope, definition, inner);
+    if (definition.stateful) {
+      // every call has states of its own
+      return valueOfStateful(call, definition, inner);
+    }
     Calls& calls = binding == nullptr ? calls_ : binding->calls;
     auto key = keyOfCall(id, inner);
     if (const auto known = calls.find(key); known != calls.end()) {
@@ -2310,6 +2656,15 @@ private:
     Value value = definitionValue(definition, &inner);
     calls.emplace(std::move(key), value);
     return value;
+  }
+
+  /// The value of the call `call` of `definition`, which keeps a state, with its parameters bound
+  /// in `inner`.
+  [[gnu::noinline]] Value
+      valueOfStateful(SurfaceId call, const SurfaceNode& definition, Scope& inner) {
+    failInBranch(surface_[call], "the call of `" + surface_[call].text + "`");
+    const Path path(*this, labels_, call);
+    return definitionValue(definition, &inner);
   }
 
   /// Binds the parameters of `definition` in `inner` to the arguments of the call `node` in
@@ -2473,8 +2828,20 @@ private:
   /// and the value of the block, by the node of the block (definitionsRead())
   std::unordered_map<SurfaceId, Block> blocks_;
   Reads blockReads_;
-  /// the levels of the evaluation at present (Level)
+  /// what the states of an expression are named after: a definition without parameters, a state or
+  /// a call, by its node, the value of a field of a record, by that, where there is any state in it
+  /// (nameStates()), and an expression of the module (resolveNames())
+  std::unordered_map<SurfaceId, std::string> labels_;
+  std::unordered_map<SurfaceId, std::string> fieldLabels_;
+  std::unordered_map<SurfaceId, std::string> rootLabels_;
+  /// the levels of the evaluation at present (Level), the names on the way to it (Path), and
+  /// whether it is in a branch that the point chooses (Branch)
   int depth_{0};
+  std::string path_;
+  bool branch_{false};
+  /// the states of the expressions so far, and the names that are taken
+  std::vector<StateLeaf> kept_;
+  std::unordered_set<std::string> names_;
   /// whether a node is a truth value, and the value a node has where the program fixes it, of the
   /// nodes asked for so far and those below them
   std::unordered_map<NodeId, bool> truthValues_;
@@ -2831,27 +3198,50 @@ void compileModules(const std::string& source,
   // outputs, the next values of the states and the conditions of the checks. The definitions they
   // read are evaluated first
   std::vector<SurfaceId> initials;
-  for (const auto& state : parsed.states) {
-    initials.push_back(state.initial);
-  }
-  std::vector<SurfaceId> computed = parsed.spreads;
-  for (const auto& output : parsed.named) {
-    computed.push_back(output.value);
-  }
-  for (const auto& next : parsed.nexts) {
-    computed.push_back(next.value);
-  }
-  for (const auto& check : parsed.checks) {
-    computed.push_back(check.first);
-  }
+  std::vector<SurfaceId> computed;
   {
-    std::vector<SurfaceId> expressions = initials;
-    expressions.insert(expressions.end(), computed.begin(), computed.end());
+    // each with what the names of the states in it start with
+    std::vector<std::pair<SurfaceId, std::string>> expressions;
+    for (const auto& state : parsed.states) {
+      expressions.emplace_back(state.initial, state.name);
+      initials.push_back(state.initial);
+    }
+    const auto compute = [&](SurfaceId id, const std::string& label) {
+      expressions.emplace_back(id, label);
+      computed.push_back(id);
+    };
+    for (const SurfaceId spread : parsed.spreads) {
+      compute(spread, "");
+    }
+    for (const auto& output : parsed.named) {
+      compute(output.value, output.name);
+    }
+    for (const auto& next : parsed.nexts) {
+      compute(next.value, next.name + ".next");
+    }
+    for (const auto& check : parsed.checks) {
+      compute(check.first, "check");
+    }
     lowering.resolveNames(expressions);
   }
   computed.insert(computed.end(), parsed.exports.begin(), parsed.exports.end());
   lowering.prepare(initials);
   lowering.initializeStates();
+  // the names of the module, which no state of an expression takes: of the inputs, of the states it
+  // declares, a state of the program per number, and of the channels of the data on the mesh
+  {
+    std::vector<std::string> names;
+    for (const auto& [name, position] : lowering.inputNames()) {
+      names.push_back(name);
+    }
+    for (const auto& state : parsed.states) {
+      leafNames(lowering.initialOfState(state.name), state.name, names);
+    }
+    for (const auto& [name, component] : components) {
+      names.push_back(name);
+    }
+    lowering.reserveNames(names);
+  }
   lowering.prepare(computed);
 
   // the outputs, in the order of the source, and where they are, for their `meta line`
@@ -2898,13 +3288,6 @@ void compileModules(const std::string& source,
 
   // the next values of the states: a state of an array or a record is a state of the program per
   // number, `s[0]`, `s.v`, whose next value is the number of the next value of the same place
-  struct StateLeaf {
-    std::string name;
-    double initial{0.0};
-    NodeId next{NoNode};
-    ValueType type{ValueType::Real};
-    int position{0};
-  };
   std::vector<StateLeaf> stateLeaves;
   for (const auto& state : parsed.states) {
     const Value& initial = lowering.initialOfState(state.name);
@@ -2921,6 +3304,18 @@ void compileModules(const std::string& source,
   std::vector<NodeId> checkRoots;
   for (const auto& check : parsed.checks) {
     checkRoots.push_back(lowering.lower(check.first, "the condition of a check"));
+  }
+  // and after those the module declares the states of the expressions, those that anything reads
+  {
+    std::vector<NodeId> read = checkRoots;
+    for (const auto& [name, root] : roots) {
+      read.push_back(root);
+    }
+    for (const auto& leaf : stateLeaves) {
+      read.push_back(leaf.next);
+    }
+    const auto kept = lowering.statesRead(std::move(read));
+    stateLeaves.insert(stateLeaves.end(), kept.begin(), kept.end());
   }
 
   // the inputs, those the module does not read too, as in the program of a core file

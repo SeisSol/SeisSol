@@ -24,6 +24,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -329,7 +330,7 @@ class Parser {
            peek().kind == TokenKind::Check || peek().kind == TokenKind::Type ||
            peek().kind == TokenKind::Import || peek().kind == TokenKind::In ||
            peek().kind == TokenKind::Next || peek().kind == TokenKind::Meta) {
-      if (!qualifier_.empty() && peek().kind != TokenKind::Def && peek().kind != TokenKind::Type &&
+      if (!qualifier_.empty() && !atDefinition() && peek().kind != TokenKind::Type &&
           peek().kind != TokenKind::Import) {
         throw SderivError("parse",
                           "a library declares definitions, types and imports, not `" +
@@ -375,6 +376,14 @@ class Parser {
         // `next s = e`: the next value of the state s
         const int position = peek().position;
         eat(TokenKind::Next);
+        if (peek().kind != TokenKind::Name || peekAt(1).kind != TokenKind::Op ||
+            peekAt(1).value != "=") {
+          throw SderivError("parse",
+                            "the next value of a state that the module declares names it, `next s "
+                            "= e`; a state with its next value, `state s = c next e`, is an "
+                            "expression, as in `def v = state s = c next e`",
+                            peek().position);
+        }
         const std::string name = eat(TokenKind::Name).value;
         eat(TokenKind::Op, "=");
         parsed.nexts.push_back(NamedValue{name, expression(), position});
@@ -431,7 +440,7 @@ class Parser {
         parsed.checks.emplace_back(condition, message.value);
         continue;
       }
-      if (peek().kind == TokenKind::State) {
+      if (peek().kind == TokenKind::State && !atDefinition()) {
         parsed.states.push_back(stateDeclaration());
         continue;
       }
@@ -448,7 +457,7 @@ class Parser {
           continue;
         }
         // `out e`: the fields of a record, each an output of its name
-        if (peek().kind != TokenKind::Def) {
+        if (!atDefinition()) {
           parsed.outputOrder.emplace_back(OutputKind::Spread, parsed.spreads.size());
           parsed.spreads.push_back(expression());
           continue;
@@ -802,22 +811,32 @@ class Parser {
     StateDeclaration state;
     state.position = peek().position;
     eat(TokenKind::State);
-    state.name = eat(TokenKind::Name).value;
-    if (peek().kind == TokenKind::Name) {
-      const auto type = Conversions.find(state.name);
-      if (type == Conversions.end()) {
-        throw SderivError("parse",
-                          "`" + state.name +
-                              "` is no type of a state; the types are f64, f32 "
-                              "and real",
-                          state.position);
-      }
-      state.type = type->second;
-      state.name = eat(TokenKind::Name).value;
-    }
+    std::tie(state.name, state.type) = stateName();
     eat(TokenKind::Op, "=");
     state.initial = expression();
     return state;
+  }
+
+  /// `s` or `f64 s`: the name of a state, and the type of its numbers.
+  std::pair<std::string, ValueType> stateName() {
+    const Token& first = eat(TokenKind::Name);
+    if (peek().kind != TokenKind::Name) {
+      return {first.value, ValueType::Real};
+    }
+    const auto type = Conversions.find(first.value);
+    if (type == Conversions.end()) {
+      throw SderivError("parse",
+                        "`" + first.value +
+                            "` is no type of a state; the types are f64, f32 and real",
+                        first.position);
+    }
+    return {eat(TokenKind::Name).value, type->second};
+  }
+
+  /// Whether a definition stands here, `def` or `state def`.
+  [[nodiscard]] bool atDefinition() const {
+    return peek().kind == TokenKind::Def ||
+           (peek().kind == TokenKind::State && peekAt(1).kind == TokenKind::Def);
   }
 
   /// What a definition is one of: the module, its outputs too, or a block, which alone reads it.
@@ -825,10 +844,14 @@ class Parser {
 
   SurfaceId definition(DefinitionOf of) {
     const int position = peek().position;
-    eat(TokenKind::Def);
     SurfaceNode node;
     node.kind = SurfaceKind::Def;
     node.position = position;
+    if (peek().kind == TokenKind::State) {
+      eat(TokenKind::State);
+      node.stateful = true;
+    }
+    eat(TokenKind::Def);
     const std::string name = eat(TokenKind::Name).value;
     node.text = of == DefinitionOf::Block ? name : qualified(name);
     if (valueIs("(")) {
@@ -864,6 +887,13 @@ class Parser {
     // the diagnostic carries the declaration's position.
     if (of == DefinitionOf::Output && !node.params.empty()) {
       throw SderivError("parse", "an output definition takes no parameters", position);
+    }
+    if (node.stateful && node.params.empty()) {
+      throw SderivError("parse",
+                        "the definition `" + name +
+                            "` has no parameters, so it is one value with the states in it, and "
+                            "`state def` is for the functions that keep one per call",
+                        position);
     }
     // A definition without parameters may take the name of a constant or a function: where the
     // name is read, it is the definition, and where it is called, the function -- as in the core
@@ -1022,7 +1052,7 @@ private:
     node.kind = SurfaceKind::Block;
     node.position = peek().position;
     std::set<std::string> names;
-    while (peek().kind == TokenKind::Def) {
+    while (atDefinition()) {
       const SurfaceId id = definition(DefinitionOf::Block);
       if (!names.insert(arena_[id].text).second) {
         throw SderivError(
@@ -1034,7 +1064,10 @@ private:
       throw SderivError(
           "parse",
           "after the definitions of an expression, `in` and its value are expected, not " +
-              (peek().kind == TokenKind::Eof ? "the end" : "'" + peek().value + "'"),
+              (peek().kind == TokenKind::Eof ? "the end" : "'" + peek().value + "'") +
+              (peek().kind == TokenKind::State
+                   ? "; a state is an expression, as in `def v = state s = c next e`"
+                   : ""),
           peek().position);
     }
     eat(TokenKind::In);
@@ -1044,8 +1077,11 @@ private:
 
   SurfaceId expression() {
     const Nesting nesting(*this);
-    if (peek().kind == TokenKind::Def) {
+    if (atDefinition()) {
       return block();
+    }
+    if (peek().kind == TokenKind::State) {
+      return state();
     }
     // `if c then a else b`, its last branch as far as an expression goes, as the value of a block
     if (peek().kind == TokenKind::If) {
@@ -1075,6 +1111,29 @@ private:
       return arena_.add(std::move(node));
     }
     return value;
+  }
+
+  /// `state s = c next e`: s is the value of the call before, c in the first, and e the new value,
+  /// which is that of the expression, as far as one goes. `state f64 s = c next e` keeps numbers of
+  /// that type.
+  SurfaceId state() {
+    SurfaceNode node;
+    node.kind = SurfaceKind::State;
+    node.position = peek().position;
+    eat(TokenKind::State);
+    std::tie(node.text, node.precision) = stateName();
+    eat(TokenKind::Op, "=");
+    node.a = expression();
+    eat(TokenKind::Next);
+    node.args.push_back(expression());
+    if (peek().kind == TokenKind::Op && valueIs("=")) {
+      throw SderivError("parse",
+                        "the next value of the state `" + node.text +
+                            "` follows `next`, without its name: `state " + node.text +
+                            " = c next e`",
+                        peek().position);
+    }
+    return arena_.add(std::move(node));
   }
 
   /// `fold s = c for k in range(n) next e`: s is c at first, and e after every iteration; the value

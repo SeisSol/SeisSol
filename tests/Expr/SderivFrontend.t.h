@@ -155,6 +155,33 @@ void mustReject(const std::string& source, const std::string& fragment) {
   REQUIRE(thrown);
 }
 
+/// The names of the states of `program`.
+std::vector<std::string> stateNames(const Program& program) {
+  std::vector<std::string> names;
+  for (const auto& state : program.state()) {
+    names.push_back(state.name);
+  }
+  return names;
+}
+
+/// The outputs of `program` at a point in calls of the inputs `calls`, call after call.
+std::vector<std::vector<double>> inCalls(const Program& program,
+                                         const std::vector<std::vector<double>>& calls) {
+  reader::datafield::GridStore store;
+  std::vector<double> states;
+  for (const auto& state : program.state()) {
+    states.push_back(state.initial);
+  }
+  std::vector<std::vector<double>> outputs;
+  for (const auto& inputs : calls) {
+    const auto values = interpretValues(program, store, inputs, 1, nullptr, &states);
+    const auto next = values.begin() + static_cast<std::ptrdiff_t>(program.outputs().size());
+    outputs.emplace_back(values.begin(), next);
+    states.assign(next, values.end());
+  }
+  return outputs;
+}
+
 } // namespace
 
 TEST_SUITE("SderivFrontend") {
@@ -1123,6 +1150,201 @@ TEST_SUITE("SderivFrontend") {
                       "its initial value") != std::string::npos);
     }
     CHECK(thrown);
+  }
+
+  TEST_CASE("a state of an expression has its first value, its next one, and that as its value") {
+    using Names = std::vector<std::string>;
+    using Calls = std::vector<std::vector<double>>;
+    // the program of the declared state, but for its name
+    const auto sum = compileSderivModule("in x\nout u = state s = 1 next s + x\n");
+    CHECK(sum.fingerprint() ==
+          compileSderivModule("in x\nstate s = 1\nnext s = s + x\nout u = s + x\n").fingerprint());
+    CHECK(stateNames(sum) == Names{"u.s"});
+    CHECK(sum.state()[0].initial == 1.0);
+    CHECK(inCalls(sum, {{2.0}, {3.0}, {4.0}}) == Calls{{3.0}, {6.0}, {10.0}});
+    // its name is one of its next value alone, where it comes before one from outside
+    CHECK(
+        inCalls(compileSderivModule("in x\ndef s = 10 * x\nout u = (state s = 0 next s + x) + s\n"),
+                {{1.0}, {2.0}}) == Calls{{11.0}, {23.0}});
+    // read twice, a definition with a state is one; and the first value goes as far as `next`
+    const auto twice = compileSderivModule(
+        "in x\ndef p = state p = if 1 < 2 then 3 else 4 next max(p, x)\nout {u = p, v = -p}\n");
+    CHECK(stateNames(twice) == Names{"p.p"});
+    CHECK(inCalls(twice, {{2.0}, {5.0}, {1.0}}) == Calls{{3.0, -3.0}, {5.0, -5.0}, {5.0, -5.0}});
+
+    // a number of the first value stands for every number of the next one, a record by its names
+    const auto peaks = compileSderivModule(
+        "in x, y\ndef r = state s = {n = 0, v = 0} next {v = max(s.v, [x, y]), n = s.n + 1}\n"
+        "out {a = r.v[0], b = r.v[1], n = r.n}\n");
+    CHECK(stateNames(peaks) == Names{"r.s.n", "r.s.v[0]", "r.s.v[1]"});
+    CHECK(inCalls(peaks, {{1.0, 5.0}, {2.0, 3.0}}) == Calls{{1.0, 5.0, 1.0}, {2.0, 5.0, 2.0}});
+    // also where a number of it is an array only once another one is
+    CHECK(stateNames(compileSderivModule(
+              "in x, y\ndef r = state s = {a = 0, b = 0} next {a = s.a + s.b, b = s.b + [x, y]}\n"
+              "out {a = r.a[0], b = r.b[1]}\n")) == Names{"r.s.a[0]", "r.s.b[0]", "r.s.b[1]"});
+
+    // the type of a state
+    const auto typed = compileSderivModule("in x\nout u = real(state f64 s = 0 next s + f64(x))\n");
+    REQUIRE(typed.state().size() == 1);
+    CHECK(typed.state()[0].type == ValueType::F64);
+
+    // the core format has them as any other
+    const std::string text = printCore(peaks);
+    CHECK(text.find("state `r.s.v[0]` = 0\n") != std::string::npos);
+    CHECK(printCore(loadCore(text, "")) == text);
+  }
+
+  TEST_CASE("a state of an expression that nothing reads is no part of the program") {
+    using Names = std::vector<std::string>;
+    // the states of a definition nothing reads, and those only a state reads that nothing does
+    CHECK(stateNames(compileSderivModule("in x\ndef p = state s = 0 next s + x\nout u = x\n"))
+              .empty());
+    CHECK(stateNames(compileSderivModule("in x\ndef p = state s = 0 next s + x\n"
+                                         "def q = state t = 0 next t + p\n"
+                                         "out u = def r = q in if 1 then x else r\n"))
+              .empty());
+    // a number of a state for itself: the value of the call before is a state, not two
+    const auto last = compileSderivModule(
+        "in x\nstate def last(x, c) =\n"
+        "  (state s = {now = c, before = c} next {now = x, before = s.now}).before\n"
+        "out u = last(x, 7)\n");
+    CHECK(stateNames(last) == Names{"u.last.s.now"});
+    CHECK(inCalls(last, {{1.0}, {2.0}, {3.0}}) ==
+          std::vector<std::vector<double>>{{7.0}, {1.0}, {2.0}});
+    // one that a check or a declared state reads stays, and so does a declared one that nothing
+    // reads, as in the core format; the declared ones come first
+    CHECK(stateNames(compileSderivModule(
+              "in x\nout u = state a = 0 next a + x\nstate b = 0\n"
+              "next b = state c = 0 next c + x\ncheck (state d = 0 next d + x) < 9, \"d\"\n")) ==
+          Names{"b", "u.a", "b.next.c", "check.d"});
+  }
+
+  TEST_CASE("a function that keeps a state says so, and every call has one of its own") {
+    using Names = std::vector<std::string>;
+    using Calls = std::vector<std::vector<double>>;
+    const std::string peak = "in x, y\nstate def peak(x) = state p = 0 next max(p, abs(x))\n";
+    const auto two = compileSderivModule(peak + "out {u = peak(x), v = peak(y)}\n");
+    CHECK(stateNames(two) == Names{"u.peak.p", "v.peak.p"});
+    CHECK(inCalls(two, {{-3.0, 1.0}, {2.0, 4.0}}) == Calls{{3.0, 1.0}, {3.0, 4.0}});
+    // two calls of the same argument, too
+    CHECK(stateNames(compileSderivModule(peak + "out u = peak(x) - peak(x)\n")) ==
+          Names{"u.peak.p", "u.peak~2.p"});
+    // an array has a state per element, and so has every call of a comprehension and of a loop
+    CHECK(stateNames(compileSderivModule(peak + "out u = sum(peak([x, y]))\n")) ==
+          Names{"u.peak.p[0]", "u.peak.p[1]"});
+    CHECK(stateNames(compileSderivModule(peak + "out u = sum([peak(v) for v in [x, y]])\n")) ==
+          Names{"u[0].peak.p", "u[1].peak.p"});
+    const auto loop =
+        compileSderivModule("in x\nstate def smooth(x, n : fixed) =\n"
+                            "  fold s = x for k in range(n) next state m = 0 next (m + s) / 2\n"
+                            "out u = smooth(x, 3)\n");
+    CHECK(stateNames(loop) == Names{"u.smooth[0].m", "u.smooth[1].m", "u.smooth[2].m"});
+    CHECK(inCalls(loop, {{8.0}, {0.0}}) == Calls{{1.0}, {1.5}});
+
+    // calls nest, and a function may be one of a block
+    const auto nested = compileSderivModule(peak + "state def both(a, b) =\n"
+                                                   "  state def sum(v) = state s = 0 next s + v\n"
+                                                   "  def larger = peak(a) + 1\n"
+                                                   "  in sum(larger) + peak(b)\n"
+                                                   "def r = both(x, y)\nout u = r\n");
+    CHECK(stateNames(nested) == Names{"r.both.larger.peak.p", "r.both.sum.s", "r.both.peak.p"});
+    CHECK(inCalls(nested, {{1.0, 1.0}, {-3.0, 0.0}}) == Calls{{3.0}, {7.0}});
+
+    // a window of the last values: a state per value but the last, which nothing reads
+    const auto window = compileSderivModule(
+        "in x\ndef shift(w, x) = [if k == 0 then x else w[k - 1] for k in range(len(w))]\n"
+        "state def window(x, c, n : fixed) = state w = [c for k in range(n)] next shift(w, x)\n"
+        "out u = fold s = 0 for v in window(x, 9, n = 3) next 10 * s + v\n");
+    CHECK(stateNames(window) == Names{"u.window.w[0]", "u.window.w[1]"});
+    CHECK(inCalls(window, {{1.0}, {2.0}, {3.0}, {4.0}}) ==
+          Calls{{199.0}, {219.0}, {321.0}, {432.0}});
+
+    // the mark is checked in every definition, and a definition without parameters is one value
+    mustReject(
+        peak + "def f(x) = 2 * peak(x)\nout u = x\n",
+        "the call of `peak` makes `f` a function that keeps a state per call, which it says: "
+        "`state def f(x) = ...`");
+    mustReject("in x\ndef f(x, c) = def p = state p = c next max(p, x) in 2 * p\nout u = f(x, 0)\n",
+               "the state `p` makes `f` a function that keeps a state per call, which it says: "
+               "`state def f(x, ...) = ...`");
+    mustReject(peak + "out u = def f(x) = peak(x) in f(x)\n", "the call of `peak` makes `f`");
+    mustReject("in x\nstate def f(x) = def g(x) = 2 * x in g(x)\nout u = f(x)\n",
+               "`f` keeps no state, and is no `state def`");
+    // a function of a block that nothing calls keeps no state of the one around it
+    mustReject("in x\nstate def f(x) = state def g(x) = state s = 0 next x in x\nout u = f(x)\n",
+               "`f` keeps no state");
+    mustReject("in x\nstate def p = state p = 0 next max(p, x)\nout u = p\n",
+               "the definition `p` has no parameters, so it is one value");
+    mustReject("in x\nout state def p = state p = 0 next max(p, x)\n",
+               "the definition `p` has no parameters");
+  }
+
+  TEST_CASE("the names of states come from what is on the way to them, not from positions") {
+    using Names = std::vector<std::string>;
+    const std::string peak = "in x, y\nstate def peak(x) = state p = 0 next max(p, abs(x))\n";
+    // what holds no state does not count, nor does an output before; one of the same name does
+    const auto names = [&](const std::string& rest) {
+      CAPTURE(rest);
+      return stateNames(compileSderivModule(peak + rest));
+    };
+    CHECK(names("out u = def w = x in w\nout v = (def w = x in w) + (def w = peak(x) in w)\n") ==
+          Names{"v.w.peak.p"});
+    CHECK(names("out v = (def w = peak(y) in w) + (def w = peak(x) in w)\n") ==
+          Names{"v.w.peak.p", "v.w~2.peak.p"});
+    CHECK(names("out {a = 1, b = {c = [x, peak(x)]}.c[1]}\n") == Names{"b.c.peak.p"});
+    CHECK(names("out u = state s = 0 next s + (state s = 0 next s + x)\n") ==
+          Names{"u.s", "u.s~2"});
+    // a name that the module has already, through an escaped name or an output of the name of a
+    // state
+    CHECK(names("state u = {s = 0}\nnext u = {s = x}\nout u = u.s + (state s = 0 next s + x)\n") ==
+          Names{"u.s", "u.s~2"});
+    CHECK(names("in `v.p`\nout v = (state p = 0 next p + `v.p`)\n") == Names{"v.p~2"});
+    CHECK(names("check peak(x) < 1, \"x\"\ncheck peak(y) < 1, \"y\"\nout u = 1\n") ==
+          Names{"check.peak.p", "check.peak.p~2"});
+    // a form found by a second evaluation leaves no trace in the names
+    CHECK(names("out u = (state s = 0 next s + peak([x, y]))[1]\n") ==
+          Names{"u.s[1]", "u.peak.p[1]"});
+  }
+
+  TEST_CASE("a state in a branch the point chooses, and one that has no form, are errors") {
+    const std::string peak = "in x\nstate def peak(x) = state p = 0 next max(p, abs(x))\n";
+    const std::string branch = " is in a branch that depends on the point";
+    mustReject(peak + "out u = if x > 0 then peak(x) else 0\n", "the call of `peak`" + branch);
+    mustReject(peak + "out u = if x > 0 then 0 else state s = 0 next s + x\n",
+               "the state `s`" + branch);
+    mustReject(peak + "out u = x > 0 and peak(x) > 1\n", "the call of `peak`" + branch);
+    mustReject(peak + "out u = if x > 0 then def p = peak(x) in p else 0\n",
+               "the call of `peak`" + branch);
+    // its value may stand there, and so may one in a branch the program takes, or not
+    CHECK(stateNames(
+              compileSderivModule(peak + "out u = def p = peak(x) in if x > 0 then p else 0\n"))
+              .size() == 1);
+    CHECK(stateNames(compileSderivModule(peak + "out u = if 1 > 0 then peak(x) else x\n")).size() ==
+          1);
+    CHECK(stateNames(compileSderivModule(peak + "out u = if 1 < 0 then peak(x) else x\n")).empty());
+    CHECK(stateNames(compileSderivModule(peak + "out u = select(x > 0, peak(x), 0)\n")).size() ==
+          1);
+
+    mustReject(
+        "in x\nout u = state s = x next s + 1\n",
+        "the first value of the state `s` is a number the program fixes, not one of the point");
+    mustReject("in x\nstate s = state t = 0 next t + 1\nnext s = x\nout u = s\n",
+               "the initial value of the state `s` is a number the program fixes");
+    mustReject(
+        "in x\nout u = (state s = [0, 0] next [x])[0]\n",
+        "the next value of the state `s` has the shape of its first value, and an array of 1");
+    mustReject("in x\nout u = (state s = [0, 0] next x)[0]\n",
+               "the next value of the state `s` has the shape of its first value, and a number");
+    mustReject("in x\nout u = state s = 0 next [s, x]\n",
+               "the next value of `s` holds `s` itself as a part");
+    mustReject("in x\nout u = state s = s next x\n", "`s` is not declared");
+    // the other form, and that of the declarations, are pointed to
+    mustReject("in x\nout u = state s = 0 next s = s + x\n", "`state s = c next e`");
+    mustReject("in x\nstate s = 0 next s + x\nout u = s\n",
+               "the next value of a state that the module declares names it, `next s = e`");
+    mustReject("in x\nout u = def a = 1 state s = 0 next s + a in s\n",
+               "a state is an expression, as in `def v = state s = c next e`");
+    mustReject("in x\nout u = state f16 s = 0 next s\n", "`f16` is no type of a state");
   }
 
   TEST_CASE("a module imports modules of the library and files, by qualified names") {

@@ -30,7 +30,8 @@
 //                     importdecl | datasetdecl | statedecl | nextdecl | check } EOF
 //   + inputdecl  := 'in' NAME [ ':' type ] { ',' NAME [ ':' type ] }
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
-//   + definition := [ 'out' ] 'def' NAME [ '(' param { ',' param } ')' ] [ ':' level ] '=' expr
+//   + definition := [ 'out' ] 'def' NAME [ ':' level ] '=' expr
+//                 | [ 'state' ] 'def' NAME '(' param { ',' param } ')' [ ':' level ] '=' expr
 //   + param      := NAME [ ':' level ]
 //   + level      := 'fixed' [ type ] | type     // `n : fixed`, a value the program fixes
 //   + spread     := 'out' expr          // the fields of a record, an output each
@@ -41,16 +42,17 @@
 //   + attribute  := NAME '=' ( STR | NUM | '(' value { ',' value } ')' )
 //                    // those of the core format; an ASAGI file's variable and the boundary have
 //                    // defaults ("z", "clamp")
-//   + statedecl  := 'state' [ TYPE ] NAME '=' expr    // numbers the program fixes
+//   + statedecl  := 'state' [ TYPE ] NAME '=' expr    // the first value, which is fixed
 //   + check      := 'check' expr ',' STR    // a condition every point meets (Program::checks())
 //   + nextdecl   := 'next' NAME '=' expr     // the next value of a state
 //   + named      := 'out' NAME '=' expr      // an output, which is no definition
 //   + metadecl   := 'meta' NAME '=' ( STR | WHOLE ) { ',' ( STR | WHOLE ) }
 //   + comment    := '#' { any } NEWLINE
 //
-//   + expr       := block | 'if' expr 'then' expr 'else' expr | fold | or [ ':' level ]
+//   + expr       := block | 'if' expr 'then' expr 'else' expr | fold | state | or [ ':' level ]
 //   + block      := definition { definition } 'in' expr      // none of them with 'out'
 //   + fold       := 'fold' NAME '=' expr 'for' NAME 'in' expr 'next' expr
+//   + state      := 'state' [ TYPE ] NAME '=' expr 'next' expr
 //   + or         := and { 'or' and }
 //   + and        := not { 'and' not }
 //   + not        := 'not' not | comparison
@@ -64,8 +66,7 @@
 //                 | '{' NAME '=' expr { ',' NAME '=' expr } '}' | '[' expr { ',' expr } ']'
 //                 | '[' expr 'for' NAME 'in' expr ']'
 //   + args       := arg { ',' arg }
-//   + arg        := [ NAME '=' ] expr     // by position, and after those by the name of a
-//   parameter
+//   + arg        := [ NAME '=' ] expr    // by position, and after those by a parameter's name
 //
 // The declarations stand in any order, but for the meta lines, which come first.
 //
@@ -132,7 +133,8 @@
 // as lib` a file, relative to the importing one; its definitions and types are read qualified,
 // `stress.andersonian(...)`, `lib.v`, `stress.normalized`. A module imported is a library: it
 // declares definitions, types and imports only, and a definition of it reads its parameters, the
-// definitions of its module, the modules it imports and constants -- no input, state or dataset.
+// definitions of its module, the modules it imports and constants -- no input, no dataset, and no
+// state but its own.
 // Every module is loaded once; an error in one names its file, line and column.
 //
 // `out` IS A MODIFIER ON def, not a sibling keyword, and the grammar says so
@@ -153,24 +155,42 @@
 // function, and there is no call site for it to take arguments from.
 //
 // STATE is a value per point that survives from one call to the next (Program::state()).
-// `state NAME = initial` declares it, and `next NAME = e` gives its next value. Every reference to
-// NAME, also the one in e, reads the value of the previous call, so all states update as one
-// parallel assignment. A maximum over time, written with every call, where the consumer reads it
-// at its own cadence:
+// `state s = c next e` is an expression of one: in e, and there only, s is the value of the
+// previous call, c in the first; e is what the state keeps, and the value of the expression. A
+// maximum over time, written with every call, where the consumer reads it at its own cadence, and
+// one that restarts whenever a window counter advances:
+//
+//     out pgv = state s = 0 next max(s, sqrt(v1*v1 + v2*v2 + v3*v3))
+//     out peak = (state s = {window = -1, v = 0}
+//                 next {window = window, v = if s.window < window then v else max(s.v, v)}).v
+//
+// c is fixed, and as in a loop, a number of it stands for every number of e at its place. The value
+// of the previous call is a part of the value where it is wanted: `{now = x, before = s.now}`.
+//
+// A definition with parameters whose value has a state is a `state def`. Every call keeps a state
+// of its own, as the operations of the call are its own as well. The mark is checked in both
+// directions, in every definition: that a function keeps a state is a part of what it is, unlike
+// the length of its body. A definition without parameters is one value, with one state however many
+// read it, and has no mark. A state is updated in every call at every point, so one in a branch
+// that depends on the point, of an `if` or behind `and` or `or`, is an error; its value may be read
+// there.
+//
+// THE NAMES OF STATES are what is on the way to them: the output or the definition, the functions
+// and the definitions of blocks, the fields and elements, and the state, `pgv.largest.s`,
+// `w.window.w[0]`. A second state of a name, from a second call of the function in one definition,
+// is `pgv.largest~2.s`; what holds no state is not counted. So a definition of its own gives a
+// state a name that lasts while the script changes. A state nothing reads, number by number, is no
+// part of the program.
+//
+// The module declares one for all of it as the core format does, `state NAME = initial` and
+// `next NAME = e`. Every reference to NAME, also the one in e, reads the value of the previous
+// call, so these states update as one parallel assignment. They come first, and stay if nothing
+// reads them:
 //
 //     state pgv = 0.0
 //     def now = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
 //     next pgv = now
 //     out pgv = now
-//
-// and one that restarts whenever a window counter advances:
-//
-//     state last = -1.0
-//     state peak = 0.0
-//     def now = select(lt(last, window), v, max(peak, v))
-//     next peak = now
-//     next last = window
-//     out peak = now
 //
 // A NAME IS OF ONE THING in a module: an input, a state, a definition, a dataset or an imported
 // module. The outputs have names of their own: `out v1 = e` makes no definition, so it may have

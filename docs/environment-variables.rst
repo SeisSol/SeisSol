@@ -302,12 +302,30 @@ arguments of a function may be given by the names of its parameters, after those
    out def v = polynomial([3, 2, 1], x)       # (3 x + 2) x + 1
    out def root = newton(1, x, n = 5)
 
-A state is a value kept from one call to the next at every point: ``state peak = 0`` declares it
-with its initial value, ``next peak = max(peak, v)`` gives its next value, and ``peak`` reads the
-value of the call before, wherever it stands. It may be an array or a record,
-``state peak = [0, 0, 0]``, whose next value has its shape:
-SeisSol keeps a state per number, ``peak[0]`` to ``peak[2]``. Its initial value is any expression
-of numbers the module fixes, ``[0 for t in range(180)]`` say.
+A state is a value kept from one call to the next at every point. ``state s = 0 next max(s, v)`` is
+an expression of one: after ``next``, ``s`` is its value of the call before, the fixed one after
+``=`` in the first call, and what stands after ``next`` is kept and is the value of the expression.
+An array or a record is a state per number, and a number after ``=`` stands for every number after
+``next``. A function whose value has a state is a ``state def``, and every call of it keeps its own:
+
+.. code-block:: text
+
+   in v1, v2, v3, dt
+   state def largest(v) = state s = 0 next max(s, abs(v))
+   state def window(x, n : fixed) =           # the last n values, the newest first
+     state w = [0 for k in range(n)] next [if k == 0 then x else w[k - 1] for k in range(n)]
+   def t = state s = 0 next s + dt
+   out def pgv = largest(sqrt(v1 * v1 + v2 * v2 + v3 * v3))
+   out def pgv_late = state s = 0 next if t > 5 then max(s, abs(v3)) else s
+   out def mean = sum(window(v3, n = 4)) / 4
+
+Every call updates every state at every point, so a state may not stand in a branch of an ``if``
+that depends on the point: a definition before the ``if`` has it, and the branch reads that. A state
+nothing reads is not kept. The name of a state, which the normal form (below) has, is what leads to
+it, ``pgv.largest.s`` or ``mean.window.w[0]``; a second call of a function in one definition is
+``largest~2``, so a definition of its own gives a state a name that does not change with the others.
+A state the whole module reads is declared as in the core format, ``state peak = 0`` and ``next peak
+= max(peak, v)``: ``peak`` is the value of the call before, wherever it stands.
 
 A type names the form of a value: ``type velocities = {rho, vp, vs}`` is a record of three numbers,
 ``number[3]`` an array of three, and a field may have a type, ``{material : elastic, normal :

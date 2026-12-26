@@ -31,7 +31,8 @@ using SurfaceId = int;
 // Field: the field `text` of `a`; Index: the element `b` of `a`; Ascription: `a` as the type
 // `type`; Comprehension: the array of `a` for every element `text` of the array `b`; Conditional:
 // `if args[0] then args[1] else args[2]`; Block: `a` with the definitions `args`, of the kind Def;
-// Fold: the loop `fold text = a for params[0] in b next args[0]`.
+// Fold: the loop `fold text = a for params[0] in b next args[0]`; State: `state text = a next
+// args[0]`, of the type `precision`.
 enum class SurfaceKind : std::uint8_t {
   Num,
   Name,
@@ -47,7 +48,8 @@ enum class SurfaceKind : std::uint8_t {
   Ascription,
   Comprehension,
   Conditional,
-  Fold
+  Fold,
+  State
 };
 
 using TypeId = int;
@@ -65,6 +67,10 @@ struct SurfaceNode {
   /// of an Ascription its type; of a Def the type of its value, and of its parameters
   TypeId type{NoType};
   std::vector<TypeId> paramTypes;
+  /// of a Def with parameters whether it keeps a state per call, `state def`; of a State the type
+  /// of its numbers
+  bool stateful{false};
+  ValueType precision{ValueType::Real};
   /// the module the node is of: 0 the module compiled, else one it imports (Lowering)
   int module{0};
 };
