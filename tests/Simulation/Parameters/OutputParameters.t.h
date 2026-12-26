@@ -320,6 +320,8 @@ TEST_CASE("readOutputParameters: the outputs of a run, each named as the files i
         energyoutput: 1
       dynamicrupture:
         outputpointtype: 5
+      pickpoint:
+        ppfilename: 'faultreceivers.dat'
     )");
     ParameterReader reader(node, "", false);
     const auto params = readOutputParameters(&reader, {defaultConfig()}, true);
