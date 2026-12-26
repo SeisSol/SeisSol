@@ -607,6 +607,12 @@ bool copyOpenCl(void* target, const void* source, std::size_t bytes, void* queue
   return true;
 }
 
+bool deviceAccessibleOpenCl(const void* pointer, void* queuePointer) {
+  const auto& queue = *static_cast<sycl::queue*>(queuePointer);
+  return sycl::get_pointer_type(pointer, queue.get_context()) != sycl::usm::alloc::unknown ||
+         queue.get_device().has(sycl::aspect::usm_system_allocations);
+}
+
 bool synchronizeOpenCl(void* queuePointer) {
   if (queuePointer == nullptr) {
     return false;
@@ -835,7 +841,14 @@ bool recordedFor(GpuTarget target, void* stream) {
   return false;
 }
 
-bool (*accessibilityCheck(GpuTarget target))(const void*) {
+/// Whether the device reaches what a pointer points to, as the driver of `target` knows; that of
+/// OpenCL knows it for the context of `queue`. None where there is no driver to ask.
+std::function<bool(const void*)> accessibilityCheck(GpuTarget target, void* queue) {
+#if defined(SEISSOL_EXPR_HAVE_SYCL)
+  if (target == GpuTarget::OpenCl && queue != nullptr) {
+    return [queue](const void* pointer) { return deviceAccessibleOpenCl(pointer, queue); };
+  }
+#endif
 #if defined(SEISSOL_EXPR_HAVE_NVRTC)
   if (target == GpuTarget::Cuda) {
     return deviceAccessibleCuda;
@@ -847,6 +860,7 @@ bool (*accessibilityCheck(GpuTarget target))(const void*) {
   }
 #endif
   static_cast<void>(target);
+  static_cast<void>(queue);
   return nullptr;
 }
 
@@ -1149,8 +1163,10 @@ class RtcGpuKernel final : public Kernel {
                GpuLayout layout,
                const BackendOptions& options)
       : program_(program), binding_(&binding), lowered_(std::move(lowered)), function_(function),
-        target_(target), queue_(options.deviceQueue), grids_(std::move(grids)), store_(&store),
-        layout_(std::move(layout)), raise_(options.raise), pointValues_(options.pointValues) {
+        target_(target), queue_(options.deviceQueue),
+        accessible_(accessibilityCheck(target, options.deviceQueue)), grids_(std::move(grids)),
+        store_(&store), layout_(std::move(layout)), raise_(options.raise),
+        pointValues_(options.pointValues) {
     // The hoisted values, and the states the table does not keep; both zeroed by allocFor, which
     // is all a zero-initialised state needs (gpuRejection refuses the others).
     const auto stateSlots = static_cast<std::size_t>(lowered_.stateSlotCount());
@@ -1381,8 +1397,7 @@ class RtcGpuKernel final : public Kernel {
 
   /// `bytes` at `source`, on the device or on the host.
   [[nodiscard]] bool read(void* destination, const void* source, std::size_t bytes) const {
-    const auto accessible = accessibilityCheck(target_);
-    if (accessible != nullptr && accessible(source)) {
+    if (accessible_ != nullptr && accessible_(source)) {
       return copyFromDeviceFor(target_, destination, source, bytes, queue_);
     }
     std::memcpy(destination, source, bytes);
@@ -1600,6 +1615,8 @@ class RtcGpuKernel final : public Kernel {
   DeviceFunction function_;
   GpuTarget target_;
   void* queue_{nullptr};
+  /// whether the device reaches a pointer, i.e. the driver has to copy what it points to
+  std::function<bool(const void*)> accessible_;
   /// the descriptors of the grids it samples, on the device (deviceGrids())
   std::vector<void*> grids_;
   df::GridStore* store_;
@@ -1678,7 +1695,7 @@ std::unique_ptr<Kernel> makeRtcGpuKernel(const Program& program,
   }
 
   const GpuRejection rejection =
-      gpuRejection(program, lowered, binding, accessibilityCheck(target));
+      gpuRejection(program, lowered, binding, accessibilityCheck(target, options.deviceQueue));
   if (rejection != GpuRejection::None) {
     logWarning() << "expr: this program cannot run on a device because" << describe(rejection)
                  << "-- using another backend.";

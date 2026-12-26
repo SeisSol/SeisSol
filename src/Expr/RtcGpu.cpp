@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -825,7 +826,7 @@ const char* describe(GpuRejection rejection) {
 GpuRejection gpuRejection(const Program& program,
                           const LoweredProgram& lowered,
                           const Binding& binding,
-                          bool (*deviceAccessible)(const void*)) {
+                          const std::function<bool(const void*)>& deviceAccessible) {
   // A lookup is no reason: the kernel samples the grid itself, which makeRtcGpuKernel checks
   // against the grid in the store.
   static_cast<void>(lowered);

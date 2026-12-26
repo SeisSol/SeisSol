@@ -52,6 +52,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -145,14 +146,14 @@ enum class GpuRejection : std::uint8_t {
 ///
 /// `deviceAccessible` answers whether a base pointer is reachable from the
 /// device. It is a callback rather than a flag on the binding because only the
-/// runtime can answer it -- cudaPointerGetAttributes and its HIP equivalent --
-/// and asking the consumer to declare it would turn a wrong declaration into a
-/// fault inside the kernel. Pass nullptr to skip the check, which is what a
-/// codegen test wants.
+/// runtime can answer it -- cudaPointerGetAttributes and its equivalents in HIP
+/// and SYCL -- and asking the consumer to declare it would turn a wrong
+/// declaration into a fault inside the kernel. Pass nullptr to skip the check,
+/// which is what a codegen test wants.
 [[nodiscard]] GpuRejection gpuRejection(const Program& program,
                                         const LoweredProgram& lowered,
                                         const Binding& binding,
-                                        bool (*deviceAccessible)(const void*));
+                                        const std::function<bool(const void*)>& deviceAccessible);
 
 /// One column's element type and role, in Binding slot order, and the element
 /// types of the matrices and blocks of the contractions. Part of the kernel cache
