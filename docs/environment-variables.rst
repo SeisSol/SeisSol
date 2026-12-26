@@ -401,19 +401,28 @@ imported by another one. The library has:
 - ``motion``: ``angles(n)`` and ``rotated(a1, a2, angles)``, the horizontal motion along each angle;
   and of the largest motions along the angles, ``rotd50(peaks)``, their median, and
   ``gmrotd50(peaks)``, the median over the angles below 90 degrees of the geometric mean of the
-  peaks 90 degrees apart (Boore, Watson-Lamprey and Abrahamson 2006). RotD100 and RotD50 of the
-  velocity, say, as a derived output with a state per angle:
+  peaks 90 degrees apart (Boore, Watson-Lamprey and Abrahamson 2006);
+- ``signal``: what a value was in the calls before, as functions with state, of numbers and of
+  arrays. ``last(x, c)`` is the value of the call before (``c`` in the first), ``peak(x)`` the
+  largest ``|x|`` so far, and ``window(x, c, n)`` the array of the last ``n`` values, the newest
+  first. ``highpass(u, fc, h)`` and ``lowpass(u, fc, h)`` are the Butterworth filters of the second
+  order with the corner ``fc``; ``h`` is the time since the call before, which may vary, and with
+  equal steps the filters are those of SciPy and ObsPy. Their step is a function, too, for a filter
+  that pauses, say: ``state s = signal.butterworth_rest next if active then
+  signal.butterworth_step(s, u, fc, h) else s``, of which ``s.low`` and ``s.high`` are the two.
+  ``zerophase(u, fc, h, n)`` and ``zerophase_peak(u, fc, h, n)`` filter without a shift of phase
+  (see :ref:`ground_motion_outputs`).
+
+RotD100 and RotD50 of the velocity, say, as a derived output with a state per angle:
 
 .. code-block:: text
 
    in v1, v2
    import motion
-   def angles = motion.angles(180)
-   state peak = [0 for t in angles]
-   def now = max(peak, motion.rotated(v1, v2, angles))
-   next peak = now
-   out def rotd100 = max(now)
-   out def rotd50 = motion.rotd50(now)
+   import signal
+   def peaks = signal.peak(motion.rotated(v1, v2, motion.angles(180)))
+   out def rotd100 = max(peaks)
+   out def rotd50 = motion.rotd50(peaks)
 
 Records and arrays are resolved when the module is read: the program computes the numbers a module
 written number by number computes, in the same order, to the same bits.

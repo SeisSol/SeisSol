@@ -16,7 +16,11 @@
 //             components compute it, to their bits: str_dip_slip_am, optimal, andersonian
 //   rock      gassmann: the elastic material of a poroelastic one (De la Puente et al. 2008, (44))
 //   rotation  matrix: the rotation of SeisSol's point sources by strike, dip and rake; rotate
-//   motion    angles and rotated: the horizontal motion along every angle, for RotD100
+//   motion    angles and rotated: the horizontal motion along every angle; rotd50 and gmrotd50 of
+//             its largest values
+//   signal    of a value over the calls, with states: last, peak, window (and shift, its step), the
+//             Butterworth filters of the second order lowpass and highpass (and their first value
+//             and step), and the high-pass without a shift of phase, zerophase and zerophase_peak
 
 #include <map>
 #include <string>

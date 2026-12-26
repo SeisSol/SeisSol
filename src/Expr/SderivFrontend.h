@@ -7,18 +7,15 @@
 #ifndef SEISSOL_SRC_EXPR_SDERIVFRONTEND_H_
 #define SEISSOL_SRC_EXPR_SDERIVFRONTEND_H_
 
-// The sderiv expression language as a second frontend onto the shared IR,
-// alongside the Lua tracer. Same Program out, so every backend, the binding
-// layer and the kernel cache are shared.
+// The full language of sderiv, translated into a program (Program.h), as Lua models are
+// (Reader/Scripting/LuaFrontend.h): every backend, the binding layer and the kernel cache are
+// shared.
 //
-// WHY A SECOND LANGUAGE. It has no statements, and that is the feature. The
-// Lua tracer needs four independent detection nets because the Lua VM will
-// happily reduce a branch on a traced value to a constant without consulting
-// anything we control; here an `if` is an expression of both its branches and a
-// loop its unrolling, and there is no probe ladder, no table iteration order and
-// no side effects. What is left is a grammar and a set of name checks. For a new
-// model this is the language to reach for; Lua stays for the models that already
-// exist and for the ones that genuinely need a general-purpose language.
+// WHY A LANGUAGE OF ITS OWN. It has no statements, and that is the feature: an `if` is an
+// expression of both its branches and a loop its unrolling, there are no side effects and no order
+// of execution, and what a module computes at a point does not depend on what is computed at
+// another one. What is left is a grammar and a set of name checks. For a new model this is the
+// language to reach for; Lua stays for the models that exist in it.
 //
 // `select`, `lt`, `le`, `eq`, `land`, `lor`, `lnot` are ordinary builtins spelled
 // exactly as on the Lua side, so a model can be transliterated between the two
@@ -263,19 +260,17 @@
 // `g` IS AN INPUT, not a constant: the gravitational acceleration varies with the parameter file
 // (scaled units, say). SeisSol gives it to every script that declares it (supplyRunInputs()).
 //
-// STRINGS ARE CONFINED TO datasetdecl. They are lexed everywhere but primary() has
-// no string case, so a string in an expression is a parse error that names the
-// restriction. That is what keeps `asagi`, `linear` and the component names out
-// of the keyword set: `dataset` and `out` are the only words this frontend adds.
+// STRINGS stand in the declarations of datasets, meta lines and imports and as the messages of
+// checks only: one in an expression is an error that says so. So `asagi`, `linear` and the names of
+// the components are no reserved words.
 //
 // A DATASET COMPONENT IS SAMPLED AS A CALL. `dataset m (kind = "asagi", path = "model.nc",
-// components =
-// ("rho", "vp", "vs"), interpolation = "linear")` makes m.rho, m.vp and m.vs callable with one to
-// six coordinates, each call one Kind::Lookup, as in the core format. There is deliberately no
-// `sample(field, ...)` special form: a special form would not compose, whereas a plain call does --
-// a function takes `m.rho`, or `m`, for a parameter, as any other function. A dotted name is no
-// name a declaration can have, so a component collides with nothing; the dataset itself shares the
-// namespace of the definitions.
+// components = ("rho", "vp", "vs"), interpolation = "linear")` makes m.rho, m.vp and m.vs callable
+// with one to six coordinates, each call one Kind::Lookup, as in the core format. There is
+// deliberately no `sample(field, ...)` special form: a special form would not compose, whereas a
+// plain call does -- a function takes `m.rho`, or `m`, for a parameter, as any other function. A
+// dotted name is no name a declaration can have, so a component collides with nothing; the dataset
+// itself shares the namespace of the definitions.
 
 #include "Expr/Program.h"
 

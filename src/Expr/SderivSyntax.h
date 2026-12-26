@@ -278,7 +278,7 @@ extern const std::unordered_map<std::string, Fn> Builtins;
 extern const std::unordered_map<std::string, ValueType> Conversions;
 
 /// `gt` and `ge`, the comparisons of the swapped operands. `gt`, `ge` and `lnot` are rewrites, as
-/// in the Lua tracer: the IR has Lt and Le and no Gt or Ge, because a > b IS b < a and a second
+/// in the Lua frontend: the IR has Lt and Le and no Gt or Ge, because a > b IS b < a and a second
 /// node kind would be a second thing for every consumer to handle.
 extern const std::unordered_map<std::string, Fn> SwappedComparisons;
 

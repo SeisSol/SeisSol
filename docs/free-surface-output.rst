@@ -96,14 +96,9 @@ wavefield.
 
    # surface.sderiv: the peak ground displacement and velocity, and the divergence of the velocity
    in u1, u2, u3, v1, v2, v3, dx_v1, dy_v2, dz_v3
-   state pgd = 0.0
-   def displacement = max(pgd, sqrt(u1*u1 + u2*u2 + u3*u3))
-   next pgd = displacement
-   out pgd = displacement
-   state pgv = 0.0
-   def velocity = max(pgv, sqrt(v1*v1 + v2*v2 + v3*v3))
-   next pgv = velocity
-   out pgv = velocity
+   import signal
+   out def pgd = signal.peak(sqrt(u1*u1 + u2*u2 + u3*u3))
+   out def pgv = signal.peak(sqrt(v1*v1 + v2*v2 + v3*v3))
    out def divv = dx_v1 + dy_v2 + dz_v3
 
 .. code-block:: Fortran
@@ -111,6 +106,62 @@ wavefield.
    &Output
    surfacescript = 'sderiv:surface.sderiv'
    /
+
+.. _ground_motion_outputs:
+
+Ground motion over the whole run
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Measures of the ground motion need no time series of the surface: a program follows the time steps
+and writes the measure alone. RotD50 of the horizontal velocity and the peak vertical one, both
+after a high-pass of the second order at 0.1 Hz, with the library of sderiv:
+
+.. code-block:: text
+
+   # motions.sderiv
+   import motion
+   import signal
+   out state def motions(v1, v2, v3, dt) =
+     def v = signal.highpass([v1, v2, v3], 0.1, dt)
+     def along = motion.rotated(v[0], v[1], motion.angles(180))
+     in {rotd50 = motion.rotd50(signal.peak(along)), pgv_v = signal.peak(v[2])}
+
+A filter that runs along with the simulation shifts the phase of the signal, which changes its
+peaks. A recorded series is often filtered forward and then backward in time instead. That shifts
+nothing, but needs the signal after the time in question. ``signal.zerophase(u, fc, h, n)`` does it
+over a window: it keeps the last ``n`` values, runs the backward pass over them in every call, and
+gives what the two passes make of them, the newest first, as if the series ended with the call. The
+oldest, ``[n - 1]``, is the value of the whole series, ``n - 1`` calls late:
+
+.. code-block:: text
+
+   # zerophase.sderiv
+   import motion
+   import signal
+   out state def motions(v1, v2, v3, dt) =
+     def v = signal.zerophase([v1, v2, v3], 0.1, dt, n = 210)[209]
+     def along = motion.rotated(v[0], v[1], motion.angles(180))
+     in {rotd50 = motion.rotd50(signal.peak(along)), pgv_v = signal.peak(v[2])}
+
+.. code-block:: Fortran
+
+   &Output
+   surfacescript = 'sderiv:zerophase.sderiv'
+   surfacescriptinterval = 0.1
+   /
+
+So the simulation has to run on for the length of the window after the motion of interest. Where it
+does not, ``signal.zerophase_peak(v3, 0.1, dt, n = 210)`` is the peak that takes the values in the
+window as if the series ended now.
+
+- What the window cuts off is about 1e-4 of the signal if its ``n`` calls cover ``2.1 / fc``, 21 s
+  here, and 1e-2 if they cover half of that.
+- The interval keeps ``n`` small, as the operations of the program grow with it; with a call per
+  time step, the window would have to hold far more values. In turn, a peak misses what happens
+  between two calls.
+- The calls of a cell are a whole number of its time steps apart. So they may be closer than the
+  interval, by up to a half where that is not much longer than a time step, and ``n`` has to allow
+  for it.
 
 High-Order VTKHDF Output
 ------------------------

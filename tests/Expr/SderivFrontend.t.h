@@ -2029,6 +2029,159 @@ TEST_SUITE("SderivFrontend") {
     CHECK(values[1] == doctest::Approx(0.5 * (means[44] + means[45])).epsilon(1e-12));
   }
 
+  TEST_CASE("the library: what a value was in the calls before, and the filters of a signal") {
+    const auto signal = [](const std::string& outputs) {
+      return compileSderivModule("in u, h, on\nimport signal\nout {" + outputs + "}\n");
+    };
+    const auto memory = signal("last = signal.last(u, 7), peak = signal.peak(u), "
+                               "third = signal.window(u, 5, 3)[2]");
+    CHECK(stateNames(memory) ==
+          std::vector<std::string>{
+              "last.last.s.now", "peak.peak.p", "third.window.w[0]", "third.window.w[1]"});
+    CHECK(inCalls(memory, {{1, 1, 1}, {-4, 1, 1}, {3, 1, 1}}) ==
+          std::vector<std::vector<double>>{{7, 1, 5}, {1, 4, 5}, {-4, 4, 1}});
+
+    // the filters against scipy.signal.butter(2, 0.1, ..., fs = 2)
+    const auto filters =
+        signal("low = signal.lowpass(u, 0.1, h), high = signal.highpass(u, 0.1, h)");
+    const std::vector<double> low = {
+        0.020083365564211232, 0.07151722779706988, 0.11884255349261573, 0.13964769013102304};
+    const std::vector<double> high = {
+        0.8005924034645702, -0.35144559377220475, -0.26148169039356095, -0.18277747308591863};
+    const auto impulse = inCalls(filters, {{1, 0.5, 1}, {0, 0.5, 1}, {0, 0.5, 1}, {0, 0.5, 1}});
+    for (std::size_t k = 0; k < impulse.size(); ++k) {
+      CHECK(impulse[k][0] == doctest::Approx(low[k]).epsilon(1e-14));
+      CHECK(impulse[k][1] == doctest::Approx(high[k]).epsilon(1e-14));
+    }
+
+    // the high-pass over steps of any length: the trapezoidal rule for the two integrals of the
+    // signal, x0'' = u - sqrt(2) x0' - x0 in the unit of time 1 / (2 pi fc)
+    const auto passed = [](const std::vector<double>& u, const std::vector<double>& h) {
+      std::vector<double> values;
+      double x0 = 0;
+      double x1 = 0;
+      double last = 0;
+      for (std::size_t k = 0; k < u.size(); ++k) {
+        const double a = std::tan(M_PI * 0.1 * h[k]);
+        const double r0 = x0 + a * x1;
+        const double r1 = x1 + a * (last - std::sqrt(2.0) * x1 - x0 + u[k]);
+        const double q = 1 + std::sqrt(2.0) * a;
+        x0 = (q * r0 + a * r1) / (q + a * a);
+        x1 = (r1 - a * r0) / (q + a * a);
+        last = u[k];
+        values.push_back(last - std::sqrt(2.0) * x1 - x0);
+      }
+      return values;
+    };
+    // forward, and then backward from the last value, where a step is the one to the next value
+    const auto zerophase = [&](const std::vector<double>& u, const std::vector<double>& h) {
+      auto values = passed(u, h);
+      std::reverse(values.begin(), values.end());
+      std::vector<double> steps(h.rbegin(), h.rend());
+      std::rotate(steps.rbegin(), steps.rbegin() + 1, steps.rend());
+      steps.front() = h.back();
+      values = passed(values, steps);
+      std::reverse(values.begin(), values.end());
+      return values;
+    };
+    std::vector<double> u;
+    std::vector<double> h;
+    std::vector<std::vector<double>> calls;
+    for (int k = 0; k < 70; ++k) {
+      u.push_back(std::sin(0.7 * k) + std::cos(0.31 * k * k) + 0.2);
+      h.push_back(0.5 + 0.1 * std::sin(1.3 * k));
+      calls.push_back({u.back(), h.back(), k % 3 == 1 ? 0.0 : 1.0});
+    }
+    const auto forward = passed(u, h);
+    const auto highs = inCalls(filters, calls);
+    for (std::size_t k = 0; k < u.size(); ++k) {
+      CHECK(highs[k][1] == doctest::Approx(forward[k]).epsilon(1e-12));
+    }
+
+    // without a shift of phase: a window of 50 calls, 25 s, holds the whole series at first, and
+    // then what the backward pass does not forget
+    const auto twice = compileSderivModule(
+        "in u, h, on\nimport signal\ndef z = signal.zerophase([u, 2 * u], 0.1, h, n = 50)\n"
+        "out {newest = z[0][0], tenth = z[9][0], oldest = z[49][0], double = z[49][1],\n"
+        "     peak = signal.zerophase_peak(u, 0.1, h, n = 50)}\n");
+    const auto values = inCalls(twice, calls);
+    const auto whole = zerophase(u, h);
+    double peak = 0;
+    for (std::size_t k = 0; k < u.size(); ++k) {
+      const auto end = static_cast<std::ptrdiff_t>(k + 1);
+      const auto soFar = zerophase({u.begin(), u.begin() + end}, {h.begin(), h.begin() + end});
+      if (k < 50) {
+        CHECK(values[k][0] == doctest::Approx(soFar[k]).epsilon(1e-11));
+        CHECK(values[k][1] == doctest::Approx(k < 9 ? 0.0 : soFar[k - 9]).epsilon(1e-11));
+        peak = 0;
+        for (const double value : soFar) {
+          peak = std::max(peak, std::abs(value));
+        }
+        CHECK(values[k][4] == doctest::Approx(peak).epsilon(1e-12));
+      }
+      const double oldest = k < 49 ? 0.0 : whole[k - 49];
+      CHECK(std::abs(values[k][2] - oldest) < 1e-4);
+      CHECK(values[k][3] == 2 * values[k][2]);
+    }
+    peak = 0;
+    for (const double value : whole) {
+      peak = std::max(peak, std::abs(value));
+    }
+    CHECK(values.back()[4] == doctest::Approx(peak).epsilon(1e-4));
+    // the steps are kept once for all numbers of an array, and what is read of the window only
+    CHECK(std::count_if(twice.state().begin(), twice.state().end(), [](const auto& state) {
+            return state.name.rfind("z.", 0) == 0;
+          }) == 2 * 3 + 2 * 49 + 48 + 1);
+
+    // a filter that pauses, by its step
+    const auto pauses =
+        compileSderivModule("in u, h, on\nimport signal\n"
+                            "def s = state s = signal.butterworth_rest\n"
+                            "        next if on then signal.butterworth_step(s, u, 0.1, h) else s\n"
+                            "out high = s.high\n");
+    std::vector<double> some;
+    std::vector<double> steps;
+    for (const auto& call : calls) {
+      if (call[2] != 0) {
+        some.push_back(call[0]);
+        steps.push_back(call[1]);
+      }
+    }
+    const auto active = passed(some, steps);
+    const auto held = inCalls(pauses, calls);
+    for (std::size_t k = 0, n = 0; k < calls.size(); ++k) {
+      n += calls[k][2] != 0 ? 1 : 0;
+      CHECK(held[k][0] == doctest::Approx(active[n - 1]).epsilon(1e-12));
+    }
+  }
+
+  TEST_CASE("the ground motion of a run: functions with state, loops and an out function") {
+    const auto program = compileSderivModule(
+        "import motion\nimport signal\n"
+        "out state def motions(v1, v2, v3, dt) =\n"
+        "  def angles = motion.angles(8)\n"
+        "  in {pgv_v_hp = signal.peak(signal.highpass(v3, 0.1, dt)),\n"
+        "      rotd50 = motion.rotd50(signal.peak(motion.rotated(v1, v2, angles))),\n"
+        "      pgv_v_zp = signal.zerophase_peak(v3, 0.1, dt, n = 5)}\n");
+    const auto names = stateNames(program);
+    const auto has = [&](const std::string& name) {
+      return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    CHECK(has("motions.pgv_v_hp.highpass.s.band"));
+    CHECK(has("motions.pgv_v_hp.peak.p"));
+    CHECK(has("motions.rotd50.peak.p[7]"));
+    CHECK(has("motions.pgv_v_zp.zerophase_peak.z.zerophase.w.window.w[3].y"));
+    CHECK(names.size() == 3 + 1 + 8 + (3 + 4 + 3 + 1) + 1);
+    // in the core format, and that read as a module, it is the same program
+    const std::string text = printCore(program);
+    CHECK(printCore(loadCore(text, "")) == text);
+    CHECK(fingerprintText(compileSderivModule(text.substr(text.find('\n') + 1))) ==
+          fingerprintText(program));
+    // the largest motions along the angles are 3, 4.30, 4.95, 4.84, 4, 2.55, 2.12 and 1.69
+    const auto values = inCalls(program, {{3, 4, 1, 0.1}, {1, -2, -3, 0.1}});
+    CHECK(values[1][1] == doctest::Approx(3.5).epsilon(1e-14));
+  }
+
   // ------------------------------------------------------------ negative ---
 
   TEST_CASE("strings are confined to dataset declarations") {
