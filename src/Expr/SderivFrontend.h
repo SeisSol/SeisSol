@@ -158,10 +158,13 @@
 // all others then have. Where it stands in a signature only, every call of that function binds it.
 //
 // IMPORT. `import stress` imports a module of the library (SderivLibrary.h), `import "lib.sderiv"
-// as lib` a file, relative to the importing one; its definitions and types are read qualified,
-// `stress.andersonian(...)`, `lib.v`, `stress.normalized`. A module imported declares definitions,
-// types and imports only, and a definition of it reads its parameters, the definitions of its
-// module, the modules it imports and constants -- no input, no dataset, and no state but its own.
+// as lib` a file, relative to the importing one; its definitions, types and datasets are read
+// qualified, `stress.andersonian(...)`, `lib.v`, `stress.normalized`, `lib.m.rho(x, y, z)`. A
+// module imported declares definitions, types, datasets and imports only, and a definition of it
+// reads its parameters, the definitions and datasets of its module, the modules it imports and
+// constants -- no input, and no state but its own. The path of a dataset is relative to the module
+// that declares it. In the program it has its qualified name, and is a part of it only if what is
+// evaluated samples it, whereas those of the module compiled all are, as in the core format.
 // One whose outputs are functions, `out def f(x) = ...`, is a module of definitions, too, so it may
 // be a model by itself or be imported by another one; its mark `out` counts for nothing there.
 // Every module is loaded once; an error in one names its file, line and column, and, where it is
@@ -265,9 +268,9 @@
 // components =
 // ("rho", "vp", "vs"), interpolation = "linear")` makes m.rho, m.vp and m.vs callable with one to
 // six coordinates, each call one Kind::Lookup, as in the core format. There is deliberately no
-// `sample(field, ...)` special form: a special form would not compose -- no `def g = m in
-// sample(g, ...)`, no dataset through a def -- whereas a plain call does. A dotted name is no name
-// a declaration can have, so a component collides with nothing; the dataset itself shares the
+// `sample(field, ...)` special form: a special form would not compose, whereas a plain call does --
+// a function takes `m.rho`, or `m`, for a parameter, as any other function. A dotted name is no
+// name a declaration can have, so a component collides with nothing; the dataset itself shares the
 // namespace of the definitions.
 
 #include "Expr/Program.h"

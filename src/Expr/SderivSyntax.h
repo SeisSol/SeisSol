@@ -103,6 +103,7 @@ class SurfaceArena {
   }
   /// The module the nodes and types added from now on are of.
   void setModule(int module) { module_ = module; }
+  [[nodiscard]] int module() const { return module_; }
   const SurfaceNode& operator[](SurfaceId id) const { return nodes_[id]; }
   /// The definitions of the Block `id`, in their order.
   [[nodiscard]] std::vector<SurfaceId> definitionsOf(SurfaceId id) const {
@@ -166,6 +167,7 @@ struct GridDeclaration {
   std::vector<std::vector<double>> knots;
   std::vector<double> values;
   int position{0};
+  int module{0};
 
   /// What GridDesc reads, before it is checked (datafield::gridDescOf()).
   [[nodiscard]] reader::datafield::GridSpec spec() const {
@@ -287,8 +289,9 @@ extern const std::unordered_map<std::string, Fn> SwappedComparisons;
 // ============================================================== parser ======
 
 /// The module `text`, its nodes and types added to `arena`; the positions of all are offsets in
-/// `text` past `base`. Of a module imported as `qualifier` -- a library, of definitions, types and
-/// imports only -- the definitions and types are named `qualifier.name`. Throws SderivError.
+/// `text` past `base`. Of a module imported as `qualifier` -- a library, of definitions, types,
+/// datasets and imports only -- the definitions and types are named `qualifier.name`. Throws
+/// SderivError.
 [[nodiscard]] ParsedProgram parseModule(const std::string& text,
                                         int base,
                                         SurfaceArena& arena,

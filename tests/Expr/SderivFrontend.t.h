@@ -1718,7 +1718,7 @@ TEST_SUITE("SderivFrontend") {
         };
     const std::string uses = "import \"bad.sderiv\" as bad\nout def r = bad.f(1)\n";
     const std::string no =
-        "a module that is imported declares definitions, types and imports, and no `";
+        "a module that is imported declares definitions, types, datasets and imports, and no `";
     reject("in v\ndef f(v) = v\n",
            uses,
            "bad.sderiv:1:1: parse: " + no + "in`; its inputs are the parameters of its functions");
@@ -1784,6 +1784,124 @@ TEST_SUITE("SderivFrontend") {
            "the module `bad` has no definition `g`");
     reject(
         "def f(v) = v\n", "import \"bad.sderiv\" as bad\nout def r = bad\n", "`bad` is a module");
+    std::filesystem::remove_all(directory);
+  }
+
+  TEST_CASE("a module that is imported may have datasets, which the program has if it reads them") {
+    const auto directory = std::filesystem::temp_directory_path() /
+                           ("seissol-test-datasets-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(directory / "cvm" / "base");
+    const auto write = [&](const std::string& name, const std::string& text) {
+      std::ofstream(directory / name) << text;
+    };
+    const std::string linear = ", interpolation = \"linear\")\n";
+    write("cvm/model.sderiv",
+          "import \"base/top.sderiv\" as base\n"
+          "dataset m (kind = \"asagi\", path = \"cvm.nc\", components = (\"rho\", \"vs\")" +
+              linear +
+              "dataset other (kind = \"asagi\", path = \"other.nc\", components = (\"rho\")" +
+              linear +
+              "dataset zones (kind = \"cells\", path = \"zones.h5\", variable = \"zone\", "
+              "components = (\"id\"))\n"
+              "def mu(x, y, z) = def v = m(x, y, z) in v.rho * v.vs ** 2\n"
+              "def mean(f : (number) -> number, a, b) = (f(a) + f(b)) / 2\n"
+              "def tops(x, y) = mean(base.top.z, x, y)\n"
+              "def zone = zones.id\n");
+    write("cvm/base/top.sderiv",
+          "dataset top (kind = \"table\", path = \"top.csv\", coordinates = (\"x\"), "
+          "components = (\"z\")" +
+              linear);
+    SderivOptions options;
+    options.file = (directory / "run.sderiv").string();
+    const std::string head = "in x, y, z\nimport \"cvm/model.sderiv\" as cvm\n";
+    const auto compiled = [&](const std::string& rest) {
+      CAPTURE(rest);
+      return compileSderivModule(head + rest, options);
+    };
+    // the grids of a program: their names, and their files relative to the directory
+    const auto grids = [&](const Program& program) {
+      std::vector<std::string> list;
+      for (std::size_t g = 0; g < program.grids().size(); ++g) {
+        list.push_back(
+            program.gridNames()[g].name + ": " +
+            std::filesystem::path(program.grids()[g].path).lexically_relative(directory).string());
+      }
+      return list;
+    };
+    using Names = std::vector<std::string>;
+
+    // a component, all of them, and what the module computes of them: the one that is sampled
+    const auto mu = compiled("out a = cvm.mu(x, y, z)\nout b = cvm.m.rho(x, y, z)\n"
+                             "out c = cvm.m(x, y, z).vs\n");
+    CHECK(grids(mu) == Names{"cvm.m: cvm/cvm.nc"});
+    const std::string own = "in x, y, z\ndataset m (kind = \"asagi\", path = \"cvm/cvm.nc\", "
+                            "components = (\"rho\", \"vs\")" +
+                            linear;
+    CHECK(mu.fingerprint() ==
+          compileSderivModule(own + "out a = m.rho(x, y, z) * m.vs(x, y, z) ** 2\n"
+                                    "out b = m.rho(x, y, z)\nout c = m.vs(x, y, z)\n",
+                              options)
+              .fingerprint());
+    // the core format has it as any other
+    const std::string text = printCore(mu);
+    CHECK(text.find("`cvm.m`.rho(x, y, z)") != std::string::npos);
+    CHECK(printCore(loadCore(text, "")) == text);
+    // as an argument, as a grid or a formula, and of a module that the module imports
+    const std::string at = "def at(f : (number, number, number) -> number) = f(y, x, 0)\n";
+    CHECK(compiled(at + "out a = at(cvm.m.rho) - at(cvm.mu)\n").fingerprint() ==
+          compiled("out a = cvm.m.rho(y, x, 0) - cvm.mu(y, x, 0)\n").fingerprint());
+    CHECK(grids(compiled("out a = cvm.tops(x, y)\n")) == Names{"base.top: cvm/base/top.csv"});
+    // data on the mesh, whose components are inputs
+    const auto cells = compiled("out a = cvm.zone + cvm.zones.id\n");
+    CHECK(grids(cells) == Names{"cvm.zones: cvm/zones.h5"});
+    CHECK(cells.inputs().back().name == "cvm.zones.id");
+
+    // the datasets of the module compiled come first, and one that both have is its own
+    const std::string rest = "dataset m (kind = \"asagi\", path = \"cvm/cvm.nc\", components = "
+                             "(\"rho\", \"vs\")" +
+                             linear;
+    CHECK(grids(compiled(rest + "out a = cvm.mu(x, y, z)\n")) == Names{"m: cvm/cvm.nc"});
+    CHECK(grids(compiled("dataset m (kind = \"asagi\", path = \"m.nc\", components = (\"rho\")" +
+                         linear + "out a = cvm.mu(x, y, z)\n")) ==
+          Names{"m: m.nc", "cvm.m: cvm/cvm.nc"});
+    // its name in the program is none that something else has
+    CHECK(grids(compiled("state `cvm.m` = 0\nnext `cvm.m` = x\nout a = cvm.mu(x, y, z)\n")) ==
+          Names{"cvm.m~2: cvm/cvm.nc"});
+    CHECK(stateNames(compiled("out cvm = state m = 0 next m + cvm.mu(x, y, z)\n")) ==
+          Names{"cvm.m~2"});
+
+    const auto reject = [&](const std::string& rest, const std::string& fragment) {
+      CAPTURE(rest);
+      try {
+        static_cast<void>(compileSderivModule(head + rest, options));
+        FAIL_CHECK("compiled");
+      } catch (const SderivError& error) {
+        const std::string message = error.what();
+        CAPTURE(message);
+        CHECK(message.find(fragment) != std::string::npos);
+      }
+    };
+    reject("out a = cvm.m\n", "a component of it is sampled as cvm.m.c(x, y, z)");
+    reject("out a = cvm.m.rho\n", "`cvm.m.rho` is a component of a dataset, sampled with");
+    reject("out a = cvm.m.vp(x, y, z)\n", "the dataset `cvm.m` has no component `vp`; it has rho");
+    reject("out a = cvm.n.vp(x, y, z)\n", "`cvm.n` is no dataset, so `cvm.n.vp` samples nothing");
+    reject("out a = m.rho(x, y, z)\n", "`m` is no dataset");
+    reject("out a = cvm.base.top.z(x)\n", "`cvm.base.top` is no dataset");
+    reject("out a = cvm.zones.id(x)\n", "holds a value per cell of the mesh, read without");
+    reject("out a = cvm.zones\n", "a component of it is read as cvm.zones.c");
+    // one name for one thing, in the module, too
+    const auto rejectModule = [&](const std::string& module, const std::string& fragment) {
+      write("bad.sderiv", module);
+      reject("import \"bad.sderiv\" as bad\nout a = x\n", fragment);
+    };
+    const std::string m =
+        "dataset m (kind = \"asagi\", path = \"m.nc\", components = (\"rho\")" + linear;
+    rejectModule(m + m, "bad.sderiv:2:1: dataset: duplicate dataset `m`");
+    rejectModule(m + "def m(x) = x\n", "bad.sderiv:1:1: dataset: dataset `m` has the name of a");
+    rejectModule(m + "import motion as m\n",
+                 "bad.sderiv:2:1: import: the module is imported as `m`");
+    rejectModule("dataset m (kind = \"grid\", path = \"m.nc\", components = (\"rho\")" + linear,
+                 "bad.sderiv:1:");
     std::filesystem::remove_all(directory);
   }
 

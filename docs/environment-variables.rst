@@ -376,11 +376,14 @@ material, and a missing one is an error that names it:
    out lame(m(x, y, z)) : elastic
 
 A module may import others: ``import stress`` a module of the library of SeisSol, and
-``import "lib.sderiv" as lib`` a file, relative to the module importing it, whose definitions and
-types it reads as ``lib.f(x)``, ``lib.v`` and ``lib.t``. A module imported declares only
-definitions, types and imports; its definitions read their parameters, the definitions of their
-module and constants, not the inputs of the point. An ``out def`` is a definition too, so a model
-whose outputs are functions may be imported by another one. The library has:
+``import "lib.sderiv" as lib`` a file, relative to the module importing it, whose definitions,
+types and datasets it reads as ``lib.f(x)``, ``lib.v``, ``lib.t`` and ``lib.m.rho(x, y, z)``. A
+module imported declares only definitions, types, datasets and imports; its definitions read their
+parameters, the definitions and datasets of their module and constants, not the inputs of the
+point. The path of a dataset is relative to the module that declares it, and only the datasets
+that are sampled are read. So a velocity model may be a module of its own, with its file and what
+is computed of it. An ``out def`` is a definition too, so a model whose outputs are functions may be
+imported by another one. The library has:
 
 - ``stress``: ``str_dip_slip_am``, ``optimal`` and ``andersonian``, the stress of easi's special
   components ``!STRESS_STR_DIP_SLIP_AM``, ``!OptimalStress`` and ``!AndersonianStress``, to easi's

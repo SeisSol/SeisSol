@@ -320,8 +320,8 @@ class Parser {
   public:
   Parser(const std::vector<Token>& tokens, SurfaceArena& arena) : tokens_(tokens), arena_(arena) {}
 
-  /// A parser of a module imported as `qualifier`, of definitions, types and imports only, whose
-  /// definitions and types are named `qualifier.name`.
+  /// A parser of a module imported as `qualifier`, of definitions, types, datasets and imports
+  /// only, whose definitions and types are named `qualifier.name`.
   Parser(const std::vector<Token>& tokens, SurfaceArena& arena, std::string qualifier)
       : tokens_(tokens), arena_(arena), qualifier_(std::move(qualifier)) {}
 
@@ -337,7 +337,8 @@ class Parser {
            peek().kind == TokenKind::Import || peek().kind == TokenKind::In ||
            peek().kind == TokenKind::Next || peek().kind == TokenKind::Meta) {
       if (!qualifier_.empty() && !atDefinition(peek().kind == TokenKind::Out ? 1 : 0) &&
-          peek().kind != TokenKind::Type && peek().kind != TokenKind::Import) {
+          peek().kind != TokenKind::Type && peek().kind != TokenKind::Dataset &&
+          peek().kind != TokenKind::Import) {
         failImported();
       }
       // the declarations of the core format: `meta` before the others, `in`, `next`
@@ -476,7 +477,8 @@ class Parser {
                             ? "expected a declaration, as `in x`, `def f(a) = ...` or `out v = "
                               "...`, not '" +
                                   peek().value + "'"
-                            : "a module that is imported declares definitions, types and imports",
+                            : "a module that is imported declares definitions, types, datasets "
+                              "and imports",
                         peek().position);
     }
     return parsed;
@@ -497,7 +499,7 @@ class Parser {
     }
     throw SderivError(
         "parse",
-        "a module that is imported declares definitions, types and imports, and no `" +
+        "a module that is imported declares definitions, types, datasets and imports, and no `" +
             peek().value + "`" + why,
         peek().position);
   }
@@ -576,6 +578,7 @@ class Parser {
   GridDeclaration gridDeclaration() {
     GridDeclaration grid;
     grid.position = peek().position;
+    grid.module = arena_.module();
     eat(TokenKind::Dataset);
     grid.name = eat(TokenKind::Name).value;
     if (!valueIs("(")) {
@@ -1403,10 +1406,17 @@ private:
     if (token.kind == TokenKind::Name) {
       const int position = token.position;
       std::string name = next().value;
-      // `m.rho(x, y, z)`, a sample of the component rho of the grid m: a call of `m.rho`, a name no
-      // declaration can have; without the call, `p.rho` is the field of a record (postfix())
-      if (peek().kind == TokenKind::Op && valueIs(".") && peekAt(1).kind == TokenKind::Name &&
-          peekAt(2).kind == TokenKind::Op && peekAt(2).value == "(") {
+      // `m.rho(x, y, z)`, a sample of the component rho of the dataset m, or `lib.m.rho(x, y, z)`,
+      // of one of a module: a call of `m.rho`, a name no declaration can have; without the call,
+      // `p.rho` is the field of a record (postfix())
+      const auto isAt = [&](std::size_t ahead, const char* value) {
+        return peekAt(ahead).kind == TokenKind::Op && peekAt(ahead).value == value;
+      };
+      std::size_t parts = 0;
+      while (isAt(2 * parts, ".") && peekAt(2 * parts + 1).kind == TokenKind::Name) {
+        ++parts;
+      }
+      for (; isAt(2 * parts, "(") && parts > 0; --parts) {
         eat(TokenKind::Op, ".");
         name += "." + eat(TokenKind::Name).value;
       }

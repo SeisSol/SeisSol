@@ -47,29 +47,36 @@ namespace {
 
 using namespace sderiv;
 
-// ================================================= grid component functions =
-struct ComponentFunction {
-  std::size_t grid{0};
-  std::int32_t component{0};
+// A module of a compilation: the qualifier of the names of its declarations (empty for the module
+// compiled), the modules it imports, by the names it imports them as, and the directory of its
+// file, which the files it names are relative to.
+struct ModuleInfo {
+  std::string qualifier;
+  std::map<std::string, int> imports;
+  std::string directory;
 };
 
-// std::map, not unordered: every diagnostic below iterates it, and a message
-// whose ordering depends on a hash is a message that differs between builds.
-using ComponentTable = std::map<std::string, ComponentFunction>;
+/// `name` of the module of the qualifier `qualifier`, as its definitions and types are registered.
+std::string qualifiedBy(const std::string& qualifier, const std::string& name) {
+  return qualifier.empty() ? name : qualifier + "." + name;
+}
 
-ComponentTable checkGrids(const std::vector<GridDeclaration>& grids,
-                          const std::set<std::string>& defNames) {
-  ComponentTable table;
-  std::set<std::string> gridNames;
+// ================================================================= datasets =
+/// Checks the datasets `grids` of the modules `modules`: each name once in its module, and none of
+/// a definition, whose qualified names are `defNames`; and that a grid can be what they say.
+void checkGrids(const std::vector<GridDeclaration>& grids,
+                const std::vector<ModuleInfo>& modules,
+                const std::set<std::string>& defNames) {
+  std::set<std::pair<int, std::string>> gridNames;
 
-  for (std::size_t g = 0; g < grids.size(); ++g) {
-    const GridDeclaration& grid = grids[g];
-    if (!gridNames.insert(grid.name).second) {
+  for (const GridDeclaration& grid : grids) {
+    if (!gridNames.emplace(grid.module, grid.name).second) {
       throw SderivError("dataset", "duplicate dataset `" + grid.name + "`", grid.position);
     }
     // one namespace for grids and definitions, as in the core format; a bare name of a grid is
     // none of an input either (Lowering)
-    if (defNames.count(grid.name) != 0) {
+    const auto& qualifier = modules[static_cast<std::size_t>(grid.module)].qualifier;
+    if (defNames.count(qualifiedBy(qualifier, grid.name)) != 0) {
       throw SderivError(
           "dataset", "dataset `" + grid.name + "` has the name of a definition", grid.position);
     }
@@ -104,12 +111,7 @@ ComponentTable checkGrids(const std::vector<GridDeclaration>& grids,
     } catch (const std::invalid_argument& error) {
       throw SderivError("dataset", "dataset `" + grid.name + "`: " + error.what(), grid.position);
     }
-    // `m.rho`, which no other declaration can be called
-    for (std::size_t c = 0; c < grid.components.size(); ++c) {
-      table[grid.name + "." + grid.components[c]] = {g, static_cast<std::int32_t>(c)};
-    }
   }
-  return table;
 }
 
 // ============================================================== lowering ====
@@ -323,13 +325,6 @@ struct StateLeaf {
   int position{0};
 };
 
-// A module of a compilation: the qualifier of the names of its declarations (empty for the module
-// compiled), and the modules it imports, by the names it imports them as.
-struct ModuleInfo {
-  std::string qualifier;
-  std::map<std::string, int> imports;
-};
-
 /// The definitions that definitions read, by their nodes.
 using Reads = std::unordered_map<SurfaceId, std::vector<SurfaceId>>;
 
@@ -379,12 +374,9 @@ class Lowering {
   public:
   Lowering(const SurfaceArena& surface,
            const ParsedProgram& parsed,
-           const ComponentTable& components,
-           const std::vector<GridId>& gridIds,
            const std::vector<ModuleInfo>& modules,
            Program& program)
-      : surface_(surface), parsed_(parsed), components_(components), gridIds_(gridIds),
-        modules_(modules), program_(program) {
+      : surface_(surface), parsed_(parsed), modules_(modules), program_(program) {
     for (const SurfaceId id : parsed_.defs) {
       defs_[surface_[id].text] = id;
     }
@@ -392,6 +384,7 @@ class Lowering {
       states_.insert(state.name);
     }
     builtinTypes_ = recordTypes();
+    declareDatasets();
   }
 
   /// The number `id` is, `what` for a message: an output, a next value, a condition.
@@ -411,9 +404,26 @@ class Lowering {
     }
   }
 
-  /// Keeps `names` for what the module declares: no state of an expression has one of them.
+  /// Makes the datasets that the module compiled declares grids of the program, in their order,
+  /// also those nothing samples, as in the core format.
+  void addDatasets() {
+    for (std::size_t g = 0; g < parsed_.grids.size(); ++g) {
+      if (parsed_.grids[g].module == 0) {
+        static_cast<void>(gridOf(g));
+      }
+    }
+  }
+
+  /// Keeps `names` for what the module declares, and the names of the datasets and their
+  /// components: no state of an expression has one of them.
   void reserveNames(const std::vector<std::string>& names) {
     names_.insert(names.begin(), names.end());
+    for (std::size_t g = 0; g < parsed_.grids.size(); ++g) {
+      names_.insert(datasets_[g].name);
+      for (const auto& component : parsed_.grids[g].components) {
+        names_.insert(datasets_[g].name + "." + component);
+      }
+    }
   }
 
   /// The states of the expressions evaluated that `roots` read, directly or through the next values
@@ -656,14 +666,22 @@ class Lowering {
   /// definition of a block on the scope of the block.
   using Calls = std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value>;
 
+  /// No dataset.
+  static constexpr std::size_t NoDataset = std::numeric_limits<std::size_t>::max();
+
+  /// A component of a dataset, by their indices; or none, where the dataset has none of the name.
+  struct Component {
+    std::size_t dataset{NoDataset};
+    std::int32_t component{-1};
+  };
+
   /// What a call reaches: a definition, a component of a dataset or all of them, or a function of
   /// the language.
   struct Callee {
     enum class Kind : std::uint8_t { Definition, Component, Dataset, Language, Nothing };
     Kind kind{Kind::Nothing};
     SurfaceId definition{-1};
-    const ComponentFunction* component{nullptr};
-    const GridDeclaration* dataset{nullptr};
+    Component component;
   };
 
   struct Scope;
@@ -747,12 +765,50 @@ class Lowering {
         return modules_[static_cast<std::size_t>(imported->second)].qualifier + text.substr(dot);
       }
     }
-    return info.qualifier.empty() ? text : info.qualifier + "." + text;
+    return qualifiedBy(info.qualifier, text);
   }
 
   /// Whether `name` is the name a node of the module `module` imports a module as.
   [[nodiscard]] bool importsAs(int module, const std::string& name) const {
     return modules_[static_cast<std::size_t>(module)].imports.count(name) != 0;
+  }
+
+  /// The dataset that `text` names in the module `module`: one of its own, or as `b.m` the dataset
+  /// m of the module it imports as b; or none.
+  [[nodiscard]] std::size_t datasetNamed(int module, const std::string& text) const {
+    std::string name = text;
+    if (const auto dot = text.find('.'); dot != std::string::npos) {
+      const auto& imports = modules_[static_cast<std::size_t>(module)].imports;
+      if (const auto imported = imports.find(text.substr(0, dot)); imported != imports.end()) {
+        module = imported->second;
+        name = text.substr(dot + 1);
+      }
+    }
+    const auto found = datasetNames_.find({module, name});
+    return found == datasetNames_.end() ? NoDataset : found->second;
+  }
+
+  /// The component that `text` names in the module `module`: `m.c`, or `b.m.c`, of a dataset of
+  /// the module it imports as b; none, but the dataset, where that has no such component.
+  [[nodiscard]] Component componentNamed(int module, const std::string& text) const {
+    // an escaped name may have a dot itself
+    const auto last = text.rfind('.');
+    Component without;
+    for (auto dot = last; dot != std::string::npos && dot != 0; dot = text.rfind('.', dot - 1)) {
+      const std::size_t dataset = datasetNamed(module, text.substr(0, dot));
+      if (dataset == NoDataset) {
+        continue;
+      }
+      const auto& components = parsed_.grids[dataset].components;
+      const auto component = std::find(components.begin(), components.end(), text.substr(dot + 1));
+      if (component != components.end()) {
+        return {dataset, static_cast<std::int32_t>(component - components.begin())};
+      }
+      if (dot == last) {
+        without.dataset = dataset;
+      }
+    }
+    return without;
   }
 
   /// What the name of the Name `node` means, which nothing binds. A library reads its definitions
@@ -775,7 +831,7 @@ class Lowering {
     if (importsAs(node.module, name)) {
       return Meaning::Module;
     }
-    if (!library && gridNamed(name) != nullptr) {
+    if (datasetNamed(node.module, name) != NoDataset) {
       return Meaning::Dataset;
     }
     return isFunction(name) ? Meaning::Function : Meaning::Nothing;
@@ -785,24 +841,17 @@ class Lowering {
   /// parameters is read where its name is, and a call of the name is the function of the language,
   /// as in the core format, where a program may have a definition `max` and call `max(a, b)`.
   [[nodiscard]] Callee calleeOf(const SurfaceNode& node) const {
-    // the datasets are those of the module compiled
-    if (const auto component = components_.find(node.text);
-        node.module == 0 && component != components_.end()) {
-      return {
-          Callee::Kind::Component, -1, &component->second, &parsed_.grids[component->second.grid]};
+    if (const auto component = componentNamed(node.module, node.text); component.component >= 0) {
+      return {Callee::Kind::Component, -1, component};
     }
     const SurfaceId definition = definitionNamed(node.module, node.text);
     if (definition >= 0 && (!surface_[definition].params.empty() || !isCalledFunction(node.text))) {
-      return {Callee::Kind::Definition, definition, nullptr, nullptr};
+      return {Callee::Kind::Definition, definition, {}};
     }
-    if (const GridDeclaration* dataset = node.module == 0 ? gridNamed(node.text) : nullptr;
-        dataset != nullptr) {
-      return {Callee::Kind::Dataset, -1, nullptr, dataset};
+    if (const auto dataset = datasetNamed(node.module, node.text); dataset != NoDataset) {
+      return {Callee::Kind::Dataset, -1, {dataset, -1}};
     }
-    return {isCalledFunction(node.text) ? Callee::Kind::Language : Callee::Kind::Nothing,
-            -1,
-            nullptr,
-            nullptr};
+    return {isCalledFunction(node.text) ? Callee::Kind::Language : Callee::Kind::Nothing, -1, {}};
   }
 
   /// What binds names where an expression stands, from the innermost on: the parameters of a
@@ -1081,18 +1130,22 @@ class Lowering {
         }
         break;
       case SurfaceKind::Field: {
-        const SurfaceNode& base = surface_[node.a];
-        const bool named =
-            base.kind == SurfaceKind::Name && bound(names, base.text).scope == nullptr;
-        // `lib.v`, a value of a module imported as lib
-        if (named && importsAs(base.module, base.text)) {
-          found.push_back(checkImported(node, base));
-          break;
-        }
-        // `d.c`, a value per cell of the mesh
-        if (named && base.module == 0 && gridNamed(base.text) != nullptr) {
-          checkComponent(node, base.text, node.text, false);
-          break;
+        const auto name = dotted(id);
+        if (name.has_value() &&
+            bound(names, name->text.substr(0, name->text.find('.'))).scope == nullptr) {
+          // `d.c`, a value per cell of the mesh, also of a module imported as lib, `lib.d.c`
+          if (const auto component = componentNamed(node.module, name->text);
+              component.dataset != NoDataset) {
+            checkComponent(node, name->text, component, false);
+            cellValues_.emplace(id, component);
+            break;
+          }
+          // `lib.v`, a value of the module
+          if (const SurfaceNode& base = surface_[node.a];
+              base.kind == SurfaceKind::Name && importsAs(base.module, base.text)) {
+            found.push_back(checkImported(node, base));
+            break;
+          }
         }
         push(node.a, names);
         break;
@@ -1315,15 +1368,7 @@ class Lowering {
     case Meaning::Module:
       fail(node, "`" + name + "` is a module; its definitions are read as " + name + ".name");
     case Meaning::Dataset:
-      if (gridNamed(name)->kind == "cells") {
-        fail(node,
-             "`" + name +
-                 "` is a dataset of a value per cell of the mesh; a component of it is read as " +
-                 name + ".c");
-      }
-      fail(node,
-           "`" + name + "` is a dataset; a component of it is sampled as " + name +
-               ".c(x, y, z), all of them as " + name + "(x, y, z)");
+      failDataset(node, name, datasetNamed(node.module, name));
     case Meaning::Function:
       fail(node, "`" + name + "` is a function and must be called");
     case Meaning::Nothing:
@@ -1343,6 +1388,20 @@ class Lowering {
     }
     undeclared_.push_back(&node);
     return -1;
+  }
+
+  /// Fails for `node`, which reads the dataset `dataset` of the name `name` as a value.
+  [[noreturn]] void
+      failDataset(const SurfaceNode& node, const std::string& name, std::size_t dataset) const {
+    if (parsed_.grids[dataset].kind == "cells") {
+      fail(node,
+           "`" + name +
+               "` is a dataset of a value per cell of the mesh; a component of it is read as " +
+               name + ".c");
+    }
+    fail(node,
+         "`" + name + "` is a dataset; a component of it is sampled as " + name +
+             ".c(x, y, z), all of them as " + name + "(x, y, z)");
   }
 
   /// Fails for the names that are nothing and may be inputs the module does not declare.
@@ -1546,7 +1605,7 @@ class Lowering {
       return {nullptr, callee.definition, NoType};
     case Callee::Kind::Component:
     case Callee::Kind::Dataset:
-      if (callee.dataset->kind == "cells") {
+      if (parsed_.grids[callee.component.dataset].kind == "cells") {
         noFunction();
       }
       fits(1, static_cast<std::size_t>(MaxLookupDimension), [](std::size_t) { return false; });
@@ -1604,29 +1663,34 @@ class Lowering {
 
   /// The value of a module that the Field `node` of the name `base` of the module reads.
   [[nodiscard]] SurfaceId checkImported(const SurfaceNode& node, const SurfaceNode& base) const {
-    const SurfaceId id = definitionNamed(node.module, base.text + "." + node.text);
+    const std::string name = base.text + "." + node.text;
+    const SurfaceId id = definitionNamed(node.module, name);
     if (id < 0) {
+      if (const auto dataset = datasetNamed(node.module, name); dataset != NoDataset) {
+        failDataset(node, name, dataset);
+      }
       fail(node, "the module `" + base.text + "` has no definition `" + node.text + "`");
     }
     checkRead(node, id);
     return id;
   }
 
-  /// Checks that the dataset `name` has the component `component`, which `node` reads, with
+  /// Checks that the dataset of `component` has it, which `node` reads as `sample`, with
   /// coordinates or without.
   void checkComponent(const SurfaceNode& node,
-                      const std::string& name,
-                      const std::string& component,
+                      const std::string& sample,
+                      const Component& component,
                       bool coordinates) const {
-    const GridDeclaration& dataset = *gridNamed(name);
-    const std::string sample = name + "." + component;
-    if (std::find(dataset.components.begin(), dataset.components.end(), component) ==
-        dataset.components.end()) {
+    const GridDeclaration& dataset = parsed_.grids[component.dataset];
+    const std::string name = sample.substr(0, sample.rfind('.'));
+    if (component.component < 0) {
       std::string list;
       for (const auto& each : dataset.components) {
         list += (list.empty() ? "" : ", ") + each;
       }
-      fail(node, "the dataset `" + name + "` has no component `" + component + "`; it has " + list);
+      fail(node,
+           "the dataset `" + name + "` has no component `" + sample.substr(name.size() + 1) +
+               "`; it has " + list);
     }
     if (dataset.kind == "cells" && coordinates) {
       fail(node,
@@ -1643,20 +1707,17 @@ class Lowering {
   /// Checks what the Call `node` calls, whose name nothing binds; the definition, if it is one.
   [[nodiscard]] SurfaceId checkCall(const SurfaceNode& node) const {
     const Callee callee = calleeOf(node);
-    const auto dot = node.text.find('.');
-    const std::string prefix = node.text.substr(0, dot);
-    const std::string suffix = dot == std::string::npos ? "" : node.text.substr(dot + 1);
     switch (callee.kind) {
     case Callee::Kind::Definition:
       checkArguments(node, callee.definition);
       return callee.definition;
     case Callee::Kind::Component:
-      checkComponent(node, prefix, suffix, true);
+      checkComponent(node, node.text, callee.component, true);
       checkByPosition(node);
       return -1;
     case Callee::Kind::Dataset:
       checkByPosition(node);
-      if (callee.dataset->kind == "cells") {
+      if (parsed_.grids[callee.component.dataset].kind == "cells") {
         fail(node,
              "the dataset `" + node.text +
                  "` holds a value per cell of the mesh, read without coordinates, a component as " +
@@ -1669,17 +1730,20 @@ class Lowering {
     case Callee::Kind::Nothing:
       break;
     }
+    const auto dot = node.text.rfind('.');
     if (dot == std::string::npos) {
       fail(node, "unknown function `" + node.text + "`");
     }
+    if (const auto component = componentNamed(node.module, node.text);
+        component.dataset != NoDataset) {
+      checkComponent(node, node.text, component, true); // which it has not
+    }
+    const std::string prefix = node.text.substr(0, dot);
     if (importsAs(node.module, prefix)) {
-      fail(node, "the module `" + prefix + "` has no definition `" + suffix + "`");
+      fail(node,
+           "the module `" + prefix + "` has no definition `" + node.text.substr(dot + 1) + "`");
     }
-    if (node.module != 0 || gridNamed(prefix) == nullptr) {
-      fail(node, "`" + prefix + "` is no dataset, so `" + node.text + "` samples nothing");
-    }
-    checkComponent(node, prefix, suffix, true);
-    return -1;
+    fail(node, "`" + prefix + "` is no dataset, so `" + node.text + "` samples nothing");
   }
 
   [[noreturn]] void fail(const SurfaceNode& node, const std::string& message) const {
@@ -1825,17 +1889,89 @@ class Lowering {
     return Fn::Pow;
   }
 
-  /// The coordinates `args` of a sample of the grid `grid` (an index of the declarations) that
-  /// `node` takes: as many as the IR allows, and its time axis among them.
+  /// The datasets by their modules and names, and the names they have in the program: that of one
+  /// that the module compiled declares, and with the qualifier of its module that of another,
+  /// which nothing of the module compiled has.
+  void declareDatasets() {
+    std::set<std::string> taken = states_;
+    for (const auto& input : parsed_.inputs) {
+      taken.insert(input.name);
+    }
+    for (std::size_t g = 0; g < parsed_.grids.size(); ++g) {
+      const GridDeclaration& grid = parsed_.grids[g];
+      datasetNames_.emplace(std::pair(grid.module, grid.name), g);
+      if (grid.module == 0) {
+        taken.insert(grid.name);
+      }
+      datasets_.push_back({grid.name, NoGrid});
+    }
+    for (std::size_t g = 0; g < parsed_.grids.size(); ++g) {
+      const GridDeclaration& grid = parsed_.grids[g];
+      if (grid.module == 0) {
+        continue;
+      }
+      const std::string qualified =
+          qualifiedBy(modules_[static_cast<std::size_t>(grid.module)].qualifier, grid.name);
+      datasets_[g].name = qualified;
+      for (int n = 2; !taken.insert(datasets_[g].name).second; ++n) {
+        datasets_[g].name = qualified + "~" + std::to_string(n);
+      }
+    }
+  }
+
+  /// The grid of the program that the dataset `dataset` is: one of a module that is imported from
+  /// its first sample on, so that the program has those it reads only.
+  GridId gridOf(std::size_t dataset) {
+    auto& [name, id] = datasets_[dataset];
+    if (id != NoGrid) {
+      return id;
+    }
+    const GridDeclaration& grid = parsed_.grids[dataset];
+    // Grid.h is the contract; the surface vocabularies map onto it here.
+    // `components` deliberately does NOT reach the desc: Grid.h declines to
+    // carry a component-name table, because Kind::Lookup already holds a
+    // resolved integer and a second name-resolution path is the defect class
+    // this frontend exists to remove. The names stay in the declaration.
+    //
+    // GridDesc::boundary and GridDesc::timeAxis come from the form with attributes; the short
+    // form clamps and has no time axis.
+    auto spec = grid.spec();
+    // relative to the directory of the file of the module, as easi and the parameter file have it
+    if (spec.kind != "inline") {
+      std::filesystem::path path(grid.file);
+      const auto& directory = modules_[static_cast<std::size_t>(grid.module)].directory;
+      if (path.is_relative() && !directory.empty()) {
+        path = (std::filesystem::path(directory) / path).lexically_normal();
+      }
+      spec.path = path.string();
+    }
+    auto desc = reader::datafield::gridDescOf(spec);
+    if (!reader::datafield::sampledAtCoordinates(desc.kind)) {
+      // its input channels are named after it, `d.c`: two names of one file are two datasets
+      desc.name = name;
+    }
+    // internGrid dedupes, so two outputs naming the same grid share a GridId
+    // and the backend loads the file once. The names are what the core format prints, those of the
+    // module compiled where it has the same grid
+    const std::size_t before = program_.grids().size();
+    id = program_.internGrid(desc);
+    if (grid.module == 0 || program_.grids().size() != before) {
+      program_.nameGrid(id, GridNames{name, grid.components});
+    }
+    return id;
+  }
+
+  /// The coordinates `args` of a sample of the dataset `dataset` that `node` takes: as many as the
+  /// IR allows, and its time axis among them.
   [[nodiscard]] std::vector<NodeId> coordinatesOf(const SurfaceNode& node,
-                                                  std::size_t grid,
+                                                  std::size_t dataset,
                                                   const std::vector<Value>& args) const {
     if (args.empty() || args.size() > static_cast<std::size_t>(MaxLookupDimension)) {
       fail(node,
            "`" + node.text + "`: sampled with " + std::to_string(args.size()) +
                " coordinates, the IR allows 1.." + std::to_string(MaxLookupDimension));
     }
-    const auto& timeAxis = parsed_.grids[grid].timeAxis;
+    const auto& timeAxis = parsed_.grids[dataset].timeAxis;
     if (timeAxis.has_value() && static_cast<std::size_t>(*timeAxis) >= args.size()) {
       fail(node,
            "`" + node.text + "`: sampled with " + std::to_string(args.size()) +
@@ -1853,11 +1989,11 @@ class Lowering {
 
   /// The component `component` of a dataset at the coordinates `args`.
   [[nodiscard]] Value sampleOf(const SurfaceNode& node,
-                               const ComponentFunction& component,
+                               const Component& component,
                                const std::vector<Value>& args) {
-    const auto coords = coordinatesOf(node, component.grid, args);
+    const auto coords = coordinatesOf(node, component.dataset, args);
     return Value::number(
-        program_.arena().lookup(gridIds_[component.grid], component.component, coords));
+        program_.arena().lookup(gridOf(component.dataset), component.component, coords));
   }
 
   /// The number `value` is, of `at`; `what` is it, for a message.
@@ -2798,7 +2934,7 @@ private:
     case SurfaceKind::Array:
       return Value::array(valuesOf(node.args, scope));
     case SurfaceKind::Field:
-      return valueOfField(node, scope);
+      return valueOfField(id, scope);
     case SurfaceKind::Index:
       return valueOfIndex(node, scope);
     case SurfaceKind::Call:
@@ -3135,18 +3271,21 @@ private:
     return form;
   }
 
-  [[gnu::noinline]] Value valueOfField(const SurfaceNode& node, Scope* scope) {
+  [[gnu::noinline]] Value valueOfField(SurfaceId id, Scope* scope) {
+    const SurfaceNode& node = surface_[id];
     const SurfaceNode& base = surface_[node.a];
-    if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr) {
-      // `lib.v`: the value v of a module imported as lib
-      if (importsAs(base.module, base.text)) {
-        return definitionOfModule(definitionNamed(base.module, base.text + "." + node.text));
-      }
-      // `d.c` of data on the mesh: the value of the cell of the point, an input channel the
-      // consumer binds per cell (and the program has after all others, addCellChannels())
-      if (base.module == 0 && gridNamed(base.text) != nullptr) {
-        return Value::number(program_.arena().field(base.text + "." + node.text));
-      }
+    // `d.c` of data on the mesh: the value of the cell of the point, an input channel the consumer
+    // binds per cell (and the program has after all others, addCellChannels())
+    if (const auto cell = cellValues_.find(id); cell != cellValues_.end()) {
+      const auto& [dataset, component] = cell->second;
+      static_cast<void>(gridOf(dataset));
+      const auto& name = parsed_.grids[dataset].components[static_cast<std::size_t>(component)];
+      return Value::number(program_.arena().field(datasets_[dataset].name + "." + name));
+    }
+    // `lib.v`: the value v of a module imported as lib
+    if (base.kind == SurfaceKind::Name && scopeOf(scope, base.text) == nullptr &&
+        importsAs(base.module, base.text)) {
+      return definitionOfModule(definitionNamed(base.module, base.text + "." + node.text));
     }
     const Value record = lower(node.a, scope);
     if (record.shape != Value::Shape::Record) {
@@ -3194,9 +3333,9 @@ private:
     case Callee::Kind::Definition:
       return callOfDefinition(id, scope, callee.definition, nullptr);
     case Callee::Kind::Component:
-      return sampleOf(node, *callee.component, valuesOf(node.args, scope));
+      return sampleOf(node, callee.component, valuesOf(node.args, scope));
     case Callee::Kind::Dataset:
-      return callOfDataset(node, *callee.dataset, valuesOf(node.args, scope));
+      return callOfDataset(node, callee.component.dataset, valuesOf(node.args, scope));
     case Callee::Kind::Language:
     case Callee::Kind::Nothing:
       break;
@@ -3221,7 +3360,7 @@ private:
         return known->second;
       }
       if (const SurfaceId local = functionOfBlock(*binding, name.text); local >= 0) {
-        given.callee = {Callee::Kind::Definition, local, nullptr, nullptr};
+        given.callee = {Callee::Kind::Definition, local, {}};
         given.block = binding;
         given.key = "#" + std::to_string(local) + "@" + std::to_string(binding->serial);
       }
@@ -3230,8 +3369,9 @@ private:
     given.callee = calleeOf(name);
     if (given.callee.kind == Callee::Kind::Definition) {
       given.key = "#" + std::to_string(given.callee.definition);
-    } else if (given.callee.dataset != nullptr) {
-      given.key = "$" + name.text;
+    } else if (given.callee.kind != Callee::Kind::Language) {
+      given.key = "$" + std::to_string(given.callee.component.dataset) + "." +
+                  std::to_string(given.callee.component.component);
     }
     return given;
   }
@@ -3281,9 +3421,9 @@ private:
       return valueOfFunction(given.callee.definition, given.block, inner);
     }
     case Callee::Kind::Component:
-      return sampleOf(at, *given.callee.component, args);
+      return sampleOf(at, given.callee.component, args);
     case Callee::Kind::Dataset:
-      return callOfDataset(at, *given.callee.dataset, args);
+      return callOfDataset(at, given.callee.component.dataset, args);
     case Callee::Kind::Language:
     case Callee::Kind::Nothing:
       break;
@@ -3407,17 +3547,17 @@ private:
   }
 
   /// m(x, y, z): every component of the dataset m, a record of their names.
-  [[gnu::noinline]] Value callOfDataset(const SurfaceNode& node,
-                                        const GridDeclaration& dataset,
-                                        const std::vector<Value>& args) {
-    const auto grid = static_cast<std::size_t>(&dataset - parsed_.grids.data());
-    const auto coords = coordinatesOf(node, grid, args);
+  [[gnu::noinline]] Value
+      callOfDataset(const SurfaceNode& node, std::size_t dataset, const std::vector<Value>& args) {
+    const auto& components = parsed_.grids[dataset].components;
+    const auto coords = coordinatesOf(node, dataset, args);
+    const GridId grid = gridOf(dataset);
     std::vector<Value> items;
-    for (std::size_t c = 0; c < dataset.components.size(); ++c) {
-      items.push_back(Value::number(
-          program_.arena().lookup(gridIds_[grid], static_cast<std::int32_t>(c), coords)));
+    for (std::size_t c = 0; c < components.size(); ++c) {
+      items.push_back(
+          Value::number(program_.arena().lookup(grid, static_cast<std::int32_t>(c), coords)));
     }
-    return Value::record(dataset.components, std::move(items));
+    return Value::record(components, std::move(items));
   }
 
   /// The value of the function of the language that `node` calls, of `args`.
@@ -3492,25 +3632,23 @@ private:
     return pointwise(node, what, fn, args);
   }
 
-  /// The grid of the name `name`, or null.
-  [[nodiscard]] const GridDeclaration* gridNamed(const std::string& name) const {
-    for (const auto& grid : parsed_.grids) {
-      if (grid.name == name) {
-        return &grid;
-      }
-    }
-    return nullptr;
-  }
-
   const SurfaceArena& surface_;
   const ParsedProgram& parsed_;
-  const ComponentTable& components_;
-  const std::vector<GridId>& gridIds_;
   const std::vector<ModuleInfo>& modules_;
   Program& program_;
   /// the definitions of all modules, by their qualified names
   std::map<std::string, SurfaceId> defs_;
   std::set<std::string> states_;
+  /// the datasets of all modules, by their modules and names there; of each its name in the
+  /// program, and its grid, once there is one (gridOf()); and the components of data on the mesh
+  /// that expressions read, by their nodes (definitionsRead())
+  struct Dataset {
+    std::string name;
+    GridId grid{NoGrid};
+  };
+  std::map<std::pair<int, std::string>, std::size_t> datasetNames_;
+  std::vector<Dataset> datasets_;
+  std::unordered_map<SurfaceId, Component> cellValues_;
   /// the inputs of the module and their types, and the types of the parameters of its outputs,
   /// which are inputs, too (resolveTypes())
   std::map<std::string, Type> inputs_;
@@ -3597,16 +3735,48 @@ const ModuleSource& moduleAt(const std::vector<ModuleSource>& sources, int posit
   return sources.front();
 }
 
+/// Checks that nothing else of the module `parsed`, of the index `module` and the qualifier
+/// `qualifier`, has the name of one it imports.
+void checkImportNames(const ParsedProgram& parsed,
+                      int module,
+                      const std::string& qualifier,
+                      const SurfaceArena& surface) {
+  std::set<std::string> taken;
+  for (const SurfaceId id : parsed.defs) {
+    taken.insert(surface[id].text);
+  }
+  for (const auto& grid : parsed.grids) {
+    if (grid.module == module) {
+      taken.insert(qualifiedBy(qualifier, grid.name));
+    }
+  }
+  for (const auto& state : parsed.states) {
+    taken.insert(state.name);
+  }
+  for (const auto& input : parsed.inputs) {
+    taken.insert(input.name);
+  }
+  for (const auto& declaration : parsed.imports) {
+    if (taken.count(qualifiedBy(qualifier, declaration.name)) != 0) {
+      throw SderivError("import",
+                        "the module is imported as `" + declaration.name +
+                            "`, the name of an input, a definition, a state or a dataset",
+                        declaration.position);
+    }
+  }
+}
+
 /// Loads the modules `parsed` imports, and those they import, into `surface`: every module once,
-/// its definitions and types added to `parsed` under their qualified names, and its imports
-/// recorded in `modules`. A module of the library is `std:name`; a file is relative to the
-/// directory of the file importing it.
+/// its definitions, types and datasets added to `parsed`, the former two under their qualified
+/// names, and its imports and its directory recorded in `modules`. A module of the library is
+/// `std:name`; a file is relative to the directory of the file importing it.
 void loadImports(ParsedProgram& parsed,
                  SurfaceArena& surface,
                  std::vector<ModuleInfo>& modules,
                  std::vector<ModuleSource>& sources) {
   std::map<std::string, int> loaded;
   std::vector<std::string> loading;
+  std::set<std::string> qualifiers;
   // the module `importer` imports by `declaration`, from the directory `directory`
   const std::function<int(int, const ImportDeclaration&, const std::string&)> load =
       [&](int importer, const ImportDeclaration& declaration, const std::string& directory) {
@@ -3656,17 +3826,16 @@ void loadImports(ParsedProgram& parsed,
         if (const auto known = loaded.find(key); known != loaded.end()) {
           return known->second;
         }
-        // the qualifier of its names: the name it is imported as, unique among the modules
+        // the qualifier of its names: the name it is imported as, unique among the modules and
+        // the names of the module compiled that others may follow, `s.v` of a state, say
         std::string qualifier = declaration.name;
-        for (int n = 2;
-             std::any_of(modules.begin(),
-                         modules.end(),
-                         [&](const auto& module) { return module.qualifier == qualifier; });
-             ++n) {
+        for (int n = 2; !qualifiers.insert(qualifier).second; ++n) {
           qualifier = declaration.name + "~" + std::to_string(n);
         }
+        const std::string own =
+            declaration.file ? std::filesystem::path(file).parent_path().string() : std::string();
         const int index = static_cast<int>(modules.size());
-        modules.push_back(ModuleInfo{qualifier, {}});
+        modules.push_back(ModuleInfo{qualifier, {}, own});
         loaded.emplace(key, index);
         const int base = sources.back().base + static_cast<int>(sources.back().text.size()) + 1;
         sources.push_back(ModuleSource{file, text, base});
@@ -3674,8 +3843,7 @@ void loadImports(ParsedProgram& parsed,
         surface.setModule(index);
         ParsedProgram module = parseModule(text, base, surface, qualifier);
         surface.setModule(0);
-        const std::string own =
-            declaration.file ? std::filesystem::path(file).parent_path().string() : std::string();
+        checkImportNames(module, index, qualifier, surface);
         for (const auto& nested : module.imports) {
           // first the module, which joins `modules` and may move them
           const int target = load(index, nested, own);
@@ -3684,14 +3852,18 @@ void loadImports(ParsedProgram& parsed,
         loading.pop_back();
         parsed.defs.insert(parsed.defs.end(), module.defs.begin(), module.defs.end());
         parsed.types.insert(parsed.types.end(), module.types.begin(), module.types.end());
+        parsed.grids.insert(parsed.grids.end(), module.grids.begin(), module.grids.end());
         return index;
       };
-  const std::string directory =
-      sources.front().file.empty()
-          ? std::string()
-          : std::filesystem::path(sources.front().file).parent_path().string();
+  for (const auto& grid : parsed.grids) {
+    qualifiers.insert(grid.name);
+  }
+  for (const auto& state : parsed.states) {
+    qualifiers.insert(state.name);
+  }
+  modules.front().directory = std::filesystem::path(sources.front().file).parent_path().string();
   for (const auto& declaration : parsed.imports) {
-    const int index = load(0, declaration, directory);
+    const int index = load(0, declaration, modules.front().directory);
     modules.front().imports.emplace(declaration.name, index);
   }
 }
@@ -3807,7 +3979,7 @@ void compileModules(const std::string& source,
                     std::vector<ModuleSource>& sources) {
   SurfaceArena surface;
   ParsedProgram parsed = parseModule(source, 0, surface);
-  // the modules it imports, whose definitions and types join its own
+  // the modules it imports, whose definitions, types and datasets join its own
   std::vector<ModuleInfo> modules(1);
   loadImports(parsed, surface, modules, sources);
 
@@ -3864,7 +4036,7 @@ void compileModules(const std::string& source,
           "parse", "duplicate definition `" + surface[id].text + "`", surface[id].position);
     }
   }
-  const ComponentTable components = checkGrids(parsed.grids, defNames);
+  checkGrids(parsed.grids, modules, defNames);
 
   // the types a module declares: each once, and none of the name of a type of SeisSol
   {
@@ -3891,10 +4063,15 @@ void compileModules(const std::string& source,
     if (!stateNames.insert(state.name).second) {
       throw SderivError("state", "duplicate state `" + state.name + "`", state.position);
     }
-    if (components.count(state.name) != 0) {
-      throw SderivError("state",
-                        "the state `" + state.name + "` has the name of a dataset component",
-                        state.position);
+    for (const auto& grid : parsed.grids) {
+      if (grid.module == 0 &&
+          std::any_of(grid.components.begin(), grid.components.end(), [&](const auto& component) {
+            return grid.name + "." + component == state.name;
+          })) {
+        throw SderivError("state",
+                          "the state `" + state.name + "` has the name of a dataset component",
+                          state.position);
+      }
     }
   }
   for (const SurfaceId id : parsed.defs) {
@@ -3940,7 +4117,7 @@ void compileModules(const std::string& source,
         throw SderivError("parse", "`" + input.name + "` is an input and a state", input.position);
       }
       if (std::any_of(parsed.grids.begin(), parsed.grids.end(), [&](const auto& grid) {
-            return grid.name == input.name;
+            return grid.module == 0 && grid.name == input.name;
           })) {
         throw SderivError(
             "parse", "`" + input.name + "` is an input and a dataset", input.position);
@@ -3960,58 +4137,11 @@ void compileModules(const std::string& source,
     }
   }
 
-  std::vector<GridId> gridIds;
-  gridIds.reserve(parsed.grids.size());
-  for (const auto& grid : parsed.grids) {
-    reader::datafield::GridDesc desc;
-    // Grid.h is the contract; the surface vocabularies map onto it here.
-    // `components` deliberately does NOT reach the desc: Grid.h declines to
-    // carry a component-name table, because Kind::Lookup already holds a
-    // resolved integer and a second name-resolution path is the defect class
-    // this frontend exists to remove. The names stay in ComponentTable, which
-    // is frontend-local and already built above.
-    //
-    // GridDesc::boundary and GridDesc::timeAxis come from the form with attributes; the short
-    // form clamps and has no time axis.
-    auto spec = grid.spec();
-    // relative to the directory of the file of the module, as easi and the parameter file have it
-    if (spec.kind != "inline") {
-      std::filesystem::path path(grid.file);
-      if (path.is_relative() && !options.file.empty()) {
-        path = (std::filesystem::path(options.file).parent_path() / path).lexically_normal();
-      }
-      spec.path = path.string();
-    }
-    desc = reader::datafield::gridDescOf(spec);
-    if (!reader::datafield::sampledAtCoordinates(desc.kind)) {
-      // its input channels are named after it, `d.c`: two names of one file are two datasets
-      desc.name = grid.name;
-    }
-    // internGrid dedupes, so two outputs naming the same grid share a GridId
-    // and the backend loads the file once. The names are what the core format prints.
-    gridIds.push_back(program.internGrid(desc));
-    program.nameGrid(gridIds.back(), GridNames{grid.name, grid.components});
-  }
-
   // the names modules are imported as are no other names of the module
-  for (const auto& declaration : parsed.imports) {
-    const bool taken =
-        defNames.count(declaration.name) != 0 || stateNames.count(declaration.name) != 0 ||
-        std::any_of(parsed.inputs.begin(),
-                    parsed.inputs.end(),
-                    [&](const auto& input) { return input.name == declaration.name; }) ||
-        std::any_of(parsed.grids.begin(), parsed.grids.end(), [&](const auto& grid) {
-          return grid.name == declaration.name;
-        });
-    if (taken) {
-      throw SderivError("import",
-                        "the module is imported as `" + declaration.name +
-                            "`, the name of an input, a definition, a state or a dataset",
-                        declaration.position);
-    }
-  }
+  checkImportNames(parsed, 0, "", surface);
 
-  Lowering lowering(surface, parsed, components, gridIds, modules, program);
+  Lowering lowering(surface, parsed, modules, program);
+  lowering.addDatasets();
   lowering.resolveTypes();
 
   // the inputs of the program, those of the fields of a record among them: each once, and none of
@@ -4070,9 +4200,6 @@ void compileModules(const std::string& source,
     }
     for (const auto& state : parsed.states) {
       leafNames(lowering.initialOfState(state.name), state.name, names);
-    }
-    for (const auto& [name, component] : components) {
-      names.push_back(name);
     }
     lowering.reserveNames(names);
   }
