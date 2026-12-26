@@ -679,11 +679,12 @@ TEST_CASE("IO/Xdmf: every dataset has a name of its own, taken from the data" *
             target[0] = value(i, current, index);
           });
     }
+    writer::module::SharedWrites run;
     const auto writer = xdmf.makeWriter();
     for (std::size_t step = 0; step < Steps; ++step) {
       current = step;
       auto plan = writer(dir.prefix(), step, static_cast<double>(step));
-      unit_test::io::runPlan(plan, MPI_COMM_SELF);
+      unit_test::io::runPlan(plan, MPI_COMM_SELF, run);
     }
 
     const auto xml = readFile(dir.prefix() + "-volume.xdmf");
