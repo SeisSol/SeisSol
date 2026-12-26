@@ -32,6 +32,7 @@
 #include "TestHelper.h"
 #include "VertexOrderInvariance.t.h"
 
+#include <Eigen/Core>
 #include <PUML/Hdf5Reader.h>
 #include <PUML/PUML.h>
 #include <PUML/Types.h>
@@ -139,11 +140,25 @@ TEST_CASE("PUMLReader reads straight-sided cells of a higher order" *
 
   // the reader takes the mesh; a build without curved cells forgets the nodes beyond the vertices
   // (see the next test case)
+  auto seissolParameters = highorderpumltest::parameters();
   const auto reader = vertexorderinvariancetest::readMesh(
-      "Testing/cube2-o2-straight.h5", "None", highorderpumltest::parameters());
+      "Testing/cube2-o2-straight.h5", "None", seissolParameters);
   const auto cells =
       seissol::Mpi::mpi.allreduce<std::uint64_t>(reader->getElements().size(), MPI_SUM);
   CHECK(cells == 48);
+
+  // the nodes go along where the vertices are displaced and scaled, so that the cells stay
+  // straight; and the time steps are those of the larger cells, with the material of the place
+  // where they are now (which changes at y = 0.5, so that plane stays)
+  seissolParameters.mesh.transform.displacement << 1, -0.4375, 3;
+  seissolParameters.mesh.transform.scaling *= 8;
+  const auto scaled = vertexorderinvariancetest::readMesh(
+      "Testing/cube2-o2-straight.h5", "None", seissolParameters);
+  REQUIRE(scaled->getElements().size() == reader->getElements().size());
+  for (std::size_t cell = 0; cell < scaled->getElements().size(); ++cell) {
+    CHECK(scaled->getElements()[cell].timestep ==
+          doctest::Approx(8 * reader->getElements()[cell].timestep));
+  }
 
   std::cout.clear();
 }
@@ -220,6 +235,30 @@ TEST_CASE("PUMLReader reads the curved cells of a mesh file of PUMGen" *
         }
       }
       CHECK(offset == AbsApprox(0.0).epsilon(1e-12));
+
+      // displacing and scaling the mesh takes the nodes along, not the vertices alone
+      if (partitioningLib == "None") {
+        auto movedParameters = seissolParameters;
+        auto& transform = movedParameters.mesh.transform;
+        transform.displacement << 1.0, -2.0, 0.5;
+        transform.scaling << 2.0, 0.1, 0.0, 0.0, 1.5, 0.0, 0.2, 0.0, 0.5;
+        const auto moved =
+            vertexorderinvariancetest::readMesh(meshFile, partitioningLib, movedParameters);
+        CHECK(moved->geometryOrder() == meshOrder);
+        CHECK(moved->getElements().size() == elements.size());
+        double movedOffset = 0;
+        for (std::size_t cell = 0; cell < elements.size(); ++cell) {
+          const auto before = reader->cellNodes(cell);
+          const auto after = moved->cellNodes(cell);
+          CHECK(after.size() == before.size());
+          for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i) {
+            const Eigen::Vector3d expected = transform(Eigen::Vector3d(before[i].data()));
+            movedOffset =
+                std::max(movedOffset, (Eigen::Vector3d(after[i].data()) - expected).norm());
+          }
+        }
+        CHECK(movedOffset == AbsApprox(0.0).epsilon(1e-12));
+      }
     }
   }
   std::cout.clear();

@@ -858,7 +858,7 @@ void checkScannedMesh(const parameters::SeisSolParameters& parameters,
                    " cells that the run rejects for their orientation, e.g. the cell " +
                    std::to_string(scan.firstMisorientedCell.value_or(0)) +
                    " of the file: cells without volume, or all cells if the scaling of the mesh "
-                   "(meshnml.scalingmatrixx, y, z) mirrors it.");
+                   "(meshnml.scalingmatrixx, y, z) flattens it.");
   }
 
   for (const auto& [tag, faces] : scan.unknownTags) {
@@ -1015,8 +1015,7 @@ void checkMeshContent(const parameters::SeisSolParameters& parameters,
   meshscan::MeshScanSettings settings;
   settings.file = parameters.mesh.meshFileName;
   settings.boundaryFormat = parameters.mesh.pumlBoundaryFormat;
-  settings.displacement = parameters.mesh.displacement;
-  settings.scaling = parameters.mesh.scaling;
+  settings.transform = parameters.mesh.transform;
   settings.faceMap = parameters.mesh.faceMapFile.has_value()
                          ? readFaceMap(parameters.mesh.faceMapFile.value())
                          : defaultFaceMap();

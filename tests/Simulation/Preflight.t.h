@@ -229,8 +229,8 @@ TEST_CASE("The check of a run finds the points in curved cells" *
 
       initializer::meshscan::MeshScanSettings settings;
       settings.file = path;
-      settings.displacement = {3, -4, 5};
-      settings.scaling = Eigen::Vector3d(100, 50, 200).asDiagonal();
+      settings.transform.displacement = {3, -4, 5};
+      settings.transform.scaling = Eigen::Vector3d(100, 50, 200).asDiagonal();
       // the cells in several parts, whose nodes start within those of the file
       settings.chunk = 7;
 
@@ -252,8 +252,7 @@ TEST_CASE("The check of a run finds the points in curved cells" *
                                   CellTransform::VectorEigenT(0.3, 0.001, 0.4),
                                   CellTransform::VectorEigenT(0.4, 0.3, 0.001),
                                   CellTransform::VectorEigenT(0.299, 0.4, 0.3)}) {
-          receivers.points.emplace_back(settings.scaling *
-                                        (map.refToSpace(point) + settings.displacement));
+          receivers.points.emplace_back(settings.transform(map.refToSpace(point)));
           cells.push_back(cell);
         }
       }
