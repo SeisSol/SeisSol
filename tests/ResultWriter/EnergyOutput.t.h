@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <string_view>
+#include <vector>
 
 namespace seissol::unit_test {
 
@@ -113,6 +114,24 @@ TEST_CASE("EnergiesStorage multi-simulation indexing") {
       CHECK(storage.energy(beta, sim) == 0.0);
     }
   }
+}
+
+TEST_CASE("An energy output without the volume writes the energies of the fault only") {
+  EnergiesStorage storage;
+  const auto add = [&](std::string_view name) {
+    return storage.addEnergy(EnergyDescriptor{
+        .name = name, .unit = EnergyUnit::Energy, .group = {}, .groupLabel = {}, .shortLabel = {}});
+  };
+  add("plastic_moment");
+  const auto moment = add("seismic_moment");
+  const auto total = add("total_frictional_work");
+  const auto stationary = add("static_frictional_work");
+  const auto potency = add("potency");
+  add("elastic_strain_energy");
+
+  CHECK(writer::writtenEnergies(storage, true) == std::vector<std::size_t>{0, 1, 2, 3, 4, 5});
+  CHECK(writer::writtenEnergies(storage, false) ==
+        std::vector<std::size_t>{moment, total, stationary, potency});
 }
 
 TEST_CASE_TEMPLATE_DEFINE("Energy descriptors of the configured material are well formed",

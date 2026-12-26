@@ -650,6 +650,20 @@ std::vector<double>& EnergiesStorage::values() { return values_; }
 
 void EnergiesStorage::reset() { std::ranges::fill(values_, 0); }
 
+std::vector<std::size_t> writtenEnergies(const EnergiesStorage& energies, bool withVolumeEnergies) {
+  constexpr std::array FaultEnergies{
+      SeismicMoment, TotalFrictionalWork, StaticFrictionalWork, Potency};
+  std::vector<std::size_t> handles;
+  const auto& descriptors = energies.descriptors();
+  for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
+    if (withVolumeEnergies ||
+        std::ranges::find(FaultEnergies, descriptors[handle].name) != FaultEnergies.end()) {
+      handles.push_back(handle);
+    }
+  }
+  return handles;
+}
+
 void EnergyOutput::init(
     const DynamicRupture::Storage& newDynRuptTree,
     const seissol::geometry::MeshReader& newMeshReader,
@@ -990,7 +1004,7 @@ void EnergyOutput::writeEnergies(double time) {
   // iterate the descriptors, not the name->handle map: the map is ordered
   // alphabetically, the descriptors in registration order
   const auto& descriptors = energiesStorage_.descriptors();
-  for (std::size_t handle = 0; handle < descriptors.size(); ++handle) {
+  for (const auto handle : writtenEnergies(energiesStorage_, shouldComputeVolumeEnergies())) {
     for (size_t sim = 0; sim < simulationCount_; sim++) {
       table.addCell<double>(time);
       table.addText(std::string(descriptors[handle].name));
