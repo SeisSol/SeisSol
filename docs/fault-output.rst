@@ -127,12 +127,17 @@ To generate ASCII receiver files, configure the **Pickpoint** namelist as in thi
 
   &Pickpoint
   printtimeinterval = 1
+  outputinterval = 10.0
   OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1 !described herafter
   nOutpoints = 24
   PPFileName = 'fault_receivers.dat'
   /
 
 **printtimeinterval** determines how frequently the output is generated — every **printtimeinterval** (local) time step. Please note that using this output with local time-stepping may result in differently sampled receiver files.
+
+The samples are written to the files every **outputinterval** seconds of simulated time, and at the end of the
+simulation. Without **outputinterval**, they are written at the end only: a simulation that does not reach it
+loses them.
 
 ``PPFileName`` lists the positions of the receivers, one per line. A receiver goes to the closest one
 of the fault faces that it lies on, or over or under along their normal, however far, and is moved

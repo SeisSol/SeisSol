@@ -58,7 +58,7 @@ For the GPU version, the following packages need to be installed as well:
 
   - CUDA (>= 11.8; with TensorForge: >= 12.4) for NVIDIA GPUs
   - ROCm with HIP (>= 6.0.0) for AMD GPUs
-  - SYCL: either AdaptiveCpp (>= 23.10; needs TensorForge, and does not work for AMD GPUs) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.0)
+  - SYCL: either AdaptiveCpp (>= 23.10; needs TensorForge, and does not work for AMD GPUs) or DPC++; for Intel, AMD, NVIDIA, or other GPUs (note: SYCL was mandatory up to including SeisSol 1.3.2)
 - gemmforge (>= 0.0.218, for NVIDIA, AMD and Intel GPUs)
 - chainforge (>= 0.0.3, for NVIDIA and AMD GPUs)
 
@@ -284,8 +284,7 @@ Other functionalities (optional, recommended)
 netCDF
 """"""
 
-NetCDF is needed for convergence tests, as these use periodic boundary conditions, and such are not yet supported by the PUML mesh format.
-Also, point sources utilize the netCDF backend for one type of them.
+NetCDF is needed for the finite sources in the NRF format (source type 42), and by ASAGI.
 Once again, if you do not have it installed (sometimes it comes bundled with HDF5), you may do so manually.
 
 .. code-block:: bash

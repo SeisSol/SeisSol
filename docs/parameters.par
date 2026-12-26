@@ -14,6 +14,8 @@ MaterialFileName = '33_layered_constant.yaml'
 UseCellHomogenizedMaterial = 1
 !off-fault plasticity parameters (disabled iff Plasticity=0)
 Plasticity=0
+!1: read the plasticity parameters and the initial stress at the nodes of each cell, 0: once per cell
+PlasticityPointwise = 1
 !comma-separated list of groups for which plasticity is disabled, even if we enable it globally
 plasticitydisabledgroups=''
 Tv=0.05
@@ -98,7 +100,7 @@ vtkorder = -1 ! positive values enable the high-order VTKHDF format for the elem
 printtimeinterval = 1       ! Timestep output frequency. Each ((timestep % printtimeinterval) == 0) is outputted.
 OutputMask = 1 1 1 1 1 1 1 1 1 1 1 1  ! turn on and off fault outputs
 PPFileName = 'tpv33_faultreceivers.dat'
-outputinterval = 1.0 ! Write-out interval for the on-fault receivers.
+outputinterval = 1.0 ! Write-out interval for the on-fault receivers (default: only at the end of the simulation).
 /
 
 &SourceType
