@@ -1152,6 +1152,176 @@ TEST_SUITE("SderivFrontend") {
     CHECK(thrown);
   }
 
+  TEST_CASE("a parameter with a signature takes a function, by its name") {
+    const auto same = [](const std::string& module, const std::string& written) {
+      CAPTURE(module);
+      CHECK(compileSderivModule(module).fingerprint() ==
+            compileSderivModule(written).fingerprint());
+    };
+    const std::string heun =
+        "in p, dt\n"
+        "def heun(f : (number[n], number) -> number[n], x : number[n], u, h) =\n"
+        "  def k = f(x, u)\n"
+        "  in x + h / 2 * (k + f(x + h * k, u))\n";
+    // a scheme of the equation it is given, and the same written out
+    const auto oscillator =
+        compileSderivModule(heun + "def rhs(x, u) = [x[1], u - x[0]]\n"
+                                   "out u = (state x = [1, 0] next heun(rhs, x, p, dt))[0]\n");
+    CHECK(oscillator.fingerprint() ==
+          compileSderivModule(
+              "in p, dt\nstate x = [1, 0]\ndef k = [x[1], p - x[0]]\ndef y = x + dt * k\n"
+              "def now = x + dt / 2 * (k + [y[1], p - y[0]])\nnext x = now\nout u = now[0]\n")
+              .fingerprint());
+    // x = cos(t) to the second order
+    CHECK(inCalls(oscillator, {{0.0, 0.1}, {0.0, 0.1}})[1][0] ==
+          doctest::Approx(std::cos(0.2)).epsilon(1e-3));
+
+    // definitions of the module and of a block, functions of the language, those of a module
+    const std::string apply =
+        "in x, y\ndef apply(f : (number, number) -> number, a, b) = f(a, b)\n";
+    same(apply + "def g(a, b) = a - b\nout u = apply(g, x, y)\n", "in x, y\nout u = x - y\n");
+    same(apply + "out u = def g(a, b) = a - b * x in apply(g, x, y)\n",
+         "in x, y\nout u = x - y * x\n");
+    same(apply + "out {a = apply(max, x, y), b = apply(b = y, f = pow, a = x)}\n",
+         "in x, y\nout a = max(x, y)\nout b = x ** y\n");
+    same(apply + "out {a = apply(gt, x, y), b = apply(percentile, x, y), c = apply(min, x, y)}\n",
+         "in x, y\nout a = x > y\nout b = percentile(x, y)\nout c = min(x, y)\n");
+    same("in x, y, z\nimport rotation\n"
+         "def corner(f : (number, number, number) -> number[3][3]) = f(x, y, z)[0][0]\n"
+         "out u = corner(rotation.matrix)\n",
+         "in x, y, z\nimport rotation\nout u = rotation.matrix(x, y, z)[0][0]\n");
+    // one that is given on, and one with a value around it, whose calls are its own
+    same(apply + "def twice(f : (number, number) -> number, a) = apply(f, apply(f, a, a), a)\n"
+                 "def g(a, b) = a - 2 * b\nout u = twice(g, x)\n",
+         "in x, y\ndef v = x - 2 * x\nout u = v - 2 * x\n");
+    same(apply + "def shifted(s, a) = def g(a, b) = a + s in apply(g, a, 0)\n"
+                 "out u = shifted(1, x) - shifted(2, x) + shifted(1, x)\n",
+         "in x, y\nout u = (x + 1) - (x + 2) + (x + 1)\n");
+
+    // a velocity model that is a grid or a formula: a component, or a record of all of them
+    const std::string model = "in x, y\n"
+                              "dataset m (kind = \"asagi\", path = \"m.nc\", components = "
+                              "(\"vs\", \"rho\"), interpolation = \"linear\")\n"
+                              "def mu(m : (number, number) -> {rho, vs}, x, y) =\n"
+                              "  def v = m(x, y) in v.rho * v.vs ** 2\n"
+                              "def at(f : (number, number) -> number) = f(y, x)\n";
+    same(model + "def layer(x, y) = {rho = 2600, vs = 10 * y, other = x}\n"
+                 "out {a = mu(m, x, y), b = mu(layer, x, y), c = at(m.rho)}\n",
+         model + "out a = m.rho(x, y) * m.vs(x, y) ** 2\nout b = 2600 * (10 * y) ** 2\n"
+                 "out c = m.rho(y, x)\n");
+
+    // a function without parameters that need it, and the same through two ways: once each
+    std::string chain = "in x\ndef g(x) = x + 1\ndef a0(f : (number) -> number, x) = f(x)\n"
+                        "def b0(f : (number) -> number, x) = 2 * f(x)\n";
+    for (int i = 1; i < 60; ++i) {
+      const std::string before = std::to_string(i - 1) + "(f, x)";
+      for (const char* name : {"a", "b"}) {
+        chain += std::string("def ") + name + std::to_string(i) +
+                 "(f : (number) -> number, x) = a" + before + (name[0] == 'a' ? " + b" : " * b") +
+                 before + "\n";
+      }
+    }
+    CHECK(compileSderivModule(chain + "out u = a59(g, x)\n").outputs().size() == 1);
+  }
+
+  TEST_CASE("a function that does not fit its signature is an error where it is given") {
+    const std::string heun = "in x\n"
+                             "def heun(f : (number[n], number) -> number[n], x : number[n]) =\n"
+                             "  f(x, 1)\n";
+    const std::string takes =
+        "the parameter `f` of `heun` takes a function, `(number[n], number) -> number[n]`";
+    // its value, and what it takes, at the call, line 5
+    mustReject(heun + "def g(x, u) = x[0]\nout u = heun(g, [x, x])[0]\n",
+               "5:14: resolve: the value of g, given for the parameter `f` of `heun`, is no "
+               "`number[n = 2]`: it is a number");
+    mustReject(heun + "def g(x : number[3], u) = x\nout u = heun(g, [x, x])[0]\n",
+               "5:14: resolve: the argument x of g is no `number[3]`: it is an array of 2");
+    mustReject(heun + "def g(x) = x\nout u = heun(g, [x, x])[0]\n",
+               takes + ", and `g` takes 1 argument");
+    mustReject(heun + "out u = heun(max, [x, 1])[0] + heun(abs, [x, 1])[0]\n",
+               takes + ", and `abs` takes 1 argument");
+    mustReject(heun + "out u = heun(cross, [x, 1])[0]\n",
+               "`cross` takes a vector, an array of numbers, not a number");
+    // what is no function, also in a definition that nothing reads
+    mustReject(heun + "def v = heun(x, [x, x])\nout u = x\n", takes + ", and `x` is none");
+    mustReject(heun + "def v = heun(v0, [x, x])\nout u = x\n", takes + ", and `v0` is none");
+    mustReject(heun + "out u = heun(x + 1, [x, x])[0]\n", takes + ", which is given by its name");
+    mustReject(heun + "out u = def p = {f = x} in heun(p.f, [x, x])[0]\n", "and `p.f` is none");
+    // one that keeps a state, one that takes a function, one that needs a fixed value, itself
+    mustReject(heun + "state def g(x, u) = state s = 0 next s + x\nout u = heun(g, [x, x])[0]\n",
+               "without a state, and `g` keeps one per call");
+    mustReject(heun + "def g(f : (number) -> number, x) = f(x)\nout u = heun(g, [x, x])[0]\n",
+               "of values, and `g` takes a function itself");
+    mustReject(heun + "def g(x, n : fixed) = n * x\nout u = heun(g, [x, x])[0]\n",
+               "the argument 2 of `g` is a value the program fixes, which the signature does not");
+    mustReject("in x\ndef f(g : (number) -> number, x) = g(x)\ndef h(x) = f(h, x)\nout u = h(x)\n",
+               "`h` is defined in terms of itself");
+    CHECK(compileSderivModule("in x\ndef f(g : (number, fixed) -> number, x) = g(x, 2)\n"
+                              "def h(x, n : fixed) = x * sum(range(n))\nout u = f(h, x)\n")
+              .outputs()
+              .size() == 1);
+    mustReject("in x\ndef f(g : (fixed) -> number, x) = g(x)\ndef h(n) = n\nout u = f(h, x)\n",
+               "the argument 1 of g is a value the program fixes, not one of the point");
+
+    // in the body, it is a function and no value, of as many arguments as the signature says
+    mustReject("in x\ndef f(g : (number) -> number, x) = g + x\nout u = f(abs, x)\n",
+               "`g` is a function here, `(number) -> number`: it is called, or given for a "
+               "parameter that takes one");
+    mustReject("in x\ndef f(g : (number) -> number, x) = g(x, x)\nout u = f(abs, x)\n",
+               "`g` expects 1 argument, got 2");
+    mustReject("in x\ndef f(g : (number) -> number, x) = g(x = x)\nout u = f(abs, x)\n",
+               "`g` takes its arguments by position");
+    mustReject("in x\ndef f(g : (number) -> {a}, x) = g.a(x)\nout u = f(abs, x)\n",
+               "a field of its value is `g(...).a`");
+    mustReject("in x\ndef f(g, x) = g(x)\nout u = f(abs, x)\n",
+               "`g` is a value here, and no function; a parameter that takes a function has a "
+               "signature, as `g : (number) -> number`");
+    // a signature is of a parameter alone
+    mustReject("in x\ndef f(g : () -> number) = 1\nout u = x\n", "a function takes an argument");
+    mustReject("in x\ndef f(g : (number) number) = 1\nout u = x\n", "expected '->', got 'number'");
+    mustReject("in x\ntype t = (number) -> number\nout u = x\n", "is no type of a value");
+    mustReject("in x\ndef f(g : ((number) -> number) -> number) = 1\nout u = x\n",
+               "a function that takes one is no argument");
+  }
+
+  TEST_CASE("a length in the type of a parameter that is nothing else is that of the argument") {
+    const auto same = [](const std::string& module, const std::string& written) {
+      CAPTURE(module);
+      CHECK(compileSderivModule(module).fingerprint() ==
+            compileSderivModule(written).fingerprint());
+    };
+    same("in x, y\ndef mean(w : number[n]) = sum(w) / n\nout {a = mean([x, y]), b = mean([x])}\n",
+         "in x, y\nout a = (x + y) / 2\nout b = x / 1\n");
+    same("in x, y\ndef f(p : {w : number[n][m], v : number[m]}) : number[m] =\n"
+         "  [sum([p.w[i][j] for i in range(n)]) * p.v[j] for j in range(m)]\n"
+         "out u = f({v = [x, y], w = [[x, 1], [y, 2], [1, y]]})[1]\n",
+         "in x, y\nout u = (1 + 2 + y) * y\n");
+    // the length of another, and a function whose lengths are those of every call
+    same("in x, y\ndef difference(a : number[n]) : number[n - 1] =\n"
+         "  [a[k + 1] - a[k] for k in range(n - 1)]\n"
+         "def twice(f : (number[n]) -> number[m], a) = f(f(a))\n"
+         "out u = twice(difference, [x, y, 1])[0]\n",
+         "in x, y\nout u = (1 - y) - (y - x)\n");
+    mustReject("in x\ndef f(a : number[n], b : number[n]) = a[0]\nout u = f([x, 1], [x, 1, 2])\n",
+               "the argument b of f is no `number[n = 2]`: it is an array of 3");
+    mustReject("in x\ndef f(a : number[n]) = a[0]\nout u = f(x)\n",
+               "the argument a of f is no `number[n]`: it is a number");
+    mustReject("in x\ndef twice(f : (number[n]) -> number[n], a) = f(f(a))\n"
+               "def g(a : number[n]) = a[0]\nout u = twice(g, [x, 1])\n",
+               "is no `number[n = 2]`: it is a number");
+    // a name that is something else is that: of the module, of a parameter, of what is around it
+    mustReject("in x\ndef n = 3\ndef f(a : number[n]) = a[0]\nout u = f([x, 1])\n",
+               "is no `number[n = 3]`: it is an array of 2");
+    mustReject("in x\ndef f(a : number[n]) = def g(b : number[n]) = b[0] in g([1, 2, 3])\n"
+               "out u = f([x, 1])\n",
+               "the argument b of g is no `number[n = 2]`: it is an array of 3");
+    mustReject("in x\ndef f(a : number[n + 1]) = a[0]\nout u = f([x, 1])\n",
+               "`n` is not declared; a length that the argument gives is its name alone");
+    mustReject("in x\ndef f(a) : number[n] = [a]\nout u = f(x)[0]\n",
+               "`n` is not declared; a length");
+    mustReject("in x\ntype t = number[n]\nout u = x\n", "`n` is not declared; a length");
+  }
+
   TEST_CASE("a state of an expression has its first value, its next one, and that as its value") {
     using Names = std::vector<std::string>;
     using Calls = std::vector<std::vector<double>>;

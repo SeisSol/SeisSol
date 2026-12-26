@@ -78,8 +78,10 @@ struct SurfaceNode {
 // A type as a module spells it (`type t = ...`, `e : t`): a number, the type of a name, a record of
 // typed fields, or an array of a length of a type. Fixed: a value known when the program is loaded,
 // of the type `items`, or of any form where that is empty (`n : fixed`, `c : fixed number[3]`).
+// Function: what a parameter takes that is a function, its signature, `f : (number[n], number) ->
+// number[n]`: of values of the types `items`, the last of them that of its value.
 struct TypeExpression {
-  enum class Kind : std::uint8_t { Number, Name, Record, Array, Fixed };
+  enum class Kind : std::uint8_t { Number, Name, Record, Array, Fixed, Function };
   Kind kind{Kind::Number};
   std::string name;
   /// of a record its fields, with `items` their types; of an array, `items` its element type

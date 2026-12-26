@@ -32,8 +32,9 @@
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
 //   + definition := [ 'out' ] 'def' NAME [ ':' level ] '=' expr
 //                 | [ 'state' ] 'def' NAME '(' param { ',' param } ')' [ ':' level ] '=' expr
-//   + param      := NAME [ ':' level ]
+//   + param      := NAME [ ':' ( level | signature ) ]
 //   + level      := 'fixed' [ type ] | type     // `n : fixed`, a value the program fixes
+//   + signature  := '(' level { ',' level } ')' '->' level    // of a parameter that is a function
 //   + spread     := 'out' expr          // the fields of a record, an output each
 //   + typedecl   := 'type' NAME '=' type
 //   + type       := ( 'number' | NAME | '{' NAME [ ':' type ] { ',' NAME [ ':' type ] } '}' )
@@ -121,13 +122,28 @@
 // but a number of c stands for every number of e at its place: a fold from 0 sums arrays, too. A
 // stop is an `if` in e that keeps s.
 //
+// FUNCTIONS AS ARGUMENTS. `def heun(f : (number[n], number) -> number[n], x : number[n], u, h)`
+// takes a function of the signature of f, which its body calls as any other: `heun(rhs, x, u, dt)`.
+// The argument is the name of a function: of a definition with parameters of a module or a block,
+// of a function of the language (`max`), of a dataset (`m`, `m.rho`), so that a velocity model may
+// be a grid or a formula, or of a parameter that takes one. All of it is static, the body being
+// substituted: functions are no values, so no record, array or `if` has one, and one that takes a
+// function is no argument. The signature is checked at every call of f, so that a function that
+// does not fit is an error where it is given and not in the body of a library. The functions given
+// are pure. A `state def` is an error: a scheme that calls its argument twice would keep two
+// states, which nothing at the call shows. The function gets the first value and the step instead.
+//
 // TYPES. `type elastic = {rho, mu, lambda}` names the form of a value, structurally: a record of
-// those fields (a field without a type is a number), `number[3]` an array of 3 numbers. A length
-// may be any fixed expression, of the other parameters, too: `def f(w : number[n], n : fixed)`. The
+// those fields (a field without a type is a number), `number[3]` an array of 3 numbers. The
 // materials of SeisSol are types of their parameters (registerRecordType()). `e : t` is e as a
 // value of t: checked, and of the fields of t, in its order -- a record may have more, which it
 // leaves out. An input, a definition, its parameters and an output (`out e : elastic`) may give a
 // type. None of it reaches the program: types are checked and resolved here.
+//
+// A length may be any fixed expression, of the other parameters, too: `def f(w : number[n], n :
+// fixed)`. A name alone that is nothing else where the definition stands is bound by the
+// arguments, `def mean(w : number[n]) = sum(w) / n`: the length of the first that has it, which
+// all others then have. Where it stands in a signature only, every call of that function binds it.
 //
 // IMPORT. `import stress` imports a module of the library (SderivLibrary.h), `import "lib.sderiv"
 // as lib` a file, relative to the importing one; its definitions and types are read qualified,

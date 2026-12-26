@@ -516,10 +516,12 @@ class Lowering {
       rootLabels_[id] = label;
     }
     // the lengths in the types the modules declare
+    std::unordered_set<SurfaceId> lengths;
     for (const auto& declaration : parsed_.types) {
       for (const auto& [length, own] : partsOf(declaration.type).lengths) {
         if (own) {
           roots.push_back(length);
+          lengths.insert(length);
         }
       }
     }
@@ -527,7 +529,7 @@ class Lowering {
       return surface_[a].position < surface_[b].position;
     });
     for (const SurfaceId root : roots) {
-      reads_[root] = definitionsRead(root);
+      reads_[root] = definitionsRead(root, lengths.count(root) != 0);
     }
     if (!undeclared_.empty()) {
       failUndeclared();
@@ -590,14 +592,51 @@ class Lowering {
   /// definition of a block on the scope of the block.
   using Calls = std::map<std::tuple<SurfaceId, std::string, std::vector<NodeId>>, Value>;
 
+  /// What a call reaches: a definition, a component of a dataset or all of them, or a function of
+  /// the language.
+  struct Callee {
+    enum class Kind : std::uint8_t { Definition, Component, Dataset, Language, Nothing };
+    Kind kind{Kind::Nothing};
+    SurfaceId definition{-1};
+    const ComponentFunction* component{nullptr};
+    const GridDeclaration* dataset{nullptr};
+  };
+
+  struct Scope;
+
+  /// A function given for a parameter that takes one: what it is, and the parameters it went
+  /// through, each of which checks by its signature what the function is called with and gives.
+  struct Given {
+    Callee callee;
+    /// of a definition of a block, the scope of that
+    Scope* block{nullptr};
+    /// tells it from every other one, where the value of a call depends on it
+    std::string key;
+    struct Step {
+      /// the signature of the parameter, and the scope of that, which has the lengths in it
+      TypeId signature{NoType};
+      Scope* scope{nullptr};
+      /// the argument, a name of the function, and what it is given for, for a message
+      SurfaceNode at;
+      std::string use;
+    };
+    std::vector<Step> steps;
+  };
+
   /// The values of names where an expression stands, from the innermost on: of the parameters of a
   /// call, of the name of a comprehension or the names of a loop, or of the definitions of a block.
   struct Scope {
-    Scope* outer{nullptr};
+    explicit Scope(Scope* outer, std::map<std::string, Value> values = {})
+        : outer(outer), values(std::move(values)) {}
+
+    Scope* outer;
     std::map<std::string, Value> values;
-    /// of a block, itself, the values of the calls of its definitions, and what is wrong with the
-    /// value of a definition, an error where that is read
+    /// of a call, the functions given for parameters that take one
+    std::map<std::string, Given> functions;
+    /// of a block, itself, a number no other scope has, the values of the calls of its
+    /// definitions, and what is wrong with the value of a definition, an error where that is read
     const Block* block{nullptr};
+    std::size_t serial{0};
     Calls calls;
     std::map<std::string, std::exception_ptr> errors;
   };
@@ -605,7 +644,7 @@ class Lowering {
   /// The scope from `scope` outwards that has the name `name`, or null.
   static Scope* scopeOf(Scope* scope, const std::string& name) {
     for (; scope != nullptr; scope = scope->outer) {
-      if (scope->values.count(name) != 0 ||
+      if (scope->values.count(name) != 0 || scope->functions.count(name) != 0 ||
           (scope->block != nullptr && scope->block->definitions.count(name) != 0)) {
         return scope;
       }
@@ -678,19 +717,9 @@ class Lowering {
     return isFunction(name) ? Meaning::Function : Meaning::Nothing;
   }
 
-  /// What a call reaches: a definition, a component of a dataset or all of them, or a function of
-  /// the language.
-  struct Callee {
-    enum class Kind : std::uint8_t { Definition, Component, Dataset, Language, Nothing };
-    Kind kind{Kind::Nothing};
-    SurfaceId definition{-1};
-    const ComponentFunction* component{nullptr};
-    const GridDeclaration* dataset{nullptr};
-  };
-
-  /// What the Call `node` reaches, whose name nothing binds. A definition without parameters is
-  /// read where its name is, and a call of the name is the function of the language, as in the core
-  /// format, where a program may have a definition `max` and call `max(a, b)`.
+  /// What a call of the name of `node` reaches, which nothing binds. A definition without
+  /// parameters is read where its name is, and a call of the name is the function of the language,
+  /// as in the core format, where a program may have a definition `max` and call `max(a, b)`.
   [[nodiscard]] Callee calleeOf(const SurfaceNode& node) const {
     // the datasets are those of the module compiled
     if (const auto component = components_.find(node.text);
@@ -721,29 +750,60 @@ class Lowering {
     /// the block itself for its value
     SurfaceId block{-1};
     SurfaceId within{-1};
+    /// the definition whose parameters the first of the values are, or none
+    SurfaceId function{-1};
   };
   using NamesPointer = std::shared_ptr<const Names>;
 
   /// What a name is bound to where an expression stands: to nothing (`scope` is null), to a value,
-  /// or to the definition `definition` of a block.
+  /// to the definition `definition` of a block, or to a parameter that takes a function of the
+  /// signature `signature`.
   struct Bound {
     const Names* scope{nullptr};
     SurfaceId definition{-1};
+    TypeId signature{NoType};
   };
+
+  /// The signature of the parameter `i` of the definition `id`, where it takes a function, or none.
+  [[nodiscard]] TypeId signatureOf(SurfaceId id, std::size_t i) const {
+    if (id < 0 || i >= surface_[id].paramTypes.size()) {
+      return NoType;
+    }
+    const TypeId type = surface_[id].paramTypes[i];
+    const bool function =
+        type != NoType && surface_.type(type).kind == TypeExpression::Kind::Function;
+    return function ? type : NoType;
+  }
 
   [[nodiscard]] Bound bound(const NamesPointer& names, const std::string& name) const {
     for (const Names* scope = names.get(); scope != nullptr; scope = scope->outer.get()) {
       if (scope->block >= 0) {
         const auto& definitions = blocks_.at(scope->block).definitions;
         if (const auto found = definitions.find(name); found != definitions.end()) {
-          return {scope, found->second};
+          return {scope, found->second, NoType};
         }
-      } else if (std::find(scope->values.begin(), scope->values.end(), name) !=
-                 scope->values.end()) {
-        return {scope, -1};
+      } else if (const auto found = std::find(scope->values.begin(), scope->values.end(), name);
+                 found != scope->values.end()) {
+        const auto i = static_cast<std::size_t>(found - scope->values.begin());
+        return {scope, -1, signatureOf(scope->function, i)};
       }
     }
     return {};
+  }
+
+  /// The names in the lengths of the type `type`, of a parameter, that are nothing else where it
+  /// stands, `names`: `number[n]` binds n to the length of the argument.
+  [[nodiscard]] std::vector<std::string> lengthsBound(TypeId type,
+                                                      const NamesPointer& names) const {
+    std::vector<std::string> lengths;
+    for (const auto& [length, own] : partsOf(type).lengths) {
+      const SurfaceNode& node = surface_[length];
+      if (own && node.kind == SurfaceKind::Name && bound(names, node.text).scope == nullptr &&
+          meaningOf(node) == Meaning::Nothing) {
+        lengths.push_back(node.text);
+      }
+    }
+    return lengths;
   }
 
   /// What the states in a part of an expression are named after: a definition, a call of which
@@ -764,11 +824,12 @@ class Lowering {
     SurfaceId state{-1};
   };
 
-  /// The definitions of the modules that `root` reads directly, a definition or an expression, the
-  /// definitions of the blocks in it included; a name it reads that is nothing is an error, or,
-  /// where it may be an input, noted in `undeclared_`. In the order of the source, and without
-  /// recursion. Fills `blocks_` and `blockReads_` for its blocks, and `labels_` for its states.
-  std::vector<SurfaceId> definitionsRead(SurfaceId root) {
+  /// The definitions of the modules that `root` reads directly, the definitions of the blocks in it
+  /// included: a definition, an expression, or, as `length`, that of an array in a type. A name it
+  /// reads that is nothing is an error, or, where it may be an input, noted in `undeclared_`. In
+  /// the order of the source, and without recursion. Fills `blocks_` and `blockReads_` for its
+  /// blocks, and `labels_` for its states.
+  std::vector<SurfaceId> definitionsRead(SurfaceId root, bool length) {
     std::vector<SurfaceId> found;
     std::vector<SurfaceId> blocks;
     std::vector<Frame> frames;
@@ -776,11 +837,13 @@ class Lowering {
       frames.push_back(Frame{function, {}, -1});
       return static_cast<int>(frames.size()) - 1;
     };
-    // the expressions to walk, with the names they read and the frame they are in
+    // the expressions to walk, with the names they read, the frame they are in, and whether they
+    // are of a length in a type
     struct Part {
       SurfaceId id{-1};
       NamesPointer names;
       int frame{-1};
+      bool length{false};
     };
     std::vector<Part> stack;
     // the names of a type are checked, and its lengths are expressions: of the scope it stands in,
@@ -791,29 +854,45 @@ class Lowering {
       }
       const auto lengths = partsOf(type).lengths;
       for (auto length = lengths.rbegin(); length != lengths.rend(); ++length) {
-        stack.push_back({length->first, length->second ? names : nullptr, frame});
+        stack.push_back({length->first, length->second ? names : nullptr, frame, true});
       }
     };
-    // the types and the value of a definition, where its parameters are bound; one without any is
-    // in the frame `frame`
+    // the types and the value of a definition, where its parameters are bound, and the lengths the
+    // types of those bind; one without any is in the frame `frame`
     const auto pushDefinition = [&](SurfaceId id, const NamesPointer& names, int frame) {
       const SurfaceNode& definition = surface_[id];
-      const NamesPointer inner =
-          definition.params.empty()
-              ? names
-              : std::make_shared<const Names>(Names{names, definition.params});
-      const int own = definition.params.empty() ? frame : newFrame(id);
-      stack.push_back({definition.a, inner, own});
-      pushType(definition.type, inner, own);
-      for (auto type = definition.paramTypes.rbegin(); type != definition.paramTypes.rend();
-           ++type) {
-        pushType(*type, inner, own);
+      if (definition.params.empty()) {
+        stack.push_back({definition.a, names, frame});
+        pushType(definition.type, names, frame);
+        return;
+      }
+      Names own{names, definition.params, -1, -1, id};
+      const auto params = std::make_shared<const Names>(own);
+      for (std::size_t i = 0; i < definition.params.size(); ++i) {
+        if (definition.paramTypes[i] != NoType && signatureOf(id, i) == NoType) {
+          for (auto& length : lengthsBound(definition.paramTypes[i], params)) {
+            own.values.push_back(std::move(length));
+          }
+        }
+      }
+      const NamesPointer inner = std::make_shared<const Names>(std::move(own));
+      const int ownFrame = newFrame(id);
+      stack.push_back({definition.a, inner, ownFrame});
+      pushType(definition.type, inner, ownFrame);
+      for (std::size_t i = definition.params.size(); i-- > 0;) {
+        // a length that stands in a signature alone is one of every call of the function
+        const TypeId type = definition.paramTypes[i];
+        pushType(type,
+                 signatureOf(id, i) == NoType
+                     ? inner
+                     : std::make_shared<const Names>(Names{inner, lengthsBound(type, inner)}),
+                 ownFrame);
       }
     };
     if (surface_[root].kind == SurfaceKind::Def) {
       pushDefinition(root, nullptr, surface_[root].params.empty() ? newFrame(-1) : -1);
     } else {
-      stack.push_back({root, nullptr, newFrame(-1)});
+      stack.push_back({root, nullptr, newFrame(-1), length});
     }
     while (!stack.empty()) {
       const Part part = stack.back();
@@ -823,7 +902,7 @@ class Lowering {
       const int frame = part.frame;
       const SurfaceNode& node = surface_[id];
       const auto push = [&](SurfaceId each, const NamesPointer& read) {
-        stack.push_back({each, read, frame});
+        stack.push_back({each, read, frame, part.length});
       };
       // the parts of a node are walked in the order of the source, so the last is pushed first
       const auto pushAll = [&](const std::vector<SurfaceId>& parts) {
@@ -913,12 +992,16 @@ class Lowering {
         break;
       case SurfaceKind::Name:
         if (const Bound name = bound(names, node.text); name.scope == nullptr) {
-          if (const SurfaceId definition = checkName(node); definition >= 0) {
+          if (const SurfaceId definition = checkName(node, part.length); definition >= 0) {
             found.push_back(definition);
           }
         } else if (name.definition >= 0) {
           checkRead(node, name.definition);
           blockReads_[name.scope->within].push_back(name.definition);
+        } else if (name.signature != NoType) {
+          fail(node,
+               "`" + node.text + "` is a function here, `" + spelled(name.signature) +
+                   "`: it is called, or given for a parameter that takes one");
         }
         break;
       case SurfaceKind::Field: {
@@ -942,23 +1025,51 @@ class Lowering {
         // `m.rho(x, y, z)` where m is a value and no dataset or module
         const std::string prefix = node.text.substr(0, node.text.find('.'));
         if (prefix != node.text && bound(names, prefix).scope != nullptr) {
-          fail(node, "`" + prefix + "` is a value here, so `" + node.text + "` is no function");
+          failCallOfField(node, prefix, bound(names, prefix).signature != NoType);
         }
+        SurfaceId definition = -1;
         if (const Bound name = bound(names, node.text); name.scope == nullptr) {
-          if (const SurfaceId definition = checkCall(node); definition >= 0) {
+          definition = checkCall(node);
+          if (definition >= 0) {
             found.push_back(definition);
-            noteCall(definition);
           }
         } else if (name.definition >= 0 && !surface_[name.definition].params.empty()) {
-          checkArguments(node, name.definition);
-          blockReads_[name.scope->within].push_back(name.definition);
-          noteCall(name.definition);
+          definition = name.definition;
+          checkArguments(node, definition);
+          blockReads_[name.scope->within].push_back(definition);
+        } else if (name.signature != NoType) {
+          checkByPosition(node);
+          if (const std::size_t takes = takenBy(name.signature); takes != node.args.size()) {
+            failCount(node, takes, node.args.size());
+          }
         } else if (!isCalledFunction(node.text)) {
-          fail(node, "`" + node.text + "` is a value here, and no function");
+          fail(node,
+               "`" + node.text + "` is a value here, and no function" +
+                   (name.scope->function < 0 || name.definition >= 0
+                        ? ""
+                        : "; a parameter that takes a function has a signature, as `" + node.text +
+                              " : (number) -> number`"));
         } else {
           checkByPosition(node);
         }
-        pushAll(node.args);
+        if (definition >= 0) {
+          noteCall(definition);
+        }
+        // the arguments, and the functions among them, for the parameters that take one
+        std::vector<SurfaceId> values;
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+          const std::size_t param = definition < 0 ? 0 : parameterOf(node, surface_[definition], i);
+          if (signatureOf(definition, param) == NoType) {
+            values.push_back(node.args[i]);
+            continue;
+          }
+          const Bound function = checkGiven(node.args[i], names, definition, param);
+          if (function.definition >= 0) {
+            (function.scope == nullptr ? found : blockReads_[function.scope->within])
+                .push_back(function.definition);
+          }
+        }
+        pushAll(values);
         break;
       }
       }
@@ -1107,8 +1218,9 @@ class Lowering {
     }
   }
 
-  /// Checks the Name `node`, which nothing binds; the definition it reads, if it is one.
-  SurfaceId checkName(const SurfaceNode& node) {
+  /// Checks the Name `node`, which nothing binds, in a length of a type (`length`) or not; the
+  /// definition it reads, if it is one.
+  SurfaceId checkName(const SurfaceNode& node, bool length) {
     const std::string& name = node.text;
     switch (meaningOf(node)) {
     case Meaning::Input:
@@ -1137,6 +1249,12 @@ class Lowering {
     case Meaning::Nothing:
       break;
     }
+    if (length) {
+      fail(node,
+           "`" + name +
+               "` is not declared; a length that the argument gives is its name alone, `number[" +
+               name + "]`, in the type of a parameter");
+    }
     if (node.module != 0) {
       fail(node,
            "a definition of a library reads its parameters, the definitions of its module and "
@@ -1164,22 +1282,198 @@ class Lowering {
              "`");
   }
 
-  /// Fails for `node`, which gives the definition `definition` `arguments` arguments, and not as
-  /// many as it takes.
-  [[noreturn]] void failArguments(const SurfaceNode& node,
-                                  const SurfaceNode& definition,
-                                  std::size_t arguments) const {
-    const std::size_t expected = definition.params.size();
+  /// Fails for `node`, which gives a function `arguments` arguments, and not the `expected` it
+  /// takes.
+  [[noreturn]] void
+      failCount(const SurfaceNode& node, std::size_t expected, std::size_t arguments) const {
     fail(node,
          "`" + node.text + "` expects " + std::to_string(expected) + " argument" +
              (expected == 1 ? "" : "s") + ", got " + std::to_string(arguments));
   }
 
+  /// Fails for the Call `node` of `prefix.c`, where `prefix` is a value, or a function
+  /// (`function`).
+  [[noreturn]] void
+      failCallOfField(const SurfaceNode& node, const std::string& prefix, bool function) const {
+    fail(node,
+         "`" + prefix + "` is a " + (function ? "function" : "value") + " here, so `" + node.text +
+             "` is no function" +
+             (function ? "; a field of its value is `" + prefix + "(...)" +
+                             node.text.substr(prefix.size()) + "`"
+                       : ""));
+  }
+
   /// Checks that the definition `id`, which `node` reads without a call, has no parameters.
   void checkRead(const SurfaceNode& node, SurfaceId id) const {
     if (!surface_[id].params.empty()) {
-      failArguments(node, surface_[id], 0);
+      failCount(node, surface_[id].params.size(), 0);
     }
+  }
+
+  /// The parameter of `definition` that the argument `i` of the Call `node` is for, which
+  /// checkArguments() has checked.
+  [[nodiscard]] static std::size_t
+      parameterOf(const SurfaceNode& node, const SurfaceNode& definition, std::size_t i) {
+    const std::size_t byPosition = node.args.size() - node.params.size();
+    if (i < byPosition) {
+      return i;
+    }
+    const auto& params = definition.params;
+    return static_cast<std::size_t>(
+        std::find(params.begin(), params.end(), node.params[i - byPosition]) - params.begin());
+  }
+
+  /// How many values a function of the signature `signature` takes.
+  [[nodiscard]] std::size_t takenBy(TypeId signature) const {
+    return surface_.type(signature).items.size() - 1;
+  }
+
+  /// The signature `id` as a message gives it: `(number[n], number) -> number[n]`.
+  [[nodiscard]] std::string spelled(TypeId id) {
+    const auto& items = surface_.type(id).items;
+    std::string text = "(";
+    for (std::size_t i = 0; i + 1 < items.size(); ++i) {
+      text += (i == 0 ? "" : ", ") + typeOf(items[i], nullptr, false).name;
+    }
+    return text + ") -> " + typeOf(items.back(), nullptr, false).name;
+  }
+
+  /// The name `id` is, `f` or `lib.f`, as a Name of all of it where its first part stands; or
+  /// nothing, where it is none.
+  [[nodiscard]] std::optional<SurfaceNode> dotted(SurfaceId id) const {
+    std::string fields;
+    const SurfaceNode* node = &surface_[id];
+    while (node->kind == SurfaceKind::Field) {
+      fields.insert(0, "." + node->text);
+      node = &surface_[node->a];
+    }
+    if (node->kind != SurfaceKind::Name) {
+      return std::nullopt;
+    }
+    SurfaceNode name = *node;
+    name.text += fields;
+    return name;
+  }
+
+  /// How many arguments the function `name` of the language takes, at least and at most.
+  [[nodiscard]] static std::pair<std::size_t, std::size_t> argumentsOf(const std::string& name) {
+    constexpr std::size_t Any = std::numeric_limits<std::size_t>::max();
+    if (name == "min" || name == "max" || name == "median") {
+      return {1, Any};
+    }
+    if (name == "percentile") {
+      return {2, Any};
+    }
+    std::size_t count = SwappedComparisons.count(name) != 0 ? 2 : 1;
+    if (const auto intrinsic = Intrinsics.find(name); intrinsic != Intrinsics.end()) {
+      count = intrinsic->second;
+    } else if (const auto builtin = Builtins.find(name); builtin != Builtins.end()) {
+      count = static_cast<std::size_t>(arity(builtin->second));
+    }
+    return {count, count};
+  }
+
+  /// Whether the type `id` is one of a value the program fixes.
+  [[nodiscard]] bool isFixedType(TypeId id) const {
+    return id != NoType && surface_.type(id).kind == TypeExpression::Kind::Fixed;
+  }
+
+  /// Checks the argument `id` for the parameter `param` of the definition `taker`, which takes a
+  /// function: that it is the name of one that takes as many values, that takes no function itself
+  /// and keeps no state. What the name is bound to where it stands, `names`, and the definition it
+  /// is, if it is one, also of a module.
+  [[nodiscard]] Bound
+      checkGiven(SurfaceId id, const NamesPointer& names, SurfaceId taker, std::size_t param) {
+    const TypeId signature = signatureOf(taker, param);
+    const std::string takes = "the parameter `" + surface_[taker].params[param] + "` of `" +
+                              surface_[taker].text + "` takes a function, `" + spelled(signature) +
+                              "`";
+    const auto name = dotted(id);
+    if (!name.has_value()) {
+      fail(surface_[id], takes + ", which is given by its name");
+    }
+    const auto noFunction = [&]() { fail(*name, takes + ", and `" + name->text + "` is none"); };
+    const std::size_t count = takenBy(signature);
+    // the function takes `least` to `most` values, those fixed of which `isFixed` tells
+    const auto fits = [&](std::size_t least, std::size_t most, const auto& isFixed) {
+      if (count < least || count > most) {
+        fail(*name,
+             takes + ", and `" + name->text + "` takes " + (least == most ? "" : "at least ") +
+                 std::to_string(count < least ? least : most) + " argument" +
+                 (least == 1 ? "" : "s"));
+      }
+      for (std::size_t i = 0; i < count; ++i) {
+        if (isFixed(i) && !isFixedType(surface_.type(signature).items[i])) {
+          fail(*name,
+               takes + ", and the argument " + std::to_string(i + 1) + " of `" + name->text +
+                   "` is a value the program fixes, which the signature does not say");
+        }
+      }
+    };
+    const auto fitsDefinition = [&](SurfaceId definition) {
+      const SurfaceNode& function = surface_[definition];
+      if (function.params.empty()) {
+        noFunction();
+      }
+      if (function.stateful) {
+        fail(*name,
+             takes + " without a state, and `" + name->text +
+                 "` keeps one per call: a definition that calls its argument twice would have two "
+                 "of them. Give the first value of the state and a function of its step instead");
+      }
+      for (std::size_t i = 0; i < function.params.size(); ++i) {
+        if (signatureOf(definition, i) != NoType) {
+          fail(*name, takes + " of values, and `" + name->text + "` takes a function itself");
+        }
+      }
+      fits(function.params.size(), function.params.size(), [&](std::size_t i) {
+        return isFixedType(function.paramTypes[i]);
+      });
+    };
+    const auto fitsLanguage = [&]() {
+      const auto [least, most] = argumentsOf(name->text);
+      fits(least, most, [](std::size_t) { return false; });
+    };
+    const std::string prefix = name->text.substr(0, name->text.find('.'));
+    if (prefix != name->text && bound(names, prefix).scope != nullptr) {
+      noFunction();
+    }
+    if (const Bound known = bound(names, name->text); known.scope != nullptr) {
+      if (known.signature != NoType) {
+        const auto& own = surface_.type(known.signature).items;
+        fits(own.size() - 1, own.size() - 1, [&](std::size_t i) { return isFixedType(own[i]); });
+        return {};
+      }
+      if (known.definition >= 0 && !surface_[known.definition].params.empty()) {
+        fitsDefinition(known.definition);
+        return known;
+      }
+      if (!isCalledFunction(name->text)) {
+        noFunction();
+      }
+      fitsLanguage();
+      return {};
+    }
+    const Callee callee = calleeOf(*name);
+    switch (callee.kind) {
+    case Callee::Kind::Definition:
+      fitsDefinition(callee.definition);
+      return {nullptr, callee.definition, NoType};
+    case Callee::Kind::Component:
+    case Callee::Kind::Dataset:
+      if (callee.dataset->kind == "cells") {
+        noFunction();
+      }
+      fits(1, static_cast<std::size_t>(MaxLookupDimension), [](std::size_t) { return false; });
+      return {};
+    case Callee::Kind::Language:
+      fitsLanguage();
+      return {};
+    case Callee::Kind::Nothing:
+      break;
+    }
+    noFunction();
+    return {};
   }
 
   /// Checks that the Call `node` gives the definition `id` an argument for every parameter, by
@@ -1189,7 +1483,7 @@ class Lowering {
     const auto& params = definition.params;
     const std::size_t byPosition = node.args.size() - node.params.size();
     if (byPosition > params.size() || (node.params.empty() && byPosition != params.size())) {
-      failArguments(node, definition, node.args.size());
+      failCount(node, params.size(), node.args.size());
     }
     for (const auto& name : node.params) {
       const auto place = std::find(params.begin(), params.end(), name);
@@ -1439,26 +1733,39 @@ class Lowering {
     return Fn::Pow;
   }
 
-  /// The coordinates of a sample of the grid `grid` (an index of the declarations): as many as the
-  /// IR allows, and its time axis among them.
-  std::vector<NodeId> coordinatesOf(const SurfaceNode& node, std::size_t grid, Scope* scope) {
-    if (node.args.empty() || node.args.size() > 6) {
+  /// The coordinates `args` of a sample of the grid `grid` (an index of the declarations) that
+  /// `node` takes: as many as the IR allows, and its time axis among them.
+  [[nodiscard]] std::vector<NodeId> coordinatesOf(const SurfaceNode& node,
+                                                  std::size_t grid,
+                                                  const std::vector<Value>& args) const {
+    if (args.empty() || args.size() > static_cast<std::size_t>(MaxLookupDimension)) {
       fail(node,
-           "`" + node.text + "`: sampled with " + std::to_string(node.args.size()) +
-               " coordinates, the IR allows 1..6");
+           "`" + node.text + "`: sampled with " + std::to_string(args.size()) +
+               " coordinates, the IR allows 1.." + std::to_string(MaxLookupDimension));
     }
     const auto& timeAxis = parsed_.grids[grid].timeAxis;
-    if (timeAxis.has_value() && static_cast<std::size_t>(*timeAxis) >= node.args.size()) {
+    if (timeAxis.has_value() && static_cast<std::size_t>(*timeAxis) >= args.size()) {
       fail(node,
-           "`" + node.text + "`: sampled with " + std::to_string(node.args.size()) +
+           "`" + node.text + "`: sampled with " + std::to_string(args.size()) +
                " coordinates, but axis " + std::to_string(*timeAxis) + " is the time");
     }
     std::vector<NodeId> coords;
-    coords.reserve(node.args.size());
-    for (const SurfaceId arg : node.args) {
-      coords.push_back(numberOf(surface_[arg], lower(arg, scope), "a coordinate of a sample"));
+    coords.reserve(args.size());
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      // a function given for a parameter is sampled where its name is, without the arguments
+      const SurfaceNode& at = i < node.args.size() ? surface_[node.args[i]] : node;
+      coords.push_back(numberOf(at, args[i], "a coordinate of a sample"));
     }
     return coords;
+  }
+
+  /// The component `component` of a dataset at the coordinates `args`.
+  [[nodiscard]] Value sampleOf(const SurfaceNode& node,
+                               const ComponentFunction& component,
+                               const std::vector<Value>& args) {
+    const auto coords = coordinatesOf(node, component.grid, args);
+    return Value::number(
+        program_.arena().lookup(gridIds_[component.grid], component.component, coords));
   }
 
   /// The number `value` is, of `at`; `what` is it, for a message.
@@ -1915,13 +2222,41 @@ class Lowering {
     }
   }
 
+  /// The form of the values of `type`, with the lengths in it: "{rho:n,}", "[3:n]".
+  static void keyOf(const Type& type, std::string& form) {
+    form += type.fixed ? "=" : "";
+    switch (type.kind) {
+    case Type::Kind::Number:
+      form += 'n';
+      return;
+    case Type::Kind::Any:
+      form += '*';
+      return;
+    case Type::Kind::Array:
+      // the length that every call binds has its name, in that of the type
+      form += '[' + (type.length == 0 ? type.name : std::to_string(type.length)) + ':';
+      keyOf(type.items.front(), form);
+      form += ']';
+      return;
+    case Type::Kind::Record:
+      form += '{';
+      for (std::size_t i = 0; i < type.names.size(); ++i) {
+        form += type.names[i] + ':';
+        keyOf(type.items[i], form);
+        form += ',';
+      }
+      form += '}';
+      return;
+    }
+  }
+
   [[noreturn]] void failAt(int position, const std::string& message) const {
     throw SderivError("resolve", message, position);
   }
 
   /// The type `id`, the names of types replaced by what they stand for, and the lengths of arrays
   /// by their values in `scope` -- those of a type that a module declares outside of any -- or, not
-  /// `measured`, by 0.
+  /// `measured`, or where nothing has bound one yet, by 0.
   [[nodiscard]] Type typeOf(TypeId id, Scope* scope, bool measured = true) {
     const TypeExpression& expression = surface_.type(id);
     Type type;
@@ -1962,6 +2297,7 @@ class Lowering {
       return type;
     }
     case TypeExpression::Kind::Name:
+    case TypeExpression::Kind::Function: // of a parameter alone, whose arguments are none of these
       break;
     }
     if (const TypeDeclaration* declaration = declaredType(expression); declaration != nullptr) {
@@ -1987,11 +2323,48 @@ class Lowering {
     }
     const std::string name = node.kind == SurfaceKind::Name ? node.text : std::string();
     if (!measured) {
+      return {0, name.empty() ? "..." : name};
+    }
+    if (isUnbound(node, scope)) {
       return {0, name};
     }
     const std::size_t length =
         wholeNumberOf(node, lower(id, scope), 1, MostRange + 1, "the length of an array");
     return {length, (name.empty() ? "" : name + " = ") + std::to_string(length)};
+  }
+
+  /// Whether the length `node` of an array is a name that is nothing in `scope`: one that the
+  /// arguments bind (lengthsBound()).
+  [[nodiscard]] bool isUnbound(const SurfaceNode& node, Scope* scope) const {
+    return node.kind == SurfaceKind::Name && scopeOf(scope, node.text) == nullptr &&
+           meaningOf(node) == Meaning::Nothing;
+  }
+
+  /// Binds the lengths in the type `id` that are names of nothing else in `scope` to those of
+  /// `value`. Each is bound by the first array of that length, and conformed() compares the others,
+  /// and refuses a value that has no array where the type has one.
+  void bindLengths(TypeId id, const Value& value, Scope& scope) {
+    if (id == NoType) {
+      return;
+    }
+    const TypeExpression& type = surface_.type(id);
+    if (type.kind == TypeExpression::Kind::Fixed && !type.items.empty()) {
+      bindLengths(type.items.front(), value, scope);
+    }
+    if (type.kind == TypeExpression::Kind::Array && value.shape == Value::Shape::Array) {
+      if (const SurfaceNode& length = surface_[type.length]; isUnbound(length, &scope)) {
+        const auto count = static_cast<double>(value.items().size());
+        scope.values.emplace(length.text, Value::number(program_.arena().konst(count)));
+      }
+      bindLengths(type.items.front(), value.items().front(), scope);
+    }
+    if (type.kind == TypeExpression::Kind::Record && value.shape == Value::Shape::Record) {
+      for (std::size_t i = 0; i < type.fields.size(); ++i) {
+        if (const Value* field = value.field(type.fields[i]); field != nullptr) {
+          bindLengths(type.items[i], *field, scope);
+        }
+      }
+    }
   }
 
   /// `value`, of `at`, as a value of `type`: checked, and of the fields of the type, in its order;
@@ -2419,7 +2792,9 @@ private:
 
   [[gnu::noinline]] Value valueOfBlock(SurfaceId id, Scope* scope) {
     const Block& block = blocks_.at(id);
-    Scope inner{scope, {}, &block, {}, {}};
+    Scope inner(scope);
+    inner.block = &block;
+    inner.serial = ++blocksEvaluated_;
     for (const SurfaceId each : block.order) {
       const SurfaceNode& definition = surface_[each];
       if (!definition.params.empty()) {
@@ -2447,7 +2822,7 @@ private:
     items.reserve(array.items().size());
     for (const auto& element : array.items()) {
       const Path path(*this, items.size());
-      Scope inner{scope, {{node.text, element}}, nullptr, {}, {}};
+      Scope inner(scope, {{node.text, element}});
       items.push_back(lower(node.a, &inner));
     }
     return Value::array(std::move(items));
@@ -2487,7 +2862,7 @@ private:
   /// The next value of the loop `node` in `scope`, whose value is `value`, of the element
   /// `element`.
   Value foldStep(const SurfaceNode& node, Scope* scope, const Value& value, const Value& element) {
-    Scope inner{scope, {{node.text, value}, {node.params.front(), element}}, nullptr, {}, {}};
+    Scope inner(scope, {{node.text, value}, {node.params.front(), element}});
     return lower(node.args.front(), &inner);
   }
 
@@ -2521,7 +2896,7 @@ private:
 
   /// The next value of the state `node` in `scope`, whose value of the call before is `state`.
   Value nextOf(const SurfaceNode& node, Scope* scope, const Value& state) {
-    Scope inner{scope, {{node.text, state}}, nullptr, {}, {}};
+    Scope inner(scope, {{node.text, state}});
     return lower(node.args.front(), &inner);
   }
 
@@ -2611,29 +2986,115 @@ private:
     // a definition with parameters of a block is evaluated in the scope of the block; where the
     // name is that of a value, the call is of the function of the language
     if (Scope* const binding = scopeOf(scope, node.text); binding != nullptr) {
-      const SurfaceId local =
-          binding->block == nullptr ? -1 : binding->block->definitions.at(node.text);
-      return local >= 0 && !surface_[local].params.empty()
-                 ? callOfDefinition(id, scope, local, binding)
-                 : callOfLanguage(node, valuesOf(node.args, scope));
+      if (const auto given = binding->functions.find(node.text);
+          given != binding->functions.end()) {
+        return callOfGiven(
+            node, given->second, given->second.steps.size(), valuesOf(node.args, scope));
+      }
+      const SurfaceId local = functionOfBlock(*binding, node.text);
+      return local >= 0 ? callOfDefinition(id, scope, local, binding)
+                        : callOfLanguage(node, valuesOf(node.args, scope));
     }
     const Callee callee = calleeOf(node);
     switch (callee.kind) {
     case Callee::Kind::Definition:
       return callOfDefinition(id, scope, callee.definition, nullptr);
-    case Callee::Kind::Component: {
-      const auto grid = callee.component->grid;
-      const auto coords = coordinatesOf(node, grid, scope);
-      return Value::number(
-          program_.arena().lookup(gridIds_[grid], callee.component->component, coords));
-    }
+    case Callee::Kind::Component:
+      return sampleOf(node, *callee.component, valuesOf(node.args, scope));
     case Callee::Kind::Dataset:
-      return callOfDataset(node, scope, *callee.dataset);
+      return callOfDataset(node, *callee.dataset, valuesOf(node.args, scope));
     case Callee::Kind::Language:
     case Callee::Kind::Nothing:
       break;
     }
     return callOfLanguage(node, valuesOf(node.args, scope));
+  }
+
+  /// The definition with parameters `name` of the block that `scope` is of, or none (-1).
+  [[nodiscard]] SurfaceId functionOfBlock(const Scope& scope, const std::string& name) const {
+    const SurfaceId id = scope.block == nullptr ? -1 : scope.block->definitions.at(name);
+    return id >= 0 && !surface_[id].params.empty() ? id : -1;
+  }
+
+  /// The function that the argument `name`, a name, gives in `scope` (checkGiven()).
+  [[nodiscard]] Given functionOf(const SurfaceNode& name, Scope* scope) const {
+    Given given;
+    given.callee.kind = Callee::Kind::Language;
+    given.key = name.text;
+    if (Scope* const binding = scopeOf(scope, name.text); binding != nullptr) {
+      if (const auto known = binding->functions.find(name.text);
+          known != binding->functions.end()) {
+        return known->second;
+      }
+      if (const SurfaceId local = functionOfBlock(*binding, name.text); local >= 0) {
+        given.callee = {Callee::Kind::Definition, local, nullptr, nullptr};
+        given.block = binding;
+        given.key = "#" + std::to_string(local) + "@" + std::to_string(binding->serial);
+      }
+      return given;
+    }
+    given.callee = calleeOf(name);
+    if (given.callee.kind == Callee::Kind::Definition) {
+      given.key = "#" + std::to_string(given.callee.definition);
+    } else if (given.callee.dataset != nullptr) {
+      given.key = "$" + name.text;
+    }
+    return given;
+  }
+
+  /// The value of the function `given` of the arguments `args`, which `at` calls. The last `steps`
+  /// of the parameters it went through check by their signatures, one inside the other, what it is
+  /// called with and what it gives, each where the function is given for it.
+  [[gnu::noinline]] Value callOfGiven(const SurfaceNode& at,
+                                      const Given& given,
+                                      std::size_t steps,
+                                      std::vector<Value> args) {
+    if (steps == 0) {
+      return callOfGiven(at, given, std::move(args));
+    }
+    const Given::Step& step = given.steps[steps - 1];
+    const auto& types = surface_.type(step.signature).items;
+    // a length that stands in the signature alone is one of this call
+    Scope lengths(step.scope);
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      bindLengths(types[i], args[i], lengths);
+    }
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      args[i] = conformed(at,
+                          args[i],
+                          typeOf(types[i], &lengths),
+                          "the argument " + std::to_string(i + 1) + " of " + at.text);
+    }
+    const Value value = callOfGiven(step.at, given, steps - 1, std::move(args));
+    bindLengths(types.back(), value, lengths);
+    return conformed(step.at,
+                     value,
+                     typeOf(types.back(), &lengths),
+                     "the value of " + step.at.text + ", " + step.use + ",");
+  }
+
+  /// The value of the function `given` itself of the arguments `args`, for a message at `at`.
+  [[gnu::noinline]] Value
+      callOfGiven(const SurfaceNode& at, const Given& given, std::vector<Value> args) {
+    switch (given.callee.kind) {
+    case Callee::Kind::Definition: {
+      const SurfaceNode& definition = surface_[given.callee.definition];
+      Scope inner(given.block);
+      for (std::size_t i = 0; i < args.size(); ++i) {
+        inner.values.emplace(definition.params[i], std::move(args[i]));
+      }
+      conformArguments(at, definition, inner);
+      return valueOfFunction(given.callee.definition, given.block, inner);
+    }
+    case Callee::Kind::Component:
+      return sampleOf(at, *given.callee.component, args);
+    case Callee::Kind::Dataset:
+      return callOfDataset(at, *given.callee.dataset, args);
+    case Callee::Kind::Language:
+    case Callee::Kind::Nothing:
+      break;
+    }
+    return callOfLanguage(at, args);
   }
 
   /// The value of the definition `id` with parameters, called by `call` in `scope`: one of the
@@ -2642,18 +3103,26 @@ private:
       callOfDefinition(SurfaceId call, Scope* scope, SurfaceId id, Scope* binding) {
     const SurfaceNode& node = surface_[call];
     const SurfaceNode& definition = surface_[id];
-    Scope inner{binding, {}, nullptr, {}, {}};
-    bindArguments(node, scope, definition, inner);
+    Scope inner(binding);
+    bindArguments(node, scope, id, inner);
+    conformArguments(node, definition, inner);
     if (definition.stateful) {
       // every call has states of its own
       return valueOfStateful(call, definition, inner);
     }
+    return valueOfFunction(id, binding, inner);
+  }
+
+  /// The value of the definition `id`, which keeps no state, with its parameters bound in `inner`:
+  /// evaluated once for the same arguments. It is one of the block of the scope `binding`, or,
+  /// where that is null, of a module.
+  [[gnu::noinline]] Value valueOfFunction(SurfaceId id, Scope* binding, Scope& inner) {
     Calls& calls = binding == nullptr ? calls_ : binding->calls;
     auto key = keyOfCall(id, inner);
     if (const auto known = calls.find(key); known != calls.end()) {
       return known->second;
     }
-    Value value = definitionValue(definition, &inner);
+    Value value = definitionValue(surface_[id], &inner);
     calls.emplace(std::move(key), value);
     return value;
   }
@@ -2667,29 +3136,64 @@ private:
     return definitionValue(definition, &inner);
   }
 
-  /// Binds the parameters of `definition` in `inner` to the arguments of the call `node` in
-  /// `scope`, each as a value of the type of its parameter where that gives one.
-  [[gnu::noinline]] void bindArguments(const SurfaceNode& node,
-                                       Scope* scope,
-                                       const SurfaceNode& definition,
-                                       Scope& inner) {
-    const auto& params = definition.params;
-    // the arguments in the order of the source, those by name after those by position
-    const std::size_t byPosition = node.args.size() - node.params.size();
+  /// Binds the parameters of the definition `id` in `inner` to the arguments of the call `node` in
+  /// `scope`, in the order of the source.
+  [[gnu::noinline]] void
+      bindArguments(const SurfaceNode& node, Scope* scope, SurfaceId id, Scope& inner) {
+    const SurfaceNode& definition = surface_[id];
     for (std::size_t i = 0; i < node.args.size(); ++i) {
-      inner.values.emplace(i < byPosition ? params[i] : node.params[i - byPosition],
-                           lower(node.args[i], scope));
-    }
-    // a length in a type may read any parameter, `w : number[n], n : fixed`
-    std::vector<std::pair<std::size_t, Type>> types;
-    for (std::size_t i = 0; i < params.size(); ++i) {
-      if (definition.paramTypes[i] != NoType) {
-        types.emplace_back(i, typeOf(definition.paramTypes[i], &inner));
+      const std::size_t param = parameterOf(node, definition, i);
+      const std::string& name = definition.params[param];
+      if (const TypeId signature = signatureOf(id, param); signature != NoType) {
+        SurfaceNode function = dotted(node.args[i]).value();
+        Given given = functionOf(function, scope);
+        given.steps.push_back(
+            {signature,
+             &inner,
+             std::move(function),
+             "given for the parameter `" + name + "` of `" + definition.text + "`"});
+        inner.functions.emplace(name, std::move(given));
+      } else {
+        inner.values.emplace(name, lower(node.args[i], scope));
       }
     }
-    for (const auto& [i, type] : types) {
-      Value& argument = inner.values.at(params[i]);
-      argument = conformed(node, argument, type, "the argument " + params[i] + " of " + node.text);
+  }
+
+  /// The parameters of `definition`, which `inner` has, as values of their types, where they give
+  /// one, for a call `at`, the lengths in which they bind; and the functions as those of their
+  /// signatures.
+  [[gnu::noinline]] void
+      conformArguments(const SurfaceNode& at, const SurfaceNode& definition, Scope& inner) {
+    const auto& params = definition.params;
+    std::vector<std::size_t> typed;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (definition.paramTypes[i] != NoType && inner.functions.count(params[i]) == 0) {
+        bindLengths(definition.paramTypes[i], inner.values.at(params[i]), inner);
+        typed.push_back(i);
+      }
+    }
+    // a length in a type may read any parameter, `w : number[n], n : fixed`: as it is given
+    std::vector<Type> types;
+    types.reserve(typed.size());
+    for (const std::size_t i : typed) {
+      types.push_back(typeOf(definition.paramTypes[i], &inner));
+    }
+    for (std::size_t k = 0; k < typed.size(); ++k) {
+      const std::string& name = params[typed[k]];
+      Value& argument = inner.values.at(name);
+      argument = conformed(at, argument, types[k], "the argument " + name + " of " + at.text);
+    }
+    for (auto& [name, given] : inner.functions) {
+      // the same signature again checks nothing more
+      std::string signature = ":";
+      for (const TypeId type : surface_.type(given.steps.back().signature).items) {
+        keyOf(typeOf(type, &inner), signature);
+      }
+      if (given.key.size() < signature.size() ||
+          given.key.compare(given.key.size() - signature.size(), signature.size(), signature) !=
+              0) {
+        given.key += signature;
+      }
     }
   }
 
@@ -2701,14 +3205,18 @@ private:
       keyOf(argument, leaves, form);
       form += ';';
     }
+    for (const auto& [name, function] : arguments.functions) {
+      form += function.key + ';';
+    }
     return {id, std::move(form), std::move(leaves)};
   }
 
   /// m(x, y, z): every component of the dataset m, a record of their names.
-  [[gnu::noinline]] Value
-      callOfDataset(const SurfaceNode& node, Scope* scope, const GridDeclaration& dataset) {
+  [[gnu::noinline]] Value callOfDataset(const SurfaceNode& node,
+                                        const GridDeclaration& dataset,
+                                        const std::vector<Value>& args) {
     const auto grid = static_cast<std::size_t>(&dataset - parsed_.grids.data());
-    const auto coords = coordinatesOf(node, grid, scope);
+    const auto coords = coordinatesOf(node, grid, args);
     std::vector<Value> items;
     for (std::size_t c = 0; c < dataset.components.size(); ++c) {
       items.push_back(Value::number(
@@ -2822,8 +3330,10 @@ private:
   /// wrong with those that have none
   std::unordered_map<SurfaceId, Value> lowered_;
   std::unordered_map<SurfaceId, std::exception_ptr> failed_;
-  /// the values of the calls of the definitions of the modules so far
+  /// the values of the calls of the definitions of the modules so far, and how many blocks have
+  /// been evaluated
   Calls calls_;
+  std::size_t blocksEvaluated_{0};
   /// the blocks, by their nodes, and which definitions of its block every definition of one reads,
   /// and the value of the block, by the node of the block (definitionsRead())
   std::unordered_map<SurfaceId, Block> blocks_;

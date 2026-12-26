@@ -259,6 +259,12 @@ std::vector<Token> tokenize(const std::string& source) {
       i += 2;
       continue;
     }
+    // the arrow of a signature, `(number) -> number`
+    if (c == '-' && i + 1 < n && source[i + 1] == '>') {
+      tokens.push_back({TokenKind::Op, "->", static_cast<int>(start)});
+      i += 2;
+      continue;
+    }
     // the comparisons: `<`, `<=`, `>`, `>=`, `==`, `!=`
     if (c == '<' || c == '>' || ((c == '=' || c == '!') && i + 1 < n && source[i + 1] == '=')) {
       const bool equal = i + 1 < n && source[i + 1] == '=';
@@ -856,7 +862,7 @@ class Parser {
     node.text = of == DefinitionOf::Block ? name : qualified(name);
     if (valueIs("(")) {
       eat(TokenKind::Op, "(");
-      // a parameter, and what it is: `p : velocities`, `n : fixed`
+      // a parameter, and what it is: `p : velocities`, `n : fixed`, `f : (number) -> number`
       const auto parameter = [&]() {
         const Token& parameterName = eat(TokenKind::Name);
         if (std::find(node.params.begin(), node.params.end(), parameterName.value) !=
@@ -870,7 +876,7 @@ class Parser {
         node.paramTypes.push_back(NoType);
         if (peek().kind == TokenKind::Op && valueIs(":")) {
           eat(TokenKind::Op, ":");
-          node.paramTypes.back() = level();
+          node.paramTypes.back() = atSignature() ? signature() : level();
         }
       };
       if (!valueIs(")")) {
@@ -933,6 +939,32 @@ class Parser {
     return arena_.addType(std::move(type));
   }
 
+  [[nodiscard]] bool atSignature() const { return peek().kind == TokenKind::Op && valueIs("("); }
+
+  /// `(number[n], number) -> number[n]`: the signature of a parameter that takes a function, of
+  /// values, one at least, and of a value.
+  TypeId signature() {
+    TypeExpression type;
+    type.kind = TypeExpression::Kind::Function;
+    type.position = peek().position;
+    eat(TokenKind::Op, "(");
+    if (peek().kind == TokenKind::Op && valueIs(")")) {
+      throw SderivError("parse",
+                        "a function takes an argument at least, `(number) -> number`; without one, "
+                        "it is a value",
+                        peek().position);
+    }
+    type.items.push_back(level());
+    while (valueIs(",")) {
+      eat(TokenKind::Op, ",");
+      type.items.push_back(level());
+    }
+    eat(TokenKind::Op, ")");
+    eat(TokenKind::Op, "->");
+    type.items.push_back(level());
+    return arena_.addType(std::move(type));
+  }
+
   /// A type: `number`, the name of a type, a record of fields `{rho, mu : number, v : vector}`,
   /// each followed by the lengths of the arrays of it, the outermost first: `number[3][n]`.
   TypeId typeExpression() {
@@ -972,6 +1004,13 @@ class Parser {
         throw SderivError("parse",
                           "`fixed` says what a parameter or a value is as a whole, before its "
                           "type, and is no part of a type",
+                          name.position);
+      }
+      if (atSignature()) {
+        throw SderivError("parse",
+                          "a signature, as `(number) -> number`, says what a parameter of a "
+                          "definition takes that is a function, and is no type of a value; a "
+                          "function that takes one is no argument",
                           name.position);
       }
       if (name.kind != TokenKind::Name) {

@@ -302,6 +302,24 @@ arguments of a function may be given by the names of its parameters, after those
    out def v = polynomial([3, 2, 1], x)       # (3 x + 2) x + 1
    out def root = newton(1, x, n = 5)
 
+A parameter with a signature, ``f : (number) -> number``, takes a function: a definition with
+parameters, a function of the language such as ``max``, or a dataset (below), ``m`` or ``m.rho``, by
+its name. So a scheme does not depend on the equation it solves, nor a material on whether the
+velocities come from a grid or from a formula. The signature is checked where the function is given.
+``n`` in ``number[n]`` is the length of the argument, if nothing else has that name, and the same
+wherever it stands. A mass on a spring on the ground, say, its displacement against the ground and
+its velocity, which are a state (below), and the largest displacement, for 1 Hz and 5 % damping:
+
+.. code-block:: text
+
+   in v1, dt
+   def heun(f : (number[n], number) -> number[n], x : number[n], u, h) =
+     def k = f(x, u)
+     in x + h / 2 * (k + f(x + h * k, u))
+   def oscillator(x, v) = [x[1] - v, -39.5 * x[0] - 0.63 * (x[1] - v)]
+   def x = state x = [0, 0] next heun(oscillator, x, v1, dt)
+   out def spectral_displacement = state s = 0 next max(s, abs(x[0]))
+
 A state is a value kept from one call to the next at every point. ``state s = 0 next max(s, v)`` is
 an expression of one: after ``next``, ``s`` is its value of the call before, the fixed one after
 ``=`` in the first call, and what stands after ``next`` is kept and is the value of the expression.
