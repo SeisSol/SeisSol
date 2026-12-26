@@ -57,8 +57,7 @@ TEST_CASE_TEMPLATE_DEFINE("The time step of a cell follows the wave speed of the
   using namespace seissol::initializer;
   using Material = model::MaterialOf<Cfg>;
 
-  const std::string directory = "timestep-test";
-  std::filesystem::create_directories(directory);
+  const auto directory = createTemporaryDirectory("seissoltimestep");
 
   parameters::SeisSolParameters seissolParameters{};
   seissolParameters.timeStepping.cfl = 0.5;
@@ -162,8 +161,7 @@ TEST_CASE_TEMPLATE_DEFINE("The relaxation of a material limits the time step of 
   using globaltimesteptest::FreqCentral;
   using globaltimesteptest::FreqRatio;
 
-  const std::string directory = "timestep-test";
-  std::filesystem::create_directories(directory);
+  const auto directory = createTemporaryDirectory("seissoltimestep");
   const auto materialFile = directory + "/material.yaml";
   globaltimesteptest::writeMaterial(materialFile, 50);
 
