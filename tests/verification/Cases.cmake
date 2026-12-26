@@ -1232,6 +1232,28 @@ seissol_add_rupture(NAME null-faultskew48-lsw FL 16 FAULT fault-lsw.yaml
                     MESH faultskew48 SET ${SEISSOL_NO_NUCLEATION} EXPECT_ZERO
                     LABELS null)
 
+# The output of a fault without a friction law shows the tractions of the waves
+# that cross it, as that of a fault does whose friction law holds them. (Only the
+# latter has a coefficient of friction, so both leave out the column.)
+set(SEISSOL_WAVE_ACROSS_FAULT
+    "IniCondition.cICType='Planarwave'" "IniCondition.kVec=0.06283185307179587 0.0 0.0"
+    "Pickpoint.OutputMask=1 1 1 0 1 1 0 0 0 0 0 0"
+    ${SEISSOL_NO_NUCLEATION})
+seissol_add_rupture(NAME locked-rupture-lsw FL 16 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_rupture(NAME locked-rupture-nofault FL 0 FAULT fault-lsw.yaml
+                    SET ${SEISSOL_WAVE_ACROSS_FAULT}
+                    AT_MOST "SRs:0" "SRd:0" NO_SNAPSHOT)
+seissol_add_comparison(
+    NAME identity-locked-rupture-nofault
+    REFERENCE locked-rupture-lsw
+    CANDIDATE locked-rupture-nofault
+    TOLERANCE ${SEISSOL_WELDED_ROUNDING}
+    SINGLE_TOLERANCE ${SEISSOL_WELDED_ROUNDING_SINGLE}
+    SCALE column
+    LABELS "identity;dr")
+
 # Without its nucleation, a fault with a rate-and-state law goes on creeping at
 # its initial slip rate, 1e-16 m/s, and the receivers have to say so. The
 # tractions could not tell: in single precision, the rounding of 75 MPa is worth

@@ -11,12 +11,18 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 
 namespace seissol::dr::output {
-/// The output of faults without a friction law; it takes their strength as zero.
+/// The output of faults without a friction law: they hold, whatever their tractions are.
 class NoFault : public ReceiverOutputImpl<NoFault> {
   public:
   template <typename Cfg>
   double computeLocalStrength(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
+  }
+
+  /// The tractions of the waves, without any slip; no strength limits them.
+  template <typename Cfg>
+  void updateLocalTractions(LocalInfo<Cfg>& local, double /*strength*/, double /*strengthSlope*/) {
+    applySlipRate(local, 0.0, 0.0);
   }
 };
 } // namespace seissol::dr::output
