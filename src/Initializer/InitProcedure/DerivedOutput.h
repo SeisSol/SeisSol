@@ -47,9 +47,10 @@
 // points of a layer are evaluated after every time step of its cluster, and the buffer then
 // always holds the running values. Where the cluster runs on a device, so does the evaluation, on
 // its stream after the correction, with the state in the memory of the device; the values are
-// copied into the buffer when the output is written. A layer whose cluster did not step since the
-// last write (at the start) is evaluated when the output is written; so is every layer on a device
-// in a build without the runtime compiler of the device (derivedStateOnDevice()).
+// copied into the buffer at the synchronization point of the output, before the next steps, also
+// where a thread of its own writes the outputs (accumulatesOnDevice()). A layer whose cluster did
+// not step since the last write (at the start) is evaluated when the output is written; so is every
+// layer on a device in a build without the runtime compiler of the device (derivedStateOnDevice()).
 //
 // With a sampling interval (`surfacescriptinterval`, `wavefieldscriptinterval`), a layer is
 // evaluated after the step at which the next one would end later than the interval after its last
@@ -419,6 +420,10 @@ class DerivedOutput {
 
   /// Whether the program keeps state, and hence wants to see every time step (see step()).
   [[nodiscard]] virtual bool accumulates() const = 0;
+
+  /// Whether the program keeps state, and a device evaluates it after its time steps: write() then
+  /// has to come before the next one, which changes the values.
+  [[nodiscard]] virtual bool accumulatesOnDevice() const = 0;
 
   /// Brings the values of all written points to time `time`, before they are written.
   virtual void write(double time) = 0;

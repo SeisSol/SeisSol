@@ -1197,6 +1197,7 @@ class NamedOutputsOnly final : public DerivedOutput {
 
   [[nodiscard]] const std::vector<std::string>& names() const override { return names_; }
   [[nodiscard]] bool accumulates() const override { return false; }
+  [[nodiscard]] bool accumulatesOnDevice() const override { return false; }
   void write(double /*time*/) override {}
   void step(std::size_t /*layerId*/, double /*time*/, double /*next*/, void* /*stream*/) override {}
   void copy(std::size_t /*output*/,
@@ -1228,6 +1229,10 @@ class DerivedElementOutput final : public DerivedOutput {
   [[nodiscard]] const std::vector<std::string>& names() const override { return names_; }
 
   [[nodiscard]] bool accumulates() const override { return !derived_.program().state().empty(); }
+
+  [[nodiscard]] bool accumulatesOnDevice() const override {
+    return accumulates() && device_ != nullptr;
+  }
 
   void write(double time) override {
     const std::lock_guard lock(mutex_);

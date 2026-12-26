@@ -412,13 +412,25 @@ std::vector<expr::Program> programsOf(expr::Program builtIn,
 }
 
 /// All outputs of a program are computed at once, before `writer` pulls them name by name; a
-/// program with state follows the time steps of the cells instead.
+/// program with state follows the time steps of the cells instead. The values of one that a device
+/// evaluates are taken at the synchronization point itself, before the device goes on: the writer
+/// may run on the thread of the outputs, beside the next steps.
 void evaluateDerived(seissol::SeisSol& seissolInstance,
                      io::instance::geometry::GeometryWriter& writer,
+                     io::writer::ScheduledWriter& scheduled,
                      const std::vector<std::shared_ptr<initializer::DerivedOutput>>& derived) {
+  scheduled.capture = [derived](double time) {
+    for (const auto& output : derived) {
+      if (output->accumulatesOnDevice()) {
+        output->write(time);
+      }
+    }
+  };
   writer.addHook([derived](std::size_t /*counter*/, double time) {
     for (const auto& output : derived) {
-      output->write(time);
+      if (!output->accumulatesOnDevice()) {
+        output->write(time);
+      }
     }
   });
   for (const auto& output : derived) {
@@ -686,7 +698,7 @@ void setupWaveFieldOutput(seissol::SeisSol& seissolInstance,
     });
   }
   addOutputsByName(writer, outputs, configs, configOf, setup.dataBase.size());
-  evaluateDerived(seissolInstance, writer, derived);
+  evaluateDerived(seissolInstance, writer, schedWriter, derived);
 
   schedWriter.planWrite = writer.makeWriter();
   seissolInstance.outputManager().addOutput(schedWriter);
@@ -916,7 +928,7 @@ void setupSurfaceOutput(seissol::SeisSol& seissolInstance,
     });
   }
   addOutputsByName(writer, outputs, configs, configOf, setup.dataBase.size());
-  evaluateDerived(seissolInstance, writer, derived);
+  evaluateDerived(seissolInstance, writer, schedWriter, derived);
 
   schedWriter.planWrite = writer.makeWriter();
   seissolInstance.outputManager().addOutput(schedWriter);

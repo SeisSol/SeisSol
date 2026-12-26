@@ -285,8 +285,6 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     computeStopwatch.start();
     seissolInstance.timeManager().advanceInTime(upcomingTime);
     const double compute = computeStopwatch.pause();
-    // what the checks of the scripts found on the device in the epoch, before any of it is written
-    expr::reportDeviceFailures();
 
     const auto rateDone = upcomingTime / finalTime_;
     const auto percentageDone = rateDone * 100;
@@ -303,6 +301,9 @@ void Simulator::simulate(SeisSol& seissolInstance) {
     seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
                                                    "the outputs of the last epoch");
     modules.waitForOutputs();
+    // what the checks of the scripts found on the device in the epoch: before any of it is written,
+    // but after what a thread of the outputs still had to write
+    expr::reportDeviceFailures();
     aborted_ = aborted_ || abortRequested_;
     seissolInstance.timeManager().setWatchdogPhase(monitoring::Watchdog::Phase::Other,
                                                    "a synchronization point");

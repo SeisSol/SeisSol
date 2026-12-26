@@ -157,9 +157,10 @@ At a synchronization point, the data that the outputs due there read gets copied
 and only that (e.g. the unknowns for the wave field and the energies; the receivers, the fault
 receivers and the ends of epochs without output need none).
 With ``SEISSOL_OUTPUT_THREAD=1``, the outputs then take what changes in the next epoch
-(e.g. the samples of the receivers, and the data of the elementwise fault output on the GPU), and
-process the rest on a thread of their own, while the GPU goes on: the projections, the energies
-with their halo exchange and reductions, and the handover to ASYNC.
+(e.g. the samples of the receivers, the values of a script with state, and the data of the
+elementwise fault output on the GPU), and process the rest on a thread of their own, while the GPU
+goes on: the projections, the energies with their halo exchange and reductions, and the handover to
+ASYNC.
 The thread runs on the CPUs that the OpenMP threads leave free, or else on theirs, which are idle while
 the GPU computes, with OpenMP teams of its own, and communicates over a duplicate of the communicator of the run.
 The next synchronization point waits for it before it copies to the host again.
