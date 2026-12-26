@@ -21,6 +21,7 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/LowerOrders.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/Resolution.h"
 
 #include <algorithm>
 #include <array>
@@ -98,28 +99,6 @@ inline std::vector<int> choose(const initializer::CellToVertexArray& cells,
 }
 
 } // namespace lowerorderstest
-
-TEST_CASE("A wave loses 5 % over 50 wavelengths where an order just resolves it" *
-          doctest::test_suite("wavepropagation")) {
-  double last = 0;
-  for (std::size_t order = 1; order <= 8; ++order) {
-    CAPTURE(order);
-    const double found = initializer::largestWaveNumber(order);
-    CHECK(found > last);
-    last = found;
-
-    // the leading term of the dissipation in one dimension, for the length of the cell there
-    const double waveNumber = found / 1.37;
-    const auto degree = static_cast<int>(order) - 1;
-    double quotient = 1;
-    for (int i = degree + 1; i <= 2 * degree + 1; ++i) {
-      quotient *= i;
-    }
-    const double decayPerRadian =
-        0.5 * std::pow(waveNumber, 2 * degree + 1) / (quotient * quotient);
-    CHECK(decayPerRadian * 50 * 2 * M_PI == doctest::Approx(0.05));
-  }
-}
 
 TEST_CASE("A cell takes the lowest order that resolves the waves" *
           doctest::test_suite("wavepropagation")) {

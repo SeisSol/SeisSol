@@ -18,6 +18,7 @@
 #include "Core/Parallel/MPI.h"
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
+#include "WavePropagation/Setup/Resolution.h"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -43,8 +44,7 @@ Eigen::Vector3d centerOf(const CellToVertexArray& cells, std::size_t cell) {
   return (vertices[0] + vertices[1] + vertices[2] + vertices[3]) / 4;
 }
 
-/// The speed of the slowest waves at the center of each cell, over the materials of all `files`:
-/// of the S waves, or of the P waves of a material without those.
+/// The speed of the slowest waves at the center of each cell, over the materials of all `files`.
 template <typename MaterialT>
 std::vector<double> slowestWaves(const CellToVertexArray& cells,
                                  const std::vector<std::string>& files,
@@ -57,8 +57,7 @@ std::vector<double> slowestWaves(const CellToVertexArray& cells,
     database.setMaterialVector(&materials);
     database.evaluate(*models(file, {"x", "y", "z"}), centers);
     for (std::size_t cell = 0; cell < cells.size; ++cell) {
-      const double shear = materials[cell].getSWaveSpeed();
-      speeds[cell] = std::min(speeds[cell], shear > 0 ? shear : materials[cell].getMaxWaveSpeed());
+      speeds[cell] = std::min(speeds[cell], slowestWaveSpeed(materials[cell]));
     }
   }
   return speeds;
@@ -146,18 +145,6 @@ std::vector<std::uint8_t> closeToFault(const CellToVertexArray& cells,
 
 } // namespace
 
-double largestWaveNumber(std::size_t order) {
-  // in cells of the length h with the degree p, a wave of the wave number k decays along x as
-  // exp(-k x (p! / (2p + 1)!)^2 (k h)^(2p + 1) / 2)
-  const auto degree = static_cast<double>(order) - 1;
-  constexpr double Loss = 0.05;
-  constexpr double Wavelengths = 50;
-  constexpr double EdgeToLength = 1.37;
-  const double factorials = std::lgamma(2 * degree + 2) - std::lgamma(degree + 1);
-  return EdgeToLength *
-         std::exp((std::log(Loss / (Wavelengths * M_PI)) + 2 * factorials) / (2 * degree + 1));
-}
-
 std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
                                             const parameters::RunConfigs& runConfigs,
                                             const std::vector<std::string>& materialFileNames,
@@ -189,12 +176,7 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
   std::vector<double> edges(cells.size, 0.0);
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < cells.size; ++cell) {
-    const auto vertices = cells.elementCoordinates(cell);
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-      for (std::size_t j = 0; j < i; ++j) {
-        edges[cell] = std::max(edges[cell], (vertices[i] - vertices[j]).norm());
-      }
-    }
+    edges[cell] = longestEdge(cells, cell);
   }
   if (cells.averageOverNeighbors) {
     cells.averageOverNeighbors(edges);
@@ -215,9 +197,9 @@ std::vector<std::uint8_t> chooseLowerOrders(const CellToVertexArray& cells,
     const auto lower = runConfigs.lowerConfigs(config);
     std::vector<std::size_t> counts(lower.size() + 1, 0);
     for (const auto cell : cellsOfConfig[config]) {
-      const double waveNumber = 2 * M_PI * rule.frequency / speeds[cell];
       const auto enough = std::ranges::find_if(lower, [&](ConfigId id) {
-        return waveNumber * edges[cell] <= largestWaveNumber(configValue(id).convergenceOrder);
+        return rule.frequency <=
+               resolvedFrequency(configValue(id).convergenceOrder, speeds[cell], edges[cell]);
       });
       if (close[cell] == 0 && enough != lower.end()) {
         chosen[cell] = static_cast<std::uint8_t>(configValue(*enough).convergenceOrder);
