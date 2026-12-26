@@ -103,8 +103,9 @@ foreach(line ${output})
     )
   endif()
   set("_found_${test}" TRUE)
-  # use escape commas to handle properly test cases with commas inside the name
-  string(REPLACE "," "\\," test_name ${test})
+  # A comma separates two filters, and older versions of doctest (as 2.4.6) do not know an escaped
+  # one: for a name with a comma, they would run no test. A question mark stands for any character.
+  string(REPLACE "," "?" test_name ${test})
   # ...and add to script
   add_command(add_test
     "${prefix}${test}${suffix}"
@@ -117,6 +118,8 @@ foreach(line ${output})
     "${prefix}${test}${suffix}"
     PROPERTIES
     WORKING_DIRECTORY "${TEST_WORKING_DIR}"
+    # (a filter that no test matches is no error for doctest)
+    FAIL_REGULAR_EXPRESSION "test cases: +0 [|]"
     ${properties}
   )
   list(APPEND tests "${prefix}${test}${suffix}")
