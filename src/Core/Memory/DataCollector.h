@@ -42,11 +42,11 @@ class DataCollectorUntyped {
 
   ~DataCollectorUntyped();
 
+  // (it frees its memory at the end, which none may do twice)
   auto operator=(const DataCollectorUntyped&) = delete;
   DataCollectorUntyped(const DataCollectorUntyped&) = delete;
-
-  auto operator=(DataCollectorUntyped&&) -> DataCollectorUntyped& = default;
-  DataCollectorUntyped(DataCollectorUntyped&&) = default;
+  auto operator=(DataCollectorUntyped&&) = delete;
+  DataCollectorUntyped(DataCollectorUntyped&&) = delete;
 
   /// Gathers the data from the device, in the order of `stream`, into the memory where get(index)
   /// finds it once the stream has got that far.

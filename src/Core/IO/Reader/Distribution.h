@@ -23,8 +23,8 @@ namespace seissol::io::reader {
 /// each call of distribute() sends one variable.
 class Distributor {
   public:
-  /// Values on their way. They are in the target after complete(), which has to be called once;
-  /// until then, the target and the distributor have to stay in place.
+  /// Values on their way. They are in the target after complete(), which has to be called (once
+  /// more does nothing); until then, the target and the distributor have to stay in place.
   class DistributionInstance {
 public:
     explicit DistributionInstance(const std::function<void()>& completion);

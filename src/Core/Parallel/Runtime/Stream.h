@@ -894,11 +894,11 @@ class StreamMemoryHandle {
   StreamMemoryHandle(std::size_t count, StreamRuntime& runtime)
       : data_(runtime.allocMemory<T>(count)), runtime_(runtime) {}
 
+  // (it frees its memory at the end, which none may do twice)
   StreamMemoryHandle(const StreamMemoryHandle&) = delete;
   auto operator=(const StreamMemoryHandle& stream) -> StreamMemoryHandle& = delete;
-
-  StreamMemoryHandle(StreamMemoryHandle&&) = default;
-  auto operator=(StreamMemoryHandle&& stream) -> StreamMemoryHandle& = default;
+  StreamMemoryHandle(StreamMemoryHandle&&) = delete;
+  auto operator=(StreamMemoryHandle&& stream) -> StreamMemoryHandle& = delete;
 
   T* get() { return data_; }
 
