@@ -12,6 +12,7 @@ add_library(seissol-numerical OBJECT
     Projection.cpp
     Statistics.cpp
     SymmetricTetrahedronRule.cpp
+    TraceConstant.cpp
 )
 
 target_link_libraries(seissol-numerical PUBLIC seissol-common-properties)

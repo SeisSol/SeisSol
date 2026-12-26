@@ -623,6 +623,7 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
     dispatchConfig(config, [&](auto cfg) {
       using Cfg = decltype(cfg);
       using MaterialT = model::MaterialOf<Cfg>;
+      const CellTimestep cellTimestep(parameters.timeStepping, Cfg::ConvergenceOrder);
       const auto queryGen =
           getBestQueryGenerator<MaterialT>(parameters.wavePropagation.useCellHomogenizedMaterial,
                                            cellsOfConfig,
@@ -631,6 +632,11 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
       MaterialParameterDB<MaterialT> database;
       database.setMaterialVector(&materials);
       database.evaluate(material, *queryGen);
+
+#pragma omp parallel for schedule(static)
+      for (std::size_t i = 0; i < materials.size(); ++i) {
+        materials[i].initialize(parameters.wavePropagation);
+      }
 
       for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
         const auto cell = chunk.first + cells[i];
@@ -645,11 +651,8 @@ void evaluateMaterial(const meshscan::CellChunk& chunk,
         }
         const auto cellMaxTimestep =
             std::min(materials[i].maximumTimestep(), parameters.timeStepping.maxTimestepWidth);
-        const double timestep = computeCellTimestep(cellsOfConfig.elementCoordinates(i),
-                                                    speed,
-                                                    parameters.timeStepping.cfl,
-                                                    cellMaxTimestep,
-                                                    Cfg::ConvergenceOrder);
+        const double timestep =
+            cellTimestep(cellsOfConfig.elementCoordinates(i), speed, cellMaxTimestep);
         if (timestep < evaluation.minTimestep) {
           evaluation.minTimestep = timestep;
           evaluation.minTimestepCell = cell;

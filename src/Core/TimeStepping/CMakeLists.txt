@@ -21,6 +21,9 @@ add_library(seissol-timestepping OBJECT
     Clustering/LadderOptimizer.cpp
     Clustering/LatticeDpSearch.cpp
     Clustering/MeshPartitioning.cpp
+    Clustering/Placement/CellPatches.cpp
+    Clustering/Placement/ClusterPlacement.cpp
+    Clustering/Placement/RankLeveling.cpp
     Clustering/TimestepHistogram.cpp
     Clustering/VertexWeights/MeasuredWeights.cpp
     Clustering/VertexWeights/VertexWeightModel.cpp
@@ -32,7 +35,9 @@ add_library(seissol-timestepping OBJECT
     Halo/CommunicationManager.cpp
     Halo/GhostCluster.cpp
     Halo/HaloCheck.cpp
+    Halo/HaloMessages.cpp
     Halo/Mpi/MpiHaloTransport.cpp
+    Halo/Mpi/MpiRequestPool.cpp
     Halo/Mpi/StagedMpiHaloTransport.cpp
     Halo/TaskHaloTransport.cpp
     HaloTransportFactory.cpp

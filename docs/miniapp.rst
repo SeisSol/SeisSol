@@ -34,6 +34,7 @@ For example, the following command runs the ``all`` kernels over 100000 cells 10
 
 The proxy writes its output as text (``-f plain``, the default) or as JSON (``-f json``); we recommend the latter for gathering performance data.
 ``-c <configuration>`` chooses one of the configurations built into the executable (see ``--help``).
+On a GPU, the predictor writes out the time derivatives of all cells; with ``SEISSOL_KEEP_DERIVATIVES=0``, it keeps them, as a simulation can for the cells whose derivatives nobody reads (see :ref:`gpu-env`).
 
 Kernels and their chaining
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

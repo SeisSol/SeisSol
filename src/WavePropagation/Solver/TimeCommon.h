@@ -58,7 +58,10 @@ struct TimeCommon {
   static void computeBatchedNeighborTraces(Time<Cfg>& time,
                                            const TimeCoefficients<Cfg>& subtimeCoeffs,
                                            recording::ConditionalTable& table,
-                                           seissol::parallel::runtime::StreamRuntime& runtime);
+                                           void* stream);
+
+  /// Whether there are traces to evaluate for computeBatchedNeighborTraces().
+  static bool hasBatchedNeighborTraces(const recording::ConditionalTable& table);
 
   TimeCommon() = delete;
 };

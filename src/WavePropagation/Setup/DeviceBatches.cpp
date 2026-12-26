@@ -32,10 +32,10 @@ namespace seissol::initializer {
 namespace {
 
 /// Sets the sizes of the scratchpads of a layer of cells of the configuration `Cfg`: the time
-/// integral and the time derivatives of every cell, from which it writes its traces (see
-/// LocalIntegrationRecorder), and in the same memory, once the traces are written, the traces of
-/// the neighbors that take a larger time step over the interval of each cell (see
-/// NeighIntegrationRecorder).
+/// integral of every cell and the time derivatives of those that need them, from which they write
+/// their traces (see LocalIntegrationRecorder), and in the memory of the integrals, once the traces
+/// are written, the traces of the neighbors that take a larger time step over the interval of each
+/// cell (see NeighIntegrationRecorder).
 template <typename Cfg>
 void sizeScratchpads(LTS::Layer& layer) {
   using real = Real<Cfg>;
@@ -80,8 +80,9 @@ void sizeScratchpads(LTS::Layer& layer) {
                evaluatedNeighborTraces * kernels::SolverOf<Cfg>::FaceTraceSize);
 
   layer.setEntrySize<LTS::IntegratedDofsScratch>(integratedDofsReals * sizeof(real));
-  layer.setEntrySize<LTS::DerivativesScratch>(
-      layer.size() * kernels::SolverOf<Cfg>::DerivativesSize * sizeof(real));
+  layer.setEntrySize<LTS::DerivativesScratch>(recording::predictorCells<Cfg>(layer).writing.size() *
+                                              kernels::SolverOf<Cfg>::DerivativesSize *
+                                              sizeof(real));
   layer.setEntrySize<LTS::NodalAvgDisplacements>(nodalDisplacementsCounter *
                                                  NodalDisplacementsSize * sizeof(real));
 

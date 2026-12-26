@@ -122,6 +122,47 @@ With ``SEISSOL_MINISEISSOL_DR=1``, Mini SeisSol also determines what a face of d
 
 The two measurements can be switched one by one; each follows ``SEISSOL_MINISEISSOL`` unless set itself. ``SEISSOL_MINISEISSOL_NODES=0`` gives all ranks the same weight in the partitioning, and ``SEISSOL_MINISEISSOL_CONFIGS=0`` takes the relative cost of the configurations from the FLOPs. The measurement of the configurations times the time, local and neighbor kernels only, without plasticity and dynamic rupture; where those add to the cells of one configuration more than to those of another (e.g. plasticity in elastic cells next to acoustic water), the estimate from the FLOPs may balance the ranks better.
 
+.. _partition-steps:
+
+Steps of small time clusters
+----------------------------
+
+The partitioning weighs the cells by what they compute, and with that, it counts how often each time
+cluster steps. Every step of a layer of a time cluster costs a rank a fixed time on top of that,
+though, however few cells it has there (see `Copy and interior layers`_). In a run with local time
+stepping, the smallest time cluster often holds a few thousand cells only, but takes the most steps.
+The partitioner spreads these cells over all ranks around them: each of these ranks then pays for all
+steps of the smallest cluster, and exchanges data with its neighbors in every one of them. With many
+ranks on GPUs, this chain of small steps can take longer than all the work on the other cells. Two
+settings change the partition accordingly:
+
+- ``SEISSOL_SMALLEST_CLUSTER_RANKS=<n>`` reserves ``n`` ranks for the smallest time cluster: they
+  compute its cells and the ones around them, and nothing else, while the partitioner divides all
+  other cells among the other ranks. The smallest cluster then never waits for the cells of another
+  rank. The cells of the smallest cluster that touch each other always go to the same rank, those with
+  faces of dynamic rupture to as few ranks as possible. With ``auto``, SeisSol estimates for each
+  number of ranks up to a quarter of all how long the slowest rank takes, and reserves as few as
+  possible without that becoming more than 5 % longer than at best; none at all, if even a quarter of
+  the ranks had more cells to compute than the others. By default (``0``), no rank is reserved.
+- ``SEISSOL_PARTITION_LEVELING=<n>`` moves layers of cells between neighboring ranks after the
+  partitioning, in up to ``n`` rounds, until all ranks have about the same to compute, including the
+  fixed costs of their steps. Cells only move to a rank that has others of their time cluster and
+  configuration already. The default is ``20`` with reserved ranks, and ``0`` (off) otherwise.
+
+Both need to know what a step of a layer costs besides its cells. With several ranks, SeisSol measures
+it before the partitioning, with the proxy, for the configuration of the run. On GPUs, it takes a bit
+more than a quarter of that, as several layers compute at the same time in a simulation.
+``SEISSOL_PARTITION_STEP_COST=<c>`` sets it instead, as the number of cells of the configuration of
+the run that take as long as the fixed part (on a B200 GPU, about 1100 cells of order 6 in single
+precision). The log reports the reserved ranks, and how much more than the mean the rank with the
+most work has before and after each round.
+
+The settings pay off with local time stepping on many GPUs, where the smallest cluster has only a
+small part of all updates; the fewer cells a rank has, the more. On CPUs, the fixed cost of a step is
+small, and so is the gain. They have no effect on a single rank, and none next to costs that were
+measured in a previous run. Reserving a rank too many leaves it partly idle; too few of them
+become the slowest ranks of the run.
+
 Copy and interior layers
 ------------------------
 

@@ -14,6 +14,7 @@
 #include "Simulation/Bench/Proxy.h"
 #include "Simulation/Estimator.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Solver/LocalIntegrationRecorder.h"
 
 #include <cmath>
 #include <cstddef>
@@ -190,6 +191,8 @@ TEST_CASE("The cost of a layer between and beyond the measured sizes" *
   // and of 100 and 100 cells, less: 2 x 136 us against 236 us
   CHECK(us(cost.combinedSaving(100, 100)) == doctest::Approx(36));
   CHECK(cost.combinedSaving(0, 48) == 0.0);
+  // 192 us for 224 cells more; of the 100 us, the 32 cells themselves take 27.4 us
+  CHECK(cost.fixedCells() == doctest::Approx(100 / (192.0 / 224) - 32));
 
   // noise does not make a larger layer cheaper
   const solver::LayerCost noisy({{32, 100e-6}, {64, 90e-6}, {128, 200e-6}});
@@ -200,8 +203,25 @@ TEST_CASE("The cost of a layer between and beyond the measured sizes" *
   const solver::LayerCost proportional({{8, 10e-6}, {16, 18e-6}, {32, 34e-6}});
   CHECK(us(proportional(4)) == doctest::Approx(6));
   CHECK(us(proportional.combinedSaving(4, 12)) == doctest::Approx(2));
+  CHECK(proportional.fixedCells() == doctest::Approx(2));
   const solver::LayerCost steep({{8, 2e-6}, {16, 18e-6}});
   CHECK(steep(1) == 0.0);
+  CHECK(steep.fixedCells() == 0.0);
+}
+
+TEST_CASE("From how many cells on the predictor keeps the time derivatives nobody reads" *
+          doctest::test_suite("solver")) {
+  // a cell saves 10 ns, a launch takes 8 us: the cells have to save four times that
+  CHECK(static_cast<double>(solver::keepingThreshold(30e-9, 20e-9, 8e-6)) ==
+        doctest::Approx(3200).epsilon(1e-3));
+  // the less a cell saves, the more cells it takes
+  CHECK(solver::keepingThreshold(30e-9, 25e-9, 8e-6) >
+        solver::keepingThreshold(30e-9, 20e-9, 8e-6));
+
+  // a kernel that is slower, as fast, or faster only within the noise
+  CHECK(solver::keepingThreshold(20e-9, 23e-9, 8e-6) == recording::NeverKeepDerivatives);
+  CHECK(solver::keepingThreshold(20e-9, 20e-9, 8e-6) == recording::NeverKeepDerivatives);
+  CHECK(solver::keepingThreshold(20e-9, 19.8e-9, 8e-6) == recording::NeverKeepDerivatives);
 }
 
 } // namespace seissol::unit_test

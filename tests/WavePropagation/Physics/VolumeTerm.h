@@ -111,7 +111,8 @@ void addVolumeTerm(Real<Cfg>* timeIntegrated, Real<Cfg>* update, const LocalInte
       derivative.power(i) = i == 0 ? 1 : 0;
     }
     bindVolumeFused(derivative, tmp);
-    derivative.execute();
+    // the member that writes the derivatives out
+    derivative.execute(0);
   } else {
     volume.I = timeIntegrated;
     kernels::bindStarOperands<Cfg>(volume, local);

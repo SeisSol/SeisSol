@@ -62,6 +62,30 @@ class AbstractTimeCluster {
    */
   void waitForNeighbors(DataAccess access);
 
+  /// as above, only for the neighbors whose data for a step are ready at `readiness`
+  void waitForNeighbors(DataAccess access, DataReadiness readiness);
+
+  /**
+   * Whether the next correction starts before the neighbors that work on faces (whose data are
+   * ready after their correction) are done: then the correction only waits for the other neighbors,
+   * and correct() has to call waitForFaces() before the work that needs the faces.
+   */
+  [[nodiscard]] virtual bool correctsAheadOfFaces() const { return false; }
+
+  /// Makes the work of the current correction from now on wait for the neighbors that work on
+  /// faces.
+  void waitForFaces();
+
+  /**
+   * Whether the latest action samples outputs. These may read data of its neighbors that these do
+   * not share otherwise (as a receiver on a face the unknowns of the cells next to it); so while it
+   * does not, a neighbor may change such data before the action is done.
+   */
+  [[nodiscard]] virtual bool samplesOutputs() const { return stepWork_.outputs; }
+
+  /// whether a neighbor that works on faces samples outputs in the step to be corrected next
+  [[nodiscard]] bool facesSampleOutputs() const;
+
   /**
    * With concurrent clusters, publishes the event of the action just enqueued.
    */
@@ -156,6 +180,18 @@ class AbstractTimeCluster {
   virtual void start() = 0;
   virtual void predict() = 0;
   virtual void correct() = 0;
+
+  /**
+   * The device work of a correction that needs nothing from the neighbors: enqueued before the
+   * correction waits for them, so that it does not delay what follows once their work is done.
+   */
+  virtual void beforeCorrection() {}
+
+  /**
+   * The device work of a correction that no neighbor needs: enqueued after the event that the
+   * neighbors wait for.
+   */
+  virtual void afterCorrection() {}
 
   /**
    * Called when `neighbor` has predicted since the last refresh; its times are updated already.

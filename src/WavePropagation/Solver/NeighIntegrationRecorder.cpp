@@ -372,6 +372,9 @@ void NeighIntegrationRecorder<Cfg>::recordCoupledCorrectors(const std::vector<re
 
 template <typename Cfg>
 void NeighIntegrationRecorder<Cfg>::recordDynamicRuptureFluxes() {
+  // The faces of a cell add to the same memory. So the batches come in rounds, for the first such
+  // face of all cells, the second one, and so on: those of a round have different cells, and can
+  // run at the same time. Few cells have more than one face of dynamic rupture.
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drFluxTargets {};
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drDofs {};
   std::array<std::vector<real*>[*DrFaceRelations::Count], *FaceId::Count> drGodunov {};
@@ -389,6 +392,7 @@ void NeighIntegrationRecorder<Cfg>::recordDynamicRuptureFluxes() {
   const auto size = currentLayer_->size();
   for (std::size_t cell = 0; cell < size; ++cell) {
     auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
+    std::size_t round = 0;
 
     for (std::size_t face = 0; face < Cell::NumFaces; face++) {
       if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
@@ -398,28 +402,30 @@ void NeighIntegrationRecorder<Cfg>::recordDynamicRuptureFluxes() {
                "incorrect face relation count in dyn. rupture has been detected");
         assert(drMappingDevice[cell][face].side == static_cast<std::int8_t>(face) &&
                "the batched neighbor integral only visits the side of the face itself");
-        drDofs[face][faceRelation].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
-        drFluxTargets[face][faceRelation].push_back(fluxTargetOf<Cfg>(*currentLayer_, cell));
-        drGodunov[face][faceRelation].push_back(drMappingDevice[cell][face].godunov);
-        drFluxSolver[face][faceRelation].push_back(drMappingDevice[cell][face].fluxSolver);
-        drSolverBatches[face][faceRelation].add(*currentLayer_, cell);
+        drDofs[round][faceRelation].push_back(static_cast<real*>(data.template get<LTS::Dofs>()));
+        drFluxTargets[round][faceRelation].push_back(fluxTargetOf<Cfg>(*currentLayer_, cell));
+        drGodunov[round][faceRelation].push_back(drMappingDevice[cell][face].godunov);
+        drFluxSolver[round][faceRelation].push_back(drMappingDevice[cell][face].fluxSolver);
+        drSolverBatches[round][faceRelation].add(*currentLayer_, cell);
+        ++round;
       }
     }
   }
 
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+  for (std::size_t round = 0; round < Cell::NumFaces; ++round) {
     for (std::size_t faceRelation = 0; faceRelation < (*DrFaceRelations::Count); ++faceRelation) {
-      if (!drDofs[face][faceRelation].empty()) {
+      if (!drDofs[round][faceRelation].empty()) {
         const ConditionalKey key(
-            *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, faceRelation);
+            *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, round, faceRelation);
         checkKey(key);
 
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, drDofs[face][faceRelation]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::Dofs, drDofs[round][faceRelation]);
         (*currentTable_)[key].set(inner_keys::Wp::Id::FluxTarget,
-                                  drFluxTargets[face][faceRelation]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::Godunov, drGodunov[face][faceRelation]);
-        (*currentTable_)[key].set(inner_keys::Wp::Id::FluxSolver, drFluxSolver[face][faceRelation]);
-        drSolverBatches[face][faceRelation].setTo((*currentTable_)[key]);
+                                  drFluxTargets[round][faceRelation]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::Godunov, drGodunov[round][faceRelation]);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FluxSolver,
+                                  drFluxSolver[round][faceRelation]);
+        drSolverBatches[round][faceRelation].setTo((*currentTable_)[key]);
       }
     }
   }

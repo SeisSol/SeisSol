@@ -135,12 +135,21 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
   // whether a cell asks for that projection at all
   const bool fitsJumps = weightAdjustedRatio > 0.0 && sampleSet != NoSet;
 
+  const CellTimestep straightTimestep(timeStepping, Cfg::ConvergenceOrder);
+
   for (const auto& materialFile : materialFiles.files) {
     std::vector<std::vector<Material>> materials(queryGens.size());
     for (std::size_t set = 0; set < queryGens.size(); ++set) {
       seissol::initializer::MaterialParameterDB<Material> parameterDB;
       parameterDB.setMaterialVector(&materials[set]);
       parameterDB.evaluate(*models(materialFile, {"x", "y", "z"}), *queryGens[set]);
+
+      // as for the run (see initializeCellMaterial): the waves of an anelastic material travel
+      // with the moduli of the attenuation fit, which are higher than those of its file
+#pragma omp parallel for schedule(static)
+      for (std::size_t i = 0; i < materials[set].size(); ++i) {
+        materials[set][i].initialize(wavePropagation);
+      }
     }
 
     for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
@@ -249,12 +258,9 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       }
 
       const auto cellTimestep = [&](double waveSpeed) {
-        return std::min(thickness * computeCellTimestep(vertices,
-                                                        waveSpeed,
-                                                        timeStepping.cfl,
-                                                        std::numeric_limits<double>::max(),
-                                                        Cfg::ConvergenceOrder),
-                        cellMaxTimestep);
+        return std::min(
+            thickness * straightTimestep(vertices, waveSpeed, std::numeric_limits<double>::max()),
+            cellMaxTimestep);
       };
       timestep.cellTimeStepWidths[cells[i]] =
           std::min(timestep.cellTimeStepWidths[cells[i]], cellTimestep(pWaveVel * waveSpeedFactor));

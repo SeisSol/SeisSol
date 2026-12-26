@@ -139,6 +139,15 @@ void CellCluster::predict() {
   }
 }
 
+void CellCluster::beforeCorrection() {
+  // The clock is read by work after the prediction only; so it may advance to the next step
+  // already, while the stream has to wait for the neighbors anyway (on the device, with the work of
+  // the correction, see deviceCorrection()).
+  if constexpr (!isDeviceOn()) {
+    clock_.advance(stepParams().timeStepSize, streamRuntime_);
+  }
+}
+
 void CellCluster::correct() {
   assert(state_ == ActorState::Predicted);
   const auto params = stepParams();
@@ -151,9 +160,6 @@ void CellCluster::correct() {
     hostRuntime_.action({.readsNeighbors = true, .writesShared = false},
                         [this, params] { hostCorrection(params); });
   }
-
-  // the time of the cluster advances by the same step after the correction
-  clock_.advance(params.timeStepSize, streamRuntime_);
 
   if (!concurrent()) {
     streamRuntime_.wait();

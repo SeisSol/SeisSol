@@ -285,70 +285,84 @@ std::size_t ConfigBoundary<Cfg>::scratchBytes(ConfigId neighbor) {
 }
 
 template <typename Cfg>
-void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
+bool ConfigBoundary<Cfg>::hasBatchedCanonical(const recording::ConditionalTable& table,
+                                              ConfigId neighbor) const {
+  // (the traces that get evaluated first are among those that get converted)
+  return neighbors_.at(neighbor).has_value() &&
+         table.contains(configboundary::toCanonicalKey(neighbor));
+}
+
+template <typename Cfg>
+void ConfigBoundary<Cfg>::computeBatchedCanonical(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM ConfigId neighbor,
+    SEISSOL_GPU_PARAM void* stream) const {
+#ifdef ACL_DEVICE
+  dispatchConfig(neighbor, [&](auto neighborCfg) {
+    using NeighborCfg = decltype(neighborCfg);
+    if constexpr (!std::is_same_v<NeighborCfg, Cfg> && DeviceConvertible<Cfg, NeighborCfg>) {
+      computeBatchedCanonicalOf<NeighborCfg>(table, neighbors_.at(neighbor).value(), stream);
+    }
+  });
+#else
+  logError() << "No GPU implementation provided";
+#endif
+}
+
+template <typename Cfg>
+void ConfigBoundary<Cfg>::computeBatchedFromCanonical(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) const {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
+  using Kernels = generated::ConfigBoundaryKernels<Cfg>;
 
-  // into the canonical form, per configuration of the neighbors
-  for (ConfigId config = 0; config < neighbors_.size(); ++config) {
-    if (neighbors_[config].has_value()) {
-      dispatchConfig(config, [&](auto neighborCfg) {
-        using NeighborCfg = decltype(neighborCfg);
-        if constexpr (!std::is_same_v<NeighborCfg, Cfg> && DeviceConvertible<Cfg, NeighborCfg>) {
-          computeBatchedCanonical<NeighborCfg>(table, neighbors_[config].value(), runtime);
-        }
-      });
-    }
-  }
-
-  // from the canonical form
-  if constexpr (generated::ConfigBoundaryKernels<Cfg>::Device) {
-    const auto* pool = static_cast<const GlobalData<Cfg>*>(devicePools_.at(configIdOf<Cfg>()));
-    const auto key = configboundary::fromCanonicalKey();
-    if (table.contains(key)) {
-      auto& entry = table.at(key);
-      auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
-      auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
-      assert(pool != nullptr);
-      fromCanonicalTraces<Cfg>(
-          *pool,
-          const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr()),
-          traces->getDeviceDataPtr(),
-          traces->getSize(),
-          runtime);
-    }
-  }
-
-  // from the canonical forms of the coupled families, per family of the neighbors
-  if constexpr (!std::is_void_v<kernel::gpu_fromCoupledCanonical<Cfg>>) {
-    const auto* pool = static_cast<const GlobalData<Cfg>*>(devicePools_.at(configIdOf<Cfg>()));
-    for (std::size_t family = 0; family < model::FamilyCount; ++family) {
-      if (!generated::ConfigBoundaryKernels<Cfg>::CoupledDevice[family]) {
-        continue;
-      }
-      const auto key = configboundary::fromCoupledCanonicalKey(family);
-      if (table.contains(key)) {
-        auto& entry = table.at(key);
-        auto* canonical = entry.get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
-        auto* traces = entry.get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
+  const auto* pool = static_cast<const GlobalData<Cfg>*>(devicePools_.at(configIdOf<Cfg>()));
+  // from the canonical form of the family of the cells first, then from those of the coupled
+  // families: each into the traces of other faces
+  const auto keyOf = [](std::size_t part) {
+    return part == 0 ? configboundary::fromCanonicalKey()
+                     : configboundary::fromCoupledCanonicalKey(part - 1);
+  };
+  runtime.envShort(
+      1 + model::FamilyCount,
+      [&](void* stream, std::size_t part) {
+        auto& entry = table.at(keyOf(part));
+        auto* canonical =
+            entry.template get<CanonicalReal<Cfg>*>(inner_keys::Wp::Id::CanonicalTrace);
+        auto* traces = entry.template get<real*>(inner_keys::Wp::Id::FaceTraceNeighbor);
         assert(pool != nullptr);
-        kernel::gpu_fromCoupledCanonical<Cfg> krnl;
-        krnl.bindGlobals(*pool);
-        krnl.coupledCanonicalTrace(family) =
-            const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
-        if constexpr (CoupledCorrectors<Cfg>) {
-          krnl.coupledTrace(family) = traces->getDeviceDataPtr();
+        if (part == 0) {
+          if constexpr (Kernels::Device) {
+            fromCanonicalTraces<Cfg>(
+                *pool,
+                const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr()),
+                traces->getDeviceDataPtr(),
+                traces->getSize(),
+                stream);
+          }
         } else {
-          auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
-          krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
-          krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+          if constexpr (!std::is_void_v<kernel::gpu_fromCoupledCanonical<Cfg>>) {
+            const std::size_t family = part - 1;
+            kernel::gpu_fromCoupledCanonical<Cfg> krnl;
+            krnl.bindGlobals(*pool);
+            krnl.coupledCanonicalTrace(family) =
+                const_cast<const CanonicalReal<Cfg>**>(canonical->getDeviceDataPtr());
+            if constexpr (CoupledCorrectors<Cfg>) {
+              krnl.coupledTrace(family) = traces->getDeviceDataPtr();
+            } else {
+              auto* coupling = entry.template get<real*>(inner_keys::Wp::Id::Coupling);
+              krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
+              krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+            }
+            executeBatched(krnl, traces->getSize(), stream, family);
+          }
         }
-        executeBatched(krnl, traces->getSize(), runtime, family);
-      }
-    }
-  }
+      },
+      [&](std::size_t part) {
+        return (part == 0 ? Kernels::Device : Kernels::CoupledDevice[part - 1]) &&
+               table.contains(keyOf(part));
+      });
 #else
   logError() << "No GPU implementation provided";
 #endif
@@ -356,10 +370,10 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
 
 template <typename Cfg>
 template <typename NeighborCfg>
-void ConfigBoundary<Cfg>::computeBatchedCanonical(
+void ConfigBoundary<Cfg>::computeBatchedCanonicalOf(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM const Neighbor& neighbor,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) const {
+    SEISSOL_GPU_PARAM void* stream) const {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
   using NeighborReal = Real<NeighborCfg>;
@@ -378,7 +392,7 @@ void ConfigBoundary<Cfg>::computeBatchedCanonical(
                                 const_cast<const NeighborReal**>(derivatives->getDeviceDataPtr()),
                                 traces->getDeviceDataPtr(),
                                 traces->getSize(),
-                                runtime);
+                                stream);
     }
   }
 
@@ -394,7 +408,7 @@ void ConfigBoundary<Cfg>::computeBatchedCanonical(
                                    const_cast<const NeighborReal**>(traces->getDeviceDataPtr()),
                                    canonical->getDeviceDataPtr(),
                                    traces->getSize(),
-                                   runtime);
+                                   stream);
   }
 #endif
 }

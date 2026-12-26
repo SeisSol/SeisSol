@@ -45,6 +45,11 @@ class ClusterClock {
   void advance(double timeStepSize, parallel::runtime::StreamRuntime& runtime);
 
   /**
+   * The same on a stream of the device (e.g. a branch of a graph).
+   */
+  void advanceOnStream(double timeStepSize, void* stream);
+
+  /**
    * Releases the memory of the clock; needs to happen before the device is finalized.
    */
   void dispose();

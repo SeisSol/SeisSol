@@ -26,11 +26,11 @@ AsyncIO::AsyncIO(utils::Env& env)
 
 bool AsyncIO::initDispatcher(const parallel::Pinning& pinning) {
   // where an executor computes as well, the thread that coordinates the output of its node goes
-  // where the computation leaves room
-  const auto freeCpus = pinning.getFreeCPUsMask();
-  const bool roomLeft = !parallel::Pinning::freeCPUsMaskEmpty(freeCpus);
+  // where the computation leaves room, and away from the threads that write
+  const bool roomLeft = !parallel::Pinning::freeCPUsMaskEmpty(pinning.getFreeCPUsMask());
+  const auto collectorCpus = pinning.getCollectorCPUMask();
   if (roomLeft) {
-    setAffinity(freeCpus);
+    setAffinity(collectorCpus);
   }
 
   // AUTO writes asynchronously where every rank leaves CPUs free for the threads of the output, as

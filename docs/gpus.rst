@@ -115,6 +115,8 @@ The following device-specific environment variable is supported right now:
 
 - ``SEISSOL_DEVICE_LOOP_STATISTICS``
 
+- ``SEISSOL_KEEP_DERIVATIVES``
+
 ``SEISSOL_USM`` specifies if the data buffers are allocated using unified/managed (i.e. CPU-accessible) memory,
 or GPU memory. It is off by default, also on systems whose GPU shares its memory with the CPU,
 like the Grace Hopper and Grace Blackwell Superchips, or APUs like the MI300A:
@@ -142,6 +144,24 @@ found Level Zero at build time, else where it is built with ``ENABLE_PROFILING_M
 profiling tags, as Intel GPUs with oneAPI; otherwise, the time of the kernels is not known, and the summary says so).
 On by default; each timed loop costs two records of events.
 ``SEISSOL_DEVICE_LOOP_STATISTICS=0`` leaves the work on the GPU out of the statistics.
+
+``SEISSOL_KEEP_DERIVATIVES`` decides which cells write out the time derivatives that the predictor computes. By default
+(``off``), all of them do. Few of these derivatives are read afterwards: those of the cells with a neighbor of a smaller
+time step, at a fault, or at a free surface with gravity (see :ref:`face-traces`). The kernel can keep those of the other
+cells for itself, which spares the memory their traffic; but where a layer has cells of both kinds, that takes a launch of
+its own. The setting is the number of cells of a layer from which on they get it: ``<n>`` for all configurations, or
+``auto`` for a measurement before the mesh is read. There, the proxy times the local kernels (the predictor, the volume and
+the local flux) of 32768 cells for each configuration, once with all of them writing their derivatives and once with all of
+them keeping them, and those of 64 cells for the time of a launch; the median over the ranks counts. The cells get a launch
+if they save four times what it takes; and no layer keeps derivatives if the kernel that does is not the faster one. The log
+reports the outcome, and the results of a run are the same either way.
+
+What there is to gain depends on the bandwidth of the memory, and on what else runs on the device: with the derivatives
+kept, the local kernels of some ten thousand cells take 20 to 35 percent less time on an RTX 5070 Laptop GPU, but at most 15
+percent less on a B200 (and more at order 6). Next to other time clusters, the additional launch also waits for their
+kernels, which can cost more than it saves: a run of 89 million cells in several orders on 128 B200 took 7 to 13 percent
+longer. So we recommend trying it on GPUs with little bandwidth and with few time clusters per GPU. It needs TensorForge,
+and the elastic, the acoustic, or the anisotropic medium.
 
 ``SEISSOL_TRANSFER_MODE`` (or its alias ``SEISSOL_PREFERRED_MPI_DATA_TRANSFER_MODE``)
 specifies how to exchange GPU buffers between processes.

@@ -12,7 +12,6 @@
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Instrumentation.h"
-#include "Core/Common/Iterator.h"
 #include "Core/Common/Json.h"
 #include "Core/Common/Typedefs.h"
 #include "Core/Common/Unit.h"
@@ -347,52 +346,48 @@ void TimeManager::addClusters(const initializer::ClusterLayout& clusterLayout,
       std::make_unique<HaloTransportFactory>(dataTransferMode, usePersistentMpi(run_.env()));
   // what the test of the halo exchange before the time stepping goes through
   std::vector<CheckedTransport> checkedTransports;
-  for (const auto& layer : ltsStorage.leaves(Ghost | Interior)) {
+  for (const auto& exchange : haloStructure) {
+    // one for the copy layers of all configurations, as they share the messages
+    const auto local = exchange.localCluster;
+    const auto remote = exchange.remoteCluster;
+    assert(remote + 1 >= local);
+    assert(remote < std::min(local + 2, clusterLayout.globalClusterCount));
 
-    const auto displayName = "copy-" + std::to_string(layer.getIdentifier().lts);
+    const auto localName = "copy-" + std::to_string(local);
+    const auto remoteName = "ghost-" + std::to_string(remote);
 
-    for (const auto [i, halo] : common::enumerate(haloStructure.at(layer.id()))) {
+    auto transport = haloTransports_->create(exchange.regions);
+    auto description = localName;
+    description.append(" and ").append(remoteName);
+    checkedTransports.push_back({.transport = &transport->dataTransport(),
+                                 .regions = &exchange.regions,
+                                 .description = std::move(description)});
+    auto& ghostCluster = *ghostClusters.emplace_back(
+        std::make_unique<GhostCluster>(clusterLayout.timestepRate(remote),
+                                       clusterLayout.clusterRate(remote),
+                                       localName,
+                                       remoteName,
+                                       exchange.regions,
+                                       std::move(transport)));
 
-      const bool hasNeighborRegions = !halo.copy.empty() || !halo.ghost.empty();
-      const auto other = ltsStorage.getColorMap().argument(i);
-
-      if (hasNeighborRegions) {
-
-        assert(other.halo == HaloType::Ghost);
-        assert(other.lts + 1 >= layer.getIdentifier().lts);
-        assert(other.lts <
-               std::min(layer.getIdentifier().lts + 2, clusterLayout.globalClusterCount));
-
-        const auto otherTimeStepSize = clusterLayout.timestepRate(other.lts);
-        const auto otherTimeStepRate = clusterLayout.clusterRate(other.lts);
-
-        const auto otherDisplayName = "ghost-" + std::to_string(other.lts);
-
-        const auto& regions = haloStructure.at(layer.id()).at(i);
-        auto transport = haloTransports_->create(regions);
-        auto description = displayName;
-        description.append(" and ").append(otherDisplayName);
-        checkedTransports.push_back({.transport = &transport->dataTransport(),
-                                     .regions = &regions,
-                                     .description = std::move(description)});
-        ghostClusters.push_back(std::make_unique<GhostCluster>(otherTimeStepSize,
-                                                               otherTimeStepRate,
-                                                               displayName,
-                                                               otherDisplayName,
-                                                               regions,
-                                                               std::move(transport)));
-
-        // Connect with previous copy layer.
-        ghostClusters.back()->connect(*cellClusterBackmap[layer.id()]);
-        connected[layer.id()][i] = true;
-
-        // the faces that read ghost cells read those of their own time cluster
-        if (other.lts == layer.getIdentifier().lts) {
-          for (auto* faceCluster : ghostReaders[layer.id()]) {
-            faceCluster->observe(*ghostClusters.back());
+    // the faces that read ghost cells read those of their own time cluster
+    std::vector<FaceCluster*> readers;
+    for (const auto copyLayer : exchange.copyLayers) {
+      ghostCluster.connect(*cellClusterBackmap[copyLayer]);
+      for (const auto ghostLayer : exchange.ghostLayers) {
+        connected[copyLayer][ghostLayer] = true;
+      }
+      if (remote == local) {
+        for (auto* reader : ghostReaders[copyLayer]) {
+          // (one between two configurations can read ghost cells next to either)
+          if (std::ranges::find(readers, reader) == readers.end()) {
+            readers.push_back(reader);
           }
         }
       }
+    }
+    for (auto* reader : readers) {
+      reader->observe(ghostCluster);
     }
   }
 

@@ -15,6 +15,7 @@
 #include "Core/TimeStepping/Halo/HaloCheck.h"
 #include "Core/TimeStepping/Halo/HaloCommunication.h"
 #include "Core/TimeStepping/Halo/Mpi/MpiHaloTransport.h"
+#include "Core/TimeStepping/Halo/Mpi/MpiRequestPool.h"
 
 #include <algorithm>
 #include <array>
@@ -51,7 +52,8 @@ inline solver::HaloCheckResult checkRing(bool persistent, bool oneMore) {
   regions.ghost.emplace_back(ghostF64.data(), SizeF64, RealType::F64, left, 0);
   regions.ghost.emplace_back(ghostF32.data(), ghostF32.size(), RealType::F32, right, 1);
 
-  solver::MpiHaloTransport transport(regions, persistent);
+  solver::MpiRequestPool requests;
+  solver::MpiHaloTransport transport(regions, persistent, requests);
   const auto result = solver::checkHaloExchange(
       {{.transport = &transport, .regions = &regions, .description = "the ring"}},
       rank,

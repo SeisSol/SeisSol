@@ -43,7 +43,8 @@ constexpr solver::StepParams Step{.time = 0,
                                   .timeStepSize = Timestep,
                                   .subTimeStart = 0,
                                   .neighborTimeStepSize = Timestep,
-                                  .resetBuffers = true};
+                                  .resetBuffers = true,
+                                  .recurring = true};
 
 /**
  * The data the loops of the proxy run on, in the configuration `Cfg`: an interior layer of cells

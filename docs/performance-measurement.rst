@@ -372,7 +372,7 @@ Energy of a run
 
 Where the nodes of a run have energy sensors that their users can read, SeisSol counts the energy of the run: the
 first rank of every node reads the sensors of the node, at every stage of the initialization and at the end of every
-epoch. The energy counters sum them per part of a node:
+epoch that is long enough for it. The energy counters sum them per part of a node:
 
 * ``nodeEnergy``: the whole node, as the HPE Cray power management counters (``/sys/cray/pm_counters``) count it;
 * ``cpuEnergy`` and ``memoryEnergy``: its CPUs and their memory, from the same counters, else from RAPL, else, for the
@@ -403,6 +403,11 @@ counters ten times a second, so that the energy of a short stage or epoch has an
 its ends: let ``EpochInterval`` make the epochs some seconds long (see :ref:`energy-probe` for how often the sensors
 of a machine update). A part whose sensors share a clock, as those of the HPE Cray counters do, takes its power over
 that clock, the other parts over the time of the rank.
+
+Reading the sensors takes time, too, and the run waits for the slowest node: NVML took 3 to 5 ms for each of the four
+GPUs of a GB200 node on TACC Horizon. SeisSol measures at the start how long the sensors of each part take, and reads
+them only after epochs that are at least a hundred times as long. A shorter epoch has no energy of this part in its
+table and in the log, which names the parts it concerns; the energy of the stages and of the whole run is complete.
 
 The sockets of NVIDIA Grace have power meters, not energy counters: ACPI meters in ``/sys/class/hwmon``, which name
 themselves in ``power1_oem_info``. SeisSol takes the meter of the whole CPU of each socket (``Grace Power Socket <N>``),

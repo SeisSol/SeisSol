@@ -19,19 +19,21 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
 #include <utility>
 #include <utils/logger.h>
+#include <vector>
 
 #ifdef ACL_DEVICE
 #include <Device/device.h>
 #endif
 
 namespace seissol::solver {
-void GhostCluster::sendCopyLayer(long target, const ActorEvent& after) {
-  SCOREP_USER_REGION("sendCopyLayer", SCOREP_USER_REGION_TYPE_FUNCTION)
+void GhostCluster::sendCopyLayers(long target, const std::vector<ActorEvent>& after) {
+  SCOREP_USER_REGION("sendCopyLayers", SCOREP_USER_REGION_TYPE_FUNCTION)
   assert(!sending_);
   sending_ = true;
   sendTarget_ = target;
@@ -43,8 +45,8 @@ void GhostCluster::sendCopyLayer(long target, const ActorEvent& after) {
   sentMessages_ += copyRegionCount_;
 }
 
-void GhostCluster::receiveGhostLayer(long target, const ActorEvent& after) {
-  SCOREP_USER_REGION("receiveGhostLayer", SCOREP_USER_REGION_TYPE_FUNCTION)
+void GhostCluster::receiveGhostLayers(long target, const std::vector<ActorEvent>& after) {
+  SCOREP_USER_REGION("receiveGhostLayers", SCOREP_USER_REGION_TYPE_FUNCTION)
   assert(!receiving_);
   receiving_ = true;
   receiveTarget_ = target;
@@ -70,9 +72,41 @@ long GhostCluster::finalSteps() const {
 }
 
 long GhostCluster::exchangePeriod() const {
-  // the only cluster this one follows is the copy layer
-  assert(neighbors_.size() == 1);
+  // the clusters this one follows are the copy layers of one time cluster, with the same steps
+  assert(!neighbors_.empty() && std::ranges::all_of(neighbors_, [&](const auto& copy) {
+    return copy.ct.timeStepRate == neighbors_.front().ct.timeStepRate;
+  }));
   return std::max(ct_.timeStepRate, neighbors_.front().ct.timeStepRate);
+}
+
+long GhostCluster::commonProgress(long ClusterTimes::* progress) const {
+  long common = std::numeric_limits<long>::max();
+  for (const auto& copy : neighbors_) {
+    common = std::min(common, copy.ct.*progress);
+  }
+  return common;
+}
+
+bool GhostCluster::reachesSync(long progress) const {
+  return neighbors_.front().progress->stepsUntilSync.load(std::memory_order_relaxed) <= progress;
+}
+
+std::vector<ActorEvent> GhostCluster::writesOfCopyLayers() const {
+  std::vector<ActorEvent> events;
+  events.reserve(neighbors_.size());
+  for (const auto& copy : neighbors_) {
+    events.push_back(writesOf(copy));
+  }
+  return events;
+}
+
+std::vector<ActorEvent> GhostCluster::readsOfCopyLayers() const {
+  std::vector<ActorEvent> events;
+  events.reserve(neighbors_.size());
+  for (const auto& copy : neighbors_) {
+    events.push_back(readsOf(copy));
+  }
+  return events;
 }
 
 void GhostCluster::advanceReceived(long target) {
@@ -98,7 +132,7 @@ void GhostCluster::advanceSent(long target) {
 
 void GhostCluster::publishTransportEvent() {
   if (transport_->streamOrdered()) {
-    // the copy layer waits for the exchanges on the device; the event stays reserved while this
+    // the copy layers wait for the exchanges on the device; the event stays reserved while this
     // cluster publishes it, and while anybody keeps a copy of it to wait for it later
     publishEvent(transport_->latestEvent());
   }
@@ -116,7 +150,7 @@ ActResult GhostCluster::act() {
       state_ = ActorState::Corrected;
     }
   } else {
-    // the progress of the copy layer starts the sends and receives
+    // the progress of the copy layers starts the sends and receives
     refreshNeighbors();
     startDeferred();
 
@@ -132,7 +166,7 @@ ActResult GhostCluster::act() {
     }
 
     const auto finalSteps = this->finalSteps();
-    if (!receiving_ && !sending_ && !receiveDeferred_ && !sendDeferred_ &&
+    if (!receiving_ && !sending_ && !deferredReceive_.waiting && !deferredSend_.waiting &&
         ct_.predictionsSinceLastSync >= finalSteps && ct_.stepsSinceLastSync >= finalSteps) {
       state_ = ActorState::Synced;
     }
@@ -145,61 +179,79 @@ ActResult GhostCluster::act() {
   return result;
 }
 
-void GhostCluster::startDeferred() {
-  const auto completed = []([[maybe_unused]] const ActorEvent& event) {
-#ifdef ACL_DEVICE
-    return !event || device::DeviceInstance::instance().api().isEventCompleted(event.get());
-#else
-    return true;
-#endif
-  };
-  if (sendDeferred_ && completed(deferredSendEvent_)) {
-    sendDeferred_ = false;
-    deferredSendEvent_ = ActorEvent();
-    sendCopyLayer(deferredSendTarget_);
+void GhostCluster::DeferredTransfer::defer(long newTarget, std::vector<ActorEvent> newEvents) {
+  assert(!waiting);
+  waiting = true;
+  target = newTarget;
+  events = std::move(newEvents);
+  since = Clock::now();
+  nextLook = since;
+}
+
+bool GhostCluster::DeferredTransfer::ready() {
+  if (!waiting) {
+    return false;
   }
-  if (receiveDeferred_ && completed(deferredReceiveEvent_)) {
-    receiveDeferred_ = false;
-    deferredReceiveEvent_ = ActorEvent();
-    receiveGhostLayer(deferredReceiveTarget_);
+#ifdef ACL_DEVICE
+  // Each question takes a lock of the driver that the threads which launch work need as well. So
+  // only one event gets asked in vain, and the next look comes the later, the longer the wait.
+  constexpr int LooksPerWait = 32;
+  const auto now = Clock::now();
+  if (now < nextLook) {
+    return false;
+  }
+  while (!events.empty()) {
+    const auto& event = events.back();
+    if (event && !device::DeviceInstance::instance().api().isEventCompleted(event.get())) {
+      nextLook = now + (now - since) / LooksPerWait;
+      return false;
+    }
+    events.pop_back();
+  }
+#endif
+  events.clear();
+  waiting = false;
+  return true;
+}
+
+void GhostCluster::startDeferred() {
+  if (deferredSend_.ready()) {
+    sendCopyLayers(deferredSend_.target);
+  }
+  if (deferredReceive_.ready()) {
+    receiveGhostLayers(deferredReceive_.target);
   }
 }
 
 void GhostCluster::start() {
-  receiveGhostLayer(std::min(exchangePeriod(), finalSteps()), readsOf(neighbors_.front()));
+  receiveGhostLayers(std::min(exchangePeriod(), finalSteps()), readsOfCopyLayers());
 }
 
-void GhostCluster::handleNeighborPrediction(const NeighborCluster& neighbor) {
-  // The copy layer has new data for the remote cluster once it has predicted at least up to the end
-  // of the current step of the remote cluster, and at the synchronization point.
-  const auto predictions = neighbor.ct.predictionsSinceLastSync;
-  const bool copyAtSync =
-      neighbor.progress->stepsUntilSync.load(std::memory_order_relaxed) <= predictions;
-  if (copyAtSync || predictions >= ct_.nextCorrectionSteps()) {
+void GhostCluster::handleNeighborPrediction(const NeighborCluster& /*neighbor*/) {
+  // The copy layers have new data for the remote cluster once all of them have predicted at least
+  // up to the end of the current step of the remote cluster, and at the synchronization point. The
+  // last of them to get there starts the send: none of them predicts further before that is over.
+  const auto predictions = commonProgress(&ClusterTimes::predictionsSinceLastSync);
+  if (reachesSync(predictions) || predictions >= ct_.nextCorrectionSteps()) {
     const auto rate = ct_.timeStepRate;
     const auto target = std::min((predictions + rate - 1) / rate * rate, finalSteps());
     if (transport_->streamOrdered()) {
-      // the send waits on the device until the copy layer has written the data
-      sendCopyLayer(target, writesOf(neighbor));
+      // the send waits on the device until the copy layers have written the data
+      sendCopyLayers(target, writesOfCopyLayers());
     } else if (concurrent()) {
-      assert(!sendDeferred_);
-      sendDeferred_ = true;
-      deferredSendTarget_ = target;
-      deferredSendEvent_ = writesOf(neighbor);
+      deferredSend_.defer(target, writesOfCopyLayers());
     } else {
-      sendCopyLayer(target);
+      sendCopyLayers(target);
     }
   }
 }
 
-void GhostCluster::handleNeighborCorrection(const NeighborCluster& neighbor) {
-  // The ghost layer may be overwritten once the copy layer has corrected up to the data received
-  // last, and at the synchronization point. Before a correction, the copy layer has predicted
-  // exactly as far as it has corrected afterwards.
-  const auto corrections = neighbor.ct.stepsSinceLastSync;
-  const bool copyAtSync =
-      neighbor.progress->stepsUntilSync.load(std::memory_order_relaxed) <= corrections;
-  if (!copyAtSync && corrections < ct_.predictionsSinceLastSync) {
+void GhostCluster::handleNeighborCorrection(const NeighborCluster& /*neighbor*/) {
+  // The ghost layers may be overwritten once all copy layers have corrected up to the data received
+  // last, and at the synchronization point. Before a correction, a copy layer has predicted exactly
+  // as far as it has corrected afterwards. Again, the last of them starts the receive.
+  const auto corrections = commonProgress(&ClusterTimes::stepsSinceLastSync);
+  if (!reachesSync(corrections) && corrections < ct_.predictionsSinceLastSync) {
     return;
   }
 
@@ -209,15 +261,12 @@ void GhostCluster::handleNeighborCorrection(const NeighborCluster& neighbor) {
   if (ct_.predictionsSinceLastSync < finalSteps) {
     const auto target = std::min(ct_.predictionsSinceLastSync + exchangePeriod(), finalSteps);
     if (transport_->streamOrdered()) {
-      // the receive waits on the device until the copy layer has read the last ghost data
-      receiveGhostLayer(target, readsOf(neighbor));
+      // the receive waits on the device until the copy layers have read the last ghost data
+      receiveGhostLayers(target, readsOfCopyLayers());
     } else if (concurrent()) {
-      assert(!receiveDeferred_);
-      receiveDeferred_ = true;
-      deferredReceiveTarget_ = target;
-      deferredReceiveEvent_ = readsOf(neighbor);
+      deferredReceive_.defer(target, readsOfCopyLayers());
     } else {
-      receiveGhostLayer(target);
+      receiveGhostLayers(target);
     }
   }
 }
@@ -245,14 +294,15 @@ GhostCluster::GhostCluster(double maxTimeStepSize,
 
 void GhostCluster::reset() {
   // all transfers of the previous interval have completed when this cluster synchronized
-  assert(!receiving_ && !sending_ && !receiveDeferred_ && !sendDeferred_);
+  assert(!receiving_ && !sending_ && !deferredReceive_.waiting && !deferredSend_.waiting);
   AbstractTimeCluster::reset();
 
-  // in a task graph, the exchanges wait for the work on the copy layer and on the ghost layer
-  transport_->setHostTokens(hostRuntime_.neighborToken(0), hostRuntime_.sharedToken());
+  // in a task graph, the exchanges wait for the work on the copy layers and on the ghost layers
+  transport_->setHostTokens(hostRuntime_.neighborTokens(), hostRuntime_.sharedToken());
   transport_->setTraceName(description());
 
-  // the copy layer has been reset before and published its steps until the synchronization point
+  // the copy layers have been reset before and published their steps until the synchronization
+  // point, which are the same for all of them
   const auto& copy = neighbors_.front();
   transport_->startInterval(
       {.sendRate = copy.ct.timeStepRate,
@@ -299,8 +349,8 @@ void GhostCluster::reportState() {
 
 void GhostCluster::finalize() {
   // the events may belong to pools that go away before this cluster
-  deferredSendEvent_ = ActorEvent();
-  deferredReceiveEvent_ = ActorEvent();
+  deferredSend_.events.clear();
+  deferredReceive_.events.clear();
   AbstractTimeCluster::finalize();
   transport_->finalize();
 }

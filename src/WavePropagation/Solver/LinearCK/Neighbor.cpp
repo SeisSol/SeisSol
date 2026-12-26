@@ -120,13 +120,10 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 }
 
 template <typename Cfg>
-void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
+void Neighbor<Cfg>::computeBatchedFaceCorrectors(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
-  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
-                *seissol::recording::DrFaceRelations::Count);
-
   using namespace seissol::recording;
 
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
@@ -138,21 +135,34 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
   coupledCorrector_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
     krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
   });
+#else
+  logError() << "No GPU implementation provided";
+#endif
+}
 
-  // the flux the fault supplies on its faces; the face relations of one face are different cells
+template <typename Cfg>
+void Neighbor<Cfg>::computeBatchedFaultFluxes(
+    SEISSOL_GPU_PARAM recording::ConditionalTable& table,
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+#ifdef ACL_DEVICE
+  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
+                *seissol::recording::DrFaceRelations::Count);
+
+  using namespace seissol::recording;
+
+  // the flux the fault supplies on its faces: in each round for one face of a cell at the most (see
+  // the NeighIntegrationRecorder), so its batches can run at the same time
   dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the side is the minor index here, cf. the NeighIntegrationRecorder
-    const auto keyOf = [&](std::size_t i) {
+  for (std::size_t round = 0; round < Cell::NumFaces; ++round) {
+    const auto keyOf = [&](std::size_t faceRelation) {
       return ConditionalKey(
-          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
+          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, round, faceRelation);
     };
     // only the face relations with cells get a branch, and so a node in a graph
     runtime.envMany(
-        *DrFaceRelations::PerFace,
-        [&](void* stream, size_t i) {
-          const auto faceRelation = face + Cell::NumFaces * i;
-          const ConditionalKey key = keyOf(i);
+        *DrFaceRelations::Count,
+        [&](void* stream, std::size_t faceRelation) {
+          const ConditionalKey key = keyOf(faceRelation);
 
           if (table.contains(key)) {
             auto& entry = table[key];
@@ -180,7 +190,7 @@ void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
             device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
           }
         },
-        [&](size_t i) { return table.contains(keyOf(i)); });
+        [&](std::size_t faceRelation) { return table.contains(keyOf(faceRelation)); });
   }
 
   // the weight-adjusted cells have all of their fluxes in their buffers now (WeightAdjustable)

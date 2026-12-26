@@ -37,6 +37,10 @@ class SpacetimeKernel : public Kernel<Cfg> {
 
   ~SpacetimeKernel() override = default;
 
+  /// Whether the device kernel can keep the time derivatives of a cell, for the cells that need
+  /// none (see needsDerivatives). Otherwise, it writes them out for all cells of a layer.
+  static constexpr bool KeepsDerivativesOnDevice = false;
+
   /// The data of the faces of the boundary conditions of the layer the kernel computes (see
   /// Boundary), on the host: the free surface with gravity integrates its displacement there.
   void setBoundaryFaces(const BoundaryFacesOfLayer<Cfg>& faces) { boundaryFaces_ = faces; }
@@ -96,11 +100,12 @@ class SpacetimeKernel : public Kernel<Cfg> {
                                       real* faceDerivatives) = 0;
 
   /**
-   * @brief computeFaceDerivatives for the batches the recorder noted by face, from the space-time
-   * evolution computeBatchedAder wrote (see recording::LocalIntegrationRecorder).
+   * @brief computeFaceDerivatives for the batch the recorder noted for the face, if it did (see
+   * faceDerivativesKey), from the space-time evolution computeBatchedAder wrote.
    */
   virtual void
       computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                    std::size_t face,
                                     seissol::parallel::runtime::StreamRuntime& runtime) = 0;
 
   [[nodiscard]] virtual PerformanceEstimate metrics() const = 0;

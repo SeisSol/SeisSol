@@ -491,7 +491,7 @@ void KernelBench<Cfg>::runNeighborDevice() {
   const auto timeCoeffs = kernels::timeBasis<Cfg>().integrate(0, Timestep, Timestep);
 
   kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
-      timeKernel_, timeCoeffs, dataTable, runtime_);
+      timeKernel_, timeCoeffs, dataTable, runtime_.stream());
 
   const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
   runtime_.runGraph(key, layer, [&](auto& runtime) {

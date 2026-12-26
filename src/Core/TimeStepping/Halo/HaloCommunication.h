@@ -32,7 +32,22 @@ struct RemoteClusterPair {
   std::vector<RemoteCluster> ghost;
 };
 
-using HaloCommunication = std::vector<std::vector<RemoteClusterPair>>;
+/**
+ * What a time cluster of this rank exchanges with one of the other ranks, for all configurations: a
+ * message takes what the cells of all of them write for a rank (see HaloPart).
+ */
+struct HaloExchange {
+  std::size_t localCluster{0};
+  std::size_t remoteCluster{0};
+  /// the copy layers whose cells write what goes out or read what comes in, by their color: one per
+  /// configuration, all in the time cluster `localCluster`
+  std::vector<std::size_t> copyLayers;
+  /// likewise the ghost layers, in `remoteCluster`
+  std::vector<std::size_t> ghostLayers;
+  RemoteClusterPair regions;
+};
+
+using HaloCommunication = std::vector<HaloExchange>;
 } // namespace seissol::solver
 
 #endif // SEISSOL_SRC_CORE_TIMESTEPPING_HALO_HALOCOMMUNICATION_H_

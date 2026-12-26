@@ -50,7 +50,7 @@ Performance considerations (CPU Core Pinning)
 
 To run SeisSol at full speed, it is highly recommended pinning all threads to CPU cores explicitly, even for GPU builds.
 
-On a cluster, it is advisable to leave one core free from the pinning,
+On a cluster, it is advisable to leave one core per process free from the pinning,
 so that it can be used by the MPI communication thread and the IO thread. Generally, the following variables can help:
 
 .. code-block:: bash
@@ -71,15 +71,23 @@ so that it can be used by the MPI communication thread and the IO thread. Genera
     unset KMP_AFFINITY
 
 Note that this list is non-exhaustive, and the exact variables are likely cluster-dependent.
-You will need to take special care of some masked CPUs, as SeisSol currently does not detect them automatically.
-Offline CPUs are detected automatically on Linux systems and avoided in the free CPU masks.
+On Linux systems, SeisSol detects the CPUs that are offline, or that the job may not use, and avoids them.
+
+The processes with OpenMP threads in the same NUMA domain (or, if SeisSol was built without ``NUMA_AWARE_PINNING``, all processes of a node)
+share out the free CPUs there. Of its CPUs, each process keeps the first one for the communication thread, if there are several.
+Leave at least as many cores free as there are processes: a communication thread polls all the time, and two of them on the same core
+take turns every few milliseconds, during which all processes that wait for their messages stand still.
+Two free cores per process are even better, as the IO threads then have a core of their own, too.
+If one process writes the output of its whole node (``SEISSOL_ASYNC_MODE=NODE``, which ``AUTO`` chooses for several processes per node),
+the thread that collects it runs on the second free cores of the other processes, or else, on devices, on those of the OpenMP threads.
+The beginning of the log, and the file ``*-threadPinning.csv``, show where the threads run.
 
 In case MPI and/or Slurm to not manage get the pinning correctly and the above environment variables do not help,
 you can use the environment variable ``SEISSOL_FREE_CPUS_MASK`` to explicitly specify the CPUs that can be used for communication/IO threads.
 The variable accepts a comma separated list of elements where an element can be either 1) an integer, or 2) a range of
 integers defined as ``[start, end]`` or 3) a comma separated list of integers
 surrounded by the curly brackets. The *i*-th list element describes the free cpus
-locations for the *i*-th MPI process on the node.
+locations for the *i*-th MPI process on the node. Again, the first of them is for the communication thread alone, if there are several.
 
 .. code-block:: bash
 

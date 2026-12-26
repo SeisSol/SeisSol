@@ -68,6 +68,11 @@ struct StepParams {
   /// That is the case for the first step inside each step of the neighbor, and always if there is
   /// no such neighbor.
   bool resetBuffers{true};
+
+  /// Whether the step comes again with the same sizes, and the same start within the step of the
+  /// next-larger neighbor: neither its own step nor that of the neighbor is cut off at the
+  /// synchronization time. So a graph recorded for it pays off.
+  bool recurring{false};
 };
 
 /**

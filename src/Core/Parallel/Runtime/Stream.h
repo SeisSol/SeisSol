@@ -387,6 +387,9 @@ class StreamRuntime {
     // a runtime attached to a graph without branches (see attach()) adds them to its chain
     if (building() && (parent_ == nullptr || branches_)) {
       closeOpenNode();
+      if (count > 1 && lastNodes_.empty() && dependencies_.empty()) {
+        addAnchor();
+      }
 
       // fork and join are properties of the graph here, so neither costs an event
       const auto forkDependencies = takeDependencies();
@@ -430,6 +433,26 @@ class StreamRuntime {
     } else {
       for (size_t i = 0; i < count; ++i) {
         std::invoke(handler, stream, i);
+      }
+    }
+  }
+
+  /**
+   * Runs the handler for the parts `i` with `hasWork(i)` out of `count` of some work, none of which
+   * depends on another one, and all of which are short: in a graph, as the branches of envMany().
+   * Work that runs directly is one chain, as the events around its branches would take as long as
+   * the parts; and so are the graphs with HIP, which runs further branches on further queues, and
+   * would wait longer for these.
+   */
+  template <typename F, typename P>
+  void envShort(size_t count, const F& handler, const P& hasWork) {
+    if (Backend != DeviceBackend::Hip && (building() || capturing_)) {
+      envMany(count, handler, hasWork);
+    } else {
+      for (size_t i = 0; i < count; ++i) {
+        if (std::invoke(hasWork, i)) {
+          std::invoke(handler, stream(), i);
+        }
       }
     }
   }
@@ -480,9 +503,9 @@ class StreamRuntime {
   void runGraphGeneric(device::DeviceGraphHandle& computeGraphHandle,
                        F&& handler,
                        GraphMode mode = GraphMode::Nodes) {
-    if (building()) {
-      // the work becomes part of the graph being built (e.g. that of a whole super-timestep); a
-      // graph of its own can be neither built nor captured within it
+    if (building() || capturing_) {
+      // the work becomes part of the graph being built (e.g. that of a whole super-timestep) or
+      // captured; a graph of its own can be neither built nor captured within it
       std::invoke(std::forward<F>(handler), *this);
       return;
     }
@@ -498,6 +521,9 @@ class StreamRuntime {
         std::invoke(std::forward<F>(handler), *this);
 
         closeOpenNode();
+        if (lastNodes_.size() > 1) {
+          addAnchor();
+        }
         buildGraph_.reset();
         lastNodes_.clear();
         dependencies_.clear();
@@ -776,6 +802,14 @@ class StreamRuntime {
     recordingStream_ = previousRecordingStream;
     return node;
   }
+
+  /**
+   * Adds a kernel that does nothing, as the one node the graph of an action begins or ends with
+   * instead of several branches. CUDA launches such a graph in a fraction of the time: of 16
+   * kernels next to each other, in 1 instead of 16 us on the host, and in 10 instead of 53 us on
+   * the device (GB200, CUDA 13.3); a node without work, which it leaves out, does not help.
+   */
+  void addAnchor();
 
   void beginNode(const std::vector<device::DeviceGraphNodeHandle>& dependencies, void* streamPtr) {
     device().api().graphBeginNode(buildGraph(), dependencies, streamPtr);

@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERING_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_CLUSTERING_CLUSTERING_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Geometry/FaceMap.h"
 #include "Core/Geometry/PUMLReader.h"
@@ -57,6 +58,12 @@ struct ClusteringResult {
   double wiggleFactor{1.0};
   /// Per-cell cost the clustering was scored with; also the base of the vertex weights.
   std::vector<std::uint64_t> cellCosts;
+  /// The cost of a cell of the reference configuration (vertexWeightElement), without any faces
+  /// that cost more.
+  std::uint64_t elementCost{1};
+  /// The configuration each cell computes in, and how many faces of dynamic rupture it has.
+  std::vector<ConfigId> configs;
+  std::vector<std::uint8_t> ruptureFaces;
   GlobalTimestep timesteps;
 
   [[nodiscard]] std::size_t clusterCount() const { return ratios.size() + 1; }
@@ -88,12 +95,18 @@ class Clustering {
   [[nodiscard]] const ClusteringResult& result() const { return result_; }
 
   private:
+  /// What the cells cost per time step, and what of them that depends on.
+  struct CellCosts {
+    std::vector<std::uint64_t> costs;
+    std::vector<ConfigId> configs;
+    std::vector<std::uint8_t> ruptureFaces;
+  };
+
   /// The cost of every cell per time step: of an element of its configuration, of its faces that
   /// cost more, and what a weight-adjusted cell (as `timesteps` says it is) adds.
-  [[nodiscard]] std::vector<std::uint64_t>
-      computeCostsPerTimestep(const geometry::PumlMesh& mesh,
-                              const geometry::PumlCellArrays& arrays,
-                              const GlobalTimestep& timesteps) const;
+  [[nodiscard]] CellCosts computeCostsPerTimestep(const geometry::PumlMesh& mesh,
+                                                  const geometry::PumlCellArrays& arrays,
+                                                  const GlobalTimestep& timesteps) const;
 
   parameters::RunConfigs runConfigs_;
   parameters::LtsParameters lts_;

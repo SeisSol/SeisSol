@@ -234,29 +234,36 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     const auto computeGraphKey = initializer::GraphKey(graphType, timestep);
     auto& table = layerData.getConditionalTable();
 
-    const auto [timePoints, timeWeights] =
-        seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
-
-    const auto pointsCollocate = seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep);
-    const auto frictionTime =
-        seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints);
-    configBoundary_.setStep(timePoints, timeWeights, timestep);
-
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
     const bool onDevice = frictionOnDevice();
-    // (a lambda cannot capture the structured binding before C++20)
-    const double* frictionWeights = timeWeights.data();
+    // (the points in time and their weights are part of the graph: a replay does not need them)
+    const auto quadrature = [&] {
+      auto rule = seissol::quadrature::shiftedGaussLegendre(Cfg::ConvergenceOrder, 0, timestep);
+      configBoundary_.setStep(rule.first, rule.second, timestep);
+      return rule;
+    };
+    const auto evaluateFriction = [&] {
+      const auto [timePoints, timeWeights] = quadrature();
+      frictionSolver_->evaluate(
+          params.time,
+          seissol::dr::friction_law::FrictionSolver::computeDeltaT<Cfg>(timePoints),
+          timeWeights.data(),
+          streamRuntime_);
+    };
 
     streamRuntime_.runGraph(
         computeGraphKey,
         layerData,
         [&](seissol::parallel::runtime::StreamRuntime& /*streamRuntime*/) {
+          const auto [timePoints, timeWeights] = quadrature();
           dynamicRuptureKernel_.batchedSpaceTimeInterpolation(
-              table, pointsCollocate, streamRuntime_);
+              table,
+              seissol::kernels::timeBasis<Cfg>().collocate(timePoints, timestep),
+              streamRuntime_);
           configBoundary_.interpolateBatched(table, streamRuntime_);
           if (onDevice) {
-            frictionSolver_->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
+            evaluateFriction();
             configBoundary_.imposeBatched(table, streamRuntime_);
           }
         },
@@ -270,7 +277,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
       layerData.varSynchronizeTo<DynamicRupture::QInterpolatedMinus>(
           initializer::AllocationPlace::Host, streamRuntime_.stream());
       streamRuntime_.wait();
-      frictionSolver_->evaluate(params.time, frictionTime, timeWeights.data(), streamRuntime_);
+      evaluateFriction();
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverMinus>(
           initializer::AllocationPlace::Device, streamRuntime_.stream());
       layerData.varSynchronizeTo<DynamicRupture::FluxSolverPlus>(
@@ -421,6 +428,15 @@ bool DynamicRuptureCluster<Cfg>::hostWork() const {
 }
 
 template <typename Cfg>
+bool DynamicRuptureCluster<Cfg>::samplesOutputs() const {
+  // (what gets decided at run time may happen in any step)
+  return FaceCluster::samplesOutputs() ||
+         (runTimeOutputs_ && std::ranges::any_of(pickpoints_, [&](const auto& slot) {
+            return slot.output->hasReceivers(layerData_->id());
+          }));
+}
+
+template <typename Cfg>
 bool DynamicRuptureCluster<Cfg>::outputsAhead(long steps) const {
   if (layerData_->size() == 0 || runTimeOutputs_) {
     return false;
@@ -469,7 +485,6 @@ template <typename Cfg>
 void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
   deviceLoops_.collect();
   if (layerData_->size() == 0) {
-    clock_.advance(params.timeStepSize, streamRuntime_);
     return;
   }
 
@@ -491,12 +506,16 @@ void DynamicRuptureCluster<Cfg>::interact(const StepParams& params) {
                         });
   }
 
-  // the time of the cluster advances by the same step after the interaction
-  clock_.advance(params.timeStepSize, streamRuntime_);
-
   if (!concurrent()) {
     streamRuntime_.wait();
   }
+}
+
+template <typename Cfg>
+void DynamicRuptureCluster<Cfg>::afterCorrection() {
+  // the time of the cluster advances by the same step after the interaction; the cells next to the
+  // faces need not wait for that
+  clock_.advance(stepParams().timeStepSize, streamRuntime_);
 }
 
 template <typename Cfg>

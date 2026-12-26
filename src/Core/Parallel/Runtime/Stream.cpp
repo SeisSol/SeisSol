@@ -7,6 +7,7 @@
 #include "Stream.h"
 
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/Typedefs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,8 @@
 #include <vector>
 
 #ifdef ACL_DEVICE
+#include "Core/Parallel/DeviceAux/AnchorAux.h"
+
 #include <Device/device.h>
 #endif
 
@@ -233,5 +236,14 @@ ManagedStream::~ManagedStream() {
   }
 #endif
 }
+
+#ifdef ACL_DEVICE
+void StreamRuntime::addAnchor() {
+  if (Backend == DeviceBackend::Cuda && parent_ == nullptr && children_.empty()) {
+    lastNodes_ = {
+        addNode(takeDependencies(), ownStream(), seissol::kernels::device::aux::anchor::launch)};
+  }
+}
+#endif
 
 } // namespace seissol::parallel::runtime

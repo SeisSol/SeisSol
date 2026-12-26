@@ -104,6 +104,7 @@ class Spacetime : public SpacetimeKernel<Cfg> {
                               std::size_t face,
                               real* faceDerivatives) override;
   void computeBatchedFaceDerivatives(recording::ConditionalTable& dataTable,
+                                     std::size_t face,
                                      seissol::parallel::runtime::StreamRuntime& runtime) override;
 
   [[nodiscard]] PerformanceEstimate metrics() const override;
@@ -143,7 +144,7 @@ class Time : public TimeKernel<Cfg> {
                             const real** faceDerivatives,
                             real** faceTraces,
                             std::size_t numElements,
-                            seissol::parallel::runtime::StreamRuntime& runtime) override;
+                            void* stream) override;
   [[nodiscard]] PerformanceEstimate metrics() const override;
 };
 

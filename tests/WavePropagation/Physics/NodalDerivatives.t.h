@@ -39,6 +39,7 @@
 #include "GeneratedCode/tensor.h"
 #include "MaterialBuilders.h"
 #include "TestConfigs.h"
+#include "TestHelper.h"
 #include "VolumeTerm.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -53,7 +54,9 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <type_traits>
 #include <utility>
@@ -231,7 +234,33 @@ void compareChain(const std::vector<MaterialT>& materials,
   // where the build forms the volume term of the corrector in the chain, the chain writes it too
   kernels::LocalTmp<Cfg> tmp(0.0);
   bindVolumeFused(krnl, tmp);
-  krnl.execute();
+  // the member that writes the derivatives out
+  krnl.execute(0);
+
+  // the other one keeps them, and leaves the same time integral and the same volume term
+  alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> integratedAlone{};
+  kernels::LocalTmp<Cfg> tmpAlone(0.0);
+  for (std::size_t k = 1; k < Derivatives; ++k) {
+    krnl.dQ(k) = nullptr;
+  }
+  krnl.I = integratedAlone.data();
+  bindVolumeFused(krnl, tmpAlone);
+  krnl.execute(1);
+  const auto checkSame = [](const real* values, const real* wanted, std::size_t count) {
+    double scale = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+      scale = std::max(scale, std::abs(static_cast<double>(wanted[i])));
+    }
+    REQUIRE(scale > 0);
+    for (std::size_t i = 0; i < count; ++i) {
+      REQUIRE(values[i] ==
+              AbsApprox(wanted[i]).delta(scale * 100 * std::numeric_limits<real>::epsilon()));
+    }
+  };
+  checkSame(integratedAlone.data(), integrated.data(), integrated.size());
+  if constexpr (volumeterm::TakesVolumeFused<DerivativeT>::value) {
+    checkSame(tmpAlone.volumeFused, tmp.volumeFused, tensor::volumeFused<Cfg>::size());
+  }
 
   // Where the operator is one per cell, that volume term is the strong form, the time integral of
   // the time derivative: the derivatives from the first on, each with the Taylor weight of the one
