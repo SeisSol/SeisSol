@@ -33,12 +33,14 @@ from kernel_values import (
 SIMULATIONS = 2
 
 
-@pytest.fixture(scope="module")
-def kernels(tmp_path_factory):
+@pytest.fixture(scope="module", params=["dubiner", "bernstein"])
+def kernels(request, tmp_path_factory):
     """The kernels of each configuration by their names, for one simulation and for
-    several."""
+    several. The Bernstein basis takes ways of its own (ADERDGBase.factorsLift)."""
     return tuple(
-        generated_kernels(tmp_path_factory.mktemp("kernels"), simulations)
+        generated_kernels(
+            tmp_path_factory.mktemp("kernels"), simulations, basis=request.param
+        )
         for simulations in (1, SIMULATIONS)
     )
 

@@ -77,8 +77,12 @@ Where the flux is one matrix per side -- in the configurations a run names, whos
 material is constant in every cell -- the corrector applies the one of the cell's own
 side to the jump of the two traces, :math:`(t_O - R\,t_N)\,A^+`: in the strong form,
 the matrices of the two sides are each other's negated (``toCorrectorForm``). The lift
-goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. A face without a neighbour
-reads the trace of zeros as the neighbour's.
+goes through ``traceLift``, :math:`\mathrm{rDivM}(i)\,M_2`. In the Bernstein basis
+(``BASIS=bernstein``), this matrix is a product of sparse ones (Chan and Warburton 2017):
+the modes of a cell lie in layers over the face, and what is lifted into one of them
+follows from the layer below with three entries per row. The device takes these factors
+(``factorsLift``), a CPU the one matrix. A face without a neighbour reads the trace of
+zeros as the neighbour's.
 
 One part of a flux is not in that jump: what a skin between two poroelastic cells
 (``interface_conductance``, see :doc:`physical-models`) keeps back of the filtration
