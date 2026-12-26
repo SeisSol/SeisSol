@@ -37,8 +37,8 @@ namespace writer {
 
 /// The energies of a run: at every interval, it sums up those of the cells and of the features
 /// (EnergyContribution) over all ranks, writes them to `<prefix>-energy.csv`, and prints them if
-/// asked to; a feature may stop the run there. The energies of the volume are zero in the outputs
-/// that skip them (see EnergyOutputParameters::computeVolumeEnergiesEveryOutput).
+/// asked to; a feature may stop the run there. The outputs that skip the energies of the volume
+/// have no rows for them (see EnergyOutputParameters::computeVolumeEnergiesEveryOutput).
 class EnergyOutput : public Module {
   public:
   /// The energies of the cells `newStorage` of the mesh `newMeshReader`, and those that the

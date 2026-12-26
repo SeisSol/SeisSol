@@ -48,6 +48,9 @@ struct EnergyDescriptor {
   std::string_view groupLabel;
   /// This member's name in the percentage list. Omitted for single-member groups.
   std::string_view shortLabel;
+  /// Whether every energy output computes it, also one that skips the energies of the volume (see
+  /// EnergyOutputParameters::computeVolumeEnergiesEveryOutput).
+  bool everyOutput = false;
 };
 
 namespace detail {

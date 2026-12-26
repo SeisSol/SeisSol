@@ -92,4 +92,14 @@ std::vector<double>& EnergiesStorage::values() { return values_; }
 
 void EnergiesStorage::reset() { std::ranges::fill(values_, 0); }
 
+std::vector<std::size_t> EnergiesStorage::computed(bool volume) const {
+  std::vector<std::size_t> handles;
+  for (std::size_t handle = 0; handle < descriptors_.size(); ++handle) {
+    if (volume || descriptors_[handle].everyOutput) {
+      handles.push_back(handle);
+    }
+  }
+  return handles;
+}
+
 } // namespace seissol::writer
