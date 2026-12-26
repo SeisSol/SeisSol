@@ -72,6 +72,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   transportPrototype_.bindGlobals(*global.onHost);
   derivativePrototype_.bindGlobals(*global.onHost);
   stepPrototype_.bindGlobals(*global.onHost);
+  pointStepPrototype_.bindGlobals(*global.onHost);
   faceDerivativesPrototype_.bindGlobals(*global.onHost);
 
 #ifdef ACL_DEVICE
@@ -79,6 +80,7 @@ void Spacetime<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
   deviceTransportPrototype_.bindGlobals(*global.onDevice);
   deviceDerivativePrototype_.bindGlobals(*global.onDevice);
   deviceStepPrototype_.bindGlobals(*global.onDevice);
+  devicePointStepPrototype_.bindGlobals(*global.onDevice);
   deviceFaceDerivativesPrototype_.bindGlobals(*global.onDevice);
 #endif
 }
@@ -163,43 +165,56 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   // Everything nonlinear, in one kernel. Where it samples is a question about the step rather
   // than about this cell, so the rule comes with the step (CompoundStep): the nodes, their
   // weights, and the coefficients that evaluate the expansions at each of them.
-  kernel::damageStep<Cfg> step = stepPrototype_;
-  step.dQ(0) = data.template get<LTS::Dofs>();
-  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    step.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
-    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-      step.evaluate(q, i) = quadrature.coefficients[q].state[i];
+  const auto runStep = [&](auto step) {
+    step.dQ(0) = data.template get<LTS::Dofs>();
+    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+      step.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
     }
-    step.weight(q) = quadrature.weights[q];
-  }
-  // How far the internal variables have traveled by each node follows from where the nodes are,
-  // which the kernel knows; how wide the step those nodes span is, it does not.
-  step.stepWidth = timeStepWidth;
+    for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
+      for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+        step.evaluate(q, i) = quadrature.coefficients[q].state[i];
+      }
+      step.weight(q) = quadrature.weights[q];
+    }
+    // How far the internal variables have traveled by each node follows from where the nodes are,
+    // which the kernel knows; how wide the step those nodes span is, it does not.
+    step.stepWidth = timeStepWidth;
 
-  step.I = timeIntegrated;
-  step.sourceI = tmp.sourceIntegral;
-  if constexpr (requires { step.epsInit; }) {
-    step.epsInit = local.epsInit;
-  }
-  // where the material varies inside the cell, the response reads it per point (NodalParameters)
-  if constexpr (requires { step.materialParametersNodal; }) {
-    step.materialParametersNodal = local.parametersNodal;
-    step.epsInitNodal = local.epsInitNodal;
-  }
+    step.I = timeIntegrated;
+    step.sourceI = tmp.sourceIntegral;
+    // where every node stops on its own, what it holds beyond the polynomials
+    if constexpr (requires { step.internalDeviation; }) {
+      step.internalDeviation = data.template get<LTS::InternalDeviation>();
+      step.deviationI = tmp.deviationIntegral;
+    }
+    if constexpr (requires { step.epsInit; }) {
+      step.epsInit = local.epsInit;
+    }
+    // where the material varies inside the cell, the response reads it per point (NodalParameters)
+    if constexpr (requires { step.materialParametersNodal; }) {
+      step.materialParametersNodal = local.parametersNodal;
+      step.epsInitNodal = local.epsInitNodal;
+    }
 
-  // The expansion of what the cell carries beyond its state sits behind the expansion of the
-  // state, in the same buffer: both are what a neighbour on a coarser cluster reads (through the
-  // traces of computeFaceDerivatives), and both are written here.
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    step.transportDer(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                           yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-  }
+    // The expansion of what the cell carries beyond its state sits behind the expansion of the
+    // state, in the same buffer: both are what a neighbour on a coarser cluster reads (through the
+    // traces of computeFaceDerivatives), and both are written here.
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
+      step.transportDer(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+                             yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
+    }
 
-  step.materialParameters = local.parameters;
-  step.invariantFloor = invariantFloor<real>();
-  step.execute();
+    step.materialParameters = local.parameters;
+    step.invariantFloor = invariantFloor<real>();
+    step.execute();
+  };
+  // (there is a kernel for either rule for what stops growing at the bound of the damage, see
+  // DamageStop)
+  if (local.stopsAtPoints) {
+    runStep(pointStepPrototype_);
+  } else {
+    runStep(stepPrototype_);
+  }
 }
 
 template <typename Cfg>
@@ -238,12 +253,17 @@ void Spacetime<Cfg>::computeBatchedAder(
 
   kernel::gpu_damageTransport<Cfg> assemble = deviceTransportPrototype_;
   kernel::gpu_derivative<Cfg> derivative = deviceDerivativePrototype_;
-  kernel::gpu_damageStep<Cfg> step = deviceStepPrototype_;
   assemble.numElements = numElements;
   derivative.numElements = numElements;
-  step.numElements = numElements;
 
-  const auto maxTmpMem = yateto::getMaxTmpMemRequired(assemble, derivative, step);
+  // which rule the cells follow for what stops growing at the bound of the damage (DamageStop)
+  auto* deviation = entry.get<real*>(inner_keys::Wp::Id::InternalDeviation);
+  const bool stopsAtPoints = deviation != nullptr;
+
+  const auto maxTmpMem =
+      std::max(yateto::getMaxTmpMemRequired(assemble, derivative),
+               stopsAtPoints ? yateto::getMaxTmpMemRequired(devicePointStepPrototype_)
+                             : yateto::getMaxTmpMemRequired(deviceStepPrototype_));
   auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));
 
   // What the recursion transports by, at the cell mean of this step, from the geometry the cell
@@ -317,48 +337,60 @@ void Spacetime<Cfg>::computeBatchedAder(
   // Everything nonlinear, with the rule the step samples with (CompoundStep), as on the host.
   const auto& quadrature = coeffs.quadrature;
   assert(quadrature.nodes.size() == stepNodes<Cfg>());
-  for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
-    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-      step.evaluate(q, i) = quadrature.coefficients[q].state[i];
+  const auto runStep = [&](auto step) {
+    step.numElements = numElements;
+    for (std::size_t q = 0; q < quadrature.nodes.size(); ++q) {
+      for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
+        step.evaluate(q, i) = quadrature.coefficients[q].state[i];
+      }
+      step.weight(q) = quadrature.weights[q];
     }
-    step.weight(q) = quadrature.weights[q];
+    step.stepWidth = timeStepWidth;
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+      step.dQ(i) = const_cast<const real**>(derivativesPtrs);
+      step.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
+    }
+    // the expansion of what the cell carries beyond its state, behind the one of the state in the
+    // same buffer, as on the host
+    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
+      step.transportDer(i) = derivativesPtrs;
+      step.extraOffset_transportDer(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>() +
+                                         yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
+    }
+    step.I = pointers(inner_keys::Wp::Id::Idofs);
+    step.sourceI = pointers(inner_keys::Wp::Id::SourceIntegral);
+    if constexpr (requires { step.internalDeviation; }) {
+      step.internalDeviation = const_cast<const real**>(deviation->getDeviceDataPtr());
+      step.deviationI = pointers(inner_keys::Wp::Id::DeviationIntegral);
+    }
+    if constexpr (requires { step.epsInit; }) {
+      step.epsInit = localIntegrationPtrs;
+      step.extraOffset_epsInit = EpsInitOffset / sizeof(real);
+    }
+    if constexpr (requires { step.materialParametersNodal; }) {
+      constexpr auto NodalOffset =
+          SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
+      constexpr auto EpsInitNodalOffset =
+          SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
+      static_assert(NodalOffset % sizeof(real) == 0 && EpsInitNodalOffset % sizeof(real) == 0,
+                    "The material per point has to sit on a multiple of a real in the local data.");
+      step.materialParametersNodal = localIntegrationPtrs;
+      step.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
+      step.epsInitNodal = localIntegrationPtrs;
+      step.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
+    }
+    step.materialParameters = localIntegrationPtrs;
+    step.extraOffset_materialParameters = ParametersOffset / sizeof(real);
+    step.invariantFloor = invariantFloor<real>();
+    step.linearAllocator.initialize(tmpMem.get());
+    step.streamPtr = runtime.stream();
+    step.execute();
+  };
+  if (stopsAtPoints) {
+    runStep(devicePointStepPrototype_);
+  } else {
+    runStep(deviceStepPrototype_);
   }
-  step.stepWidth = timeStepWidth;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    step.dQ(i) = const_cast<const real**>(derivativesPtrs);
-    step.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  // the expansion of what the cell carries beyond its state, behind the one of the state in the
-  // same buffer, as on the host
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::transportDer<Cfg>>(); ++i) {
-    step.transportDer(i) = derivativesPtrs;
-    step.extraOffset_transportDer(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>() +
-                                       yateto::computeFamilySize<tensor::transportDer<Cfg>>(1, i);
-  }
-  step.I = pointers(inner_keys::Wp::Id::Idofs);
-  step.sourceI = pointers(inner_keys::Wp::Id::SourceIntegral);
-  if constexpr (requires { step.epsInit; }) {
-    step.epsInit = localIntegrationPtrs;
-    step.extraOffset_epsInit = EpsInitOffset / sizeof(real);
-  }
-  if constexpr (requires { step.materialParametersNodal; }) {
-    constexpr auto NodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, parametersNodal);
-    constexpr auto EpsInitNodalOffset =
-        SpecificOffset + offsetof(NonLinearLocalData<Cfg>, epsInitNodal);
-    static_assert(NodalOffset % sizeof(real) == 0 && EpsInitNodalOffset % sizeof(real) == 0,
-                  "The material per point has to sit on a multiple of a real in the local data.");
-    step.materialParametersNodal = localIntegrationPtrs;
-    step.extraOffset_materialParametersNodal = NodalOffset / sizeof(real);
-    step.epsInitNodal = localIntegrationPtrs;
-    step.extraOffset_epsInitNodal = EpsInitNodalOffset / sizeof(real);
-  }
-  step.materialParameters = localIntegrationPtrs;
-  step.extraOffset_materialParameters = ParametersOffset / sizeof(real);
-  step.invariantFloor = invariantFloor<real>();
-  step.linearAllocator.initialize(tmpMem.get());
-  step.streamPtr = runtime.stream();
-  step.execute();
 #else
   logError() << "No GPU implementation provided";
 #endif
@@ -425,6 +457,7 @@ PerformanceEstimate Spacetime<Cfg>::faceDerivativesMetrics() const {
 template <typename Cfg>
 PerformanceEstimate Spacetime<Cfg>::metrics() const {
   auto estimate = PerformanceEstimate::fromKernel<kernel::derivative<Cfg>>();
+  // (of the cells that stop as a whole, the default)
   estimate += PerformanceEstimate::fromKernel<kernel::damageStep<Cfg>>();
   estimate += PerformanceEstimate::fromKernel<kernel::damageTransport<Cfg>>();
 

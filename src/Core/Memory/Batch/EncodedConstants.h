@@ -161,6 +161,12 @@ struct Wp {
     static constexpr BatchVariable<TransportTag> Transport{};
     struct SourceIntegralTag {};
     static constexpr BatchVariable<SourceIntegralTag> SourceIntegral{};
+    // what the points of a cell hold of its internal variables beyond the polynomials of the cell,
+    // and what that gains in the step
+    struct InternalDeviationTag {};
+    static constexpr BatchVariable<InternalDeviationTag> InternalDeviation{};
+    struct DeviationIntegralTag {};
+    static constexpr BatchVariable<DeviationIntegralTag> DeviationIntegral{};
   };
 };
 

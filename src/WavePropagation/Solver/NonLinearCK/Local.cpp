@@ -33,6 +33,8 @@
 #ifdef ACL_DEVICE
 #include "Core/Common/Offset.h"
 #include "WavePropagation/Solver/NonLinearCK/Data.h"
+
+#include <Device/device.h>
 #endif
 
 #ifndef ACL_DEVICE
@@ -98,6 +100,15 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
   for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
     dofs[i] += update[i];
   }
+
+  // and what the nodes gain beyond the polynomials, where each of them stops on its own
+  if (localIntegration.specific.stopsAtPoints) {
+    real* deviation = data.template get<LTS::InternalDeviation>();
+#pragma omp simd
+    for (std::size_t i = 0; i < tensor::internalDeviation<Cfg>::size(); ++i) {
+      deviation[i] += tmp.deviationIntegral[i];
+    }
+  }
 }
 
 template <typename Cfg>
@@ -159,6 +170,18 @@ void Local<Cfg>::computeBatchedIntegral(
     krnl.linearAllocator.initialize(tmpMem.get());
     krnl.streamPtr = runtime.stream();
     krnl.execute();
+
+    // and what the nodes gain beyond the polynomials, where each of them stops on its own
+    if (auto* deviation = entry.get<real*>(inner_keys::Wp::Id::InternalDeviation);
+        deviation != nullptr) {
+      static_assert(tensor::deviationI<Cfg>::size() == tensor::internalDeviation<Cfg>::size());
+      ::device::DeviceInstance::instance().algorithms().accumulateBatchedData(
+          constPointers(inner_keys::Wp::Id::DeviationIntegral),
+          deviation->getDeviceDataPtr(),
+          tensor::internalDeviation<Cfg>::size(),
+          deviation->getSize(),
+          runtime.stream());
+    }
   }
 
   // the trace of what the cell transports on every face, a batch per face (kernels::FusesFaces)
@@ -199,7 +222,8 @@ PerformanceEstimate
   }
 
   std::uint64_t reals = 0;
-  // the transported tensor and the source integral in, the state in and out, the traces out
+  // the transported tensor and the source integral in, the state in and out, the traces out (not
+  // what the nodes keep, which few runs do)
   reals += tensor::I<Cfg>::size() + tensor::sourceI<Cfg>::size() + 2 * tensor::Q<Cfg>::size();
   reals += Cell::NumFaces * Solver<Cfg>::FaceTraceSize;
 

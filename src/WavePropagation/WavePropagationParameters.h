@@ -25,15 +25,33 @@ inline std::string fluxToString(NumericalFlux flux) {
   return "(unknown flux)";
 }
 
-/// Where the damage and the breakage of a cell stop growing (see docs/damage.rst).
+/// The bound at which the damage and the breakage stop growing; that of the breakage is one (see
+/// docs/damage.rst). What reaches it is up to DamageStop.
 enum class DamageSaturation {
-  /// At a point, once the largest damage at the nodes of its cell reaches the critical damage of
-  /// the strain direction there, or the largest breakage at them reaches one.
+  /// The critical damage of the strain direction at a point, at that time.
   Critical,
-  /// In the whole cell, once the largest damage or the largest breakage at its nodes reaches one,
-  /// the rule of Niu et al.: the damage passes the critical damage, and the breakage grows out of
-  /// it.
-  One
+  /// One, the rule of Niu et al.: the damage passes the critical damage, and the breakage grows
+  /// out of it.
+  One,
+  /// The smallest critical damage of all strain directions: the solid carries waves with it
+  /// however the strain turns later, also without a breakage to take over.
+  Convex
+};
+
+/// What stops growing once it reaches the bound (DamageSaturation), and what becomes of the
+/// polynomials a cell holds of the damage and the breakage, which cannot follow a field that stops
+/// at some of its nodes and grows at others (see docs/damage.rst). A node that stops on its own
+/// needs a bound that does not move with its strain, so any but DamageSaturation::Critical.
+enum class DamageStop {
+  /// A point, once the largest value at the nodes of its cell reaches the bound: the polynomials
+  /// then stay below it.
+  Cell,
+  /// Each node on its own. The polynomials are limited, compressed towards their mean over the
+  /// cell where they pass the largest bound in it or fall below zero, and each node keeps its own
+  /// damage and breakage next to them (LTS::InternalDeviation).
+  Point,
+  /// Each node on its own, with the limited polynomials alone.
+  Limiter
 };
 
 /// The parameters of the damage-breakage rheology that belong to the model rather than to a point
@@ -59,6 +77,7 @@ struct DamageParameters {
   /// the total stress.
   bool heldBackground{false};
   DamageSaturation saturation{DamageSaturation::Critical};
+  DamageStop stop{DamageStop::Cell};
 };
 
 struct WavePropagationParameters {

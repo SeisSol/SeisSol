@@ -136,10 +136,10 @@ struct DamageMaterial : public Material {
   /// its perturbation of backgroundStress, zero otherwise. A number rather
   /// than a flag, since the kernels take it as a factor.
   double backgroundHeld{};
-  /// One where the bound of the largest damage at the nodes of a cell is one
-  /// (DamageSaturation::One), zero where it is the critical damage of each
-  /// point. A number for the same reason.
-  double saturateAtOne{};
+  /// The bound at which the damage stops growing (DamageParameters::saturation).
+  initializer::parameters::DamageSaturation saturation{};
+  /// What stops growing at that bound (DamageParameters::stop).
+  initializer::parameters::DamageStop stop{};
 
   double epsInitXX{};
   double epsInitYY{};
@@ -153,6 +153,20 @@ struct DamageMaterial : public Material {
   [[nodiscard]] double getLambdaBar() const override { return lambda0; }
 
   [[nodiscard]] double getMuBar() const override { return mu0; }
+
+  /// The smallest critical damage of all strain directions, which is the one of the isotropic
+  /// extension, xi = sqrt(3): the damage at which the shear modulus of the solid branch vanishes
+  /// there, or its bulk modulus, or one (see docs/damage.rst). Up to it, the energy of the solid
+  /// branch is convex however the strain turns.
+  [[nodiscard]] double leastCriticalDamage() const {
+    if (gammaR <= 0.0) {
+      return 1.0;
+    }
+    constexpr double Extension = std::numbers::sqrt3;
+    return std::min({2.0 * mu0 / (gammaR * (Extension + 2.0 * xi0)),
+                     (3.0 * lambda0 + 2.0 * mu0) / (2.0 * gammaR * (Extension + xi0)),
+                     1.0});
+  }
 
   /// Speeds of the undamaged material, which is what the moduli describe.
   [[nodiscard]] double getPWaveSpeed() const override {
@@ -364,7 +378,8 @@ struct DamageMaterial : public Material {
     betaAlpha = damage.betaAlpha;
     aB = damage.granular;
     backgroundHeld = damage.heldBackground ? 1.0 : 0.0;
-    saturateAtOne = damage.saturation == initializer::parameters::DamageSaturation::One ? 1.0 : 0.0;
+    saturation = damage.saturation;
+    stop = damage.stop;
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }

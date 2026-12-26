@@ -1706,8 +1706,9 @@ foreach (members all double)
       set(bound 1e-4)
     elseif (members STREQUAL "double" AND configs MATCHES "damage")
       # (see patchwork-balance; the jumps are larger around the sources, and the more of the cells
-      # are damaged, the more of these faces there are)
-      set(bound 6e-6)
+      # are damaged, the more of these faces there are: most in a build that has nothing else in
+      # double precision)
+      set(bound 2e-5)
     endif()
     if (case MATCHES "mpi3$")
       list(APPEND options RANKS 3)
@@ -3761,6 +3762,47 @@ seissol_add_minitest(
     AT_MOST "v1|v2|v3:1e-10:1e-4"
     LABELS "smoke;damage")
 
+# The same with the smallest critical damage of all strain directions as the bound, 0.5352, whatever
+# stops there (damagestop): in a uniform state, all three are the same but for the last step before
+# the bound. A node that stops on its own takes no more in it than it has room for, so the damage
+# ends at the bound itself; a cell that stops as a whole ends up to a step past it. The critical
+# damage is no bound for nodes that stop on their own: it moves with their strain, a node grows again
+# where it rises and does not heal where it falls, and the state does not stay uniform. Therefore
+# the run refuses that.
+foreach (stop cell point limiter)
+  if (stop STREQUAL cell)
+    set(most 0.538)
+  else()
+    set(most 0.536)
+  endif()
+  seissol_add_minitest(
+      NAME damage-breakage-convex-${stop}
+      MESH periodic324
+      PARAMETERS wave.par
+      MATERIAL material-damage-breakage.yaml
+      STEPS 512
+      TIMESTEP 6.103515625e-05
+      THREADS 4
+      REQUIRE equations=damage
+      SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
+          "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='convex'"
+          "equations.damagestop='${stop}'"
+      NO_SNAPSHOT
+      ACTIVITY "alpha:0.535" "breakage:0.02"
+      AT_MOST "alpha:${most}" "breakage:0.03" "v1|v2|v3:1e-10:1e-4"
+      LABELS "smoke;damage")
+endforeach()
+seissol_add_minitest(
+    NAME reject-damage-critical-point
+    MESH periodic324
+    PARAMETERS wave.par
+    MATERIAL material-damage-breakage.yaml
+    STEPS 2
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.damagesaturation='critical'" "equations.damagestop='point'"
+    EXPECT_FAILURE "need a bound that does not move with their strain"
+    LABELS "damage")
+
 # The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
 # stress in the fault file and a material without an initial strain (damage-fault1d-background-file)
 # and once with the background as the initial strain of the material, held, and none in the fault
@@ -3866,6 +3908,69 @@ seissol_add_comparison(
     CANDIDATE damage-rupture-mpi4
     TOLERANCE 0
     LABELS "bitwise;mpi;dr;damage")
+
+# The same rupture with every node of a cell stopping on its own (damagestop), six times as long, so
+# that the waves which come back from the boundaries turn the strain of the cells that are damaged
+# already. The bound of the damage is the smallest critical damage of all strain directions
+# (damagesaturation), 0.5419, which all cells at the fault reach. Were it the critical damage of the
+# momentary direction, up to one, the velocities would overflow within the run, as some points then
+# have more damage than the new direction allows. Between the nodes, the polynomials pass the bound,
+# by up to a fifth in order 3. What every node keeps beside them (point) goes through a checkpoint as
+# well.
+foreach (stop point limiter)
+  foreach (ranks 1 4)
+    if (ranks EQUAL 1)
+      set(suffix)
+      set(options)
+    else()
+      set(suffix "-mpi${ranks}")
+      set(options RANKS ${ranks})
+    endif()
+    seissol_add_minitest(
+        NAME damage-rupture-${stop}${suffix}
+        MESH fault48
+        PARAMETERS rupture.par
+        MATERIAL material-damage-rupture.yaml
+        STEPS 768
+        ${options}
+        REQUIRE equations=damage
+        SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+            "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+            "equations.damagesaturation='convex'" "equations.damagestop='${stop}'"
+        FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
+        NO_SNAPSHOT
+        ACTIVITY "SRs|SRd:1e-3" "alpha:0.54"
+        AT_MOST "alpha:0.68" "v1|v2|v3:25"
+        LABELS "smoke;mpi;dr;damage")
+  endforeach()
+  seissol_add_comparison(
+      NAME bitwise-damage-rupture-${stop}-mpi4
+      REFERENCE damage-rupture-${stop}
+      CANDIDATE damage-rupture-${stop}-mpi4
+      TOLERANCE 0
+      LABELS "bitwise;mpi;dr;damage")
+endforeach()
+seissol_add_minitest(
+    NAME damage-rupture-point-restart
+    MESH fault48
+    PARAMETERS rupture.par
+    MATERIAL material-damage-rupture.yaml
+    STEPS 768
+    RESTART 384
+    REQUIRE equations=damage
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+        "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+        "equations.damagesaturation='convex'" "equations.damagestop='point'"
+    FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
+    NO_SNAPSHOT
+    LABELS "restart;dr;damage")
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-point-restart
+    REFERENCE damage-rupture-point
+    CANDIDATE damage-rupture-point-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr;damage")
 
 # The same with a friction that has a memory of its own: fast velocity weakening with thermal
 # pressurization. Its state and its pore pressure follow the slip rate, which in turn depends on

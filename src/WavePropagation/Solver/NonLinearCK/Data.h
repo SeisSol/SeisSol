@@ -31,6 +31,10 @@ struct NonLinearLocalData {
   /// in [-sqrt(3), sqrt(3)].
   Real<Cfg> maxWaveSpeedBound{};
 
+  /// Whether every node of the cell stops growing at its own bound rather than the cell as a whole
+  /// (DamageStop). What the nodes have beyond the polynomials is in LTS::InternalDeviation then.
+  bool stopsAtPoints{false};
+
   /// The material as the kernels read it: in the precision they work in, converted once rather
   /// than per timestep, and in one array rather than as arguments -- a kernel argument that is a
   /// scalar is uniform over a batch, and a material is not. Which entry is which parameter is the

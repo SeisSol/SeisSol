@@ -12,6 +12,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/tensor.h"
 
@@ -28,7 +29,7 @@ struct ZinvExtra : public initializer::VariantScratchpad<Real> {};
 namespace seissol::kernels::solver::stp {
 
 /// Adds the variables of the space-time predictor to the storage of the cells `storage`.
-inline void addStorage(LTS::Storage& storage) {
+inline void addStorage(LTS::Storage& storage, const SimulationSettings& /*settings*/) {
   if constexpr (isDeviceOn()) {
     storage.add<LTS::ZinvExtra>(
         initializer::LayerMask(), Alignment, initializer::AllocationMode::HostDevicePinned);

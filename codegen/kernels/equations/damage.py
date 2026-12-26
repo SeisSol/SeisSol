@@ -38,6 +38,9 @@ from yateto.type import AddressingMode, Datatype
 ALPHA = 9
 BREAKAGE = 10
 
+#: The names of these two internal variables, in the order of their columns.
+INTERNAL = ("alpha", "breakage")
+
 #: Selects the trace of a symmetric tensor in Voigt order.
 TRACE = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
 
@@ -173,8 +176,19 @@ class DamageADERDG(NonLinearCK):
         "aB2",
         "aB3",
         "backgroundHeld",
-        "saturateAtOne",
+        "boundFixed",
+        "fixedBound",
+        "pointsKept",
     )
+
+    #: What stops growing where the damage reaches its bound: the cell as a
+    #: whole, or every node on its own, with the polynomials of the cell limited
+    #: (atPoints; see stepStatements and internalUpdateStatements). The latter
+    #: costs the step some ten percent more, hence a kernel of its own.
+    StepKernels = {
+        "damageStep": {"atPoints": False},
+        "damagePointStep": {"atPoints": True},
+    }
 
     #: Both families are three matrices with one pattern each: the geometry a
     #: cell was meshed with, and the operator the recursion transports by.
@@ -337,8 +351,13 @@ class DamageADERDG(NonLinearCK):
             self.gammaRatio = Tensor("gammaRatio", (), temporary=True)
             self.lambdaRatio = Tensor("lambdaRatio", (), temporary=True)
         self.drive = temporary("damageDrive")
-        # The damage at which growth stops: the critical damage, or one.
+        # The damage at which growth stops: the critical damage, or a fixed one.
         self.damageCap = temporary("damageCap")
+        # Where every node stops on its own: the growth of the breakage before it
+        # is limited, and the share of the growth of both that a node has room
+        # for.
+        self.breakageDrive = temporary("breakageDrive")
+        self.growthShare = temporary("growthShare")
         # A truth value, and declared as one: a temporary without a datatype
         # is the working precision, and then the condition written into it is
         # a bool where it is written and a double where it is read.
@@ -389,6 +408,49 @@ class DamageADERDG(NonLinearCK):
         self.breakageValueIntegral = temporary("breakageValueIntegral", 1)
         self.alphaIntegral = temporary("alphaIntegral", 1)
         self.breakageIntegral = temporary("breakageIntegral", 1)
+        # Where every node stops on its own: what the damage and the breakage of
+        # each node have beyond the polynomials of the cell, if it keeps that
+        # (pointsKept), else zero; and what that gains in the step, which the
+        # corrector adds to it, as it adds the integral of the sources to the
+        # polynomials.
+        self.internalDeviation = self.nodalTensor("internalDeviation", 2)
+        self.deviationI = self.nodalTensor("deviationI", 2)
+        self.pickColumn = [
+            Tensor(f"selectInternal{i}", (2,), unit(i, 2)) for i in range(2)
+        ]
+        # Of each of the two, in internalUpdateStatements: the polynomial the
+        # step starts from at the nodes, what it grows by, as modes and at the
+        # nodes, what it reaches there, and what limits it: its largest and its
+        # smallest value, the bounds of the two, the mean over the cell, and
+        # how far the polynomial goes towards that mean.
+        self.internalStart = [temporary(f"{name}Start") for name in INTERNAL]
+        self.internalGrowth = [
+            OptionalDimTensor(
+                f"{name}Growth",
+                self.Q.optName(),
+                self.Q.optSize(),
+                self.Q.optPos(),
+                (self.num3DBasisFunctions(), 1),
+                alignStride=True,
+                temporary=True,
+            )
+            for name in INTERNAL
+        ]
+        self.internalGrowthNodal = [
+            temporary(f"{name}GrowthNodal", 1) for name in INTERNAL
+        ]
+        self.internalReached = [temporary(f"{name}Reached") for name in INTERNAL]
+        (
+            self.internalTop,
+            self.internalBottom,
+            self.internalUpper,
+            self.internalLower,
+            self.internalMean,
+            self.internalLimit,
+        ) = (
+            [Tensor(f"{name}{what}", (1,), temporary=True) for name in INTERNAL]
+            for what in ("Top", "Bottom", "Upper", "Lower", "Mean", "Limit")
+        )
         # The largest of the two over the nodes, which the guard of the sources
         # compares.
         self.maxAlpha = Tensor("maxAlpha", (1,), temporary=True)
@@ -1077,13 +1139,14 @@ class DamageADERDG(NonLinearCK):
         sources."""
         return (0, 6)
 
-    def stepStatements(self, node, weight, width):
+    def stepStatements(self, node, weight, width, atPoints):
         """The material response at one time node, and what it contributes.
 
         ``weight`` is the quadrature weight of the node and ``width`` the
         width of the whole step; how far the internal variables have travelled
         by this node follows from the time nodes alone and arrives as
-        literals.
+        literals. ``atPoints`` says whether every node stops growing at its own
+        bound (StepKernels).
         """
         first = node == 0
         i2 = self.i2
@@ -1105,12 +1168,25 @@ class DamageADERDG(NonLinearCK):
             ]
 
         # The internal variables enter the step from the state and then march;
-        # everything else is rebuilt at every node.
-        if first:
+        # everything else is rebuilt at every node. Where every node stops on its
+        # own, what it has beyond the polynomials of the state comes on top.
+        if first and not atPoints:
             statements += [
                 alpha["l"] <= self.nodalState["lp"] * self.pickAlpha["p"],
                 breakage["l"] <= self.nodalState["lp"] * self.pickBreakage["p"],
             ]
+        elif first:
+            for value, start, pick, column in zip(
+                (alpha, breakage),
+                self.internalStart,
+                (self.pickAlpha, self.pickBreakage),
+                self.pickColumn,
+            ):
+                statements += [
+                    start["l"] <= self.nodalState["lp"] * pick["p"],
+                    value["l"]
+                    <= start["l"] + self.internalDeviation["ln"] * column["n"],
+                ]
         else:
             # The distance from the node before this one, which is the
             # difference of two rows of the rule. Written as a step from the
@@ -1133,14 +1209,17 @@ class DamageADERDG(NonLinearCK):
         statements += self.constitutiveStatements()
 
         # The cell as a whole: the largest damage and breakage in it, which the
-        # source guard asks for, and the square of its fastest wave at this
-        # node. The square, because that is what the moduli are affine in; the
-        # root is taken once per face, by whoever reads the integral.
-        statements += [
-            self.maxAlpha["u"] <= yf.mul(yf.max(alpha["l"], "l"), self.unitColumn["u"]),
-            self.maxBreakage["u"]
-            <= yf.mul(yf.max(breakage["l"], "l"), self.unitColumn["u"]),
-        ]
+        # source guard asks for unless every node stops on its own, and the
+        # square of its fastest wave at this node. The square, because that is
+        # what the moduli are affine in; the root is taken once per face, by
+        # whoever reads the integral.
+        if not atPoints:
+            statements += [
+                self.maxAlpha["u"]
+                <= yf.mul(yf.max(alpha["l"], "l"), self.unitColumn["u"]),
+                self.maxBreakage["u"]
+                <= yf.mul(yf.max(breakage["l"], "l"), self.unitColumn["u"]),
+            ]
         statements += self.waveSpeedStatements()
         statements += [
             (
@@ -1223,20 +1302,45 @@ class DamageADERDG(NonLinearCK):
         # wave, the damage varies inside a cell, and its largest value is past
         # the bound long before its mean is -- a run in which that happens grows
         # from that point until it overflows, the earlier the finer the mesh.
-        # The damage of the point itself is too late as well: the cell carries
-        # polynomials, so what grows at one node of it moves the damage of the
-        # others along, those that have reached the bound included.
+        # The damage of the point itself is too late as well where polynomials
+        # are all that a cell carries: what grows at one node of it moves the
+        # damage of the others along, those that have reached the bound included.
+        # Where every node stops on its own (atPoints), the polynomials are
+        # limited therefore, see internalUpdateStatements.
         #
-        # Where growth saturates at one (saturateAtOne, the rule of Niu et al.),
-        # the bound of the damage is one instead. The damage then passes the
-        # critical damage, and the breakage that grows out of it past there is
-        # what keeps the blend of the two branches carrying waves. The parameter
-        # is zero or one and blends the two bounds, so the kernel has no branch.
-        atOne = self.parameterValues["saturateAtOne"][""]
+        # The bound may be a fixed one instead (boundFixed, fixedBound). With
+        # one, the rule of Niu et al., the damage passes the critical damage,
+        # and the breakage that grows out of it past there is what keeps the
+        # blend of the two branches carrying waves. With the smallest critical
+        # damage of all strain directions, no strain that turns later leaves a
+        # damage past the critical one. The parameter is zero or one and blends
+        # the two bounds, so the kernel has no branch.
+        fixed = self.parameterValues["boundFixed"][""]
         statements += [
-            self.damageCap["l"] <= critical["l"] + atOne * (1.0 - critical["l"]),
+            self.damageCap["l"]
+            <= critical["l"] + fixed * (P("fixedBound") - critical["l"]),
         ]
         drive, growing = self.drive, self.growing
+
+        # What is held against the bound: the largest value of the cell, or the
+        # one of the node itself where every node stops on its own.
+        if atPoints:
+            reachedAlpha, reachedBreakage = alpha["l"], breakage["l"]
+        else:
+            reachedAlpha = yf.sum(self.maxAlpha["u"], "u")
+            reachedBreakage = yf.sum(self.maxBreakage["u"], "u")
+
+        damageGrowth = S(P("damageRate"), drive["l"])
+        breakageGrowth = S(
+            P("breakageRate"),
+            yf.mul(
+                yf.div(
+                    1.0,
+                    1.0 + yf.exp(yf.div(critical["l"] - alpha["l"], P("betaAlpha"))),
+                ),
+                drive["l"],
+            ),
+        )
         statements += [
             drive["l"]
             <= S(gammaR, yf.mul(intact["l"], yf.mul(i2["l"], xi["l"] + xi0))),
@@ -1244,10 +1348,38 @@ class DamageADERDG(NonLinearCK):
             <= yf.logical_and(
                 yf.greater(xi["l"] + xi0, floor),
                 yf.logical_and(
-                    yf.less(yf.sum(self.maxAlpha["u"], "u"), self.damageCap["l"]),
-                    yf.less(yf.sum(self.maxBreakage["u"], "u"), 1.0),
+                    yf.less(reachedAlpha, self.damageCap["l"]),
+                    yf.less(reachedBreakage, 1.0),
                 ),
             ),
+        ]
+        if atPoints:
+            # A node takes no more in the step than it has room for: its growth
+            # is the smaller of the one the law gives and the one that would
+            # close the gap to the bound within the step, for the damage and the
+            # breakage alike, as either stops both. So no node passes its bound,
+            # and how close it comes does not hang on the timestep.
+            def room(bound, value, growth):
+                return yf.div(bound - value["l"], yf.maximum(width * growth, floor))
+
+            unlimited, share = self.breakageDrive, self.growthShare
+            statements += [
+                unlimited["l"] <= breakageGrowth,
+                share["l"]
+                <= yf.maximum(
+                    yf.minimum(
+                        yf.minimum(
+                            room(self.damageCap["l"], alpha, damageGrowth),
+                            room(1.0, breakage, unlimited["l"]),
+                        ),
+                        1.0,
+                    ),
+                    0.0,
+                ),
+            ]
+            damageGrowth = yf.mul(share["l"], damageGrowth)
+            breakageGrowth = yf.mul(share["l"], unlimited["l"])
+        statements += [
             # Healing is the side of the onset where the drive is negative, and
             # nothing else that is not growth. A saturated cell under a load
             # above the onset has a positive drive and stops: the drive is
@@ -1257,7 +1389,7 @@ class DamageADERDG(NonLinearCK):
             self.sourceAlpha[node]["l"]
             <= yf.where(
                 growing["l"],
-                S(P("damageRate"), drive["l"]),
+                damageGrowth,
                 yf.where(
                     yf.greater(alpha["l"], 0.0),
                     S(P("healingRate"), yf.minimum(drive["l"], 0.0)),
@@ -1272,19 +1404,7 @@ class DamageADERDG(NonLinearCK):
             self.sourceBreakage[node]["l"]
             <= yf.where(
                 growing["l"],
-                S(
-                    P("breakageRate"),
-                    yf.mul(
-                        yf.div(
-                            1.0,
-                            1.0
-                            + yf.exp(
-                                yf.div(critical["l"] - alpha["l"], P("betaAlpha"))
-                            ),
-                        ),
-                        drive["l"],
-                    ),
-                ),
+                breakageGrowth,
                 0.0,
             ),
         ]
@@ -1379,7 +1499,7 @@ class DamageADERDG(NonLinearCK):
 
         return statements
 
-    def finishStatements(self):
+    def finishStatements(self, atPoints):
         """What the step leaves behind, projected back to modal form once."""
         stress = self.transportGroupSlice("sigma")
         shared = self.transportStateExtent()
@@ -1388,6 +1508,17 @@ class DamageADERDG(NonLinearCK):
             (self.transportGroupSlice("shearIntegral"), self.shearIntegral),
         )
         projection = self.db.projectNodes[self.t("kl")]
+        if atPoints:
+            sources = self.internalUpdateStatements()
+        else:
+            # The two columns meet on the way out, where the target is a real
+            # buffer and a subslice of it is a place rather than a binding.
+            sources = [
+                self.sourceI["kn"].subslice("n", 0, 1)
+                <= projection * self.alphaIntegral["ln"],
+                self.sourceI["kn"].subslice("n", 1, 2)
+                <= projection * self.breakageIntegral["ln"],
+            ]
         return (
             [
                 self.I["kc"].subslice("c", *stress)
@@ -1396,13 +1527,8 @@ class DamageADERDG(NonLinearCK):
                 <= projection * self.alphaValueIntegral["lc"],
                 self.I["kc"].subslice("c", *self.transportGroupSlice("breakage"))
                 <= projection * self.breakageValueIntegral["lc"],
-                # The two columns meet on the way out, where the target is a real
-                # buffer and a subslice of it is a place rather than a binding.
-                self.sourceI["kn"].subslice("n", 0, 1)
-                <= projection * self.alphaIntegral["ln"],
-                self.sourceI["kn"].subslice("n", 1, 2)
-                <= projection * self.breakageIntegral["ln"],
             ]
+            + sources
             + [
                 # A cell value in a modal column is a constant function and
                 # nothing else.
@@ -1426,6 +1552,102 @@ class DamageADERDG(NonLinearCK):
                 for columns, value in bounds
             ]
         )
+
+    def internalUpdateStatements(self):
+        """What the damage and the breakage of the cell gain in the step where
+        every node grows up to its own bound (sourceI, which the corrector adds
+        to the state).
+
+        The field has stopped at some of the nodes then and grows at others,
+        which no polynomial follows: the projection of the integrals of the
+        sources at the nodes swings past the bound on one side and below zero on
+        the other. So the polynomial p that comes out of the step is limited,
+        compressed towards its mean m over the cell where its largest value t at
+        the nodes is past the largest bound u in the cell,
+
+            p + (t - u) / (t - m) (m - p),
+
+        and likewise where its smallest value is below zero. That keeps the
+        mean, and ends at u. No value it had at a node at the beginning of the
+        step counts as past a bound: the bound of the damage follows the strain,
+        and damage does not heal because the bound falls.
+
+        The nodes the limiter lowers grow again in the next step, and what it
+        adds to the others stays there. In a cell that is driven at some of its
+        nodes only, the damage so spreads over the whole cell. Therefore every
+        node may keep its own damage as well (pointsKept, one or zero): what the
+        polynomial does not hold of it goes into internalDeviation (by
+        deviationI, which the corrector adds to it). The next step adds it to
+        the polynomial again, so that the damage of a node is the integral of
+        its own source, to rounding; and it projects it anew with what the step
+        adds, so that the polynomial is always the limited projection of the
+        damage at the nodes. Without it, internalDeviation is zero after the
+        step, whatever it was."""
+        projection = self.db.projectNodes[self.t("kl")]
+        evaluation = self.db.evalAtNodes[self.t("lk")]
+        bounds = (yf.max(self.damageCap["l"], "l"), 1.0)
+        kept = self.parameterValues["pointsKept"][""]
+
+        def share(excess, reach):
+            """How far a value goes to the mean to lose `excess`, of the
+            distance `reach` between the two; zero without an excess."""
+            return yf.where(
+                yf.greater(excess, 0.0),
+                yf.minimum(yf.div(excess, yf.maximum(reach, self.floor)), 1.0),
+                0.0,
+            )
+
+        statements = []
+        for i, (integral, pick) in enumerate(
+            (
+                (self.alphaIntegral, self.pickAlpha),
+                (self.breakageIntegral, self.pickBreakage),
+            )
+        ):
+            start, growth = self.internalStart[i], self.internalGrowth[i]
+            nodal, reached = self.internalGrowthNodal[i], self.internalReached[i]
+            top, bottom = self.internalTop[i], self.internalBottom[i]
+            upper, lower = self.internalUpper[i], self.internalLower[i]
+            mean, limit = self.internalMean[i], self.internalLimit[i]
+            one = self.unitColumn
+            before = self.dQs[0]["kp"] * pick["p"] * one["n"]
+            beyond = self.internalDeviation["lm"] * self.pickColumn[i]["m"] * one["n"]
+            towardsMean = yf.sum(limit["u"], "u")
+            statements += [
+                growth["kn"] <= projection * (integral["ln"] + beyond),
+                nodal["ln"] <= evaluation * growth["kn"],
+                reached["l"] <= start["l"] + nodal["ln"] * one["n"],
+                top["u"] <= yf.mul(yf.max(reached["l"], "l"), one["u"]),
+                bottom["u"] <= yf.mul(yf.min(reached["l"], "l"), one["u"]),
+                upper["u"]
+                <= yf.mul(yf.maximum(bounds[i], yf.max(start["l"], "l")), one["u"]),
+                lower["u"]
+                <= yf.mul(yf.minimum(0.0, yf.min(start["l"], "l")), one["u"]),
+                mean["u"]
+                <= self.cellMean["k"] * self.dQs[0]["kp"] * pick["p"] * one["u"]
+                + self.cellMean["k"] * growth["ku"],
+                limit["u"]
+                <= yf.maximum(
+                    share(top["u"] - upper["u"], top["u"] - mean["u"]),
+                    share(lower["u"] - bottom["u"], mean["u"] - bottom["u"]),
+                ),
+                self.deviationI["ln"].subslice("n", i, i + 1)
+                <= kept
+                * (
+                    integral["ln"]
+                    - nodal["ln"]
+                    - towardsMean
+                    * (self.nodeOnes["l"] * mean["n"] - reached["l"] * one["n"])
+                )
+                - (1.0 - kept) * beyond,
+                # The two columns meet on the way out, where the target is a real
+                # buffer and a subslice of it is a place rather than a binding.
+                self.sourceI["kn"].subslice("n", i, i + 1)
+                <= growth["kn"]
+                + towardsMean
+                * (self.constantMode["k"] * mean["n"] - before - growth["kn"]),
+            ]
+        return statements
 
     def addTransport(self, generator, targets):
         """The operator the derivative recursion transports by, per step.
