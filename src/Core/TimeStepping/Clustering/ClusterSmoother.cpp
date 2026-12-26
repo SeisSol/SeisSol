@@ -51,25 +51,35 @@ ClusterSmoother::ClusterSmoother(const geometry::PumlMesh& mesh,
   const auto& faces = mesh_->faces();
   const auto boundaryTags = geometry::boundaryTagsOf(*mesh_, arrays_);
 
-  std::unordered_map<int, std::vector<std::size_t>> rankToSharedFacesPre;
-  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+  // calls function(face id, rank of the neighbor) for the faces that a cell shares
+  const auto forSharedFaces = [&](std::size_t cell, const auto& function) {
     PUML::LocalId faceids[Cell::NumFaces]{};
-    bool atBoundary = false;
     PUML::Downward::faces(*mesh_, cells[cell], faceids);
     for (std::size_t f = 0; f < Cell::NumFaces; ++f) {
-      const auto boundary = decodeFaceType(boundaryTags, cell, f, *faceMap_);
-      // Continue for regular, dynamic rupture, and periodic boundary cells
-      if (isInternalFaceType(boundary)) {
-        // We treat MPI neighbors later
+      // regular, dynamic rupture, and periodic boundary cells
+      if (isInternalFaceType(decodeFaceType(boundaryTags, cell, f, *faceMap_))) {
         const auto& face = faces.at(faceids[f]);
         if (face.isShared()) {
-          rankToSharedFacesPre[face.shared()[0]].push_back(faceids[f]);
-          localFaceIdToLocalCellId_[faceids[f]] = cell;
-          atBoundary = true;
+          function(faceids[f], face.shared()[0]);
         }
       }
     }
-    if (atBoundary) {
+  };
+
+  // few cells share a face: all threads look for them
+  std::vector<std::uint8_t> atBoundary(cells.size());
+#pragma omp parallel for schedule(static)
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    forSharedFaces(cell, [&](std::size_t, int) { atBoundary[cell] = 1; });
+  }
+
+  std::unordered_map<int, std::vector<std::size_t>> rankToSharedFacesPre;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    if (atBoundary[cell] != 0) {
+      forSharedFaces(cell, [&](std::size_t face, int neighborRank) {
+        rankToSharedFacesPre[neighborRank].push_back(face);
+        localFaceIdToLocalCellId_[face] = cell;
+      });
       boundaryCells_.emplace_back(cell);
     }
   }

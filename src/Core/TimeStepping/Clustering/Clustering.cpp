@@ -202,12 +202,10 @@ std::vector<std::uint64_t>
   std::vector<std::uint64_t> cellCosts(cells.size());
   const auto groups = mesh.data(arrays.group);
   const auto boundaryTags = seissol::geometry::boundaryTagsOf(mesh, arrays);
+#pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < cells.size(); ++cell) {
     std::uint64_t dynamicRupture = 0;
     std::uint64_t freeSurfaceWithGravity = 0;
-
-    PUML::LocalId faceids[Cell::NumFaces];
-    PUML::Downward::faces(mesh, cells[cell], faceids);
 
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       const auto faceType = decodeFaceType(boundaryTags, cell, face, *faceMap_);
