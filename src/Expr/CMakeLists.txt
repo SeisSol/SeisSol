@@ -25,6 +25,7 @@ add_library(seissol-expr OBJECT
     Rewrite.cpp
     SderivFrontend.cpp
     SderivLibrary.cpp
+    SderivSyntax.cpp
     Sha256.cpp
     Types.cpp
 )
