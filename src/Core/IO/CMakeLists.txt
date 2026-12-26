@@ -43,6 +43,7 @@ add_library(seissol-io OBJECT
     Writer/Module/BufferRegistry.cpp
     Writer/Module/WriterModule.cpp
     Writer/Writer.cpp
+    WrittenFiles.cpp
 )
 
 target_link_libraries(seissol-io PUBLIC seissol-common-properties)

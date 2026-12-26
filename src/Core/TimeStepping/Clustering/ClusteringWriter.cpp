@@ -10,6 +10,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
 
@@ -43,7 +44,7 @@ void ClusteringWriter::addCluster(unsigned profilingId,
   clusteringInformation_.updateFactors.push_back(updateFactor);
 }
 
-void ClusteringWriter::write() const {
+void ClusteringWriter::write(io::WrittenFiles& files) const {
   using namespace std::filesystem;
   const auto& mpi = Mpi::mpi;
 
@@ -126,6 +127,7 @@ void ClusteringWriter::write() const {
 
     auto filepath = path(outputPrefix_);
     filepath += path("-clustering.csv");
+    files.add(filepath.string(), "clustering");
     table.writeFile(filepath.string());
   }
 }

@@ -21,6 +21,12 @@ constexpr auto BackupTimeStampFormat = "%Y-%m-%d_%H-%M-%S";
 auto directoryExists(const std::filesystem::directory_entry& entry) -> bool;
 
 /**
+ * @brief The name that the file @p path gets when it is moved out of the way at the time
+ * @p timeStamp , e.g. volume.bak_2026-01-31_12-00-00.xdmf for volume.xdmf.
+ */
+std::filesystem::path backupPath(const std::filesystem::path& path, const std::string& timeStamp);
+
+/**
     Renames an existing file to a timestamped backup name.
 
     Purely local: it inspects and renames only files of the calling rank, and does not

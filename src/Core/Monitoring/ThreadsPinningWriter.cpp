@@ -9,6 +9,7 @@
 
 #include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/Pin.h"
@@ -79,7 +80,8 @@ PinningInfo getPinningInfo(const cpu_set_t& set) {
 
 void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinning& pinning,
                                                   utils::Env& env,
-                                                  const SystemInfo& systemInfo) {
+                                                  const SystemInfo& systemInfo,
+                                                  io::WrittenFiles& files) {
 #ifdef __linux__
   const auto workerInfo = getPinningInfo(seissol::parallel::Pinning::getWorkerUnionMask().set);
 
@@ -144,6 +146,7 @@ void seissol::writer::ThreadsPinningWriter::write(const seissol::parallel::Pinni
 
     std::filesystem::path path(outputDirectory_);
     path += std::filesystem::path("-threadPinning.csv");
+    files.add(path.string(), "threadPinning");
     table.writeFile(path.string());
   }
 #else

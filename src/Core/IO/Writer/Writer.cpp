@@ -16,9 +16,13 @@
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 #include "Instructions/Instruction.h"
 
+#include <algorithm>
 #include <async/ExecInfo.h>
+#include <cstddef>
+#include <map>
 #include <memory>
 #include <mpi.h>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -26,6 +30,22 @@
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::io::writer {
+
+namespace {
+//! @brief The HDF5 file that @p instruction writes to, if it does.
+std::optional<std::string> hdf5File(const instructions::WriteInstruction& instruction) {
+  if (const auto* data = dynamic_cast<const instructions::Hdf5DataWrite*>(&instruction)) {
+    return data->location.file();
+  }
+  if (const auto* attribute = dynamic_cast<const instructions::Hdf5AttributeWrite*>(&instruction)) {
+    return attribute->location.file();
+  }
+  if (const auto* link = dynamic_cast<const instructions::Hdf5LinkExternalWrite*>(&instruction)) {
+    return link->location.file();
+  }
+  return std::nullopt;
+}
+} // namespace
 
 WriteInstance::WriteInstance(MPI_Comm comm, file::RunFiles* runFiles)
     : hdf5_(comm, runFiles), binary_(comm, runFiles) {}
@@ -114,20 +134,35 @@ const std::vector<std::shared_ptr<instructions::WriteInstruction>>&
 std::vector<std::string> Writer::hdf5Files() const {
   std::vector<std::string> files;
   std::set<std::string> seen;
-  const auto add = [&](const std::string& file) {
-    if (seen.insert(file).second) {
-      files.push_back(file);
+  for (const auto& instruction : instructions_) {
+    const auto file = hdf5File(*instruction);
+    if (file.has_value() && seen.insert(file.value()).second) {
+      files.push_back(file.value());
     }
+  }
+  return files;
+}
+
+std::vector<PlannedFile> Writer::files() const {
+  std::vector<PlannedFile> files;
+  std::map<std::string, std::size_t> places;
+  const auto add = [&](const std::string& name) -> PlannedFile& {
+    const auto [place, isNew] = places.try_emplace(name, files.size());
+    if (isNew) {
+      files.push_back(PlannedFile{.name = name, .datasets = {}});
+    }
+    return files[place->second];
   };
   for (const auto& instruction : instructions_) {
-    if (const auto* data = dynamic_cast<const instructions::Hdf5DataWrite*>(instruction.get())) {
-      add(data->location.file());
-    } else if (const auto* attribute =
-                   dynamic_cast<const instructions::Hdf5AttributeWrite*>(instruction.get())) {
-      add(attribute->location.file());
-    } else if (const auto* link =
-                   dynamic_cast<const instructions::Hdf5LinkExternalWrite*>(instruction.get())) {
-      add(link->location.file());
+    if (const auto* binary = dynamic_cast<const instructions::BinaryWrite*>(instruction.get());
+        binary != nullptr) {
+      auto& datasets = add(binary->filename).datasets;
+      if (!binary->dataset.empty() &&
+          std::ranges::find(datasets, binary->dataset) == datasets.end()) {
+        datasets.push_back(binary->dataset);
+      }
+    } else if (const auto file = hdf5File(*instruction); file.has_value()) {
+      add(file.value());
     }
   }
   return files;

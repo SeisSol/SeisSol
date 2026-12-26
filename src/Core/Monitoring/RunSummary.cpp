@@ -14,6 +14,7 @@
 #include "Core/Common/Json.h"
 #include "Core/Common/RunId.h"
 #include "Core/IO/Instance/Point/Csv.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Monitoring/Counters.h"
 #include "Core/Numerical/Statistics.h"
 #include "Core/Parallel/MPI.h"
@@ -27,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <filesystem>
 #include <limits>
 #include <mpi.h>
 #include <set>
@@ -416,6 +418,7 @@ void RunSummary::writeRanks() {
     }
     table.addText(runId_);
   }
+  addFile(rankPath_, "ranks");
   table.writeFile(rankPath_);
 }
 
@@ -493,6 +496,7 @@ void RunSummary::flush() {
     return;
   }
   if (epochs_.has_value()) {
+    addFile(epochPath_, "epochs");
     epochs_.value().appendFile(epochPath_);
   }
   writeSummary();
@@ -518,13 +522,25 @@ void RunSummary::updateRankFailureReport() {
 
 void RunSummary::writeSummary() {
   root_["updated"] = utcTimestamp();
-  if (!writeFileAtomically(path_, root_.dump() + "\n")) {
+  // the files come last, as the longest part
+  auto summary = root_;
+  if (files_ != nullptr) {
+    addFile(path_, "summary");
+    summary["files"] = files_->describe(std::filesystem::path(path_).parent_path());
+  }
+  if (!writeFileAtomically(path_, summary.dump() + "\n")) {
     logWarning() << "Could not write the run summary" << path_;
   }
   if (completed_) {
     clearFailureReports();
   } else {
-    setFailureSummaries(path_, root_);
+    setFailureSummaries(path_, summary);
+  }
+}
+
+void RunSummary::addFile(const std::string& path, const char* output) {
+  if (files_ != nullptr) {
+    files_->add(path, output);
   }
 }
 

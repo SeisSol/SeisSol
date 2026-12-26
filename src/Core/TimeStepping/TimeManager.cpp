@@ -601,7 +601,7 @@ void TimeManager::setWatchdogPhase(monitoring::Watchdog::Phase phase, const char
 
 void TimeManager::writeClustering() const {
   if (clusteringWriter_.has_value()) {
-    clusteringWriter_->write();
+    clusteringWriter_->write(run_.writtenFiles());
   }
 }
 

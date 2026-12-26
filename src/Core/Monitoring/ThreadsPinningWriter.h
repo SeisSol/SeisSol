@@ -16,6 +16,10 @@
 #include <utils/env.h>
 #include <vector>
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 class ThreadsPinningWriter {
   public:
@@ -23,7 +27,8 @@ class ThreadsPinningWriter {
       : outputDirectory_(std::move(outputDirectory)), runId_(std::move(runId)) {}
   void write(const seissol::parallel::Pinning& pinning,
              utils::Env& env,
-             const SystemInfo& systemInfo);
+             const SystemInfo& systemInfo,
+             io::WrittenFiles& files);
 
   private:
   std::string outputDirectory_;

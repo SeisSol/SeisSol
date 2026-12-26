@@ -12,6 +12,7 @@
 #include "Core/IO/Writer/Instructions/Hdf5.h"
 #include "Core/IO/Writer/Module/AsyncWriter.h"
 #include "Core/IO/Writer/Writer.h"
+#include "Core/IO/WrittenFiles.h"
 #include "Core/Modules/Modules.h"
 #include "Core/Parallel/Helper.h"
 #include "Core/Parallel/MPI.h"
@@ -128,6 +129,15 @@ void WriterModule::processSyncPoint(double time) {
           instructions::Hdf5Location(file, {}),
           "runId",
           WriteInline::createString(context_.runId)));
+    }
+  }
+  // the first write to a file moves an earlier one out of the way, if the run resumes
+  if (rank_ == 0) {
+    for (const auto& file : writer.files()) {
+      context_.writtenFiles.add(file.name,
+                                settings_.name,
+                                resumed_ ? EarlierFile::BackedUp : EarlierFile::Replaced,
+                                file.datasets);
     }
   }
   const auto planned = std::chrono::steady_clock::now();

@@ -14,6 +14,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::writer {
 
 class ClusteringWriter {
@@ -26,7 +30,8 @@ class ClusteringWriter {
                   std::size_t dynRupSize,
                   double timestep,
                   long updateFactor);
-  void write() const;
+  /// Writes the table, and adds it to `files`. Collective.
+  void write(io::WrittenFiles& files) const;
 
   // SoA that contains info about clusters
   struct ClusteringInformation {

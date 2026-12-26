@@ -28,11 +28,20 @@ extern long long libxsmm_num_total_flops;
 // NOLINTNEXTLINE(readability-identifier-naming,cppcoreguidelines-avoid-non-const-global-variables)
 extern long long pspamm_num_total_flops;
 
+namespace seissol::io {
+class WrittenFiles;
+} // namespace seissol::io
+
 namespace seissol::monitoring {
 
 struct FlopCounter {
   public:
-  void init(const std::string& outputFileNamePrefix, const std::string& runId);
+  /**
+   * @brief Starts the FLOP table, next to @p outputFileNamePrefix , and adds it to @p files .
+   */
+  void init(const std::string& outputFileNamePrefix,
+            const std::string& runId,
+            io::WrittenFiles& files);
 
   /**
    * @brief Registers the hardware and non-zero FLOP and the kernel bytes, summed over all metrics,

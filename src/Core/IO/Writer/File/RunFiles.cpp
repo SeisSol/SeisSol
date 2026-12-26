@@ -23,13 +23,6 @@ namespace seissol::io::writer::file {
 
 namespace {
 
-/// The name that a file gets when it is moved out of the way at the time `stamp`.
-std::filesystem::path backupPath(const std::filesystem::path& path, const std::string& stamp) {
-  auto backup = path;
-  backup.replace_filename(path.stem().string() + ".bak_" + stamp + path.extension().string());
-  return backup;
-}
-
 /// Lets the Xdmf file `path`, a backup, refer to the backups of its data, which carry the same
 /// `stamp`. It names the files with the data relative to its own directory: `>name.bin<`, or
 /// `>name.h5:/dataset<`. Those which have not been moved keep their names. If it does not succeed,

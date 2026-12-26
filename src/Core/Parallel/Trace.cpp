@@ -245,10 +245,10 @@ void Trace::span(std::uint32_t name, std::uint32_t track, double begin, double e
   threadBuffer().spans.push_back({.name = name, .track = track, .begin = begin, .end = end});
 }
 
-void Trace::write(const std::string& path, MPI_Comm comm) {
+bool Trace::write(const std::string& path, MPI_Comm comm) {
   auto& state = monitoring::state();
   if (!state.settings.enabled) {
-    return;
+    return false;
   }
   recordingFlag().store(false, std::memory_order_release);
   const int rank = Mpi::rankOf(comm);
@@ -329,6 +329,7 @@ void Trace::write(const std::string& path, MPI_Comm comm) {
                  << state.settings.maxSpans
                  << "spans (SEISSOL_TRACE_SPANS) and recorded no more after that.";
   }
+  return true;
 }
 
 } // namespace seissol::monitoring

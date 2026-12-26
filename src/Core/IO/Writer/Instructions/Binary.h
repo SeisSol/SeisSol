@@ -35,6 +35,9 @@ struct BinaryWrite : public WriteInstruction {
    * collective operation for that. For distributed data only.
    */
   bool fixedLayout{false};
+  //! What the data is called, if the file holds nothing else: for the list of the files of the run
+  //! (see io::WrittenFiles). The executor does not need it, so it is not in the serialized plan.
+  std::string dataset;
 
   YAML::Node serialize() override;
 

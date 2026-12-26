@@ -152,6 +152,10 @@ class PickpointOutput {
   static void ensureCacheLevel(ReceiverOutputData& outputData);
 
   void initFiles(const std::string& backupTimeStamp);
+
+  /// Adds the text files of the receivers on all ranks, whose names without the extension
+  /// `fileNameOf` gives for the index of the receiver, to the files of the run. Collective.
+  void listFiles(const std::function<std::string(std::size_t)>& fileNameOf);
   void initTable();
 
   /// Formats the samples cached since the last write (text output), which frees their cache for

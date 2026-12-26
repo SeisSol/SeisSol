@@ -328,12 +328,11 @@ void XdmfWriter::addData(const std::string& name,
                          const std::shared_ptr<writer::DataSource>& data) {
   auto& instrarray = isConst ? instructionsConst_ : instructions_;
 
+  const bool isMesh = type == "Topology" || type == "Geometry";
   auto shownName = name;
   auto wantedName = name;
-  if (type == "Topology") {
-    wantedName = "connect";
-  } else if (type == "Geometry") {
-    wantedName = "geometry";
+  if (isMesh) {
+    wantedName = type == "Topology" ? "connect" : "geometry";
   } else {
     // a reader finds only one of several attributes with the same name
     shownName = distinctName(name, attributeNames_, std::identity());
@@ -343,6 +342,8 @@ void XdmfWriter::addData(const std::string& name,
     }
   }
   const auto datasetName = distinctName(portableName(wantedName), datasetKeys_, datasetKey);
+  // for the list of the files of the run: a field goes by the name that the Xdmf file gives it
+  const auto contentName = isMesh ? wantedName : shownName;
 
   const auto binary{this->binary_};
   const auto compress{this->compress_};
@@ -380,8 +381,10 @@ void XdmfWriter::addData(const std::string& name,
       result.format = "Binary";
       result.location = filename + suffix;
       // a step holds the same cells as any other, so every rank writes as much in every step
-      result.instruction = std::make_shared<writer::instructions::BinaryWrite>(
+      const auto write = std::make_shared<writer::instructions::BinaryWrite>(
           preFilename + suffix, data, alignment, step > 0, std::nullopt, true);
+      write->dataset = contentName;
+      result.instruction = write;
     } else {
       result.format = "HDF";
       result.location = filename + ".h5:/" + datasetName;
