@@ -329,6 +329,23 @@ class Program {
 /// that evaluates none: it may be one of a function of a library.
 [[nodiscard]] std::string firstCheckText(const Program& program);
 
+/// The nodes that the outputs, the states and the checks of `program` read, directly or through
+/// others, in ascending order: operands before what reads them.
+[[nodiscard]] std::vector<NodeId> nodesRead(const Program& program);
+
+/// How many operations `program` has: the nodes it reads (nodesRead()) but for the inputs, the
+/// states and the constants, the definitions of its normal form (Core.h).
+[[nodiscard]] std::size_t operationsOf(const Program& program);
+
+/// From how many operations on a program is unusually large. There is no largest size, as what a
+/// machine can handle depends on it; but GCC takes half a minute for a kernel of so many, and
+/// minutes for one of a few times as many.
+inline constexpr std::size_t UnusualOperations = 10000;
+
+/// The warning about a program of `operations` operations: a sentence on it, `it has 23456
+/// operations, ...`, without a period; empty, unless they are unusually many.
+[[nodiscard]] std::string sizeWarning(std::size_t operations);
+
 // Structural checks that do not need a DataTable: every Field channel is
 // declared as an input or a state, every root is in range, no Lookup references
 // an out-of-range GridId, every contraction names a declared matrix and block of

@@ -315,6 +315,11 @@ arguments of a function may be given by the names of its parameters, after those
    out def v = polynomial([3, 2, 1], x)       # (3 x + 2) x + 1
    out def root = newton(1, x, n = 5)
 
+A script may be as large as the machine can handle, but loops and calls multiply its operations.
+SeisSol logs their number, and warns from 10,000 on, as a compiler may take minutes for the kernel;
+the warning names the loop or the call that most of them are of. ``sderiv check`` gives the number,
+too.
+
 A parameter with a signature, ``f : (number) -> number``, takes a function: a definition with
 parameters, a function of the language such as ``max``, or a dataset (below), ``m`` or ``m.rho``, by
 its name. So a scheme does not depend on the equation it solves, nor a material on whether the
@@ -765,10 +770,10 @@ compares two programs (``sderiv compare``).
 The same from Python: a build with ``-DSDERIV_PYTHON=ON`` (which needs pybind11) makes the module
 ``sderiv`` next to the binaries. ``sderiv.load(path)`` reads a program of sderiv or a Lua model,
 ``sderiv.compile(text)`` one of text, and ``sderiv.load_easi(path, parameters)`` the program the
-easi walker makes of an easi file. A program has its ``inputs``, ``outputs``, ``states``,
-``fingerprint`` and ``meta``; ``core()`` gives it in the normal form, ``validate()`` checks it, and
-``evaluate`` computes its outputs with the interpreter, at points given as NumPy arrays (a number
-at every point), by the bits of SeisSol's CPU backends:
+easi walker makes of an easi file. A program has its ``inputs``, ``outputs``, ``states``, number
+of ``operations``, ``fingerprint`` and ``meta``; ``core()`` gives it in the normal form,
+``validate()`` checks it, and ``evaluate`` computes its outputs with the interpreter, at points
+given as NumPy arrays (a number at every point), by the bits of SeisSol's CPU backends:
 
 .. code-block:: python
 

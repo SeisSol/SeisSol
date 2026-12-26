@@ -140,6 +140,9 @@ Program loadProgram(const std::string& path) {
   const std::string text = readFile(file);
   seissol::expr::SderivOptions options;
   options.file = file;
+  options.warn = [&](const std::string& warning) {
+    std::cerr << "sderiv: " << file << " is unusually large: " << warning << "\n";
+  };
   try {
     return seissol::expr::compileSderivModule(text, options);
   } catch (const seissol::expr::CoreError& error) {
@@ -295,6 +298,7 @@ int check(const std::vector<std::string>& args) {
       return state.name + " = " + valueText(state.initial, false);
     }) << "\n";
   }
+  std::cout << "  size:    " << seissol::expr::operationsOf(program) << " operations\n";
   for (const auto& grid : program.grids()) {
     std::cout << "  dataset " << (grid.name.empty() ? std::string("(unnamed)") : grid.name) << ": "
               << grid.path << (grid.variable.empty() ? "" : ", variable " + grid.variable)

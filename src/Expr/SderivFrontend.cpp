@@ -2489,19 +2489,22 @@ class Lowering {
     }
   }
 
-  /// Fails at `position`, in the evaluation of a call, or of none: of the innermost one that the
-  /// module compiled has, not at `position` itself, so that an error in a function says where it is
-  /// called, and one in a module it imports what of the module leads there.
+  /// Fails at `position`, in the evaluation of a call, or of none (callAround()).
   [[noreturn]] void failAt(int position, const std::string& message) const {
-    SderivError::Call call;
+    throw SderivError("resolve", message, position, callAround(position));
+  }
+
+  /// The innermost call of the module compiled whose value is evaluated, not the one at `position`
+  /// itself: so what a message says of a function names where it is called, and of one of a module
+  /// that is imported what leads there.
+  [[nodiscard]] SderivError::Call callAround(int position) const {
     for (auto site = sites_.rbegin(); site != sites_.rend(); ++site) {
-      const SurfaceNode& node = surface_[site->call];
-      if (node.module == 0 && node.position != position) {
-        call = {*site->function, node.position};
-        break;
+      if (site->function != nullptr && site->node->module == 0 &&
+          site->node->position != position) {
+        return {*site->function, site->node->position};
       }
     }
-    throw SderivError("resolve", message, position, std::move(call));
+    return {};
   }
 
   /// The type `id`, the names of types replaced by what they stand for, and the lengths of arrays
@@ -2845,26 +2848,61 @@ private:
     std::size_t length_;
   };
 
-  /// A call of the function `function`, whose body is evaluated while it lives.
-  struct CallSite {
-    SurfaceId call;
+  /// The part of the program that a call, a loop or the like (SiteOf) makes: what it is, where it
+  /// stands, the call of the module compiled that it is in, if in any, its nodes, from `begin` to
+  /// before `end`, and how many operations of the program are among them.
+  struct Share {
+    std::string what;
+    int position{-1};
+    SderivError::Call call;
+    NodeId begin{0};
+    NodeId end{0};
+    std::size_t operations{0};
+  };
+
+  /// Where a value is evaluated, while it lives, whose operations may be many: the call `node` of
+  /// the function `function`, after its arguments, or, without one, a loop, a comprehension or a
+  /// product of matrices.
+  struct SiteOf {
+    const SurfaceNode* node;
     const std::string* function;
   };
   class Site {
 public:
-    Site(Lowering& lowering, SurfaceId call, const std::string& function)
-        : sites_(lowering.sites_) {
-      sites_.push_back({call, &function});
+    Site(Lowering& lowering, const SurfaceNode& node, const std::string* function)
+        : lowering_(lowering), begin_(static_cast<NodeId>(lowering.program_.arena().size())) {
+      lowering_.sites_.push_back({&node, function});
     }
-    ~Site() { sites_.pop_back(); }
+    ~Site() {
+      const auto end = static_cast<NodeId>(lowering_.program_.arena().size());
+      if (static_cast<std::size_t>(end - begin_) >= UnusualOperations / 2) {
+        lowering_.noteShare(begin_, end);
+      }
+      lowering_.sites_.pop_back();
+    }
     Site(const Site&) = delete;
     Site(Site&&) = delete;
     Site& operator=(const Site&) = delete;
     Site& operator=(Site&&) = delete;
 
 private:
-    std::vector<CallSite>& sites_;
+    Lowering& lowering_;
+    NodeId begin_;
   };
+
+  /// Notes the nodes from `begin` to before `end` as those of the innermost site.
+  void noteShare(NodeId begin, NodeId end) {
+    const auto& [node, function] = sites_.back();
+    std::string what = "the comprehension";
+    if (function != nullptr) {
+      what = "the call of `" + *function + "`";
+    } else if (node->kind == SurfaceKind::Fold) {
+      what = "the loop";
+    } else if (node->kind == SurfaceKind::Binary) {
+      what = "the product";
+    }
+    shares_.push_back({std::move(what), node->position, callAround(node->position), begin, end});
+  }
 
   /// While it lives, what is evaluated is in a branch that the point chooses (failInBranch()).
   class Branch {
@@ -3022,6 +3060,7 @@ private:
   /// The operation of the Binary `node` of the values `a` and `b`.
   [[gnu::noinline]] Value operated(const SurfaceNode& node, Value a, Value b) {
     if (node.text == "@") {
+      const Site site(*this, node, nullptr);
       return matmulOf(node, "`@`", a, b);
     }
     if (isComparisonOrLogic(node.text)) {
@@ -3107,11 +3146,12 @@ private:
   /// the call that it is in, whose arguments do not meet it.
   [[noreturn]] void failCheck(SurfaceId id) const {
     const std::string& message = checks_.at(id);
-    if (sites_.empty()) {
+    const auto call = std::find_if(
+        sites_.rbegin(), sites_.rend(), [](const auto& site) { return site.function != nullptr; });
+    if (call == sites_.rend()) {
       fail(surface_[id], "the check fails: " + message);
     }
-    fail(surface_[sites_.back().call],
-         "the call of `" + *sites_.back().function + "` does not meet its check: " + message);
+    fail(*call->node, "the call of `" + *call->function + "` does not meet its check: " + message);
   }
 
   /// `value`, every number of it under the `conditions`, which count where it is used.
@@ -3142,6 +3182,7 @@ private:
     if (array.shape != Value::Shape::Array) {
       fail(node, "a comprehension runs over an array, not " + described(array));
     }
+    const Site site(*this, node, nullptr);
     std::vector<Value> items;
     items.reserve(array.items().size());
     for (const auto& element : array.items()) {
@@ -3160,6 +3201,7 @@ private:
     if (array.shape != Value::Shape::Array) {
       fail(node, "a loop runs over an array, not " + described(array));
     }
+    const Site site(*this, node, nullptr);
     // s has one shape, that of its first value: a number of it that meets a record or an array in e
     // stands for every number there, and the loop starts anew with it
     const std::size_t before = kept_.size();
@@ -3318,10 +3360,10 @@ private:
         const Given& function = given->second;
         auto args = valuesOf(node.args, scope);
         const Site site(*this,
-                        id,
+                        node,
                         function.callee.kind == Callee::Kind::Definition
-                            ? surface_[function.callee.definition].text
-                            : node.text);
+                            ? &surface_[function.callee.definition].text
+                            : &node.text);
         return callOfGiven(node, function, function.steps.size(), std::move(args));
       }
       const SurfaceId local = functionOfBlock(*binding, node.text);
@@ -3440,7 +3482,7 @@ private:
     Scope inner(binding);
     bindArguments(node, scope, id, inner);
     conformArguments(node, definition, inner);
-    const Site site(*this, call, node.text);
+    const Site site(*this, node, &node.text);
     if (definition.stateful) {
       // every call has states of its own
       return valueOfStateful(call, definition, inner);
@@ -3570,6 +3612,7 @@ private:
       }
     };
     const std::string what = "`" + node.text + "`";
+    const Site site(*this, node, &node.text);
 
     // `lnot` has no operation of its own: it is eq(x, 0), true where x is false, as the
     // specification has it -- also for values other than 0 and 1, and for a NaN, which is true
@@ -3687,8 +3730,10 @@ private:
   int depth_{0};
   std::string path_;
   bool branch_{false};
-  /// the calls whose functions are evaluated at present (Site), the innermost last
-  std::vector<CallSite> sites_;
+  /// the calls and loops that are evaluated at present (Site), the innermost last, and those
+  /// evaluated so far that have many nodes of the program
+  std::vector<SiteOf> sites_;
+  std::vector<Share> shares_;
   /// the states of the expressions so far, and the names that are taken
   std::vector<StateLeaf> kept_;
   std::unordered_set<std::string> names_;
@@ -3698,6 +3743,34 @@ private:
   std::unordered_map<NodeId, std::optional<double>> fixedValues_;
 
   public:
+  /// What most operations of the program are of: the innermost call or loop that has at least half
+  /// of them, or, where none has, the one that has the most; none, where they all have few.
+  [[nodiscard]] std::optional<Share> largestShare() const {
+    auto operations = nodesRead(program_);
+    operations.erase(std::remove_if(operations.begin(),
+                                    operations.end(),
+                                    [&](NodeId id) {
+                                      const Node& node = program_.arena()[id];
+                                      return node.kind == Kind::Const || node.kind == Kind::Field ||
+                                             isGuarded(node);
+                                    }),
+                     operations.end());
+    std::optional<Share> largest;
+    for (Share share : shares_) {
+      const auto first = std::lower_bound(operations.begin(), operations.end(), share.begin);
+      const auto last = std::lower_bound(operations.begin(), operations.end(), share.end);
+      share.operations = static_cast<std::size_t>(last - first);
+      // one inside another one has no more than that; and is noted before it
+      const bool half = 2 * share.operations >= operations.size();
+      if (!largest.has_value() ||
+          (2 * largest->operations < operations.size() && share.operations > largest->operations) ||
+          (half && share.operations < largest->operations)) {
+        largest = std::move(share);
+      }
+    }
+    return largest;
+  }
+
   /// Whether the check of a block guards a number (isGuarded()), and the message of the check of
   /// the condition `id`.
   [[nodiscard]] bool guards() const { return guards_; }
@@ -3876,32 +3949,13 @@ Program checkedProgram(const Program& program,
                        Lowering& lowering,
                        const std::function<SourcePosition(SurfaceId)>& positionOf) {
   const Arena& arena = program.arena();
-  // what the program computes, operands before what reads them
-  std::vector<NodeId> nodes;
-  bool converted = false;
-  {
-    std::vector<NodeId> stack = program.roots();
-    for (const auto& state : program.state()) {
-      stack.push_back(state.root);
-      converted = converted || state.type != ValueType::Real;
-    }
-    for (const auto& check : program.checks()) {
-      stack.push_back(check.root);
-    }
-    std::unordered_set<NodeId> seen;
-    while (!stack.empty()) {
-      const NodeId id = stack.back();
-      stack.pop_back();
-      if (!seen.insert(id).second) {
-        continue;
-      }
-      nodes.push_back(id);
-      converted = converted || arena[id].kind == Kind::Cast;
-      const auto children = arena.children(id);
-      stack.insert(stack.end(), children.begin(), children.end());
-    }
-    std::sort(nodes.begin(), nodes.end());
-  }
+  const auto nodes = nodesRead(program);
+  const bool converted =
+      std::any_of(
+          nodes.begin(), nodes.end(), [&](NodeId id) { return arena[id].kind == Kind::Cast; }) ||
+      std::any_of(program.state().begin(), program.state().end(), [](const auto& state) {
+        return state.type != ValueType::Real;
+      });
 
   Program result;
   result.setComputeType(program.computeType());
@@ -4394,9 +4448,25 @@ void compileModules(const std::string& source,
                                std::string(),
                                at(surface[parsed.checks[i].first].position)});
   }
+  // a program that is unusually large, and what most of it is of, whose nodes are those before the
+  // checks of the blocks join it
+  const bool large = options.warn && program.arena().size() >= UnusualOperations;
+  const auto largest = large ? lowering.largestShare() : std::nullopt;
   if (lowering.guards()) {
     program = checkedProgram(
         program, lowering, [&](SurfaceId condition) { return at(surface[condition].position); });
+  }
+  const std::size_t operations = large ? operationsOf(program) : 0;
+  if (auto warning = sizeWarning(operations); !warning.empty()) {
+    if (largest.has_value()) {
+      warning += "; " +
+                 (largest->operations == operations ? "all" : std::to_string(largest->operations)) +
+                 " of them are of " + largest->what + " at " + at(largest->position).text();
+      if (const auto& [function, position] = largest->call; position >= 0) {
+        warning += " (in the call of `" + function + "` at " + at(position).text() + ")";
+      }
+    }
+    options.warn(warning);
   }
 }
 
@@ -4487,7 +4557,12 @@ std::map<std::string, std::vector<std::string>> recordTypes() {
 
 Program compileSderivModule(const std::string& source, const SderivOptions& options) {
   if (isCoreText(source)) {
-    return loadCore(source, options.file);
+    auto core = loadCore(source, options.file);
+    if (const auto warning = options.warn ? sizeWarning(operationsOf(core)) : std::string();
+        !warning.empty()) {
+      options.warn(warning);
+    }
+    return core;
   }
   Program program;
   compileSource(source, options, program);

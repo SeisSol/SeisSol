@@ -1905,6 +1905,54 @@ TEST_SUITE("SderivFrontend") {
     std::filesystem::remove_all(directory);
   }
 
+  TEST_CASE("a program that is unusually large is reported, with what most of it is of") {
+    std::string warned;
+    SderivOptions options;
+    options.warn = [&](const std::string& warning) { warned += warning; };
+    const auto sizeOf = [&](const std::string& module) {
+      warned.clear();
+      return operationsOf(compileSderivModule(module, options));
+    };
+    const std::string series =
+        "in x, y\ndef series(x, n : fixed) =\n  fold s = x for k in range(n) next sin(s) + k * x\n";
+    // each value once, but for the inputs, the states and the constants
+    CHECK(sizeOf("in x\nstate s = 0\nnext s = s + x\nout u = (s + x) * 2\ncheck s < 3, \"s\"\n"
+                 "out v = x\ndef unread = sin(x)\n") == 3);
+    CHECK(sizeOf(series + "out u = series(x, 3000)\n") == 9000);
+    CHECK(warned.empty());
+    // the innermost of those that have half of them, and the call of the module that it is in
+    CHECK(sizeOf(series + "out u = series(x, 4000)\n") == 12000);
+    CHECK(warned == sizeWarning(12000) + "; all of them are of the loop at 3:3 (in the call of "
+                                         "`series` at 4:9)");
+    CHECK(sizeOf(series + "out u = series(x, 1500) + series(y, 2500)\n") == 12001);
+    CHECK(warned == sizeWarning(12001) + "; 7500 of them are of the loop at 3:3 (in the call of "
+                                         "`series` at 4:27)");
+    CHECK(
+        sizeOf(series + "def two(x, y) = series(x, 2000) + series(y, 2000)\nout u = two(x, y)\n") ==
+        12001);
+    CHECK(warned == sizeWarning(12001) + "; all of them are of the call of `two` at 5:9");
+    // where none has half of them, the largest
+    CHECK(sizeOf(series + "out u = series(x, 2000) + series(y, 2500) + series(x + y, 2000)\n") ==
+          19503);
+    CHECK(warned.find("; 7500 of them are of the loop at 3:3") != std::string::npos);
+    // what is not read does not count: of the first product, the diagonal
+    const std::string matrix =
+        "in x\ndef m = [[x * i + j for i in range(20)] for j in range(20)]\ndef p = m @ m\n";
+    static_cast<void>(sizeOf(matrix + "out u = trace(p)\n"));
+    CHECK(warned.empty());
+    static_cast<void>(sizeOf(matrix + "out u = sum([sum(p[i]) for i in range(20)])\n"));
+    CHECK(warned.find("; 15600 of them are of the product at 3:11") != std::string::npos);
+    // what only checks read counts too, and those of blocks among them
+    CHECK(sizeOf(series + "out u = check series(x, 4000) > 0, \"x\" in x\n") == 12001);
+    CHECK(warned.find("; 12000 of them are of the loop at 3:3") != std::string::npos);
+    // a core file has no calls
+    warned.clear();
+    const auto core = printCore(compileSderivModule(series + "out u = series(x, 4000)\n"));
+    CHECK(warned.empty());
+    CHECK(sizeOf(core) == 12000);
+    CHECK(warned == sizeWarning(12000));
+  }
+
   TEST_CASE("the library: rocks, rotations, and the motion along every angle") {
     registerRecordType("elastic", {"rho", "mu", "lambda"});
     // Gassmann: lambda + alpha^2 M, the density of solid and fluid

@@ -134,6 +134,13 @@ bool endsWith(const std::string& text, const std::string& suffix) {
 Program compileText(const std::string& text, const std::string& file) {
   seissol::expr::SderivOptions options;
   options.file = file;
+  options.warn = [&](const std::string& warning) {
+    const std::string message =
+        (file.empty() ? "the program" : file) + " is unusually large: " + warning;
+    if (PyErr_WarnEx(PyExc_UserWarning, message.c_str(), 1) != 0) {
+      throw py::error_already_set(); // which a filter of the warnings makes of it
+    }
+  };
   try {
     return seissol::expr::compileSderivModule(text, options);
   } catch (const seissol::expr::CoreError& error) {
@@ -410,6 +417,9 @@ PYBIND11_MODULE(sderiv, module) {
                       "Program",
                       "A program: what SeisSol evaluates of a script, the same whatever "
                       "frontend wrote it.")
+      .def_property_readonly("operations",
+                             &seissol::expr::operationsOf,
+                             "The number of its operations, the definitions of its normal form.")
       .def_property_readonly(
           "fingerprint",
           [](const Program& program) { return seissol::expr::fingerprintText(program); },

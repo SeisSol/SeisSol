@@ -6,6 +6,7 @@
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 #include "ReaderBuilder.h"
 
+#include "Expr/Program.h"
 #include "Expr/Rewrite.h"
 #include "Expr/SderivFrontend.h"
 #include "Reader/Scripting/CompiledReader.h"
@@ -19,6 +20,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -50,6 +52,23 @@ std::string readFile(const std::string& path) {
   return code.str();
 }
 
+/// Warns of the script `path`, `warning` (expr::sizeWarning()), if there is any: once, as a run
+/// may read a script more than once.
+void warnOf(const std::string& path, const std::string& warning) {
+  static std::set<std::string> warned;
+  if (!warning.empty() && warned.insert(path + ": " + warning).second) {
+    logWarning() << "The script" << path << "is unusually large:" << warning << ".";
+  }
+}
+
+/// The options of the sderiv module `path`.
+expr::SderivOptions optionsOf(const std::string& path) {
+  expr::SderivOptions options;
+  options.file = path;
+  options.warn = [path](const std::string& warning) { warnOf(path, warning); };
+  return options;
+}
+
 /// A Lua model: translated into a program by the Lua frontend (LuaFrontend.h). There is no
 /// interpreter of Lua to compare with or to fall back to, as for an sderiv module: a model the
 /// frontend does not translate is a configuration error, which names the line and why.
@@ -59,7 +78,9 @@ std::unique_ptr<DataReader> buildLua(const std::string& path) {
   try {
     auto program = lua::translateLuaModule(code, origin);
     expr::supplyRunInputs(program);
-    logInfo() << "The Lua model" << path << "is translated into a program (the Lua frontend).";
+    logInfo() << "The Lua model" << path << "is translated into a program of"
+              << expr::operationsOf(program) << "operations (the Lua frontend).";
+    warnOf(path, expr::sizeWarning(expr::operationsOf(program)));
     return std::make_unique<CompiledReader>(std::move(program), nullptr);
   } catch (const lua::LuaError& error) {
     const std::string where = error.line() > 0 ? origin.at(error.line()) + ": " : std::string();
@@ -78,12 +99,10 @@ std::unique_ptr<DataReader> buildLua(const std::string& path) {
 /// load-bearing rather than a convenience.
 std::unique_ptr<DataReader> buildSderiv(const std::string& path) {
   const std::string source = readFile(path);
-  expr::SderivOptions options;
-  options.file = path;
-  auto program = expr::compileSderivModule(source, options);
+  auto program = expr::compileSderivModule(source, optionsOf(path));
   expr::supplyRunInputs(program);
   logInfo() << "Compiled the sderiv module" << path << "with" << program.outputs().size()
-            << "outputs.";
+            << "outputs and" << expr::operationsOf(program) << "operations.";
   return std::make_unique<CompiledReader>(std::move(program), nullptr);
 }
 
@@ -105,9 +124,7 @@ expr::Program compilePython(const std::string& path) {
     logError() << "The Python model" << path << "has no core file" << core
                << "; write it with: python -m seissol.trace" << path;
   }
-  expr::SderivOptions options;
-  options.file = core;
-  auto program = expr::compileSderivModule(readFile(core), options);
+  auto program = expr::compileSderivModule(readFile(core), optionsOf(core));
   // the core file names the model as its source, relative to itself
   bool written = false;
   for (const auto& entry : program.meta()) {
@@ -130,7 +147,8 @@ std::unique_ptr<DataReader> buildPython(const std::string& path) {
     auto program = compilePython(path);
     expr::supplyRunInputs(program);
     logInfo() << "Read the core file of the Python model" << path << "with"
-              << program.outputs().size() << "outputs.";
+              << program.outputs().size() << "outputs and" << expr::operationsOf(program)
+              << "operations.";
     return std::make_unique<CompiledReader>(std::move(program), nullptr);
   } catch (const expr::SderivError& error) {
     logError() << "The core file of the Python model" << path << "does not load:" << error.what();
@@ -221,10 +239,8 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
   const auto kind = kindOf(path);
   if (kind == "sderiv") {
     const std::string source = readFile(fileOf(path));
-    expr::SderivOptions options;
-    options.file = fileOf(path);
     try {
-      auto program = expr::compileSderivModule(source, options);
+      auto program = expr::compileSderivModule(source, optionsOf(fileOf(path)));
       expr::supplyRunInputs(program);
       return program;
     } catch (const expr::SderivError& error) {
@@ -252,6 +268,7 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
     try {
       auto program = lua::translateLuaModule(readFile(file), origin);
       expr::supplyRunInputs(program);
+      warnOf(file, expr::sizeWarning(expr::operationsOf(program)));
       return program;
     } catch (const lua::LuaError& error) {
       if (reason != nullptr) {

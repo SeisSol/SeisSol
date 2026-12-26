@@ -54,6 +54,16 @@ class Programs(unittest.TestCase):
         self.assertIsNone(again.validate())
         self.assertIn(program.fingerprint, repr(program))
 
+    def test_size(self):
+        module = "in x\nout u = fold s = x for k in range({}) next sin(s) + k\n"
+        self.assertEqual(sderiv.compile(module.format(100)).operations, 200)
+        # as many as a compiler takes long for
+        with self.assertWarnsRegex(UserWarning, "it has 12000 operations.*the loop"):
+            large = sderiv.compile(module.format(6000))
+        self.assertEqual(large.operations, 12000)
+        with self.assertWarnsRegex(UserWarning, "it has 12000 operations"):
+            sderiv.compile(large.core())
+
     def test_file(self):
         example = os.environ.get("SDERIV_EXAMPLE")
         if example is None:

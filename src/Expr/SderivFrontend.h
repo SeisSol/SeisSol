@@ -134,6 +134,10 @@
 // but a number of c stands for every number of e at its place: a fold from 0 sums arrays, too. A
 // stop is an `if` in e that keeps s.
 //
+// THE SIZE of a program has no limit, although loops and calls multiply it, as one would refuse on
+// one machine what another computes. A program of unusually many operations (sizeWarning()) is
+// reported to the consumer (SderivOptions::warn), with the call or the loop that most are of.
+//
 // FUNCTIONS AS ARGUMENTS. `def heun(f : (number[n], number) -> number[n], x : number[n], u, h)`
 // takes a function of the signature of f, which its body calls as any other: `heun(rhs, x, u, dt)`.
 // The argument is the name of a function: of a definition with parameters of a module or a block,
@@ -275,6 +279,7 @@
 
 #include "Expr/Program.h"
 
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -317,6 +322,10 @@ struct SderivOptions {
   /// The file the source comes from, if any: a source in the core format (Core.h) names it in its
   /// errors, and its relative dataset paths are relative to its directory.
   std::string file;
+  /// What receives a warning, about a program that is unusually large (sizeWarning()): a sentence
+  /// on the program, `it has 23456 operations, ...`, which also says of which call or loop most of
+  /// them are. Nothing, if it is empty.
+  std::function<void(const std::string&)> warn;
 };
 
 /// Registers the record type `name` of the fields `fields`, numbers, in their order: a type every

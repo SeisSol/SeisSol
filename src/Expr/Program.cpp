@@ -254,6 +254,47 @@ std::string firstCheckText(const Program& program) {
   return '"' + check.message + '"' + fromText(program.sourcesOfNode(check.root));
 }
 
+std::vector<NodeId> nodesRead(const Program& program) {
+  const Arena& arena = program.arena();
+  std::vector<NodeId> stack = program.roots();
+  for (const StateSpec& state : program.state()) {
+    stack.push_back(state.root);
+  }
+  for (const CheckSpec& check : program.checks()) {
+    stack.push_back(check.root);
+  }
+  std::vector<bool> seen(arena.size(), false);
+  std::vector<NodeId> nodes;
+  while (!stack.empty()) {
+    const NodeId id = stack.back();
+    stack.pop_back();
+    if (seen[static_cast<std::size_t>(id)]) {
+      continue;
+    }
+    seen[static_cast<std::size_t>(id)] = true;
+    nodes.push_back(id);
+    const auto children = arena.children(id);
+    stack.insert(stack.end(), children.begin(), children.end());
+  }
+  std::sort(nodes.begin(), nodes.end());
+  return nodes;
+}
+
+std::size_t operationsOf(const Program& program) {
+  const auto nodes = nodesRead(program);
+  return static_cast<std::size_t>(std::count_if(nodes.begin(), nodes.end(), [&](NodeId id) {
+    const Kind kind = program.arena()[id].kind;
+    return kind != Kind::Const && kind != Kind::Field;
+  }));
+}
+
+std::string sizeWarning(std::size_t operations) {
+  return operations < UnusualOperations
+             ? std::string()
+             : "it has " + std::to_string(operations) +
+                   " operations, and a compiler may take minutes for a kernel of so many";
+}
+
 std::vector<SourcePosition> Program::sourcesOfOutput(std::size_t o) const {
   std::vector<SourcePosition> positions;
   for (const auto& source : sources_) {
