@@ -864,8 +864,8 @@ class RateAndState {
                                                             real pressureOffset,
                                                             S slipRate,
                                                             std::uint32_t pointIndex) {
-    return S(step.normalStressStick[pointIndex] - pressureOffset) -
-           slipRate * S(step.etaNormal[pointIndex]);
+    return (step.normalStressStick[pointIndex] - pressureOffset) -
+           slipRate * step.etaNormal[pointIndex];
   }
 };
 
