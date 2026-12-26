@@ -181,5 +181,8 @@ Known issues
   writes with MPI-IO; we found that on Horizon (see :doc:`horizon`), with Open MPI 5.0.11. The halo exchange then waits
   for that request forever, until the timeout of its clusters ends the run. ``SEISSOL_MPI_PERSISTENT=0`` (as in the
   job script above) makes SeisSol take new requests for every exchange instead.
+- On several nodes of the partition ``gg`` (two Grace CPUs per node, no GPU), some of our runs with Open MPI 5.0.8 ended
+  at a synchronization point, where all ranks exchange the degrees of freedom of their ghost cells at once, with
+  ``Local length error`` from UCX. With ``export UCX_RNDV_SCHEME=put_zcopy`` in the job script, none did.
 - TACC's ``sbatch`` checks the allocation before it submits: a project whose balance is negative cannot submit jobs.
   ``/usr/local/etc/taccinfo`` shows the balance.
