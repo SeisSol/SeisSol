@@ -464,41 +464,55 @@ class Lowering {
   }
 
   /// Resolves the types the module declares, so that one that names no type is an error also where
-  /// nothing uses it, and those of its inputs.
+  /// nothing uses it, and those of its inputs, which the parameters of the functions among its
+  /// outputs are.
   void resolveTypes() {
     for (const auto& declaration : parsed_.types) {
       checkDeclared(declaration);
     }
     for (const auto& input : parsed_.inputs) {
-      // an array is an error, whatever its length, which no definition gives yet
-      Type type = input.type == NoType ? Type{} : typeOf(input.type, nullptr, false);
-      const bool numbers = type.kind == Type::Kind::Record &&
-                           std::all_of(type.items.begin(), type.items.end(), [](const Type& field) {
-                             return field.kind == Type::Kind::Number;
-                           });
-      if (type.kind != Type::Kind::Number && !numbers) {
-        failAt(input.position,
-               "the input `" + input.name + "` is a number or a record of numbers, not a `" +
-                   type.name + "`");
+      inputs_.emplace(input.name,
+                      typeOfInput(input.type, input.position, "the input `" + input.name + "`"));
+    }
+    for (const SurfaceId id : parsed_.exports) {
+      const SurfaceNode& function = surface_[id];
+      auto& types = parameters_[id];
+      std::set<std::string> names;
+      for (std::size_t i = 0; i < function.params.size(); ++i) {
+        const std::string what =
+            "the parameter `" + function.params[i] + "` of the output `" + function.text + "`";
+        types.push_back(typeOfInput(function.paramTypes[i], function.position, what));
+        for (const auto& name : namesOfInput(function.params[i], types.back())) {
+          if (!names.insert(name).second) {
+            failAt(function.position, what + " is the input `" + name + "`, and so is another one");
+          }
+        }
       }
-      inputs_.emplace(input.name, std::move(type));
     }
   }
 
   /// The inputs of the program, those of the module in their order, where they are declared: of a
-  /// record those of the names of its fields.
+  /// record those of the names of its fields. The functions among the outputs share those of a
+  /// name.
   [[nodiscard]] std::vector<std::pair<std::string, int>> inputNames() const {
-    std::vector<std::pair<std::string, int>> names;
+    std::vector<std::pair<std::string, int>> inputs;
     for (const auto& input : parsed_.inputs) {
-      const Type& type = inputs_.at(input.name);
-      if (type.kind == Type::Kind::Number) {
-        names.emplace_back(input.name, input.position);
-      }
-      for (const auto& field : type.names) {
-        names.emplace_back(field, input.position);
+      for (const auto& name : namesOfInput(input.name, inputs_.at(input.name))) {
+        inputs.emplace_back(name, input.position);
       }
     }
-    return names;
+    std::set<std::string> shared;
+    for (const SurfaceId id : parsed_.exports) {
+      const auto& params = surface_[id].params;
+      for (std::size_t i = 0; i < params.size(); ++i) {
+        for (const auto& name : namesOfInput(params[i], parameters_.at(id)[i])) {
+          if (shared.insert(name).second) {
+            inputs.emplace_back(name, surface_[id].position);
+          }
+        }
+      }
+    }
+    return inputs;
   }
 
   /// Finds what every name is that the modules read, in all their definitions, whether anything
@@ -544,12 +558,22 @@ class Lowering {
     return lower(id, nullptr);
   }
 
-  /// The number the definition `id` without parameters gives, as a value of its type where it
-  /// gives one; `what` it is, for a message.
-  NodeId lowerDefinition(SurfaceId id, const std::string& what) {
-    const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
-    return numberOf(
-        surface_[id], read ? definitionOfModule(id) : valueOfDefinition(id, nullptr), what);
+  /// The value of the definition `id`, an output, as one of its type where it gives one: of a
+  /// function, its value for the inputs that its parameters are.
+  Value lowerOutput(SurfaceId id) {
+    const SurfaceNode& definition = surface_[id];
+    if (definition.params.empty()) {
+      const bool read = lowered_.count(id) != 0 || failed_.count(id) != 0;
+      return read ? definitionOfModule(id) : valueOfDefinition(id, nullptr);
+    }
+    Scope inner(nullptr);
+    for (std::size_t i = 0; i < definition.params.size(); ++i) {
+      const std::string& name = definition.params[i];
+      inner.values.emplace(name, inputValue(name, parameters_.at(id)[i]));
+    }
+    const Path path(*this, labels_, id);
+    return definition.stateful ? definitionValue(definition, &inner)
+                               : valueOfFunction(id, nullptr, inner);
   }
 
   /// The numbers of the value of the expression `id`, which has the shape of `shape`, in the order
@@ -580,6 +604,38 @@ class Lowering {
   }
 
   private:
+  /// The type `id` of an input, a number or a record of numbers; `what` it is, for a message, at
+  /// `position`.
+  [[nodiscard]] Type typeOfInput(TypeId id, int position, const std::string& what) {
+    if (id == NoType) {
+      return {};
+    }
+    const int at = surface_.type(id).position;
+    if (surface_.type(id).kind == TypeExpression::Kind::Function) {
+      failAt(at, what + " is an input, a value of the point, and no function");
+    }
+    // an array is an error, whatever its length, which no definition gives yet
+    Type type = typeOf(id, nullptr, false);
+    if (type.fixed) {
+      failAt(at, what + " is an input, a value of the point, and none that is fixed");
+    }
+    const bool numbers = type.kind == Type::Kind::Record &&
+                         std::all_of(type.items.begin(), type.items.end(), [](const Type& field) {
+                           return field.kind == Type::Kind::Number;
+                         });
+    if (type.kind != Type::Kind::Number && !numbers) {
+      failAt(position, what + " is a number or a record of numbers, not a `" + type.name + "`");
+    }
+    return type;
+  }
+
+  /// The inputs of the program that `name` of the type `type` is, one of the module: the number of
+  /// its name, or those of the names of its fields.
+  [[nodiscard]] static std::vector<std::string> namesOfInput(const std::string& name,
+                                                             const Type& type) {
+    return type.kind == Type::Kind::Number ? std::vector<std::string>{name} : type.names;
+  }
+
   /// A block: its definitions by their names, and those its value reads, directly or through
   /// others, in the order they are evaluated in.
   struct Block {
@@ -1119,12 +1175,16 @@ class Lowering {
       }
       if (!function.stateful && frame.state >= 0) {
         const SurfaceNode& state = surface_[frame.state];
+        const bool output =
+            std::find(parsed_.exports.begin(), parsed_.exports.end(), frame.function) !=
+            parsed_.exports.end();
         fail(state,
              (state.kind == SurfaceKind::State ? "the state `" : "the call of `") + state.text +
                  "` makes `" + unqualified(function) +
-                 "` a function that keeps a state per call, which it says: `state def " +
-                 unqualified(function) + "(" + function.params.front() +
-                 (function.params.size() == 1 ? "" : ", ...") + ") = ...`");
+                 "` a function that keeps a state per call, which it says: `" +
+                 (output ? "out " : "") + "state def " + unqualified(function) + "(" +
+                 function.params.front() + (function.params.size() == 1 ? "" : ", ...") +
+                 ") = ...`");
       }
     }
   }
@@ -1277,9 +1337,14 @@ class Lowering {
     for (const auto& name : names) {
       list += (list.empty() ? "" : ", ") + name;
     }
+    const bool functions = std::any_of(parsed_.exports.begin(),
+                                       parsed_.exports.end(),
+                                       [&](SurfaceId id) { return !surface_[id].params.empty(); });
     fail(*undeclared_.front(),
-         "`" + names.front() + "` is not declared; a module declares its inputs, as `in " + list +
-             "`");
+         "`" + names.front() + "` is not declared; " +
+             (functions ? "the inputs of this module are the parameters of its outputs, which a "
+                          "definition reads as parameters of its own"
+                        : "a module declares its inputs, as `in " + list + "`"));
   }
 
   /// Fails for `node`, which gives a function `arguments` arguments, and not the `expected` it
@@ -2420,10 +2485,9 @@ class Lowering {
     return Value::record(type.names, std::move(items));
   }
 
-  /// The value of the input `name` of the module: a number of the point, or a record of such, the
-  /// inputs of the names of its fields.
-  Value inputValue(const std::string& name) {
-    const Type& type = inputs_.at(name);
+  /// The value of the input `name` of the module, of the type `type`: a number of the point, or a
+  /// record of such, the inputs of the names of its fields.
+  Value inputValue(const std::string& name, const Type& type) {
     if (type.kind == Type::Kind::Number) {
       return Value::number(program_.arena().field(name));
     }
@@ -2695,7 +2759,7 @@ private:
     }
     switch (meaningOf(node)) {
     case Meaning::Input:
-      return inputValue(node.text);
+      return inputValue(node.text, inputs_.at(node.text));
     case Meaning::State: {
       // the value of the previous call, also in the next value of the state: that makes the
       // update of all states a parallel assignment
@@ -3316,8 +3380,10 @@ private:
   /// the definitions of all modules, by their qualified names
   std::map<std::string, SurfaceId> defs_;
   std::set<std::string> states_;
-  /// the inputs of the module and their types (resolveTypes())
+  /// the inputs of the module and their types, and the types of the parameters of its outputs,
+  /// which are inputs, too (resolveTypes())
   std::map<std::string, Type> inputs_;
+  std::unordered_map<SurfaceId, std::vector<Type>> parameters_;
   /// the initial value of every state, which gives its shape (initializeStates())
   std::map<std::string, Value> stateShapes_;
   /// the types SeisSol offers by name (recordTypes())
@@ -3501,7 +3567,20 @@ void compileModules(const std::string& source,
   loadImports(parsed, surface, modules, sources);
 
   if (parsed.outputOrder.empty()) {
-    throw SderivError("parse", "the module declares no outputs, as `out v = ...`", 0);
+    throw SderivError(
+        "parse", "the module declares no outputs, as `out v = ...` or `out def f(x) = ...`", 0);
+  }
+  // the inputs are declared, or the parameters of the outputs
+  for (const SurfaceId id : parsed.exports) {
+    if (!surface[id].params.empty() && !parsed.inputs.empty()) {
+      throw SderivError("parse",
+                        "the module has the output `" + surface[id].text + "(" +
+                            surface[id].params.front() +
+                            (surface[id].params.size() == 1 ? "" : ", ...") +
+                            ")`, so its inputs are the parameters of its outputs, and it declares "
+                            "none with `in`",
+                        parsed.inputs.front().position);
+    }
   }
 
   // the lines of the modules, which give the positions of their declarations
@@ -3757,42 +3836,60 @@ void compileModules(const std::string& source,
   // the outputs, in the order of the source, and where they are, for their `meta line`
   std::vector<std::pair<std::string, NodeId>> roots;
   std::vector<int> rootPositions;
+  std::set<std::string> outputNames;
+  const auto addOutput = [&](const std::string& name, const Value& value, int position, int at) {
+    if (!value.isNumber()) {
+      throw SderivError(
+          "resolve", "the output `" + name + "` is a number, not " + described(value), at);
+    }
+    if (!outputNames.insert(name).second) {
+      throw SderivError("resolve", "the output `" + name + "` is given twice", position);
+    }
+    roots.emplace_back(name, value.node);
+    rootPositions.push_back(position);
+  };
+  // a field of a record is an output of its name
+  const auto addFields = [&](const Value& record, int position) {
+    for (std::size_t i = 0; i < record.items().size(); ++i) {
+      addOutput(record.names()[i], record.items()[i], position, position);
+    }
+  };
   for (const auto& [kind, index] : parsed.outputOrder) {
-    if (kind == OutputKind::Named) {
+    switch (kind) {
+    case OutputKind::Named: {
       // `out v = e`: an output, no definition
       const NamedValue& output = parsed.named[index];
-      roots.emplace_back(output.name,
-                         lowering.lower(output.value, "the output `" + output.name + "`"));
-      rootPositions.push_back(output.position);
-      continue;
+      addOutput(output.name,
+                lowering.lowerValue(output.value),
+                output.position,
+                surface[output.value].position);
+      break;
     }
-    if (kind == OutputKind::Definition) {
+    case OutputKind::Definition: {
+      // `out def v = e` and `out def f(x) = e`: a number is the output of its name
       const SurfaceId id = parsed.exports[index];
-      roots.emplace_back(surface[id].text,
-                         lowering.lowerDefinition(id, "the output `" + surface[id].text + "`"));
-      rootPositions.push_back(surface[id].position);
-      continue;
+      const Value value = lowering.lowerOutput(id);
+      if (value.shape == Value::Shape::Record) {
+        addFields(value, surface[id].position);
+      } else {
+        addOutput(surface[id].text, value, surface[id].position, surface[id].position);
+      }
+      break;
     }
-    // `out e`: a field of the record e is an output of its name
-    const SurfaceId id = parsed.spreads[index];
-    const Value record = lowering.lowerValue(id);
-    if (record.shape != Value::Shape::Record) {
-      throw SderivError("resolve",
-                        "`out` of an expression gives the fields of a record as outputs, and "
-                        "this is " +
-                            described(record) + "; `out v = e` gives one output",
-                        surface[id].position);
-    }
-    for (std::size_t i = 0; i < record.items().size(); ++i) {
-      const std::string& name = record.names()[i];
-      const Value& item = record.items()[i];
-      if (!item.isNumber()) {
+    case OutputKind::Spread: {
+      // `out e`
+      const SurfaceId id = parsed.spreads[index];
+      const Value record = lowering.lowerValue(id);
+      if (record.shape != Value::Shape::Record) {
         throw SderivError("resolve",
-                          "the output `" + name + "` is a number, not " + described(item),
+                          "`out` of an expression gives the fields of a record as outputs, and "
+                          "this is " +
+                              described(record) + "; `out v = e` gives one output",
                           surface[id].position);
       }
-      roots.emplace_back(name, item.node);
-      rootPositions.push_back(surface[id].position);
+      addFields(record, surface[id].position);
+      break;
+    }
     }
   }
 

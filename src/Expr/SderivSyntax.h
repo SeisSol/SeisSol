@@ -229,7 +229,8 @@ struct ParsedProgram {
   // than a separate list: an exported definition IS an ordinary definition and
   // resolves through the same symbol table, so a later output can read an
   // earlier one by name. Keeping them in two containers would have made that a
-  // coincidence rather than a property.
+  // coincidence rather than a property. The parameters of one that has any are
+  // the inputs of the module.
   std::vector<SurfaceId> exports;
   // `out e`: expressions whose records give an output per field
   std::vector<SurfaceId> spreads;

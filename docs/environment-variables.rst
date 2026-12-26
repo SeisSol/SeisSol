@@ -201,6 +201,19 @@ does not have is an error as well, whether anything reads it or not. ``out def v
 and a definition, which other expressions read as ``v``; ``out v = e`` is an output only, which may
 have the name of an input. The declarations stand in any order.
 
+The outputs may also be functions, whose parameters are the inputs of the module, without ``in``. A
+number is the output of the name of the function, and of a record every field is one:
+
+.. code-block:: text
+
+   def density(z) = 2600 - 0.5 * z
+   out def material(x, y, z) = {rho = density(z), mu = 1e10 + 2e5 * x, lambda = 2e10}
+   out def depth(z) = -z
+
+This module has the inputs ``x``, ``y`` and ``z``, and the outputs ``rho``, ``mu``, ``lambda`` and
+``depth``. Its definitions read of the point what they are given, so another module can import it
+(below) and call ``material``. A function that keeps a state (below) is an ``out state def``.
+
 A script may also compute a part in binary64 itself, and leave the rest in the precision of the
 configuration: in an sderiv module, ``f64(x)`` is ``x`` in binary64 (an input such as ``t`` read as
 binary64 from the start), ``real(x)`` in the precision of the configuration, and ``f32(x)`` in
@@ -366,7 +379,8 @@ A module may import others: ``import stress`` a module of the library of SeisSol
 ``import "lib.sderiv" as lib`` a file, relative to the module importing it, whose definitions and
 types it reads as ``lib.f(x)``, ``lib.v`` and ``lib.t``. A module imported declares only
 definitions, types and imports; its definitions read their parameters, the definitions of their
-module and constants, not the inputs of the point. The library has:
+module and constants, not the inputs of the point. An ``out def`` is a definition too, so a model
+whose outputs are functions may be imported by another one. The library has:
 
 - ``stress``: ``str_dip_slip_am``, ``optimal`` and ``andersonian``, the stress of easi's special
   components ``!STRESS_STR_DIP_SLIP_AM``, ``!OptimalStress`` and ``!AndersonianStress``, to easi's

@@ -1033,7 +1033,7 @@ TEST_SUITE("SderivFrontend") {
     reject("out def r = {a = 1}.b\n", "a record of a has no field `b`");
     reject("out def r = [1, 2][2]\n", "the index is a whole number from 0 to 1, not 2");
     reject("in x\nout def r = [1, 2][x]\n", "the index is a whole number the program fixes");
-    reject("out def r = {a = 1}\n", "the output `r` is a number, not a record of a");
+    reject("out def r = {a = {b = 1}}\n", "the output `a` is a number, not a record of b");
     reject("out [1, 2]\n", "`out` of an expression gives the fields of a record as outputs");
     reject("out {a = [1, 2]}\n", "the output `a` is a number, not an array of 2");
     reject("out def r = {a = 1, a = 2}.a\n", "the record has the field `a` twice");
@@ -1577,9 +1577,28 @@ TEST_SUITE("SderivFrontend") {
           CHECK(thrown);
         };
     const std::string uses = "import \"bad.sderiv\" as bad\nout def r = bad.f(1)\n";
-    reject("def f(v) = v\nout def g = 1\n",
+    const std::string no =
+        "a module that is imported declares definitions, types and imports, and no `";
+    reject("in v\ndef f(v) = v\n",
            uses,
-           "a library declares definitions, types and imports, not `out`");
+           "bad.sderiv:1:1: parse: " + no + "in`; its inputs are the parameters of its functions");
+    reject("def f(v) = v\nout g = 1\n", uses, no + "out` of an expression; an `out def` is a");
+    reject("def f(v) = v\nout {g = 1}\n", uses, no + "out` of an expression");
+    reject("def f(v) = v\nstate s = 0\nnext s = 1\n",
+           uses,
+           no + "state`; a definition of it may keep one, `state def f(x) = state s = c next e`");
+    reject("def f(v) = v\nnext s = 1\n", uses, no + "next`");
+    reject("def f(v) = v\ncheck 1 < 2, \"c\"\n", uses, no + "check`");
+    // one whose outputs are functions is one of definitions, whatever `out` is there, and with one
+    // the function keeps a state of the program that calls it
+    write("model.sderiv",
+          "out def half(v) = v / 2\nout def third = 1 / 3\n"
+          "out state def sum(v) = state s = 0 next s + v\n");
+    const auto model = compileSderivModule("import \"model.sderiv\" as m\n"
+                                           "out state def u(x) = m.half(x) + m.third * m.sum(x)\n",
+                                           options);
+    CHECK(model.outputs().size() == 1);
+    CHECK(stateNames(model) == std::vector<std::string>{"u.sum.s"});
     // an error in a module names its file and its line
     reject("def f(v) = v + z\n",
            uses,
@@ -1793,11 +1812,75 @@ out def b = y
     CHECK(withComments.fingerprint() == without.fingerprint());
   }
 
-  TEST_CASE("out def is refused where it would not mean anything") {
-    // A function has no call site to take arguments from, so an exported one
-    // cannot be evaluated per point.
-    mustReject("out def f(a) = a * 2.0\n", "an output definition takes no parameters");
+  TEST_CASE("the parameters of a function that is an output are the inputs of the module") {
+    const auto same = [](const std::string& module, const std::string& written) {
+      CAPTURE(module);
+      const auto program = compileSderivModule(module);
+      const auto other = compileSderivModule(written);
+      CHECK(program.fingerprint() == other.fingerprint());
+      REQUIRE(program.inputs().size() == other.inputs().size());
+      for (std::size_t i = 0; i < program.inputs().size(); ++i) {
+        CHECK(program.inputs()[i].name == other.inputs()[i].name);
+      }
+    };
+    // short for `in`, the definition and its value as outputs: a number of the name of the
+    // function, a record an output per field
+    same("out def u(x, y) = x - y\n", "in x, y\nout u = x - y\n");
+    same("out def m(x, y, z) = {rho = 2 * z, mu = x}\n",
+         "in x, y, z\nout rho = 2 * z\nout mu = x\n");
+    same("def f(z) = z * k\ndef k = 3\nout def m(z) : {a, b} = {b = f(z), a = z, c = 1}\n",
+         "in z\nout a = z\nout b = z * 3\n");
+    // a record of inputs, and parameters of the names of outputs, as at a boundary
+    same("type inner = {v1, s_xy}\nout def ghost(s : inner, x) = {v1 = -s.v1, s_xy = s.s_xy + x}\n",
+         "in v1, s_xy, x\nout v1 = -v1\nout s_xy = s_xy + x\n");
+    same("out def v1(v1, v2) = v1 - v2\nout def v2(v2) = -v2\n",
+         "in v1, v2\nout v1 = v1 - v2\nout v2 = -v2\n");
+    // several share the inputs of a name, in the order in which they come, and one may call another
+    same("out def rho(z) = 2 * z\nout def mu(y, x, z) = rho(z) * x\nout def c = 3\n",
+         "in z, y, x\ndef r = 2 * z\nout rho = r\nout mu = r * x\nout c = 3\n");
+    // the record of a definition without parameters gives an output per field as well
+    same("in x\nout def p = {a = x, b = 2}\nout c = p.a + 1\n",
+         "in x\nout a = x\nout b = 2\nout c = x + 1\n");
+    // one that keeps a state, named after the function
+    const auto sums =
+        compileSderivModule("state def sum(v) = state s = 0 next s + v\n"
+                            "out state def f(x, y) = {a = sum(x), b = {c = sum(y)}.c}\n");
+    CHECK(stateNames(sums) == std::vector<std::string>{"f.a.sum.s", "f.b.c.sum.s"});
+    CHECK(inCalls(sums, {{1.0, 2.0}, {3.0, 4.0}}) ==
+          std::vector<std::vector<double>>{{1.0, 2.0}, {4.0, 6.0}});
+    // a state the module declares may be one of what it computes from nothing of the point
+    same("state n = 0\nnext n = n + 1\nout def u(x) = x * n\n",
+         "in x\nstate n = 0\nnext n = n + 1\nout u = x * n\n");
 
+    // there are no other inputs, and a definition reads what it is given
+    mustReject("out def f(x) = x\nin y\nout v = y\n",
+               "the module has the output `f(x)`, so its inputs are the parameters of its outputs, "
+               "and it declares none with `in`");
+    mustReject("def g(y) = x * y\nout def f(x, z) = g(z)\n",
+               "`x` is not declared; the inputs of this module are the parameters of its outputs, "
+               "which a definition reads as parameters of its own");
+    // they are values of the point, numbers and records of them
+    const std::string what = "the parameter `x` of the output `f` is ";
+    mustReject("out def f(x : number[3]) = x[0]\n",
+               what + "a number or a record of numbers, not a");
+    mustReject("out def f(x : fixed) = x\n",
+               what + "an input, a value of the point, and none that");
+    mustReject("out def f(x : (number) -> number) = x(1)\n",
+               what + "an input, a value of the point, and no function");
+    mustReject("type t = {x, y}\nout def f(p : t, x) = x\n",
+               what + "the input `x`, and so is another one");
+    mustReject("state x = 0\nnext x = 1\nout def f(x) = x\n", "`x` is an input and a state");
+    // the outputs are numbers, each of a name of its own
+    mustReject("out def f(x) = [x, x]\n", "the output `f` is a number, not an array of 2");
+    mustReject("out def f(x) = {a = [x, x]}\n", "the output `a` is a number, not an array of 2");
+    mustReject("out def f(x) = {a = x}\nout def g(x) = {b = x, a = x}\n",
+               "2:5: resolve: the output `a` is given twice");
+    mustReject("in x\nout u = x\nout {u = x}\n", "3:5: resolve: the output `u` is given twice");
+    // the mark of a state, which the message gives as it is written
+    mustReject("out def f(x) = state s = 0 next s + x\n", "`out state def f(x) = ...`");
+  }
+
+  TEST_CASE("out def is refused where it would not mean anything") {
     // No outputs at all: the module produces nothing, which is a configuration
     // error rather than an empty program.
     mustReject("in x\ndef a = x\n", "the module declares no outputs");

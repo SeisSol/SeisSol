@@ -320,8 +320,8 @@ class Parser {
   public:
   Parser(const std::vector<Token>& tokens, SurfaceArena& arena) : tokens_(tokens), arena_(arena) {}
 
-  /// A parser of a module imported as `qualifier`: a library, of definitions, types and imports
-  /// only, whose definitions and types are named `qualifier.name`.
+  /// A parser of a module imported as `qualifier`, of definitions, types and imports only, whose
+  /// definitions and types are named `qualifier.name`.
   Parser(const std::vector<Token>& tokens, SurfaceArena& arena, std::string qualifier)
       : tokens_(tokens), arena_(arena), qualifier_(std::move(qualifier)) {}
 
@@ -336,12 +336,9 @@ class Parser {
            peek().kind == TokenKind::Check || peek().kind == TokenKind::Type ||
            peek().kind == TokenKind::Import || peek().kind == TokenKind::In ||
            peek().kind == TokenKind::Next || peek().kind == TokenKind::Meta) {
-      if (!qualifier_.empty() && !atDefinition() && peek().kind != TokenKind::Type &&
-          peek().kind != TokenKind::Import) {
-        throw SderivError("parse",
-                          "a library declares definitions, types and imports, not `" +
-                              peek().value + "`",
-                          peek().position);
+      if (!qualifier_.empty() && !atDefinition(peek().kind == TokenKind::Out ? 1 : 0) &&
+          peek().kind != TokenKind::Type && peek().kind != TokenKind::Import) {
+        failImported();
       }
       // the declarations of the core format: `meta` before the others, `in`, `next`
       if (peek().kind == TokenKind::Meta) {
@@ -469,7 +466,7 @@ class Parser {
           continue;
         }
       }
-      const SurfaceId id = definition(exported ? DefinitionOf::Output : DefinitionOf::Module);
+      const SurfaceId id = definition(DefinitionOf::Module);
       parsed.defs.push_back(id);
       if (exported) {
         parsed.outputOrder.emplace_back(OutputKind::Definition, parsed.exports.size());
@@ -483,13 +480,32 @@ class Parser {
                             ? "expected a declaration, as `in x`, `def f(a) = ...` or `out v = "
                               "...`, not '" +
                                   peek().value + "'"
-                            : "a library declares definitions, types and imports only",
+                            : "a module that is imported declares definitions, types and imports",
                         peek().position);
     }
     return parsed;
   }
 
   private:
+  /// Fails for the declaration that stands here, which a module that is imported does not have:
+  /// what it computes is what the importing one reads.
+  [[noreturn]] void failImported() const {
+    std::string why;
+    if (peek().kind == TokenKind::In) {
+      why = "; its inputs are the parameters of its functions, `def f(x) = ...`, and `out def f(x) "
+            "= ...` those of an output";
+    } else if (peek().kind == TokenKind::State) {
+      why = "; a definition of it may keep one, `state def f(x) = state s = c next e`";
+    } else if (peek().kind == TokenKind::Out) {
+      why = " of an expression; an `out def` is a definition too";
+    }
+    throw SderivError(
+        "parse",
+        "a module that is imported declares definitions, types and imports, and no `" +
+            peek().value + "`" + why,
+        peek().position);
+  }
+
   const Token& peek() const { return tokens_[index_]; }
   const Token& next() { return tokens_[index_++]; }
 
@@ -839,14 +855,14 @@ class Parser {
     return {eat(TokenKind::Name).value, type->second};
   }
 
-  /// Whether a definition stands here, `def` or `state def`.
-  [[nodiscard]] bool atDefinition() const {
-    return peek().kind == TokenKind::Def ||
-           (peek().kind == TokenKind::State && peekAt(1).kind == TokenKind::Def);
+  /// Whether a definition stands `ahead` tokens after the next one, `def` or `state def`.
+  [[nodiscard]] bool atDefinition(std::size_t ahead = 0) const {
+    return peekAt(ahead).kind == TokenKind::Def ||
+           (peekAt(ahead).kind == TokenKind::State && peekAt(ahead + 1).kind == TokenKind::Def);
   }
 
-  /// What a definition is one of: the module, its outputs too, or a block, which alone reads it.
-  enum class DefinitionOf : std::uint8_t { Module, Output, Block };
+  /// What a definition is one of: the module, or a block, which alone reads it.
+  enum class DefinitionOf : std::uint8_t { Module, Block };
 
   SurfaceId definition(DefinitionOf of) {
     const int position = peek().position;
@@ -887,12 +903,6 @@ class Parser {
         }
       }
       eat(TokenKind::Op, ")");
-    }
-    // An output is a value per point, not a function -- there is no call site
-    // for it to take arguments from. Rejected here rather than at lowering so
-    // the diagnostic carries the declaration's position.
-    if (of == DefinitionOf::Output && !node.params.empty()) {
-      throw SderivError("parse", "an output definition takes no parameters", position);
     }
     if (node.stateful && node.params.empty()) {
       throw SderivError("parse",

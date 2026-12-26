@@ -31,7 +31,8 @@
 //   + inputdecl  := 'in' NAME [ ':' type ] { ',' NAME [ ':' type ] }
 //   + importdecl := 'import' NAME [ 'as' NAME ] | 'import' STR 'as' NAME
 //   + definition := [ 'out' ] 'def' NAME [ ':' level ] '=' expr
-//                 | [ 'state' ] 'def' NAME '(' param { ',' param } ')' [ ':' level ] '=' expr
+//                 | [ 'out' ] [ 'state' ] 'def' NAME '(' param { ',' param } ')' [ ':' level ]
+//                   '=' expr
 //   + param      := NAME [ ':' ( level | signature ) ]
 //   + level      := 'fixed' [ type ] | type     // `n : fixed`, a value the program fixes
 //   + signature  := '(' level { ',' level } ')' '->' level    // of a parameter that is a function
@@ -77,7 +78,7 @@
 // whether anything reads them or not. A name that is nothing is an error, which says every name the
 // module does not declare; it is one in every definition, also in those nothing reads and in the
 // modules it imports. So a name misspelt is found where it is written, and not as an input the
-// consumer does not know.
+// consumer does not know. Or they are the parameters of the outputs, `out def f(x, y) = ...`.
 //
 // RECORDS AND ARRAYS. A value is a number, a record of named values ({rho = 2600, mu = 1e10}),
 // or an array of values ([x, y, z]); a matrix is an array of arrays. `p.rho` is a field, `a[0]` an
@@ -147,10 +148,11 @@
 //
 // IMPORT. `import stress` imports a module of the library (SderivLibrary.h), `import "lib.sderiv"
 // as lib` a file, relative to the importing one; its definitions and types are read qualified,
-// `stress.andersonian(...)`, `lib.v`, `stress.normalized`. A module imported is a library: it
-// declares definitions, types and imports only, and a definition of it reads its parameters, the
-// definitions of its module, the modules it imports and constants -- no input, no dataset, and no
-// state but its own.
+// `stress.andersonian(...)`, `lib.v`, `stress.normalized`. A module imported declares definitions,
+// types and imports only, and a definition of it reads its parameters, the definitions of its
+// module, the modules it imports and constants -- no input, no dataset, and no state but its own.
+// One whose outputs are functions, `out def f(x) = ...`, is a module of definitions, too, so it may
+// be a model by itself or be imported by another one; its mark `out` counts for nothing there.
 // Every module is loaded once; an error in one names its file, line and column.
 //
 // `out` IS A MODIFIER ON def, not a sibling keyword, and the grammar says so
@@ -167,8 +169,15 @@
 // defect class as Lua's M.output_parameters against the actual return values.
 // A marker on the definition cannot drift.
 //
-// `out def NAME(params)` is refused: an output is a value per point, not a
-// function, and there is no call site for it to take arguments from.
+// A number is an output of the name of the definition, and a record an output per
+// field, of its name.
+//
+// A FUNCTION AS AN OUTPUT, `out def f(x, m : elastic) = e`, takes the inputs of the module as its
+// parameters: it is short for `in x, m : elastic`, `def f(x, m : elastic) = e` and the output of
+// f(x, m). There are no other inputs, so the module has no `in`, and what a definition reads of the
+// point it is given: the module says at one place what depends on what. Several of them are one
+// program, and share the inputs of a name. A parameter may have the name of an output, `out def
+// ghost(v1, s_xy) = {v1 = -v1, s_xy = s_xy}`. One that keeps a state is an `out state def`.
 //
 // STATE is a value per point that survives from one call to the next (Program::state()).
 // `state s = c next e` is an expression of one: in e, and there only, s is the value of the
