@@ -397,6 +397,12 @@ set_tests_properties(verification.faultreceivers2d-surface PROPERTIES
 # to material-{equations}.yaml, and a build whose equation system has no such
 # file yet skips the case, which keeps that gap visible as well.
 #
+# The easi files of a case that runs in the set ci-cpu do without !FunctionMap and
+# !LuaMap: most CI jobs build easi without Lua and ImpalaJIT, which it needs for
+# them (scripts/ci/build-easi.sh). A cosine can be a !PolynomialMap. And an
+# !EvalModel does not go below a filter, such as !GroupFilter: easi before 1.5.2,
+# which the CI images have, then writes behind the end of its values.
+#
 # Every case that computes something gets a snapshot test holding it against
 # a stored reference, one per numerical configuration as SNAPSHOT_KEY names
 # it. Cases on several ranks or threads get none: their bit identity with the
