@@ -237,6 +237,16 @@ PRESETS = {
         group_splits=(("y", 1),),
         periodic=(False, True, True),
     ),
+    # fault1d with a group of its own away from the fault, at x > 200/3
+    "fault1d-beside": Spec(
+        name="fault1d-beside",
+        cells=(8, 3, 3),
+        size=(800.0 / 3.0, 100.0, 100.0),
+        boundary=(("xmin", 5), ("xmax", 5)),
+        faults=(("x", None),),
+        group_splits=(("x", 6),),
+        periodic=(False, True, True),
+    ),
     # fault1d drawn out across the fault, for anelastic and porous media: the
     # outflow planes absorb the shear wave of the unrelaxed impedance Z_U, and
     # reflect (Z_U - Z) / (Z_U + Z) of one that relaxes to Z. Six cells on

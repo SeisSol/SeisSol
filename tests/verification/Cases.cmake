@@ -1808,6 +1808,22 @@ seissol_add_fault1d(NAME fault1d-lsw-across FL 16 FAULT fault1d-lsw.yaml MESH fa
                         ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
                     LABELS "convergence;interaction")
 
+# Porous cells away from the fault: its file states no pore pressure, which only
+# a fault in a porous medium needs.
+seissol_add_minitest(
+    NAME fault1d-beside-porous
+    MESH fault1d-beside
+    PARAMETERS rupture1d.par
+    MATERIAL material-interaction-solid-poro.yaml
+    FILES fault1d-lsw.yaml faultreceiver.dat
+    STEPS 512
+    REQUIRE configuration=elastic-o6-f64 configurations=poroelastic-o5-f64
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw.yaml'"
+        "equations.ConfigMap='2:poroelastic-o5-f64'"
+    NO_SNAPSHOT
+    ACTIVITY "SRs|SRd:1e-3"
+    LABELS "smoke;dr;interaction")
+
 # the outputs of rupture1d.par and the rupture velocity Vr, which the fault
 # receivers take from the gradient of the rupture times of the Gauss points of
 # their face (see docs/fault-output.rst)
