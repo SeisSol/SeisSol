@@ -48,8 +48,22 @@ The time step without a CFL number
 
 If the parameter file does not contain ``CFL``, the time step of a cell follows from its trace constant,
 with the new parameter ``TraceCFL`` (0.5 by default). Before, ``CFL = 0.5`` applied; write that to get the
-same time steps as before. With ``CFL`` in the parameter file, and without ``TraceCFL``, nothing changes.
+former rule. With ``CFL`` in the parameter file, and without ``TraceCFL``, the former rule still applies.
 See :doc:`time-step-width`.
+
+The time step with attenuation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+(since the relaxation limits the time step of each cell with attenuation)
+
+The time step of a cell with attenuation takes the speed that its waves have at most, i.e. the one at high
+frequencies. It used to take the one of the material file, which holds at ``FreqCentral`` only and is lower: with
+3 mechanisms and ``FreqRatio = 100``, by 1.2 % for :math:`Q_p = 100`, by 6 % for 20 and by 11 % for 10. The time
+steps become shorter by the same amount, with ``CFL`` as well as with ``TraceCFL``.
+
+The limit for the relaxation, :math:`0.25 / (\mathrm{FreqCentral} \sqrt{\mathrm{FreqRatio}})`, holds for the
+cells with attenuation, and always. It used to be the default of ``FixTimeStep``: thus it held for the elastic
+cells of the same run as well, and a larger ``FixTimeStep`` in the parameter file replaced it, with a warning. See
+:ref:`attenuation`.
 
 The static frictional work
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

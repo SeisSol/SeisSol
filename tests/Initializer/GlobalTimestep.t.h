@@ -17,10 +17,13 @@
 #include "TestConfigs.h"
 #include "TestHelper.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -148,5 +151,60 @@ TEST_CASE_TEMPLATE_DEFINE("The time step of a cell follows the wave speed of the
 }
 
 TEST_CASE_TEMPLATE_APPLY(TimestepOfRunMaterial, MaterialConfigs);
+
+// The mechanisms of an anelastic material relax explicitly in time: a quarter of the period of the
+// fastest one limits the time step of its cells, however large the upper limit of the run is.
+TEST_CASE_TEMPLATE_DEFINE("The relaxation of a material limits the time step of its cells" *
+                              doctest::test_suite("initializer"),
+                          Cfg,
+                          TimestepOfRelaxation) {
+  using namespace seissol::initializer;
+  using globaltimesteptest::FreqCentral;
+  using globaltimesteptest::FreqRatio;
+
+  const std::string directory = "timestep-test";
+  std::filesystem::create_directories(directory);
+  const auto materialFile = directory + "/material.yaml";
+  globaltimesteptest::writeMaterial(materialFile, 50);
+
+  parameters::SeisSolParameters seissolParameters{};
+  seissolParameters.timeStepping.cfl = 0.5;
+  seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  seissolParameters.model.config = configIdOf<Cfg>();
+  seissolParameters.model.freqCentral = FreqCentral;
+  seissolParameters.model.freqRatio = FreqRatio;
+  seissolParameters.model.materialFileNames = {materialFile};
+
+  // the same cell in two sizes: the waves cross the first one in the time step of the second one a
+  // hundred times
+  const auto cell = [](double size) {
+    return std::array<std::array<double, 3>, 4>{
+        {{0, 0, 0}, {size, 0, 0}, {0, size, 0}, {0, 0, size}}};
+  };
+  const std::vector<std::array<std::array<double, 3>, 4>> vertices{cell(1e3), cell(1e5)};
+  const std::vector<int> groups{1, 1};
+  const auto cells = CellToVertexArray::fromVectors(vertices, groups);
+
+  const auto timesteps = computeTimesteps(cells, seissolParameters).cellTimeStepWidths;
+  REQUIRE(timesteps.size() == 2);
+
+  // the fastest mechanism lies at the upper end of the band, a single one in its center
+  const double fastest = FreqCentral * (Cfg::RelaxationMechanisms > 1 ? std::sqrt(FreqRatio) : 1.0);
+  const double relaxation =
+      Cfg::RelaxationMechanisms > 0 ? 0.25 / fastest : std::numeric_limits<double>::infinity();
+  REQUIRE(timesteps[0] < 0.5 * relaxation);
+  CHECK(timesteps[1] == doctest::Approx(std::min(100 * timesteps[0], relaxation)));
+
+  // an upper limit of the run below that holds as well
+  const double upper = 2 * timesteps[0];
+  seissolParameters.timeStepping.maxTimestepWidth = upper;
+  const auto limited = computeTimesteps(cells, seissolParameters).cellTimeStepWidths;
+  CHECK(limited[0] == timesteps[0]);
+  CHECK(limited[1] == upper);
+
+  std::filesystem::remove_all(directory);
+}
+
+TEST_CASE_TEMPLATE_APPLY(TimestepOfRelaxation, MaterialConfigs);
 
 } // namespace seissol::unit_test

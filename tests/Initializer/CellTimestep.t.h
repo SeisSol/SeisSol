@@ -7,7 +7,6 @@
 
 #include <doctest.h>
 
-#include "Common/ConfigRegistry.h"
 #include "Initializer/Parameters/LtsParameters.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/TimeStepping/GlobalTimestep.h"
@@ -26,12 +25,9 @@ namespace celltimesteptest {
 
 inline initializer::parameters::TimeSteppingParameters
     timeSteppingOf(const std::string& discretization) {
-  // the band of the mechanisms, which a build with an anelastic configuration requires
-  const YAML::Node node = YAML::Load("{equations: {freqcentral: 0.5, freqratio: 100}, "
-                                     "discretization: {clusteredlts: 1" +
-                                     discretization + "}}");
+  const YAML::Node node = YAML::Load("{discretization: {clusteredlts: 1" + discretization + "}}");
   initializer::parameters::ParameterReader reader(node, "", false);
-  return initializer::parameters::readTimeSteppingParameters(&reader, {defaultConfig()});
+  return initializer::parameters::readTimeSteppingParameters(&reader);
 }
 
 } // namespace celltimesteptest
@@ -60,6 +56,14 @@ TEST_CASE("The rule for the time step" * doctest::test_suite("initializer")) {
     CHECK(parameters.cflRule == CflRule::TraceConstant);
     CHECK(parameters.cfl == 0.45);
   }
+}
+
+TEST_CASE("The upper limit of the time step" * doctest::test_suite("initializer")) {
+  using celltimesteptest::timeSteppingOf;
+
+  // the same for each material: what its relaxation allows, is a limit of its cells
+  CHECK(timeSteppingOf("").maxTimestepWidth == 5000);
+  CHECK(timeSteppingOf(", fixtimestep: 2.5").maxTimestepWidth == 2.5);
 }
 
 TEST_CASE("The time step of a cell" * doctest::test_suite("initializer")) {

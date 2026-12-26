@@ -7,14 +7,11 @@
 
 #include "LtsParameters.h"
 
-#include "Common/ConfigRegistry.h"
-#include "Common/ConfigValue.h"
 #include "Initializer/Clustering/ClusterCostModel.h"
 #include "Initializer/Parameters/ParameterReader.h"
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -219,8 +216,7 @@ TimeSteppingParameters::TimeSteppingParameters(VertexWeightParameters vertexWeig
     : vertexWeight(std::move(vertexWeight)), cfl(cfl), cflRule(cflRule),
       maxTimestepWidth(maxTimestepWidth), endTime(endTime), lts(std::move(lts)) {}
 
-TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
-                                                  const std::vector<ConfigId>& configs) {
+TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader) {
   auto* reader = baseReader->readSubNode("discretization");
   const auto weightElement =
       static_cast<std::uint64_t>(reader->readWithDefault("vertexweightelement", 100));
@@ -254,30 +250,8 @@ TimeSteppingParameters readTimeSteppingParameters(ParameterReader* baseReader,
     logInfo() << "The time step of a cell follows from its trace constant, with TraceCFL =" << cfl;
   }
 
-  double maxTimestepWidth = std::numeric_limits<double>::max();
-
-  const bool isAnelastic = std::ranges::any_of(
-      configs, [](ConfigId config) { return configValue(config).relaxationMechanisms > 0; });
-
-  if (isAnelastic) {
-    auto* modelReader = baseReader->readSubNode("equations");
-    const auto freqCentral = modelReader->readIfRequired<double>("freqcentral", isAnelastic);
-    const auto freqRatio = modelReader->readIfRequired<double>("freqratio", isAnelastic);
-    const double maxTimestepWidthDefault = 0.25 / (freqCentral * std::sqrt(freqRatio));
-    maxTimestepWidth = reader->readWithDefault("fixtimestep", maxTimestepWidthDefault);
-    if (maxTimestepWidth > maxTimestepWidthDefault) {
-      logWarning()
-          << "The given maximum timestep width (fixtimestep) is set to" << maxTimestepWidth
-          << "which is larger than the recommended value of" << maxTimestepWidthDefault
-          << "for visco-elastic material (as specified in the documentation). Please be aware"
-             "that a too large maximum timestep width may cause the solution to become unstable.";
-    } else {
-      logInfo() << "Maximum timestep width (fixtimestep) given as" << maxTimestepWidth
-                << "(less or equal to reference timestep" << maxTimestepWidthDefault << ")";
-    }
-  } else {
-    maxTimestepWidth = reader->readWithDefault("fixtimestep", 5000.0);
-  }
+  // the limits of a material are the ones of its cells (see model::Material::maximumTimestep)
+  const auto maxTimestepWidth = reader->readWithDefault("fixtimestep", 5000.0);
 
   auto* timeReader = baseReader->readSubNode("abortcriteria");
   const double endTime = timeReader->readWithDefault("endtime", 15.0);

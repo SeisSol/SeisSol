@@ -48,8 +48,11 @@ and for each shape of a cell:
   coincide. For these cells, the corrector of SeisSol becomes unstable at the same number: the solution in
   a single cell then grows by more than a thousandth in each step.
 * Cells of a better shape allow up to 13 % more in an acoustic medium, and more than that in an elastic one,
-  where only a part of the waves has the speed :math:`v`. The number has to be smaller where something else
-  limits the time step, e.g. a stiff friction law.
+  where only a part of the waves has the speed :math:`v`.
+* The Rusanov flux treats all waves as if they had that speed. It leaves hardly any such reserve, and
+  ``godunov-shearcentered``, which contains a part of it, leaves none: at order 4, runs in an elastic medium
+  with flat cells became unstable at 0.55 and at 0.526, compared to 0.7 with the Godunov flux (see
+  :doc:`numerical-flux`).
 
 :math:`G` depends on the four heights of the cell alone. SeisSol interpolates it in a table over all shapes,
 which makes it up to 1 % too large, but never too small. For a regular tetrahedron, it is
@@ -78,3 +81,26 @@ flat: one vertex above the middle of the others       1.01 1.00 0.94 0.85 0.78 0
 thin: one vertex far away from the others             1.01 1.01 0.93 0.84 0.76 0.69 0.63
 flat: two vertices almost coincide                    0.88 0.84 0.76 0.68 0.61 0.55 0.51
 ===================================================== ==== ==== ==== ==== ==== ==== ====
+
+Other limits
+~~~~~~~~~~~~
+
+Both rules are about the waves. Of everything else in a cell, only attenuation limits the time step for
+stability, because its mechanisms relax explicitly in time. The cells with attenuation, and no others, take time
+steps of at most a quarter of the period of the fastest mechanism (see :ref:`attenuation`), whatever
+``FixTimeStep`` is.
+
+The following do not lower the CFL number that is stable, and so they have no limit of their own. We have tested
+that with flat cells, starting from noise:
+
+* friction: linear slip weakening, also with a slip-weakening distance of :math:`10^{-5}` m, and rate-and-state
+  friction, also with thermal pressurization,
+* plasticity, with relaxation times ``Tv`` from zero to a hundred time steps,
+* the drag in a poroelastic medium, with permeabilities from :math:`10^{-16}` to :math:`10^{-8}` m²,
+* free surfaces, also with gravity, and absorbing boundaries.
+
+A shorter time step can still be more accurate. What a point source releases within a time step enters its cell
+at the end of the step, and the plastic relaxation follows the elastic step. Both are errors of the first order
+in the time step. For a point source with a Gaussian moment rate, we have found errors of 1 to 5 % at the largest
+time step, and half of that at half of the time step. The error by the size of the cells was larger at the same
+receivers.

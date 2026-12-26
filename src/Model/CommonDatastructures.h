@@ -15,6 +15,7 @@
 
 #include <array>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -81,6 +82,19 @@ struct Material {
   virtual void setLameParameters(double mu, double lambda) {}
   virtual void setDensity(double rho) { this->rho = rho; }
 };
+
+/**
+ * The largest time step of a cell whose fastest relaxation mechanism has the angular frequency
+ * `omega`: a quarter of its period.
+ *
+ * The mechanisms relax explicitly in time. Without waves, that is stable up to omega dt = 2 at
+ * order 2 and up to 4.3 at order 8. A quarter of the period is pi / 2, and up to there, the
+ * relaxation does not lower the limit of the time step by the waves (see CellTimestep) for quality
+ * factors from 10 on.
+ */
+[[nodiscard]] inline double relaxationTimestep(double omega) {
+  return omega > 0 ? std::numbers::pi / 2 / omega : std::numeric_limits<double>::infinity();
+}
 
 struct Plasticity {
   static const inline std::string Text = "plasticity";

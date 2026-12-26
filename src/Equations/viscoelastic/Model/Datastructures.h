@@ -19,6 +19,7 @@
 #include "Model/CommonDatastructures.h"
 #include "Model/Quantities.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -186,6 +187,10 @@ struct ViscoElasticMaterial : public ElasticMaterial {
   }
 
   [[nodiscard]] MaterialType getMaterialType() const override { return Type; }
+
+  [[nodiscard]] double maximumTimestep() const override {
+    return relaxationTimestep(std::ranges::max(omega));
+  }
 
   void initialize(const initializer::parameters::ModelParameters& parameters) override {
     physics::fitAttenuation<Mechanisms>(*this, parameters.freqCentral, parameters.freqRatio);
