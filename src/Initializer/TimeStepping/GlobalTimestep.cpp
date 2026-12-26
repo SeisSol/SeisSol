@@ -104,6 +104,13 @@ GlobalTimestep
         parameterDB.setMaterialVector(&materials);
         parameterDB.evaluateModel(materialFile, *queryGen);
 
+        // as for the run (see initializeCellMaterial): the waves of an anelastic material travel
+        // with the moduli of the attenuation fit, which are higher than those of its file
+#pragma omp parallel for schedule(static)
+        for (std::size_t i = 0; i < materials.size(); ++i) {
+          materials[i].initialize(model);
+        }
+
         for (std::size_t i = 0; i < cellsOfConfig.size; ++i) {
           const double pWaveVel = materials[i].getMaxWaveSpeed();
           const std::array<Eigen::Vector3d, 4> vertices = cellsOfConfig.elementCoordinates(i);

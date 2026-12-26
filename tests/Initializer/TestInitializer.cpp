@@ -15,6 +15,7 @@
 #include "Clustering/LadderOptimizer.t.h"
 #include "DeviceGraph.t.h"
 #include "FaceMap.t.h"
+#include "GlobalTimestep.t.h"
 #include "LtsSetup.t.h"
 #include "MeshLayout.t.h"
 #include "ParameterReader.t.h"

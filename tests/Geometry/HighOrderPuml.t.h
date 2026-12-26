@@ -100,6 +100,9 @@ TEST_CASE("PUMLReader reads straight-sided cells of a higher order as cells of t
       seissol::initializer::parameters::LtsWeightsTypes::ExponentialWeights);
   seissolParameters.timeStepping.cfl = 1;
   seissolParameters.timeStepping.maxTimestepWidth = 5000.0;
+  // the band of the mechanisms, which a build with an anelastic configuration requires
+  seissolParameters.model.freqCentral = 0.5;
+  seissolParameters.model.freqRatio = 100;
   seissolParameters.model.materialFileNames = {tpath("Testing/material.yaml")};
   seissolParameters.model.useCellHomogenizedMaterial = true;
   seissolParameters.model.plasticity = false;
