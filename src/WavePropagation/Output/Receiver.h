@@ -266,6 +266,9 @@ class ReceiverClusterImpl : public ReceiverCluster {
   // anelastic DOFs (LinearCKAnelastic only); their host copy is stale between sync points or,
   // with USM, written by the device concurrently
   std::unique_ptr<seissol::parallel::DataCollector<real>> deviceCollectorAne_{nullptr};
+  // what the nodes of a damaged cell hold beyond its polynomials, where each of them stops on its
+  // own
+  std::unique_ptr<seissol::parallel::DataCollector<real>> deviceCollectorPoints_{nullptr};
   std::vector<ReceiverBasis<Cfg>> receiverBases_;
   std::vector<ReceiverCell<Cfg>> receiverCells_;
   std::unordered_map<std::size_t, std::size_t> meshToReceiverCell_;
@@ -316,6 +319,7 @@ class ReceiverClusterImpl : public ReceiverCluster {
   // beginning, then the DOFs at these offsets
   std::size_t dofsOffset_{0};
   std::size_t dofsAneOffset_{0};
+  std::size_t pointsOffset_{0};
 
   // for sampleAtRunTime(): the start of the step the samples are taken in, and its address on the
   // device, which writes it

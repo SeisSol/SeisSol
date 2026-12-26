@@ -14,6 +14,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Common/TensorTraits.h"
 #include "Core/Memory/Descriptor/LTS.h"
+#include "Core/Memory/SimulationSettings.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "GeneratedCode/tensor.h"
 
@@ -39,7 +40,7 @@ namespace seissol::kernels::solver::linearckanelastic {
 /// Adds the variables of the anelastic solver to the storage of the cells `storage`. The anelastic
 /// unknowns get memory only if a configuration has some, but are there in any case, since the
 /// outputs read them wherever they exist.
-inline void addStorage(LTS::Storage& storage) {
+inline void addStorage(LTS::Storage& storage, const SimulationSettings& /*settings*/) {
   using namespace initializer;
   bool anelastic = false;
   forEachConfig([&](auto cfg) { anelastic |= kernels::size<tensor::Qane<decltype(cfg)>>() > 0; });

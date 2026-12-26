@@ -28,6 +28,9 @@ struct LocalTmp {
   /// the predictor and consumed by the corrector of the same cell in the same timestep, and no
   /// neighbour ever asks for it.
   alignas(Alignment) real sourceIntegral[zeroGuard(kernels::size<tensor::sourceI<Cfg>>())]{};
+  /// What the nodes of a cell gain in the step beyond that, where each of them stops on its own
+  /// (LTS::InternalDeviation): made by the predictor and added by the corrector alike.
+  alignas(Alignment) real deviationIntegral[zeroGuard(kernels::size<tensor::deviationI<Cfg>>())]{};
   /// What the derivative recursion transports by, for one cell and one step (NonLinearCK).
   /// Assembled by the predictor and consumed by the recursion right after, so it never outlives the
   /// call and no cluster can read another's.

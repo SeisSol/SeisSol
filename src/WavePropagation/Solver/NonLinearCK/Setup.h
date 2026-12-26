@@ -71,6 +71,7 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
     }
 
     localData->maxWaveSpeedBound = static_cast<real>(material.getMaxWaveSpeed());
+    localData->stopsAtPoints = material.stop != initializer::parameters::DamageStop::Cell;
 
     writeParameters(material, [&](std::size_t index, double value) {
       localData->parameters[index] = static_cast<real>(value);
@@ -139,7 +140,11 @@ struct SolverSetup<kernels::solver::nonlinearck::Solver<Cfg>, MaterialT>
       set("aB" + std::to_string(i), material.aB.at(i));
     }
     set("backgroundHeld", material.backgroundHeld);
-    set("saturateAtOne", material.saturateAtOne);
+    using initializer::parameters::DamageSaturation;
+    set("boundFixed", material.saturation == DamageSaturation::Critical ? 0.0 : 1.0);
+    set("fixedBound",
+        material.saturation == DamageSaturation::Convex ? material.leastCriticalDamage() : 1.0);
+    set("pointsKept", material.stop == initializer::parameters::DamageStop::Point ? 1.0 : 0.0);
   }
 
   /// The pair of matrices a face applies, built from the flux of the face

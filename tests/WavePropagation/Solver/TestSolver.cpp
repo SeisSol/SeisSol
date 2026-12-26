@@ -21,4 +21,5 @@
 
 #ifdef SEISSOL_KERNELS_NONLINEARCK
 #include "DamageFaceFlux.t.h"
-#endif // SEISSOL_KERNELS_NONLINEARCK
+#include "DamageStop.t.h" // IWYU pragma: keep
+#endif                    // SEISSOL_KERNELS_NONLINEARCK
