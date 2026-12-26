@@ -77,17 +77,23 @@ constexpr std::array GlobalEnergies{
 static_assert(model::detail::descriptorsWellFormed(GlobalEnergies),
               "energy descriptors must be named, unique, and grouped consistently");
 
+// The cells of the sponge lose their waves on purpose. Their energies are therefore quantities of
+// their own, behind this name, and the others are those of the medium (see docs/sponge.rst).
+constexpr std::string_view Sponge = "sponge";
+
 constexpr std::array MomentumComponents{
     std::string_view{"momentumX"}, std::string_view{"momentumY"}, std::string_view{"momentumZ"}};
 
 /// Adds the energies of the cells of `layer`, which compute in the configuration `Cfg`; for the
-/// `simulationCount` simulations of the run, which the copies of the cells hold.
+/// `simulationCount` simulations of the run, which the copies of the cells hold. `sponge` says
+/// whether the run has one.
 template <typename Cfg>
 void addVolumeEnergies(const LTS::Layer& layer,
                        const std::vector<Element>& elements,
                        const std::vector<Vertex>& vertices,
                        double g,
                        std::size_t simulationCount,
+                       bool sponge,
                        EnergiesStorage& energies) {
   using MaterialT = model::MaterialOf<Cfg>;
   using EnergyComputeT = model::EnergyCompute<MaterialT>;
@@ -110,7 +116,10 @@ void addVolumeEnergies(const LTS::Layer& layer,
 
   // the fused simulations of all copies; the copy c holds the simulations from c * SimCount on
   const auto copyCount = (simulationCount + SimCount - 1) / SimCount;
-  const auto allCount = copyCount * SimCount;
+  const auto simulationsPerPart = copyCount * SimCount;
+  // all of them for the medium first, and then all for the sponge, if there is one
+  const std::size_t partCount = sponge ? 2 : 1;
+  const auto allCount = partCount * simulationsPerPart;
   const auto energyCount = EnergyCountSingle * allCount;
 
   std::vector<double> energyValuesData(energyCount);
@@ -130,12 +139,13 @@ void addVolumeEnergies(const LTS::Layer& layer,
     }
     const auto elementId = secondaryInformation[cell].meshId;
     const double volume = MeshTools::volume(elements[elementId], vertices);
-    const auto offset = secondaryInformation[cell].copyId * SimCount;
 
     // the layer holds materials of exactly this type
     // NOLINTNEXTLINE(bugprone-pointer-arithmetic-on-polymorphic-object)
     const auto& material = materialData[cell];
     const auto& cellInformation = cellInformationData[cell];
+    const auto offset = secondaryInformation[cell].copyId * SimCount +
+                        (cellInformation.spongeEnabled ? simulationsPerPart : 0);
     const auto& faceDisplacements = faceDisplacementsData[cell];
 
     // Needed to weight the integral.
@@ -239,13 +249,20 @@ void addVolumeEnergies(const LTS::Layer& layer,
   }
 
   // the fused simulations past the last simulation of the run only fill up the last copy
-  for (std::size_t sim = 0; sim < simulationCount; ++sim) {
-    for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
-      const auto& descriptor = EnergyComputeT::Energies[i];
-      energies.energy(descriptor.name, sim) += energyValues[sim * EnergyComputeT::EnergyCount + i];
-    }
+  for (std::size_t part = 0; part < partCount; ++part) {
+    const auto nameOf = [&](std::string_view name) {
+      return part == 0 ? std::string(name) : EnergiesStorage::nameInPart(Sponge, name);
+    };
+    for (std::size_t sim = 0; sim < simulationCount; ++sim) {
+      const auto local = part * simulationsPerPart + sim;
+      for (std::size_t i = 0; i < EnergyComputeT::EnergyCount; ++i) {
+        energies.energy(nameOf(EnergyComputeT::Energies[i].name), sim) +=
+            energyValues[local * EnergyComputeT::EnergyCount + i];
+      }
 
-    energies.energy(GravitationalPotentialEnergy, sim) += localGravitationalPotentialEnergy[sim];
+      energies.energy(nameOf(GravitationalPotentialEnergy), sim) +=
+          localGravitationalPotentialEnergy[local];
+    }
   }
 }
 
@@ -297,8 +314,14 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
 
   energiesStorage_.setSimcount(simulationCount_);
 
-  for (const auto& descriptor : GlobalEnergies) {
+  const auto addVolumeEnergy = [&](const model::EnergyDescriptor& descriptor) {
     energiesStorage_.addEnergy(descriptor);
+    if (seissolInstance_.parameters().sponge.enabled()) {
+      energiesStorage_.addEnergyInPart(Sponge, descriptor);
+    }
+  };
+  for (const auto& descriptor : GlobalEnergies) {
+    addVolumeEnergy(descriptor);
   }
   for (auto* contribution : contributions_) {
     contribution->addEnergies(energiesStorage_, simulationCount_);
@@ -309,7 +332,7 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
       using Cfg = decltype(cfg);
       for (const auto& descriptor : model::EnergyCompute<model::MaterialOf<Cfg>>::Energies) {
         if (!energiesStorage_.has(descriptor.name)) {
-          energiesStorage_.addEnergy(descriptor);
+          addVolumeEnergy(descriptor);
         }
       }
     });
@@ -373,11 +396,13 @@ void EnergyOutput::computeVolumeEnergies() {
   const std::vector<Vertex>& vertices = meshReader_->getVertices();
 
   const auto g = seissolInstance_.parameters().wavePropagation.gravitationalAcceleration;
+  const bool sponge = seissolInstance_.parameters().sponge.enabled();
 
   for (const auto& layer : ltsStorage_->leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addVolumeEnergies<Cfg>(layer, elements, vertices, g, simulationCount_, energiesStorage_);
+      addVolumeEnergies<Cfg>(
+          layer, elements, vertices, g, simulationCount_, sponge, energiesStorage_);
     });
   }
 }

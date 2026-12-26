@@ -29,6 +29,7 @@
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/SourceTerm/Setup/FSRMReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -397,6 +398,7 @@ bool isEasiModel(const std::string& name) {
   return name.starts_with("equations.materialfilename") ||
          name.starts_with("equations.plasticityfilename") ||
          name.starts_with("equations.boundaryfilename") ||
+         name.starts_with("equations.spongefilename") ||
          name.starts_with("dynamicrupture.modelfilename") ||
          name.starts_with("inicondition.filename");
 }
@@ -574,6 +576,10 @@ json::Value checkEasiModel(const std::string& parameter,
       report.problem("The easi model " + modelFile + " that " + parameter + " names supplies " +
                      misnamed + ".");
     }
+  }
+  if (parameter.starts_with("equations.spongefilename") &&
+      !supplied.contains(parameters::SpongeParameters::Damping)) {
+    needs({parameters::SpongeParameters::Damping}, "the sponge");
   }
   if (parsed != nullptr) {
     *parsed = std::make_unique<data::EasiReader>(std::move(component), modelFile, dimensions);

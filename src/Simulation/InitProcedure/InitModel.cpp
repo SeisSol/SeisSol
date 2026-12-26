@@ -360,6 +360,7 @@ void initModel(seissol::SeisSol& seissolInstance) {
     }
   }
   logInfo() << "Plasticity:" << (seissolInstance.parameters().plasticity.enabled ? "on" : "off");
+  logInfo() << "Sponge:" << (seissolInstance.parameters().sponge.enabled() ? "on" : "off");
   logInfo() << "Flux:"
             << parameters::fluxToString(seissolInstance.parameters().wavePropagation.flux).c_str();
   logInfo() << "Flux near fault:"

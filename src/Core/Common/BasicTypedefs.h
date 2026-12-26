@@ -139,6 +139,7 @@ enum class ComputeGraphType {
   NeighborIntegral,
   DynamicRuptureInterface,
   Plasticity,
+  Sponge,
   Count
 };
 

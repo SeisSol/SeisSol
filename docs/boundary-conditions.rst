@@ -91,7 +91,7 @@ Absorbing
 Only the outgoing characteristics leave the domain and nothing enters. This is exact
 for a wave arriving perpendicular to the face and increasingly approximate the more
 oblique the incidence, so place absorbing boundaries far enough from the region of
-interest.
+interest, or put a :doc:`sponge` in front of them.
 
 Dirichlet
 ---------

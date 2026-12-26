@@ -17,6 +17,7 @@
 #include "Features/InitialConditions/InitializationParameters.h"
 #include "Features/Plasticity/PlasticityParameters.h"
 #include "Features/SourceTerm/SourceParameters.h"
+#include "Features/Sponge/SpongeParameters.h"
 #include "Features/TimeMirror/ITMParameters.h"
 #include "ModelParameters.h"
 #include "OutputParameters.h"
@@ -34,6 +35,7 @@ struct SeisSolParameters {
   PlasticityParameters plasticity;
   RunConfigs runConfigs;
   SourceParameters source;
+  SpongeParameters sponge;
   ITMParameters timeMirror;
   TimeSteppingParameters timeStepping;
   WavePropagationParameters wavePropagation;

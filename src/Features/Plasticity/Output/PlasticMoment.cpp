@@ -75,6 +75,7 @@ void addPlasticMoment(const LTS::Layer& layer,
   const auto& quadratureWeightsTet = quadratureTet.second;
 
   const auto* secondaryInformation = layer.var<LTS::SecondaryInformation>();
+  const auto* cellInformation = layer.var<LTS::CellInformation>();
   const auto* materialData = layer.var<LTS::MaterialData>(Cfg());
   const auto* pstrainData = layer.var<LTSPlasticity::PStrain>(Cfg());
 
@@ -92,6 +93,10 @@ void addPlasticMoment(const LTS::Layer& layer,
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
     if (secondaryInformation[cell].duplicate > 0) {
       // skip duplicate cells
+      continue;
+    }
+    if (cellInformation[cell].spongeEnabled) {
+      // what yields in the sponge is no part of the event
       continue;
     }
     const auto elementId = secondaryInformation[cell].meshId;

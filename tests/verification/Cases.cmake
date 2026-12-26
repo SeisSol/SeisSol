@@ -1286,6 +1286,132 @@ seissol_add_comparison(
     ENERGIES ${SEISSOL_ENERGY_SUMS}
     LABELS "identity;threads;dr;energy")
 
+# The sponge (see docs/sponge.rst), held against the run without one. The steps of a linear medium
+# are linear: with one rate everywhere, its waves are those of the run without times exp(-rate t),
+# apart from rounding, the memory variables of an attenuating medium and the fluid of a porous one
+# included.
+set(SEISSOL_SPONGE_BOX
+    MESH skew48
+    PARAMETERS wave.par
+    STEPS 20
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge")
+set(SEISSOL_SPONGE_ENERGIES "Output.EnergyOutput=1" "Output.EnergyOutputInterval=6.103515625e-04")
+seissol_add_minitest(
+    NAME sponge-skew48-none
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES})
+seissol_add_minitest(
+    NAME sponge-skew48-uniform
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-uniform.yaml'"
+    FILES sponge-uniform.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-uniform
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-uniform
+    TOLERANCE 1e-12
+    SINGLE_TOLERANCE 1e-4
+    SCALE column
+    DECAY 1000
+    LABELS "identity;sponge")
+# In a sponge too weak to change anything, in a part of the cells, they are the same waves; and
+# the energies, which the output gives for the medium and for the sponge apart, add up to theirs.
+seissol_add_minitest(
+    NAME sponge-skew48-idle
+    ${SEISSOL_SPONGE_BOX}
+    SET ${SEISSOL_SPONGE_ENERGIES} "equations.SpongeFileName='sponge-idle.yaml'"
+    FILES sponge-idle.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-skew48-idle
+    REFERENCE sponge-skew48-none
+    CANDIDATE sponge-skew48-idle
+    TOLERANCE 1e-14
+    SINGLE_TOLERANCE 1e-6
+    SCALE column
+    ENERGIES ${SEISSOL_ENERGY_SUMS}
+    LABELS "identity;sponge;energy")
+# a layer whose rate varies within the cells, up to one that leaves nothing, on one and on four
+# ranks
+foreach (ranks 1 4)
+  seissol_add_minitest(
+      NAME sponge-skew48-layer-mpi${ranks}
+      ${SEISSOL_SPONGE_BOX}
+      RANKS ${ranks}
+      SET "equations.SpongeFileName='sponge-layer.yaml'"
+      FILES sponge-layer.yaml)
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-sponge-skew48-layer
+    REFERENCE sponge-skew48-layer-mpi1
+    CANDIDATE sponge-skew48-layer-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;sponge;mpi")
+# With local time stepping, each cluster damps for the steps that it takes: a strong sponge in the
+# layers of thin cells, whose steps are the shortest, and a weak one in the other cells give the
+# waves of the run in which all cells take the short steps. Within a step, what a cell sends to its
+# neighbors and shows to the receivers is not damped yet, hence a difference of the order of the rate
+# times the step. (The fluid in a porous medium moves so little against the rock that its velocity
+# hangs on the length of the step, with a sponge or without.)
+set(SEISSOL_SPONGE_LTS
+    MESH periodic324-lts
+    PARAMETERS wave.par
+    STEPS 512
+    TIMESTEP 1.52587890625e-05
+    REQUIRE ${SEISSOL_WAVE_MATERIALS} "equations!=poroelastic"
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    FILES sponge-thin.yaml
+    LABELS "identity;sponge;lts")
+seissol_add_minitest(
+    NAME sponge-thin-gts
+    ${SEISSOL_SPONGE_LTS}
+    SET "Discretization.CFL=0.25" "equations.SpongeFileName='sponge-thin.yaml'")
+foreach (ranks 1 3)
+  seissol_add_minitest(
+      NAME sponge-thin-lts-mpi${ranks}
+      ${SEISSOL_SPONGE_LTS}
+      LTS
+      RANKS ${ranks}
+      SET "Discretization.CFL=0.1" "equations.SpongeFileName='sponge-thin.yaml'")
+endforeach()
+seissol_add_comparison(
+    NAME identity-sponge-thin-lts
+    REFERENCE sponge-thin-gts
+    CANDIDATE sponge-thin-lts-mpi1
+    TOLERANCE 4e-2
+    SCALE vector
+    LABELS "identity;sponge;lts")
+seissol_add_comparison(
+    NAME bitwise-sponge-thin-lts
+    REFERENCE sponge-thin-lts-mpi1
+    CANDIDATE sponge-thin-lts-mpi3
+    TOLERANCE 0
+    LABELS "bitwise;sponge;lts;mpi")
+# where the waves would grow, or the file says nothing of a sponge
+seissol_add_minitest(
+    NAME reject-sponge-negative
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='sponge-negative.yaml'"
+    FILES sponge-negative.yaml
+    EXPECT_FAILURE "has to be finite and at least zero"
+    LABELS "smoke;sponge")
+seissol_add_minitest(
+    NAME reject-sponge-parameter
+    MESH box48
+    PARAMETERS wave.par
+    STEPS 1
+    REQUIRE ${SEISSOL_WAVE_MATERIALS}
+    SET "equations.SpongeFileName='plasticity-weak.yaml'"
+    FILES plasticity-weak.yaml
+    EXPECT_FAILURE "does not supply damping"
+    LABELS "smoke;sponge")
+
 # The clusters take their steps along the time stepping plan (SEISSOL_TIMESTEPPING_PLAN, see
 # TimeManager::followPlan) instead of deciding them as actors: the same run, bit for bit, with the
 # faces of a fault and through two epochs (the receivers write after 32 of the 64 steps).

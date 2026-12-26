@@ -346,6 +346,16 @@ PRESETS["fault1d-lts"] = replace(
     planes=(("x", (-48.0, -8.0, 0.0, 8.0, 48.0)),),
 )
 
+# periodic in all directions, with two layers of thin cells in its middle, which take
+# a smaller step than the others: for local time stepping
+PRESETS["periodic324-lts"] = Spec(
+    name="periodic324-lts",
+    cells=(6, 3, 3),
+    size=(176.0, 100.0, 100.0),
+    periodic=(True, True, True),
+    planes=(("x", (-88.0, -48.0, -8.0, 0.0, 8.0, 48.0, 88.0)),),
+)
+
 # fault1d turned in space, for a fault that dips by 60 or 30 degrees and a
 # horizontal one, each of which strikes along no axis. A turn about x first
 # turns the lattice within the fault plane, so that the strike and the dip of

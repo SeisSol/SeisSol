@@ -34,6 +34,9 @@ struct CellLocalInformation {
 
   // plasticity enabled
   bool plasticityEnabled{false};
+
+  // whether the cell belongs to the sponge, in which the waves decay
+  bool spongeEnabled{false};
 };
 
 // cell local information which is not needed during the main iterations, but only during setup and
