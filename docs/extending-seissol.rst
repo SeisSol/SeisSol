@@ -13,7 +13,8 @@ This page lists what a new material, a new solver, a new feature and a new bound
 to add, and where; :doc:`architecture` describes the parts they plug into. The build checks much of
 it: every configuration is checked against the concepts of a material and of a solver
 (``WavePropagation/Solver/Concepts.h``, in ``Simulation/BuiltConfigs.cpp``), and the layering of the
-includes against the rules of ``scripts/ci/layering.py``.
+includes against the rules of ``scripts/ci/layering.py``. ``scripts/ci/documented.py`` looks whether
+this documentation names every parameter, environment variable and build option.
 
 A material
 ----------

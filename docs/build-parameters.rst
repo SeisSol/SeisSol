@@ -11,7 +11,7 @@
 Build parameter reference
 =========================
 
-**For Developers:** if you add a CMake parameter, make sure to document it here.
+**For Developers:** if you add a CMake parameter, make sure to document it here; ``scripts/ci/documented.py`` checks that (in the pre-commit hooks).
 
 For a good overview and easy, we recommend the use of ``ccmake``. To do so, simply replace the use of ``cmake`` by ``ccmake``.
 (i.e. add a "c" in front of the command)
