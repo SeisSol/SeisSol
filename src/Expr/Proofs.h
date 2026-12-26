@@ -12,9 +12,9 @@
 //
 // THE VERDICTS. A check is proven where the intervals of its condition (Bounds.h) say that it holds
 // at every point of the domain, on every backend. It fails where there is a point of the domain at
-// which it does not hold, or one before it, computed as it is written. And it is open otherwise: a
-// run tests it as if there were no proofs. So what is valid does not depend on the proofs, only
-// what a run has to test.
+// which it does not hold, computed as it is written, and at which no check before it is known to
+// fail. And it is open otherwise: a run tests it as if there were no proofs. So what is valid does
+// not depend on the proofs, only what a run has to test.
 //
 // IN CASES. An interval has the values of an operation for all values of its operands, also for
 // those that do not occur together: of `vp * vp - 2 * vs * vs`, the smallest vp with the largest
@@ -25,7 +25,9 @@
 //
 // WHAT A PROOF MAY USE: that the checks before it hold at the point, in the order of the program,
 // and that all checks held at the calls before (for the states). It may use neither the check
-// itself nor those after it. A run tests in the same order and ends with the first that fails.
+// itself nor those after it. A run tests in the same order and ends with the first that fails. What
+// a check says of the inputs bounds them for all points together; one that says more, as
+// `group == 1 or group == 2` does, is looked at again in every case and at every point.
 
 #include "Expr/Bounds.h"
 #include "Expr/Interval.h"

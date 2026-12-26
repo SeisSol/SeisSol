@@ -27,6 +27,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -266,6 +267,48 @@ TEST_SUITE("expr proofs") {
     // of an input of which nothing is known, the check before says something
     CHECK(verdicts("check abs(v) < 10, \"v\"\ncheck v * v < 101, \"square\"\nout a = x\n") ==
           "open: `v` may have any value (from script.sderiv:2:14)\nproven");
+  }
+
+  TEST_CASE("a check before that gives no range is looked at in every case and at every point") {
+    // the points of group 3 fail one check, the first, and say nothing of the other
+    const std::string density =
+        "def rho = if group == 1 then 2600 else if group == 2 then 2700 else 0\n";
+    const std::string known = "check group == 1 or group == 2, \"a group with a density\"\n";
+    const std::string dense = "check rho > 0, \"dense\"\n";
+    CHECK(verdicts(density + known + dense + "out a = rho\n") == "fails at group = 3\nproven");
+    CHECK(verdicts(density + dense + known + "out a = rho\n") == "fails at group = 3\nproven");
+    ProofOptions options;
+    options.outputCases = 20;
+    const Proofs proofs = prove(translated(density + known + "out a = rho\n"), mesh(), options);
+    CHECK(proofs.outputs[0] == Interval::number(2600.0, 2700.0));
+
+    // two ranges of a coordinate: the second check holds at both, or fails in one of them
+    const std::string outside = "check x < 0 or x > 10, \"outside\"\n";
+    const auto second = [&](const std::string& condition) {
+      const std::string both =
+          verdicts(outside + "check " + condition + ", \"second\"\nout a = x\n");
+      return both.substr(both.find('\n') + 1);
+    };
+    CHECK(second("abs(x - 5) > 4") == "proven");
+    CHECK(second("abs(3 / (x - 5)) < 1") == "proven");
+    const std::string near = second("abs(x - 5) > 6");
+    REQUIRE(near.substr(0, 13) == "fails at x = ");
+    const double at = std::stod(near.substr(13));
+    CHECK((at < 0.0 || at > 10.0));
+    CHECK(std::abs(at - 5.0) <= 6.0);
+    // also where the first points to be tried fail the one before
+    CHECK(verdicts("check x < -2 or x > 2, \"outside\"\ncheck abs(x * x - x) > 0.5, \"second\"\n"
+                   "out a = x\n") == "fails at x = 0\nproven");
+    // one that is open, and one whose condition is a number
+    CHECK(verdicts("check v < 2 or x < 0 or x > 10, \"outside\"\n"
+                   "check v < 2 or abs(x - 5) > 4, \"second\"\nout a = x\n") ==
+          "open: `v` may have any value (from script.sderiv:2:22)\nproven");
+    CHECK(verdicts("check group * group - 4, \"no group 2\"\ncheck group != 2, \"second\"\n"
+                   "out a = x\n") == "fails at group = 2\nproven");
+
+    // whether a point gets to the second check may depend on what is not known
+    CHECK(verdicts("check v < 5 or x > 0, \"either\"\ncheck x > 0, \"x\"\nout a = x\n") ==
+          "open: `v` may have any value (from script.sderiv:2:13)\nfails at x = 0");
   }
 
   TEST_CASE("the states are those a run may have") {
@@ -513,7 +556,30 @@ struct Verdicts {
   std::size_t fails{0};
   std::size_t everywhere{0};
   std::size_t points{0};
+  /// checks before one that fails at a point which decides them
+  std::size_t decided{0};
 };
+
+/// The names of the inputs that `root` reads.
+inline std::set<std::string> inputsOf(const Program& program, NodeId root) {
+  const Arena& arena = program.arena();
+  std::set<std::string> names;
+  std::set<NodeId> seen;
+  std::vector<NodeId> stack(1, root);
+  std::vector<NodeId> kids;
+  while (!stack.empty()) {
+    const NodeId id = stack.back();
+    stack.pop_back();
+    if (seen.insert(id).second) {
+      if (arena[id].kind == Kind::Field) {
+        names.insert(arena.channelName(arena[id].ch));
+      }
+      arena.children(id, kids);
+      stack.insert(stack.end(), kids.begin(), kids.end());
+    }
+  }
+  return names;
+}
 
 /// Which verdict for the seed `seed` is wrong, or nothing.
 inline std::string wrongVerdict(std::uint64_t seed, ComputeType type, Verdicts& counts) {
@@ -621,11 +687,26 @@ inline std::string wrongVerdict(std::uint64_t seed, ComputeType type, Verdicts& 
       }
       given[name] = value;
     }
-    // or one before it does
+    // or one before it does, but none that the point decides
     const auto& values = reference.at(given);
-    bool fails = false;
-    for (std::size_t before = 0; before <= c; ++before) {
-      fails = fails || values[static_cast<std::size_t>(own.checks()[before].root)] == 0;
+    const auto failsAt = [&](std::size_t check) {
+      return values[static_cast<std::size_t>(own.checks()[check].root)] == 0;
+    };
+    bool fails = failsAt(c);
+    for (std::size_t before = 0; before < c; ++before) {
+      const auto read = inputsOf(own, own.checks()[before].root);
+      const bool decided =
+          !read.empty() && std::all_of(read.begin(), read.end(), [&](const std::string& name) {
+            return std::any_of(proof.point.begin(), proof.point.end(), [&](const auto& known) {
+              return known.first == name;
+            });
+          });
+      counts.decided += decided ? 1 : 0;
+      if (decided && failsAt(before)) {
+        return source + "check " + std::to_string(before) + " fails before check " +
+               std::to_string(c) + " at " + pointText(proof.point);
+      }
+      fails = fails || failsAt(before);
     }
     if (!fails) {
       return source + "check " + std::to_string(c) + " holds at " + pointText(proof.point);
@@ -647,6 +728,7 @@ TEST_CASE("The verdicts of random checks are those of the points of their domain
     CHECK(counts.everywhere > 50);
     CHECK(counts.open < 400);
     CHECK(counts.points > 20000);
+    CHECK(counts.decided > 30);
   }
 }
 

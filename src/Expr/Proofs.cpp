@@ -265,7 +265,7 @@ class Prover {
       proof.verdict = Verdict::Proven;
       return proof;
     }
-    findInputs(root);
+    findInputs(root, part);
     left_ = Proof{};
     if (truth == false) {
       static_cast<void>(tryPoints(root, part));
@@ -283,41 +283,77 @@ class Prover {
       left_.verdict = Verdict::Fails;
       left_.reason.clear();
     }
+    if (left_.verdict != Verdict::Proven) {
+      unproven_.push_back(root);
+    }
     return left_;
   }
 
   // ---------------------------------------------------------------- points
 
   /// The inputs the condition `root` depends on, of which something is known: their nodes, one per
-  /// input.
-  void findInputs(NodeId root) {
+  /// input; and the checks before it that a case of `part`, the points that pass them, may still
+  /// fail.
+  void findInputs(NodeId root, Bounds::Part& part) {
     inputs_.clear();
-    reached_.clear();
+    reached_ = nodesOf({root});
+    std::set<std::int32_t> channels;
+    for (const NodeId id : reached_) {
+      const Node& node = arena_[id];
+      if (node.kind == Kind::Field && channels.insert(node.ch).second &&
+          domain_.inputs.count(arena_.channelName(node.ch)) > 0) {
+        inputs_.push_back(id);
+      }
+    }
+    guards_.clear();
+    for (const NodeId before : unproven_) {
+      // whether it holds wherever the inputs it reads have values that they have in `part`
+      std::vector<std::pair<NodeId, Interval>> ranges;
+      bool shared = false;
+      for (const NodeId id : nodesOf({before})) {
+        if (arena_[id].kind == Kind::Field) {
+          ranges.emplace_back(id, bounds_.value(id, part));
+          shared = shared || channels.count(arena_[id].ch) > 0;
+        }
+      }
+      if (shared &&
+          truthIn(bounds_.value(before, *bounds_.within(ranges, bounds_.everywhere()))) != true) {
+        guards_.push_back(before);
+      }
+    }
+    if (!guards_.empty()) {
+      auto roots = guards_;
+      roots.push_back(root);
+      reached_ = nodesOf(std::move(roots));
+    }
+  }
+
+  /// The nodes that `roots` are computed of, and these themselves, in ascending order.
+  [[nodiscard]] std::vector<NodeId> nodesOf(std::vector<NodeId> roots) {
     ++epoch_;
-    std::vector<NodeId> stack(1, root);
+    std::vector<NodeId> nodes;
     std::vector<NodeId> kids;
-    while (!stack.empty()) {
-      const NodeId id = stack.back();
-      stack.pop_back();
+    while (!roots.empty()) {
+      const NodeId id = roots.back();
+      roots.pop_back();
       if (std::exchange(seen_[static_cast<std::size_t>(id)], epoch_) == epoch_) {
         continue;
       }
-      reached_.push_back(id);
-      const Node& node = arena_[id];
-      if (node.kind == Kind::Field) {
-        const bool known = domain_.inputs.count(arena_.channelName(node.ch)) > 0;
-        const bool twice = std::any_of(inputs_.begin(), inputs_.end(), [&](NodeId other) {
-          return arena_[other].ch == node.ch;
-        });
-        if (known && !twice) {
-          inputs_.push_back(id);
-        }
-      }
+      nodes.push_back(id);
       arena_.children(id, kids);
-      stack.insert(stack.end(), kids.begin(), kids.end());
+      roots.insert(roots.end(), kids.begin(), kids.end());
     }
-    std::sort(inputs_.begin(), inputs_.end());
-    std::sort(reached_.begin(), reached_.end());
+    std::sort(nodes.begin(), nodes.end());
+    return nodes;
+  }
+
+  /// Whether no point of `part` passes the checks before: `group == 1 or group == 2`, say, bounds
+  /// the groups of all points together to 1 to 3, and in the case of group 3, it fails.
+  [[nodiscard]] bool barred(Bounds::Part& part) {
+    return std::any_of(guards_.begin(), guards_.end(), [&](NodeId guard) {
+      const Interval condition = bounds_.value(guard, part);
+      return condition.isNone() || truthOf(condition) == false;
+    });
   }
 
   /// `value`, a value of `input` in `range`, with no more than `digits` digits, as the numbers a
@@ -406,10 +442,10 @@ class Prover {
     return result;
   }
 
-  /// The value of `root`, computed as it is written, where the inputs have the values `values`;
-  /// none where it depends on more than these. An interval does not know the sign of a zero, and
-  /// so not that of what is divided by it.
-  [[nodiscard]] std::optional<double> computedAt(NodeId root, const std::vector<double>& values) {
+  /// Computes the condition and the checks before it as they are written, where the inputs have the
+  /// values `values`: into computed_, without a value for what depends on more than these. An
+  /// interval does not know the sign of a zero, and so not that of what is divided by it.
+  void computeAt(const std::vector<double>& values) {
     for (const NodeId id : reached_) {
       auto& value = computed_[static_cast<std::size_t>(id)];
       value.reset();
@@ -449,7 +485,6 @@ class Prover {
         }
       }
     }
-    return computed_[static_cast<std::size_t>(root)];
   }
 
   /// Whether `root` holds at the point of `part` where the inputs have the values `values`, or
@@ -462,13 +497,16 @@ class Prover {
       at.emplace_back(inputs_[k], Interval::of(values[k]));
     }
     const auto inside = bounds_.within(at, part);
-    if (inside->empty() || truthIn(bounds_.value(root, *inside)) == true) {
+    if (inside->empty() || truthIn(bounds_.value(root, *inside)) == true || barred(*inside)) {
       return true;
     }
     // a case may say something of the other values, too
     const auto alone = &part == start_ ? nullptr : bounds_.within(at, *start_);
     Bounds::Part& point = alone == nullptr ? *inside : *alone;
-    if (truthIn(bounds_.value(root, point)) == false || computedAt(root, values) == 0.0) {
+    computeAt(values);
+    const auto isZero = [&](NodeId id) { return computed_[static_cast<std::size_t>(id)] == 0.0; };
+    if ((truthIn(bounds_.value(root, point)) == false || isZero(root)) &&
+        std::none_of(guards_.begin(), guards_.end(), isZero)) {
       left_ = Proof{};
       left_.verdict = Verdict::Fails;
       for (std::size_t k = 0; k < values.size(); ++k) {
@@ -562,8 +600,12 @@ class Prover {
   /// does not is in left_.
   [[nodiscard]] bool holds(NodeId root, Bounds::Part& part, int depth) {
     const auto truth = truthIn(bounds_.value(root, part));
-    // or what it takes for the condition to fail leaves no point
-    if (truth == true || bounds_.where(root, false, part).empty()) {
+    if (truth == true) {
+      return true;
+    }
+    // or what it takes for the condition to fail leaves no point that passes the checks before
+    Bounds::Part& failing = bounds_.where(root, false, part);
+    if (failing.empty() || barred(failing)) {
       return true;
     }
     if (depth <= MaxDepthOfPoints && tryPoints(root, part) != true) {
@@ -657,10 +699,26 @@ class Prover {
   [[nodiscard]] std::optional<Cut> chooseCut(NodeId root, Bounds::Part& part) {
     const Bounds::Stay stay(bounds_, part);
     const auto valuesOf = [&](NodeId id) { return bounds_.value(id, part); };
-    const std::set<NodeId> goals = goalsOf(root, valuesOf);
     ++epoch_;
     std::vector<NodeId> live;
-    std::vector<NodeId> stack(1, root);
+    if (const auto cut = cutIn({root}, goalsOf(root, valuesOf), part, live)) {
+      return cut;
+    }
+    // and where the checks before tell points apart; a value may be used by them and by `root`
+    std::vector<NodeId> before;
+    const auto cut = cutIn(guards_, {}, part, before);
+    return cut.has_value() ? cut : widest(live, valuesOf);
+  }
+
+  /// A constant that a comparison in `roots` still open in `part` has, but for `goals`, or a knot
+  /// of a table. `live` gets the nodes that `roots` are computed of in `part`, without those that
+  /// were seen since the epoch began.
+  [[nodiscard]] std::optional<Cut> cutIn(std::vector<NodeId> roots,
+                                         const std::set<NodeId>& goals,
+                                         Bounds::Part& part,
+                                         std::vector<NodeId>& live) {
+    const auto valuesOf = [&](NodeId id) { return bounds_.value(id, part); };
+    std::vector<NodeId> stack = std::move(roots);
     std::vector<NodeId> kids;
     NodeId compared = NoNode;
     std::vector<double> constants;
@@ -707,10 +765,7 @@ class Prover {
       constants.erase(std::unique(constants.begin(), constants.end()), constants.end());
       return Cut{compared, constants[constants.size() / 2]};
     }
-    if (atKnot.has_value()) {
-      return atKnot;
-    }
-    return widest(live, valuesOf);
+    return atKnot;
   }
 
   /// `at`, as the last value of the lower case of `node`, if there are values on both sides.
@@ -827,6 +882,9 @@ class Prover {
     cases.push_back(Case{nullptr, bounds_.value(root, part)});
     Interval range = cases.front().values;
     start_ = &part;
+    if (options_.outputCases > 0) {
+      findInputs(root, part);
+    }
     for (std::size_t turn = 0; cases.size() < options_.outputCases && !bounds_.exhausted();
          ++turn) {
       std::optional<Cut> cut;
@@ -849,7 +907,8 @@ class Prover {
         break;
       }
       for (auto& half : halvesOf(*cut, partOf(from))) {
-        const Interval values = meet(cases[from].values, bounds_.value(root, *half));
+        const Interval values =
+            barred(*half) ? Interval::none() : meet(cases[from].values, bounds_.value(root, *half));
         cases.push_back(Case{std::move(half), values});
       }
       cases[from].values = Interval::none();
@@ -1028,7 +1087,11 @@ class Prover {
   std::size_t check_{0};
   /// where a proof starts: the points that pass the checks before
   Bounds::Part* start_{nullptr};
-  /// the inputs of the condition, by a node of each, and all that it reads
+  /// the conditions of the checks so far that are not proven, and those of them that a case may
+  /// still fail (findInputs())
+  std::vector<NodeId> unproven_;
+  std::vector<NodeId> guards_;
+  /// the inputs of the condition, by a node of each, and all that it and guards_ read
   std::vector<NodeId> inputs_;
   std::vector<NodeId> reached_;
   std::vector<std::optional<double>> computed_;
