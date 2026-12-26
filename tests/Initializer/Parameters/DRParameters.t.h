@@ -12,6 +12,7 @@
 #include "Initializer/Parameters/ParameterReader.h"
 
 #include <set>
+#include <string>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
@@ -88,6 +89,7 @@ TEST_CASE("readDRParameters defaults" * doctest::test_suite("initializer")) {
   CHECK(params.referencePoint[2] == doctest::Approx(0.0));
   CHECK(params.healingThreshold == doctest::Approx(-1.0));
   CHECK(params.nucleationCount == 1);
+  CHECK(params.stateResampling == StateResampling::Full);
 }
 
 // ---------------------------------------------------------------------------
@@ -109,6 +111,24 @@ TEST_CASE("readDRParameters with linear slip weakening" * doctest::test_suite("i
   CHECK(params.referencePoint[0] == doctest::Approx(1.0));
   CHECK(params.referencePoint[1] == doctest::Approx(2.0));
   CHECK(params.referencePoint[2] == doctest::Approx(3.0));
+}
+
+// ---------------------------------------------------------------------------
+// readDRParameters: resampling of the state variable
+// ---------------------------------------------------------------------------
+
+TEST_CASE("readDRParameters with a choice of the state resampling" *
+          doctest::test_suite("initializer")) {
+  const auto resampling = [](const std::string& entry) {
+    const YAML::Node node = YAML::Load("dynamicrupture:\n  fl: 16\n" + entry);
+    ParameterReader reader(node, "", false);
+    return readDRParameters(&reader, defaultConfig()).stateResampling;
+  };
+
+  CHECK(resampling("") == StateResampling::Full);
+  CHECK(resampling("  stateresampling: full\n") == StateResampling::Full);
+  CHECK(resampling("  stateresampling: none\n") == StateResampling::None);
+  CHECK(resampling("  stateresampling: None\n") == StateResampling::None);
 }
 
 // ---------------------------------------------------------------------------

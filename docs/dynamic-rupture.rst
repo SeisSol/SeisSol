@@ -136,6 +136,8 @@ stresses on the main fault are:
    s_xx = s_zz = s_xz = s_yz = 0.0 Pa
 
 
+.. _state-resampling:
+
 Projecting the state variable increment
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -144,6 +146,18 @@ Such numerical issues are easy to diagnose in the fault output visualization: a 
 This is a sign of mesh resolution (h-refinement) being locally not sufficient.
 SeisSol mitigates such artifacts by projecting the state variable (e.g. cumulative slip for linear slip weakening) increment on the 2D fault interface basis function after evaluation of the friction law.
 This implementation lowers the required h-refinement across the fault in comparison to earlier implementations (cf. Pelties et al. , JGR 2012; GMD 2014)
+
+Of the friction laws, linear slip-weakening (:code:`FL=16`) and strong velocity weakening (:code:`FL=103`) project the increment; the others add it at each point of the fault as it is.
+:code:`StateResampling` in the :code:`DynamicRupture` namelist decides on the projection for these two:
+
+* :code:`StateResampling = 'full'` (the default) projects the increment.
+* :code:`StateResampling = 'none'` adds it as it is.
+
+The projection smooths the increment over a whole face.
+Where only some points of a face slip, as in a face that the edge of a barrier cuts, the points at rest get a share of the slip of the others, between a fifth (order 3) and a seventh (order 6) of it, and weaken without having slipped.
+With :code:`godunov-shearcentered` or :code:`rusanov` next to the fault (see :ref:`numerical_flux`), a rupture that stops at such an edge may then go on creeping there, much more than with :code:`'none'`.
+In a mesh whose faces follow the edge, no face is cut like that.
+On the other hand, :code:`'none'` leaves the numerical issues above unmitigated: the slip gets less accurate where the stress or the strength jumps from one face to the next.
 
 
 Visualization: SlipRateOutputType (default =1)
@@ -202,7 +216,7 @@ It regularizes the fault strength, in the simplified form of Cochard and Rice (2
 starting from the static strength under the initial stress.
 A change of the normal stress thus reaches the strength only over the time :math:`L / (|V| + v^*)`.
 Both parameters are set in the parameter file (namelist :code:`DynamicRupture`): :math:`v^*` as :code:`pc_vstar` and :math:`L` as :code:`pc_prakashLength`.
-For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations.
+For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations (unless :code:`StateResampling = 'none'`, see :ref:`state-resampling`).
 In the case of Prakash-Clifton regularization, we do not resample the slip rate.
 If the slip rate :math:`V` drops below the threshold velocity :math:`v_0`, we reset the friction parameter :math:`\mu = \mu_s`.
 Also, we reset the state variable :math:`S = 0`.

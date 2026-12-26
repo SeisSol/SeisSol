@@ -332,6 +332,9 @@ struct FrictionLawParameters {
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
+  /// project the increments of the state variable onto the polynomials of the face; see
+  /// StateResampling
+  bool resampleState{true};
 
   FrictionLawParameters() = default;
   explicit FrictionLawParameters(const seissol::initializer::parameters::DRParameters& parameters);

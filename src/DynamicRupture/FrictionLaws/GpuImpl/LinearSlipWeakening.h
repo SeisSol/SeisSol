@@ -303,6 +303,9 @@ class NoSpecialization {
   SEISSOL_DEVICE static real
       resampleSlipRate(FrictionLawContext<Cfg>& __restrict ctx,
                        const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>]) {
+    if (!ctx.data->drParameters.resampleState) {
+      return slipRateMagnitude[ctx.pointIndex];
+    }
     return resampleVariable(ctx, slipRateMagnitude[ctx.pointIndex]);
   };
 

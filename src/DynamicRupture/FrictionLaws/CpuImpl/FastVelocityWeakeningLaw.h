@@ -172,10 +172,18 @@ class FastVelocityWeakeningLaw
   }
 
   /**
-   * Resample the state variable.
+   * Resample the state variable, or copy it with stateresampling = 'none'.
    */
   void resampleStateVar(const std::array<real, misc::NumPaddedPoints<Cfg>>& stateVariableBuffer,
                         std::size_t ltsFace) const {
+    if (!this->drParameters_.resampleState) {
+#pragma omp simd
+      for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
+        this->stateVariable_[ltsFace][pointIndex] = stateVariableBuffer[pointIndex];
+      }
+      return;
+    }
+
     alignas(Alignment) std::array<real, misc::NumPaddedPoints<Cfg>> deltaStateVar = {0};
     alignas(Alignment) std::array<real, misc::NumPaddedPoints<Cfg>> resampledDeltaStateVar = {0};
 #pragma omp simd

@@ -321,7 +321,8 @@ class NoSpecialization {
   public:
   using real = Real<Cfg>;
 
-  explicit NoSpecialization(const FrictionLawParameters<Real<Cfg>>& /*parameters*/) {};
+  explicit NoSpecialization(const FrictionLawParameters<Real<Cfg>>& parameters)
+      : resampleState_(parameters.resampleState) {};
 
   void allocateAuxiliaryMemory(GlobalData<Cfg>* globalData) {
     resampleKrnlPrototype_.bindGlobals(*globalData);
@@ -331,10 +332,17 @@ class NoSpecialization {
    * Resample slip-rate, such that the state increment (slip) lies in the same polynomial space as
    * the degrees of freedom resampleMatrix first projects LocSR on the two-dimensional basis on
    * the reference triangle with degree less or equal than ConvergenceOrder-1, and then evaluates
-   * the polynomial at the quadrature points
+   * the polynomial at the quadrature points. With stateresampling = 'none', the slip-rate stays as
+   * it is.
    */
   void resampleSlipRate(real (&resampledSlipRate)[dr::misc::NumPaddedPoints<Cfg>],
                         const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>]) const {
+    if (!resampleState_) {
+      std::copy(std::begin(slipRateMagnitude),
+                std::end(slipRateMagnitude),
+                std::begin(resampledSlipRate));
+      return;
+    }
     auto resampleKrnl = resampleKrnlPrototype_;
     resampleKrnl.originalQ = slipRateMagnitude;
     resampleKrnl.resampledQ = resampledSlipRate;
@@ -374,6 +382,7 @@ class NoSpecialization {
   };
 
   private:
+  bool resampleState_{true};
   dynamicRupture::kernel::resampleParameter<Cfg> resampleKrnlPrototype_;
 };
 

@@ -137,6 +137,11 @@ class FastVelocityWeakeningLaw
   }
 
   SEISSOL_DEVICE static void resampleStateVar(FrictionLawContext<Cfg>& __restrict ctx) {
+    if (!ctx.data->drParameters.resampleState) {
+      ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex] = ctx.stateVariableBuffer;
+      return;
+    }
+
     const auto localStateVariable = ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex];
     const auto toResample = ctx.stateVariableBuffer - localStateVariable;
 
