@@ -171,7 +171,11 @@ window as if the series ended now.
 - Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
   has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
   points take 8 GB. For its 11,840 operations SeisSol warns of an unusual size; the compiler took
-  6 s for the kernel of a CPU and 13 s for that of a GPU.
+  6 s for the kernel of a CPU and 13 s for that of an NVIDIA GPU.
+- On an Intel GPU (Data Center GPU Max), the compiler takes 2.5 minutes for this kernel, at every
+  start of SeisSol. The window cannot be much longer there: with ``n = 280``, the kernel still
+  builds; with ``n = 420``, it needs more scratch memory than a thread of the GPU may have, and the
+  run ends at its start.
 
 High-Order VTKHDF Output
 ------------------------
