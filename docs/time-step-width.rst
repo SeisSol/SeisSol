@@ -47,12 +47,25 @@ and for each shape of a cell:
 * From 0.526 on, i.e. :math:`v \Delta t G = 2`, this fails for flat cells of which two vertices almost
   coincide. For these cells, the corrector of SeisSol becomes unstable at the same number: the solution in
   a single cell then grows by more than a thousandth in each step.
-* Cells of a better shape allow up to 13 % more in an acoustic medium, and more than that in an elastic one,
-  where only a part of the waves has the speed :math:`v`.
-* The Rusanov flux treats all waves as if they had that speed. It leaves hardly any such reserve, and
-  ``godunov-shearcentered``, which contains a part of it, leaves none: at order 4, runs in an elastic medium
-  with flat cells became unstable at 0.55 and at 0.526, compared to 0.7 with the Godunov flux (see
-  :doc:`numerical-flux`).
+* Cells of a better shape allow more, above all in an elastic medium, where only a part of the waves has the
+  speed :math:`v`.
+
+How much more also depends on the numerical flux (see :doc:`numerical-flux`). On meshes of equal cells, waves
+start to grow at the following values of ``TraceCFL``, depending on the shape of the cells and on the order (2 to
+6). The elastic medium has :math:`\lambda = \mu`.
+
+=================================================== ============
+medium and flux                                     waves grow
+=================================================== ============
+acoustic, ``godunov``                               0.53 to 0.66
+elastic, ``godunov``                                0.57 to 0.73
+elastic, ``rusanov``                                0.53 to 0.61
+elastic, ``godunov-shearcentered`` on all faces     0.33 to 0.64
+=================================================== ============
+
+The Rusanov flux treats all waves as if they had the speed :math:`v`, and hence leaves little reserve. With
+``godunov-shearcentered`` on all faces, 0.5 is too much for many meshes. Next to a fault only, which is what it is
+meant for, it was stable up to 0.55.
 
 :math:`G` depends on the four heights of the cell alone. SeisSol interpolates it in a table over all shapes,
 which makes it up to 1 % too large, but never too small. For a regular tetrahedron, it is
@@ -91,7 +104,8 @@ steps of at most a quarter of the period of the fastest mechanism (see :ref:`att
 ``FixTimeStep`` is.
 
 The following do not lower the CFL number that is stable, and so they have no limit of their own. We have tested
-that with flat cells, starting from noise:
+that at order 4 with flat cells (cubes squeezed to a quarter of their width, cut into six tetrahedra), starting
+from noise. All of them were stable as far as the waves alone:
 
 * friction: linear slip weakening, also with a slip-weakening distance of :math:`10^{-5}` m, and rate-and-state
   friction, also with thermal pressurization,

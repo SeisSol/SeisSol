@@ -163,6 +163,12 @@ these fluxes on the faces near the fault:
   jumps instead (0.1 with order 5, 0.2 with order 6) also suffices, but brings back much of the
   drift described below.
 
+Other meshes can be less forgiving than the one of TPV5. Next to a locked fault in a mesh of cubes,
+each cut into six tetrahedra, order 4 with ``fluxdampingnearfault = '1 1 1 0'`` grew without bound
+from ``TraceCFL = 0.4`` on (see :ref:`time_step_width`). ``'godunov-shearcentered'`` stayed stable
+there up to 0.55, with the orders 3, 4 and 6. If all faces take it, and not only those near the
+fault, many meshes need a smaller ``TraceCFL`` than the default of 0.5.
+
 Linear slip weakening on meshes that are not symmetric about the fault
 ----------------------------------------------------------------------
 
