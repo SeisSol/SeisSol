@@ -164,6 +164,10 @@ window as if the series ended now.
 - The calls of a cell are a whole number of its time steps apart. So they may be closer than the
   interval, by up to a half where that is not much longer than a time step, and ``n`` has to allow
   for it.
+- Every synchronization point is a call as well, i.e. wherever any output, the energies or a
+  checkpoint is due. With ``EnergyOutputInterval = 0.05``, the window above covers only half of its
+  21 s. The calls are exactly the interval apart if something is due at each of its multiples and
+  never in between, as with ``EnergyOutputInterval = 0.1`` here.
 - Every point keeps the window, ``n`` values of each signal and ``n`` time steps. The script above
   has 1,026 states of 8 bytes with those of the peaks (see ``sderiv check``), so a million output
   points take 8 GB. For its 11,840 operations SeisSol warns of an unusual size; the compiler took

@@ -249,9 +249,9 @@ every step:
 Where following every time step costs too much, ``wavefieldscriptinterval`` in ``&Output`` bounds
 the time between two evaluations instead: a cell is then evaluated after every k-th time step of its
 time cluster, k steps the most that fit into the interval (at least one), and always after the step
-that ends where the outputs or the checkpoints are written. The time steps stay what they are;
-``dt`` is the time since the previous evaluation, which a maximum then takes at fewer times, and a
-state that sums ``v1 * dt`` sums over longer steps:
+that ends at a synchronization point, i.e. where any output, the energies or a checkpoint is due.
+The time steps stay what they are; ``dt`` is the time since the previous evaluation, which a maximum
+then takes at fewer times, and a state that sums ``v1 * dt`` sums over longer steps:
 
 .. code-block:: Fortran
 
