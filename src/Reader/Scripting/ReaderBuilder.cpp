@@ -16,6 +16,7 @@
 #include "Reader/Scripting/LuaFrontend.h"
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -282,6 +283,36 @@ std::optional<expr::Program> buildProgram(const std::string& path, std::string* 
     *reason = "an easi file does not compile to a program";
   }
   return std::nullopt;
+}
+
+std::optional<expr::Program> buildProgram(const std::string& path,
+                                          const std::vector<std::string>& dimensions,
+                                          const ParameterChoice& choose,
+                                          std::string* reason) {
+  if (kindOf(path) != "easi") {
+    auto program = buildProgram(path, reason);
+    if (program.has_value()) {
+      std::set<std::string> supplied;
+      for (const auto& output : program->outputs()) {
+        supplied.insert(output.name);
+      }
+      static_cast<void>(choose(supplied));
+    }
+    return program;
+  }
+  try {
+    EasiQuery query;
+    query.dimensions = dimensions;
+    const auto supplied = easiParameters(fileOf(path), dimensions);
+    query.parameters = choose({supplied.begin(), supplied.end()});
+    return easiProgram(fileOf(path), query);
+  } catch (const std::exception& error) {
+    // EasiUnsupported and EasiModelError, and what the YAML of the file does not parse with
+    if (reason != nullptr) {
+      *reason = error.what();
+    }
+    return std::nullopt;
+  }
 }
 
 std::string scriptFileOf(const std::string& path) { return fileOf(path); }

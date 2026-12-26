@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <netcdf.h>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -1498,6 +1499,66 @@ TEST_CASE("a model in Python is read through the core file next to it" *
   }
   const auto reader = sc::buildReader(source, {"x", "y", "z"});
   CHECK(dynamic_cast<sc::CompiledReader*>(reader.get()) != nullptr);
+}
+
+TEST_CASE("the program of a script of any kind, an easi file for the parameters asked for" *
+          doctest::test_suite("reader")) {
+  using Names = std::vector<std::string>;
+  const Files files;
+  const Names dimensions{"x", "y", "z"};
+  const auto outputsOf = [](const std::optional<expr::Program>& program) {
+    Names names;
+    if (program.has_value()) {
+      for (const auto& output : program->outputs()) {
+        names.push_back(output.name);
+      }
+    }
+    return names;
+  };
+  std::set<std::string> told;
+  const auto asking = [&](Names wanted) {
+    return [&told, wanted = std::move(wanted)](const std::set<std::string>& supplied) {
+      told = supplied;
+      return wanted;
+    };
+  };
+
+  const std::string easi = files.write("model.yaml",
+                                       "!ConstantMap\nmap:\n  rho: 2600.0\n  mu: 3e10\n"
+                                       "  lambda: 4e10\n");
+  std::string reason;
+  const auto both = sc::buildProgram(easi, dimensions, asking({"mu", "rho"}), &reason);
+  CAPTURE(reason);
+  CHECK(outputsOf(both) == Names{"mu", "rho"});
+  CHECK(told == std::set<std::string>{"lambda", "mu", "rho"});
+  // by its prefix, and for what it does not supply, which fails at every point, as in easi
+  CHECK(outputsOf(sc::buildProgram("easi:" + easi, dimensions, asking({"rho"}))) == Names{"rho"});
+  const auto lacking = sc::buildProgram(easi, dimensions, asking({"vp"}));
+  REQUIRE(lacking.has_value());
+  REQUIRE(lacking->checks().size() == 1);
+  CHECK(lacking->checks().front().message.find("Missing: {vp}") != std::string::npos);
+
+  // the outputs of a script of another kind are all those it has, whatever is asked for
+  told.clear();
+  const std::string script = files.write("model.sderiv", "in x\nout a = x\nout b = 2\n");
+  CHECK(outputsOf(sc::buildProgram(script, dimensions, asking({"a"}))) == Names{"a", "b"});
+  CHECK(told == std::set<std::string>{"a", "b"});
+
+  // a file the walker does not translate, and one that is no YAML
+  const std::string lua = files.write("lua.yaml",
+                                      "!LuaMap\n"
+                                      "returns: [rho]\n"
+                                      "function: |\n"
+                                      "  function f(x)\n"
+                                      "    return {rho = 2600.0 + math.random()}\n"
+                                      "  end\n");
+  reason.clear();
+  CHECK_FALSE(sc::buildProgram(lua, dimensions, asking({"rho"}), &reason).has_value());
+  CHECK(reason.find("random") != std::string::npos);
+  const std::string broken = files.write("broken.yaml", "!ConstantMap\nmap:\n  rho: [1\n");
+  reason.clear();
+  CHECK_FALSE(sc::buildProgram(broken, dimensions, asking({"rho"}), &reason).has_value());
+  CHECK_FALSE(reason.empty());
 }
 
 TEST_CASE("the file of a script without its prefix" * doctest::test_suite("reader")) {

@@ -8,6 +8,7 @@
 #include "SeisSolParameters.h"
 
 #include "Common/ConfigRegistry.h"
+#include "Expr/Program.h"
 #include "Initializer/Parameters/CubeGeneratorParameters.h"
 #include "Initializer/Parameters/DRParameters.h"
 #include "Initializer/Parameters/DatafieldParameters.h"
@@ -17,6 +18,7 @@
 #include "Initializer/Parameters/ModelParameters.h"
 #include "Initializer/Parameters/OutputParameters.h"
 #include "Initializer/Parameters/ParameterReader.h"
+#include "Initializer/Parameters/ScriptParameters.h"
 #include "Initializer/Parameters/SourceParameters.h"
 
 #include <utils/logger.h>
@@ -77,4 +79,11 @@ SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader) {
                            .source = sourceParameters,
                            .timeStepping = timeSteppingParameters};
 }
+
+expr::ScriptSettings scriptSettingsOf(const SeisSolParameters& parameters) {
+  return expr::ScriptSettings{.precision = parameters.scripts.precision,
+                              .strict = parameters.scripts.strict,
+                              .runInputs = {{"g", parameters.model.gravitationalAcceleration}}};
+}
+
 } // namespace seissol::initializer::parameters

@@ -67,11 +67,12 @@ for hours:
 
 * that the files the parameters name exist, those that the run opens (the receiver
   file, e.g., only if the receiver output is on);
-* that the YAML files among them, i.e. the easi models, parse, though not what they
-  hold, nor the files they refer to in turn;
+* that the YAML files among them, i.e. the easi models, parse;
 * that the mesh opens, and how many cells and vertices it has;
 * that the output directory can be written, or created;
-* that the checkpoint given with ``-c`` exists.
+* that the checkpoint given with ``-c`` exists;
+* that the material is valid and that the scripts meet their checks, as far as that
+  can be told before the run (see below), and that the files of their datasets exist.
 
 It runs on one process, without MPI and without devices, e.g. on a login node with the
 executable built for the compute nodes, provided that the login node can run it:
@@ -86,12 +87,60 @@ itself finds, it collects. The exit code is 0 if the run can start, 1 otherwise.
 ``--check=<file>`` writes a report as JSON, also when an error stops the check: its
 ``status`` is ``passed`` or ``failed``; ``problems`` lists what the check found;
 ``stoppedAt`` names the step an error stopped (``parameters``, ``files``, ``yaml``,
-``mesh``, ``checkpoint`` or ``output``), whose message is in the log; ``mesh`` has the
-``cells`` and ``vertices`` of a PUML mesh; ``files`` lists the files the parameters name,
-whether they exist and whether the run opens them; ``output`` gives the output
-directory, whether it is ``writable``, and which outputs are ``enabled``; the report has
-the ``build``, the ``invocation``, the ``configurations``, the ``endTime`` and the
+``mesh``, ``checkpoint``, ``output`` or ``scripts``), whose message is in the log;
+``mesh`` has the ``cells`` and ``vertices`` of a PUML mesh, the ``lower`` and the
+``upper`` corner of the box around it, and its ``groups``; ``files`` lists the files the
+parameters name, whether they exist and whether the run opens them; ``output`` gives the
+output directory, whether it is ``writable``, and which outputs are ``enabled``;
+``scripts`` lists the scripts and what is known of their checks; the report has the
+``build``, the ``invocation``, the ``configurations``, the ``endTime`` and the
 ``unknownFields`` of the parameter file as well.
+
+The scripts of a run may have :ref:`checks <script_checks>`, and SeisSol has conditions
+of its own on a material: a positive density, for example. ``--check`` reads the groups
+of the cells and the box around the vertices from a PUML mesh, and the datasets from
+their files, and derives from them, and from the simulated time, which values each
+operation of a script can have. Every check is then one of three:
+
+* It *holds*, whatever the point.
+* It *fails*: it holds at no point, or, in the material file, not at some point in a
+  cell. That is a problem, and the log gives the point.
+* It is *open*. The run tests it at every point, as it would without ``--check``. The log
+  says what stands in the way, e.g. a velocity, which may have any value, a dataset that
+  depends on the time, or a division whose divisor may be zero.
+
+What the box leaves open of a material file, the check looks for where the run evaluates
+the material, in all cells of the mesh, or in about 100,000 of them, from all over it and
+of every group. For example, this file gives no density in a ball around a point:
+
+.. code-block:: text
+
+    in x, y, z
+    def r = sqrt((x - 10000) * (x - 10000) + y * y + (z + 8000) * (z + 8000))
+    out def rho = if r < 1500 then 0 else 2670
+    out def mu = 32.04e9
+    out def lambda = 32.04e9
+
+On a mesh of 445,591 cells, it takes a second to find that out:
+
+.. code-block:: text
+
+    The checks of sderiv:material.sderiv (equations.materialfilename): 2 hold, 1 fails.
+    The material file sderiv:material.sderiv gives no valid material at
+    x = 10151.744769921796, y = -18.091611888913633, z = -7908.666099926281, group = 1
+    (and at 8320 more of the 6422528 points looked at): 0 < rho < inf does not hold.
+
+An easi model is looked at as well, unless only easi can evaluate it (see
+:ref:`scripts`), which the log says. The average of the material over a cell is tested in
+the run only.
+
+An entry of ``scripts`` has the ``parameter`` that names the script, its ``path`` and its
+``checks``, each with its ``text``, the line it is ``from`` (or ``SeisSol``) and the
+``verdict`` ``holds``, ``fails`` or ``open``; one that holds does so ``by`` ``proof`` or
+``evaluation`` (at the points of the cells); the others have a ``point`` where it does
+not hold or the ``reason`` why it is open. The entry of the material has the number of
+``cells`` and ``points`` it was evaluated at, if it was, and ``unknown`` lists the
+datasets whose values are not known.
 
 Commented parameter file
 ------------------------

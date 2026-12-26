@@ -28,3 +28,4 @@
 #include "Parameters/ScriptParameters.t.h"
 #include "PointMapper.t.h"
 #include "Preflight.t.h"
+#include "PreflightScripts.t.h"

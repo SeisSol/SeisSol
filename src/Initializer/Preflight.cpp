@@ -11,12 +11,16 @@
 #include "Common/ConfigValue.h"
 #include "Common/Filesystem.h"
 #include "Common/Json.h"
+#include "Expr/Program.h"
+#include "Geometry/MeshFileSample.h"
 #include "Initializer/Parameters/DRParameters.h"
 #include "Initializer/Parameters/InitializationParameters.h"
 #include "Initializer/Parameters/MeshParameters.h"
 #include "Initializer/Parameters/ParameterOverrides.h"
 #include "Initializer/Parameters/ParameterReader.h"
 #include "Initializer/Parameters/SeisSolParameters.h"
+#include "Initializer/PreflightScripts.h"
+#include "Model/ScriptTypes.h"
 #include "Monitoring/RunSummary.h"
 
 #include <algorithm>
@@ -226,6 +230,26 @@ json::Value meshSection(const parameters::MeshParameters& mesh, Report& report) 
   return section;
 }
 
+/// What the file of `mesh` says of the points of a run, for its scripts; the box and the groups are
+/// noted in `section`.
+std::optional<geometry::MeshFileSample> meshSample(const parameters::MeshParameters& mesh,
+                                                   json::Value& section) {
+  std::error_code error;
+  if (mesh.meshFormat != parameters::MeshFormat::PUML ||
+      !std::filesystem::is_regular_file(mesh.meshFileName, error)) {
+    return std::nullopt;
+  }
+  auto sample = geometry::sampleMeshFile(mesh, MostCellsEvaluated);
+  if (sample.has_value()) {
+    section["lower"] =
+        json::Value::arrayOf(std::vector(sample->lower.begin(), sample->lower.end()));
+    section["upper"] =
+        json::Value::arrayOf(std::vector(sample->upper.begin(), sample->upper.end()));
+    section["groups"] = json::Value::arrayOf(sample->groups);
+  }
+  return sample;
+}
+
 json::Value outputSection(const parameters::SeisSolParameters& parameters, Report& report) {
   json::Value section;
   const auto& output = parameters.output;
@@ -385,7 +409,8 @@ int preflight(const std::string& parameterFile,
     }
   }
 
-  // the YAML files among them, the easi models, parse; what they hold is checked by the run
+  // the YAML files among them, the easi models, parse; what they hold, the step of the scripts
+  // tells
   report.step("yaml");
   for (const auto& entry : paths) {
     std::error_code error;
@@ -415,6 +440,17 @@ int preflight(const std::string& parameterFile,
 
   report.step("output");
   report["output"] = outputSection(seissolParameters, report);
+
+  // the scripts last: an error in one of them, which stops a run as well, stops the check here
+  report.step("scripts");
+  model::registerScriptTypes();
+  expr::setScriptSettings(parameters::scriptSettingsOf(seissolParameters));
+  const auto sample = meshSample(seissolParameters.mesh, report["mesh"]);
+  auto findings = checkScripts(seissolParameters, sample, checkpoint.has_value());
+  report["scripts"] = std::move(findings.scripts);
+  for (const auto& problem : findings.problems) {
+    report.problem(problem);
+  }
 
   static_cast<void>(std::signal(SIGTRAP, SIG_DFL));
   return report.finish();

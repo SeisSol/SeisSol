@@ -10,8 +10,10 @@
 #include "Expr/Program.h"
 #include "Reader/Scripting/DataReader.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,19 @@ std::unique_ptr<DataReader> buildInterpretedReader(const std::string& path,
 /// an easi file, or for a Lua model the frontend does not translate, in which case `reason` (if
 /// given) says why. An sderiv module that does not compile is a configuration error.
 std::optional<expr::Program> buildProgram(const std::string& path, std::string* reason = nullptr);
+
+/// Which parameters to ask an easi file for, given those it supplies.
+using ParameterChoice =
+    std::function<std::vector<std::string>(const std::set<std::string>& supplied)>;
+
+/// As buildProgram(), but also for an easi file: the program of the parameters that `choose` asks
+/// for, at points of the dimensions `dimensions`. A script of another kind gives all its outputs,
+/// which `choose` is told. Nothing for an easi file the easi walker does not translate or read,
+/// with the reason.
+std::optional<expr::Program> buildProgram(const std::string& path,
+                                          const std::vector<std::string>& dimensions,
+                                          const ParameterChoice& choose,
+                                          std::string* reason = nullptr);
 
 /// The file of the script `path`, without its prefix.
 [[nodiscard]] std::string scriptFileOf(const std::string& path);

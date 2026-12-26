@@ -129,6 +129,8 @@ Thus, we use persistent MPI communication which may reduce communication latency
 
 To disable persistent communication, set ``SEISSOL_MPI_PERSISTENT=0``. Then, SeisSol will use ``MPI_Isend`` and ``MPI_Irecv`` instead. To explicitly enable the persistent communication, set ``SEISSOL_MPI_PERSISTENT=1``. Right now, it is enabled by default.
 
+.. _scripts:
+
 Scripts
 -------
 
@@ -751,6 +753,9 @@ may have any value. For ``app/Sderiv/Checks.sderiv`` of the source code, it prin
              `3000 / (x - 15000)` (from Checks.sderiv:16:1)
        holds "the density of a wave speed is positive" (from Checks.sderiv:20:13,
              Checks.sderiv:26:14)
+
+For all scripts of a run and for its mesh, ``SeisSol --check`` does the same before the run (see
+:ref:`parameter-check`).
 
 At its first call, a compiled kernel is compared with the interpreter, which evaluates the script as
 written at some of the points of the call (the pool, see below); the log says whether the two agree.

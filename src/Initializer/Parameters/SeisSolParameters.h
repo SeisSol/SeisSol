@@ -11,6 +11,7 @@
 #include "CubeGeneratorParameters.h"
 #include "DRParameters.h"
 #include "DatafieldParameters.h"
+#include "Expr/Program.h"
 #include "InitializationParameters.h"
 #include "LtsParameters.h"
 #include "MeshParameters.h"
@@ -36,6 +37,10 @@ struct SeisSolParameters {
 };
 
 SeisSolParameters readSeisSolParameters(ParameterReader* parameterReader);
+
+/// How the scripts of a run compute (&scripts), and what it gives every script: g, as an input. The
+/// run and its check set them before they read a script (expr::setScriptSettings()).
+expr::ScriptSettings scriptSettingsOf(const SeisSolParameters& parameters);
 } // namespace seissol::initializer::parameters
 
 #endif // SEISSOL_SRC_INITIALIZER_PARAMETERS_SEISSOLPARAMETERS_H_

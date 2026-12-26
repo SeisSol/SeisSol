@@ -13,6 +13,7 @@ add_library(seissol-initializer OBJECT
     ParameterDB.cpp
     PointMapper.cpp
     Preflight.cpp
+    PreflightScripts.cpp
 
     BatchRecorders/DynamicRuptureRecorder.cpp
     BatchRecorders/LocalIntegrationRecorder.cpp

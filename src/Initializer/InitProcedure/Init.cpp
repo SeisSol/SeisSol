@@ -114,10 +114,7 @@ void initSeisSol(seissol::SeisSol& seissolInstance) {
   seissolInstance.gravitationSetup().acceleration = seissolParams.model.gravitationalAcceleration;
 
   // how the scripts compute (&scripts), and what the run gives every script: g, as an input
-  expr::setScriptSettings(
-      expr::ScriptSettings{seissolParams.scripts.precision,
-                           seissolParams.scripts.strict,
-                           {{"g", seissolParams.model.gravitationalAcceleration}}});
+  expr::setScriptSettings(parameters::scriptSettingsOf(seissolParams));
 
   // how the data grids keep their time windows (&datafield), before a script loads a grid
   auto& grids = seissol::reader::datafield::sharedGridStore();

@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include "Common/Filesystem.h"
+#include "Expr/Program.h"
 #include "Initializer/Preflight.h"
 
 #include <array>
@@ -64,8 +65,10 @@ TEST_CASE("The check of a run finds the files it misses" * doctest::test_suite("
     file << "!ConstantMap\nmap:\n  rho: [1\n";
   }
   const auto reportPath = directory + "/report.json";
+  const auto before = expr::scriptSettings();
   const int code = initializer::preflight(
       directory + "/parameters.par", {"abortcriteria.endtime=2.0"}, std::nullopt, reportPath);
+  expr::setScriptSettings(before);
   CHECK(code == 1);
 
   const std::ifstream stream(reportPath);
