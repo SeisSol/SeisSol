@@ -55,8 +55,12 @@ WARN_NO_PARAMDOC       = NO
 # --- the pages ---
 GENERATE_LATEX         = NO
 GENERATE_HTML          = YES
+PROJECT_LOGO           = docs/figures/logo-sans-darkred-border.svg
+HTML_EXTRA_STYLESHEET  = docs/doxygen/book.css
+HTML_COLORSTYLE        = TOGGLE
+DISABLE_INDEX          = YES
 GENERATE_TREEVIEW      = YES
-FULL_SIDEBAR           = NO
+FULL_SIDEBAR           = YES
 HTML_DYNAMIC_SECTIONS  = YES
 SOURCE_BROWSER         = YES
 USE_MATHJAX            = YES

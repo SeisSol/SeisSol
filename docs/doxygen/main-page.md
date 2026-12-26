@@ -1,3 +1,5 @@
+# The code of SeisSol
+
 <!--
     SPDX-FileCopyrightText: 2026 SeisSol Group
 
@@ -6,8 +8,6 @@
 
     SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 -->
-
-# The code of SeisSol
 
 These pages are made from the comments in the C++ code. The manual describes how
 the parts of the code fit together

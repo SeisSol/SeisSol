@@ -1,0 +1,327 @@
+/*
+ * SPDX-FileCopyrightText: 2026 SeisSol Group
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ * SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+ *
+ * SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+ */
+
+/*
+ * The pages of Doxygen in the look of the manual, i.e. of the Sphinx Book Theme (html_theme in docs/conf.py). Doxygen loads
+ * this file after its own stylesheet, whose variables take the colors and fonts of the theme here; the rules below are for
+ * what has no variable. A variable that a version of Doxygen does not know has no effect.
+ */
+
+html {
+  --book-background: #fff;
+  --book-surface: #f3f4f5;
+  --book-border: #d1d5da;
+  --book-text: #222832;
+  --book-muted: #48566b;
+  --book-link: #176de8;
+  --book-hover: #e89217;
+  --book-inline-code: #912583;
+  --book-code-background: #fefefe;
+  --book-code: #080808;
+  --book-code-keyword: #6730c5;
+  --book-code-type: #7f4707;
+  --book-code-comment: #515151;
+  --book-code-string: #00622f;
+  --book-highlight: #f3cf95;
+}
+
+html.dark-mode {
+  --book-background: #121212;
+  --book-surface: #29313d;
+  --book-border: #48566b;
+  --book-text: #ced6dd;
+  --book-muted: #9ca4af;
+  --book-link: #528fe4;
+  --book-hover: #e89217;
+  --book-inline-code: #f3c7ee;
+  --book-code-background: #2b2b2b;
+  --book-code: #f8f8f2;
+  --book-code-keyword: #dcc6e0;
+  --book-code-type: #ffd900;
+  --book-code-comment: #ffd900;
+  --book-code-string: #abe338;
+  --book-highlight: #675c04;
+}
+
+html,
+html.dark-mode {
+  --font-family-normal: -apple-system, "BlinkMacSystemFont", "Segoe UI", "Helvetica Neue", "Arial", sans-serif;
+  --font-family-monospace: "SFMono-Regular", "Menlo", "Consolas", "Monaco", "Liberation Mono", "Lucida Console", monospace;
+  --font-family-nav: var(--font-family-normal);
+  --font-family-title: var(--font-family-normal);
+  --font-family-toc: var(--font-family-normal);
+  --font-family-search: var(--font-family-normal);
+  --font-family-tooltip: var(--font-family-normal);
+
+  /* the page */
+  --page-background-color: var(--book-background);
+  --page-foreground-color: var(--book-text);
+  --page-link-color: var(--book-link);
+  --page-visited-link-color: var(--book-link);
+  --page-external-link-color: var(--book-link);
+  --header-background-color: var(--book-background);
+  --header-separator-color: var(--book-border);
+  --title-background-color: var(--book-background);
+  --title-separator-color: transparent;
+  --separator-color: var(--book-border);
+  --group-header-color: var(--book-text);
+  --group-header-separator-color: var(--book-border);
+  --inherit-header-color: var(--book-muted);
+  --footer-foreground-color: var(--book-muted);
+  --citation-label-color: var(--book-text);
+  --glow-color: var(--book-highlight);
+  --blockquote-background-color: var(--book-surface);
+  --blockquote-border-color: var(--book-border);
+  --scrollbar-thumb-color: var(--book-border);
+  --scrollbar-background-color: var(--book-background);
+
+  /* the lists of types and files */
+  --index-odd-item-bg-color: var(--book-background);
+  --index-even-item-bg-color: var(--book-background);
+  --index-header-color: var(--book-text);
+  --index-separator-color: var(--book-border);
+  --directory-separator-color: var(--book-border);
+  --icon-background-color: var(--book-link);
+  --icon-foreground-color: var(--book-background);
+  --icon-folder-fill-color: var(--book-surface);
+  --icon-folder-open-fill-color: var(--book-surface);
+  --icon-folder-border-color: var(--book-muted);
+  --icon-doc-fill-color: var(--book-surface);
+  --icon-doc-border-color: var(--book-muted);
+
+  /* the members of a type: the list and the details */
+  --memdecl-background-color: var(--book-background);
+  --memdecl-foreground-color: var(--book-muted);
+  --memdecl-template-color: var(--book-muted);
+  --memdecl-border-color: var(--book-border);
+  --memdecl-separator-color: var(--book-border);
+  --memdef-border-color: var(--book-border);
+  --memdef-title-background-color: var(--book-surface);
+  --memdef-proto-background-color: var(--book-surface);
+  --memdef-doc-background-color: var(--book-background);
+  --memdef-proto-text-color: var(--book-text);
+  --memdef-param-name-color: var(--book-inline-code);
+  --memdef-template-color: var(--book-muted);
+  --label-background-color: var(--book-background);
+  --label-foreground-color: var(--book-muted);
+  --label-left-top-border-color: var(--book-border);
+  --label-right-bottom-border-color: var(--book-border);
+  --table-cell-border-color: var(--book-border);
+  --table-header-background-color: var(--book-surface);
+  --table-header-foreground-color: var(--book-text);
+
+  /* the sidebar, the contents of a page and the path at its end */
+  --nav-background-color: var(--book-background);
+  --nav-foreground-color: var(--book-muted);
+  --nav-border-color: var(--book-border);
+  --nav-splitbar-bg-color: var(--book-border);
+  --nav-splitbar-handle-color: var(--book-muted);
+  --nav-breadcrumb-separator-color: var(--book-border);
+  --nav-breadcrumb-border-color: var(--book-border);
+  --nav-breadcrumb-active-bg: var(--book-surface);
+  --nav-breadcrumb-color: var(--book-muted);
+  --nav-text-normal-color: var(--book-muted);
+  --nav-text-hover-color: var(--book-hover);
+  --nav-text-active-color: var(--book-link);
+  --nav-menu-button-color: var(--book-muted);
+  --nav-menu-toggle-color: var(--book-muted);
+  --nav-menu-background-color: var(--book-background);
+  --nav-menu-foreground-color: var(--book-muted);
+  --nav-menu-active-bg: transparent;
+  --nav-menu-active-color: var(--book-link);
+  --nav-arrow-color: var(--book-muted);
+  --nav-arrow-selected-color: var(--book-link);
+  --sync-icon-border-color: var(--book-border);
+  --sync-icon-background-color: var(--book-background);
+  --sync-icon-selected-background-color: var(--book-surface);
+  --sync-icon-color: var(--book-muted);
+  --sync-icon-selected-color: var(--book-link);
+  --toc-background-color: var(--book-background);
+  --toc-border-color: var(--book-border);
+  --toc-header-color: var(--book-text);
+
+  /* the search */
+  --search-background-color: var(--book-background);
+  --search-foreground-color: var(--book-muted);
+  --search-active-color: var(--book-text);
+  --search-box-border-color: var(--book-border);
+  --search-filter-background-color: var(--book-background);
+  --search-filter-foreground-color: var(--book-text);
+  --search-filter-border-color: var(--book-border);
+  --search-filter-highlight-text-color: var(--book-background);
+  --search-filter-highlight-bg-color: var(--book-link);
+  --search-results-background-color: var(--book-background);
+  --search-results-foreground-color: var(--book-link);
+  --search-results-border-color: var(--book-border);
+
+  /* the code */
+  --code-keyword-color: var(--book-code-keyword);
+  --code-type-keyword-color: var(--book-code-type);
+  --code-flow-keyword-color: var(--book-code-keyword);
+  --code-comment-color: var(--book-code-comment);
+  --code-preprocessor-color: var(--book-code-comment);
+  --code-string-literal-color: var(--book-code-string);
+  --code-char-literal-color: var(--book-code-string);
+  --code-link-color: var(--book-link);
+  --code-external-link-color: var(--book-link);
+  --fragment-foreground-color: var(--book-code);
+  --fragment-background-color: var(--book-code-background);
+  --fragment-border-color: var(--book-border);
+  --fragment-lineno-border-color: var(--book-border);
+  --fragment-lineno-background-color: var(--book-surface);
+  --fragment-lineno-foreground-color: var(--book-muted);
+  --fragment-lineno-link-fg-color: var(--book-link);
+  --fragment-lineno-link-bg-color: var(--book-surface);
+  --fragment-lineno-link-hover-fg-color: var(--book-hover);
+  --fragment-lineno-link-hover-bg-color: var(--book-surface);
+  --tooltip-foreground-color: var(--book-text);
+  --tooltip-background-color: var(--book-background);
+  --tooltip-arrow-background-color: var(--book-background);
+  --tooltip-border-color: var(--book-border);
+  --tooltip-doc-color: var(--book-muted);
+  --tooltip-declaration-color: var(--book-inline-code);
+  --tooltip-link-color: var(--book-link);
+}
+
+/* --- the text --- */
+body,
+table,
+div,
+p,
+dl {
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.textblock > p,
+.textblock > ul,
+.textblock > ol,
+.memdoc > p {
+  max-width: 60rem;
+}
+
+div.header {
+  border-bottom: none;
+}
+
+div.headertitle {
+  padding: 1.5rem 0.5rem 0.5rem 1.5rem;
+}
+
+div.contents {
+  margin: 0 1.5rem 2rem;
+}
+
+.title,
+h1,
+h2,
+h3,
+h1.groupheader,
+h2.groupheader {
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+.title,
+h1 {
+  font-size: 2.25rem;
+  overflow-wrap: anywhere;
+}
+
+h2,
+h1.groupheader,
+h2.groupheader {
+  font-size: 1.75rem;
+  margin-top: 2.5rem;
+}
+
+h3 {
+  font-size: 1.4rem;
+}
+
+.contents a:link,
+.contents a:visited {
+  font-weight: normal;
+}
+
+.contents a:hover {
+  color: var(--book-hover);
+}
+
+.textblock p a,
+.textblock li a {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+code,
+span.tt {
+  background-color: var(--book-surface);
+  border: 1px solid var(--book-border);
+  border-radius: 0.25rem;
+  color: var(--book-inline-code);
+  font-family: var(--font-family-monospace);
+  font-size: 0.875em;
+  padding: 0.1rem 0.25rem;
+}
+
+/* (the signatures of the members) */
+.memItemLeft,
+.memItemRight,
+.memTemplParams,
+.memname td,
+.memtemplate {
+  font-size: 0.875rem;
+}
+
+/* --- the sidebar --- */
+#side-nav #projectalign {
+  display: none;
+}
+
+#projectlogo img {
+  display: block;
+  padding: 1rem;
+  width: 11rem;
+}
+
+#nav-tree .label {
+  font-size: 0.9rem;
+}
+
+#nav-tree .label a {
+  color: var(--book-muted);
+}
+
+#nav-tree .item {
+  border-left: 3px solid transparent;
+}
+
+#nav-tree .selected {
+  border-left-color: var(--book-link);
+  border-radius: 0;
+}
+
+#nav-tree .selected .label a {
+  color: var(--book-link);
+  font-weight: 600;
+}
+
+#nav-tree .label a:hover {
+  color: var(--book-hover);
+}
+
+/* --- the contents of a page, on its right --- */
+#page-nav-contents a {
+  color: var(--book-muted);
+}
+
+#page-nav-contents a:hover {
+  color: var(--book-hover);
+}
