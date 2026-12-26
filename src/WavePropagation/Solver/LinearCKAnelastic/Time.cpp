@@ -89,10 +89,6 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   /*
    * compute ADER scheme.
    */
-  // temporary result
-  // TODO(David): move these temporary buffers into the Yateto kernel, maybe
-  alignas(PagesizeStack) real temporaryBuffer[2][tensor::dQ<Cfg>::size(0)];
-
   kernel::derivative<Cfg> krnl = krnlPrototype_;
 
   // Only a small fraction of cells has the gravitational free surface boundary condition
@@ -105,28 +101,21 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
     return anyOfResult;
   }();
 
-  // the gravitational free surface boundary condition reads every derivative, so
-  // they have to stay around for the whole timestep
+  // Every derivative has a place of its own, also where nobody asks for them: a kernel takes its
+  // operands to lie apart.
   alignas(PagesizeStack) real derivativesScratch[Solver<Cfg>::DerivativesSize];
-  real* derivativesBuffer = timeDerivativesOrSTP;
-  if (derivativesBuffer == nullptr && updateDisplacement) {
-    derivativesBuffer = derivativesScratch;
-  }
+  real* derivativesBuffer =
+      timeDerivativesOrSTP != nullptr ? timeDerivativesOrSTP : derivativesScratch;
 
+  // the gravitational free surface boundary condition reads the dofs with the derivatives
+  if (updateDisplacement) {
+    std::copy_n(data.template get<LTS::Dofs>(), tensor::dQ<Cfg>::size(0), derivativesBuffer);
+  } else if (timeDerivativesOrSTP != nullptr) {
+    streamstore(tensor::dQ<Cfg>::size(0), data.template get<LTS::Dofs>(), derivativesBuffer);
+  }
   krnl.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
-  if (derivativesBuffer != nullptr) {
-    if (updateDisplacement) {
-      std::copy_n(data.template get<LTS::Dofs>(), tensor::dQ<Cfg>::size(0), derivativesBuffer);
-    } else {
-      streamstore(tensor::dQ<Cfg>::size(0), data.template get<LTS::Dofs>(), derivativesBuffer);
-    }
-    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      krnl.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-    }
-  } else {
-    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      krnl.dQ(i) = temporaryBuffer[i % 2];
-    }
+  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
+    krnl.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
   }
 
   krnl.dQane(0) = const_cast<real*>(data.template get<LTS::DofsAne>());

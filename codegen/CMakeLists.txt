@@ -261,6 +261,12 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -fno-math-errno)
 endif()
 
+# A division may trap, so GCC leaves a loop with one under a condition as it is, however much else
+# there is in it, unless it is told that nobody asks for the trap.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -fno-trapping-math)
+endif()
+
 if (WARNINGS_AS_ERRORS)
   # what the generated code looks like is up to yateto and the GEMM generators
   set_property(SOURCE ${SEISSOL_CODEGEN_KERNELS} APPEND PROPERTY COMPILE_OPTIONS -Wno-error)
