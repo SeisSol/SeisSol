@@ -29,8 +29,11 @@ constexpr std::size_t Count = 1024;
 /// writes `value` into all of the device part, as the device does while the time steps go on
 inline void writeOnDevice(const initializer::DualMemoryContainer& container, int value) {
   const std::vector<int> values(Count, value);
-  ::device::DeviceInstance::instance().api().copyTo(
-      container.device, values.data(), Count * sizeof(int));
+  memory::memcopy(container.device,
+                  values.data(),
+                  Count * sizeof(int),
+                  memory::Memkind::DeviceGlobalMemory,
+                  memory::Memkind::Standard);
 }
 
 inline bool hostHolds(const initializer::DualMemoryContainer& container, int value) {

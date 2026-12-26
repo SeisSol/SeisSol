@@ -92,6 +92,8 @@ void freeTyped(T* pointer, Memkind memkind = Memkind::Standard) {
   free(reinterpret_cast<void*>(pointer), memkind);
 }
 
+/// Copies `size` bytes. The data is there once the function returns, also for the kernels on any
+/// stream of the device.
 void memcopy(
     void* dst, const void* src, std::size_t size, enum Memkind dstMemkind, enum Memkind srcMemkind);
 
