@@ -34,6 +34,8 @@
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 
+#include <vector>
+
 namespace seissol::expr {
 
 /// The type the backends compute a value of type `type` in, in a program whose compute type is
@@ -45,7 +47,10 @@ namespace seissol::expr {
 /// becomes a load of the input in the type converted to. The inputs, outputs, states, grids,
 /// matrices and blocks stay as they are. Throws std::invalid_argument for operands of different
 /// types, and for a state whose next value has another type than the state.
-[[nodiscard]] Program typed(const Program& program);
+///
+/// With `origins`, it gives per node of the result the node of `program` it was made of, one of
+/// them where several became one: what the result, which has no positions, was translated from.
+[[nodiscard]] Program typed(const Program& program, std::vector<NodeId>* origins = nullptr);
 
 /// The type in which the backends move the data of `program` (see above).
 [[nodiscard]] ComputeType dataType(const Program& program);

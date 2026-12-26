@@ -21,6 +21,7 @@
 #include "Interval.t.h"
 #include "Layers.t.h"
 #include "MeshData.t.h"
+#include "Proofs.t.h"
 #include "Record.t.h"
 #include "RtcCpu.t.h"
 #include "RtcGpu.t.h"

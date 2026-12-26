@@ -477,6 +477,16 @@ void Program::addCheckOf(const Program& other, const CheckSpec& check, NodeId ro
   }
 }
 
+void Program::keepChecks(const std::vector<bool>& keep) {
+  std::vector<CheckSpec> kept;
+  for (std::size_t c = 0; c < checks_.size(); ++c) {
+    if (c >= keep.size() || keep[c]) {
+      kept.push_back(std::move(checks_[c]));
+    }
+  }
+  checks_ = std::move(kept);
+}
+
 void Program::addChecksOf(const Program& other, const std::vector<NodeId>& map) {
   for (const CheckSpec& check : other.checks()) {
     addCheckOf(other, check, map.empty() ? check.root : map[static_cast<std::size_t>(check.root)]);

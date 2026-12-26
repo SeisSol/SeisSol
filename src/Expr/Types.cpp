@@ -10,6 +10,7 @@
 #include "Expr/Ir.h"
 #include "Expr/Program.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -40,8 +41,8 @@ std::string operationName(const Node& node) {
 
 class Typer {
   public:
-  explicit Typer(const Program& program)
-      : in_(program), arena_(program.arena()), types_(program.arena().size()),
+  explicit Typer(const Program& program, std::vector<NodeId>* origins = nullptr)
+      : in_(program), arena_(program.arena()), origins_(origins), types_(program.arena().size()),
         reachable_(program.arena().size(), 0) {
     for (const StateSpec& state : program.state()) {
       const int channel = arena_.findChannel(state.name);
@@ -337,7 +338,16 @@ class Typer {
       for (const auto type : {ValueType::Real, ValueType::F32, ValueType::F64}) {
         if ((needed[index] & bit(type)) != 0) {
           const auto id = static_cast<NodeId>(index);
-          built_.emplace(keyOf(id, type), make(id, type));
+          const NodeId made = make(id, type);
+          built_.emplace(keyOf(id, type), made);
+          if (origins_ != nullptr) {
+            // an operation, rather than a conversion that changes nothing
+            origins_->resize(std::max(origins_->size(), static_cast<std::size_t>(made) + 1),
+                             NoNode);
+            if ((*origins_)[static_cast<std::size_t>(made)] == NoNode) {
+              (*origins_)[static_cast<std::size_t>(made)] = id;
+            }
+          }
         }
       }
     }
@@ -345,6 +355,7 @@ class Typer {
 
   const Program& in_;
   const Arena& arena_;
+  std::vector<NodeId>* origins_;
   std::vector<MaybeType> types_;
   std::vector<char> reachable_;
   std::unordered_map<int, ValueType> stateTypes_;
@@ -370,7 +381,12 @@ ComputeType resolve(ValueType type, ComputeType computeType) {
   return computeType;
 }
 
-Program typed(const Program& program) { return Typer(program).typedProgram(); }
+Program typed(const Program& program, std::vector<NodeId>* origins) {
+  if (origins != nullptr) {
+    origins->clear();
+  }
+  return Typer(program, origins).typedProgram();
+}
 
 ComputeType dataType(const Program& program) {
   if (program.computeType() == ComputeType::F64) {

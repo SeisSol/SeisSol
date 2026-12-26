@@ -289,6 +289,9 @@ class Program {
   }
   // `check` of `other`, whose condition is `root` here, with where it stands in the source.
   void addCheckOf(const Program& other, const CheckSpec& check, NodeId root);
+  // Leaves out the checks for which `keep`, by their number, is false: those that are known to hold
+  // (Proofs.h). What they alone read stays an input of the program, which nothing reads.
+  void keepChecks(const std::vector<bool>& keep);
   // The checks of `other`, with their roots mapped by `map` (by NodeId of `other`; the same ids
   // where it is empty): what a frontend program carries along when it is rebuilt.
   void addChecksOf(const Program& other, const std::vector<NodeId>& map = {});
