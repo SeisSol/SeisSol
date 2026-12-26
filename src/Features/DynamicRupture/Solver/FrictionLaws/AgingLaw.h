@@ -52,7 +52,7 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
                                                                     S localSlipRate) {
     using vmath::exp;
     const real localSl0 = parameters.sl0[pointIndex];
-    const S preexp1 = -localSlipRate * S(timeIncrement / localSl0);
+    const S preexp1 = -localSlipRate * (timeIncrement / localSl0);
     // (L / V) (1 - exp(-V t / L)) is t times the mean of the relaxation over the step. Stated that
     // way, neither L / V nor its derivative -L / V^2 appears: at the slip-rate floor the quotient
     // is 2e33 and multiplies a relaxation of 5e-38, and the derivative leaves single precision
@@ -64,9 +64,9 @@ class AgingLaw : public SlowVelocityWeakeningLaw<Cfg, AgingLaw<Cfg, TPMethod>, T
     // With exp once the step relaxes more than half the way, since mu takes the logarithm of the
     // state and the form with expm1 alone may then round it to zero.
     if (valueOf(-preexp1 * weight) < static_cast<real>(0.5)) {
-      return S(stateVarReference) + weight * (S(timeIncrement) + S(stateVarReference) * preexp1);
+      return stateVarReference + weight * (timeIncrement + stateVarReference * preexp1);
     }
-    return S(stateVarReference) * exp(preexp1) + S(timeIncrement) * weight;
+    return stateVarReference * exp(preexp1) + timeIncrement * weight;
   }
 };
 
