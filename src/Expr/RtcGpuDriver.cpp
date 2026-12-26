@@ -13,6 +13,7 @@
 #include "Expr/Expand.h"
 #include "Expr/Lower.h"
 #include "Expr/Program.h"
+#include "Expr/Record.h"
 #include "Expr/RtcGpu.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/Interpolation.h"
@@ -270,6 +271,14 @@ bool copyFromCuda(void* target, const void* source, std::size_t bytes) {
 /// The work of all streams of the device, which those of SeisSol are, done.
 bool synchronizeCuda() { return ensureContext() && cuCtxSynchronize() == CUDA_SUCCESS; }
 
+/// Whether the work given to `stream` is recorded into a graph, and has not run when a call
+/// returns.
+bool recordedCuda(void* stream) {
+  CUstreamCaptureStatus status = CU_STREAM_CAPTURE_STATUS_NONE;
+  return cuStreamIsCapturing(static_cast<CUstream>(stream), &status) == CUDA_SUCCESS &&
+         status != CU_STREAM_CAPTURE_STATUS_NONE;
+}
+
 bool deviceAccessibleCuda(const void* pointer) {
   // Checked rather than declared. A consumer that got this wrong would not get
   // a diagnostic but a fault inside the kernel, and the pointer is the one
@@ -386,6 +395,12 @@ bool copyFromHip(void* target, const void* source, std::size_t bytes) {
 }
 
 bool synchronizeHip() { return hipDeviceSynchronize() == hipSuccess; }
+
+bool recordedHip(void* stream) {
+  hipStreamCaptureStatus status = hipStreamCaptureStatusNone;
+  return hipStreamIsCapturing(static_cast<hipStream_t>(stream), &status) == hipSuccess &&
+         status != hipStreamCaptureStatusNone;
+}
 
 bool deviceAccessibleHip(const void* pointer) {
   hipPointerAttribute_t attributes{};
@@ -579,6 +594,16 @@ bool synchronizeOpenCl(void* queuePointer) {
   return true;
 }
 
+bool recordedOpenCl([[maybe_unused]] void* queuePointer) {
+#ifdef SYCL_EXT_ONEAPI_GRAPH
+  return queuePointer != nullptr &&
+         static_cast<sycl::queue*>(queuePointer)->ext_oneapi_get_state() ==
+             syclex::queue_state::recording;
+#else
+  return false;
+#endif
+}
+
 #endif // SEISSOL_EXPR_HAVE_SYCL
 
 DeviceFunction compileFor(GpuTarget target,
@@ -758,6 +783,29 @@ bool synchronizeFor(GpuTarget target, const std::vector<void*>& queues) {
   }
 #endif
   static_cast<void>(target);
+  return false;
+}
+
+/// Whether the work given to `stream` is recorded into a graph: it runs when that is launched, so
+/// nothing can wait for it, or read what it writes, before.
+bool recordedFor(GpuTarget target, void* stream) {
+#if defined(SEISSOL_EXPR_HAVE_SYCL)
+  if (target == GpuTarget::OpenCl) {
+    return recordedOpenCl(stream);
+  }
+#endif
+#if defined(SEISSOL_EXPR_HAVE_NVRTC)
+  if (target == GpuTarget::Cuda) {
+    return recordedCuda(stream);
+  }
+#endif
+#if defined(SEISSOL_EXPR_HAVE_HIPRTC)
+  if (target == GpuTarget::Hip) {
+    return recordedHip(stream);
+  }
+#endif
+  static_cast<void>(target);
+  static_cast<void>(stream);
   return false;
 }
 
@@ -1156,9 +1204,16 @@ class RtcGpuKernel final : public Kernel {
       synchronize(args);
       reportFailures();
     }
-    if (!checked_) {
+    // not a call that is recorded into a graph: it runs when that is launched
+    if (!checked_ && !recordedFor(target_, streamFor(args))) {
       checked_ = true;
       check(args);
+    } else if (!checked_ && !recorded_ && backendChecks()) {
+      recorded_ = true;
+      logInfo() << "expr: the first call of the" << name(kind()) << "kernel of program"
+                << fingerprintText(program_).c_str()
+                << "is recorded into a graph; the kernel is compared with the interpreter at its"
+                << "first call outside of one.";
     }
   }
 
@@ -1204,10 +1259,10 @@ class RtcGpuKernel final : public Kernel {
   }
 
   private:
-  /// The check of the first call (Backend.h, compareValues()): the inputs and outputs of a sample
-  /// of its points, read back from the device, against the perturbed reference of the interpreter.
-  /// A program with state or contractions is not compared, nor one whose columns cannot be read
-  /// back.
+  /// The check of the first call (Backend.h, compareValues()) that is not recorded into a graph:
+  /// the inputs and outputs of a sample of its points, read back from the device, against the
+  /// perturbed reference of the interpreter. A program with state or contractions is not compared,
+  /// nor one whose columns cannot be read back.
   void check(const KernelArgs& args) {
     if (!backendChecks() || !program_.state().empty() || !program_.matrices().empty() ||
         !program_.blocks().empty() || args.count == 0) {
@@ -1532,6 +1587,8 @@ class RtcGpuKernel final : public Kernel {
   bool raise_{false};
   bool precomputed_{false};
   bool checked_{false};
+  /// whether a call before the check was recorded into a graph
+  bool recorded_{false};
   /// with the arguments through device memory (GpuLayout::indirect), the device copies of their
   /// static images
   std::mutex imagesMutex_;

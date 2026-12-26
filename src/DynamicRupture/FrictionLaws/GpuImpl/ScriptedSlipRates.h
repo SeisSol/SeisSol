@@ -30,7 +30,7 @@ namespace seissol::dr::friction_law::gpu {
  * launch per sub-step on the stream of the friction kernel, at the times of the sub-steps from the
  * clock of the cluster on the device: as the friction kernel, so that both go into the graph of
  * the step. Where the build has no runtime compiler for its device, the script runs on the host
- * and its slip rates are copied over.
+ * and its slip rates are copied over, and no graph of a step is recorded.
  */
 template <typename Cfg>
 class ScriptedSlipRates : public ImposedSlipRates<Cfg, ScriptedSTF<Cfg>> {
@@ -58,19 +58,31 @@ class ScriptedSlipRates : public ImposedSlipRates<Cfg, ScriptedSTF<Cfg>> {
                         dataAt(seissol::initializer::AllocationPlace::Host),
                         dataAt(seissol::initializer::AllocationPlace::Device));
     // before the time stepping, which records the work of a step
-    evaluator_.prepareDevice(runtime.stream());
+    onDevice_ = evaluator_.prepareDevice(runtime.stream());
   }
 
   void evaluate(double fullUpdateTime,
                 const FrictionSolver::FrictionTime& frictionTime,
                 const double* timeWeights,
                 seissol::parallel::runtime::StreamRuntime& runtime) override {
+    if (!onDevice_) {
+      // the host writes the slip rates that the step before copies on the stream, or reads there
+      runtime.wait();
+    }
     if (!evaluator_.evaluate(
             fullUpdateTime, frictionTime.deltaT, runtime.stream(), true, this->clock_)) {
       layer_->varSynchronizeTo<LTSImposedSlipRatesScript::ScriptSlipRates>(
           seissol::initializer::AllocationPlace::Device, runtime.stream());
     }
+    evaluated_ = true;
     Base::evaluate(fullUpdateTime, frictionTime, timeWeights, runtime);
+  }
+
+  [[nodiscard]] FrictionSolver::HostWork hostWork() const override {
+    if (!onDevice_) {
+      return FrictionSolver::HostWork::Always;
+    }
+    return evaluated_ ? FrictionSolver::HostWork::None : FrictionSolver::HostWork::Once;
   }
 
   /// the script at every point of a face and every sub-step of the step
@@ -83,6 +95,9 @@ class ScriptedSlipRates : public ImposedSlipRates<Cfg, ScriptedSTF<Cfg>> {
   private:
   SlipRateEvaluator evaluator_;
   DynamicRupture::Layer* layer_{nullptr};
+  /// whether the script runs on the device, and whether it has once
+  bool onDevice_{false};
+  bool evaluated_{false};
 };
 
 } // namespace seissol::dr::friction_law::gpu

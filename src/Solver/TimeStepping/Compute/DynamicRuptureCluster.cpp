@@ -237,6 +237,9 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
     // a friction law on the device takes the time of its step from the clock of the cluster, and
     // otherwise only what the step size determines; so it goes into the graph of the interpolation
     const bool frictionOnDevice = solver->allocationPlace() != initializer::AllocationPlace::Host;
+    // but for a step in which the law does something on the host, which no replay repeats
+    using HostWork = seissol::dr::friction_law::FrictionSolver::HostWork;
+    const bool recordable = !frictionOnDevice || solver->hostWork() == HostWork::None;
     // (a lambda cannot capture the structured binding before C++20)
     const double* frictionWeights = timeWeights.data();
 
@@ -250,7 +253,7 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
             solver->evaluate(params.time, frictionTime, frictionWeights, streamRuntime_);
           }
         },
-        isRecurringTimestep(timestep));
+        recordable && isRecurringTimestep(timestep));
     device_.api().popLastProfilingMark();
 
     if (!frictionOnDevice) {
@@ -387,7 +390,8 @@ std::vector<parallel::runtime::StreamRuntime*> DynamicRuptureCluster<Cfg>::runti
 template <typename Cfg>
 bool DynamicRuptureCluster<Cfg>::hostWork() const {
   return executor_ == Executor::Host || hasDifferentExecutorNeighbor() ||
-         frictionSolverDevice_->allocationPlace() == initializer::AllocationPlace::Host;
+         frictionSolverDevice_->allocationPlace() == initializer::AllocationPlace::Host ||
+         frictionSolverDevice_->hostWork() == dr::friction_law::FrictionSolver::HostWork::Always;
 }
 
 template <typename Cfg>

@@ -22,6 +22,7 @@
 
 #ifdef ACL_DEVICE
 #include "Memory/MemoryAllocator.h"
+#include "Parallel/Runtime/Stream.h"
 
 #include <Device/device.h>
 #endif
@@ -29,7 +30,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -213,6 +216,17 @@ class Evaluation {
     args.stream = stream;
     return called([&] { kernel_->run(args); });
   }
+
+  /// The same as such a call on the device that a graph may record: without the copies of the
+  /// columns, which toBackend() and toHost() make.
+  void enqueue(std::size_t count, void* stream) {
+    KernelArgs args;
+    args.count = count;
+    args.stream = stream;
+    kernel_->run(args);
+  }
+  void toBackend() { columns_.toBackend(); }
+  void toHost() { columns_.toHost(); }
 
   /// What the backend says when it is asked for what its calls found (Kernel::reportFailures()).
   std::string report() {
@@ -473,6 +487,73 @@ TEST_SUITE("expr checks") {
     CHECK(all() == expected);
     CHECK(all().empty());
     CHECK(evaluation.report().empty());
+  }
+
+  TEST_CASE(
+      "a graph records a call before the kernel is compared, and its replays test the checks") {
+    using parallel::runtime::GraphMode;
+    const Target target{deviceBackendOfBuild(), KernelShape::Auto};
+    df::GridStore store;
+    constexpr std::size_t Points = 100;
+    for (const auto mode : {GraphMode::Capture, GraphMode::Nodes}) {
+      const std::string factor = mode == GraphMode::Capture ? "2.0" : "3.0";
+      CAPTURE(factor);
+      const Program program =
+          typed("in x, t\ncheck x < 5, \"small\"\nout def u = " + factor + " * x + t\n",
+                ComputeType::F64);
+      Evaluation evaluation(program,
+                            {std::vector<double>(Points, 1.0), std::vector<double>(Points, 0.5)},
+                            target,
+                            store);
+      if (!evaluation.available()) {
+        return;
+      }
+      // the comparison writes the record of the program
+      const std::filesystem::path directory =
+          std::filesystem::temp_directory_path() /
+          ("seissol-test-graph-" + std::to_string(std::random_device{}()));
+      setRecordDirectory(directory.string(), {"build = the test"});
+      const auto compared = [&] {
+        return std::filesystem::directory_iterator(directory) !=
+               std::filesystem::directory_iterator();
+      };
+
+      parallel::runtime::StreamRuntime runtime;
+      ::device::DeviceGraphHandle graph;
+      std::size_t calls = 0;
+      const auto step = [&] {
+        evaluation.toBackend();
+        runtime.runGraphGeneric(
+            graph,
+            [&](parallel::runtime::StreamRuntime& recording) {
+              ++calls;
+              evaluation.enqueue(Points, recording.stream());
+            },
+            mode);
+        runtime.wait();
+        evaluation.toHost();
+        return Evaluation::thrownBy([] { reportDeviceFailures(); });
+      };
+      CHECK(step().empty());
+      CHECK(evaluation.output(0)[42] == (mode == GraphMode::Capture ? 2.5 : 3.5));
+      if (graph.isInitialized()) {
+        CHECK_FALSE(compared());
+        // a replay, which calls no kernel
+        evaluation.input(0)[42] = 7.0;
+        CHECK(step() == "expr: small -- point 42 of the call does not meet the check of the "
+                        "program (from script.sderiv:2:9) (x = 7, t = 0.5)");
+        CHECK(calls == 1);
+        evaluation.input(0)[42] = 1.0;
+      } else {
+        WARN_MESSAGE(false, "the device records no graphs; no replay was tested");
+      }
+      // outside of a graph, the kernel is compared
+      CHECK(evaluation.run(0, Points, false, runtime.stream()).empty());
+      CHECK(compared());
+      setRecordDirectory("");
+      std::filesystem::remove_all(directory);
+      runtime.dispose();
+    }
   }
 #endif
 

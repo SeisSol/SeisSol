@@ -57,6 +57,15 @@ class FrictionSolver {
   virtual void setClock(const double* /*deviceClock*/) {}
 
   /**
+   * What evaluate() of a law on a device does on the host, where a replay of the recorded work of
+   * a step does not repeat it: nothing; or something once, at its next call (FL 36: the kernel of
+   * the script gets compared with the interpreter); or a part of every step (FL 36: a script that
+   * the device cannot evaluate).
+   */
+  enum class HostWork { None, Once, Always };
+  [[nodiscard]] virtual HostWork hostWork() const { return HostWork::None; }
+
+  /**
    * The floating-point operations a script of the law computes per face and step (FL 36), at the
    * points of a face as computed (`padded`) or as needed; zero for a law without one. The laws
    * themselves count none.
