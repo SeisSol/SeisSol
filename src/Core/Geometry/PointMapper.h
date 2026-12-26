@@ -132,7 +132,7 @@ class CellShape {
   [[nodiscard]] std::optional<double> key(const CellPlanes::Point& point, double tolerance) {
     const auto fit = planes_.fit(point);
     if (curved_.has_value()) {
-      return mayHold(fit, tolerance) ? keyInCurved(point, tolerance) : std::nullopt;
+      return mayHold(fit, tolerance) ? keyInCurved(*curved_, point, tolerance) : std::nullopt;
     }
     return fit.value <= tolerance ? std::optional<double>(planes_.key(fit)) : std::nullopt;
   }
@@ -155,7 +155,8 @@ class CellShape {
   //! any cell of a mesh is as close to a point, and to find its reference coordinates takes long.
   [[nodiscard]] bool mayHold(const CellPlanes::Fit& fit, double tolerance) const;
 
-  [[nodiscard]] std::optional<double> keyInCurved(const CellPlanes::Point& point, double tolerance);
+  [[nodiscard]] std::optional<double>
+      keyInCurved(Curved& cell, const CellPlanes::Point& point, double tolerance) const;
 
   CellPlanes planes_;
   std::optional<Curved> curved_;
