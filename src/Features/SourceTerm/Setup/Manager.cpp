@@ -194,6 +194,9 @@ model::MaterialOf<Cfg> materialAtSource(LTS::Storage& ltsStorage,
 struct SourceFile {
   std::vector<std::size_t> originalIndex;
   std::vector<std::size_t> meshIds;
+
+  // the sources whose forces act on poroelastic cells: these are not divided by a density there
+  std::size_t unscaledForces{0};
 };
 
 #if defined(USE_NETCDF) && !defined(NETCDF_PASSIVE)
@@ -324,6 +327,13 @@ struct FsrmFile : public SourceFile {
     return fsrm.numberOfSamples;
   }
 
+  // whether the sources of the file act with forces on the solid or on the fluid
+  [[nodiscard]] bool hasForces() const {
+    const auto acts = [](double force) { return force != 0; };
+    return std::ranges::any_of(fsrm.solidVelocityComponent, acts) ||
+           std::ranges::any_of(fsrm.fluidVelocityComponent, acts);
+  }
+
   template <typename Cfg>
   void transform(PointSources<Cfg>& sources,
                  std::size_t sourceIndex,
@@ -349,10 +359,8 @@ struct FsrmFile : public SourceFile {
       for (std::size_t i = 0; i < Cell::Dim; ++i) {
         tensor[model::MaterialOf<Cfg>::VelocityOffset + i] /= material.rho;
       }
-    } else {
-      logWarning() << "The poroelastic equation does not scale the force components with the "
-                      "density. For the definition of the sources in poroelastic media, we refer "
-                      "to the documentation of SeisSol.";
+    } else if (hasForces()) {
+      ++unscaledForces;
     }
 
     sources.onsetTime[index] = fsrm.onsets[fsrmIndex];
@@ -609,6 +617,15 @@ auto loadSourceFile(const char* fileName,
       return makePointSourceCluster<Cfg>(
           clusterMappings[cluster], sources, meshIds.data(), copies.data(), ltsStorage, backmap);
     });
+  }
+
+  // (once for the file: it may have many sources)
+  const std::size_t unscaledForces = seissol::Mpi::mpi.reduce(file.unscaledForces, MPI_SUM, 0);
+  if (rank == 0 && unscaledForces > 0) {
+    logWarning() << unscaledForces
+                 << "point sources act with forces on poroelastic cells. The poroelastic equation "
+                    "does not scale the force components with the density. For the definition of "
+                    "the sources in poroelastic media, we refer to the documentation of SeisSol.";
   }
 
   logInfo() << ".. finished point source initialization.";

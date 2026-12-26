@@ -830,7 +830,7 @@ seissol_add_minitest(
     STEPS 20
     SET ${SEISSOL_SOURCES} "SourceType.FileName='source-s{fused}.fsrm'"
     FILES source-s{fused}.fsrm
-    REQUIRE equations=elastic
+    REQUIRE equations=elastic|poroelastic
     ACTIVITY "v1|v2|v3:1e-12"
     LABELS "smoke;source")
 seissol_add_minitest(
