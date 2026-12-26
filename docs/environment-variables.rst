@@ -789,7 +789,7 @@ and compares bit for bit, ``sderiv merge -o <directory> <records>`` merges the r
 into the sample of the whole run, and ``sderiv diff`` compares two records of one program, of two
 runs, at the points they share. It also checks a program (``sderiv check``), prints it in the
 normal form of the core format (``sderiv print``), evaluates it at points (``sderiv eval``) and
-compares two programs (``sderiv compare``).
+compares two programs (``sderiv compare``). It runs on one process, without MPI.
 
 The same from Python: a build with ``-DSDERIV_PYTHON=ON`` (which needs pybind11) makes the module
 ``sderiv`` next to the binaries. ``sderiv.load(path)`` reads a program of sderiv or a Lua model,
@@ -811,8 +811,8 @@ given as NumPy arrays (a number at every point), by the bits of SeisSol's CPU ba
 A program with state is called with ``step(inputs, states)``, which gives the outputs and the next
 states. An error of a source raises ``sderiv.Error``, a ``ValueError`` with the ``file``, the
 ``line`` and the ``column``; a point that does not meet a check of the program raises
-``sderiv.EvaluationError``. A program that samples a grid starts MPI, unless the process has (as
-``mpi4py`` does), and ends it with Python.
+``sderiv.EvaluationError``. The module does not start MPI. In a program that uses it (through
+``mpi4py``, say), every process reads the datasets by itself.
 
 The compiled CPU kernels are built at run time by ``SEISSOL_EXPR_CXX`` (by default ``c++``) with
 ``SEISSOL_EXPR_CXXFLAGS`` (by default ``-O3 -ffp-contract=off -fno-math-errno -march=native``). They

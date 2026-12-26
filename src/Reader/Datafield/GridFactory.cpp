@@ -48,12 +48,15 @@ const char* describe(AsagiLiteGrid::Error error) {
   return "an unknown error occurred";
 }
 
-/// The SCEC file `path`, as rank 0 of the rank's communicator reads it, given to every rank (where
-/// MPI runs); nothing, with an error, where it cannot be read.
+/// Whether several ranks may load a grid together, as those of a run do; not a process that has not
+/// started MPI, as that of a tool, which reads its files alone.
+bool loadsTogether() { return seissol::Mpi::mpi.comm() != MPI_COMM_NULL; }
+
+/// The SCEC file `path`, as rank 0 of the rank's communicator reads it, given to every rank
+/// (loadsTogether()); nothing, with an error, where it cannot be read.
 std::optional<ScecData> scecDataOf(const std::string& path) {
-  int running = 0;
-  MPI_Initialized(&running);
-  const bool reads = running == 0 || seissol::Mpi::mpi.rank() == 0;
+  const bool together = loadsTogether();
+  const bool reads = !together || seissol::Mpi::mpi.rank() == 0;
   ScecData data;
   std::string problem;
   if (reads) {
@@ -63,7 +66,7 @@ std::optional<ScecData> scecDataOf(const std::string& path) {
       problem = error.what();
     }
   }
-  if (running != 0) {
+  if (together) {
     const MPI_Comm comm = seissol::Mpi::mpi.comm();
     int length = static_cast<int>(problem.size());
     MPI_Bcast(&length, 1, MPI_INT, 0, comm);
@@ -101,11 +104,10 @@ void broadcastNumbers(std::vector<double>& values, MPI_Comm comm) {
 }
 
 /// The data of the table of `desc`, as rank 0 of the rank's communicator reads it, given to every
-/// rank (where MPI runs); nothing, with an error, where it cannot be read or is no grid.
+/// rank (loadsTogether()); nothing, with an error, where it cannot be read or is no grid.
 std::optional<GridData> tableDataOf(const GridDesc& desc) {
-  int running = 0;
-  MPI_Initialized(&running);
-  const bool reads = running == 0 || seissol::Mpi::mpi.rank() == 0;
+  const bool together = loadsTogether();
+  const bool reads = !together || seissol::Mpi::mpi.rank() == 0;
   GridData data;
   std::string problem;
   if (reads) {
@@ -115,7 +117,7 @@ std::optional<GridData> tableDataOf(const GridDesc& desc) {
       problem = error.what();
     }
   }
-  if (running != 0) {
+  if (together) {
     const MPI_Comm comm = seissol::Mpi::mpi.comm();
     int length = static_cast<int>(problem.size());
     MPI_Bcast(&length, 1, MPI_INT, 0, comm);
@@ -249,9 +251,7 @@ std::string fileHashOf(const std::string& path) {
       return {};
     }
   }
-  int running = 0;
-  MPI_Initialized(&running);
-  if (running == 0) {
+  if (!loadsTogether()) {
     return expr::sha256OfFile(path);
   }
   // 64 digits and the end, or nothing

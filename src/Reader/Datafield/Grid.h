@@ -590,6 +590,9 @@ class GridStore {
   /// The SHA-256 of the file of grid `id`, as load() read it on the first rank (fileHashOf());
   /// empty before, for a grid without a file, and where hashing is off.
   [[nodiscard]] const std::string& fileHash(std::size_t id) const { return hashes_.at(id); }
+  /// Whether load() hashes the files, which reads each once more: a store whose evaluations are
+  /// recorded nowhere (Expr/Record.h) needs no hash.
+  void setHashing(bool on) { hashing_ = on; }
   [[nodiscard]] std::size_t size() const { return grids_.size(); }
 
   // How many time slices each time-dependent grid keeps resident.
@@ -728,6 +731,7 @@ public:
   std::vector<GridDesc> descs_;
   std::vector<std::unique_ptr<Grid>> grids_;
   std::vector<std::string> hashes_;
+  bool hashing_{true};
   /// The resident slices each time-dependent grid was sized to by load(); zero before.
   std::vector<std::size_t> windowSlices_;
   /// Per grid, its mirrors and their kinds. After grids_, so that they go first.

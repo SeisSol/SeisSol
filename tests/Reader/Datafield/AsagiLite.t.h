@@ -9,11 +9,13 @@
 
 #include "Reader/Datafield/AsagiLite.h"
 #include "Reader/Datafield/Grid.h"
+#include "TestHelper.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <mpi.h>
 #include <netcdf.h>
 #include <optional>
 #include <stdexcept>
@@ -171,6 +173,50 @@ TEST_CASE("Datafield AsagiLite: the grids of a store sample on after the end of 
   double value = 0;
   store.get(id).sample(point, &value);
   CHECK(value == 2.5 + 10.0);
+}
+
+TEST_CASE("Datafield AsagiLite: a process alone loads a grid without a communicator") {
+  // a tool reads its grids without having started MPI: whatever the variables for the ranks of a
+  // run say, there is none to share with
+  const LinearInTime file(12);
+  for (const char* on : {"0", "1"}) {
+    CAPTURE(on);
+    const ScopedEnvironment broadcast("ASAGI_LITE_BCAST", on);
+    const ScopedEnvironment shared("ASAGI_LITE_USE_SHMEM", on);
+    df::AsagiLiteGrid grid;
+    grid.setComm(MPI_COMM_NULL);
+    REQUIRE(
+        grid.open(
+            file.path(), "z", df::Interpolation::Linear, df::BoundaryMode::Clamp, std::nullopt) ==
+        df::AsagiLiteGrid::Error::Success);
+    REQUIRE(grid.arrayView() != nullptr);
+    CHECK(grid.arrayView()->num[1] == 12);
+    for (const double time : {0.0, 2.5, 11.0}) {
+      const double point[2] = {0.5, time};
+      double value = 0;
+      grid.sample(point, &value);
+      CHECK(value == time + 5.0);
+    }
+  }
+}
+
+TEST_CASE("Datafield AsagiLite: a store hashes the files, unless nothing records them") {
+  const ScopedEnvironment hashes("SEISSOL_EXPR_GRID_HASH", std::nullopt);
+  const LinearInTime file(12);
+  df::GridDesc desc;
+  desc.path = file.path();
+  desc.variable = "z";
+  df::GridStore store;
+  const std::size_t id = store.intern(desc);
+  store.load();
+  CHECK(store.fileHash(id).size() == 64);
+
+  df::GridStore without;
+  without.setHashing(false);
+  const std::size_t other = without.intern(desc);
+  without.load();
+  CHECK(without.fileHash(other).empty());
+  CHECK(without.get(other).arrayView() != nullptr);
 }
 
 TEST_CASE("Datafield AsagiLite: the dimensions of the file and the attributes of their axes") {

@@ -675,7 +675,7 @@ void GridStore::load() {
     if (grids_[i] == nullptr) {
       grids_[i] = makeGrid(descs_[i]);
       // what the evaluation records name the file by; an inline grid is in its program
-      if (descs_[i].kind != GridKind::Inline) {
+      if (hashing_ && descs_[i].kind != GridKind::Inline) {
         hashes_[i] = fileHashOf(descs_[i].path);
       }
     }

@@ -165,7 +165,7 @@ class Programs(unittest.TestCase):
             self.assertEqual(sorted(sderiv.load_easi(easi).outputs), ["mu", "rho"])
 
     def test_dataset(self):
-        # a dataset the program gives itself; the module starts MPI for it, and ends it with Python
+        # a dataset the program gives itself
         program = sderiv.compile(
             'dataset layers (kind = "inline", components = ("rho"), knots = ((-3000, -1000)),\n'
             '                values = ((2700), (2600)), interpolation = "previous")\n'
@@ -174,6 +174,20 @@ class Programs(unittest.TestCase):
         self.assertEqual(len(program.datasets), 1)
         values = program.evaluate(z=[-4000.0, -2000.0, 0.0])["rho"]
         np.testing.assert_array_equal(values, [2700.0, 2700.0, 2600.0])
+
+    def test_dataset_of_a_file(self):
+        # the module reads it by itself, without starting MPI
+        with tempfile.TemporaryDirectory() as directory:
+            table = os.path.join(directory, "profile.csv")
+            with open(table, "w") as file:
+                file.write("depth, rho\n0, 2600\n1000, 2700\n")
+            program = sderiv.compile(
+                f'dataset profile (kind = "table", path = "{table}", coordinates = ("depth"),\n'
+                '                 components = ("rho"), interpolation = "linear")\n'
+                "in z\nout def rho = profile.rho(-z)\n"
+            )
+            values = program.evaluate(z=[-2000.0, -500.0, 0.0])["rho"]
+        np.testing.assert_array_equal(values, [2700.0, 2650.0, 2600.0])
 
     def test_nan_and_infinity(self):
         program = sderiv.compile("in x, y\nout def u = x / y\n")

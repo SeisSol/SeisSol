@@ -16,7 +16,6 @@
 #include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "Model/ScriptTypes.h"
-#include "Parallel/MPI.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Datafield/TableGrid.h"
 #include "Reader/Scripting/ReaderBuilder.h"
@@ -77,17 +76,11 @@ Evaluation records (written into <prefix>-records by every rank of a run):
 The exit status is 0 where everything agrees, 1 where something differs or fails.
 )";
 
-/// MPI, which a grid needs to load (AsagiLite reads collectively), started on first use; and the
-/// grids of the programs, closed before MPI.
-bool mpiStarted = false;
+/// The grids of the programs, closed before the process ends, for HDF5 ends with it.
 std::unique_ptr<seissol::reader::datafield::GridStore> grids;
 
 int finish(int status) {
   grids.reset();
-  if (mpiStarted) {
-    seissol::Mpi::finalize();
-    mpiStarted = false;
-  }
   return status;
 }
 
@@ -109,16 +102,12 @@ std::string readFile(const std::string& path) {
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-/// The grids of programs, loaded where a program samples one.
-seissol::reader::datafield::GridStore& gridsFor(const Program& program) {
-  if (!program.grids().empty() && !mpiStarted) {
-    int argc = 0;
-    char** argv = nullptr;
-    seissol::Mpi::mpi.init(argc, argv);
-    mpiStarted = true;
-  }
+/// The grids of the programs, which this process loads alone, without MPI.
+seissol::reader::datafield::GridStore& gridStore() {
   if (grids == nullptr) {
     grids = std::make_unique<seissol::reader::datafield::GridStore>();
+    // nothing is recorded of what is evaluated here
+    grids->setHashing(false);
   }
   return *grids;
 }
@@ -247,7 +236,7 @@ std::vector<double>
     }
     inputs.insert(inputs.end(), column->begin(), column->end());
   }
-  return seissol::expr::interpretValues(program, gridsFor(program), inputs, points.count);
+  return seissol::expr::interpretValues(program, gridStore(), inputs, points.count);
 }
 
 Record readRecord(const std::string& path) {
@@ -499,7 +488,7 @@ int replay(const std::vector<std::string>& args) {
     seissol::expr::Replay found;
     try {
       const Program program = seissol::expr::programOf(record);
-      found = seissol::expr::replayRecord(record, gridsFor(program));
+      found = seissol::expr::replayRecord(record, gridStore());
     } catch (const std::exception& error) {
       std::cout << path << ": " << error.what() << "\n";
       status = 1;
@@ -553,7 +542,7 @@ int merge(const std::vector<std::string>& args) {
     const std::string name = key.first + " on " + key.second;
     try {
       const Program program = seissol::expr::programOf(records.front());
-      const Record merged = seissol::expr::mergeRecords(records, gridsFor(program));
+      const Record merged = seissol::expr::mergeRecords(records, gridStore());
       const std::string text = seissol::expr::printRecord(merged);
       std::cerr << name << ": " << records.size() << " records, a sample of "
                 << merged.sample.size() << " points; selects " << headOf(merged, "selects");

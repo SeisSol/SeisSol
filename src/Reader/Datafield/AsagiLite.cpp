@@ -69,6 +69,10 @@ std::size_t nodeMemoryBudget() noexcept {
 /// hands it back to the caller via `outNodeComm`; the caller reuses it if
 /// shmem is chosen, or frees it otherwise.
 bool decideShmem(std::size_t bytes, MPI_Comm comm, MPI_Comm& outNodeComm) noexcept {
+  if (comm == MPI_COMM_NULL) {
+    // a process alone, which may not even have started MPI, shares with none
+    return false;
+  }
   MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &outNodeComm);
 
   if (const auto override = envBool("ASAGI_LITE_USE_SHMEM"); override.has_value()) {
@@ -250,7 +254,7 @@ struct DistributeReadCtx {
 /// Performs the H5Dread on whichever rank is supposed to read and, if the
 /// broadcast option is active, propagates the result via MPI_Bcast.
 bool distributeRead(const DistributeReadCtx& c) noexcept {
-  const bool bcast = envOn("ASAGI_LITE_BCAST");
+  const bool bcast = c.comm != MPI_COMM_NULL && envOn("ASAGI_LITE_BCAST");
 
   // Decide who reads and over which communicator the bytes flow.
   MPI_Comm bcastComm = MPI_COMM_NULL;

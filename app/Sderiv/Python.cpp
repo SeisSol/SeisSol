@@ -19,7 +19,6 @@
 #include "Expr/Record.h"
 #include "Expr/SderivFrontend.h"
 #include "Model/ScriptTypes.h"
-#include "Parallel/MPI.h"
 #include "Reader/Datafield/Grid.h"
 #include "Reader/Scripting/EasiWalker.h"
 #include "Reader/Scripting/LuaFrontend.h"
@@ -62,55 +61,24 @@ class SourceError : public std::runtime_error {
   int column_;
 };
 
-/// The grids of the programs, and MPI, which loading a grid needs (AsagiLite reads collectively):
-/// started on the first evaluation of a program with grids, unless the process started it (as
-/// mpi4py does), and ended when Python ends.
-struct Session {
-  bool mpiReady{false};
-  bool mpiStarted{false};
-  std::unique_ptr<seissol::reader::datafield::GridStore> grids;
-};
-
-Session& session() {
-  static Session state;
-  return state;
+/// The grids of the programs, which this process loads alone, without MPI: until Python ends, for
+/// HDF5 ends with it.
+std::unique_ptr<seissol::reader::datafield::GridStore>& session() {
+  static std::unique_ptr<seissol::reader::datafield::GridStore> grids;
+  return grids;
 }
 
-seissol::reader::datafield::GridStore& gridsFor(const Program& program) {
-  auto& state = session();
-  if (!program.grids().empty() && !state.mpiReady) {
-#ifdef USE_MPI
-    int initialized = 0;
-    MPI_Initialized(&initialized);
-    if (initialized != 0) {
-      seissol::Mpi::mpi.setComm(MPI_COMM_WORLD);
-    } else {
-      int argc = 0;
-      char** argv = nullptr;
-      seissol::Mpi::mpi.init(argc, argv);
-      state.mpiStarted = true;
-    }
-#else
-    int argc = 0;
-    char** argv = nullptr;
-    seissol::Mpi::mpi.init(argc, argv);
-#endif
-    state.mpiReady = true;
+seissol::reader::datafield::GridStore& gridStore() {
+  auto& grids = session();
+  if (grids == nullptr) {
+    grids = std::make_unique<seissol::reader::datafield::GridStore>();
+    // nothing is recorded of what is evaluated here
+    grids->setHashing(false);
   }
-  if (state.grids == nullptr) {
-    state.grids = std::make_unique<seissol::reader::datafield::GridStore>();
-  }
-  return *state.grids;
+  return *grids;
 }
 
-void endSession() {
-  auto& state = session();
-  state.grids.reset();
-  if (state.mpiStarted) {
-    seissol::Mpi::finalize();
-    state.mpiStarted = false;
-  }
-}
+void endSession() { session().reset(); }
 
 std::string readFile(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
@@ -296,7 +264,7 @@ std::vector<double> interpret(const Program& program,
                               std::size_t points,
                               const std::vector<double>* states) {
   return seissol::expr::interpretValues(
-      program, gridsFor(program), inputs, points, nullptr, states, true);
+      program, gridStore(), inputs, points, nullptr, states, true);
 }
 
 /// `count` values from `values`, from `first` on, as an array.
@@ -542,6 +510,6 @@ PYBIND11_MODULE(sderiv, module) {
              "(by default all it supplies) at points of `dimensions`, with the input `group` "
              "unless group=False.");
 
-  // the grids and MPI, when Python ends
+  // the grids, when Python ends
   py::module_::import("atexit").attr("register")(py::cpp_function(&endSession));
 }

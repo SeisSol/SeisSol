@@ -20,14 +20,15 @@
 namespace seissol::reader::datafield {
 
 /// Opens the backend named by `desc` and reads its metadata. Collective over the
-/// rank's communicator. A static grid is fully loaded here; a time-dependent one
+/// rank's communicator, if it has one: a process that has not started MPI, a tool
+/// or the check of a run, opens it alone. A static grid is fully loaded here; a time-dependent one
 /// is not, because how much of it to load is a question only answerable once the
 /// geometry is known — see resizeWindow().
 std::unique_ptr<Grid> makeGrid(const GridDesc& desc);
 
 /// The SHA-256 of the file at `path` (expr::sha256OfFile()), as rank 0 of the rank's communicator
-/// reads it, given to every rank. Collective where MPI runs. Empty where the file cannot be read,
-/// or where SEISSOL_EXPR_GRID_HASH is off.
+/// reads it, given to every rank. Collective, but in a process without MPI. Empty where the file
+/// cannot be read, or where SEISSOL_EXPR_GRID_HASH is off.
 [[nodiscard]] std::string fileHashOf(const std::string& path);
 
 /// Allocates and fills the resident time window. Collective. Called by

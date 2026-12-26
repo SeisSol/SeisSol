@@ -122,7 +122,8 @@ class AsagiLiteGrid final : public Grid {
   AsagiLiteGrid& operator=(AsagiLiteGrid&&) = delete;
 
   /// Defaults to `MPI_COMM_SELF`. For cross-rank sharing set e.g.
-  /// `MPI_COMM_WORLD` before calling `open()`.
+  /// `MPI_COMM_WORLD` before calling `open()`. With `MPI_COMM_NULL`, the
+  /// communicator of a process that has not started MPI, the grid uses none.
   void setComm(MPI_Comm comm) noexcept { comm_ = comm; }
 
   /// Whether only the written-out lookup samples the grid as declared: an interpolation or a
