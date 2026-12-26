@@ -97,7 +97,7 @@ GPU-specific parameters
     * ``none``: compile for the CPU
     * ``cuda``: Nvidia CUDA
     * ``hip``: AMD HIP, using ROCm (or CUDA)
-    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Provides support for Intel, AMD, and Nvidia GPUs. Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
+    * ``acpp``: SYCL, more specifically AdaptiveCpp, formerly known as Open SYCL and hipSYCL. Needs TensorForge as the code generator, and does not work for AMD GPUs (use ``hip`` for them). Repository: https://github.com/AdaptiveCpp/AdaptiveCpp
     * ``oneapi``: SYCL, more specifically Intel Data Parallel C++ (DPC++). Provides support for Intel, AMD, and Nvidia GPUs. The open source variant is located under https://github.com/intel/llvm
 - ``DEVICE_ARCH``: the parameter to tune and compile the kernels for. See build-archs for an overview.
 - ``DEVICE_CODEGEN``: the GPU code generator to use. Unlike the CPU code generator list, you may only choose a single code generator here.

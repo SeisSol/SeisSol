@@ -287,6 +287,13 @@ else()
     set(IS_NVIDIA_OR_AMD OFF)
 endif()
 
+if ((DEVICE_BACKEND STREQUAL "acpp" OR DEVICE_BACKEND STREQUAL "hipsycl") AND DEVICE_VENDOR STREQUAL "amd")
+    # GemmForge refuses them, and TensorForge writes the kernels for them with helpers and builtins of HIP,
+    # which do not compile through AdaptiveCpp
+    message(FATAL_ERROR "No GPU code generator supports AdaptiveCpp on AMD GPUs. "
+                        "Please use DEVICE_BACKEND=hip instead.")
+endif()
+
 if (NOT ${DEVICE_BACKEND} STREQUAL "none")
     string(REPLACE "," ";" DEVICE_CODEGEN ${DEVICE_CODEGEN})
 
@@ -323,10 +330,19 @@ if (NOT ${DEVICE_BACKEND} STREQUAL "none")
         endif()
 
         # generic device GEMM tool
-        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
-                        OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
-        set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
-        find_package(GemmForge 0.0.207 QUIET)
+        if (DEVICE_BACKEND STREQUAL "acpp")
+            # it does not know this backend, and its CMake file would end the configuration here
+            set(GemmForge_FOUND OFF)
+            if (NOT TensorForge_FOUND)
+                message(FATAL_ERROR "DEVICE_BACKEND=acpp needs TensorForge as the GPU code generator, "
+                                    "but it was not found.")
+            endif()
+        else()
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import gemmforge; gemmforge.print_cmake_path()"
+                            OUTPUT_VARIABLE GEMMFORGE_PATH ERROR_QUIET)
+            set(CMAKE_PREFIX_PATH "${GEMMFORGE_PATH}" ${CMAKE_PREFIX_PATH})
+            find_package(GemmForge 0.0.207 QUIET)
+        endif()
         if (GemmForge_FOUND)
             if ((AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "none") OR (AUTO_DEVICE_CODEGEN_BACKEND STREQUAL "default"))
                 message(STATUS "GPUs are enabled, adding GemmForge (and ChainForge, if available)")
