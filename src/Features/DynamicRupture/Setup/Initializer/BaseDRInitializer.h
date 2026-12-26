@@ -9,7 +9,6 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_SETUP_INITIALIZER_BASEDRINITIALIZER_H_
 
 #include "Core/Common/InputAux.h"
-#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Geometry/MeshReader.h"
@@ -192,12 +191,12 @@ class BaseDRInitializer {
    * stress components, but no mixture.
    * @param readNucleation if set to > 0, check the identifiers for the nucleation stress. If set
    * to 0, check identifiers for the initial stress
-   * @param material the material of the configuration of the faces; a poroelastic one also takes
-   * the fluid pressure
+   * @param withPressure whether the faces lie in a porous medium, whose pore pressure the stress
+   * comes with
    * @return vector of strings, with the identifiers for the initial stress.
    */
-  std::pair<std::vector<std::string>, Parametrization>
-      stressIdentifiers(int readNucleation, model::MaterialType material);
+  std::pair<std::vector<std::string>, Parametrization> stressIdentifiers(int readNucleation,
+                                                                         bool withPressure);
 
   /**
    * The fault parameter that carries the onset of a nucleation, per point. Where the fault does
