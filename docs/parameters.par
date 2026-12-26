@@ -115,7 +115,7 @@ facemapfile = '' ! filename name of the face tag file
 /
 
 &Discretization
-CFL = 0.5                            ! CFL number (<=1.0)
+CFL = 0.5                            ! CFL number. 0.5 is too large in some cases, see "Time step width" in the documentation of the parameter file
 FixTimeStep = 5                      ! Manually chosen maximum time step
 ClusteredLTS = 2                     ! 1 for Global time stepping, 2,3,5,... Local time stepping (advised value 2)
 !ClusteredLTS defines the multi-rate for the time steps of the clusters 2 for Local time stepping

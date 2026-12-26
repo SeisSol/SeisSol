@@ -44,6 +44,39 @@ Sections
 Additional, more detailed information on several sections are listed
 here.
 
+Time step width
+~~~~~~~~~~~~~~~
+
+The time step of a cell is at most
+
+.. math::
+
+    \Delta t = \mathtt{CFL} \cdot \frac{2 r}{(2 O - 1) v}
+
+with the radius :math:`r` of its insphere, its largest wave speed :math:`v`, and the convergence order
+:math:`O`. The parameter ``CFL`` belongs to the namelist ``&Discretization``, as does ``FixTimeStep``, an
+upper limit for all cells.
+
+If ``CFL`` is too large, waves grow without bound, and the default of 0.5 is too large in some cases. The
+higher the order and the flatter the cells, the smaller ``CFL`` has to be, and the Rusanov flux needs a smaller
+one than the Godunov flux. The following values were stable in all of our tests, in a solid and in water: with
+cubes, and with cubes squeezed to a quarter, a twentieth and a hundredth of their width, each cut into six
+tetrahedra. With 0.05 more, waves grew in the latter two.
+
+==================================================== ==== ==== ====
+order                                                4    5    6
+==================================================== ==== ==== ====
+Godunov flux (``numflux = 'godunov'``, the default)  0.5  0.45 0.4
+Rusanov flux (``numflux = 'rusanov'``)               0.45 0.4  0.35
+==================================================== ==== ==== ====
+
+If only ``numfluxnearfault`` is ``'rusanov'``, take the values of the Rusanov flux as well. We have not tested
+other orders. By an estimate of the energy that a cell can lose in a time step, a cell of any shape is stable
+with both fluxes up to 0.44 at order 2, 0.42 at order 3, 0.27 at order 7, and 0.25 at order 8.
+
+With strong attenuation, waves are faster than the material file says, by 6 % for :math:`Q_p = 20` and by 11 %
+for :math:`Q_p = 10`. Lower ``CFL`` by as much then.
+
 Dynamic rupture
 ~~~~~~~~~~~~~~~
 
