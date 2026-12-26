@@ -1156,6 +1156,13 @@ seissol_add_rupture(NAME rupture-lsw-tpapprox FL 1058 FAULT fault-lsw.yaml)
 # FL=2 is documented as a deprecated spelling of FL=16; its identity with
 # FL=16 is tested directly, so it needs no snapshot of its own
 seissol_add_rupture(NAME rupture-lsw-legacy FL 2 FAULT fault-lsw.yaml NO_SNAPSHOT)
+# Without the resampling of its slip rate, FL=16 is FL=6, which never resamples,
+# with a regularization that takes no time; their identity is tested below. A
+# barrier cuts through the faces, where the resampling matters most.
+seissol_add_rupture(NAME rupture-lsw-unresampled FL 16 FAULT fault-lsw-barrier.yaml NO_SNAPSHOT
+                    SET "DynamicRupture.StateResampling='none'")
+seissol_add_rupture(NAME rupture-lsw-unregularized FL 6 FAULT fault-lsw-barrier.yaml NO_SNAPSHOT
+                    SET "DynamicRupture.pc_vstar=1.0" "DynamicRupture.pc_prakashLength=1e-20")
 
 # The nonlinear radiation damping has exact solutions on fault1d; here, the fault breaks in part,
 # and a damping of zero leaves the rupture as it is. The damped solve takes the slip rate in
@@ -1381,6 +1388,17 @@ seissol_add_comparison(
     REFERENCE rupture-lsw
     CANDIDATE rupture-lsw-legacy
     TOLERANCE 0
+    LABELS "identity;dr")
+# StateResampling = 'none' leaves nothing of the resampling: FL=16 becomes FL=6
+# with a strength that follows its slip weakening at once. The on-fault output
+# of FL=6 takes the strength its friction solver stored last, the one of FL=16
+# computes it anew, so that only the waves are held against each other.
+seissol_add_comparison(
+    NAME identity-lsw-unresampled
+    REFERENCE rupture-lsw-unregularized
+    CANDIDATE rupture-lsw-unresampled
+    TOLERANCE 0
+    RECEIVERS volume
     LABELS "identity;dr")
 
 # A nucleation takes its onset and its rise time per point from the fault file

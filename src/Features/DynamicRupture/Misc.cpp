@@ -98,7 +98,9 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       isFrictionEnergyRequired(parameters.isFrictionEnergyRequired),
       isCheckAbortCriteraEnabled(parameters.isCheckAbortCriteraEnabled),
       energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities),
-      isNormalStressAveraged(parameters.isNormalStressAveraged) {}
+      isNormalStressAveraged(parameters.isNormalStressAveraged),
+      resampleState(parameters.stateResampling ==
+                    seissol::initializer::parameters::StateResampling::Full) {}
 
 template struct FrictionLawParameters<float>;
 template struct FrictionLawParameters<double>;

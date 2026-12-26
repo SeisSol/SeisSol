@@ -183,11 +183,19 @@ class FastVelocityWeakeningLaw
 
   /**
    * Resample the state variable: its change in the step, so that the state variable lies in the
-   * same polynomial space as the degrees of freedom (see resample).
+   * same polynomial space as the degrees of freedom (see resample); or take it as it is with
+   * stateresampling = 'none'.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void resampleStateVar(FrictionLawContext<Cfg, Type>& ctx) {
     const auto ltsFace = ctx.ltsFace;
+    if (!ctx.data->drParameters.resampleState) {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ctx.data->stateVariable[ltsFace][pointIndex] = ctx.stateVariableBuffer[pointIndex];
+      });
+      return;
+    }
+
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> deltaStateVar{};
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> resampledDeltaStateVar{};
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {

@@ -404,7 +404,8 @@ class LinearSlipWeakening {
 
 /**
  * The linear slip weakening law itself: the slip rate is resampled into the polynomial space of
- * the unknowns, so that the slip it integrates to lies there as well.
+ * the unknowns, so that the slip it integrates to lies there as well (unless the parameters turn
+ * that off, see StateResampling).
  */
 template <typename Cfg>
 class NoSpecialization {
@@ -419,14 +420,21 @@ class NoSpecialization {
    * Resample slip-rate, such that the state increment (slip) lies in the same polynomial space as
    * the degrees of freedom resampleMatrix first projects LocSR on the two-dimensional basis on
    * the reference triangle with degree less or equal than ConvergenceOrder-1, and then evaluates
-   * the polynomial at the quadrature points
+   * the polynomial at the quadrature points. With stateresampling = 'none', the slip-rate stays as
+   * it is.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
       resampleSlipRate(FrictionLawContext<Cfg, Type>& ctx,
                        const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints<Cfg>],
                        PointValues<Cfg, Type>& resampledSlipRate) {
-    resample(ctx, slipRateMagnitude, resampledSlipRate);
+    if (ctx.data->drParameters.resampleState) {
+      resample(ctx, slipRateMagnitude, resampledSlipRate);
+    } else {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        resampledSlipRate[pointIndex] = slipRateMagnitude[pointIndex];
+      });
+    }
   }
 
   SEISSOL_HOSTDEVICE static real
