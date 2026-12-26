@@ -27,6 +27,15 @@ namespace seissol::solver {
  * rounds late. Hence, a look at this pool tests all requests, again and again, until nothing
  * completes any more.
  *
+ * Several of the steps of a larger message do not complete any request: its announcement, the data
+ * from the first of two network cards, or a free send queue for the next message. With many other
+ * ranks, there can be hundreds of such steps in a row, while a look that ends after two tests in
+ * vain takes two of them. (With 45 other ranks and a look every 12 us, an exchange took three to
+ * ten times as long as with the rule below.) So each test lets MPI get ahead several times first,
+ * by means of a single request, which is cheaper than to test all of them; and a look tests longer
+ * while there is traffic, i.e. for some looks after the last request has been added or has
+ * completed.
+ *
  * For one thread at a time.
  */
 class MpiRequestPool {
@@ -55,19 +64,29 @@ class MpiRequestPool {
   [[nodiscard]] std::uint64_t looks() const { return looks_; }
 
   private:
-  /// A look ends after that many tests in a row which find nothing...
-  static constexpr int EmptyTests = 2;
+  /// The calls for one request alone before all of them get tested.
+  static constexpr int ProgressCalls = 8;
+  /// A look ends after that many tests in a row which find nothing, if there is traffic, ...
+  static constexpr int EmptyTests = 4;
+  /// ... otherwise after the first one, ...
+  static constexpr int EmptyTestsWhenQuiet = 1;
   /// ... and after that many tests in any case.
-  static constexpr int MostTests = 256;
+  static constexpr int MostTests = 64;
+  /// So many looks that find nothing in a row mean that there is no traffic.
+  static constexpr int LooksUntilQuiet = 8;
 
-  /// Tests all requests with one call; returns whether any has completed.
+  /// Lets MPI get ahead, and tests all requests; returns whether any has completed.
   bool test();
+
+  /// Forgets about a request that has completed, and returns what to do.
+  Completed take(std::size_t index);
 
   // the requests, in one piece for MPI, and what to do once they have completed
   std::vector<MPI_Request> requests_;
   std::vector<Completed> completed_;
   std::vector<int> indices_;
   std::uint64_t looks_{0};
+  int looksInVain_{0};
 };
 
 } // namespace seissol::solver
