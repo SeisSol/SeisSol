@@ -23,7 +23,6 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
-#include "WavePropagation/Physics/FaceTraces.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 
 #ifdef ACL_DEVICE
@@ -204,9 +203,7 @@ void convertOnHost(const kernels::ConfigBoundary<Cfg>& boundary,
                                  traceBuffers,
                                  neighborTraces,
                                  coupledTraces);
-  if constexpr (kernels::CoupledConvertible<Cfg, NeighborCfg> ||
-                kernels::TakesCorrector<Cfg, NeighborCfg>) {
-    // the corrector applies the converted trace apart, against zeros (see applyFaceCorrectors), or
+  if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
     // the face has a corrector of its own
     REQUIRE(coupledTraces[0] == converted);
     REQUIRE(neighborTraces[0] == zeroTrace.data());
@@ -241,13 +238,6 @@ void checkConversion() {
   alignas(Alignment) std::array<RealT, ConvertedT::size()> buffer{};
   buffer.fill(std::numeric_limits<RealT>::quiet_NaN());
   convertOnHost<Cfg, NeighborCfg>(boundary, trace.data(), coupling.data(), buffer.data());
-  if constexpr (TakesCoupling<Cfg, NeighborCfg>) {
-    // the corrector takes the converted trace of a neighbor of another family as the cell's own
-    // (see applyFaceCorrectors), so the conversion reflects it into the cell's parametrisation of
-    // the face; reflected back, it is in the neighbor's, as the comparison below reads it
-    const auto reflected = buffer;
-    reflectFaceTrace<Cfg>(reflected.data(), buffer.data());
-  }
 
   // the converted trace is the projection of the one of the neighbor onto the face basis of the
   // cell, in the sense of L2 (the polynomial of the neighbor itself where its degree is not above

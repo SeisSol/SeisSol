@@ -369,9 +369,9 @@ double regionConductance(const MaterialT& local, const NeighborT& neighbor) {
 
 /// The state at the face `face` between a cell of the material `local` in the state `localState`
 /// and a neighbor `neighbor` in the state `neighborState`, all in the global coordinates and in
-/// the quantities of the cell, at the boundary of a region: the part of the cell through its
-/// Godunov state rotated as T and Tinv of getFaceRotationMatrix rotate it, the part of the
-/// neighbor through the coupling matrix of the face.
+/// the quantities of the cell, at the boundary of a region: the neighbor through the coupling
+/// matrix of the face, and the jump of both states through the Godunov state of the cell, rotated
+/// as T and Tinv of getFaceRotationMatrix rotate it, as the corrector of the face takes them.
 template <typename MaterialT, typename NeighborT>
 Eigen::VectorXd stateAtFace(const MaterialT& local,
                             const NeighborT& neighbor,
@@ -380,7 +380,8 @@ Eigen::VectorXd stateAtFace(const MaterialT& local,
                             const Eigen::VectorXd& neighborState) {
   std::array<double, 36> bond{};
   model::getBondMatrix(face.normal, face.tangent1, face.tangent2, bond);
-  const auto godunov = model::coupledGodunov(model::getRotatedMaterialCoefficients(bond, local),
+  const auto rotatedLocal = model::getRotatedMaterialCoefficients(bond, local);
+  const auto godunov = model::coupledGodunov(rotatedLocal,
                                              model::getRotatedMaterialCoefficients(bond, neighbor),
                                              regionConductance(local, neighbor));
   constexpr auto Groups = model::RiemannQuantitiesOf<MaterialT>::PrimaryGroups;
@@ -388,11 +389,35 @@ Eigen::VectorXd stateAtFace(const MaterialT& local,
       model::quantityRotation<false>(Groups, face.normal, face.tangent1, face.tangent2);
   const Eigen::MatrixXd toFace =
       model::quantityRotation<true>(Groups, face.normal, face.tangent1, face.tangent2);
-  const Eigen::MatrixXd coupling = model::coupledNeighborMap<MaterialT, NeighborT>(
-      godunov, face.normal, face.tangent1, face.tangent2);
+  const Eigen::MatrixXd coupling = model::coupledNeighborMap<NeighborT>(
+      rotatedLocal, godunov, face.normal, face.tangent1, face.tangent2);
   REQUIRE(coupling.rows() == neighborState.size());
   REQUIRE(coupling.cols() == localState.size());
-  return toGlobal * godunov.local * toFace * localState + coupling.transpose() * neighborState;
+  const Eigen::VectorXd jump = coupling.transpose() * neighborState - localState;
+  const auto identity = Eigen::MatrixXd::Identity(localState.size(), localState.size());
+  return localState + toGlobal * (identity - godunov.local) * toFace * jump;
+}
+
+/// Checks that the state of a neighbor `neighbor` in the quantities of the cell of the material
+/// `local` enters the Godunov state of the face as a neighbor of the family of the cell does, and
+/// returns it (cell x neighbor, in the coordinates of the face).
+template <typename MaterialT, typename NeighborT>
+Eigen::MatrixXd
+    checkNeighborState(const MaterialT& local, const NeighborT& neighbor, double conductance) {
+  const auto godunov = model::coupledGodunov(local, neighbor, conductance);
+  const Eigen::MatrixXd state = model::coupledNeighborState<NeighborT>(local, godunov);
+  const auto count = godunov.local.rows();
+  const Eigen::MatrixXd difference =
+      (Eigen::MatrixXd::Identity(count, count) - godunov.local) * state - godunov.neighbor;
+  for (Eigen::Index row = 0; row < difference.rows(); ++row) {
+    CAPTURE(row);
+    for (Eigen::Index column = 0; column < difference.cols(); ++column) {
+      CAPTURE(column);
+      const double unit = quantityScale<NeighborT>(column) / quantityScale<MaterialT>(row);
+      CHECK(std::abs(difference(row, column)) <= 1e-12 * unit);
+    }
+  }
+  return state;
 }
 
 /// Checks the state at the face `face` from a cell of the material `local` in the state
@@ -562,6 +587,52 @@ TEST_CASE("The state at a face is the one of the Godunov state of the materials 
         godunov.neighbor, reference[1], rows, Epsilon);
   }
 #endif
+}
+
+TEST_CASE("A neighbor of another family is a state in the quantities of the cell" *
+          doctest::test_suite("model")) {
+  using namespace facecouplingtest;
+
+  SUBCASE("A fluid next to a solid: its pressure as the normal stress, and its velocity") {
+    Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(9, 4);
+    expected(0, 0) = 1;
+    expected.bottomRightCorner<3, 3>().setIdentity();
+    const auto state = checkNeighborState(rock(), water(), 0);
+    const Eigen::MatrixXd difference = state - expected;
+    for (Eigen::Index row = 0; row < difference.rows(); ++row) {
+      for (Eigen::Index column = 0; column < difference.cols(); ++column) {
+        CHECK(std::abs(difference(row, column)) <=
+              1e-12 * quantityScale<model::AcousticMaterial>(column) /
+                  quantityScale<model::ElasticMaterial>(row));
+      }
+    }
+  }
+  SUBCASE("A solid next to a fluid: its normal stress as the pressure, and its normal velocity") {
+    const auto state = checkNeighborState(water(), rock(), 0);
+    for (Eigen::Index column = 0; column < state.cols(); ++column) {
+      CAPTURE(column);
+      const double unit = quantityScale<model::ElasticMaterial>(column);
+      CHECK(std::abs(state(0, column) - (column == 0 ? 1 : 0)) <=
+            1e-12 * unit / quantityScale<model::AcousticMaterial>(0));
+      CHECK(std::abs(state(1, column) - (column == 6 ? 1 : 0)) <=
+            1e-12 * unit / quantityScale<model::AcousticMaterial>(1));
+    }
+  }
+  SUBCASE("An anisotropic solid and a fluid") {
+    checkNeighborState(triclinic(), water(), 0);
+    checkNeighborState(water(), triclinic(), 0);
+  }
+  SUBCASE("A poroelastic solid and a solid") {
+    checkNeighborState(sandstone(), triclinic(), 0);
+    checkNeighborState(triclinic(), sandstone(), 0);
+  }
+  SUBCASE("A poroelastic solid and a fluid") {
+    for (const double conductance : {Unbounded, 3e-8}) {
+      CAPTURE(conductance);
+      checkNeighborState(sandstone(), water(), conductance);
+      checkNeighborState(water(), sandstone(), conductance);
+    }
+  }
 }
 
 TEST_CASE("Between different materials, the state at a face in general position solves their "

@@ -41,11 +41,9 @@ namespace seissol::initializer {
  * On a regular face the Godunov states of the two sides add up to the identity, so there the
  * local flux is the neighbor's negated, and the corrector applies it to the jump of the two traces
  * alone (see the corrector in the generator; at a skin the states do not add up, see
- * splitGodunovStates); any other face reads a trace of zeros as the neighbor's. A face towards a
- * neighbor of another family of configurations, whose Godunov state for the side of the neighbor is
- * the identity with the contribution of the neighbor in the coupling matrix of the face (see
- * kernels::ConfigBoundary), reads a trace of zeros as well, and its corrector applies the flux for
- * the side of the neighbor to the converted trace apart.
+ * splitGodunovStates); any other face reads a trace of zeros as the neighbor's. The same holds at a
+ * face towards a neighbor of another family of configurations, whose trace is converted into the
+ * state that stands for it in the quantities of the cell (see kernels::ConfigBoundary).
  */
 template <typename Cfg, typename ViewT>
 void toCorrectorForm(ViewT& godunovLocal) {

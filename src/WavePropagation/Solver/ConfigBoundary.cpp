@@ -220,9 +220,8 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
                                           coupling[face],
                                           faceNeighbors[face],
                                           traceBuffers[face]);
-        if constexpr (CoupledConvertible<Cfg, NeighborCfg> || TakesCorrector<Cfg, NeighborCfg>) {
-          // the corrector applies the flux of the cell alone to the converted trace, and the jump
-          // of the cell's own trace against zero; or the face has a corrector of its own
+        if constexpr (TakesCorrector<Cfg, NeighborCfg>) {
+          // the face has a corrector of its own
           neighborTraces[face] = zeroTrace;
           coupledTraces[face] = traceBuffers[face];
         } else {

@@ -862,6 +862,7 @@ def generate_layout(
     curvilinear: bool = False,
     narrowed_derivatives: bool = False,
     derivatives_by_degree: bool = False,
+    own_trace_fluxes: bool = False,
     face_permutations=(),
     flux_blocks=(),
     flux_diagonal=None,
@@ -994,6 +995,10 @@ def generate_layout(
         "// functions\n",
         "inline constexpr bool DerivativesByDegree = "
         f"{'true' if derivatives_by_degree else 'false'};\n",
+        "// whether the flux of a face can have a part in the trace of the cell\n",
+        "// alone, for which its corrector runs once more\n",
+        "inline constexpr bool OwnTraceFluxes = "
+        f"{'true' if own_trace_fluxes else 'false'};\n",
         "// whether a cell can lift its fluxes without material and apply the\n",
         "// inverse weight of its medium at the sample points afterwards\n",
         "// (weight-adjusted DG, the kernel weightAdjust)\n",

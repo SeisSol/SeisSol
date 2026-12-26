@@ -283,13 +283,53 @@ Eigen::MatrixXd quantityRotation(const std::array<QuantityGroup, N>& groups,
   return Eigen::Map<const Eigen::MatrixXd>(data.data(), count, count);
 }
 
-/// The contribution of the neighbor to the Godunov state of the cell at a face between different
-/// families, in the global coordinates: the quantities of the Riemann problem of the neighbor
-/// (rows) to those of the cell (columns), as the time integral of a neighbor, a (basis x quantity)
-/// matrix, is multiplied with it from the right. The materials are given in the coordinates of the
-/// face, which has the normal `normal` and the tangents `tangent1` and `tangent2`.
-template <typename MaterialT, typename NeighborT>
-Eigen::MatrixXd coupledNeighborMap(const CoupledGodunov& godunov,
+/// The state of a neighbor of the material `NeighborT`, which is of another family, in the
+/// quantities of the cell of the material `local` (cell x neighbor), in the coordinates of the
+/// face: the map S with which the neighbor enters the Godunov state `godunov` of the face against
+/// the state q of the cell as a neighbor of the family of the cell does,
+///
+///   local q + neighbor q' = q + (1 - local) (S q' - q),
+///
+/// so that a corrector that applies the flux of the cell to the jump of the two states of a face
+/// takes any neighbor alike. It is what the interface variables of the neighbor give in the
+/// quantities of the cell (interfaceOut), with the least change to that where those cannot carry
+/// all of them, as for a fluid next to a poroelastic solid, whose traction and pore pressure
+/// differ.
+template <typename NeighborT, typename MaterialT>
+Eigen::MatrixXd coupledNeighborState(const MaterialT& local, const CoupledGodunov& godunov) {
+  // the stresses in units of the velocities, by the impedance of the cell
+  constexpr auto Groups = RiemannQuantitiesOf<MaterialT>::PrimaryGroups;
+  constexpr auto Velocity = roleOffset(Groups, FaceRole::Velocity);
+  constexpr auto Velocities = roleExtent(Groups, FaceRole::Velocity);
+  constexpr auto FluidVelocity = roleOffset(Groups, FaceRole::ExtraVelocity);
+  constexpr auto FluidVelocities = roleExtent(Groups, FaceRole::ExtraVelocity);
+  const auto count = godunov.local.rows();
+  Eigen::VectorXd scale = Eigen::VectorXd::Constant(count, faceImpedance(local)(0, 0));
+  scale.segment(Velocity, Velocities).setOnes();
+  if constexpr (FluidVelocities > 0) {
+    scale.segment(FluidVelocity, FluidVelocities).setOnes();
+  }
+  const Eigen::MatrixXd jump = Eigen::MatrixXd::Identity(count, count) - godunov.local;
+  const Eigen::MatrixXd given = interfaceOut<MaterialT>() * interfaceIn<NeighborT>();
+  const Eigen::MatrixXd missing = godunov.neighbor - jump * given;
+
+  constexpr double Vanishing = 1e-10;
+  Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> solver;
+  solver.setThreshold(Vanishing);
+  solver.compute(scale.cwiseInverse().asDiagonal() * jump * scale.asDiagonal());
+  const Eigen::MatrixXd change = solver.solve(scale.cwiseInverse().asDiagonal() * missing);
+  return given + scale.asDiagonal() * change;
+}
+
+/// The state of the neighbor of the material `NeighborT` at a face between different families in
+/// the quantities of the cell of the material `local` (coupledNeighborState), in the global
+/// coordinates: the quantities of the Riemann problem of the neighbor (rows) to those of the cell
+/// (columns), as the time integral of a neighbor, a (basis x quantity) matrix, is multiplied with
+/// it from the right. The material is given in the coordinates of the face, which has the normal
+/// `normal` and the tangents `tangent1` and `tangent2`, as is the Godunov state `godunov`.
+template <typename NeighborT, typename MaterialT>
+Eigen::MatrixXd coupledNeighborMap(const MaterialT& local,
+                                   const CoupledGodunov& godunov,
                                    const CoordinateT& normal,
                                    const CoordinateT& tangent1,
                                    const CoordinateT& tangent2) {
@@ -297,7 +337,8 @@ Eigen::MatrixXd coupledNeighborMap(const CoupledGodunov& godunov,
       RiemannQuantitiesOf<MaterialT>::PrimaryGroups, normal, tangent1, tangent2);
   const auto toFace = quantityRotation<true>(
       RiemannQuantitiesOf<NeighborT>::PrimaryGroups, normal, tangent1, tangent2);
-  return (toGlobal * godunov.neighbor * toFace).transpose();
+  const Eigen::MatrixXd state = coupledNeighborState<NeighborT>(local, godunov);
+  return (toGlobal * state * toFace).transpose();
 }
 
 } // namespace seissol::model

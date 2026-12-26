@@ -91,6 +91,12 @@ struct OperatorLayout {
   /// (see model::interfaceState).
   static constexpr bool InterfaceSkin = InterfaceFlux && InterfacePairs > Cell::Dim;
 
+  /// Whether the flux of a face that is one matrix per side can have a part in the trace of the
+  /// cell alone, which is not in the jump of the two traces: at a skin between two porous cells.
+  /// The corrector of such a face runs once more, for that part, with the matrix for it (see
+  /// CellLocalInformation::ownTraceFluxes and initializer::splitGodunovStates).
+  static constexpr bool OwnTraceFluxes = Tables::OwnTraceFluxes;
+
   /// How many scalars the lift of a fault face reads at each quadrature point of it, and whether it
   /// does. The lift is the coefficient matrix of the fault normal, which is a handful of scalars of
   /// the face in its own coordinates for every material, so where the material varies inside a
@@ -184,6 +190,8 @@ template <typename Cfg>
 inline constexpr std::size_t InterfaceVariableCount = OperatorLayout<Cfg>::InterfaceVariableCount;
 template <typename Cfg>
 inline constexpr bool InterfaceSkin = OperatorLayout<Cfg>::InterfaceSkin;
+template <typename Cfg>
+inline constexpr bool OwnTraceFluxes = OperatorLayout<Cfg>::OwnTraceFluxes;
 template <typename Cfg>
 inline constexpr std::size_t FaultFluxCoefficientCount =
     OperatorLayout<Cfg>::FaultFluxCoefficientCount;
