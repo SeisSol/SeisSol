@@ -12,6 +12,7 @@
 #include "DynamicRupture/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
 #include "DynamicRupture/FrictionLaws/GpuImpl/RateAndState.h"
 #include "DynamicRupture/FrictionLaws/RateAndStateCommon.h"
+#include "Initializer/Parameters/DRParameters.h"
 #include "Kernels/Precision.h"
 
 #include <cstdint>
@@ -102,6 +103,12 @@ class FastVelocityWeakeningLaw
   }
 
   SEISSOL_DEVICE static void resampleStateVar(FrictionLawContext& __restrict ctx) {
+    if (ctx.data->drParameters.stateResampling ==
+        seissol::initializer::parameters::StateResampling::None) {
+      ctx.data->stateVariable[ctx.ltsFace][ctx.pointIndex] = ctx.stateVariableBuffer;
+      return;
+    }
+
     constexpr auto Dim0 = misc::dimSize<init::resample, 0>();
     constexpr auto Dim1 = misc::dimSize<init::resample, 1>();
     static_assert(Dim0 == misc::NumPaddedPointsSingleSim);

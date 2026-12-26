@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_DYNAMICRUPTURE_FRICTIONLAWS_CPUIMPL_FASTVELOCITYWEAKENINGLAW_H_
 
 #include "DynamicRupture/Misc.h"
+#include "Initializer/Parameters/DRParameters.h"
 #include "RateAndState.h"
 #include "Solver/MultipleSimulations.h"
 
@@ -144,10 +145,19 @@ class FastVelocityWeakeningLaw
   }
 
   /**
-   * Resample the state variable.
+   * Resample the state variable, or copy it with stateresampling = 'none'.
    */
   void resampleStateVar(const std::array<real, misc::NumPaddedPoints>& stateVariableBuffer,
                         std::size_t ltsFace) const {
+    if (this->drParameters_->stateResampling ==
+        seissol::initializer::parameters::StateResampling::None) {
+#pragma omp simd
+      for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints; ++pointIndex) {
+        this->stateVariable_[ltsFace][pointIndex] = stateVariableBuffer[pointIndex];
+      }
+      return;
+    }
+
     alignas(Alignment) std::array<real, misc::NumPaddedPoints> deltaStateVar = {0};
     alignas(Alignment) std::array<real, misc::NumPaddedPoints> resampledDeltaStateVar = {0};
 #pragma omp simd

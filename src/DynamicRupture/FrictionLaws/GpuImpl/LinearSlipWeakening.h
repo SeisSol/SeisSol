@@ -10,6 +10,7 @@
 
 #include "DynamicRupture/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
 #include "DynamicRupture/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
+#include "Initializer/Parameters/DRParameters.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 
 #include <algorithm>
@@ -236,6 +237,10 @@ class NoSpecialization {
   SEISSOL_DEVICE static real
       resampleSlipRate(FrictionLawContext& __restrict ctx,
                        const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints]) {
+    if (ctx.data->drParameters.stateResampling ==
+        seissol::initializer::parameters::StateResampling::None) {
+      return slipRateMagnitude[ctx.pointIndex];
+    }
 
     // perform matrix vector multiplication
 

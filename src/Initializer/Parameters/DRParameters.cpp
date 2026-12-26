@@ -93,6 +93,16 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
   const auto tpProxyExponent =
       static_cast<real>(reader->readWithDefault("tpproxyexponent", 1. / 3.));
 
+  const auto stateResampling = reader->readWithDefaultStringEnum<StateResampling>(
+      "stateresampling",
+      "full",
+      {{"full", StateResampling::Full}, {"none", StateResampling::None}});
+  if (stateResampling == StateResampling::None &&
+      (frictionLawType == FrictionLawType::LinearSlipWeakening ||
+       frictionLawType == FrictionLawType::RateAndStateFastVelocityWeakening)) {
+    logInfo() << "The increments of the state variable on the fault are not resampled.";
+  }
+
   const bool isRateAndState =
       (frictionLawType == FrictionLawType::RateAndStateAgingLaw) or
       (frictionLawType == FrictionLawType::RateAndStateSlipLaw) or
@@ -209,6 +219,7 @@ DRParameters readDRParameters(ParameterReader* baseReader) {
                       healingThreshold,
                       t0,
                       s0,
+                      stateResampling,
                       tpProxyExponent,
                       rsF0,
                       rsB,

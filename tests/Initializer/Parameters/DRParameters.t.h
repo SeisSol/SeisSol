@@ -9,6 +9,7 @@
 #include "Initializer/Parameters/ParameterReader.h"
 #include "TestHelper.h"
 
+#include <string>
 #include <yaml-cpp/yaml.h>
 
 namespace seissol::unit_test {
@@ -56,6 +57,21 @@ TEST_CASE("Dynamic rupture parameters need no thermal pressurization without a f
 
   CHECK_FALSE(params.isDynamicRuptureEnabled);
   CHECK_FALSE(params.isThermalPressureOn);
+}
+
+TEST_CASE("Dynamic rupture parameters take a choice of the state resampling") {
+  using initializer::parameters::StateResampling;
+  const auto resampling = [](const std::string& entry) {
+    const YAML::Node node =
+        YAML::Load("dynamicrupture:\n  fl: 16\n  modelfilename: fault.yaml\n" + entry);
+    initializer::parameters::ParameterReader reader(node, "", false);
+    return initializer::parameters::readDRParameters(&reader).stateResampling;
+  };
+
+  CHECK(resampling("") == StateResampling::Full);
+  CHECK(resampling("  stateresampling: full\n") == StateResampling::Full);
+  CHECK(resampling("  stateresampling: none\n") == StateResampling::None);
+  CHECK(resampling("  stateresampling: None\n") == StateResampling::None);
 }
 
 } // namespace seissol::unit_test

@@ -13,11 +13,19 @@
 #include "Kernels/Precision.h"
 #include "Memory/Descriptor/DynamicRupture.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace seissol::dr::friction_law::cpu {
 
 void NoSpecialization::resampleSlipRate(
     real (&resampledSlipRate)[dr::misc::NumPaddedPoints],
-    const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints]) {
+    const real (&slipRateMagnitude)[dr::misc::NumPaddedPoints]) const {
+  if (!resampleState_) {
+    std::copy(
+        std::begin(slipRateMagnitude), std::end(slipRateMagnitude), std::begin(resampledSlipRate));
+    return;
+  }
   dynamicRupture::kernel::resampleParameter resampleKrnl;
   resampleKrnl.resample = init::resample::Values;
   resampleKrnl.originalQ = slipRateMagnitude;
