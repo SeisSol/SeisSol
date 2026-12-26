@@ -285,6 +285,7 @@ struct DualMemoryContainer {
 
     allocationMode = container.allocationMode;
     allocationSize = size;
+    constant = container.constant;
     if (container.host != nullptr) {
       host = reinterpret_cast<char*>(container.host) + offset;
     }

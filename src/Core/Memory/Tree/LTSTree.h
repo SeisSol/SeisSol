@@ -464,6 +464,7 @@ class Storage {
                                           memoryInfo_[bucket].size,
                                           memoryInfo_[bucket].alignment,
                                           memoryInfo_[bucket].allocMode);
+        memoryContainer_[bucket].constant = memoryInfo_[bucket].constant;
       }
     }
 
