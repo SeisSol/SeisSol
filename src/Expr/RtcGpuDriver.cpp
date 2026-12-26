@@ -118,6 +118,17 @@ constexpr unsigned MaxBlocks = 16384;
   return needed < MaxBlocks ? needed : MaxBlocks;
 }
 
+/// Why the driver did not start a kernel, of which the caller learns only that it did not: `error`
+/// by the name of the driver, and the local memory of the kernel. A large program can fail for it,
+/// since what does not fit into the registers takes it once for every thread that the device can
+/// run at a time.
+[[maybe_unused]] void logLaunchFailure(const char* error, int localBytes) {
+  logWarning()
+      << "expr: the driver did not start a kernel:" << (error == nullptr ? "unknown error" : error)
+      << "; the kernel takes" << localBytes
+      << "bytes of local memory per thread, for all threads that the device runs at a time.";
+}
+
 // --- vendor layer ------------------------------------------------------------
 //
 // Everything below is the only part of the device path that cannot be tested
@@ -244,7 +255,8 @@ bool launchCuda(void* entry, GpuArguments& args, std::size_t count, void* stream
   if (blocks == 0 || entry == nullptr) {
     return blocks == 0;
   }
-  const CUresult result = cuLaunchKernel(static_cast<CUfunction>(entry),
+  auto* function = static_cast<CUfunction>(entry);
+  const CUresult result = cuLaunchKernel(function,
                                          blocks,
                                          1,
                                          1,
@@ -255,6 +267,13 @@ bool launchCuda(void* entry, GpuArguments& args, std::size_t count, void* stream
                                          static_cast<CUstream>(stream),
                                          args.data(),
                                          nullptr);
+  if (result != CUDA_SUCCESS) {
+    const char* error = nullptr;
+    cuGetErrorName(result, &error);
+    int bytes = 0;
+    cuFuncGetAttribute(&bytes, CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES, function);
+    logLaunchFailure(error, bytes);
+  }
   return result == CUDA_SUCCESS;
 }
 
@@ -373,17 +392,24 @@ bool launchHip(void* entry, GpuArguments& args, std::size_t count, void* stream)
   if (blocks == 0 || entry == nullptr) {
     return blocks == 0;
   }
-  return hipModuleLaunchKernel(static_cast<hipFunction_t>(entry),
-                               blocks,
-                               1,
-                               1,
-                               DefaultBlockSize,
-                               1,
-                               1,
-                               0,
-                               static_cast<hipStream_t>(stream),
-                               args.data(),
-                               nullptr) == hipSuccess;
+  auto* function = static_cast<hipFunction_t>(entry);
+  const hipError_t result = hipModuleLaunchKernel(function,
+                                                  blocks,
+                                                  1,
+                                                  1,
+                                                  DefaultBlockSize,
+                                                  1,
+                                                  1,
+                                                  0,
+                                                  static_cast<hipStream_t>(stream),
+                                                  args.data(),
+                                                  nullptr);
+  if (result != hipSuccess) {
+    int bytes = 0;
+    static_cast<void>(hipFuncGetAttribute(&bytes, HIP_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES, function));
+    logLaunchFailure(hipGetErrorName(result), bytes);
+  }
+  return result == hipSuccess;
 }
 
 bool copyToHip(void* target, const void* source, std::size_t bytes) {
